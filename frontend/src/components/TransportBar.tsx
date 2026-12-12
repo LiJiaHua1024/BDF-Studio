@@ -33,11 +33,13 @@ import {
   X,
 } from 'lucide-react'
 import { api, importAudioClip } from '../api'
+import { isFramelessDesktopChrome } from '../desktopBridge'
 import { tr, useI18n } from '../i18n'
 import type { Project } from '../types'
 import type { StudioDrawerTab } from './StudioDock'
 import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { DawCheckbox, DawSelect, MetronomeIcon } from './daw'
+import { DesktopWindowBrand, DesktopWindowControls, OpenAceMark } from './DesktopWindowChrome'
 
 interface ProjectSummary { id: string; title: string; bpm?: number; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[] }
 interface Props {
@@ -265,6 +267,7 @@ function formatTime(project: Project, ticks: number) {
 
 export default function TransportBar(props: Props) {
   const { locale, toggleLocale, t } = useI18n()
+  const framelessDesktopChrome = isFramelessDesktopChrome()
   const [managerOpen, setManagerOpen] = useState(false)
   const [templates, setTemplates] = useState<any[]>([])
   const [templateName, setTemplateName] = useState('')
@@ -840,11 +843,15 @@ export default function TransportBar(props: Props) {
   }
 
   return (
-    <header className="transport-bar">
+    <header className={`transport-bar ${framelessDesktopChrome ? 'is-frameless-desktop' : ''}`.trim()}>
       <div className="transport-group transport-left">
-        <div className="brand v2-brand" title={t('OpenACE Studio (Local)')}>
-          <span className="brand-mark">OA</span>
-        </div>
+        {framelessDesktopChrome ? (
+          <DesktopWindowBrand title={`OpenACE Studio — ${props.project.title}`} />
+        ) : (
+          <div className="brand v2-brand" title={t('OpenACE Studio (Local)')}>
+            <OpenAceMark size={22} className="brand-mark-icon" />
+          </div>
+        )}
         <DawSelect
           compact
           className="project-select-wrap"
@@ -1324,6 +1331,7 @@ export default function TransportBar(props: Props) {
           <span className="btn-label">{t('Studio')}</span>
         </button>
       </div>
+      <DesktopWindowControls />
     </header>
   )
 }

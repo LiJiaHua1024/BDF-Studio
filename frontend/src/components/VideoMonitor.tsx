@@ -31,6 +31,7 @@ interface Props {
   onClose(): void
   onPopOut?(): void
   isSubWindow?: boolean
+  hideCloseButton?: boolean
 }
 
 export default function VideoMonitor(props: Props) {
@@ -160,7 +161,7 @@ export default function VideoMonitor(props: Props) {
                 <ExternalLink size={12} aria-hidden="true" />
               </button>
             )}
-            <button aria-label={t('Close video monitor')} onClick={props.onClose}><X size={13} aria-hidden="true" /></button>
+            {!props.hideCloseButton && <button aria-label={t('Close video monitor')} onClick={props.onClose}><X size={13} aria-hidden="true" /></button>}
           </div>
         </div>
         {src ? <video ref={videoRef} src={src} playsInline preload="auto" controls={false} /> : <div className="inline-error">{t('Video media is outside the served uploads store')}</div>}

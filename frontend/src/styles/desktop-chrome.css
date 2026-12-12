@@ -1,0 +1,152 @@
+.openace-mark {
+  display: block;
+  flex: none;
+  filter: drop-shadow(0 2px 7px rgba(37, 64, 160, 0.32));
+}
+
+.desktop-window-brand {
+  height: 100%;
+  min-width: 0;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 5px 0 1px;
+  color: var(--oa-text-primary);
+  user-select: none;
+  cursor: move;
+}
+
+.desktop-window-title {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.desktop-window-drag-fill {
+  flex: 1 1 28px;
+  min-width: 28px;
+  align-self: stretch;
+  cursor: move;
+  user-select: none;
+}
+
+.desktop-window-controls {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  user-select: none;
+}
+
+.desktop-window-control {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--oa-radius-sm);
+  background: transparent;
+  color: var(--oa-text-secondary);
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.desktop-window-control:hover:not(:disabled) {
+  background: var(--oa-bg-control);
+  border-color: var(--oa-border-subtle);
+  color: var(--oa-text-primary);
+}
+
+.desktop-window-control-close:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.86);
+  border-color: rgba(248, 113, 113, 0.72);
+  color: #ffffff;
+}
+
+.transport-bar.is-frameless-desktop {
+  height: 40px;
+  min-height: 40px;
+  padding-right: 5px;
+}
+
+.transport-bar.is-frameless-desktop .brand.v2-brand {
+  display: none;
+}
+
+.oa-desktop-subwindow-chrome {
+  flex: none;
+  height: 40px;
+  min-height: 40px;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 0 6px 0 10px;
+  background: #111216;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--oa-text-primary);
+  overflow: hidden;
+}
+
+.oa-desktop-subwindow-chrome .desktop-window-brand {
+  max-width: min(62vw, 420px);
+  padding-left: 0;
+}
+
+.oa-desktop-subwindow-chrome .desktop-window-controls {
+  align-self: center;
+}
+
+.oa-desktop-subwindow-chrome .desktop-window-control {
+  width: 32px;
+  height: 28px;
+}
+
+@media (max-width: 1380px) {
+  .desktop-window-title {
+    max-width: 150px;
+  }
+}
+
+@media (max-width: 1240px) {
+  .transport-bar.is-frameless-desktop .title-input {
+    display: none;
+  }
+  .transport-bar.is-frameless-desktop .lang-label,
+  .transport-bar.is-frameless-desktop .export-drawer-button .btn-label,
+  .transport-bar.is-frameless-desktop .studio-drawer-toggle .btn-label {
+    display: none;
+  }
+  .transport-bar.is-frameless-desktop .lang-toggle,
+  .transport-bar.is-frameless-desktop .export-drawer-button,
+  .transport-bar.is-frameless-desktop .studio-drawer-toggle {
+    width: 26px;
+    min-width: 26px;
+    padding: 0;
+  }
+  .transport-bar.is-frameless-desktop .desktop-window-title {
+    max-width: 106px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .transport-bar.is-frameless-desktop .desktop-window-title {
+    display: none;
+  }
+  .transport-bar.is-frameless-desktop .desktop-window-brand {
+    padding-right: 1px;
+  }
+  .transport-bar.is-frameless-desktop .desktop-window-controls {
+    gap: 0;
+    margin-left: 2px;
+  }
+  .transport-bar.is-frameless-desktop .desktop-window-control {
+    width: 25px;
+  }
+}

@@ -798,6 +798,8 @@ def desktop_capabilities() -> dict[str, Any]:
         "desktop_mode": False,
         "backend": "browser",
         "supports_subwindows": False,
+        "frameless": False,
+        "window_chrome": "browser",
         "open_windows": [],
         "available_kinds": ["mixer", "video", "setup", "jobs"],
     }

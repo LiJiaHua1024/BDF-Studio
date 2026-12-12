@@ -4,6 +4,7 @@ param(
     [int]$Port = $(if ($env:OPENACE_PORT) { [int]$env:OPENACE_PORT } else { 8787 }),
     [switch]$OpenBrowser,
     [switch]$Web,
+    [switch]$NativeFrame,
     [switch]$WithAudio,
     [switch]$WithGpu,
     [switch]$SkipBuild,
@@ -172,5 +173,8 @@ if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import webview")) {
 }
 
 $DesktopArgs = @("-m", "openace.desktop", "--host", $BindHost, "--port", "$Port")
+if ($NativeFrame) {
+    $DesktopArgs += "--native-frame"
+}
 & $VenvPython @DesktopArgs
 exit $LASTEXITCODE

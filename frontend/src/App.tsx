@@ -15,6 +15,7 @@ import ChordLane from './components/ChordLane'
 import VideoLane from './components/VideoLane'
 import VideoMonitor from './components/VideoMonitor'
 import TransportBar from './components/TransportBar'
+import { OpenAceMark } from './components/DesktopWindowChrome'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
@@ -3704,7 +3705,7 @@ export default function App() {
   }, [updateProject])
 
   if (!project) {
-    return <div className="boot-screen"><div className="brand-mark large">OA</div><div>{t('Loading OpenACE Studio…')}</div>{error && <div className="error-banner">{error}</div>}</div>
+    return <div className="boot-screen"><OpenAceMark size={64} className="boot-mark" /><div>{t('Loading OpenACE Studio…')}</div>{error && <div className="error-banner">{error}</div>}</div>
   }
 
   const coarsePlayheadTicks = playing ? Math.floor(playheadTicks / 480) * 480 : playheadTicks

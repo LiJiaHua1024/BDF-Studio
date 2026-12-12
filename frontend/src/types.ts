@@ -697,6 +697,8 @@ export interface DesktopCapabilities {
   desktop_mode: boolean
   backend: string
   supports_subwindows: boolean
+  frameless: boolean
+  window_chrome: 'frameless' | 'native' | 'browser'
   open_windows: SubWindowKind[]
   available_kinds: SubWindowKind[]
 }

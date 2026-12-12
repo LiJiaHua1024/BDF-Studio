@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import inspect
 import os
 import socket
 import sys
 import threading
 import time
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -55,6 +58,40 @@ _DARK_CAPTION_COLORREF = 0x00151110
 _DARK_TEXT_COLORREF = 0x00E8ECF0
 _DARK_BORDER_COLORREF = 0x002E2623
 _SWP_FRAMECHANGED_FLAGS = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020
+
+
+def frameless_chrome_enabled(native_frame: bool = False, environ: Mapping[str, str] | None = None) -> bool:
+    """Return whether the desktop shell should use in-WebView frameless window chrome."""
+    env = os.environ if environ is None else environ
+    raw = str(env.get("OPENACE_NATIVE_FRAME", "0")).strip().lower()
+    native_env = raw in {"1", "true", "yes", "on"}
+    return not native_frame and not native_env
+
+
+def desktop_icon_path() -> Path | None:
+    """Return the best bundled OpenACE icon for the current desktop platform."""
+    icons = Path(__file__).resolve().parent / "resources" / "icons"
+    candidates = ("openace.ico", "openace.png") if os.name == "nt" else ("openace.png", "openace.ico")
+    for name in candidates:
+        candidate = icons / name
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _webview_start_kwargs(webview_module: Any, *, debug: bool, icon_path: Path | None) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {"debug": debug}
+    if icon_path is not None:
+        try:
+            parameters = inspect.signature(webview_module.start).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        accepts_icon = "icon" in parameters or any(
+            parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+        )
+        if accepts_icon:
+            kwargs["icon"] = str(icon_path)
+    return kwargs
 
 
 def _extract_win32_hwnd(window: Any) -> int | None:
@@ -212,10 +249,14 @@ def _wait_server_ready(base_url: str, server_thread: threading.Thread, timeout_s
 
 
 class DesktopBridge:
-    """Thin pywebview js_api adapter holding only private manager state."""
+    """Thin pywebview js_api adapter scoped to the exact window that receives it."""
 
     def __init__(self, manager: DesktopWindowManager) -> None:
         self._manager = manager
+        self._window: Any | None = None
+
+    def _attach_window(self, window: Any) -> None:
+        self._window = window
 
     def capabilities(self) -> dict[str, Any]:
         return self._manager.capabilities()
@@ -229,6 +270,92 @@ class DesktopBridge:
     def set_title(self, title: str) -> dict[str, Any]:
         return self._manager.set_title(title)
 
+    def current_window_state(self) -> dict[str, Any]:
+        window = self._window
+        if window is None:
+            return {
+                "ok": False,
+                "error": "current native window is not attached",
+                "minimized": False,
+                "maximized": False,
+                "frameless": self._manager.frameless,
+            }
+        return {
+            "ok": True,
+            "minimized": bool(getattr(window, "minimized", False)),
+            "maximized": bool(getattr(window, "maximized", False)),
+            "frameless": self._manager.frameless,
+        }
+
+    def minimize_current_window(self) -> dict[str, Any]:
+        window = self._window
+        method = getattr(window, "minimize", None) if window is not None else None
+        if not callable(method):
+            state = self.current_window_state()
+            state["ok"] = False
+            state["error"] = "current native window does not support minimize"
+            return state
+        try:
+            method()
+        except Exception as exc:
+            state = self.current_window_state()
+            state["ok"] = False
+            state["error"] = str(exc)
+            return state
+        state = self.current_window_state()
+        if state["ok"]:
+            state["minimized"] = True
+        return state
+
+    def toggle_maximize_current_window(self) -> dict[str, Any]:
+        window = self._window
+        if window is None:
+            state = self.current_window_state()
+            state["error"] = "current native window does not support maximize"
+            return state
+        maximized = bool(getattr(window, "maximized", False))
+        method_name = "restore" if maximized else "maximize"
+        method = getattr(window, method_name, None)
+        if not callable(method):
+            state = self.current_window_state()
+            state["ok"] = False
+            state["error"] = f"current native window does not support {method_name}"
+            return state
+        try:
+            method()
+        except Exception as exc:
+            state = self.current_window_state()
+            state["ok"] = False
+            state["error"] = str(exc)
+            return state
+        state = self.current_window_state()
+        if state["ok"]:
+            state["minimized"] = False
+            state["maximized"] = not maximized
+        return state
+
+    def close_current_window(self) -> dict[str, Any]:
+        window = self._window
+        method = None
+        for method_name in ("destroy", "close"):
+            candidate = getattr(window, method_name, None) if window is not None else None
+            if callable(candidate):
+                method = candidate
+                break
+        if method is None:
+            state = self.current_window_state()
+            state["ok"] = False
+            state["error"] = "current native window does not support close"
+            return state
+        try:
+            method()
+        except Exception as exc:
+            state = self.current_window_state()
+            state["ok"] = False
+            state["error"] = str(exc)
+            return state
+        return {"ok": True, "closed": True, "frameless": self._manager.frameless}
+
 
 class DesktopWindowManager:
     """Thread-safe controller for the main WebView window and native sub-windows."""
@@ -239,10 +366,13 @@ class DesktopWindowManager:
         event_bus: Any,
         *,
         webview_module: Any | None = None,
+        frameless: bool = True,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.event_bus = event_bus
         self._webview = webview_module
+        self.frameless = bool(frameless)
+        self.window_chrome = "frameless" if self.frameless else "native"
         self._lock = threading.RLock()
         self._main_window: Any | None = None
         self._subwindows: dict[str, Any] = {}
@@ -258,11 +388,25 @@ class DesktopWindowManager:
     def create_bridge(self) -> DesktopBridge:
         return DesktopBridge(self)
 
+    def create_window(self, **kwargs: Any) -> Any:
+        """Create a pywebview window with a bridge bound to that exact window."""
+        webview_module = self._require_webview()
+        bridge = self.create_bridge()
+        kwargs.setdefault("js_api", bridge)
+        kwargs.setdefault("frameless", self.frameless)
+        kwargs.setdefault("easy_drag", False)
+        window = webview_module.create_window(**kwargs)
+        bridge._attach_window(window)
+        return window
+
+    def main_window_url(self) -> str:
+        return f"{self.base_url}/?desktop=1&chrome={self.window_chrome}"
+
     def subwindow_url(self, kind: str, project_id: str | None = None) -> str:
         normalized = str(kind or "").strip().lower()
         if normalized not in SUBWINDOW_SPECS:
             raise ValueError(f"unsupported subwindow kind: {kind!r}")
-        url = f"{self.base_url}/?desktop=1&window={normalized}"
+        url = f"{self.base_url}/?desktop=1&window={normalized}&chrome={self.window_chrome}"
         if project_id:
             url += f"&project={quote(str(project_id))}"
         return url
@@ -289,6 +433,8 @@ class DesktopWindowManager:
                 "desktop_mode": True,
                 "backend": "pywebview",
                 "supports_subwindows": True,
+                "frameless": self.frameless,
+                "window_chrome": self.window_chrome,
                 "open_windows": sorted(self._subwindows.keys()),
                 "available_kinds": list(SUBWINDOW_SPECS.keys()),
             }
@@ -329,15 +475,13 @@ class DesktopWindowManager:
                     "open_windows": sorted(self._subwindows.keys()),
                 }
 
-        wv = self._require_webview()
-        child = wv.create_window(
+        child = self.create_window(
             title=spec["title"],
             url=url,
             width=spec["width"],
             height=spec["height"],
             min_size=spec["min_size"],
             background_color="#101115",
-            js_api=self.create_bridge(),
         )
         _attach_dark_titlebar(child)
         with self._lock:
@@ -429,6 +573,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=int(os.environ.get("OPENACE_PORT", "8787")))
     parser.add_argument("--strict-port", action="store_true")
     parser.add_argument("--web", action="store_true", help="run plain web server instead of desktop WebView")
+    parser.add_argument("--native-frame", action="store_true", help="use the native OS titlebar instead of frameless OpenACE chrome")
     parser.add_argument("--open-browser", action="store_true")
     parser.add_argument("--debug", action="store_true")
     args, _ = parser.parse_known_args(argv)
@@ -446,7 +591,8 @@ def main(argv: list[str] | None = None) -> int:
     listen_port = _resolve_listen_port(args.host, args.port, strict_port=args.strict_port)
     connect = _connect_host(args.host)
     base_url = f"http://{connect}:{listen_port}"
-    manager = DesktopWindowManager(base_url, server_app.event_bus, webview_module=webview)
+    frameless = frameless_chrome_enabled(args.native_frame)
+    manager = DesktopWindowManager(base_url, server_app.event_bus, webview_module=webview, frameless=frameless)
     server_app.set_desktop_window_manager(manager)
 
     config = uvicorn.Config(server_app.app, host=args.host, port=listen_port, log_level="warning")
@@ -457,17 +603,16 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         _wait_server_ready(base_url, server_thread)
-        main_window = webview.create_window(
+        main_window = manager.create_window(
             title="OpenACE Studio",
-            url=f"{base_url}/?desktop=1",
+            url=manager.main_window_url(),
             width=1440,
             height=900,
             min_size=(1060, 680),
             background_color="#101115",
-            js_api=manager.create_bridge(),
         )
         manager.attach_main_window(main_window)
-        webview.start(debug=args.debug)
+        webview.start(**_webview_start_kwargs(webview, debug=args.debug, icon_path=desktop_icon_path()))
     finally:
         manager.close_all_subwindows()
         server_app.set_desktop_window_manager(None)

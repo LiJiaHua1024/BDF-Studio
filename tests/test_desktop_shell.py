@@ -44,10 +44,25 @@ class _FakeWebViewWindow:
         self.restored = 0
         self.shown = 0
         self.destroyed = 0
+        self.minimize_calls = 0
+        self.maximize_calls = 0
+        self.minimized = False
+        self.maximized = False
         self.loaded_urls: list[str] = []
 
     def restore(self) -> None:
         self.restored += 1
+        self.minimized = False
+        self.maximized = False
+
+    def minimize(self) -> None:
+        self.minimize_calls += 1
+        self.minimized = True
+
+    def maximize(self) -> None:
+        self.maximize_calls += 1
+        self.maximized = True
+        self.minimized = False
 
     def show(self) -> None:
         self.shown += 1
@@ -117,7 +132,7 @@ def test_desktop_window_manager_lifecycle_and_single_instance():
     assert first["created"] is True
     assert first["open_windows"] == ["mixer"]
     mixer_win = fake_wv.created[-1]
-    assert mixer_win.url == "http://127.0.0.1:8787/?desktop=1&window=mixer&project=proj_1"
+    assert mixer_win.url == "http://127.0.0.1:8787/?desktop=1&window=mixer&chrome=frameless&project=proj_1"
 
     again = manager.open_window("mixer", project_id="proj_1")
     assert again["created"] is False
@@ -126,7 +141,7 @@ def test_desktop_window_manager_lifecycle_and_single_instance():
 
     switched = manager.open_window("mixer", project_id="proj_2")
     assert switched["created"] is False
-    assert mixer_win.loaded_urls == ["http://127.0.0.1:8787/?desktop=1&window=mixer&project=proj_2"]
+    assert mixer_win.loaded_urls == ["http://127.0.0.1:8787/?desktop=1&window=mixer&chrome=frameless&project=proj_2"]
 
     with pytest.raises(ValueError, match="unsupported subwindow"):
         manager.open_window("not-valid")
@@ -143,6 +158,153 @@ def test_desktop_window_manager_lifecycle_and_single_instance():
     assert jobs_win.destroyed == 1
     assert manager.open_kinds() == []
     assert any(event_type == "desktop_windows" for event_type, _payload in published)
+
+
+def test_frameless_window_manager_chrome_contract_and_current_window_controls():
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager(
+        "http://127.0.0.1:8787", EventBus(), webview_module=fake_wv, frameless=True
+    )
+
+    caps = manager.capabilities()
+    assert caps["frameless"] is True
+    assert caps["window_chrome"] == "frameless"
+    assert manager.main_window_url() == "http://127.0.0.1:8787/?desktop=1&chrome=frameless"
+    assert manager.subwindow_url("mixer") == "http://127.0.0.1:8787/?desktop=1&window=mixer&chrome=frameless"
+
+    opened = manager.open_window("mixer", project_id="proj_1")
+    assert opened["created"] is True
+    child = fake_wv.created[-1]
+    assert child.kwargs["frameless"] is True
+    assert child.kwargs["easy_drag"] is False
+    assert "chrome=frameless" in child.url
+
+    bridge = child.kwargs["js_api"]
+    state = bridge.current_window_state()
+    assert state == {"ok": True, "minimized": False, "maximized": False, "frameless": True}
+
+    minimized = bridge.minimize_current_window()
+    assert child.minimize_calls == 1
+    assert minimized["ok"] is True
+    assert minimized["minimized"] is True
+
+    child.minimized = False
+    maximized = bridge.toggle_maximize_current_window()
+    assert child.maximize_calls == 1
+    assert maximized["ok"] is True
+    assert maximized["maximized"] is True
+
+    restored = bridge.toggle_maximize_current_window()
+    assert child.restored == 1
+    assert restored["ok"] is True
+    assert restored["maximized"] is False
+
+    closed = bridge.close_current_window()
+    assert closed["ok"] is True
+    assert child.destroyed == 1
+
+
+def test_native_frame_fallback_chrome_contract():
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager(
+        "http://127.0.0.1:8787", EventBus(), webview_module=fake_wv, frameless=False
+    )
+
+    caps = manager.capabilities()
+    assert caps["frameless"] is False
+    assert caps["window_chrome"] == "native"
+    assert manager.main_window_url() == "http://127.0.0.1:8787/?desktop=1&chrome=native"
+    assert manager.subwindow_url("setup") == "http://127.0.0.1:8787/?desktop=1&window=setup&chrome=native"
+
+    manager.open_window("setup")
+    child = fake_wv.created[-1]
+    assert child.kwargs["frameless"] is False
+    assert child.kwargs["easy_drag"] is False
+    assert "chrome=native" in child.url
+
+
+def test_frameless_chrome_preference_defaults_on_and_honors_native_overrides():
+    assert desktop.frameless_chrome_enabled(native_frame=False, environ={}) is True
+    assert desktop.frameless_chrome_enabled(native_frame=True, environ={}) is False
+    assert desktop.frameless_chrome_enabled(native_frame=False, environ={"OPENACE_NATIVE_FRAME": "1"}) is False
+    assert desktop.frameless_chrome_enabled(native_frame=False, environ={"OPENACE_NATIVE_FRAME": "0"}) is True
+
+
+def test_webview_start_kwargs_pass_desktop_icon_only_when_supported():
+    icon = desktop.desktop_icon_path()
+    assert icon is not None
+
+    class _IconAwareWebView:
+        def start(self, debug=False, icon=None):
+            pass
+
+    class _LegacyWebView:
+        def start(self, debug=False):
+            pass
+
+    aware = desktop._webview_start_kwargs(_IconAwareWebView, debug=True, icon_path=icon)
+    assert aware == {"debug": True, "icon": str(icon)}
+    legacy = desktop._webview_start_kwargs(_LegacyWebView, debug=False, icon_path=icon)
+    assert legacy == {"debug": False}
+
+
+def test_desktop_icon_resources_exist_and_have_valid_container_magic():
+    icons = ROOT / "openace" / "resources" / "icons"
+    svg = icons / "openace.svg"
+    png = icons / "openace.png"
+    ico = icons / "openace.ico"
+    assert svg.exists()
+    assert png.exists()
+    assert ico.exists()
+    assert "<svg" in svg.read_text(encoding="utf-8")
+    assert png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    ico_bytes = ico.read_bytes()
+    assert ico_bytes[:4] == b"\x00\x00\x01\x00"
+    assert int.from_bytes(ico_bytes[4:6], "little") >= 3
+
+
+def test_desktop_main_window_creation_honors_frameless_default_and_native_fallback():
+    class _StartWebView(_FakeWebViewModule):
+        def __init__(self) -> None:
+            super().__init__()
+            self.start_calls: list[dict] = []
+
+        def start(self, debug=False, icon=None):
+            self.start_calls.append({"debug": debug, "icon": icon})
+
+    class _FakeUvicornServer:
+        def __init__(self, _config) -> None:
+            self.should_exit = False
+
+        def run(self) -> None:
+            return
+
+    def run_main(fake_wv: _StartWebView, argv: list[str]) -> None:
+        with (
+            patch.object(desktop, "_has_graphical_display", return_value=True),
+            patch.object(desktop, "_load_webview", return_value=fake_wv),
+            patch.object(desktop, "_resolve_listen_port", return_value=8899),
+            patch.object(desktop, "_wait_server_ready", return_value=None),
+            patch.object(desktop, "write_loopback_discovery", return_value=None),
+            patch.object(desktop, "clear_loopback_discovery", return_value=None),
+            patch.object(desktop.uvicorn, "Server", _FakeUvicornServer),
+        ):
+            assert desktop.main(argv) == 0
+
+    frameless_wv = _StartWebView()
+    run_main(frameless_wv, ["--port", "8899"])
+    frameless_main = frameless_wv.created[0]
+    assert frameless_main.kwargs["frameless"] is True
+    assert frameless_main.kwargs["easy_drag"] is False
+    assert frameless_main.url == "http://127.0.0.1:8899/?desktop=1&chrome=frameless"
+    assert Path(frameless_wv.start_calls[0]["icon"]).name in {"openace.png", "openace.ico"}
+
+    native_wv = _StartWebView()
+    run_main(native_wv, ["--port", "8899", "--native-frame"])
+    native_main = native_wv.created[0]
+    assert native_main.kwargs["frameless"] is False
+    assert native_main.kwargs["easy_drag"] is False
+    assert native_main.url == "http://127.0.0.1:8899/?desktop=1&chrome=native"
 
 
 def test_desktop_main_web_and_missing_webview_fallback():

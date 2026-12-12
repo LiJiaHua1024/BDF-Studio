@@ -472,6 +472,8 @@ def test_start_bat_and_start_ps1_contracts():
         "bootstrap_models.py",
         "openace.server.app",
         "function Test-PythonCommand",
+        "[switch]$NativeFrame",
+        "--native-frame",
     ):
         assert token in ps1, f"Missing expected token in start.ps1: {token}"
     assert 'import fastapi, huggingface_hub" *> $null' not in ps1

@@ -5,6 +5,7 @@ import { chordTrack } from '../chords'
 import {
   closeSubWindow,
   createStudioSyncChannel,
+  isFramelessDesktopChrome,
   isDesktopWebView,
   shouldSuppressDesktopShortcut,
   type StudioSyncChannel,
@@ -20,6 +21,7 @@ import type {
 } from '../types'
 import { videoTrack } from '../video'
 import MixerPanel from './MixerPanel'
+import { DesktopWindowBrand, DesktopWindowControls } from './DesktopWindowChrome'
 import SystemDiagnosticsPanel from './SystemDiagnosticsPanel'
 import VideoMonitor from './VideoMonitor'
 
@@ -41,6 +43,7 @@ const WINDOW_TITLE_KEYS: Record<SubWindowKind, string> = {
 
 export default function SubWindowApp(props: Props) {
   const { locale, t } = useI18n()
+  const framelessDesktopChrome = isFramelessDesktopChrome()
   const [project, setProject] = useState<Project | null>(null)
   const [selectedTrackId, setSelectedTrackId] = useState<string | undefined>()
   const [jobs, setJobs] = useState<RenderJob[]>([])
@@ -336,7 +339,13 @@ export default function SubWindowApp(props: Props) {
   }
 
   return (
-    <div className={`oa-subwindow-shell oa-subwindow-${props.kind}`}>
+    <div className={`oa-subwindow-shell oa-subwindow-${props.kind} ${framelessDesktopChrome ? 'is-frameless-desktop' : ''}`.trim()}>
+      {framelessDesktopChrome && (
+        <div className="oa-desktop-subwindow-chrome">
+          <DesktopWindowBrand title={t(WINDOW_TITLE_KEYS[props.kind])} compact />
+          <DesktopWindowControls />
+        </div>
+      )}
       {error && (
         <div className="error-banner global" onClick={() => setError('')}>
           {error}
@@ -345,12 +354,14 @@ export default function SubWindowApp(props: Props) {
 
       {props.kind === 'setup' && (
         <div className="oa-subwindow-scroll">
-          <div className="oa-subwindow-topbar">
-            <strong>{t(WINDOW_TITLE_KEYS.setup)}</strong>
-            <button type="button" className="studio-drawer-close" aria-label={t('Close')} onClick={closeCurrentWindow}>
-              <X size={14} aria-hidden="true" />
-            </button>
-          </div>
+          {!framelessDesktopChrome && (
+            <div className="oa-subwindow-topbar">
+              <strong>{t(WINDOW_TITLE_KEYS.setup)}</strong>
+              <button type="button" className="studio-drawer-close" aria-label={t('Close')} onClick={closeCurrentWindow}>
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+          )}
           <SystemDiagnosticsPanel
             installState={installState}
             onStartInstall={handleStartInstall}
@@ -361,12 +372,14 @@ export default function SubWindowApp(props: Props) {
 
       {props.kind === 'jobs' && (
         <div className="oa-subwindow-scroll">
-          <div className="oa-subwindow-topbar">
-            <strong>{t(WINDOW_TITLE_KEYS.jobs)}</strong>
-            <button type="button" className="studio-drawer-close" aria-label={t('Close')} onClick={closeCurrentWindow}>
-              <X size={14} aria-hidden="true" />
-            </button>
-          </div>
+          {!framelessDesktopChrome && (
+            <div className="oa-subwindow-topbar">
+              <strong>{t(WINDOW_TITLE_KEYS.jobs)}</strong>
+              <button type="button" className="studio-drawer-close" aria-label={t('Close')} onClick={closeCurrentWindow}>
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+          )}
           <section id="inspector-jobs" className="side-section jobs-section">
             <div className="panel-title">{t('Render jobs')}</div>
             {projectJobs.length === 0 && <div className="empty-state">{t('No renders yet')}</div>}
@@ -434,15 +447,18 @@ export default function SubWindowApp(props: Props) {
             jobs={jobs}
             onJobCreated={job => setJobs(curr => [job, ...curr.filter(item => item.id !== job.id)])}
             onClose={closeCurrentWindow}
+            hideCloseButton={framelessDesktopChrome}
           />
         ) : (
           <div className="oa-subwindow-empty">
-            <div className="oa-subwindow-topbar">
-              <strong>{t(WINDOW_TITLE_KEYS.video)}</strong>
-              <button type="button" className="studio-drawer-close" aria-label={t('Close')} onClick={closeCurrentWindow}>
-                <X size={14} aria-hidden="true" />
-              </button>
-            </div>
+            {!framelessDesktopChrome && (
+              <div className="oa-subwindow-topbar">
+                <strong>{t(WINDOW_TITLE_KEYS.video)}</strong>
+                <button type="button" className="studio-drawer-close" aria-label={t('Close')} onClick={closeCurrentWindow}>
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+            )}
             <div className="empty-state">
               {t('No video clip in project yet — add a video file in the main window to preview it here.')}
             </div>

@@ -133,6 +133,9 @@ cd OpenACE
 powershell -ExecutionPolicy Bypass -File .\start.ps1
 # Browser mode instead of desktop window:
 powershell -ExecutionPolicy Bypass -File .\start.ps1 -Web -OpenBrowser
+# Optional native Windows titlebar fallback instead of the frameless OpenACE strip:
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -NativeFrame
+# Equivalent advanced override: set OPENACE_NATIVE_FRAME=1 before launch.
 ```
 
 In browser mode, open **<http://127.0.0.1:8787>**.

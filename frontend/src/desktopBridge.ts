@@ -9,6 +9,21 @@ export interface ParsedSubWindowParams {
   isDesktop: boolean
 }
 
+
+export type DesktopChromeMode = 'frameless' | 'native'
+
+export function parseDesktopChromeMode(search: string): DesktopChromeMode | null {
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
+  const raw = (params.get('chrome') || '').trim().toLowerCase()
+  if (raw === 'frameless' || raw === 'native') return raw
+  return null
+}
+
+export function isFramelessDesktopChrome(search?: string): boolean {
+  const effective = search ?? (typeof window !== 'undefined' ? window.location.search : '')
+  return parseDesktopChromeMode(effective) === 'frameless'
+}
+
 export function parseSubWindowParams(search: string): ParsedSubWindowParams {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
   const rawKind = (params.get('window') || '').trim().toLowerCase()
@@ -131,6 +146,96 @@ export function updateNativeTitle(
   if (capabilities?.desktop_mode) {
     api.setDesktopTitle(title).catch(() => {})
   }
+}
+
+
+export interface DesktopWindowControlResult {
+  ok?: boolean
+  error?: string
+  minimized?: boolean
+  maximized?: boolean
+  frameless?: boolean
+  closed?: boolean
+}
+
+type PyWebViewApi = Record<string, unknown> & {
+  current_window_state?: () => Promise<DesktopWindowControlResult>
+  minimize_current_window?: () => Promise<DesktopWindowControlResult>
+  toggle_maximize_current_window?: () => Promise<DesktopWindowControlResult>
+  close_current_window?: () => Promise<DesktopWindowControlResult>
+}
+
+function readPyWebViewApi(): PyWebViewApi | null {
+  if (typeof window === 'undefined') return null
+  return ((window as any).pywebview?.api || null) as PyWebViewApi | null
+}
+
+function hasCurrentWindowControls(api: PyWebViewApi | null): api is PyWebViewApi {
+  return Boolean(api && typeof api.current_window_state === 'function')
+}
+
+async function waitForPyWebViewApi(timeoutMs = 700): Promise<PyWebViewApi | null> {
+  const existing = readPyWebViewApi()
+  if (hasCurrentWindowControls(existing)) return existing
+  if (typeof window === 'undefined') return null
+  return new Promise(resolve => {
+    let settled = false
+    let poll = 0
+    let timeout = 0
+    const finish = (value: PyWebViewApi | null) => {
+      if (settled) return
+      settled = true
+      window.clearInterval(poll)
+      window.clearTimeout(timeout)
+      window.removeEventListener('pywebviewready', onReady)
+      resolve(value)
+    }
+    const read = () => readPyWebViewApi()
+    const readReady = () => {
+      const api = read()
+      return hasCurrentWindowControls(api) ? api : null
+    }
+    const onReady = () => finish(readReady() || read())
+    poll = window.setInterval(() => {
+      const api = readReady()
+      if (api) finish(api)
+    }, 50)
+    timeout = window.setTimeout(() => finish(read()), timeoutMs)
+    window.addEventListener('pywebviewready', onReady)
+  })
+}
+
+async function invokeCurrentWindowControl(
+  method: keyof Pick<PyWebViewApi, 'current_window_state' | 'minimize_current_window' | 'toggle_maximize_current_window' | 'close_current_window'>,
+): Promise<DesktopWindowControlResult | null> {
+  const api = await waitForPyWebViewApi()
+  const fn = api?.[method]
+  if (typeof fn !== 'function') return null
+  try {
+    return await fn.call(api)
+  } catch {
+    return null
+  }
+}
+
+export function getCurrentDesktopWindowState(): Promise<DesktopWindowControlResult | null> {
+  return invokeCurrentWindowControl('current_window_state')
+}
+
+export function minimizeCurrentDesktopWindow(): Promise<DesktopWindowControlResult | null> {
+  return invokeCurrentWindowControl('minimize_current_window')
+}
+
+export function toggleMaximizeCurrentDesktopWindow(): Promise<DesktopWindowControlResult | null> {
+  return invokeCurrentWindowControl('toggle_maximize_current_window')
+}
+
+export async function closeCurrentDesktopWindow(): Promise<DesktopWindowControlResult | null> {
+  const result = await invokeCurrentWindowControl('close_current_window')
+  if (!result?.ok && typeof window !== 'undefined') {
+    try { window.close() } catch {}
+  }
+  return result
 }
 
 export type StudioSyncMessage =

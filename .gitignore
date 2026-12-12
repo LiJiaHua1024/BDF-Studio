@@ -17,6 +17,7 @@ models/
 external/
 artifacts/local_gpu/
 artifacts/gpu_studio_demo_work/
+artifacts/e2e_screenshots/desktop_chrome_qa/
 *.wav
 *.mp4
 .DS_Store

@@ -20,6 +20,12 @@ execFileSync(process.execPath, [
 
 const {
   parseSubWindowParams,
+  parseDesktopChromeMode,
+  isFramelessDesktopChrome,
+  getCurrentDesktopWindowState,
+  minimizeCurrentDesktopWindow,
+  toggleMaximizeCurrentDesktopWindow,
+  closeCurrentDesktopWindow,
   subWindowUrl,
   shouldSuppressDesktopShortcut,
 } = require(join(outDir, 'desktopBridge.js'))
@@ -40,6 +46,88 @@ test('parseSubWindowParams extracts desktop flag, allowed subwindow kind, and pr
     projectId: null,
     isDesktop: false,
   })
+})
+
+test('parseDesktopChromeMode distinguishes explicit frameless and native shell contracts', () => {
+  assert.equal(parseDesktopChromeMode('?desktop=1&chrome=frameless'), 'frameless')
+  assert.equal(parseDesktopChromeMode('?desktop=1&chrome=native'), 'native')
+  assert.equal(parseDesktopChromeMode('?desktop=1'), null)
+  assert.equal(parseDesktopChromeMode('?chrome=bogus'), null)
+  assert.equal(isFramelessDesktopChrome('?desktop=1&chrome=frameless'), true)
+  assert.equal(isFramelessDesktopChrome('?desktop=1&chrome=native'), false)
+  assert.equal(isFramelessDesktopChrome('?desktop=1'), false)
+})
+
+
+test('current-window control helpers invoke the exact pywebview bridge methods', async () => {
+  const calls = []
+  const state = { minimized: false, maximized: false }
+  const snapshot = extra => ({ ok: true, ...state, frameless: true, ...(extra || {}) })
+  global.window = {
+    location: { search: '?desktop=1&chrome=frameless' },
+    pywebview: {
+      api: {
+        current_window_state: async () => {
+          calls.push('state')
+          return snapshot()
+        },
+        minimize_current_window: async () => {
+          calls.push('minimize')
+          state.minimized = true
+          return snapshot()
+        },
+        toggle_maximize_current_window: async () => {
+          calls.push('toggle')
+          state.maximized = !state.maximized
+          state.minimized = false
+          return snapshot()
+        },
+        close_current_window: async () => {
+          calls.push('close')
+          return snapshot({ closed: true })
+        },
+      },
+    },
+    close: () => calls.push('window.close'),
+  }
+  try {
+    assert.equal((await getCurrentDesktopWindowState()).maximized, false)
+    assert.equal((await minimizeCurrentDesktopWindow()).minimized, true)
+    assert.equal((await toggleMaximizeCurrentDesktopWindow()).maximized, true)
+    assert.equal((await closeCurrentDesktopWindow()).closed, true)
+    assert.deepEqual(calls, ['state', 'minimize', 'toggle', 'close'])
+  } finally {
+    delete global.window
+  }
+})
+
+test('current-window helpers wait for delayed pywebview api method injection', async () => {
+  const calls = []
+  global.window = {
+    location: { search: '?desktop=1&chrome=frameless' },
+    pywebview: { api: {} },
+    setInterval,
+    clearInterval,
+    setTimeout,
+    clearTimeout,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    close: () => calls.push('window.close'),
+  }
+  try {
+    setTimeout(() => {
+      window.pywebview.api.current_window_state = async () => ({ ok: true, minimized: false, maximized: false, frameless: true })
+      window.pywebview.api.toggle_maximize_current_window = async () => {
+        calls.push('toggle')
+        return { ok: true, minimized: false, maximized: true, frameless: true }
+      }
+    }, 80)
+    const result = await toggleMaximizeCurrentDesktopWindow()
+    assert.equal(result.maximized, true)
+    assert.deepEqual(calls, ['toggle'])
+  } finally {
+    delete global.window
+  }
 })
 
 test('subWindowUrl encodes standalone subwindow URLs cleanly', () => {
