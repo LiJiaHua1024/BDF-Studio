@@ -13,12 +13,12 @@ import time
 import webbrowser
 import zipfile
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
@@ -44,6 +44,7 @@ from openace.core.audio_file_imports import (
     probe_audio_file,
     validate_audio_import_filename,
 )
+from openace.core.bounce import bounce_track_in_place
 from openace.core.builtin_templates import (
     build_builtin_project_template,
     builtin_project_template_catalog,
@@ -89,6 +90,8 @@ from openace.core.editing import split_note as split_note_operation
 from openace.core.editing import update_bus as update_bus_operation
 from openace.core.editing import update_effect as update_effect_operation
 from openace.core.editing import update_track as update_track_operation
+from openace.core.freeze import FrozenTrackLockError, validate_frozen_tracks
+from openace.core.freeze_ops import freeze_track, unfreeze_track
 from openace.core.fx_library import (
     apply_chain_to_project,
     delete_user_chain,
@@ -302,6 +305,15 @@ app.add_middleware(
 )
 app.mount("/renders", StaticFiles(directory=str(RENDERS)), name="renders")
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS)), name="uploads")
+
+
+@app.exception_handler(FrozenTrackLockError)
+async def frozen_track_error_as_validation_response(_request: Request, exc: FrozenTrackLockError):
+    # Atomic note/clip/effect endpoints mutate a fresh store object and rely on
+    # Project.save for the final invariant. Translate that client-correctable
+    # failure into 422; because ProjectStore.get returns a fresh document, the
+    # rejected mutation is never committed or left in shared memory.
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
 @app.on_event("startup")
 async def recover_interrupted_render_jobs():
     for recovered_job in render_service.recover_interrupted_jobs():
@@ -543,6 +555,11 @@ class PlaceMediaClipRequest(BaseModel):
     track_id: str | None = None
 
 
+class BounceInPlaceRequest(BaseModel):
+    clip_id: str | None = None
+    destination: Literal["replace", "new_track"] = "replace"
+
+
 class ConsolidateClipsRequest(BaseModel):
     clip_ids: list[str]
 
@@ -772,6 +789,7 @@ def get_project(project_id: str) -> Project:
 def validate_project_editing_invariants(project: Project) -> None:
     try:
         validate_project_routing(project)
+        validate_frozen_tracks(project)
         for track in project.tracks:
             automation_sources = [track.automation, *((clip.automation) for clip in track.vocal_clips or [])]
             for automation in automation_sources:
@@ -4074,6 +4092,99 @@ def _consolidation_payload(project: Project, results) -> dict:
         "track": first["track"],
         "clip": first["clip"],
         "media": first["media"],
+    }
+
+
+def _restore_project_tracks(project: Project, tracks: list[Track]) -> None:
+    project.tracks = tracks
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/freeze")
+def freeze_track_endpoint(project_id: str, track_id: str):
+    project = get_project(project_id)
+    try:
+        project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    original_tracks = [track.model_copy(deep=True) for track in project.tracks]
+    try:
+        track, clip, output = freeze_track(project, track_id, UPLOADS)
+        store.save(project)
+    except ValueError as exc:
+        _restore_project_tracks(project, original_tracks)
+        raise HTTPException(422, str(exc)) from exc
+    except Exception:
+        _restore_project_tracks(project, original_tracks)
+        raise
+    media = media_entry(output)
+    publish_media_library("created", media)
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "track": track.model_dump(mode="json"),
+        "clip": clip.model_dump(mode="json"),
+        "media": media,
+    }
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/unfreeze")
+def unfreeze_track_endpoint(project_id: str, track_id: str):
+    project = get_project(project_id)
+    try:
+        project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    original_tracks = [track.model_copy(deep=True) for track in project.tracks]
+    removed_clip_id = project.track(track_id).frozen.audio_clip_id if project.track(track_id).frozen else None
+    try:
+        track = unfreeze_track(project, track_id)
+        store.save(project)
+    except ValueError as exc:
+        _restore_project_tracks(project, original_tracks)
+        raise HTTPException(422, str(exc)) from exc
+    except Exception:
+        _restore_project_tracks(project, original_tracks)
+        raise
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "track": track.model_dump(mode="json"),
+        "removed_clip_id": removed_clip_id,
+    }
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/bounce-in-place")
+def bounce_in_place_endpoint(project_id: str, track_id: str, request: BounceInPlaceRequest):
+    project = get_project(project_id)
+    try:
+        project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    original_tracks = [track.model_copy(deep=True) for track in project.tracks]
+    try:
+        source_track, destination_track, clip, output = bounce_track_in_place(
+            project,
+            track_id,
+            UPLOADS,
+            clip_id=request.clip_id,
+            destination=request.destination,
+        )
+        store.save(project)
+    except ValueError as exc:
+        _restore_project_tracks(project, original_tracks)
+        raise HTTPException(422, str(exc)) from exc
+    except Exception:
+        _restore_project_tracks(project, original_tracks)
+        raise
+    media = media_entry(output)
+    publish_media_library("created", media)
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "source_track": source_track.model_dump(mode="json"),
+        "track": destination_track.model_dump(mode="json"),
+        "clip": clip.model_dump(mode="json"),
+        "media": media,
     }
 
 

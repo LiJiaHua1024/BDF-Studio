@@ -29,6 +29,7 @@ import { chordTrack, renderChordPlaybackBuffer } from './chords'
 import { tr, useI18n } from './i18n'
 import { videoTrack } from './video'
 import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
+import { frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
 import { createStudioSyncChannel, desktopSessionToken, isDesktopWebView, openSubWindow, parseSubWindowParams, resolveDesktopClose, shouldSuppressDesktopShortcut, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
 import { FIRST_RUN_WELCOME_DISMISSED_KEY, isBlankDefaultProject, shouldShowFirstRunTemplateWizard, builtinTemplateName } from './welcomeTemplates'
 import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from './shortcuts'
@@ -1521,7 +1522,7 @@ export default function App() {
     const timer = window.setTimeout(() => {
       void (async () => {
         for (const track of project.tracks) {
-          if (track.type !== 'vocal' || !track.notes.length) continue
+          if (track.type !== 'vocal' || track.frozen || !track.notes.length) continue
           const fingerprint = vocalRenderInputHash(project, track)
           const stale = !track.render_path || vocalRenderIsStale(project, track)
           if (!stale || hasFreshIndependentVocalRender(project, track)) {
@@ -1572,6 +1573,11 @@ export default function App() {
     if (!current) return
     const next = clone(current)
     mutator(next)
+    const frozenViolation = frozenTrackLockViolation(current, next)
+    if (frozenViolation) {
+      setError(tr('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: frozenViolation.name }))
+      return
+    }
     next.updated_at = skipSave ? current.updated_at : Date.now() / 1000
     if (!transient) {
       const now = performance.now()
@@ -2897,16 +2903,42 @@ export default function App() {
     const renderedTracks = targetProject.tracks
       .map(track => {
         const clipPaths = new Set((track.clips || []).map(clip => clip.path))
-        const sources: VocalPlaybackSource[] = (track.clips || []).filter(clip => !clip.disabled).map(clip => ({
-          path: clip.path,
-          startTicks: clip.start_ticks || 0,
-          offsetTicks: clip.offset_ticks || 0,
-          durationTicks: clip.duration_ticks || null,
-          fadeInTicks: clip.fade_in_ticks || 0,
-          fadeOutTicks: clip.fade_out_ticks || 0,
-          gainDb: clip.gain_db || 0,
-          clip,
-        }))
+        const frozenFresh = frozenTrackIsFresh(targetProject, track)
+        const frozenCacheId = track.frozen?.audio_clip_id || null
+        const sources: VocalPlaybackSource[] = (track.clips || [])
+          .filter(clip => !clip.disabled && (!frozenCacheId || clip.id !== frozenCacheId || frozenFresh))
+          .map(clip => ({
+            path: clip.path,
+            startTicks: clip.start_ticks || 0,
+            offsetTicks: clip.offset_ticks || 0,
+            durationTicks: clip.duration_ticks || null,
+            fadeInTicks: clip.fade_in_ticks || 0,
+            fadeOutTicks: clip.fade_out_ticks || 0,
+            gainDb: clip.gain_db || 0,
+            clip,
+          }))
+        if (frozenFresh) {
+          const frozenClip = (track.clips || []).find(clip => clip.id === frozenCacheId)
+          if (!frozenClip) return { ...track, playbackSources: [] }
+          return {
+            ...track,
+            notes: [],
+            midi_clips: [],
+            effects: [],
+            room_x: 0,
+            room_distance: 0,
+            playbackSources: [{
+              path: frozenClip.path,
+              startTicks: 0,
+              offsetTicks: 0,
+              durationTicks: frozenClip.duration_ticks || null,
+              fadeInTicks: 0,
+              fadeOutTicks: 0,
+              gainDb: 0,
+              clip: frozenClip,
+            }],
+          }
+        }
         const independentVocalSources = independentVocalPlaybackSources(targetProject, track, independentMixPaths.get(track.id))
         if (independentVocalSources) sources.push(...independentVocalSources)
         else if (track.render_path && !clipPaths.has(track.render_path)) sources.push({ path: track.render_path, startTicks: 0, offsetTicks: 0, durationTicks: null, fadeInTicks: 0, fadeOutTicks: 0, gainDb: 0, clip: null })
@@ -3962,13 +3994,13 @@ export default function App() {
     }, false, false, 'video-volume')
   }
 
-  const adoptServerProject = useCallback((serverProject: Project) => {
+  const adoptServerProject = useCallback((serverProject: Project, undoBase?: Project) => {
     if (saveTimer.current) {
       window.clearTimeout(saveTimer.current)
       saveTimer.current = null
     }
     saveVersion.current += 1
-    const current = projectRef.current
+    const current = undoBase || projectRef.current
     if (current) {
       setPast(items => [...items.slice(-80), clone(current)])
       setFuture([])
@@ -3976,6 +4008,54 @@ export default function App() {
     setProjectRef(serverProject)
     rememberUndoSignature(serverProject)
   }, [setProjectRef, rememberUndoSignature])
+
+  const freezeTrack = useCallback(async (trackId: string) => {
+    const current = projectRef.current
+    if (!current) return
+    const undoBase = clone(current)
+    try {
+      await api.saveProject(current)
+      const response = await api.freezeTrack(current.id, trackId)
+      adoptServerProject(response.project, undoBase)
+      applyLoopFromProject(response.project)
+    } catch (error: any) {
+      const message = error?.message || String(error)
+      setError(message)
+      throw error
+    }
+  }, [adoptServerProject, applyLoopFromProject])
+
+  const unfreezeTrack = useCallback(async (trackId: string) => {
+    const current = projectRef.current
+    if (!current) return
+    const undoBase = clone(current)
+    try {
+      await api.saveProject(current)
+      const response = await api.unfreezeTrack(current.id, trackId)
+      adoptServerProject(response.project, undoBase)
+      applyLoopFromProject(response.project)
+    } catch (error: any) {
+      const message = error?.message || String(error)
+      setError(message)
+      throw error
+    }
+  }, [adoptServerProject, applyLoopFromProject])
+
+  const bounceInPlace = useCallback(async (trackId: string, clipId: string | null, destination: 'replace' | 'new_track') => {
+    const current = projectRef.current
+    if (!current) return
+    const undoBase = clone(current)
+    try {
+      await api.saveProject(current)
+      const response = await api.bounceInPlace(current.id, trackId, { clip_id: clipId, destination })
+      adoptServerProject(response.project, undoBase)
+      applyLoopFromProject(response.project)
+    } catch (error: any) {
+      const message = error?.message || String(error)
+      setError(message)
+      throw error
+    }
+  }, [adoptServerProject, applyLoopFromProject])
 
   function patchRoomSize(roomSize: 'studio_8' | 'choir_16' | 'church_30') {
     updateProject(next => {
@@ -4178,6 +4258,9 @@ export default function App() {
           onPatchTrack={patchTrack}
           onCreateVocalDoubles={createVocalDoubles}
           onCreateHarmony={createHarmony}
+          onFreezeTrack={freezeTrack}
+          onUnfreezeTrack={unfreezeTrack}
+          onBounceInPlace={bounceInPlace}
           updateProject={updateProject}
           getTrackLevel={getTrackLevel}
           getMasterLevel={getMasterLevel}
@@ -4320,6 +4403,7 @@ export default function App() {
             onScoreSelectionChange={setArrangementScoreSelection}
             voicePlacement={voicePlacement}
             onVoicePlacementChange={setVoicePlacement}
+            onBounceInPlace={bounceInPlace}
           />
           {contextualClipEditorVisible ? (() => {
             const clipHeaderPrefix = (

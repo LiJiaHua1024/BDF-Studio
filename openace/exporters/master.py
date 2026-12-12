@@ -20,6 +20,7 @@ from openace.core.chords import render_chord_track_audio
 from openace.core.crossfade import apply_automatic_crossfades
 from openace.core.effects import apply_effect_chain, apply_room_effect
 from openace.core.expression import _seconds_to_ticks_array
+from openace.core.freeze import frozen_track_is_fresh, resolve_media_path
 from openace.core.midi_clips import control_value_at, midi_crossfade_intervals
 from openace.core.models import AudioClip, EnvelopePoint, Project, project_master_volume
 from openace.core.platform_utils import (
@@ -600,6 +601,28 @@ def _accumulate_timeline_buffer(combined: np.ndarray | None, chunk: np.ndarray, 
     return combined
 
 
+def _frozen_cache_buffer(project: Project, track, sample_rate: int, apply_track_mixdown: bool) -> tuple[np.ndarray, int] | None:
+    """Decode an authoritative fresh freeze cache without reapplying baked effects."""
+    if not frozen_track_is_fresh(project, track):
+        return None
+    state = track.frozen
+    if state is None:
+        return None
+    path = resolve_media_path(state.audio_path)
+    if not path.exists():
+        return None
+    try:
+        data, source_rate = read_audio(path)
+    except Exception:
+        return None
+    if source_rate != sample_rate:
+        data = resample_linear(data, source_rate, sample_rate)
+    if data.ndim == 1:
+        data = data[:, None]
+    processed = _apply_track_mix(project, track, data, sample_rate) if apply_track_mixdown else data
+    return processed.astype(np.float32, copy=False), sample_rate
+
+
 def _track_audio_buffers(
     project: Project,
     track,
@@ -609,6 +632,9 @@ def _track_audio_buffers(
     preserve_tail: bool = True,
 ) -> list[tuple[np.ndarray, int]]:
     """Decode one track's render/clips into unified timeline-positioned export buffers."""
+    frozen = _frozen_cache_buffer(project, track, sample_rate, apply_track_mixdown)
+    if frozen is not None:
+        return [frozen]
     buffers: list[tuple[np.ndarray, int]] = []
     midi_buffer = _midi_track_buffer(project, track, sample_rate, apply_track_mixdown, preserve_tail=preserve_tail) if clip_ids is None else None
     if midi_buffer is not None:
@@ -636,7 +662,12 @@ def _track_audio_buffers(
         render_path = _resolve(track.render_path)
         if str(render_path) not in clip_paths:
             sources.append((render_path, None, None))
-    sources.extend((_resolve(clip.path), clip, None) for clip in track.clips if not clip.disabled and (clip_ids is None or clip.id in clip_ids))
+    frozen_clip_id = track.frozen.audio_clip_id if getattr(track, "frozen", None) is not None else None
+    sources.extend(
+        (_resolve(clip.path), clip, None)
+        for clip in track.clips
+        if not clip.disabled and clip.id != frozen_clip_id and (clip_ids is None or clip.id in clip_ids)
+    )
     for path, clip, vocal_source_start_ticks in sources:
         if not path.exists():
             continue

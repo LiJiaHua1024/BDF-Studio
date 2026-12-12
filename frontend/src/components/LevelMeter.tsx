@@ -14,7 +14,10 @@ export default function LevelMeter(props: Props) {
   useEffect(() => {
     let raf = 0
     let smoothed = 0
-    const tick = () => {
+    let lastPaint = 0
+    const paint = (time = performance.now()) => {
+      if (time - lastPaint < 24) return
+      lastPaint = time
       const raw = Math.max(0, Math.min(1, getLevelRef.current()))
       smoothed = raw > smoothed ? raw : smoothed * 0.84
       const width = Math.pow(smoothed, 0.68)
@@ -26,10 +29,21 @@ export default function LevelMeter(props: Props) {
         fill.classList.toggle('hot', isHot)
         fill.classList.toggle('warm', isWarm)
       }
+    }
+    const tick = (time: number) => {
+      paint(time)
       raf = requestAnimationFrame(tick)
     }
+    paint()
     raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
+    // Popup windows can lose rAF delivery when focus returns to the main window.
+    // The interval fallback keeps mirrored meters truthful there; the paint gate
+    // prevents duplicate work while the window is active.
+    const timer = window.setInterval(() => paint(), 100)
+    return () => {
+      cancelAnimationFrame(raf)
+      window.clearInterval(timer)
+    }
   }, [])
 
   if (props.compact) {

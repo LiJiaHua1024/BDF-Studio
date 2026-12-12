@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from openace.core.freeze import validate_frozen_tracks
 from openace.core.instruments import validate_instrument_name
 from openace.core.models import (
     CLIP_VOCAL_CONTROL_LANES,
@@ -45,6 +46,7 @@ AUTOMATION_KEYS = {"pitch_cents", "dynamic", "air", "falsetto", "tension", "ener
 
 def validate_project(project: Project) -> None:
     validate_project_routing(project)
+    validate_frozen_tracks(project)
     for track in project.tracks:
         for automation in [track.automation, *[clip.automation for clip in track.vocal_clips or []]]:
             for point in automation.pitch_cents:

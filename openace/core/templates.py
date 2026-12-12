@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from openace.core.freeze import freeze_source_hash, validate_frozen_tracks
 from openace.core.models import Project, new_id
 from openace.core.platform_utils import (
     atomic_replace,
@@ -308,6 +309,13 @@ def _copy_zip_member(archive: zipfile.ZipFile, member: zipfile.ZipInfo, target: 
         raise ValueError(f"template package member is truncated or corrupt: {member.filename}")
 
 
+def _refresh_frozen_track_source_hashes(project: Project) -> None:
+    """Re-anchor generated freeze-cache locations after lossless template asset relocation."""
+    for track in project.tracks:
+        if track.frozen is not None:
+            track.frozen.source_hash = freeze_source_hash(track)
+
+
 def _required_project_media_paths(project: Project) -> list[str]:
     paths: list[str] = []
     if project.video_track.clip is not None:
@@ -401,6 +409,7 @@ class LocalTemplateLibrary:
             raise ValueError("template name must be non-empty")
         template_description = _clean_text(description, "description", 500)
         template_tags = normalize_project_tags(tags or [])
+        validate_frozen_tracks(project)
         required = _required_project_media_paths(project)
         relative = [path for path in required if not Path(path).is_absolute()]
         if relative:
@@ -455,6 +464,7 @@ class LocalTemplateLibrary:
                     asset_name_by_path[raw] = asset_name_by_path[resolved]
             payload = _redact_absolute_strings(_rewrite_strings(payload, mapping))
             template_project = Project.model_validate(payload)
+            _refresh_frozen_track_source_hashes(template_project)
             template_project.save(temporary / "project.openace.json")
             now = time.time()
             metadata = {
@@ -502,6 +512,7 @@ class LocalTemplateLibrary:
         if not template_project_path.exists():
             raise ValueError("template project payload is missing")
         template_project = Project.load(template_project_path)
+        validate_frozen_tracks(template_project)
         project = Project.model_validate(template_project.model_dump(mode="json"))
         project.id = new_id("project")
         project.title = _clean_text(title or str(metadata.get("name") or "Template project"), "project title", 120) or "Template project"
@@ -528,6 +539,7 @@ class LocalTemplateLibrary:
                 mapping[_asset_uri(str(item["asset"]))] = str(destination)
             payload = _rewrite_strings(payload, mapping)
             project = Project.model_validate(payload)
+            _refresh_frozen_track_source_hashes(project)
             project.id = project.id
             project.touch()
             store.save(project)

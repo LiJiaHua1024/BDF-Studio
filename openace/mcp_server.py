@@ -24,6 +24,7 @@ from openace.core.audio_file_imports import (
     copy_audio_imports_to_uploads,
     place_imported_audio_file_batch,
 )
+from openace.core.bounce import bounce_track_in_place
 from openace.core.builtin_templates import (
     build_builtin_project_template,
     builtin_project_template_catalog,
@@ -41,6 +42,7 @@ from openace.core.chords import (
     update_chord_event,
 )
 from openace.core.consolidation import consolidate_project_clips
+from openace.core.freeze_ops import freeze_track, unfreeze_track
 from openace.core.fx_library import (
     apply_chain_to_project,
     chain_for_target,
@@ -1354,6 +1356,48 @@ def consolidate_clips(project_id: str, track_id: str, clip_ids: list[str]) -> st
     return dumps({"results": rows, "track": rows[0]["track"], "clip": rows[0]["clip"], "media": rows[0]["media"]})
 
 
+def bounce_in_place(project_id: str, track_id: str, clip_id: str | None = None, destination: str = "replace") -> str:
+    """Bounce a selected source clip or whole track into a standard editable PCM audio clip, either replacing in place or creating a new audio track."""
+    project = store.get(project_id)
+    project.track(track_id)
+    source_track, destination_track, clip, output = bounce_track_in_place(
+        project,
+        track_id,
+        DATA / "uploads",
+        clip_id=clip_id,
+        destination=destination,
+    )
+    save_and_notify(project)
+    media = core_media_entry(output)
+    notify_media(media, "created")
+    return dumps({
+        "source_track": source_track.model_dump(mode="json"),
+        "track": destination_track.model_dump(mode="json"),
+        "clip": clip.model_dump(mode="json"),
+        "media": media,
+    })
+
+
+def freeze_track_tool(project_id: str, track_id: str) -> str:
+    """Freeze a vocal, AI-instrument, or MIDI track into locked cached PCM while preserving its original editable source payload."""
+    project = store.get(project_id)
+    project.track(track_id)
+    track, clip, output = freeze_track(project, track_id, DATA / "uploads")
+    save_and_notify(project)
+    media = core_media_entry(output)
+    notify_media(media, "created")
+    return dumps({"track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json"), "media": media})
+
+
+def unfreeze_track_tool(project_id: str, track_id: str) -> str:
+    """Unfreeze a frozen track, remove its cache representation, and restore normal source editing."""
+    project = store.get(project_id)
+    project.track(track_id)
+    track = unfreeze_track(project, track_id)
+    save_and_notify(project)
+    return dumps({"track": track.model_dump(mode="json")})
+
+
 def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, pitch_semitones: float = 0.0, formant_semitones: float = 0.0, tempo_factor: float | None = None) -> str:
     """Analyze, normalize, reverse, pitch-shift, time-stretch, or tempo-align the exact visible segment of an arrangement audio clip."""
     project = store.get(project_id)
@@ -2024,6 +2068,9 @@ def build_mcp_server():
     mcp.tool()(upsert_audio_clip)
     mcp.tool()(process_clip)
     mcp.tool()(consolidate_clips)
+    mcp.tool()(bounce_in_place)
+    mcp.tool()(freeze_track_tool)
+    mcp.tool()(unfreeze_track_tool)
     mcp.tool()(warp_clip)
     mcp.tool()(clip_vocal_to_midi)
     mcp.tool()(set_clip_bpm)

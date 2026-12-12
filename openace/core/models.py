@@ -565,6 +565,32 @@ class InstrumentUnisonLayer(BaseModel):
     gain: float = Field(default=1.0, ge=0.0, le=2.0)
 
 
+class FrozenTrackState(BaseModel):
+    """Durable lightweight-render state for a frozen source track.
+
+    The original score/clips remain in the normal track fields. `source_hash`
+    locks those baked inputs while mixer/routing fields stay live; `context_hash`
+    detects tempo/room-context changes that make the PCM cache stale.
+    """
+
+    audio_path: str
+    audio_clip_id: str
+    sample_rate: int = Field(default=48000, gt=0)
+    duration_ticks: int = Field(gt=0)
+    source_hash: str
+    context_hash: str
+    frozen_at: float = Field(default_factory=time.time)
+    baked: list[str] = Field(default_factory=lambda: ["source_render", "room_effect", "insert_effects"])
+    not_baked: list[str] = Field(default_factory=lambda: [
+        "track_mute",
+        "track_solo",
+        "track_volume",
+        "track_pan",
+        "track_volume_pan_automation",
+        "send_bus_master_processing",
+    ])
+
+
 class Track(BaseModel):
     id: str = Field(default_factory=lambda: new_id("track"))
     name: str
@@ -617,6 +643,7 @@ class Track(BaseModel):
     render_fingerprint: str | None = None
     vocal_render_mode: Literal["clip_local", "whole_track"] | None = None
     vocal_control_mode: Literal["auto", "score", "melody"] = "auto"
+    frozen: FrozenTrackState | None = None
 
     @model_validator(mode="after")
     def unison_invariants(self):
@@ -1289,6 +1316,9 @@ class Project(BaseModel):
 
         ensure_vocal_clip_integrity(self)
         validate_project_routing(self)
+        from openace.core.freeze import validate_frozen_tracks
+
+        validate_frozen_tracks(self)
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = self.dump_json() + "\n"
         temporary_name = None

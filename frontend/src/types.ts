@@ -297,6 +297,18 @@ export interface InstrumentUnisonLayer {
   gain: number
 }
 
+export interface FrozenTrackState {
+  audio_path: string
+  audio_clip_id: string
+  sample_rate: number
+  duration_ticks: number
+  source_hash: string
+  context_hash: string
+  frozen_at: number
+  baked?: string[]
+  not_baked?: string[]
+}
+
 export interface Track {
   id: string
   name: string
@@ -345,6 +357,7 @@ export interface Track {
   render_fingerprint?: string | null
   vocal_render_mode?: 'clip_local' | 'whole_track' | null
   vocal_control_mode?: 'auto' | 'score' | 'melody'
+  frozen?: FrozenTrackState | null
 }
 
 export type GridSnapMode = 'fixed' | 'auto-narrow' | 'auto-medium' | 'auto-wide' | 'off'

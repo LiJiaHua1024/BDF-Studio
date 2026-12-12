@@ -25,6 +25,7 @@ from openace.core.audio_file_imports import (
     copy_audio_imports_to_uploads,
     place_imported_audio_file_batch,
 )
+from openace.core.bounce import bounce_track_in_place
 from openace.core.builtin_templates import (
     build_builtin_project_template,
     builtin_project_template_catalog,
@@ -42,6 +43,7 @@ from openace.core.chords import (
     update_chord_event,
 )
 from openace.core.consolidation import consolidate_project_clips
+from openace.core.freeze_ops import freeze_track, unfreeze_track
 from openace.core.fx_library import (
     apply_chain_to_project,
     chain_for_target,
@@ -1350,6 +1352,57 @@ def cmd_consolidate_clips(args) -> None:
     emit({"results": rows, "track": rows[0]["track"], "clip": rows[0]["clip"], "media": rows[0]["media"]})
 
 
+def cmd_bounce_in_place(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    project.track(args.track)
+    try:
+        source_track, destination_track, clip, output = bounce_track_in_place(
+            project,
+            args.track,
+            DATA / "uploads",
+            clip_id=args.clip,
+            destination=args.destination,
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    media = core_media_entry(output)
+    notify_media(media, "created")
+    emit({
+        "source_track": source_track.model_dump(mode="json"),
+        "track": destination_track.model_dump(mode="json"),
+        "clip": clip.model_dump(mode="json"),
+        "media": media,
+    })
+
+
+def cmd_freeze_track(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    project.track(args.track)
+    try:
+        track, clip, output = freeze_track(project, args.track, DATA / "uploads")
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    media = core_media_entry(output)
+    notify_media(media, "created")
+    emit({"track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json"), "media": media})
+
+
+def cmd_unfreeze_track(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    project.track(args.track)
+    try:
+        track = unfreeze_track(project, args.track)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit({"track": track.model_dump(mode="json")})
+
+
 def cmd_process_clip(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -2424,6 +2477,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("track", help="compatibility anchor track id; selection is still resolved project-wide")
     p.add_argument("clip_ids", help="comma-separated clip ids; ids may span audio/accompaniment tracks")
     p.set_defaults(func=cmd_consolidate_clips)
+
+    p = sub.add_parser("bounce-in-place")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("--clip", help="optional source clip id; omit to bounce the whole track")
+    p.add_argument("--destination", choices=["replace", "new_track"], default="replace")
+    p.set_defaults(func=cmd_bounce_in_place)
+
+    p = sub.add_parser("freeze-track")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.set_defaults(func=cmd_freeze_track)
+
+    p = sub.add_parser("unfreeze-track")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.set_defaults(func=cmd_unfreeze_track)
 
     p = sub.add_parser("process-clip")
     p.add_argument("project")

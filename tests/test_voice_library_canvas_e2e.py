@@ -186,9 +186,8 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             page.wait_for_selector(".voice-placement-hint", timeout=3000)
             assert "Click a vocal lane or empty canvas" in (page.locator(".voice-placement-hint").text_content() or "")
             canvas.click(position={"x": 900, "y": 42})
-            page.wait_for_timeout(600)
-            assert page.locator(".voice-placement-hint").count() == 0
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            page.wait_for_selector(".voice-placement-hint", state="detached", timeout=4000)
+            saved = wait_project_condition(base, project.id, lambda payload: len(payload["tracks"][0]["vocal_clips"]) == 2)
             lead = saved["tracks"][0]
             assert len(lead["vocal_clips"]) == 2
             clicked_clip = sorted(lead["vocal_clips"], key=lambda clip: clip["start_ticks"])[-1]
@@ -213,8 +212,7 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             page.wait_for_selector(".voice-library-card", timeout=3000)
             page.locator(".voice-library-card", has_text="Bella").first.click()
             canvas.click(position={"x": 820, "y": 214})
-            page.wait_for_timeout(600)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = wait_project_condition(base, project.id, lambda payload: len(payload["tracks"]) == 4)
             assert len(saved["tracks"]) == 4
             clicked_track = saved["tracks"][-1]
             assert clicked_track["type"] == "vocal"

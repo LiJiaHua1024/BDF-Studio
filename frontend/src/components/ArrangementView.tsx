@@ -6,6 +6,7 @@ import { tStatus, tr, useI18n } from '../i18n'
 import { DawKnob, DawSelect, SegmentedControl } from './daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
 import type { ArrangementScoreSelection, AudioClip, MidiClip, Note, Project, RenderJob, TimelineState, Track, VocalClip, WarpMarker } from '../types'
+import { frozenTrackIsFresh } from '../freeze'
 import { gridStepTicks, snapTicksToStep, sliceMidiControllerCurves, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
@@ -451,6 +452,7 @@ interface Props {
   onScoreSelectionChange?(selection: ArrangementScoreSelection | null): void
   voicePlacement?: { id: string; name: string; path: string } | null
   onVoicePlacementChange?(voice: { id: string; name: string; path: string } | null): void
+  onBounceInPlace?(trackId: string, clipId: string | null, destination: 'replace' | 'new_track'): Promise<void>
 }
 
 interface DragState {
@@ -995,6 +997,8 @@ export default function ArrangementView(props: Props) {
       props.project.tracks.forEach((track, index) => {
         const y = RULER_HEIGHT + index * ROW_HEIGHT
         const hasFx = (track.effects || []).length > 0
+        const frozenActive = frozenTrackIsFresh(props.project, track)
+        const frozenCacheId = track.frozen?.audio_clip_id || null
         ctx.fillStyle = track.solo ? 'rgba(245, 158, 11, 0.20)' : '#191b20'
         ctx.beginPath(); ctx.roundRect(21, y + 13, 22, 15, 4); ctx.fill()
         ctx.fillStyle = track.solo ? '#fde68a' : '#5f6573'
@@ -1007,6 +1011,20 @@ export default function ArrangementView(props: Props) {
         ctx.fillStyle = hasFx ? '#eef1f6' : '#5f6573'
         ctx.fillText('FX', 32, y + 43.5)
         ctx.textAlign = 'left'
+        if (track.frozen) {
+          ctx.fillStyle = frozenActive ? 'rgba(37, 125, 165, 0.92)' : 'rgba(154, 100, 31, 0.92)'
+          ctx.beginPath(); ctx.roundRect(45, y + 13, 15, 15, 4); ctx.fill()
+          ctx.strokeStyle = '#eef8ff'
+          ctx.lineWidth = 1.2
+          ctx.beginPath()
+          for (const angle of [0, Math.PI / 3, (2 * Math.PI) / 3]) {
+            const dx = Math.cos(angle) * 4.2
+            const dy = Math.sin(angle) * 4.2
+            ctx.moveTo(52.5 - dx, y + 18.5 - dy)
+            ctx.lineTo(52.5 + dx, y + 18.5 + dy)
+          }
+          ctx.stroke()
+        }
 
         const clipTop = y + 3
         const clipH = ROW_HEIGHT - 6
@@ -1014,7 +1032,7 @@ export default function ArrangementView(props: Props) {
         const bodyTop = clipTop + headerH
         const bodyH = clipH - headerH
 
-        if (track.type === 'vocal') {
+        if (track.type === 'vocal' && !frozenActive) {
           for (const group of vocalClipViews(track, ppq)) {
             const x = xForTick(group.start)
             const w = Math.max(10, ((group.end - group.start) / ppq) * pxPerBeat)
@@ -1089,7 +1107,7 @@ export default function ArrangementView(props: Props) {
             ctx.lineWidth = 1
           }
         }
-        for (const midiClip of track.midi_clips || []) {
+        for (const midiClip of (frozenActive ? [] : track.midi_clips || [])) {
           const x = xForTick(midiClip.start_ticks)
           const w = Math.max(14, (midiClip.duration_ticks / ppq) * pxPerBeat)
           if (x + w < LABEL_WIDTH || x > width) continue
@@ -1178,6 +1196,8 @@ export default function ArrangementView(props: Props) {
           ctx.lineWidth = 1
         }
         for (const clip of track.clips) {
+          const isFrozenCacheClip = Boolean(frozenCacheId && clip.id === frozenCacheId)
+          if (track.frozen && (frozenActive ? !isFrozenCacheClip : isFrozenCacheClip)) continue
           const duration = clip.duration_ticks || ppq * 8
           const x = xForTick(clip.start_ticks)
           const w = Math.max(14, (duration / ppq) * pxPerBeat)
@@ -1499,6 +1519,17 @@ export default function ArrangementView(props: Props) {
     return index >= 0 ? props.project.tracks[index] : undefined
   }
 
+  function hitAudioClipList(track: Track) {
+    const frozenActive = frozenTrackIsFresh(props.project, track)
+    const cacheId = track.frozen?.audio_clip_id || null
+    if (!track.frozen) return track.clips
+    return track.clips.filter(clip => frozenActive ? clip.id === cacheId : clip.id !== cacheId)
+  }
+
+  function frozenSourceHidden(track: Track) {
+    return frozenTrackIsFresh(props.project, track)
+  }
+
   function noteGroups(track: Track) {
     const groups: { start: number; end: number; noteIds: string[] }[] = []
     const sorted = [...track.notes].sort((a, b) => a.start_ticks - b.start_ticks)
@@ -1522,7 +1553,7 @@ export default function ArrangementView(props: Props) {
   function clipAt(track: Track, x: number) {
     // Hit testing must match canvas paint order: later clips are drawn on top,
     // so the visible/topmost overlapping clip receives the pointer first.
-    return [...track.clips].reverse().find(clip => {
+    return [...hitAudioClipList(track)].reverse().find(clip => {
       const duration = clipDuration(clip)
       const x1 = xForTick(clip.start_ticks)
       const x2 = x1 + Math.max(14, (duration / ppq) * pxPerBeat)
@@ -1531,7 +1562,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function midiClipAt(track: Track, x: number): MidiClip | undefined {
-    return [...(track.midi_clips || [])].reverse().find(clip => {
+    return [...(frozenSourceHidden(track) ? [] : track.midi_clips || [])].reverse().find(clip => {
       const x1 = xForTick(clip.start_ticks)
       const x2 = x1 + Math.max(14, (clip.duration_ticks / ppq) * pxPerBeat)
       return x >= x1 && x <= x2
@@ -1539,7 +1570,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function vocalClipAt(track: Track, x: number) {
-    return [...(track.vocal_clips || [])].reverse().find(clip => {
+    return [...(frozenSourceHidden(track) ? [] : track.vocal_clips || [])].reverse().find(clip => {
       const x1 = xForTick(clip.start_ticks)
       const x2 = x1 + Math.max(10, (clip.duration_ticks / ppq) * pxPerBeat)
       return x >= x1 && x <= x2
@@ -1547,7 +1578,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function vocalClipEdgeAt(track: Track, x: number) {
-    for (const clip of [...(track.vocal_clips || [])].reverse()) {
+    for (const clip of [...(frozenSourceHidden(track) ? [] : track.vocal_clips || [])].reverse()) {
       const x1 = xForTick(clip.start_ticks)
       const x2 = x1 + Math.max(10, (clip.duration_ticks / ppq) * pxPerBeat)
       if (Math.abs(x - x1) <= 6) return { clip, edge: 'left' as const }
@@ -1576,7 +1607,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function midiClipRightEdgeAt(track: Track, x: number): MidiClip | undefined {
-    return [...(track.midi_clips || [])].reverse().find(clip => {
+    return [...(frozenSourceHidden(track) ? [] : track.midi_clips || [])].reverse().find(clip => {
       const x1 = xForTick(clip.start_ticks)
       const x2 = x1 + Math.max(14, (clip.duration_ticks / ppq) * pxPerBeat)
       return Math.abs(x - x2) <= 6
@@ -1588,7 +1619,7 @@ export default function ArrangementView(props: Props) {
     const rowY = RULER_HEIGHT + trackIndex * ROW_HEIGHT
     if (y < rowY + 5 || y > rowY + 14) return null
     const hits: Array<{ clip: MidiClip; edge: 'in' | 'out'; position: number }> = []
-    for (const clip of [...(track.midi_clips || [])].reverse()) {
+    for (const clip of [...(frozenSourceHidden(track) ? [] : track.midi_clips || [])].reverse()) {
       const x1 = xForTick(clip.start_ticks)
       const width = Math.max(14, (clip.duration_ticks / ppq) * pxPerBeat)
       const x2 = x1 + width
@@ -1611,7 +1642,7 @@ export default function ArrangementView(props: Props) {
     const trackIndex = props.project.tracks.findIndex(item => item.id === track.id)
     const rowY = RULER_HEIGHT + trackIndex * ROW_HEIGHT
     if (y < rowY + 6 || y > rowY + 14) return null
-    for (const clip of [...track.clips].reverse()) {
+    for (const clip of [...hitAudioClipList(track)].reverse()) {
       const duration = clipDuration(clip)
       const x1 = xForTick(clip.start_ticks)
       const width = Math.max(14, (duration / ppq) * pxPerBeat)
@@ -1627,7 +1658,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function clipEdgeAt(track: Track, x: number) {
-    for (const clip of [...track.clips].reverse()) {
+    for (const clip of [...hitAudioClipList(track)].reverse()) {
       const duration = clipDuration(clip)
       const x1 = xForTick(clip.start_ticks)
       const x2 = x1 + Math.max(14, (duration / ppq) * pxPerBeat)
@@ -1638,6 +1669,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function noteGroupAt(track: Track, x: number) {
+    if (frozenSourceHidden(track)) return undefined
     return noteGroups(track).find(group => {
       const x1 = xForTick(group.start)
       const x2 = xForTick(group.end)
@@ -3795,6 +3827,52 @@ export default function ArrangementView(props: Props) {
     setMenu(null)
   }
 
+  function inspectFrozenSource(menuItem: { trackId: string; ticks?: number }) {
+    const track = props.project.tracks.find(item => item.id === menuItem.trackId)
+    if (!track?.frozen) return
+    if (track.type === 'midi' || track.type === 'ai_instrument') {
+      const clips = [...(track.midi_clips || [])].sort((a, b) => a.start_ticks - b.start_ticks)
+      const ticks = menuItem.ticks ?? 0
+      const clip = clips.find(item => ticks >= item.start_ticks && ticks < item.start_ticks + item.duration_ticks) || clips[0]
+      if (!clip) return
+      setClipEditorTarget(null)
+      selectMidiClipExclusive(track.id, clip.id)
+      props.onSelect(track.id)
+      props.onOpenEditor?.()
+      setMenu(null)
+      return
+    }
+    if (track.type === 'vocal') {
+      const clips = [...(track.vocal_clips || [])].sort((a, b) => a.start_ticks - b.start_ticks)
+      const ticks = menuItem.ticks ?? 0
+      const clip = clips.find(item => ticks >= item.start_ticks && ticks < item.start_ticks + item.duration_ticks) || clips[0]
+      if (!clip) return
+      setClipEditorTarget(null)
+      selectVocalClipExclusive(track.id, clip.id)
+      props.onSelect(track.id)
+      props.onOpenEditor?.()
+      setMenu(null)
+    }
+  }
+
+  async function bounceClipInPlace(menuItem: { trackId: string; clipId?: string | null; vocalClipId?: string | null; midiClipId?: string | null }, destination: 'replace' | 'new_track') {
+    const clipId = menuItem.clipId || menuItem.vocalClipId || menuItem.midiClipId || null
+    if (!clipId || !props.onBounceInPlace) return
+    setClipToolError('')
+    setClipToolNotice('')
+    setClipProcessing(`bounce-${destination}`)
+    try {
+      await props.onBounceInPlace(menuItem.trackId, clipId, destination)
+      setClipToolNotice(destination === 'replace' ? t('Bounced clip in place to editable PCM audio') : t('Bounced clip to a new audio track'))
+      setMenu(null)
+    } catch (error: any) {
+      const raw = error?.message || String(error)
+      setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+    } finally {
+      setClipProcessing('')
+    }
+  }
+
   async function consolidateClips(menuItem: { trackId: string; clipId: string | null }) {
     const items = operationClips(menuItem)
     setClipToolError('')
@@ -4824,7 +4902,7 @@ export default function ArrangementView(props: Props) {
   const arrangementViewportHeight = Math.min(arrangementContentHeight, 210)
   const menuTrack = menu ? props.project.tracks.find(item => item.id === menu.trackId) : undefined
   const copiedPartPasteProblem = menuTrack ? null : t('copy an arrangement clip or selected part first')
-  const midiArrangementMenu = Boolean(menuTrack && (menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument'))
+  const midiArrangementMenu = Boolean(menuTrack && (menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument') && !menu?.clipId)
   const vocalArrangementMenu = Boolean(menuTrack && menuTrack.type === 'vocal')
   const vocalClipMenu = Boolean(menu?.vocalClipId)
   const menuWidth = rangeSelection ? 232 : 204
@@ -4889,6 +4967,8 @@ export default function ArrangementView(props: Props) {
             {menu.clipId && <button onClick={() => toggleClipsDisabled(operationClips(menu))}>{operationClips(menu).every(item => item.clip.disabled) ? t('Enable clip') : t('Disable clip')} <span className="shortcut-hint">{bindingHint('arrangement.toggle-disabled')}</span></button>}
             {menu.clipId && <button onClick={() => splitClip(menu)}>{t('Split at cursor')}</button>}
             {menu.clipId && <button disabled={clipProcessing === 'consolidate'} title={t('Consolidate selected clips independently on their audio/accompaniment tracks into real PCM clips')} onClick={() => void consolidateClips(menu)}>{t('Consolidate')} <span className="shortcut-hint">{bindingHint('arrangement.consolidate')}</span></button>}
+            {menu.clipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'replace')}>{t('Bounce clip in place')}</button>}
+            {menu.clipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'new_track')}>{t('Bounce clip to new audio track')}</button>}
             {menu.clipId && <button aria-label={t('Copy')} title={`${t('Copy')} — ${bindingHint('arrangement.copy')}`} onClick={() => copyClip(menu)}>{t('Copy')} <span className="shortcut-hint">{bindingHint('arrangement.copy')}</span></button>}
             <button aria-label={t('Paste copied part at cursor')} disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || t('Paste the copied arrangement part as one atomic cross-type operation; Ctrl/⌘+V pastes at the playhead while hovering the arrangement')} onClick={() => void pasteCopiedPart(menu)}>{t('Paste copied part at cursor / keyboard playhead')} <span className="shortcut-hint">Ctrl/⌘+V</span></button>
             <button className="wide-menu-action" disabled={!(props.repaintRange.end > props.repaintRange.start)} onClick={() => { void rippleDeleteSelectedTimeRange() }}>{t('Ripple delete time range')}</button>
@@ -4896,6 +4976,7 @@ export default function ArrangementView(props: Props) {
             {menu.clipId && <button onClick={() => deleteClip(menu)}>{t('Delete')}</button>}
             {menu.clipId && <button onClick={() => rippleDeleteClip(menu)}>{t('Ripple delete')}</button>}
             {menu.clipId && <button className="wide-menu-action" onClick={() => rippleDeleteAcrossTracks(menu)}>{t('Ripple delete across tracks')}</button>}
+            {menu.clipId && menuTrack?.frozen?.audio_clip_id === menu.clipId && <button className="wide-menu-action" onClick={() => inspectFrozenSource(menu)}>{t('Inspect frozen source')}</button>}
             {menu.clipId && <button className="wide-menu-action" onClick={() => openClipEditor({ trackId: menu.trackId, clipId: menu.clipId! })}>{t('Open audio editor')}</button>}
           </>}
           {vocalClipMenu && <>
@@ -4912,6 +4993,8 @@ export default function ArrangementView(props: Props) {
             <button onClick={() => void duplicateVocalClip(menu)}>{t('Duplicate vocal clip')}</button>
             <button onClick={() => void deleteVocalClip(menu)}>{t('Delete vocal clip')}</button>
             <button onClick={() => void toggleVocalClipDisabled(menu)}>{vocalMenuClip(menu)?.clip.disabled ? t('Activate clip') : t('Deactivate clip')}</button>
+            {menu.vocalClipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'replace')}>{t('Bounce clip in place')}</button>}
+            {menu.vocalClipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'new_track')}>{t('Bounce clip to new audio track')}</button>}
           </>}
           {midiArrangementMenu && <>
             {menu.midiClipId && <button onClick={() => toggleMidiClipDisabled(menu)}>{midiMenuClip(menu)?.clip.disabled ? t('Enable MIDI clip') : t('Disable MIDI clip')}</button>}
@@ -4919,6 +5002,8 @@ export default function ArrangementView(props: Props) {
             <button aria-label={t('Paste copied part at cursor')} disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || t('Paste the copied arrangement part as one atomic cross-type operation; Ctrl/⌘+V pastes at the playhead while hovering the arrangement')} onClick={() => void pasteCopiedPart(menu)}>{t('Paste copied part at cursor / keyboard playhead')} <span className="shortcut-hint">Ctrl/⌘+V</span></button>
             {menu.midiClipId && <button onClick={() => duplicateMidiClip(menu)}>{t('Duplicate MIDI clip')}</button>}
             {menu.midiClipId && <button onClick={() => deleteMidiClip(menu)}>{t('Delete MIDI clip')}</button>}
+            {menu.midiClipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'replace')}>{t('Bounce clip in place')}</button>}
+            {menu.midiClipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'new_track')}>{t('Bounce clip to new audio track')}</button>}
             <button className="wide-menu-action" disabled={clipProcessing === 'midi-import'} title={t('Import a MIDI file as clip content at this arrangement position; destination project tempo remains authoritative')} onClick={() => void openMidiClipImport(menu)}>{clipProcessing === 'midi-import' ? t('Importing MIDI…') : t('Import MIDI as clip here')}</button>
           </>}
           {!midiArrangementMenu && menu.clipId && <div className="clip-color-menu" onClick={event => event.stopPropagation()}>

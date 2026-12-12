@@ -430,3 +430,48 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - Exported master/stem files plus the stem manifest for at least one routed project.
 - Windows build, WebView2 Runtime version, audio device/sample rate, monitor DPI, pywebview version, and whether AudioWorklet/limiter playback produced any console or runtime-log warnings.
 - Notes on perceived latency/alignment and any audible clicks. Do not treat fixture tones as proof of commercial ACE routing or DSP parity; they validate only the documented OpenACE DAG semantics.
+
+## M3.2 — track Freeze/Unfreeze and Bounce-in-Place
+
+Status: **Implemented on the work branch; not manually verified on Windows yet.** Linux validation covers additive schema/backward compatibility, source/context hash locking, atomic API validation, real PCM24 cache/bounce output, numerical master/stem equality without double-printed effects, mono-versus-stereo center-pan preservation, fallback for stale/corrupt caches, template asset relocation, API/CLI/MCP surfaces, production-Chromium freeze/re-freeze/unfreeze/bounce/undo/reload/playback-meter behavior, and Chinese copy. It cannot prove physical WebView2 audio-device latency, native audio output glitches, high-DPI menu feel, or perceptual parity with ACE's proprietary freeze/bounce workflow.
+
+### Freeze, lock, and live-mixer pass
+
+1. On Windows, create or open a project with a short MIDI clip, or an AI-instrument/vocal track that already has a fresh render. Freeze the track from the track menu.
+   - Expected: the arrangement representation becomes the baked waveform cache with a snowflake/frozen badge; the original score is not deleted; the operation persists after reload; the generated WAV is visible as real media rather than embedded project data.
+2. Try to edit/delete the frozen score or cache representation, then try ordinary mixer operations.
+   - Expected: source/effect/cache mutation is refused with a truthful frozen-track message and the saved project is unchanged; mute/solo, volume/pan, sends/output routing, and volume/pan automation remain editable live downstream controls.
+3. Play the frozen track while watching the Mixer meter.
+   - Expected: the cache audibly/visually plays through the normal downstream mix path once. There should be no doubled dry+processed sound, silence, or transport failure.
+4. Change project tempo or room context after freezing.
+   - Expected: the frozen badge/state becomes stale rather than pretending the old PCM still matches; playback falls back honestly to the live source path. Re-freezing uses the preserved source and returns to a fresh state. OpenACE does not time-stretch or rewrite frozen PCM in this bounded slice.
+5. Unfreeze the track.
+   - Expected: the original notes/clips/lyrics/automation become editable again, the cache clip disappears in the same undoable project mutation, and no duplicate source/cache pair remains active.
+
+### Bounce-in-place and destination-track pass
+
+1. Bounce one non-overlapping MIDI/audio clip in place from its arrangement menu.
+   - Expected: exactly that clip becomes a measured editable PCM audio clip at the same position/duration; overlapping unselected source material is not silently printed; the result can enter the normal audio editor and be split/faded/warped/processed.
+2. Bounce a whole source track in place and then to a new audio track.
+   - Expected: no original bounced notes/clips remain active in parallel with the PCM copy. New-track mode creates a real adjacent Audio track and copies the live fader/pan/mute/solo/room/insert/routing chain needed to keep downstream processing single, not doubled.
+3. Compare the audible result before/after bounce on a project using insert effects and a non-default fader/pan.
+   - Expected: clip gain/fades/crossfades and source/instrument audio are printed, but track room/insert effects and fader/pan/routing are not baked into the PCM; they remain live so the project does not double-process. Processing history on the clip states this boundary explicitly.
+4. Exercise Undo and Redo after freeze, unfreeze, selected bounce, and whole-track/new-track bounce, then reload.
+   - Expected: each server-adopted operation is one coherent undoable project mutation; redo/reload state matches what the UI shows.
+5. Export master WAV and stems for fresh-frozen and bounced projects.
+   - Expected: offline export matches the playback routing decision, applies downstream routing/master processing once, and stems remain truthful per-source/pre-bus PCM. Mono source material must not become louder merely because freeze/bounce wrote a stereo file.
+
+### Chinese/localization and layout pass
+
+1. Switch the UI to Chinese and repeat freeze, stale/re-freeze, unfreeze, inspect frozen source, selected bounce, and whole-track/new-track bounce at narrow width/high DPI.
+   - Expected: menu/action/state copy is real Chinese, compact track/arrangement menus do not overflow, symbolic technical terms such as PCM may remain untranslated.
+2. Use the frozen-source inspection action.
+   - Expected: the preserved MIDI/vocal source opens in the real clip editor for inspection; the baked PCM is not misrepresented as editable score data.
+
+### Diagnostic evidence to collect for M3.2
+
+- Screen recordings of freeze → locked-edit refusal → live fader/mute edit → playback meter → tempo stale badge → re-freeze → unfreeze at 100% and at least one high-DPI scale.
+- Project JSON before/after freeze, bounce replace/new-track, undo, redo, and reload, plus the generated PCM media filenames.
+- Exported master/stem files for at least one frozen project and one bounced project; note sample rates/channel counts and any perceived level change.
+- Windows build, WebView2 Runtime version, audio device/sample rate, monitor DPI, pywebview version, browser console output, and `data\logs\openace.log` if playback or menu behavior differs from Linux Chromium validation.
+- Notes on audible clicks, level changes, or latency. Do not treat deterministic fixture audio as evidence of commercial ACE neural-render quality or proprietary freeze/bounce internals.

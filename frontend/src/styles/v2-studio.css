@@ -4433,3 +4433,43 @@
   font-size: 9.5px;
   line-height: 1.4;
 }
+
+.freeze-badge {
+  position: absolute;
+  right: -4px;
+  top: -4px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #dff6ff;
+  background: #257da5;
+  border: 1px solid rgba(230, 250, 255, 0.72);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+  z-index: 2;
+}
+
+.freeze-badge.stale {
+  color: #fff0c2;
+  background: #9a641f;
+  border-color: rgba(255, 218, 142, 0.78);
+}
+
+.track-freeze-state {
+  margin: 4px 7px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  font-size: 9.5px;
+  line-height: 1.25;
+  color: #cdeff8;
+  background: rgba(40, 130, 165, 0.16);
+  border: 1px solid rgba(96, 195, 224, 0.26);
+}
+
+.track-freeze-state.stale {
+  color: #ffe2a8;
+  background: rgba(158, 99, 26, 0.18);
+  border-color: rgba(226, 171, 79, 0.34);
+}

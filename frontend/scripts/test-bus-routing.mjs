@@ -216,6 +216,8 @@ test('playback, snapshot, mixer, and bilingual routing UI are structurally wired
   assert.match(subWindow, /getTrackLevel=\{getSyncedTrackLevel\}/)
   assert.match(subWindow, /message\.type === 'mixer_levels'/)
   assert.match(app, /type: 'mixer_levels'/)
+  const levelMeter = read('../src/components/LevelMeter.tsx')
+  assert.match(levelMeter, /window\.setInterval\(\(\) => paint\(\), 100\)/, 'popup-visible meters need an interval fallback when rAF is throttled')
 
   const zh = read('../src/i18n/zhCN/tracksMixer.ts')
   for (const text of ['添加总线', '重命名总线', '路由：{title}', '推子后发送电平', '会形成总线环路的目标已禁用']) {

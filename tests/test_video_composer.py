@@ -166,5 +166,5 @@ def test_video_composer_frontend_scroll_and_overlap_hit_contract():
     arrangement = Path("frontend/src/components/ArrangementView.tsx").read_text(encoding="utf-8")
     assert "element.scrollTop = element.scrollHeight" in monitor
     assert "ref={messagesRef}" in monitor
-    assert "return [...track.clips].reverse().find" in arrangement
-    assert "for (const clip of [...track.clips].reverse())" in arrangement
+    assert "return [...hitAudioClipList(track)].reverse().find" in arrangement
+    assert "for (const clip of [...hitAudioClipList(track)].reverse())" in arrangement

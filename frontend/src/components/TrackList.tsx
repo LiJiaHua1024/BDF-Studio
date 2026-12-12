@@ -1,11 +1,12 @@
 import { memo, useEffect, useRef, useState } from 'react'
-import { AudioWaveform, Heart, Info, Layers, Menu, Mic, MoreHorizontal, Music2, Plus, SlidersVertical, Sparkles, Volume2, VolumeX, X } from 'lucide-react'
+import { AudioWaveform, Heart, Info, Layers, Menu, Mic, MoreHorizontal, Music2, Plus, SlidersVertical, Snowflake, Sparkles, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
 import { formatChord, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
 import type { HarmonyGenerateOptions, HarmonyMode, LoudnessReading, Project, Track, VoiceLibraryState, VoiceProfile } from '../types'
 import { vocalRenderIsStale } from '../renderFingerprint'
+import { frozenTrackIsFresh } from '../freeze'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { SCALE_ROOT_NAMES, SCALE_TYPES, validScaleType } from '../scales'
 import { DawCheckbox, DawSelect, DawSlider } from './daw'
@@ -19,6 +20,9 @@ interface Props {
   onPatchTrack(trackId: string, patch: Partial<Track>): void
   onCreateVocalDoubles?(trackId: string, options: { count: number; similarity: number; randomize_user_pitch: boolean }): Promise<void>
   onCreateHarmony?(trackId: string, options: HarmonyGenerateOptions): Promise<void>
+  onFreezeTrack?(trackId: string): Promise<void>
+  onUnfreezeTrack?(trackId: string): Promise<void>
+  onBounceInPlace?(trackId: string, clipId: string | null, destination: 'replace' | 'new_track'): Promise<void>
   updateProject(mutator: (project: Project) => void, transient?: boolean): void
   getTrackLevel?(trackId: string): number
   getMasterLevel?(): number
@@ -90,7 +94,14 @@ function cloneTrackModel(track: Track, copiedName = false): Track {
   copy.render_path = null
   copy.render_revision = 0
   copy.render_fingerprint = null
-  copy.clips = copy.clips.map(clip => ({ ...clip, created_by_job_id: null, updated_by_job_id: null }))
+  const copiedFreezeClipId = copy.frozen?.audio_clip_id || null
+  copy.clips = copy.clips
+    .filter(clip => !copiedFreezeClipId || clip.id !== copiedFreezeClipId)
+    .map(clip => ({ ...clip, created_by_job_id: null, updated_by_job_id: null }))
+  // Duplicating a frozen lane creates a normal editable source track. The freeze
+  // cache identity remains exclusive to the original lane rather than pointing at
+  // regenerated clip ids or sharing hidden mutable state.
+  copy.frozen = null
   return copy
 }
 
@@ -278,6 +289,27 @@ function TrackList(props: Props) {
     }, false)
     markVoiceUsed(voice.id)
     props.onSelect(track.id)
+  }
+
+  async function runBounceAction(trackId: string, destination: 'replace' | 'new_track') {
+    if (!props.onBounceInPlace) return
+    try {
+      await props.onBounceInPlace(trackId, null, destination)
+      setMenu(null)
+    } catch {
+      // App surfaces the server error.
+    }
+  }
+
+  async function runFreezeAction(trackId: string, unfreeze = false) {
+    const callback = unfreeze ? props.onUnfreezeTrack : props.onFreezeTrack
+    if (!callback) return
+    try {
+      await callback(trackId)
+      setMenu(null)
+    } catch {
+      // App surfaces the truthful server error; keep the menu available for retry.
+    }
   }
 
   function focusTrackName(trackId: string) {
@@ -550,7 +582,7 @@ function TrackList(props: Props) {
   const menuIndex = menuTrack ? props.project.tracks.findIndex(track => track.id === menuTrack.id) : -1
   const menuSelection = menuTrack ? selectionForMenu(menuTrack.id) : []
   const menuWidth = 220
-  const menuHeight = 470
+  const menuHeight = 565
   const menuLeft = menu ? Math.max(6, Math.min(menu.x, window.innerWidth - menuWidth - 6)) : 0
   const menuTop = menu ? Math.max(6, Math.min(menu.y, window.innerHeight - menuHeight - 6)) : 0
 
@@ -761,6 +793,14 @@ function TrackList(props: Props) {
               {track.id === (selectionAnchorRef.current || props.selectedTrackId) && (
                 <span className="record-arm-dot" title={t('First selected track is armed for recording')} />
               )}
+              {track.frozen && (
+                <span
+                  className={`freeze-badge ${frozenTrackIsFresh(props.project, track) ? '' : 'stale'}`}
+                  title={frozenTrackIsFresh(props.project, track) ? t('Track is frozen; source editing is locked') : t('Frozen audio is stale because tempo or room context changed')}
+                >
+                  <Snowflake size={10} strokeWidth={2} aria-hidden="true" />
+                </span>
+              )}
               {vocalRenderIsStale(props.project, track) && (
                 <span className="stale-render-badge v2-stale-dot" title={t('Notes/expression/tempo/voice changed after this render')} />
               )}
@@ -880,6 +920,25 @@ function TrackList(props: Props) {
           <button disabled={menuSelection.length !== 1 || menuTrack.type !== 'vocal' || !menuTrack.notes.length || !props.onCreateHarmony} title={menuTrack.type !== 'vocal' ? t('Harmony generation requires a vocal track') : !menuTrack.notes.length ? t('Harmony generation requires notes') : t('Create one editable chord/scale-aware harmony vocal track')} onClick={() => openHarmonyPanel(menuTrack.id)}>{t('Create harmony…')}</button>
           <button disabled={menuSelection.length !== 1 || menuIndex <= 0} title={menuSelection.length !== 1 ? t('Move one track at a time') : undefined} onClick={() => moveTrack(menuTrack.id, -1)}>{t('Move up')}</button>
           <button disabled={menuSelection.length !== 1 || menuIndex < 0 || menuIndex >= props.project.tracks.length - 1} title={menuSelection.length !== 1 ? t('Move one track at a time') : undefined} onClick={() => moveTrack(menuTrack.id, 1)}>{t('Move down')}</button>
+          {(menuTrack.type === 'vocal' || menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument') && (
+            <button
+              disabled={menuSelection.length !== 1 || !props.onFreezeTrack}
+              title={menuTrack.frozen ? t('Render the preserved source again and replace the frozen cache') : t('Bake source audio and effects into a lightweight locked cache')}
+              onClick={() => void runFreezeAction(menuTrack.id)}
+            >
+              {menuTrack.frozen ? t('Re-freeze track') : t('Freeze track')}
+            </button>
+          )}
+          {menuTrack.frozen && (
+            <button disabled={menuSelection.length !== 1 || !props.onUnfreezeTrack} onClick={() => void runFreezeAction(menuTrack.id, true)}>{t('Unfreeze track')}</button>
+          )}
+          {menuTrack.frozen && (
+            <div className={`track-freeze-state ${frozenTrackIsFresh(props.project, menuTrack) ? '' : 'stale'}`}>
+              {frozenTrackIsFresh(props.project, menuTrack) ? t('Frozen — editing locked') : t('Frozen audio stale — re-freeze or unfreeze')}
+            </div>
+          )}
+          <button disabled={menuSelection.length !== 1 || !props.onBounceInPlace} title={t('Render the whole track source to a standard editable PCM audio clip on this lane')} onClick={() => void runBounceAction(menuTrack.id, 'replace')}>{t('Bounce track in place')}</button>
+          <button disabled={menuSelection.length !== 1 || !props.onBounceInPlace} title={t('Render the whole track source to a standard PCM clip on a new audio track with the same live mix chain')} onClick={() => void runBounceAction(menuTrack.id, 'new_track')}>{t('Bounce track to new audio track')}</button>
           <div className="track-menu-mixing" onClick={event => event.stopPropagation()}>
             <label>
               <span>{t('Volume')}</span>
