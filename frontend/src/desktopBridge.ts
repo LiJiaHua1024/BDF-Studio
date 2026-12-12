@@ -1,5 +1,5 @@
 import { api } from './api'
-import type { DesktopCapabilities, SubWindowKind } from './types'
+import type { DesktopCapabilities, DesktopFileDialogPayload, DesktopFileDialogResult, SubWindowKind } from './types'
 
 const VALID_SUBWINDOW_KINDS: ReadonlySet<string> = new Set(['mixer', 'video', 'setup', 'jobs'])
 
@@ -163,6 +163,10 @@ type PyWebViewApi = Record<string, unknown> & {
   minimize_current_window?: () => Promise<DesktopWindowControlResult>
   toggle_maximize_current_window?: () => Promise<DesktopWindowControlResult>
   close_current_window?: () => Promise<DesktopWindowControlResult>
+  open_file_dialog?: (payload: DesktopFileDialogPayload) => Promise<DesktopFileDialogResult>
+  save_file_dialog?: (payload: DesktopFileDialogPayload) => Promise<DesktopFileDialogResult>
+  reveal_path?: (path: string) => Promise<{ ok: boolean; path?: string; mode?: string; error?: string }>
+  resolve_close_request?: (action: 'close' | 'exit' | 'cancel') => Promise<{ ok: boolean; error?: string }>
 }
 
 function readPyWebViewApi(): PyWebViewApi | null {
@@ -205,17 +209,26 @@ async function waitForPyWebViewApi(timeoutMs = 700): Promise<PyWebViewApi | null
   })
 }
 
-async function invokeCurrentWindowControl(
-  method: keyof Pick<PyWebViewApi, 'current_window_state' | 'minimize_current_window' | 'toggle_maximize_current_window' | 'close_current_window'>,
-): Promise<DesktopWindowControlResult | null> {
+async function invokePyWebViewMethod<T>(method: string, ...args: unknown[]): Promise<T | null> {
   const api = await waitForPyWebViewApi()
   const fn = api?.[method]
   if (typeof fn !== 'function') return null
   try {
-    return await fn.call(api)
+    return await (fn as (...values: unknown[]) => Promise<T>).apply(api, args)
   } catch {
     return null
   }
+}
+
+async function invokeCurrentWindowControl(
+  method: 'current_window_state' | 'minimize_current_window' | 'toggle_maximize_current_window' | 'close_current_window',
+): Promise<DesktopWindowControlResult | null> {
+  return invokePyWebViewMethod<DesktopWindowControlResult>(method)
+}
+
+export function desktopSessionToken(): string {
+  if (typeof window === 'undefined') return ''
+  return String((window as any).pywebview?.token || '')
 }
 
 export function getCurrentDesktopWindowState(): Promise<DesktopWindowControlResult | null> {
@@ -236,6 +249,49 @@ export async function closeCurrentDesktopWindow(): Promise<DesktopWindowControlR
     try { window.close() } catch {}
   }
   return result
+}
+
+async function desktopFileDialog(kind: 'open' | 'save', payload: DesktopFileDialogPayload): Promise<DesktopFileDialogResult | null> {
+  const direct = await invokePyWebViewMethod<DesktopFileDialogResult>(kind === 'open' ? 'open_file_dialog' : 'save_file_dialog', payload)
+  if (direct) return direct
+  if (!isDesktopWebView()) return null
+  try {
+    return kind === 'open'
+      ? await api.openDesktopFileDialog(payload, desktopSessionToken())
+      : await api.saveDesktopFileDialog(payload, desktopSessionToken())
+  } catch {
+    return null
+  }
+}
+
+export function openDesktopFileDialog(payload: DesktopFileDialogPayload): Promise<DesktopFileDialogResult | null> {
+  return desktopFileDialog('open', payload)
+}
+
+export function saveDesktopFileDialog(payload: DesktopFileDialogPayload): Promise<DesktopFileDialogResult | null> {
+  return desktopFileDialog('save', payload)
+}
+
+export async function revealDesktopPath(path: string): Promise<{ ok: boolean; path?: string; mode?: string; error?: string } | null> {
+  const direct = await invokePyWebViewMethod<{ ok: boolean; path?: string; mode?: string; error?: string }>('reveal_path', path)
+  if (direct) return direct
+  if (!isDesktopWebView()) return null
+  try {
+    return await api.revealDesktopPath(path, desktopSessionToken())
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+export async function resolveDesktopClose(action: 'close' | 'exit' | 'cancel'): Promise<{ ok: boolean; error?: string } | null> {
+  const direct = await invokePyWebViewMethod<{ ok: boolean; error?: string }>('resolve_close_request', action)
+  if (direct) return direct
+  if (!isDesktopWebView()) return null
+  try {
+    return await api.resolveDesktopClose(action, desktopSessionToken())
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
 }
 
 export type StudioSyncMessage =

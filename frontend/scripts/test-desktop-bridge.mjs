@@ -26,6 +26,11 @@ const {
   minimizeCurrentDesktopWindow,
   toggleMaximizeCurrentDesktopWindow,
   closeCurrentDesktopWindow,
+  openDesktopFileDialog,
+  saveDesktopFileDialog,
+  revealDesktopPath,
+  resolveDesktopClose,
+  desktopSessionToken,
   subWindowUrl,
   shouldSuppressDesktopShortcut,
 } = require(join(outDir, 'desktopBridge.js'))
@@ -125,6 +130,50 @@ test('current-window helpers wait for delayed pywebview api method injection', a
     const result = await toggleMaximizeCurrentDesktopWindow()
     assert.equal(result.maximized, true)
     assert.deepEqual(calls, ['toggle'])
+  } finally {
+    delete global.window
+  }
+})
+
+
+test('native file dialog, reveal, and close-resolution helpers invoke exact pywebview bridge methods', async () => {
+  const calls = []
+  global.window = {
+    location: { search: '?desktop=1&chrome=frameless' },
+    pywebview: {
+      token: 'session-secret',
+      api: {
+        current_window_state: async () => ({ ok: true, minimized: false, maximized: false, frameless: true }),
+        open_file_dialog: async payload => {
+          calls.push(['open', payload])
+          return { ok: true, canceled: false, paths: ['/music/in.mid'], path: '/music/in.mid' }
+        },
+        save_file_dialog: async payload => {
+          calls.push(['save', payload])
+          return { ok: true, canceled: false, paths: ['/music/out.wav'], path: '/music/out.wav' }
+        },
+        reveal_path: async path => {
+          calls.push(['reveal', path])
+          return { ok: true, path, mode: 'select' }
+        },
+        resolve_close_request: async action => {
+          calls.push(['close', action])
+          return { ok: true }
+        },
+      },
+    },
+  }
+  try {
+    const openResult = await openDesktopFileDialog({ file_types: ['MIDI files (*.mid;*.midi)'] })
+    assert.equal(openResult.path, '/music/in.mid')
+    const saveResult = await saveDesktopFileDialog({ save_filename: 'song.wav' })
+    assert.equal(saveResult.path, '/music/out.wav')
+    assert.equal((await revealDesktopPath('/music/out.wav')).mode, 'select')
+    assert.equal((await resolveDesktopClose('cancel')).ok, true)
+    assert.equal(desktopSessionToken(), 'session-secret')
+    assert.deepEqual(calls.map(call => call[0]), ['open', 'save', 'reveal', 'close'])
+    assert.deepEqual(calls[0][1], { file_types: ['MIDI files (*.mid;*.midi)'] })
+    assert.deepEqual(calls[1][1], { save_filename: 'song.wav' })
   } finally {
     delete global.window
   }

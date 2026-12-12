@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from openace.desktop import desktop_error_html, desktop_splash_html
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/desktop_chrome_qa"
@@ -18,6 +18,7 @@ PYWEBVIEW_CONTROL_MOCK = """
 window.__openaceWindowState = { minimized: false, maximized: false };
 window.__openaceWindowCalls = [];
 window.pywebview = {
+  token: 'desktop-chrome-e2e-token',
   api: {
     current_window_state() {
       return Promise.resolve({ ok: true, ...window.__openaceWindowState, frameless: true });
@@ -40,6 +41,13 @@ window.pywebview = {
     open_window() { return Promise.resolve({ ok: true }); },
     close_window() { return Promise.resolve({ ok: true }); },
     set_title() { return Promise.resolve({ ok: true }); },
+    resolve_close_request(action) {
+      window.__openaceWindowCalls.push(`resolve:${action}`);
+      return Promise.resolve({ ok: true, closed: action !== 'cancel', cancelled: action === 'cancel' });
+    },
+    open_file_dialog() { return Promise.resolve({ ok: true, canceled: true, paths: [], path: null }); },
+    save_file_dialog() { return Promise.resolve({ ok: true, canceled: true, paths: [], path: null }); },
+    reveal_path(path) { return Promise.resolve({ ok: true, path, mode: 'select' }); },
   },
 };
 """
@@ -245,6 +253,265 @@ def test_frameless_subwindow_chrome_replaces_legacy_close_topbar(tmp_path):
                 assert setup_metrics["logButtons"] == 2, setup_metrics
                 setup.screenshot(path=str(ARTIFACTS / "frameless_setup_runtime_log.png"), full_page=True)
                 setup.close()
+            finally:
+                browser.close()
+    finally:
+        server.kill()
+        server.wait(timeout=5)
+
+
+
+
+
+
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_desktop_setup_update_hint_is_bilingual_and_nonblocking(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    server, base = _start_server(tmp_path)
+    try:
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 720, "height": 680})
+                page.add_init_script(PYWEBVIEW_CONTROL_MOCK)
+                update_payload = '{"status":"update_available","current_version":"0.2.1","latest_version":"0.3.0","html_url":"https://github.com/LiJiaHua1024/OpenACE/releases/tag/v0.3.0","checked_at":1}'
+                idle_payload = '{"status":"idle","current_version":"0.2.1","latest_version":null,"html_url":null,"checked_at":null}'
+                update_methods = []
+
+                def fulfill_update(route):
+                    update_methods.append(route.request.method)
+                    route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body=update_payload if route.request.method == "POST" else idle_payload,
+                    )
+
+                page.route("**/api/system/update-check*", fulfill_update)
+                started = time.time()
+                page.goto(f"{base}/?desktop=1&window=setup&chrome=frameless&lang=zh", wait_until="networkidle")
+                page.wait_for_selector(".sys-update-card", timeout=8000)
+                assert time.time() - started < 8
+                assert "POST" not in update_methods, "opening Setup must not contact GitHub before the manual check"
+                page.locator(".sys-update-check-btn").click()
+                page.wait_for_function("document.querySelector('.sys-update-card')?.textContent?.includes('0.3.0')", timeout=3000)
+                text = page.locator(".sys-update-card").inner_text()
+                assert "OpenACE 0.2.1" in text
+                assert "发现新版本 0.3.0" in text
+                link = page.locator(".sys-update-card a", has_text="0.3.0")
+                assert link.get_attribute("href") == "https://github.com/LiJiaHua1024/OpenACE/releases/tag/v0.3.0"
+                assert link.get_attribute("target") == "_blank"
+                assert "重新检查" in text
+                page.close()
+            finally:
+                browser.close()
+    finally:
+        server.kill()
+        server.wait(timeout=5)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_desktop_transport_project_import_uses_native_open_dialog(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    server, base = _start_server(tmp_path)
+    try:
+        project = httpx.post(f"{base}/api/projects", json={"title": "Native Import QA"}).json()
+        assert project["id"]
+        native_mock = PYWEBVIEW_CONTROL_MOCK + """
+window.pywebview.api.open_file_dialog = payload => {
+  window.__openaceWindowCalls.push(`open:${(payload.file_types || []).join('|')}`);
+  return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-import.mid'], path: '/tmp/native-import.mid' });
+};
+"""
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                page.add_init_script(native_mock)
+                import_requests = []
+
+                def fulfill_import(route):
+                    request = route.request
+                    import_requests.append({
+                        "token": request.headers.get("x-openace-desktop-token"),
+                        "payload": request.post_data_json,
+                    })
+                    route.fulfill(status=200, content_type="application/json", body=__import__('json').dumps(project))
+
+                page.route("**/api/desktop/import/project", fulfill_import)
+                page.goto(f"{base}/?desktop=1&chrome=frameless", wait_until="networkidle")
+                page.wait_for_selector(".import-menu-button", timeout=8000)
+                page.locator(".import-menu-button").click()
+                page.get_by_role("menuitem", name="MIDI / MusicXML").click()
+                page.wait_for_timeout(300)
+                assert import_requests, "desktop project import POST was not issued"
+                assert import_requests[0]["token"] == "desktop-chrome-e2e-token"
+                assert import_requests[0]["payload"]["path"] == "/tmp/native-import.mid"
+                assert import_requests[0]["payload"]["kind"] == "midi"
+                calls = page.evaluate("window.__openaceWindowCalls")
+                assert any(call.startswith("open:") and "*.mid" in call for call in calls), calls
+                page.close()
+            finally:
+                browser.close()
+    finally:
+        server.kill()
+        server.wait(timeout=5)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_desktop_export_button_uses_native_save_dialog_and_reveal(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    server, base = _start_server(tmp_path)
+    try:
+        project = httpx.post(f"{base}/api/projects", json={"title": "Native Export QA"}).json()
+        assert project["id"]
+        native_mock = PYWEBVIEW_CONTROL_MOCK + """
+window.pywebview.api.save_file_dialog = payload => {
+  window.__openaceWindowCalls.push(`save:${payload.save_filename}`);
+  return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-export'], path: '/tmp/native-export' });
+};
+window.pywebview.api.reveal_path = path => {
+  window.__openaceWindowCalls.push(`reveal:${path}`);
+  return Promise.resolve({ ok: true, path, mode: 'select' });
+};
+"""
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                page.add_init_script(native_mock)
+                export_requests = []
+
+                def fulfill_export(route):
+                    request = route.request
+                    export_requests.append({
+                        "token": request.headers.get("x-openace-desktop-token"),
+                        "payload": request.post_data_json,
+                    })
+                    route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body='{"ok":true,"path":"/tmp/native-export.wav","file_name":"native-export.wav","size":1234}',
+                    )
+
+                page.route("**/api/desktop/export", fulfill_export)
+                page.goto(f"{base}/?desktop=1&chrome=frameless", wait_until="networkidle")
+                page.wait_for_selector(".transport-bar", timeout=8000)
+                open_studio_tab(page, "export")
+                page.locator("button.export-button", has_text="WAV").click()
+                page.wait_for_selector(".desktop-export-result", timeout=5000)
+                assert export_requests, "desktop export POST was not issued"
+                assert export_requests[0]["token"] == "desktop-chrome-e2e-token"
+                assert export_requests[0]["payload"]["target_path"] == "/tmp/native-export.wav"
+                assert export_requests[0]["payload"]["fmt"] == "wav"
+                assert "save:Native Export QA.wav" in page.evaluate("window.__openaceWindowCalls")
+                page.locator(".desktop-export-result button").click()
+                page.wait_for_function("window.__openaceWindowCalls.includes('reveal:/tmp/native-export.wav')", timeout=3000)
+                page.close()
+            finally:
+                browser.close()
+    finally:
+        server.kill()
+        server.wait(timeout=5)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    server, base = _start_server(tmp_path)
+    try:
+        project = httpx.post(f"{base}/api/projects", json={"title": "Close Handshake QA"}).json()
+        assert project["id"]
+
+        def open_page(browser, lang=None):
+            page = browser.new_page(viewport={"width": 1400, "height": 860})
+            page.add_init_script(PYWEBVIEW_CONTROL_MOCK)
+            lang_query = f"&lang={lang}" if lang else ""
+            page.goto(f"{base}/?desktop=1&chrome=frameless{lang_query}", wait_until="networkidle")
+            page.wait_for_selector(".title-input", timeout=8000)
+            page.wait_for_function("typeof window.__openaceCloseRequested === 'function'", timeout=5000)
+            return page
+
+        def wait_saved_title(expected: str, timeout: float = 4.0) -> None:
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                if httpx.get(f"{base}/api/projects/{project['id']}").json()["title"] == expected:
+                    return
+                time.sleep(0.05)
+            raise AssertionError(f"project title did not reach {expected!r}")
+
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                clean = open_page(browser)
+                assert clean.evaluate("window.__openaceCloseRequested()") is True
+                clean.wait_for_function("window.__openaceWindowCalls.includes('resolve:close')", timeout=3000)
+                assert clean.locator(".desktop-close-modal").count() == 0
+                clean.close()
+
+                cancel = open_page(browser)
+                cancel.locator(".title-input").fill("Cancelled dirty title")
+                assert cancel.evaluate("window.__openaceCloseRequested()") is True
+                cancel.wait_for_selector(".desktop-close-modal", timeout=3000)
+                assert "unsaved changes" in cancel.locator(".desktop-close-modal").inner_text().lower()
+                cancel.locator(".desktop-close-modal .oa-btn:not(.primary):not(.danger)").last.click()
+                cancel.wait_for_function("window.__openaceWindowCalls.includes('resolve:cancel')", timeout=3000)
+                cancel.wait_for_selector(".desktop-close-modal", state="detached", timeout=3000)
+                wait_saved_title("Cancelled dirty title")
+                cancel.close()
+
+                chinese = open_page(browser, lang="zh")
+                chinese.locator(".title-input").fill("中文关闭标题")
+                assert chinese.evaluate("window.__openaceCloseRequested()") is True
+                chinese.wait_for_selector(".desktop-close-modal", timeout=3000)
+                modal_text = chinese.locator(".desktop-close-modal").inner_text()
+                assert "未保存的更改" in modal_text
+                assert "保存并退出" in modal_text
+                assert "不保存退出" in modal_text
+                assert "取消" in modal_text
+                chinese.keyboard.press("Escape")
+                chinese.wait_for_function("window.__openaceWindowCalls.includes('resolve:cancel')", timeout=3000)
+                wait_saved_title("中文关闭标题")
+                chinese.close()
+
+                save = open_page(browser)
+                save.locator(".title-input").fill("Saved close title")
+                assert save.evaluate("window.__openaceCloseRequested()") is True
+                save.wait_for_selector(".desktop-close-modal", timeout=3000)
+                save.locator(".desktop-close-modal .oa-btn.primary").click()
+                save.wait_for_function("window.__openaceWindowCalls.filter(call => call === 'resolve:close').length >= 1", timeout=5000)
+                deadline = time.time() + 4
+                saved_title = ""
+                while time.time() < deadline:
+                    saved_title = httpx.get(f"{base}/api/projects/{project['id']}").json()["title"]
+                    if saved_title == "Saved close title":
+                        break
+                    time.sleep(0.05)
+                assert saved_title == "Saved close title"
+                save.close()
+
+                discard = open_page(browser)
+                discard.locator(".title-input").fill("Discarded close title")
+                assert discard.evaluate("window.__openaceCloseRequested()") is True
+                discard.wait_for_selector(".desktop-close-modal", timeout=3000)
+                discard.locator(".desktop-close-modal .oa-btn.danger").click()
+                discard.wait_for_function("window.__openaceWindowCalls.includes('resolve:exit')", timeout=3000)
+                discard.wait_for_timeout(350)
+                assert httpx.get(f"{base}/api/projects/{project['id']}").json()["title"] == "Saved close title"
+                discard.close()
             finally:
                 browser.close()
     finally:

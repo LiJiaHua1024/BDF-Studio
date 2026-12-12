@@ -636,3 +636,57 @@
 .video-composer-generate:hover:not(:disabled) {
   background: var(--oa-accent-hover) !important;
 }
+
+.job-reveal-button,
+.desktop-export-result button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 23px;
+  margin-top: 7px;
+  padding: 0 8px;
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-sm);
+  background: var(--oa-bg-elevated);
+  color: var(--oa-text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.job-reveal-button:hover,
+.desktop-export-result button:hover {
+  background: var(--oa-bg-control);
+  color: var(--oa-text-primary);
+}
+
+.desktop-export-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 7px;
+  border: 1px solid rgba(71, 183, 120, 0.28);
+  border-radius: var(--oa-radius-sm);
+  background: rgba(35, 105, 72, 0.14);
+  color: var(--oa-text-secondary);
+  font-size: 10px;
+}
+
+.desktop-export-result > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-export-result button {
+  flex: none;
+  margin-top: 0;
+}
+
+.export-button:disabled {
+  opacity: 0.58;
+  cursor: wait;
+}

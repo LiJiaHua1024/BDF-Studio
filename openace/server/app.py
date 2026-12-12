@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hmac
 import json
 import os
 import re
@@ -15,7 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -58,6 +59,11 @@ from openace.core.chords import (
 )
 from openace.core.consolidation import consolidate_project_clips, consolidate_track_clips
 from openace.core.demo_projects import build_studio_demo_project
+from openace.core.desktop_files import (
+    copy_file_atomic,
+    validate_export_target,
+    validate_readable_file,
+)
 from openace.core.desktop_logging import (
     desktop_log_path,
     open_directory_in_file_manager,
@@ -191,7 +197,9 @@ from openace.core.unison import (
     unison_preset_snapshot,
     update_unison_voice,
 )
+from openace.core.update_check import GitHubUpdateChecker
 from openace.core.video import (
+    VIDEO_SUFFIXES,
     configure_video_track,
     detach_video_audio,
     import_video_clip,
@@ -255,6 +263,7 @@ instrument_library = InstrumentLibrary(INSTRUMENTS)
 template_library = LocalTemplateLibrary(TEMPLATES, TEMPLATE_INSTANCES)
 sample_library = LocalSampleLibrary(SAMPLES)
 bootstrap_manager = BootstrapInstallManager(ROOT, event_bus)
+update_checker = GitHubUpdateChecker()
 _desktop_window_manager: Any = None
 
 
@@ -281,6 +290,7 @@ async def recover_interrupted_render_jobs():
 @app.on_event("shutdown")
 async def shutdown_render_queue():
     await render_service.shutdown()
+    await asyncio.to_thread(bootstrap_manager.cancel)
 
 
 class SystemInstallStartRequest(BaseModel):
@@ -302,6 +312,97 @@ class DesktopWindowCloseRequest(BaseModel):
 
 class DesktopTitleRequest(BaseModel):
     title: str
+
+
+class DesktopFileDialogRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    directory: str = ""
+    allow_multiple: bool = False
+    save_filename: str = ""
+    file_types: list[str] = Field(default_factory=list)
+
+
+class DesktopRevealRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str
+
+
+class DesktopCloseResolveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: str
+
+
+class DesktopProjectImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str
+    path: str
+    general_midi: bool = False
+    musicxml_mode: str = "auto"
+    lyric_verse: str = ""
+
+
+class DesktopAudioClipImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    path: str
+    start_ticks: int = 0
+    track_id: str | None = None
+
+
+class DesktopAudioFilesImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    paths: list[str]
+    start_ticks: int = 0
+    track_id: str = ""
+
+
+class DesktopMidiClipImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    path: str
+    start_ticks: int = 0
+    track_id: str = ""
+
+
+class DesktopVideoImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    path: str
+    start_ticks: int = 0
+    replace: bool = False
+
+
+class DesktopExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    fmt: str
+    target_path: str
+    start_ticks: int | None = None
+    end_ticks: int | None = None
+    range_mode: str = "video"
+    file_type: str = "mp4"
+    video_codec: str = "h264"
+    audio_codec: str = "aac"
+    width: int | None = None
+    height: int | None = None
+    frame_rate: float | None = None
+    video_bitrate: str = "8M"
+    audio_bitrate: str = "320k"
+    use_source_codecs: bool = False
+    include_lyrics: bool = True
+    include_phonemes: bool = True
+    merge_tracks: bool = False
+    track_ids: str | None = None
 
 
 class CreateProjectRequest(BaseModel):
@@ -810,6 +911,46 @@ def system_open_log_directory() -> dict[str, Any]:
     return {"ok": True, "path": str(log_dir)}
 
 
+DESKTOP_FILE_TOKEN_HEADER = "x-openace-desktop-token"
+PROJECT_AUDIO_IMPORT_SUFFIXES = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
+DESKTOP_EXPORT_SUFFIXES = {
+    "wav": {".wav"},
+    "mp3": {".mp3"},
+    "flac": {".flac"},
+    "ogg": {".ogg"},
+    "stems": {".zip"},
+    "mp4": {".mp4"},
+    "video": {".mp4", ".mov", ".webm"},
+    "mid": {".mid"},
+    "lrc": {".lrc"},
+    "ustx": {".ustx"},
+    "ufdata": {".ufdata"},
+    "svp": {".svp"},
+    "vpr": {".vpr"},
+}
+
+
+def _desktop_file_manager(request: Request) -> Any:
+    if _desktop_window_manager is None:
+        raise HTTPException(503, "desktop WebView mode is not active")
+    token = getattr(_desktop_window_manager, "security_token", None)
+    if not token:
+        raise HTTPException(503, "desktop file-access token is unavailable")
+    if not hmac.compare_digest(request.headers.get(DESKTOP_FILE_TOKEN_HEADER, ""), str(token)):
+        raise HTTPException(403, "missing or invalid desktop file-access token")
+    return _desktop_window_manager
+
+
+@app.get("/api/system/update-check")
+def system_update_check_status() -> dict[str, Any]:
+    return update_checker.status()
+
+
+@app.post("/api/system/update-check")
+def system_update_check_start(force: bool = False) -> dict[str, Any]:
+    return update_checker.start(force=force)
+
+
 @app.get("/api/desktop/capabilities")
 def desktop_capabilities() -> dict[str, Any]:
     if _desktop_window_manager is not None:
@@ -847,6 +988,268 @@ def desktop_set_title(request: DesktopTitleRequest) -> dict[str, Any]:
     if _desktop_window_manager is None:
         raise HTTPException(503, "desktop WebView mode is not active")
     return _desktop_window_manager.set_title(request.title)
+
+
+@app.post("/api/desktop/files/open")
+def desktop_open_file_dialog(payload: DesktopFileDialogRequest, request: Request) -> dict[str, Any]:
+    manager = _desktop_file_manager(request)
+    return manager.open_file_dialog(payload.model_dump())
+
+
+@app.post("/api/desktop/files/save")
+def desktop_save_file_dialog(payload: DesktopFileDialogRequest, request: Request) -> dict[str, Any]:
+    manager = _desktop_file_manager(request)
+    return manager.save_file_dialog(payload.model_dump())
+
+
+@app.post("/api/desktop/files/reveal")
+def desktop_reveal_path(payload: DesktopRevealRequest, request: Request) -> dict[str, Any]:
+    manager = _desktop_file_manager(request)
+    result = manager.reveal_path(payload.path)
+    if not result.get("ok"):
+        raise HTTPException(422, str(result.get("error") or "unable to reveal path"))
+    return result
+
+
+@app.post("/api/desktop/close/resolve")
+def desktop_resolve_close(payload: DesktopCloseResolveRequest, request: Request) -> dict[str, Any]:
+    manager = _desktop_file_manager(request)
+    result = manager.resolve_close_request(payload.action)
+    if not result.get("ok"):
+        raise HTTPException(422, str(result.get("error") or "unable to resolve close request"))
+    return result
+
+
+def _extract_ustx_package_source(source_path: Path, package_dir: Path) -> Path:
+    """Safely unpack a USTX zip package and return its single project document."""
+    package_dir.mkdir(parents=True, exist_ok=False)
+    try:
+        package_root = package_dir.resolve()
+        with zipfile.ZipFile(source_path) as archive:
+            for member in archive.infolist():
+                raw_name = member.filename.replace("\\", "/")
+                posix_name = PurePosixPath(raw_name)
+                if (
+                    not raw_name
+                    or raw_name.startswith("/")
+                    or posix_name.is_absolute()
+                    or ".." in posix_name.parts
+                    or (posix_name.parts and ":" in posix_name.parts[0])
+                ):
+                    raise RuntimeError(f"unsafe USTX package path: {member.filename}")
+                mode = (member.external_attr >> 16) & 0o170000
+                if mode == 0o120000:
+                    raise RuntimeError(f"unsafe USTX package symlink: {member.filename}")
+                if member.is_dir():
+                    continue
+                target = (package_dir / Path(*posix_name.parts)).resolve()
+                if not target.is_relative_to(package_root):
+                    raise RuntimeError(f"unsafe USTX package path: {member.filename}")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(member) as src, target.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+        candidates = sorted(package_dir.rglob("*.ustx"))
+        if len(candidates) != 1:
+            raise RuntimeError(f"USTX package must contain exactly one .ustx file, found {len(candidates)}")
+        return candidates[0]
+    except Exception:
+        shutil.rmtree(package_dir, ignore_errors=True)
+        raise
+
+
+def _import_ustx_project_from_source(source_path: Path) -> Project:
+    resolved_source = source_path
+    if source_path.suffix.lower() == ".zip":
+        package_dir = UPLOADS / "ustx_packages" / f"pkg_{new_id('ustx')}"
+        resolved_source = _extract_ustx_package_source(source_path, package_dir)
+    return import_ustx(resolved_source)
+
+
+@app.post("/api/desktop/import/project")
+async def desktop_import_project(payload: DesktopProjectImportRequest, request: Request) -> dict[str, Any]:
+    _desktop_file_manager(request)
+    kind = payload.kind.strip().lower()
+    suffix = Path(payload.path).suffix.lower()
+    try:
+        if kind == "audio":
+            source = validate_readable_file(payload.path, PROJECT_AUDIO_IMPORT_SUFFIXES, label="audio import")
+            project = await asyncio.to_thread(project_from_audio, source, source.stem)
+        elif kind in {"midi", "mid"} or suffix in {".mid", ".midi"}:
+            source = validate_readable_file(payload.path, {".mid", ".midi"}, label="MIDI import")
+            project = import_midi(source, title=source.stem, general_midi=payload.general_midi)
+        elif kind in {"musicxml", "xml", "mxl"} or suffix in {".musicxml", ".xml", ".mxl"}:
+            source = validate_readable_file(payload.path, {".musicxml", ".xml", ".mxl"}, label="MusicXML import")
+            project = import_musicxml(source, title=source.stem, mode=payload.musicxml_mode, lyric_verse=payload.lyric_verse or None)
+        elif kind == "ufdata" or suffix == ".ufdata":
+            source = validate_readable_file(payload.path, {".ufdata"}, label="UFDATA import")
+            project = import_ufdata(source)
+        elif kind in {"ustx", "project"} or suffix in {".ustx", ".zip"}:
+            source = validate_readable_file(payload.path, {".ustx", ".zip"}, label="USTX import")
+            project = _import_ustx_project_from_source(source)
+        else:
+            raise HTTPException(422, f"unsupported desktop project import kind: {payload.kind}")
+    except HTTPException:
+        raise
+    except (EOFError, OSError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile) as exc:
+        raise HTTPException(422, str(exc) or "invalid project import file") from exc
+    store.save(project)
+    publish_project(project)
+    return project.model_dump(mode="json")
+
+
+@app.post("/api/desktop/import/audio-clip")
+def desktop_import_audio_clip(payload: DesktopAudioClipImportRequest, request: Request) -> dict[str, Any]:
+    _desktop_file_manager(request)
+    project = get_project(payload.project_id)
+    try:
+        source = validate_readable_file(payload.path, label="audio clip import")
+        safe = validate_audio_import_filename(source.name)
+        if payload.track_id:
+            try:
+                track = project.track(payload.track_id)
+            except KeyError as exc:
+                raise HTTPException(404, str(exc)) from exc
+            if track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
+                raise HTTPException(422, "imported audio clips can only be placed on audio/accompaniment tracks; select an audio/accompaniment track or omit track_id")
+        destination = UPLOADS / f"{new_id('clip')}_{safe}"
+        shutil.copyfile(source, destination)
+        try:
+            info = probe_audio_file(destination)
+        except ValueError as exc:
+            destination.unlink(missing_ok=True)
+            raise HTTPException(422, str(exc)) from exc
+        if not payload.track_id:
+            track = project.add_track(Track(name=f"Audio — {Path(safe).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
+        duration_ticks = project.seconds_to_ticks_from(max(0, payload.start_ticks), float(info["duration_seconds"]))
+        clip = AudioClip(path=str(destination), start_ticks=max(0, payload.start_ticks), duration_ticks=duration_ticks, label=Path(safe).stem)
+        auto_analyze_long_clip_tempo(project, clip)
+        track.clips.append(clip)
+        track.clips.sort(key=lambda item: item.start_ticks)
+    except HTTPException:
+        raise
+    except (OSError, TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    publish_media_library("created", media_entry(destination))
+    return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/desktop/import/audio-files")
+def desktop_import_audio_files(payload: DesktopAudioFilesImportRequest, request: Request) -> dict[str, Any]:
+    _desktop_file_manager(request)
+    project = get_project(payload.project_id)
+    if not payload.paths:
+        raise HTTPException(400, "audio file import requires at least one audio file")
+    copied: list[tuple[Path, str]] = []
+    try:
+        sources = [(validate_readable_file(path, label="audio import"), Path(path).name) for path in payload.paths]
+        copied = copy_audio_imports_to_uploads(sources, UPLOADS)
+        result = place_imported_audio_file_batch(project, copied, payload.track_id or None, payload.start_ticks)
+    except KeyError as exc:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise HTTPException(404, str(exc)) from exc
+    except (OSError, TypeError, ValueError) as exc:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    for destination, _ in copied:
+        publish_media_library("created", media_entry(destination))
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+    }
+
+
+@app.post("/api/desktop/import/midi-clips")
+def desktop_import_midi_clips(payload: DesktopMidiClipImportRequest, request: Request) -> dict[str, Any]:
+    _desktop_file_manager(request)
+    project = get_project(payload.project_id)
+    try:
+        source = validate_readable_file(payload.path, {".mid", ".midi"}, label="MIDI clip import")
+        imported = import_midi(source, title=source.stem, general_midi=True)
+        result = place_imported_midi_project(project, imported, payload.track_id or None, payload.start_ticks)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    except (EOFError, OSError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc) or "invalid MIDI file") from exc
+    store.save(project)
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    }
+
+
+@app.post("/api/desktop/import/video")
+def desktop_import_video(payload: DesktopVideoImportRequest, request: Request) -> dict[str, Any]:
+    _desktop_file_manager(request)
+    project = get_project(payload.project_id)
+    try:
+        source = validate_readable_file(payload.path, VIDEO_SUFFIXES, label="video import")
+        if payload.replace:
+            clip = replace_video_clip(project, source, UPLOADS, source.stem, move_source=False)
+        else:
+            clip = import_video_clip(project, source, UPLOADS, payload.start_ticks, source.stem, move_source=False)
+    except Exception as exc:
+        raise _video_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/desktop/export")
+def desktop_export_project(payload: DesktopExportRequest, request: Request) -> dict[str, Any]:
+    _desktop_file_manager(request)
+    try:
+        target = validate_export_target(payload.target_path)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    allowed_suffixes = DESKTOP_EXPORT_SUFFIXES.get(payload.fmt)
+    if payload.fmt == "video" and payload.file_type.lower() in {"mp4", "mov", "webm"}:
+        allowed_suffixes = {f".{payload.file_type.lower()}"}
+    if allowed_suffixes is not None and target.suffix.lower() not in allowed_suffixes:
+        allowed = ", ".join(sorted(allowed_suffixes))
+        raise HTTPException(422, f"desktop {payload.fmt} export target type must be one of: {allowed}")
+    source = _write_project_export(
+        payload.project_id,
+        payload.fmt,
+        start_ticks=payload.start_ticks,
+        end_ticks=payload.end_ticks,
+        range_mode=payload.range_mode,
+        file_type=payload.file_type,
+        video_codec=payload.video_codec,
+        audio_codec=payload.audio_codec,
+        width=payload.width,
+        height=payload.height,
+        frame_rate=payload.frame_rate,
+        video_bitrate=payload.video_bitrate,
+        audio_bitrate=payload.audio_bitrate,
+        use_source_codecs=payload.use_source_codecs,
+        include_lyrics=payload.include_lyrics,
+        include_phonemes=payload.include_phonemes,
+        merge_tracks=payload.merge_tracks,
+        track_ids=payload.track_ids,
+    )
+    try:
+        copied = copy_file_atomic(source, target)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {
+        "ok": True,
+        "path": str(copied),
+        "file_name": copied.name,
+        "size": copied.stat().st_size,
+    }
 
 
 @app.get("/api/events")
@@ -3715,40 +4118,8 @@ async def import_ustx_file(file: Annotated[UploadFile, File(...)]):
     try:
         source_path = tmp_path
         if suffix.lower() == ".zip":
-            package_dir = UPLOADS / "ustx_packages" / Path(tempfile.mkdtemp(prefix="pkg_")).name
-            package_dir.mkdir(parents=True, exist_ok=False)
-            try:
-                package_root = package_dir.resolve()
-                with zipfile.ZipFile(tmp_path) as archive:
-                    for member in archive.infolist():
-                        raw_name = member.filename.replace("\\", "/")
-                        posix_name = PurePosixPath(raw_name)
-                        if (
-                            not raw_name
-                            or raw_name.startswith("/")
-                            or posix_name.is_absolute()
-                            or ".." in posix_name.parts
-                            or (posix_name.parts and ":" in posix_name.parts[0])
-                        ):
-                            raise RuntimeError(f"unsafe USTX package path: {member.filename}")
-                        mode = (member.external_attr >> 16) & 0o170000
-                        if mode == 0o120000:
-                            raise RuntimeError(f"unsafe USTX package symlink: {member.filename}")
-                        if member.is_dir():
-                            continue
-                        target = (package_dir / Path(*posix_name.parts)).resolve()
-                        if not target.is_relative_to(package_root):
-                            raise RuntimeError(f"unsafe USTX package path: {member.filename}")
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        with archive.open(member) as src, target.open("wb") as dst:
-                            shutil.copyfileobj(src, dst)
-                candidates = sorted(package_dir.rglob("*.ustx"))
-                if len(candidates) != 1:
-                    raise RuntimeError(f"USTX package must contain exactly one .ustx file, found {len(candidates)}")
-                source_path = candidates[0]
-            except Exception:
-                shutil.rmtree(package_dir, ignore_errors=True)
-                raise
+            package_dir = UPLOADS / "ustx_packages" / f"pkg_{new_id('ustx')}"
+            source_path = _extract_ustx_package_source(tmp_path, package_dir)
         project = import_ustx(source_path)
         store.save(project)
         publish_project(project)
@@ -3794,8 +4165,7 @@ async def import_audio_file(file: Annotated[UploadFile, File(...)]):
         tmp_path.unlink(missing_ok=True)
 
 
-@app.get("/api/projects/{project_id}/export/{fmt}")
-def export_project(
+def _write_project_export(
     project_id: str,
     fmt: str,
     start_ticks: int | None = None,
@@ -3814,7 +4184,7 @@ def export_project(
     include_phonemes: bool = True,
     merge_tracks: bool = False,
     track_ids: str | None = None,
-):
+) -> Path:
     project = get_project(project_id)
     raw_title = "".join(ch if ch.isalnum() or ch in " _-" else "_" for ch in project.title).strip() or "openace"
     safe_title = sanitize_filename_component(raw_title, fallback="openace", preserve_spaces=True)
@@ -3874,7 +4244,7 @@ def export_project(
             raise HTTPException(422, str(exc)) from exc
     elif fmt in mapping:
         func, path = mapping[fmt]
-        export_project = project
+        export_project_value = project
         if start_ticks is not None and fmt in {"mid", "ufdata"}:
             selected_track_ids = [item.strip() for item in (track_ids or "").split(",") if item.strip()] if track_ids is not None else None
             if selected_track_ids is not None:
@@ -3882,13 +4252,57 @@ def export_project(
                 unknown = [track_id for track_id in selected_track_ids if track_id not in known_ids]
                 if unknown:
                     raise HTTPException(422, f"unknown score export track ids: {', '.join(unknown)}")
-            export_project = slice_project_score_range(project, start_ticks, end_ticks, track_ids=selected_track_ids)
+            export_project_value = slice_project_score_range(project, start_ticks, end_ticks, track_ids=selected_track_ids)
         if fmt == "ufdata":
-            func(export_project, path, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
+            func(export_project_value, path, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
         else:
-            func(export_project, path)
+            func(export_project_value, path)
     else:
         raise HTTPException(400, f"unsupported export format: {fmt}")
+    return path
+
+
+@app.get("/api/projects/{project_id}/export/{fmt}")
+def export_project(
+    project_id: str,
+    fmt: str,
+    start_ticks: int | None = None,
+    end_ticks: int | None = None,
+    range_mode: str = "video",
+    file_type: str = "mp4",
+    video_codec: str = "h264",
+    audio_codec: str = "aac",
+    width: int | None = None,
+    height: int | None = None,
+    frame_rate: float | None = None,
+    video_bitrate: str = "8M",
+    audio_bitrate: str = "320k",
+    use_source_codecs: bool = False,
+    include_lyrics: bool = True,
+    include_phonemes: bool = True,
+    merge_tracks: bool = False,
+    track_ids: str | None = None,
+):
+    path = _write_project_export(
+        project_id,
+        fmt,
+        start_ticks=start_ticks,
+        end_ticks=end_ticks,
+        range_mode=range_mode,
+        file_type=file_type,
+        video_codec=video_codec,
+        audio_codec=audio_codec,
+        width=width,
+        height=height,
+        frame_rate=frame_rate,
+        video_bitrate=video_bitrate,
+        audio_bitrate=audio_bitrate,
+        use_source_codecs=use_source_codecs,
+        include_lyrics=include_lyrics,
+        include_phonemes=include_phonemes,
+        merge_tracks=merge_tracks,
+        track_ids=track_ids,
+    )
     return FileResponse(str(path), filename=path.name)
 
 

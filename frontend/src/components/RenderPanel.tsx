@@ -1,14 +1,15 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Copy, ExternalLink, Pin, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, ExternalLink, FolderOpen, Pin, Plus, X } from 'lucide-react'
 import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
 import { tStatus, useI18n } from '../i18n'
 import { barForTick, tickDurationSeconds, ticksToSeconds } from '../tempo'
-import type { ArrangementScoreSelection, BootstrapInstallState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
+import type { ArrangementScoreSelection, BootstrapInstallState, DesktopExportResult, DesktopLocalFile, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
 import { hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalRenderIsStale } from '../renderFingerprint'
 import { classifyRenderFailure, preferredDefaultVoiceForTrack } from '../vocalGuidePreview'
 import { DawCheckbox, DawSelect, DawSlider } from './daw'
 import type { StudioDrawerTab } from './StudioDock'
 import SystemDiagnosticsPanel from './SystemDiagnosticsPanel'
+import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, revealDesktopPath, saveDesktopFileDialog } from '../desktopBridge'
 
 interface Props {
   project: Project
@@ -189,6 +190,8 @@ function RenderPanel(props: Props) {
   const [videoBitrate, setVideoBitrate] = useState('8M')
   const [videoAudioBitrate, setVideoAudioBitrate] = useState('320k')
   const [useSourceCodecs, setUseSourceCodecs] = useState(false)
+  const [desktopExportBusy, setDesktopExportBusy] = useState('')
+  const [desktopExportResult, setDesktopExportResult] = useState<DesktopExportResult | null>(null)
   const [svcTransposeMode, setSvcTransposeMode] = useState<'preserve' | 'auto' | 'manual'>('preserve')
   const [svcPitchShift, setSvcPitchShift] = useState('0')
   const [instrumentalDuration, setInstrumentalDuration] = useState('8')
@@ -1045,13 +1048,40 @@ function RenderPanel(props: Props) {
     })
   }
 
-  async function importClipFile(file: File) {
+  function isDesktopLocalImport(file: File | DesktopLocalFile): file is DesktopLocalFile {
+    return Boolean((file as DesktopLocalFile).desktop_local_file)
+  }
+
+  async function importClipFile(file: File | DesktopLocalFile) {
     setError('')
     try {
       const targetTrackId = props.track && props.track.type !== 'vocal' ? props.track.id : undefined
-      const imported = await importAudioClip(props.project.id, file, props.playheadTicks, targetTrackId)
+      const imported = isDesktopLocalImport(file)
+        ? await api.importDesktopAudioClip({ project_id: props.project.id, path: file.path, start_ticks: props.playheadTicks, track_id: targetTrackId }, desktopSessionToken())
+        : await importAudioClip(props.project.id, file, props.playheadTicks, targetTrackId)
       props.onSourceAudioChange(imported.clip.path, imported.clip.id)
     } catch (e: any) { setError(readableError(e)) }
+  }
+
+  async function chooseClipImportFile() {
+    if (!isDesktopWebView()) {
+      clipInput.current?.click()
+      return
+    }
+    const dialog = await openDesktopFileDialog({
+      file_types: ['Audio files (*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.aac;*.aiff;*.aif;*.ape)'],
+      allow_multiple: false,
+    })
+    const selected = dialog?.ok && !dialog.canceled ? dialog.path : ''
+    if (!selected) {
+      if (!dialog) clipInput.current?.click()
+      return
+    }
+    await importClipFile({
+      desktop_local_file: true,
+      path: selected,
+      name: selected.split(/[\\/]/).pop() || selected,
+    })
   }
 
   const transcribedClips = props.track?.clips.filter(clip => (clip.transcribed_lyrics || []).length) || []
@@ -1130,9 +1160,9 @@ function RenderPanel(props: Props) {
     }
   }
 
-  function exportVideoHref() {
+  function videoExportParams() {
     const [width, height] = videoResolution === 'source' ? [undefined, undefined] : videoResolution.split('x').map(Number)
-    return api.exportVideoUrl(props.project.id, {
+    return {
       range_mode: videoRangeMode,
       file_type: videoFileType,
       video_codec: videoCodec,
@@ -1143,7 +1173,85 @@ function RenderPanel(props: Props) {
       video_bitrate: videoBitrate,
       audio_bitrate: videoAudioBitrate,
       use_source_codecs: useSourceCodecs,
-    })
+    }
+  }
+
+  function exportVideoHref() {
+    return api.exportVideoUrl(props.project.id, videoExportParams())
+  }
+
+  function desktopExportExtension(fmt: string) {
+    if (fmt === 'video') return `.${videoFileType}`
+    if (fmt === 'stems') return '.zip'
+    return `.${fmt}`
+  }
+
+  function desktopExportFilename(fmt: string) {
+    const stem = (props.project.title || 'openace').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'openace'
+    if (fmt === 'video') return `${stem}_video${desktopExportExtension(fmt)}`
+    if (fmt === 'stems') return `${stem}_stems.zip`
+    return `${stem}${desktopExportExtension(fmt)}`
+  }
+
+  function desktopExportFileTypes(fmt: string) {
+    const extension = desktopExportExtension(fmt)
+    const label = fmt === 'video' ? 'Video file' : fmt === 'stems' ? 'Stems archive' : `${fmt.toUpperCase()} file`
+    return [`${label} (*${extension})`]
+  }
+
+  function exportParamsForFormat(fmt: string) {
+    const range = rangeForExportFormat(fmt)
+    return {
+      ...(range ? { start_ticks: Math.round(range.start), end_ticks: Math.round(range.end) } : {}),
+      ...(fmt === 'ufdata' ? { include_lyrics: ufdataIncludeLyrics, include_phonemes: ufdataIncludePhonemes, merge_tracks: ufdataMergeTracks } : {}),
+      ...((fmt === 'mid' || fmt === 'ufdata') && scoreTrackParam ? { track_ids: scoreTrackParam } : {}),
+    }
+  }
+
+  async function revealOutputPath(path: string) {
+    const result = await revealDesktopPath(path)
+    if (!result?.ok) setError(result?.error || t('Unable to reveal the file in the file manager'))
+  }
+
+  async function runDesktopExport(fmt: string) {
+    const isVideo = fmt === 'video'
+    const browserUrl = isVideo ? exportVideoHref() : api.exportUrl(props.project.id, fmt, rangeForExportFormat(fmt), exportParamsForFormat(fmt))
+    if (!isDesktopWebView()) {
+      window.location.href = browserUrl
+      return
+    }
+    const extension = desktopExportExtension(fmt)
+    setDesktopExportBusy(fmt)
+    setDesktopExportResult(null)
+    setError('')
+    try {
+      const dialog = await saveDesktopFileDialog({
+        save_filename: desktopExportFilename(fmt),
+        file_types: desktopExportFileTypes(fmt),
+      })
+      if (!dialog) {
+        window.location.href = browserUrl
+        return
+      }
+      if (!dialog.ok) {
+        setError(dialog.error || t('Native save dialog failed'))
+        return
+      }
+      if (dialog.canceled || !dialog.path) return
+      let targetPath = dialog.path
+      if (!targetPath.toLowerCase().endsWith(extension.toLowerCase())) targetPath += extension
+      const result = await api.exportDesktopProject({
+        project_id: props.project.id,
+        fmt,
+        target_path: targetPath,
+        ...(isVideo ? videoExportParams() : exportParamsForFormat(fmt)),
+      }, desktopSessionToken())
+      setDesktopExportResult(result)
+    } catch (exportError: any) {
+      setError(readableError(exportError))
+    } finally {
+      setDesktopExportBusy('')
+    }
   }
 
   useEffect(() => {
@@ -1631,7 +1739,7 @@ function RenderPanel(props: Props) {
         <input ref={audioInput} hidden type="file" accept="audio/*" onChange={e => e.target.files?.[0] && uploadSource(e.target.files[0])} />
         <button className="wide-button" onClick={() => audioInput.current?.click()}>{t('Upload vocal/audio source')}</button>
         <input ref={clipInput} hidden type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.aiff,.aif,.ape" onChange={e => { const file = e.target.files?.[0]; if (file) void importClipFile(file); e.target.value = '' }} />
-        <button className="wide-action secondary" onClick={() => clipInput.current?.click()}>{t('Import audio as clip at playhead')}</button>
+        <button className="wide-action secondary" onClick={() => void chooseClipImportFile()}>{t('Import audio as clip at playhead')}</button>
         <div className="path-readout">{sourceAudio ? sourceAudio.split('/').pop() : (usesSelectedVocalRender ? t('selected vocal render') : t('no source selected'))}</div>
         <label className="field-label">{t('Style caption')}
           <textarea value={caption} onChange={e => setCaption(e.target.value)} rows={3} />
@@ -2160,6 +2268,12 @@ function RenderPanel(props: Props) {
             <div className="job-timing">{jobTiming(job)}</div>
             {(job.status === 'queued' || job.status === 'running') && <button className="job-cancel danger" onClick={() => void cancelRenderJob(job)}>{job.status === 'queued' ? t('Cancel queued job') : t('Cancel running job')}</button>}
             {job.output_path && renderFileUrl(job.output_path) && <audio controls src={renderFileUrl(job.output_path)!} />}
+            {isDesktopWebView() && job.output_path && (
+              <button type="button" className="job-reveal-button" title={t('Reveal output in file manager')} onClick={() => void revealOutputPath(job.output_path!)}>
+                <FolderOpen size={12} aria-hidden="true" />
+                <span>{t('Reveal')}</span>
+              </button>
+            )}
           </div>
         ))}
       </section>
@@ -2177,10 +2291,23 @@ function RenderPanel(props: Props) {
       <section id="inspector-export" className="side-section">
         <div className="panel-title">{t('Export')}</div>
         <div className="export-grid">
-          {['wav', 'mp3', 'flac', 'ogg', 'stems', 'mp4', 'mid', 'lrc', 'ustx', 'ufdata', 'svp', 'vpr'].map(fmt => (
-            <a key={fmt} className="export-button" href={api.exportUrl(props.project.id, fmt, rangeForExportFormat(fmt), { ...(fmt === 'ufdata' ? { include_lyrics: ufdataIncludeLyrics, include_phonemes: ufdataIncludePhonemes, merge_tracks: ufdataMergeTracks } : {}), ...((fmt === 'mid' || fmt === 'ufdata') && scoreTrackParam ? { track_ids: scoreTrackParam } : {}) })}>{fmt === 'stems' ? t('STEMS') : fmt.toUpperCase()}</a>
-          ))}
+          {['wav', 'mp3', 'flac', 'ogg', 'stems', 'mp4', 'mid', 'lrc', 'ustx', 'ufdata', 'svp', 'vpr'].map(fmt => {
+            const label = fmt === 'stems' ? t('STEMS') : fmt.toUpperCase()
+            if (isDesktopWebView()) {
+              return <button key={fmt} type="button" className="export-button" disabled={Boolean(desktopExportBusy)} onClick={() => void runDesktopExport(fmt)}>{desktopExportBusy === fmt ? t('EXPORTING…') : label}</button>
+            }
+            return <a key={fmt} className="export-button" href={api.exportUrl(props.project.id, fmt, rangeForExportFormat(fmt), exportParamsForFormat(fmt))}>{label}</a>
+          })}
         </div>
+        {desktopExportResult && (
+          <div className="desktop-export-result" aria-live="polite">
+            <span>{t('Exported: {name}', { name: desktopExportResult.file_name })}</span>
+            <button type="button" onClick={() => void revealOutputPath(desktopExportResult.path)}>
+              <FolderOpen size={12} aria-hidden="true" />
+              <span>{t('Reveal in folder')}</span>
+            </button>
+          </div>
+        )}
         <div className="ufdata-export-options" title={t('UtaFormatix export options')}>
           <span>UFDATA</span>
           <DawCheckbox checked={ufdataIncludeLyrics} onChange={setUfdataIncludeLyrics} label={t('Lyrics')} />
@@ -2325,7 +2452,11 @@ function RenderPanel(props: Props) {
               onChange={setUseSourceCodecs}
               label={t('Use source codecs when possible')}
             />
-            <a className="export-button video-export-button" href={exportVideoHref()}>{t('EXPORT VIDEO')}</a>
+            {isDesktopWebView() ? (
+              <button type="button" className="export-button video-export-button" disabled={Boolean(desktopExportBusy)} onClick={() => void runDesktopExport('video')}>{desktopExportBusy === 'video' ? t('EXPORTING…') : t('EXPORT VIDEO')}</button>
+            ) : (
+              <a className="export-button video-export-button" href={exportVideoHref()}>{t('EXPORT VIDEO')}</a>
+            )}
             <div className="export-range-hint">{t('OpenACE interpretation: export audio is the transport/master mix, including embedded video audio unless detached or solo/muted out; Video Range starts at the clip boundary, and larger ranges use black frames outside the single video segment.')}</div>
           </div>
         )}

@@ -4002,3 +4002,47 @@
   display: flex;
   flex-direction: column;
 }
+
+.sys-update-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: #17191e;
+  color: #aeb5c2;
+  font-size: 10.5px;
+}
+
+.sys-update-link {
+  color: #91c7ff;
+  text-decoration: none;
+  font-weight: 650;
+}
+
+.sys-update-link:hover {
+  color: #c3dfff;
+  text-decoration: underline;
+}
+
+.sys-update-check-btn {
+  margin-left: auto;
+  min-height: 20px;
+  padding: 0 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 5px;
+  background: #202329;
+  color: #aeb5c2;
+  font-size: 9.5px;
+}
+
+.sys-update-check-btn:hover:not(:disabled) {
+  background: #282c34;
+  color: #ffffff;
+}
+
+.sys-update-check-btn:disabled {
+  opacity: 0.55;
+}

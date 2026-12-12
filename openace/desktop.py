@@ -19,6 +19,11 @@ from urllib.parse import quote
 import httpx
 import uvicorn
 
+from openace.core.desktop_files import (
+    dialog_paths,
+    normalize_dialog_file_types,
+    reveal_in_file_manager,
+)
 from openace.core.desktop_logging import configure_desktop_logging
 from openace.core.desktop_state import (
     DesktopStateStore,
@@ -740,8 +745,23 @@ class DesktopBridge:
             state["maximized"] = not maximized
         return state
 
+    def open_file_dialog(self, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._manager.open_file_dialog(options, window=self._window)
+
+    def save_file_dialog(self, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._manager.save_file_dialog(options, window=self._window)
+
+    def reveal_path(self, path: str) -> dict[str, Any]:
+        return self._manager.reveal_path(path)
+
+    def resolve_close_request(self, action: str) -> dict[str, Any]:
+        return self._manager.resolve_close_request(action)
+
     def close_current_window(self) -> dict[str, Any]:
         window = self._window
+        close_request = self._manager.request_programmatic_close(window)
+        if close_request is not None:
+            return close_request
         method = None
         for method_name in ("destroy", "close"):
             candidate = getattr(window, method_name, None) if window is not None else None
@@ -763,6 +783,43 @@ class DesktopBridge:
         return {"ok": True, "closed": True, "frameless": self._manager.frameless}
 
 
+def _invoke_file_dialog_on_gui_thread(window: Any, method: Any, *args: Any, **kwargs: Any) -> tuple[bool, Any]:
+    """Invoke WinForms file dialogs on the owning STA GUI thread when possible.
+
+    pywebview's GTK/Cocoa/Qt backends marshal file dialogs internally. WinForms exposes
+    the same public API but native OpenFileDialog/SaveFileDialog OLE calls are STA/UI-thread
+    sensitive, while pywebview JS bridge methods run on Python worker threads. Use the
+    backend-owned window handle only as a threading marshaller on Windows; the dialog itself
+    is still the public ``window.create_file_dialog`` API. Other platforms/backends simply
+    return ``handled=False`` and use the normal direct call.
+    """
+    if os.name != "nt":
+        return False, None
+    native = getattr(window, "native", None)
+    invoke = getattr(native, "Invoke", None)
+    if not callable(invoke):
+        return False, None
+    try:
+        from System import Func, Type  # type: ignore[import-not-found]
+    except Exception:
+        return False, None
+    result: dict[str, Any] = {}
+
+    def invoke_dialog() -> None:
+        try:
+            result["value"] = method(*args, **kwargs)
+        except Exception as exc:
+            result["error"] = exc
+
+    try:
+        invoke(Func[Type](invoke_dialog))
+    except Exception:
+        return False, None
+    if "error" in result:
+        raise result["error"]
+    return True, result.get("value")
+
+
 class DesktopWindowManager:
     """Thread-safe controller for the main WebView window and native sub-windows."""
 
@@ -776,6 +833,7 @@ class DesktopWindowManager:
         state_store: DesktopStateStore | None = None,
         screens_provider: Any | None = None,
         restore_subwindows: bool = True,
+        security_token: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.event_bus = event_bus
@@ -793,6 +851,11 @@ class DesktopWindowManager:
         self._window_geometry: dict[int, dict[str, Any]] = {}
         self._shutting_down = False
         self._restored_subwindows = False
+        self.security_token = security_token or None
+        self._close_confirmed = False
+        self._close_request_active = False
+        self._close_request_generation = 0
+        self._close_request_started_at = 0.0
 
     def _require_webview(self) -> Any:
         if self._webview is None:
@@ -1052,14 +1115,204 @@ class DesktopWindowManager:
             self._shutting_down = True
         self.close_all_subwindows(shutdown=True)
 
+    def shutdown(self) -> None:
+        """Idempotently finish shell-owned teardown without reopening the close handshake."""
+        with self._lock:
+            self._shutting_down = True
+        self.close_all_subwindows(shutdown=True)
+        self.flush_state()
+
     def attach_main_window(self, window: Any, initial_geometry: dict[str, Any] | None = None) -> None:
         with self._lock:
             self._main_window = window
         self._track_window_geometry("main", window, initial_geometry)
         _attach_dark_titlebar(window)
         events = getattr(window, "events", None)
+        if events is not None and hasattr(events, "closing"):
+            events.closing += self._handle_main_window_closing
         if events is not None and hasattr(events, "closed"):
             events.closed += self._handle_main_window_closed
+
+    def _dialog_options(self, options: dict[str, Any] | None) -> tuple[str, bool, str, tuple[str, ...]]:
+        payload = options if isinstance(options, dict) else {}
+        directory = str(payload.get("directory") or "").strip()[:4096]
+        save_filename = str(payload.get("save_filename") or payload.get("saveFilename") or "").strip()[:255]
+        allow_multiple = bool(payload.get("allow_multiple", payload.get("allowMultiple", False)))
+        file_types = tuple(normalize_dialog_file_types(payload.get("file_types", payload.get("fileTypes"))))
+        return directory, allow_multiple, save_filename, file_types
+
+    def _create_file_dialog(self, dialog_type: int, options: dict[str, Any] | None, *, window: Any | None = None) -> dict[str, Any]:
+        target = window
+        if target is None:
+            with self._lock:
+                target = self._main_window
+        method = getattr(target, "create_file_dialog", None) if target is not None else None
+        if not callable(method):
+            return {"ok": False, "canceled": False, "paths": [], "error": "current native window does not support file dialogs"}
+        directory, allow_multiple, save_filename, file_types = self._dialog_options(options)
+        try:
+            args = (
+                dialog_type,
+            )
+            kwargs = {
+                "directory": directory,
+                "allow_multiple": allow_multiple,
+                "save_filename": save_filename,
+                "file_types": file_types,
+            }
+            handled, result = _invoke_file_dialog_on_gui_thread(
+                target,
+                method,
+                *args,
+                **kwargs,
+            )
+            if not handled:
+                result = method(*args, **kwargs)
+        except Exception as exc:
+            logger.exception("Native desktop file dialog failed")
+            return {"ok": False, "canceled": False, "paths": [], "error": str(exc)}
+        paths = dialog_paths(result)
+        return {
+            "ok": True,
+            "canceled": not paths,
+            "paths": paths,
+            "path": paths[0] if paths else None,
+        }
+
+    def _file_dialog_type(self, name: str, fallback: int) -> int:
+        webview_module = self._webview
+        enum = getattr(webview_module, "FileDialog", None) if webview_module is not None else None
+        value = getattr(enum, name, fallback)
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return fallback
+
+    def open_file_dialog(self, options: dict[str, Any] | None = None, *, window: Any | None = None) -> dict[str, Any]:
+        return self._create_file_dialog(self._file_dialog_type("OPEN", 10), options, window=window)
+
+    def save_file_dialog(self, options: dict[str, Any] | None = None, *, window: Any | None = None) -> dict[str, Any]:
+        return self._create_file_dialog(self._file_dialog_type("SAVE", 30), options, window=window)
+
+    def reveal_path(self, path: str) -> dict[str, Any]:
+        try:
+            return reveal_in_file_manager(path)
+        except Exception as exc:
+            return {"ok": False, "path": str(path or ""), "error": str(exc)}
+
+    def _evaluate_close_hook(self, window: Any) -> bool:
+        ready_event = getattr(getattr(window, "events", None), "_pywebviewready", None)
+        if ready_event is not None and hasattr(ready_event, "is_set") and not ready_event.is_set():
+            return False
+        result: dict[str, Any] = {}
+
+        def evaluate() -> None:
+            try:
+                result["value"] = window.evaluate_js("Boolean(window.__openaceCloseRequested && window.__openaceCloseRequested())")
+            except Exception as exc:
+                result["error"] = exc
+
+        thread = threading.Thread(target=evaluate, daemon=True, name="openace-close-hook-evaluate")
+        thread.start()
+        thread.join(timeout=5.0)
+        if thread.is_alive():
+            logger.warning("Desktop close-request hook timed out; allowing native close fallback")
+            return False
+        if "error" in result:
+            logger.debug("Desktop close-request hook could not be evaluated: %s", result["error"])
+            return False
+        return bool(result.get("value"))
+
+    def _request_close_decision(self, window: Any, generation: int) -> None:
+        hook_accepted = self._evaluate_close_hook(window)
+        with self._lock:
+            # A hung/failed evaluate_js fallback must not overrule a user who already
+            # cancelled or confirmed the in-page close dialog while evaluation was in flight.
+            if (
+                self._close_confirmed
+                or self._shutting_down
+                or not self._close_request_active
+                or generation != self._close_request_generation
+            ):
+                return
+        if not hook_accepted:
+            self.resolve_close_request("close")
+
+    def _handle_main_window_closing(self) -> bool | None:
+        with self._lock:
+            if self._close_confirmed or self._shutting_down:
+                return None
+            if self._close_request_active:
+                # A renderer crash or failed bridge resolution must not wedge the native
+                # window forever. After a conservative grace period, retry the handshake;
+                # if the hook is truly unavailable its own timeout falls back to closing.
+                if time.monotonic() - self._close_request_started_at < 12.0:
+                    return False
+                self._close_request_active = False
+            self._close_request_generation += 1
+            generation = self._close_request_generation
+            self._close_request_active = True
+            self._close_request_started_at = time.monotonic()
+            window = self._main_window
+        if window is None:
+            return None
+        threading.Thread(
+            target=self._request_close_decision,
+            args=(window, generation),
+            daemon=True,
+            name="openace-close-request",
+        ).start()
+        return False
+
+    def request_programmatic_close(self, window: Any | None) -> dict[str, Any] | None:
+        """Route a frameless close-button click through the main-window close handshake.
+
+        Native titlebar/taskbar closes enter ``_handle_main_window_closing`` through the
+        platform close event. Programmatic ``destroy()`` does not reliably pass through the
+        same veto path on every pywebview backend (notably Cocoa), so the custom chrome close
+        button explicitly uses the same cancel/re-enter handshake before destruction.
+        """
+        with self._lock:
+            is_main = window is not None and window is self._main_window
+        if not is_main:
+            return None
+        decision = self._handle_main_window_closing()
+        if decision is False:
+            return {"ok": True, "close_requested": True, "closed": False, "frameless": self.frameless}
+        return None
+
+    def resolve_close_request(self, action: str) -> dict[str, Any]:
+        normalized = str(action or "").strip().lower()
+        if normalized in {"exit_without_saving", "discard"}:
+            normalized = "exit"
+        if normalized not in {"close", "exit", "cancel"}:
+            return {"ok": False, "error": f"unsupported close action: {action!r}"}
+        if normalized == "cancel":
+            with self._lock:
+                self._close_request_generation += 1
+                self._close_request_active = False
+            return {"ok": True, "cancelled": True}
+        with self._lock:
+            self._close_request_generation += 1
+            self._close_confirmed = True
+            self._close_request_active = False
+            window = self._main_window
+        if window is None:
+            with self._lock:
+                self._close_confirmed = False
+            return {"ok": False, "error": "main native window is not attached"}
+        destroy = getattr(window, "destroy", None)
+        if not callable(destroy):
+            with self._lock:
+                self._close_confirmed = False
+            return {"ok": False, "error": "main native window does not support close"}
+        try:
+            destroy()
+        except Exception as exc:
+            with self._lock:
+                self._close_confirmed = False
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "closed": True, "action": normalized}
 
     def capabilities(self) -> dict[str, Any]:
         with self._lock:
@@ -1070,6 +1323,8 @@ class DesktopWindowManager:
                 "frameless": self.frameless,
                 "window_chrome": self.window_chrome,
                 "window_state_persistence": self._state_store is not None,
+                "native_file_dialogs": True,
+                "dirty_close_guard": True,
                 "restore_subwindows": bool(
                     self.restore_subwindows
                     and self._state_store is not None
@@ -1308,6 +1563,7 @@ def _main_inner(args: argparse.Namespace, log_path: Path) -> int:
             state_store=state_store,
             screens_provider=lambda: _webview_screens(webview),
             restore_subwindows=restore_children,
+            security_token=str(getattr(webview, "token", "") or "") or None,
         )
 
     try:
@@ -1369,13 +1625,12 @@ def _main_inner(args: argparse.Namespace, log_path: Path) -> int:
     finally:
         if navigation_thread is not None:
             navigation_thread.join(timeout=1.0)
-        manager.close_all_subwindows(shutdown=True)
-        manager.flush_state()
+        manager.shutdown()
         server_app.set_desktop_window_manager(None)
         if server is not None:
             server.should_exit = True
         if server_thread is not None:
-            server_thread.join(timeout=4.0)
+            server_thread.join(timeout=12.0)
         clear_loopback_discovery()
         logger.info("OpenACE desktop backend stopped")
     return 0

@@ -16,16 +16,17 @@ import VideoLane from './components/VideoLane'
 import VideoMonitor from './components/VideoMonitor'
 import TransportBar from './components/TransportBar'
 import { OpenAceMark } from './components/DesktopWindowChrome'
+import { DawModal } from './components/daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
-import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, DesktopCapabilities, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
+import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, DesktopCapabilities, DesktopLocalFile, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
 import { tr, useI18n } from './i18n'
 import { videoTrack } from './video'
 import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
-import { createStudioSyncChannel, isDesktopWebView, openSubWindow, shouldSuppressDesktopShortcut, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
+import { createStudioSyncChannel, desktopSessionToken, isDesktopWebView, openSubWindow, parseSubWindowParams, resolveDesktopClose, shouldSuppressDesktopShortcut, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -961,6 +962,11 @@ export default function App() {
   const [error, setError] = useState('')
   const [saveState, setSaveState] = useState<'saved'|'saving'|'error'>('saved')
   const [saveError, setSaveError] = useState('')
+  const saveStateRef = useRef<'saved'|'saving'|'error'>(saveState)
+  const saveErrorRef = useRef(saveError)
+  saveStateRef.current = saveState
+  saveErrorRef.current = saveError
+  const [closePrompt, setClosePrompt] = useState<{ open: boolean; busy: boolean; error: string }>({ open: false, busy: false, error: '' })
   const [importingAudio, setImportingAudio] = useState(false)
   const [virtualKeyboardActive, setVirtualKeyboardActive] = useState(() => window.localStorage.getItem('openace_virtual_midi') === 'on')
   const [virtualKeyboardOctave, setVirtualKeyboardOctave] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_octave') || 0))
@@ -1040,12 +1046,14 @@ export default function App() {
 
   const saveVersion = useRef(0)
   const saveChain = useRef<Promise<void>>(Promise.resolve())
-  const saveProjectNow = useCallback(async (next: Project) => {
+  const saveProjectNow = useCallback(async (next: Project): Promise<boolean> => {
     if (saveTimer.current) {
       window.clearTimeout(saveTimer.current)
       saveTimer.current = null
     }
     const version = ++saveVersion.current
+    saveStateRef.current = 'saving'
+    saveErrorRef.current = ''
     setSaveState('saving')
     setSaveError('')
     const request = saveChain.current.catch(() => {}).then(() => api.saveProject(next))
@@ -1054,17 +1062,23 @@ export default function App() {
       const savedProject = await request
       rememberUndoSignature(savedProject)
       if (saveVersion.current === version) {
+        saveStateRef.current = 'saved'
+        saveErrorRef.current = ''
         setSaveState('saved')
         setError(current => (current.startsWith('save failed:') || current.startsWith('保存失败：')) ? '' : current)
       }
+      return true
     } catch (e: any) {
       if (saveVersion.current === version) {
         const raw = e?.message || String(e)
         const readable = raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
+        saveStateRef.current = 'error'
+        saveErrorRef.current = readable
         setSaveState('error')
         setSaveError(readable)
         setError(tr('save failed: {reason}', { reason: readable }))
       }
+      return false
     }
   }, [rememberUndoSignature])
 
@@ -1072,6 +1086,70 @@ export default function App() {
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
     saveTimer.current = window.setTimeout(() => { void saveProjectNow(next) }, 220)
   }, [saveProjectNow])
+
+  const desktopHasUnsavedChanges = useCallback(() => {
+    return saveTimer.current !== null || saveStateRef.current !== 'saved'
+  }, [])
+
+  const finishDesktopClose = useCallback(async (action: 'close' | 'exit' | 'cancel') => {
+    setClosePrompt(current => ({ ...current, busy: true, error: '' }))
+    const result = await resolveDesktopClose(action)
+    if (!result?.ok) {
+      setClosePrompt(current => ({ ...current, busy: false, error: result?.error || tr('Unable to complete the close action') }))
+      return false
+    }
+    if (action === 'cancel') setClosePrompt({ open: false, busy: false, error: '' })
+    else setClosePrompt(current => ({ ...current, busy: false }))
+    return true
+  }, [])
+
+  const cancelDesktopClose = useCallback(() => {
+    void finishDesktopClose('cancel')
+  }, [finishDesktopClose])
+
+  const exitDesktopWithoutSaving = useCallback(() => {
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+    saveVersion.current += 1
+    void finishDesktopClose('exit')
+  }, [finishDesktopClose])
+
+  const saveProjectAndExitDesktop = useCallback(async () => {
+    const current = projectRef.current
+    if (!current) {
+      await finishDesktopClose('close')
+      return
+    }
+    setClosePrompt(existing => ({ ...existing, busy: true, error: '' }))
+    const saved = await saveProjectNow(current)
+    if (!saved) {
+      setClosePrompt({ open: true, busy: false, error: saveErrorRef.current || tr('Save failed; close was cancelled') })
+      return
+    }
+    if (desktopHasUnsavedChanges()) {
+      setClosePrompt({ open: true, busy: false, error: tr('The project changed while saving; save again or choose how to close') })
+      return
+    }
+    await finishDesktopClose('close')
+  }, [desktopHasUnsavedChanges, finishDesktopClose, saveProjectNow])
+
+  useEffect(() => {
+    if (!isDesktopWebView() || parseSubWindowParams(window.location.search).kind) return
+    const target = window as any
+    target.__openaceCloseRequested = () => {
+      if (!desktopHasUnsavedChanges()) {
+        void finishDesktopClose('close')
+        return true
+      }
+      setClosePrompt({ open: true, busy: false, error: '' })
+      return true
+    }
+    return () => {
+      if (target.__openaceCloseRequested) delete target.__openaceCloseRequested
+    }
+  }, [desktopHasUnsavedChanges, finishDesktopClose])
 
   const applyLoopFromProject = useCallback((target: Project) => {
     const raw = target.metadata?.playback_loop
@@ -3635,10 +3713,16 @@ export default function App() {
   }
 
 
-  async function handleImportAudio(file: File) {
+  function isDesktopLocalImport(file: File | DesktopLocalFile): file is DesktopLocalFile {
+    return Boolean((file as DesktopLocalFile).desktop_local_file)
+  }
+
+  async function handleImportAudio(file: File | DesktopLocalFile) {
     setImportingAudio(true)
     try {
-      const imported = await importAudio(file)
+      const imported = isDesktopLocalImport(file)
+        ? await api.importDesktopProject({ kind: 'audio', path: file.path }, desktopSessionToken())
+        : await importAudio(file)
       setProjectList(await api.listProjects())
       setProjectRef(imported)
       setSelectedTrackId(imported.tracks[0]?.id)
@@ -3767,8 +3851,18 @@ export default function App() {
         onDeleteProject={deleteProjectById}
         onUpdateProjectOrganization={updateProjectOrganization}
         onInstantiateTemplate={instantiateTemplateById}
-        onImportMidi={file => void handleImportedProject(/\.(musicxml|xml|mxl)$/i.test(file.name) ? importMusicXML(file) : importMidi(file))}
-        onImportUstx={file => void handleImportedProject(/\.ufdata$/i.test(file.name) ? importUfdata(file) : importUstx(file))}
+        onImportMidi={file => {
+          const musicXml = /\.(musicxml|xml|mxl)$/i.test(file.name)
+          void handleImportedProject(isDesktopLocalImport(file)
+            ? api.importDesktopProject({ kind: musicXml ? 'musicxml' : 'midi', path: file.path }, desktopSessionToken())
+            : musicXml ? importMusicXML(file) : importMidi(file))
+        }}
+        onImportUstx={file => {
+          const ufdata = /\.ufdata$/i.test(file.name)
+          void handleImportedProject(isDesktopLocalImport(file)
+            ? api.importDesktopProject({ kind: ufdata ? 'ufdata' : 'ustx', path: file.path }, desktopSessionToken())
+            : ufdata ? importUfdata(file) : importUstx(file))
+        }}
         onImportAudio={handleImportAudio}
         importingAudio={importingAudio}
         armedTrackId={recordingArmTrack?.id}
@@ -4255,6 +4349,23 @@ export default function App() {
           onPopOut={() => void handlePopOutWindow('video')}
         />
       )}
+      <DawModal
+        open={closePrompt.open}
+        title={t('Unsaved changes')}
+        width={460}
+        className="desktop-close-modal"
+        onClose={cancelDesktopClose}
+        footer={(
+          <>
+            <button type="button" className="oa-btn primary" disabled={closePrompt.busy} onClick={() => void saveProjectAndExitDesktop()}>{closePrompt.busy ? t('Working…') : t('Save and exit')}</button>
+            <button type="button" className="oa-btn danger" disabled={closePrompt.busy} onClick={exitDesktopWithoutSaving}>{t('Exit without saving')}</button>
+            <button type="button" className="oa-btn" disabled={closePrompt.busy} onClick={cancelDesktopClose}>{t('Cancel')}</button>
+          </>
+        )}
+      >
+        <p>{t('This project has unsaved changes. Save before closing OpenACE?')}</p>
+        {closePrompt.error && <p className="inline-error" role="alert">{closePrompt.error}</p>}
+      </DawModal>
       {error && <div className="error-banner global" onClick={() => setError('')}>{error}</div>}
     </div>
   )

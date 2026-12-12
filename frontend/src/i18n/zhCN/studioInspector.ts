@@ -499,9 +499,23 @@ export const STUDIO_INSPECTOR_ZH_CN: Record<string, string> = {
   'Title': '显示标题',
   'Brand': '显示水印标识',
 
+  'Reveal output in file manager': '在文件管理器中显示输出文件',
+  'Reveal': '显示位置',
+  'Reveal in folder': '打开所在文件夹',
+  'Exported: {name}': '已导出：{name}',
+  'EXPORTING…': '正在导出…',
+  'Native save dialog failed': '原生保存对话框打开失败',
+  'Unable to reveal the file in the file manager': '无法在文件管理器中显示该文件',
+
   // Runtime diagnostics tab
   'Runtime Diagnostics': '运行环境诊断',
   'Refresh': '刷新',
+  'OpenACE {version}': 'OpenACE {version}',
+  'Checking for updates…': '正在检查更新…',
+  'Check for updates': '检查更新',
+  'You are up to date': '当前已是最新版本',
+  'Version {version} is available': '发现新版本 {version}',
+  'Check again': '重新检查',
   'Runtime Log': '运行日志',
   'View runtime log': '查看运行日志',
   'Open log directory': '打开日志目录',

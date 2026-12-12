@@ -701,6 +701,46 @@ export interface BootstrapInstallState {
 
 export type SubWindowKind = 'mixer' | 'video' | 'setup' | 'jobs'
 
+
+
+export interface DesktopLocalFile {
+  desktop_local_file: true
+  path: string
+  name: string
+}
+
+export interface DesktopFileDialogPayload {
+  directory?: string
+  allow_multiple?: boolean
+  save_filename?: string
+  file_types?: string[]
+}
+
+export interface DesktopFileDialogResult {
+  ok: boolean
+  canceled: boolean
+  paths: string[]
+  path?: string | null
+  error?: string
+}
+
+export interface DesktopExportResult {
+  ok: boolean
+  path: string
+  file_name: string
+  size: number
+}
+
+export interface SystemUpdateCheckState {
+  status: 'idle' | 'checking' | 'current' | 'update_available' | 'unavailable'
+  current_version: string
+  latest_version?: string | null
+  tag_name?: string | null
+  html_url?: string | null
+  checked_at?: number | null
+  error?: string | null
+}
+
 export interface DesktopCapabilities {
   desktop_mode: boolean
   backend: string
@@ -709,6 +749,8 @@ export interface DesktopCapabilities {
   window_chrome: 'frameless' | 'native' | 'browser'
   window_state_persistence?: boolean
   restore_subwindows?: boolean
+  native_file_dialogs?: boolean
+  dirty_close_guard?: boolean
   open_windows: SubWindowKind[]
   available_kinds: SubWindowKind[]
 }

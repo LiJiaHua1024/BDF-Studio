@@ -143,3 +143,83 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - Copies of `desktop_state.json` before closing and after relaunch for each pass.
 - Windows display arrangement screenshot, per-monitor DPI percentages, Windows build, WebView2 version, and pywebview version.
 - `data\logs\openace.log` lines covering startup, subwindow restoration, and shutdown.
+
+## M1.4 — native file dialogs, reveal-in-folder, dirty-close protection, graceful shutdown, and update check
+
+Status: **Implemented on the work branch; not manually verified on Windows yet.** Linux validation uses fake pywebview windows, FastAPI token/path tests, headless Chromium bridge mocks, and real ffmpeg-backed media regressions. It cannot prove real WinForms/WebView2 dialog parenting, Explorer selection, physical Alt+F4/taskbar close delivery, high-DPI modal behavior, or real network/update-service behavior.
+
+### Native Open dialog import pass
+
+1. Launch the desktop app normally and use the transport Import menu for each applicable type:
+   - audio-to-MIDI audio file;
+   - MIDI and MusicXML score;
+   - USTX/plain `.zip` package and UFDATA project.
+2. Expected: the Windows native Open dialog appears modal to the correct OpenACE window, uses the documented file-type filter, accepts Unicode/space-containing paths, and never uses a browser `<input type="file">` picker in desktop mode. Cancelling the dialog must not fall back to a browser picker or modify the project.
+3. Import at least one file whose directory and filename contain Chinese characters and spaces.
+   - Expected: the existing real importer creates the correct project/content; no silent placeholder or fake conversion occurs.
+4. Import an audio file as an arrangement clip and import/replace a video-track file through their desktop buttons.
+   - Expected: media is copied into the OpenACE media/uploads store, measured/probed truthfully, placed at the requested musical position, and survives reload. Invalid/corrupt files fail with a visible error and do not leave partial clips.
+5. Repeat one import in ordinary browser mode.
+   - Expected: browser file-input behavior is unchanged; this is the regression control for the desktop-only path API.
+
+### Native Save dialog, export target, and Explorer reveal pass
+
+1. Export at least one master format (for example WAV or MP3), one score format (MIDI or UFDATA), and if ffmpeg is installed one video export from desktop mode.
+2. Expected: the Windows native Save dialog appears modal to the correct window with a project-derived safe filename and type filter. Cancelling it must not start an export or fall back to a browser download.
+3. Choose a Unicode/space-containing target directory and omit the extension once.
+   - Expected: OpenACE appends the correct extension, generates the same real artifact as the browser GET export pipeline, atomically copies it to the selected target, and reports the exported file in the UI.
+4. Export over an existing file after Windows' overwrite confirmation.
+   - Expected: the target is either the complete new artifact or the complete old artifact; no sibling `*.tmp` file remains after success.
+5. Click **Reveal/Reveal in folder** for a completed render/export.
+   - Expected: Explorer opens with the actual file selected (`explorer.exe /select,...`), not merely the parent directory and never a terminal/window deletion action. Missing files produce a truthful error.
+6. Repeat one export in browser mode.
+   - Expected: normal browser download behavior remains unchanged.
+
+### Dirty-close protection pass
+
+1. Open a project in the frameless desktop main window, edit the title or notes, and close the window within the debounced-autosave window using each of:
+   - the custom frameless close button;
+   - Alt+F4;
+   - the taskbar/window close affordance.
+2. Expected for every close path: the first native close is cancelled, a bilingual **Save and exit / Exit without saving / Cancel** modal appears in the main window, and the window is not destroyed before a decision.
+3. Choose **Cancel**.
+   - Expected: the modal closes, the app remains open, and normal editing/autosave continues. A later close request must show the modal again rather than being permanently swallowed.
+4. Repeat and choose **Save and exit**.
+   - Expected: the latest project is persisted before the native window is destroyed; if saving fails, the modal remains open with a truthful error and the user is not trapped.
+5. Repeat and choose **Exit without saving**.
+   - Expected: pending debounced autosave is suppressed best-effort, the window exits, and the discarded edit is absent on the next launch. If a save was already physically in flight before the choice, record that honestly rather than treating rollback as guaranteed.
+6. Close while the project is clean.
+   - Expected: no modal appears and the window closes promptly.
+7. Close while the early Splash is still visible before the React close hook exists.
+   - Expected: the app still closes as a fallback; the user must never be trapped by a missing/hung hook.
+8. Close Mixer/Video/Setup/Jobs subwindows while the main project is dirty.
+   - Expected: subwindows close exactly as before without invoking the main-window dirty-close modal.
+9. After final exit, inspect Task Manager/processes.
+   - Expected: no orphaned `pythonw.exe`/uvicorn desktop backend process remains.
+
+### Graceful shutdown pass
+
+1. Start a long render job and, if practical, a one-click AI-engine bootstrap install.
+2. Close the main window cleanly while that work is active.
+3. Expected: shutdown requests render-job cancellation, terminates cooperative local engine subprocess trees best-effort, requests bootstrap cancellation, logs the outcome, and exits within a bounded period. Do not treat instant termination of every third-party installer/model subprocess as guaranteed; the requirement is cooperative bounded cleanup with truthful logs.
+4. Relaunch and inspect render/job state.
+   - Expected: interrupted jobs are not incorrectly reported as successful; output artifacts are absent or complete, never silently half-adopted.
+
+### Manual update-check pass
+
+1. Open Setup / Runtime Diagnostics while monitoring network access if practical.
+   - Expected: merely launching OpenACE or opening the panel does not contact GitHub before the user clicks the update button; only the local status is shown.
+2. Click **Check for updates** with network access.
+   - Expected: the UI remains responsive, at most one overlapping check runs, and a successful result shows only the current version/update hint plus the official OpenACE GitHub Releases link.
+3. Disable networking or block GitHub, then check again.
+   - Expected: failure is silent/unavailable without crashing the server, freezing the UI, or displaying a fake “up to date” result.
+4. Click the release link when an update is available.
+   - Expected: it opens the real `https://github.com/LiJiaHua1024/OpenACE/releases` location in the external browser, not a lookalike host and preferably not by navigating away inside the WebView.
+
+### Diagnostic evidence to collect for M1.4
+
+- Screen recordings of native Open/Save dialogs, cancellation behavior, Unicode/space import/export, Explorer file selection, and all three dirty-close choices.
+- Copies or hashes of exported files before/after overwrite plus proof that no temporary sibling remains.
+- `data\logs\openace.log` for startup, close, render/bootstrap shutdown, and process-exit evidence.
+- Windows build, WebView2 Runtime version, pywebview version, monitor DPI, and exact close method used (custom button/Alt+F4/taskbar).
+- Network/firewall state and update-check outcome screenshots for online and offline passes.

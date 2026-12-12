@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
-import type { Project, TimelineState } from '../types'
+import type { DesktopLocalFile, Project, TimelineState } from '../types'
 import { barForTick, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { videoTrack } from '../video'
 import { api } from '../api'
+import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog } from '../desktopBridge'
 import { DawSlider } from './daw'
 
 const HEIGHT = 58
@@ -155,23 +156,55 @@ export default function VideoLane(props: Props) {
     return raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
   }
 
-  async function importVideo(file: File, startTicks = props.playheadTicks) {
+  function isDesktopLocalImport(file: File | DesktopLocalFile): file is DesktopLocalFile {
+    return Boolean((file as DesktopLocalFile).desktop_local_file)
+  }
+
+  async function importVideo(file: File | DesktopLocalFile, startTicks = props.playheadTicks) {
     setBusy(true); setActionError('')
     try {
-      const result = await api.importVideoTrack(props.project.id, file, startTicks)
+      const result = isDesktopLocalImport(file)
+        ? await api.importDesktopVideo({ project_id: props.project.id, path: file.path, start_ticks: startTicks }, desktopSessionToken())
+        : await api.importVideoTrack(props.project.id, file, startTicks)
       props.onProjectAdopted(result.project)
       props.onOpenMonitor()
     } catch (error: any) { setActionError(readableError(error)) }
     finally { setBusy(false) }
   }
 
-  async function replaceVideo(file: File) {
+  async function replaceVideo(file: File | DesktopLocalFile) {
     setBusy(true); setActionError('')
     try {
-      const result = await api.replaceVideoTrack(props.project.id, file)
+      const result = isDesktopLocalImport(file)
+        ? await api.importDesktopVideo({ project_id: props.project.id, path: file.path, replace: true }, desktopSessionToken())
+        : await api.replaceVideoTrack(props.project.id, file)
       props.onProjectAdopted(result.project)
     } catch (error: any) { setActionError(readableError(error)) }
     finally { setBusy(false) }
+  }
+
+  async function chooseVideoFile(replace: boolean) {
+    const input = replace ? replaceInput.current : importInput.current
+    if (!isDesktopWebView()) {
+      input?.click()
+      return
+    }
+    const dialog = await openDesktopFileDialog({
+      file_types: ['Video files (*.mp4;*.webm;*.mov;*.m4v)'],
+      allow_multiple: false,
+    })
+    const selected = dialog?.ok && !dialog.canceled ? dialog.path : ''
+    if (!selected) {
+      if (!dialog) input?.click()
+      return
+    }
+    const localFile: DesktopLocalFile = {
+      desktop_local_file: true,
+      path: selected,
+      name: selected.split(/[\\/]/).pop() || selected,
+    }
+    if (replace) await replaceVideo(localFile)
+    else await importVideo(localFile)
   }
 
   async function detachAudio() {
@@ -236,13 +269,13 @@ export default function VideoLane(props: Props) {
       </div>
       <input ref={importInput} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" onChange={event => { const file = event.target.files?.[0]; if (file) importVideo(file); event.target.value = '' }} />
       <input ref={replaceInput} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" onChange={event => { const file = event.target.files?.[0]; if (file) replaceVideo(file); event.target.value = '' }} />
-      {!clip && <button className="video-import-button" disabled={busy} onClick={() => importInput.current?.click()}>{busy ? t('Importing…') : t('Import video')}</button>}
+      {!clip && <button className="video-import-button" disabled={busy} onClick={() => void chooseVideoFile(false)}>{busy ? t('Importing…') : t('Import video')}</button>}
       {clip && (
         <div className="video-clip-controls" onPointerDown={event => event.stopPropagation()}>
           <label>{t('gain')}<input aria-label={t('Video clip gain')} type="number" min="-60" max="12" step="0.5" value={clip.gain_db || 0} onChange={event => patchClip({ gain_db: Number(event.target.value) })} /></label>
           <label>{t('in')}<input aria-label={t('Video fade in ticks')} type="number" min="0" max={clip.duration_ticks} step="120" value={clip.fade_in_ticks || 0} onChange={event => patchClip({ fade_in_ticks: Number(event.target.value) })} /></label>
           <label>{t('out')}<input aria-label={t('Video fade out ticks')} type="number" min="0" max={clip.duration_ticks} step="120" value={clip.fade_out_ticks || 0} onChange={event => patchClip({ fade_out_ticks: Number(event.target.value) })} /></label>
-          <button disabled={busy} onClick={() => replaceInput.current?.click()}>{t('Replace')}</button>
+          <button disabled={busy} onClick={() => void chooseVideoFile(true)}>{t('Replace')}</button>
           {!clip.audio_detached && <button disabled={busy || !clip.has_audio} title={t('Detach embedded audio to an audio track')} onClick={detachAudio}>{t('Detach')}</button>}
           {clip.audio_detached && <button disabled={busy} title={t('Reattach only while the generated separated clip is unmodified; edited detached audio is rejected rather than silently discarded')} onClick={reattachAudio}>{t('Reattach')}</button>}
         </div>

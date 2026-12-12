@@ -2040,11 +2040,14 @@
   margin-top: 5px; padding: 6px 7px; border-top: 1px solid #30374a;
   color: #77839e; font-size: 9px; text-transform: uppercase; letter-spacing: .04em;
 }
-.arrangement-export-actions a {
+.arrangement-export-actions a,
+.arrangement-export-actions button {
   color: #a8d8ff; border: 1px solid #35496a; border-radius: 4px; padding: 4px 6px;
   text-decoration: none; font-size: 9px; font-weight: 800; background: #172033;
+  font-family: inherit; text-transform: uppercase; letter-spacing: inherit; cursor: pointer;
 }
-.arrangement-export-actions a:hover { background: #22314f; color: #e5f3ff; }
+.arrangement-export-actions a:hover,
+.arrangement-export-actions button:hover { background: #22314f; color: #e5f3ff; }
 
 .audition-key-toggle { width: 12px; height: 12px; left: 2px; top: 1px; }
 .scale-key-controls { position: absolute; z-index: 3; left: 2px; top: 13px; width: 60px; height: 11px; font-size: 8px; line-height: 1; }

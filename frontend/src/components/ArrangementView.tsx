@@ -11,6 +11,7 @@ import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, t
 import { zoomTimelineAt } from '../timelineZoom'
 import { closeAudioContextRef } from '../audioContextCleanup'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, saveDesktopFileDialog } from '../desktopBridge'
 
 const LABEL_WIDTH = 64
 const RULER_HEIGHT = 24
@@ -1570,6 +1571,49 @@ export default function ArrangementView(props: Props) {
     return api.exportUrl(props.project.id, fmt, { start: rangeSelection.startTicks, end: rangeSelection.endTicks }, { track_ids: scoreExportTrackIds(rangeSelection).join(',') })
   }
 
+  async function exportSelectedScore(fmt: 'mid' | 'ufdata') {
+    if (!rangeSelection) return
+    const browserUrl = scoreSelectionExportUrl(fmt)
+    const closeAndDownload = () => {
+      window.location.href = browserUrl
+      setMenu(null)
+    }
+    if (!isDesktopWebView()) {
+      closeAndDownload()
+      return
+    }
+    const extension = fmt === 'mid' ? '.mid' : '.ufdata'
+    const stem = (props.project.title || 'openace').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'openace'
+    const dialog = await saveDesktopFileDialog({
+      save_filename: `${stem}_selection${extension}`,
+      file_types: [`${fmt === 'mid' ? 'MIDI' : 'UFDATA'} file (*${extension})`],
+    })
+    if (!dialog) {
+      closeAndDownload()
+      return
+    }
+    if (!dialog.ok) {
+      setClipToolError(dialog.error || t('Native save dialog failed'))
+      return
+    }
+    if (dialog.canceled || !dialog.path) return
+    let targetPath = dialog.path
+    if (!targetPath.toLowerCase().endsWith(extension.toLowerCase())) targetPath += extension
+    try {
+      await api.exportDesktopProject({
+        project_id: props.project.id,
+        fmt,
+        target_path: targetPath,
+        start_ticks: Math.round(rangeSelection.startTicks),
+        end_ticks: Math.round(rangeSelection.endTicks),
+        track_ids: scoreExportTrackIds(rangeSelection).join(','),
+      }, desktopSessionToken())
+      setMenu(null)
+    } catch (error) {
+      setClipToolError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
   function beginRangeMove(track: Track, pos: { x: number; y: number }, sourceClipId: string, sourceKind: 'audio' | 'midi') {
     if (!rangeSelection) return
     if (beginVocalRangeMove(track, pos, true)) return
@@ -2647,10 +2691,40 @@ export default function ArrangementView(props: Props) {
     setMenu(null)
   }
 
-  function openMidiClipImport(menuItem: { trackId: string; ticks: number }) {
-    midiImportTargetRef.current = { trackId: menuItem.trackId, ticks: snapMusicalTicks(menuItem.ticks) }
-    midiImportInputRef.current?.click()
+  async function runMidiClipImport(file: File | null, localPath: string, target: { trackId: string; ticks: number }) {
+    setClipProcessing('midi-import')
+    setClipToolError('')
+    try {
+      if (localPath) {
+        await api.importDesktopMidiClips({ project_id: props.project.id, path: localPath, start_ticks: target.ticks, track_id: target.trackId }, desktopSessionToken())
+      } else if (file) {
+        await api.importMidiClips(props.project.id, file, target.ticks, target.trackId)
+      }
+    } catch (error) {
+      setClipToolError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setClipProcessing('')
+    }
+  }
+
+  async function openMidiClipImport(menuItem: { trackId: string; ticks: number }) {
+    const target = { trackId: menuItem.trackId, ticks: snapMusicalTicks(menuItem.ticks) }
+    midiImportTargetRef.current = target
     setMenu(null)
+    if (!isDesktopWebView()) {
+      midiImportInputRef.current?.click()
+      return
+    }
+    const dialog = await openDesktopFileDialog({
+      file_types: ['MIDI files (*.mid;*.midi)'],
+      allow_multiple: false,
+    })
+    const selected = dialog?.ok && !dialog.canceled ? dialog.path : ''
+    if (!selected) {
+      if (!dialog) midiImportInputRef.current?.click()
+      return
+    }
+    await runMidiClipImport(null, selected, target)
   }
 
   async function onMidiClipImportFile(event: React.ChangeEvent<HTMLInputElement>) {
@@ -2658,15 +2732,7 @@ export default function ArrangementView(props: Props) {
     const target = midiImportTargetRef.current
     event.target.value = ''
     if (!file || !target) return
-    setClipProcessing('midi-import')
-    setClipToolError('')
-    try {
-      await api.importMidiClips(props.project.id, file, target.ticks, target.trackId)
-    } catch (error) {
-      setClipToolError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setClipProcessing('')
-    }
+    await runMidiClipImport(file, '', target)
   }
 
   function setMidiClipColor(menuItem: { trackId: string; midiClipId?: string | null }, color: string | null) {
@@ -4596,8 +4662,17 @@ export default function ArrangementView(props: Props) {
             <button className="wide-menu-action" onClick={deleteSelectedRange}>{t('Delete selected part')} <span className="shortcut-hint">Del</span></button>
             {scoreExportTrackIds(rangeSelection).length > 0 && <div className="arrangement-export-actions" onClick={event => event.stopPropagation()}>
               <span>{t('Export selected score')}</span>
-              <a href={scoreSelectionExportUrl('mid')} onClick={() => setMenu(null)}>MID</a>
-              <a href={scoreSelectionExportUrl('ufdata')} onClick={() => setMenu(null)}>UFDATA</a>
+              {isDesktopWebView() ? (
+                <>
+                  <button type="button" onClick={() => void exportSelectedScore('mid')}>MID</button>
+                  <button type="button" onClick={() => void exportSelectedScore('ufdata')}>UFDATA</button>
+                </>
+              ) : (
+                <>
+                  <a href={scoreSelectionExportUrl('mid')} onClick={() => setMenu(null)}>MID</a>
+                  <a href={scoreSelectionExportUrl('ufdata')} onClick={() => setMenu(null)}>UFDATA</a>
+                </>
+              )}
             </div>}
           </>}
           {!midiArrangementMenu && <>
@@ -4634,7 +4709,7 @@ export default function ArrangementView(props: Props) {
             <button aria-label={t('Paste copied part at cursor')} disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || t('Paste the copied arrangement part as one atomic cross-type operation; Ctrl/⌘+V pastes at the playhead while hovering the arrangement')} onClick={() => void pasteCopiedPart(menu)}>{t('Paste copied part at cursor / keyboard playhead')} <span className="shortcut-hint">Ctrl/⌘+V</span></button>
             {menu.midiClipId && <button onClick={() => duplicateMidiClip(menu)}>{t('Duplicate MIDI clip')}</button>}
             {menu.midiClipId && <button onClick={() => deleteMidiClip(menu)}>{t('Delete MIDI clip')}</button>}
-            <button className="wide-menu-action" disabled={clipProcessing === 'midi-import'} title={t('Import a MIDI file as clip content at this arrangement position; destination project tempo remains authoritative')} onClick={() => openMidiClipImport(menu)}>{clipProcessing === 'midi-import' ? t('Importing MIDI…') : t('Import MIDI as clip here')}</button>
+            <button className="wide-menu-action" disabled={clipProcessing === 'midi-import'} title={t('Import a MIDI file as clip content at this arrangement position; destination project tempo remains authoritative')} onClick={() => void openMidiClipImport(menu)}>{clipProcessing === 'midi-import' ? t('Importing MIDI…') : t('Import MIDI as clip here')}</button>
           </>}
           {!midiArrangementMenu && menu.clipId && <div className="clip-color-menu" onClick={event => event.stopPropagation()}>
             <span>{t('Clip color')}</span>

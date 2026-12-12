@@ -1,4 +1,4 @@
-import type { AudioClip, BootstrapInstallState, DesktopCapabilities, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SubWindowKind, Track, UnisonPreset, InstrumentUnisonPreset, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, BootstrapInstallState, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
@@ -30,6 +30,21 @@ function json(init?: object) {
   return { headers: { 'Content-Type': 'application/json' }, ...(init || {}) }
 }
 
+function desktopJsonHeaders(token?: string | null): HeadersInit {
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { 'x-openace-desktop-token': token } : {}),
+  }
+}
+
+function desktopPost<T>(path: string, payload: unknown, token?: string | null): Promise<T> {
+  return request<T>(path, {
+    method: 'POST',
+    headers: desktopJsonHeaders(token),
+    body: JSON.stringify(payload),
+  })
+}
+
 export const api = {
   recentLocalProjectMutation,
   health: () => request<any>('/api/health'),
@@ -43,6 +58,17 @@ export const api = {
   openDesktopWindow: (kind: SubWindowKind, projectId?: string | null) => request<{ ok: boolean; kind: SubWindowKind; open_windows: SubWindowKind[] }>('/api/desktop/windows/open', json({ method: 'POST', body: JSON.stringify({ kind, project_id: projectId || null }) })),
   closeDesktopWindow: (kind: SubWindowKind) => request<{ ok: boolean; kind: SubWindowKind; open_windows: SubWindowKind[] }>('/api/desktop/windows/close', json({ method: 'POST', body: JSON.stringify({ kind }) })),
   setDesktopTitle: (title: string) => request<{ ok: boolean; title: string }>('/api/desktop/title', json({ method: 'POST', body: JSON.stringify({ title }) })),
+  openDesktopFileDialog: (payload: DesktopFileDialogPayload, token?: string | null) => desktopPost<DesktopFileDialogResult>('/api/desktop/files/open', payload, token),
+  saveDesktopFileDialog: (payload: DesktopFileDialogPayload, token?: string | null) => desktopPost<DesktopFileDialogResult>('/api/desktop/files/save', payload, token),
+  revealDesktopPath: (path: string, token?: string | null) => desktopPost<{ ok: boolean; path: string; mode: string }>('/api/desktop/files/reveal', { path }, token),
+  resolveDesktopClose: (action: 'close' | 'exit' | 'cancel', token?: string | null) => desktopPost<{ ok: boolean }>('/api/desktop/close/resolve', { action }, token),
+  importDesktopProject: (payload: { kind: string; path: string; general_midi?: boolean; musicxml_mode?: 'auto' | 'vocal' | 'midi'; lyric_verse?: string }, token?: string | null) => desktopPost<Project>('/api/desktop/import/project', payload, token),
+  importDesktopAudioClip: (payload: { project_id: string; path: string; start_ticks: number; track_id?: string }, token?: string | null) => desktopPost<{ project: Project; track: Track; clip: AudioClip }>('/api/desktop/import/audio-clip', payload, token),
+  importDesktopMidiClips: (payload: { project_id: string; path: string; start_ticks: number; track_id?: string }, token?: string | null) => desktopPost<{ project: Project }>('/api/desktop/import/midi-clips', payload, token),
+  importDesktopVideo: (payload: { project_id: string; path: string; start_ticks?: number; replace?: boolean }, token?: string | null) => desktopPost<{ project: Project; clip: any }>('/api/desktop/import/video', payload, token),
+  exportDesktopProject: (payload: { project_id: string; fmt: string; target_path: string } & Record<string, unknown>, token?: string | null) => desktopPost<DesktopExportResult>('/api/desktop/export', payload, token),
+  systemUpdateCheckStatus: () => request<SystemUpdateCheckState>('/api/system/update-check'),
+  startSystemUpdateCheck: (force = false) => request<SystemUpdateCheckState>(`/api/system/update-check${force ? '?force=true' : ''}`, json({ method: 'POST', body: JSON.stringify({}) })),
   listProjects: () => request<any[]>('/api/projects'),
   createProject: (title: string) => request<Project>('/api/projects', json({ method: 'POST', body: JSON.stringify({ title }) })),
   createStudioDemo: () => request<Project>('/api/projects/studio-demo', json({ method: 'POST', body: JSON.stringify({}) })),

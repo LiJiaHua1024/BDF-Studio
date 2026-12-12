@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Copy, Cpu, Download, FileText, Film, FolderOpen, HardDrive, RefreshCw, Square, Terminal } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
-import type { BootstrapInstallState, RuntimeDiagnostics, RuntimeLogTail, RuntimeModelStatus } from '../types'
+import type { BootstrapInstallState, RuntimeDiagnostics, RuntimeLogTail, RuntimeModelStatus, SystemUpdateCheckState } from '../types'
 
 interface Props {
   installState?: BootstrapInstallState | null
@@ -58,6 +58,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [runtimeLogOpen, setRuntimeLogOpen] = useState(false)
   const [runtimeLogLoading, setRuntimeLogLoading] = useState(false)
   const [runtimeLogError, setRuntimeLogError] = useState('')
+  const [updateState, setUpdateState] = useState<SystemUpdateCheckState | null>(null)
   const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => {
     const saved = window.localStorage.getItem('openace.chinaMirror')
     if (saved === '1') return true
@@ -66,6 +67,8 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   })
   const logRef = useRef<HTMLPreElement | null>(null)
   const prevInstallStatusRef = useRef<string | undefined>(undefined)
+  const updateCheckGenerationRef = useRef(0)
+  const updateCheckActiveRef = useRef(true)
 
   const effectiveInstall = props.installState !== undefined ? props.installState : localInstall
 
@@ -114,6 +117,47 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       logRef.current.scrollTop = logRef.current.scrollHeight
     }
   }, [effectiveInstall?.logs?.length])
+
+  useEffect(() => {
+    updateCheckActiveRef.current = true
+    return () => {
+      updateCheckActiveRef.current = false
+      updateCheckGenerationRef.current += 1
+    }
+  }, [])
+
+  const runUpdateCheck = useCallback(async (force = false) => {
+    const generation = ++updateCheckGenerationRef.current
+    const alive = () => updateCheckActiveRef.current && updateCheckGenerationRef.current === generation
+    const poll = (attempt: number) => {
+      window.setTimeout(() => {
+        if (!alive()) return
+        api.systemUpdateCheckStatus().then(state => {
+          if (!alive()) return
+          setUpdateState(state)
+          if (state.status === 'checking' && attempt < 8) poll(attempt + 1)
+        }).catch(() => {})
+      }, attempt === 0 ? 1200 : 1000)
+    }
+    try {
+      const started = await api.startSystemUpdateCheck(force)
+      if (!alive()) return
+      setUpdateState(started)
+      if (started.status === 'checking') poll(0)
+    } catch {
+      // Update checks are intentionally silent when the server or network is unavailable.
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    api.systemUpdateCheckStatus().then(state => {
+      if (!cancelled && updateCheckActiveRef.current) setUpdateState(state)
+    }).catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const startInstall = async (profile: 'vocal' | 'full') => {
     setInstallActionError('')
@@ -226,6 +270,22 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           <span>{t('Refresh')}</span>
         </button>
       </div>
+
+      {updateState && (
+        <div className="sys-update-card" aria-live="polite">
+          <span>{t('OpenACE {version}', { version: updateState.current_version })}</span>
+          {updateState.status === 'checking' && <span className="sys-diag-muted">{t('Checking for updates…')}</span>}
+          {updateState.status === 'current' && <span className="sys-diag-muted">{t('You are up to date')}</span>}
+          {updateState.status === 'update_available' && updateState.html_url && (
+            <a className="sys-update-link" href={updateState.html_url} target="_blank" rel="noreferrer">
+              {t('Version {version} is available', { version: updateState.latest_version || updateState.tag_name || '' })}
+            </a>
+          )}
+          <button type="button" className="sys-update-check-btn" disabled={updateState.status === 'checking'} onClick={() => void runUpdateCheck(true)}>
+            {updateState.status === 'idle' ? t('Check for updates') : t('Check again')}
+          </button>
+        </div>
+      )}
 
       <div className="sys-install-card">
         <div className="sys-install-head">

@@ -33,9 +33,9 @@ import {
   X,
 } from 'lucide-react'
 import { api, importAudioClip } from '../api'
-import { isFramelessDesktopChrome } from '../desktopBridge'
+import { isDesktopWebView, isFramelessDesktopChrome, openDesktopFileDialog } from '../desktopBridge'
 import { tr, useI18n } from '../i18n'
-import type { Project } from '../types'
+import type { DesktopLocalFile, Project } from '../types'
 import type { StudioDrawerTab } from './StudioDock'
 import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { DawCheckbox, DawSelect, MetronomeIcon } from './daw'
@@ -66,9 +66,9 @@ interface Props {
   onTimeSignatureChange(numerator: number, denominator: number): void
   onUndo(): void
   onRedo(): void
-  onImportMidi(file: File): void
-  onImportUstx(file: File): void
-  onImportAudio(file: File): void
+  onImportMidi(file: File | DesktopLocalFile): void
+  onImportUstx(file: File | DesktopLocalFile): void
+  onImportAudio(file: File | DesktopLocalFile): void
   importingAudio?: boolean
   armedTrackId?: string
   recordingTrackEmpty?: boolean
@@ -322,10 +322,29 @@ export default function TransportBar(props: Props) {
     return () => window.removeEventListener('keydown', closeOnEscape)
   }, [importMenuOpen])
 
-  function chooseImport(kind: 'midi' | 'ustx' | 'audio') {
+  async function chooseImport(kind: 'midi' | 'ustx' | 'audio') {
     setImportMenuOpen(false)
     const input = kind === 'midi' ? midiImportInputRef.current : kind === 'ustx' ? ustxImportInputRef.current : audioImportInputRef.current
-    input?.click()
+    if (!isDesktopWebView()) {
+      input?.click()
+      return
+    }
+    const fileTypes = kind === 'midi'
+      ? ['Score files (*.mid;*.midi;*.musicxml;*.xml;*.mxl)']
+      : kind === 'ustx'
+        ? ['Vocal project files (*.ustx;*.zip;*.ufdata)']
+        : ['Audio files (*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.aac;*.aiff;*.aif;*.ape)']
+    const dialog = await openDesktopFileDialog({ file_types: fileTypes, allow_multiple: false })
+    const selected = dialog?.ok && !dialog.canceled ? dialog.path : ''
+    if (!selected) {
+      if (!dialog) input?.click()
+      return
+    }
+    const name = selected.split(/[\\/]/).pop() || selected
+    const localFile: DesktopLocalFile = { desktop_local_file: true, path: selected, name }
+    if (kind === 'midi') props.onImportMidi(localFile)
+    else if (kind === 'ustx') props.onImportUstx(localFile)
+    else props.onImportAudio(localFile)
   }
 
   function handleImportFile(kind: 'midi' | 'ustx' | 'audio', event: React.ChangeEvent<HTMLInputElement>) {

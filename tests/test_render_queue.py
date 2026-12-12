@@ -72,3 +72,33 @@ async def test_server_render_queue_continues_after_unexpected_runner_failure(tmp
     assert service.jobs[first.id].status == RenderJobStatus.FAILED
     assert "synthetic queue failure" in service.jobs[first.id].error
     assert completed == [second.id]
+
+
+@pytest.mark.asyncio
+async def test_render_service_shutdown_cancels_engine_tokens_and_exits_worker(tmp_path, monkeypatch):
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Shutdown proof")
+    service = RenderService(store, tmp_path / "renders")
+    running = service.create_job(project.id, RenderMode.SVS_SCORE, project.tracks[0].id)
+    queued = service.create_job(project.id, RenderMode.SVS_SCORE, project.tracks[0].id)
+    started = asyncio.Event()
+
+    async def cooperative_render(job_id):
+        started.set()
+        while not service.cancellation_token(job_id).cancelled:
+            await asyncio.sleep(0.005)
+        service.jobs[job_id].status = RenderJobStatus.CANCELED
+        service.jobs[job_id].message = "cancelled"
+
+    monkeypatch.setattr(service, "run_vocal_render", cooperative_render)
+    service.enqueue_job(running.id)
+    service.enqueue_job(queued.id)
+    await asyncio.wait_for(started.wait(), 1.0)
+    await asyncio.wait_for(service.shutdown(grace_timeout=1.0), 2.0)
+
+    assert service.cancellation_token(running.id).cancelled
+    assert service.jobs[queued.id].status == RenderJobStatus.CANCELED
+    assert service.jobs[queued.id].message == "cancelled during server shutdown"
+    assert service._queue_worker is not None and service._queue_worker.done()
+    assert service._job_queue is not None
+    await asyncio.wait_for(service._job_queue.join(), 1.0)

@@ -425,9 +425,10 @@ class RenderService:
         self._state_lock = threading.RLock()
         self.jobs: dict[str, RenderJob] = self._load_jobs()
         self.recovery_pending: set[str] = set()
-        self._job_queue: asyncio.Queue[str] | None = None
+        self._job_queue: asyncio.Queue[str | object] | None = None
         self._job_queue_loop: asyncio.AbstractEventLoop | None = None
         self._queue_worker: asyncio.Task | None = None
+        self._queue_shutdown_sent = False
         self._enqueued_jobs: set[str] = set()
         self._cancel_tokens: dict[str, CancellationToken] = {}
         if fixture_enabled():
@@ -677,6 +678,7 @@ class RenderService:
             self._job_queue = asyncio.Queue()
             self._job_queue_loop = loop
             self._queue_worker = None
+            self._queue_shutdown_sent = False
         self._enqueued_jobs.add(job_id)
         self._job_queue.put_nowait(job_id)
         if self._queue_worker is None or self._queue_worker.done():
@@ -686,29 +688,70 @@ class RenderService:
         assert self._job_queue is not None
         while True:
             job_id = await self._job_queue.get()
-            self._enqueued_jobs.discard(job_id)
             try:
-                job = self._claim_queued_job(job_id)
-                if job is not None:
-                    await self.recovery_coro(job)
-            except Exception as exc:
-                job = self.jobs.get(job_id)
-                if job is not None:
-                    job.status = RenderJobStatus.FAILED
-                    job.error = str(exc)
-                    job.message = str(exc)
-                    job.finished_at = time.time()
-                    self._publish_job(job)
+                if not isinstance(job_id, str):
+                    return
+                self._enqueued_jobs.discard(job_id)
+                try:
+                    job = self._claim_queued_job(job_id)
+                    if job is not None:
+                        await self.recovery_coro(job)
+                except Exception as exc:
+                    job = self.jobs.get(job_id)
+                    if job is not None:
+                        job.status = RenderJobStatus.FAILED
+                        job.error = str(exc)
+                        job.message = str(exc)
+                        job.finished_at = time.time()
+                        self._publish_job(job)
             finally:
                 self._job_queue.task_done()
 
-    async def shutdown(self) -> None:
+    def _cancel_active_jobs_for_shutdown(self) -> None:
+        changed: list[RenderJob] = []
+        with self._state_lock:
+            for job in self.jobs.values():
+                if job.status == RenderJobStatus.QUEUED:
+                    job.status = RenderJobStatus.CANCELED
+                    job.progress = 0.0
+                    job.message = "cancelled during server shutdown"
+                    job.error = None
+                    job.finished_at = time.time()
+                elif job.status == RenderJobStatus.RUNNING:
+                    job.message = "server shutdown requested; terminating engine process"
+                else:
+                    continue
+                token = self._cancel_tokens.get(job.id)
+                if token is None:
+                    token = CancellationToken()
+                    self._cancel_tokens[job.id] = token
+                token.cancel()
+                changed.append(job)
+        for job in changed:
+            self._publish_job(job)
+
+    async def shutdown(self, grace_timeout: float = 5.0) -> None:
+        """Stop accepting work, cancel engine tokens, then give the FIFO worker a bounded grace period.
+
+        Cancellation is cooperative because heavy engines often run in worker threads or child
+        processes. The sentinel lets the queue worker finish cancellation cleanup and exit;
+        only a worker that still ignores cancellation after the grace period is task-cancelled.
+        """
+        self._cancel_active_jobs_for_shutdown()
+        if self._job_queue is not None and not self._queue_shutdown_sent:
+            self._job_queue.put_nowait(object())
+            self._queue_shutdown_sent = True
         if self._queue_worker is not None and not self._queue_worker.done():
-            self._queue_worker.cancel()
             try:
-                await self._queue_worker
+                await asyncio.wait_for(self._queue_worker, timeout=max(0.1, grace_timeout))
+            except TimeoutError:
+                self._queue_worker.cancel()
+                try:
+                    await self._queue_worker
+                except asyncio.CancelledError:
+                    pass
             except asyncio.CancelledError:
-                pass
+                raise
 
     def create_job(
         self,

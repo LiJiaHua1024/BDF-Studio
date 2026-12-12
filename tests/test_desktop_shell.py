@@ -3,6 +3,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -70,6 +71,10 @@ class _FakeWebViewWindow:
         self.minimized = bool(kwargs.get("minimized", False))
         self.maximized = bool(kwargs.get("maximized", False))
         self.loaded_urls: list[str] = []
+        self.file_dialog_result = None
+        self.file_dialog_call: dict | None = None
+        self.evaluate_result = False
+        self.evaluated_scripts: list[str] = []
 
     def restore(self) -> None:
         self.restored += 1
@@ -100,6 +105,20 @@ class _FakeWebViewWindow:
 
     def set_title(self, title: str) -> None:
         self.title = title
+
+    def create_file_dialog(self, dialog_type, directory='', allow_multiple=False, save_filename='', file_types=()):
+        self.file_dialog_call = {
+            "dialog_type": dialog_type,
+            "directory": directory,
+            "allow_multiple": allow_multiple,
+            "save_filename": save_filename,
+            "file_types": file_types,
+        }
+        return self.file_dialog_result
+
+    def evaluate_js(self, script: str):
+        self.evaluated_scripts = getattr(self, "evaluated_scripts", []) + [script]
+        return getattr(self, "evaluate_result", False)
 
 
 class _FakeWebViewModule:
@@ -930,3 +949,214 @@ def test_windows_dark_titlebar_dwm_attributes_and_hook():
     assert len(child_win.events.shown._handlers) == 1
     main_win.events.shown.fire()
     child_win.events.shown.fire()
+
+
+def test_native_file_dialog_bridge_and_manager_arguments():
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
+    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    manager.attach_main_window(main_win)
+
+    main_win.file_dialog_result = ("/music/in.mid",)
+    result = manager.open_file_dialog({
+        "file_types": ["MIDI files (*.mid;*.midi)", "bad\nfilter (*.bad)"],
+        "allow_multiple": False,
+        "directory": "/music",
+    })
+    assert result["ok"] is True and result["canceled"] is False
+    assert result["paths"] == ["/music/in.mid"]
+    assert main_win.file_dialog_call == {
+        "dialog_type": 10,
+        "directory": "/music",
+        "allow_multiple": False,
+        "save_filename": "",
+        "file_types": ("MIDI files (*.mid;*.midi)", "bad filter (*.bad)"),
+    }
+
+    main_win.file_dialog_result = ("/music/out.wav",)
+    save = manager.save_file_dialog({"save_filename": "song.wav", "file_types": ["WAV Audio (*.wav)"]})
+    assert save["path"] == "/music/out.wav"
+    assert main_win.file_dialog_call["dialog_type"] == 30
+    assert main_win.file_dialog_call["save_filename"] == "song.wav"
+
+    main_win.file_dialog_result = None
+    cancelled = manager.open_file_dialog({})
+    assert cancelled["ok"] is True and cancelled["canceled"] is True and cancelled["paths"] == []
+
+    opened = manager.open_window("jobs", project_id="proj_1")
+    assert opened["created"] is True
+    child = fake_wv.created[-1]
+    child.file_dialog_result = ("C:\\exports\\song.wav",)
+    bridge = child.kwargs["js_api"]
+    bridged = bridge.save_file_dialog({"saveFilename": "song.wav"})
+    assert bridged["ok"] is True
+    assert child.file_dialog_call["dialog_type"] == 30
+
+
+def test_desktop_reveal_path_delegates_platform_helper(monkeypatch):
+    manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=_FakeWebViewModule())
+    calls = []
+
+    def fake_reveal(path):
+        calls.append(path)
+        return {"ok": True, "path": str(path), "mode": "select"}
+
+    monkeypatch.setattr(desktop, "reveal_in_file_manager", fake_reveal)
+    assert manager.reveal_path("/tmp/out.wav") == {"ok": True, "path": "/tmp/out.wav", "mode": "select"}
+    assert calls == ["/tmp/out.wav"]
+
+
+def _wait_for(predicate, timeout=2.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_main_window_close_is_cancelled_until_frontend_resolution():
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
+    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    manager.attach_main_window(main_win)
+    main_win.evaluate_result = True
+
+    assert manager._handle_main_window_closing() is False
+    assert _wait_for(lambda: bool(main_win.evaluated_scripts))
+    assert main_win.destroyed == 0
+    assert manager._close_request_active is True
+
+    repeated = manager._handle_main_window_closing()
+    assert repeated is False
+    assert len(main_win.evaluated_scripts) == 1
+
+    cancelled = manager.resolve_close_request("cancel")
+    assert cancelled["ok"] is True and cancelled["cancelled"] is True
+    assert manager._close_request_active is False
+    assert main_win.destroyed == 0
+
+    assert manager._handle_main_window_closing() is False
+    assert _wait_for(lambda: len(main_win.evaluated_scripts) >= 2)
+    resolved = manager.resolve_close_request("exit_without_saving")
+    assert resolved["ok"] is True and resolved["closed"] is True
+    assert main_win.destroyed == 1
+    assert manager._close_confirmed is True
+    assert manager._handle_main_window_closing() is None
+
+
+def test_failed_confirmed_close_restores_dirty_close_protection():
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
+    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    manager.attach_main_window(main_win)
+    main_win.evaluate_result = True
+
+    def failing_destroy():
+        raise RuntimeError("native destroy failed")
+
+    main_win.destroy = failing_destroy
+    assert manager._handle_main_window_closing() is False
+    assert _wait_for(lambda: bool(main_win.evaluated_scripts))
+    failed = manager.resolve_close_request("close")
+    assert failed["ok"] is False
+    assert manager._close_confirmed is False
+
+    assert manager._handle_main_window_closing() is False
+    assert _wait_for(lambda: len(main_win.evaluated_scripts) >= 2)
+    cancelled = manager.resolve_close_request("cancel")
+    assert cancelled["ok"] is True
+    assert manager._close_confirmed is False
+
+
+def test_main_window_close_falls_back_when_frontend_hook_is_missing():
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
+    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    manager.attach_main_window(main_win)
+    main_win.evaluate_result = False
+
+    assert manager._handle_main_window_closing() is False
+    assert _wait_for(lambda: main_win.destroyed == 1)
+    assert manager._close_confirmed is True
+
+
+def test_close_fallback_does_not_overrule_cancel_during_hook_evaluation(monkeypatch):
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
+    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    manager.attach_main_window(main_win)
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_missing_hook(_window):
+        started.set()
+        release.wait(2)
+        return False
+
+    monkeypatch.setattr(manager, "_evaluate_close_hook", slow_missing_hook)
+    assert manager._handle_main_window_closing() is False
+    assert started.wait(1)
+    assert manager.resolve_close_request("cancel")["ok"] is True
+    release.set()
+    assert _wait_for(lambda: not any(thread.name == "openace-close-request" and thread.is_alive() for thread in threading.enumerate()))
+    assert main_win.destroyed == 0
+
+
+def test_retried_close_request_invalidates_stale_hook_fallback(monkeypatch):
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
+    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    manager.attach_main_window(main_win)
+    started = threading.Event()
+    release = threading.Event()
+    evaluations = 0
+
+    def slow_missing_hook(_window):
+        nonlocal evaluations
+        evaluations += 1
+        if evaluations == 1:
+            started.set()
+        release.wait(2)
+        return False
+
+    monkeypatch.setattr(manager, "_evaluate_close_hook", slow_missing_hook)
+    assert manager._handle_main_window_closing() is False
+    assert started.wait(1)
+    with manager._lock:
+        manager._close_request_started_at = time.monotonic() - 13.0
+    assert manager._handle_main_window_closing() is False
+    release.set()
+    assert _wait_for(lambda: main_win.destroyed == 1)
+    assert evaluations >= 2
+
+
+def test_frameless_main_close_button_uses_dirty_close_handshake_before_destroy():
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
+    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    main_win.evaluate_result = True
+    manager.attach_main_window(main_win)
+    bridge = desktop.DesktopBridge(manager)
+    bridge._attach_window(main_win)
+
+    result = bridge.close_current_window()
+
+    assert result["close_requested"] is True
+    assert main_win.destroyed == 0
+    assert _wait_for(lambda: bool(main_win.evaluated_scripts))
+    assert "window.__openaceCloseRequested" in main_win.evaluated_scripts[0]
+    resolved = bridge.resolve_close_request("close")
+    assert resolved["closed"] is True
+    assert main_win.destroyed == 1
+
+
+def test_shutdown_does_not_start_new_close_prompt():
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
+    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    manager.attach_main_window(main_win)
+    manager.shutdown()
+    assert manager._handle_main_window_closing() is None
+    assert main_win.destroyed == 0
+    manager.shutdown()
