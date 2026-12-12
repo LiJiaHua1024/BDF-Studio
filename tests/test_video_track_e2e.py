@@ -159,14 +159,22 @@ def test_video_track_browser_vertical_slice(tmp_path):
             box = page.locator(".video-lane canvas").bounding_box()
             assert box
             # Clip begins at the current playhead import position (initially zero).
+            ppq = project.ppq
+            px_per_beat = 112  # initial TimelineState used by a fresh browser profile
+            clip_left = box["x"] + 64 + (before_start / ppq) * px_per_beat
+            clip_width = max(8, (clip["duration_ticks"] / ppq) * px_per_beat)
             y = box["y"] + 31
-            x = box["x"] + 120
+            x = clip_left + min(90, clip_width / 2)
             page.mouse.move(x, y)
             page.mouse.down()
-            page.mouse.move(x + 112, y, steps=6)
+            page.mouse.move(x + 112, y, steps=10)
             page.mouse.up()
-            page.wait_for_timeout(750)
-            moved = httpx.get(f"{base}/api/projects/{project.id}").json()["video_track"]["clip"]
+            moved_project = wait_project_state(
+                base, project.id,
+                lambda payload: (payload["video_track"].get("clip") or {}).get("start_ticks", 0) > before_start + 300,
+                timeout=2.5,
+            )
+            moved = moved_project["video_track"]["clip"]
             assert moved["start_ticks"] > before_start + 300
             page.keyboard.press("Control+z")
             page.wait_for_timeout(650)

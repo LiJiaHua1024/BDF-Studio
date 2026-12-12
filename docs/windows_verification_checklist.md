@@ -223,3 +223,50 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - `data\logs\openace.log` for startup, close, render/bootstrap shutdown, and process-exit evidence.
 - Windows build, WebView2 Runtime version, pywebview version, monitor DPI, and exact close method used (custom button/Alt+F4/taskbar).
 - Network/firewall state and update-check outcome screenshots for online and offline passes.
+
+## M2.1 — first-run template wizard and portable template packages
+
+Status: **Implemented on the work branch; not manually verified on Windows yet.** Linux validation covers browser upload/download, mocked desktop native-dialog wiring, token-protected FastAPI path endpoints, CLI/MCP atoms, malicious archive rejection, and headless Chromium first-run behavior. It cannot prove real WinForms/WebView2 dialog ownership/modality, high-DPI rendering, Windows filename edge behavior, or shell download semantics.
+
+### First-run wizard pass
+
+1. Launch the desktop app with a completely empty OpenACE data directory.
+   - Expected: exactly one compact non-blocking first-run card appears after the automatically created blank project loads. It offers **Open Studio Demo**, **Start blank project**, and the four original starter templates in the current UI language. The main canvas/transport remain usable; there is no modal backdrop.
+2. Choose **Start blank project**.
+   - Expected: the existing untouched blank project is used rather than duplicate blank projects being spammed; the card disappears and does not return after reload/relaunch.
+3. Reset the local UI preference or use a fresh data directory, then choose each built-in template in English and at least one in Chinese.
+   - Expected: a normal editable project is created with the bilingual title, correct tracks/chords/notes, original/CC0-style provenance metadata, and no community/cloud wording. The starter content must be editable and must not be represented as copied ACE content.
+4. Close the card with its X button/Escape without choosing anything.
+   - Expected: it does not nag again in that browser/profile. Existing nonblank workspaces must never show it.
+
+### Native template-package export pass
+
+1. Create a project containing at least one audio clip and one custom zero-shot reference voice whose paths contain Chinese characters and spaces; save it as a local song template.
+2. Click the template row **Export** in desktop mode.
+   - Expected: a Windows native Save dialog appears modal to the correct OpenACE window, uses the template-package filter, and suggests `<name>.openace-template.zip`. Cancelling must not export or fall back to a browser download.
+3. Choose a Unicode/space-containing target directory; once omit the extension and once type a plain `.zip` name.
+   - Expected: the final target ends exactly in `.openace-template.zip` without surprising duplicate plain-zip suffixes, and the desktop token-protected endpoint writes either the complete package or no replacement at all.
+4. Inspect the exported archive.
+   - Expected: it contains `openace-template.json`, `template.json`, `project.openace.json`, and flat `assets/` members only; no host absolute paths appear in the project/metadata JSON; voice-reference metadata names/licenses/origins are present without leaking the original path; referenced media matches the recorded SHA-256 hashes.
+5. Repeat one export in ordinary browser mode.
+   - Expected: normal browser download behavior remains unchanged and the downloaded filename ends in `.openace-template.zip`.
+
+### Native template-package import pass
+
+1. Click **Import package** in desktop mode and cancel the native Open dialog.
+   - Expected: nothing changes and no browser file picker appears.
+2. Import the valid exported package through the native dialog.
+   - Expected: the template appears once in Project Library, can be instantiated into an independent project, copied media/reference files exist under OpenACE-managed instance storage, and deleting the imported template does not delete already instantiated assets.
+3. Attempt to import a corrupted package and a package with a wrong extension.
+   - Expected: both fail with visible truthful errors; no partial hidden `.import-*` directory or visible template row remains.
+4. Import the same package while the source template still exists.
+   - Expected: OpenACE allocates a collision-free new template id rather than overwriting the existing template.
+5. Repeat one import in ordinary browser mode using the file input.
+   - Expected: browser upload behavior uses the same validation and works without the desktop token because it never accepts an arbitrary local filesystem path.
+
+### Diagnostic evidence to collect for M2.1
+
+- Screen recordings of the first-run card in English/Chinese, template creation, native Save/Open cancellation, and successful template-package roundtrip.
+- Windows build, WebView2 Runtime version, pywebview version, monitor DPI, exact filenames used, and screenshots of any Windows filename normalization prompts.
+- A sample exported `.openace-template.zip` plus extracted JSON/hash evidence (do not attach private voice/audio content; use synthetic test media).
+- `data\logs\openace.log` and browser console output for any failed import/export.

@@ -25,6 +25,10 @@ from openace.core.audio_file_imports import (
     copy_audio_imports_to_uploads,
     place_imported_audio_file_batch,
 )
+from openace.core.builtin_templates import (
+    build_builtin_project_template,
+    builtin_project_template_catalog,
+)
 from openace.core.chords import (
     configure_chord_track,
     create_default_chord_clip,
@@ -325,7 +329,7 @@ def cmd_delete_sample(args) -> None:
 def cmd_save_template(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    result = template_library().save_template(project, args.name, args.description or "", args.tags.split(",") if args.tags else [])
+    result = template_library().save_template(project, args.name, args.description or "", args.tags.split(",") if args.tags else [], voice_profiles=voice_library().list())
     emit(result)
 
 
@@ -342,6 +346,26 @@ def cmd_instantiate_template(args) -> None:
 
 def cmd_delete_template(args) -> None:
     emit({"ok": template_library().delete_template(args.template)})
+
+
+def cmd_export_template(args) -> None:
+    emit(template_library().export_template(args.template, Path(args.target)))
+
+
+def cmd_import_template(args) -> None:
+    emit(template_library().import_template(Path(args.package)))
+
+
+def cmd_list_builtin_templates(args) -> None:
+    emit(builtin_project_template_catalog())
+
+
+def cmd_create_builtin_template(args) -> None:
+    store, _ = services()
+    project = build_builtin_project_template(args.template, args.title)
+    store.save(project)
+    notify_web(project)
+    emit(project.model_dump(mode="json"))
 
 
 def cmd_duplicate_project(args) -> None:
@@ -1913,6 +1937,23 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("delete-template")
     p.add_argument("template")
     p.set_defaults(func=cmd_delete_template)
+
+    p = sub.add_parser("export-template")
+    p.add_argument("template")
+    p.add_argument("target")
+    p.set_defaults(func=cmd_export_template)
+
+    p = sub.add_parser("import-template")
+    p.add_argument("package")
+    p.set_defaults(func=cmd_import_template)
+
+    p = sub.add_parser("list-builtin-templates")
+    p.set_defaults(func=cmd_list_builtin_templates)
+
+    p = sub.add_parser("create-builtin-template")
+    p.add_argument("template")
+    p.add_argument("--title")
+    p.set_defaults(func=cmd_create_builtin_template)
 
     p = sub.add_parser("duplicate-project")
     p.add_argument("project")

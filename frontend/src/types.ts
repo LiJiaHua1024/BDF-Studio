@@ -444,6 +444,21 @@ export interface UnisonPreset {
   storage_scope: string
 }
 
+export interface BuiltinProjectTemplate {
+  id: string
+  name: string
+  name_zh: string
+  description: string
+  description_zh: string
+  tags: string[]
+  track_count: number
+  duration_bars: number
+  bpm: number
+  license_label: string
+  provenance: string
+  local_only: boolean
+}
+
 export interface VoiceProfile {
   id: string
   name: string

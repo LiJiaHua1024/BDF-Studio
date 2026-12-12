@@ -17,8 +17,9 @@ from openace.core.desktop_files import (
     validate_export_target,
     validate_readable_file,
 )
-from openace.core.models import Note, Track, TrackType
+from openace.core.models import Note, Project, Track, TrackType
 from openace.core.project_store import ProjectStore
+from openace.core.templates import LocalTemplateLibrary
 from openace.core.update_check import GitHubUpdateChecker, parse_version, version_is_newer
 from openace.server import app as server_app
 
@@ -438,3 +439,30 @@ def test_server_shutdown_cancels_render_queue_and_bootstrap(monkeypatch):
     monkeypatch.setattr(server_app, "bootstrap_manager", BootstrapStub())
     asyncio.run(server_app.shutdown_render_queue())
     assert calls == ["render", "bootstrap"]
+
+
+def test_desktop_template_package_export_import_require_token_and_validate_paths(monkeypatch, tmp_path):
+    client, _manager, headers = _desktop_client(monkeypatch)
+    library = LocalTemplateLibrary(tmp_path / "templates", tmp_path / "instances")
+    monkeypatch.setattr(server_app, "template_library", library)
+    metadata = library.save_template(Project(title="Desktop Template Source"), "Desktop Template")
+
+    target = tmp_path / "desktop-template.openace-template.zip"
+    export_payload = {"template_id": metadata["id"], "target_path": str(target)}
+    assert client.post("/api/desktop/export/template", json=export_payload).status_code == 403
+    assert client.post("/api/desktop/export/template", json=export_payload, headers={"x-openace-desktop-token": "wrong"}).status_code == 403
+    wrong_target = dict(export_payload, target_path=str(tmp_path / "desktop-template.zip"))
+    wrong_response = client.post("/api/desktop/export/template", json=wrong_target, headers=headers)
+    assert wrong_response.status_code == 422
+
+    response = client.post("/api/desktop/export/template", json=export_payload, headers=headers)
+    assert response.status_code == 200, response.text
+    assert target.is_file()
+    assert response.json()["path"] == str(target.resolve())
+
+    import_payload = {"path": str(target)}
+    assert client.post("/api/desktop/import/template", json=import_payload).status_code == 403
+    imported = client.post("/api/desktop/import/template", json=import_payload, headers=headers)
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["imported_from_package"] is True
+    assert imported.json()["id"] != metadata["id"], "importing beside the source template must allocate a collision-free id"

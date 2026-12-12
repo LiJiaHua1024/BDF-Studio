@@ -34,6 +34,11 @@
 - **Natural `--control score` Singing (`0.973` ASR clarity)** — Open `Project Library` → **Open Studio Demo** (`POST /api/projects/studio-demo`) for the built-in F-major ballad `OpenACE Studio Demo：晚风与星海`, or switch per-track **Pitch control** (`Auto / Score / Melody`). Listen directly to physical Tesla T4 outputs in [docs/gpu_studio_demo/REPORT.md](docs/gpu_studio_demo/REPORT.md) ([studio_demo_master_192k.mp3](docs/gpu_studio_demo/studio_demo_master_192k.mp3), [studio_demo_vocal_dry_192k.mp3](docs/gpu_studio_demo/studio_demo_vocal_dry_192k.mp3)).
 - **Multilingual & ACE-Step Physical T4 Validation** — English (`1.0` ASR), Cantonese (`yue`, `0.8–0.9` ASR), and Mandarin/English mixed `--control score` dry vocals alongside real `repaint`, `complete` (`Vocal2BGM`), `lego` strings layering, and `cover` enhancement samples live in [docs/gpu_v02_validation/REPORT.md](docs/gpu_v02_validation/REPORT.md).
 
+### First-Run Templates & Portable Song Templates
+
+- **Clean first-run starter card:** On a fresh or untouched-blank workspace, OpenACE shows one dismissible local-first card for opening the Studio Demo, starting blank, or creating editable projects from four original CC0-style starter skeletons (Pop Ballad 4/4, Chinese Pentatonic Arrangement, Electronic Four-on-the-Floor, and SATB A Cappella).
+- **Portable local template packages:** Project Library templates can be exported/imported as `.openace-template.zip` files with schema/manifest validation, path-safe zip members, SHA-256-checked media assets, portable asset references, and bounded custom voice-reference metadata. This is local file-package portability only—not ACE community/cloud Creative Library parity.
+
 ---
 
 ## CPU vs. NVIDIA GPU Capability Matrix

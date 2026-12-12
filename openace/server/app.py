@@ -44,6 +44,10 @@ from openace.core.audio_file_imports import (
     probe_audio_file,
     validate_audio_import_filename,
 )
+from openace.core.builtin_templates import (
+    build_builtin_project_template,
+    builtin_project_template_catalog,
+)
 from openace.core.chords import (
     configure_chord_track,
     create_default_chord_clip,
@@ -185,7 +189,11 @@ from openace.core.sample_library import LocalSampleLibrary
 from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.score_range import slice_project_score_range
 from openace.core.service_discovery import clear_loopback_discovery, write_loopback_discovery
-from openace.core.templates import LocalTemplateLibrary
+from openace.core.templates import (
+    MAX_TEMPLATE_PACKAGE_UNCOMPRESSED_BYTES,
+    TEMPLATE_PACKAGE_SUFFIX,
+    LocalTemplateLibrary,
+)
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.core.unison import (
     add_unison_voice,
@@ -252,8 +260,9 @@ INSTRUMENTS = DATA / "instruments"
 EXPORTS = DATA / "exports"
 TEMPLATES = DATA / "templates"
 TEMPLATE_INSTANCES = DATA / "template_instances"
+TEMPLATE_EXPORTS = DATA / "template_exports"
 SAMPLES = DATA / "samples"
-for directory in (PROJECTS, RENDERS, UPLOADS, VOICES, INSTRUMENTS, EXPORTS, TEMPLATES, TEMPLATE_INSTANCES, SAMPLES):
+for directory in (PROJECTS, RENDERS, UPLOADS, VOICES, INSTRUMENTS, EXPORTS, TEMPLATES, TEMPLATE_INSTANCES, TEMPLATE_EXPORTS, SAMPLES):
     directory.mkdir(parents=True, exist_ok=True)
 
 store = ProjectStore(PROJECTS)
@@ -403,6 +412,25 @@ class DesktopExportRequest(BaseModel):
     include_phonemes: bool = True
     merge_tracks: bool = False
     track_ids: str | None = None
+
+
+class DesktopTemplateImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str
+
+
+class DesktopTemplateExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    template_id: str
+    target_path: str
+
+
+class BuiltinTemplateProjectCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = None
 
 
 class CreateProjectRequest(BaseModel):
@@ -1617,16 +1645,107 @@ def update_project_organization(project_id: str, request: ProjectOrganizationReq
     return project.model_dump(mode="json")
 
 
+@app.get("/api/builtin-project-templates")
+def list_builtin_project_templates() -> list[dict[str, Any]]:
+    return builtin_project_template_catalog()
+
+
+@app.post("/api/projects/builtin-templates/{template_id}")
+def create_builtin_template_project(template_id: str, request: BuiltinTemplateProjectCreateRequest):
+    try:
+        project = build_builtin_project_template(template_id, request.title)
+    except KeyError as exc:
+        raise HTTPException(404, "built-in project template not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    validate_project_editing_invariants(project)
+    store.save(project)
+    publish_project(project)
+    return project.model_dump(mode="json")
+
+
+def _template_http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, KeyError):
+        return HTTPException(404, "template not found")
+    return HTTPException(422, str(exc))
+
+
+def _template_export_cache_path(template_id: str, name: str) -> Path:
+    safe_name = sanitize_filename_component(name, fallback="template", preserve_spaces=True, max_length=96)
+    safe_id = "".join(ch for ch in template_id if ch.isalnum() or ch in {"_", "-"})
+    return TEMPLATE_EXPORTS / f"{safe_id}-{safe_name}{TEMPLATE_PACKAGE_SUFFIX}"
+
+
 @app.get("/api/templates")
 def list_project_templates(query: str = ""):
     return template_library.list_templates(query)
+
+
+@app.post("/api/templates/import")
+async def import_template_package(file: Annotated[UploadFile, File(...)]):
+    filename = file.filename or ""
+    if not filename.lower().endswith(TEMPLATE_PACKAGE_SUFFIX):
+        raise HTTPException(422, f"template package filename must end with {TEMPLATE_PACKAGE_SUFFIX}")
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="openace-template-upload-", suffix=TEMPLATE_PACKAGE_SUFFIX, delete=False) as handle:
+            temporary = Path(handle.name)
+            total = 0
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_TEMPLATE_PACKAGE_UNCOMPRESSED_BYTES:
+                    raise ValueError("template package compressed file is too large")
+                handle.write(chunk)
+        return template_library.import_template(temporary)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+@app.get("/api/templates/{template_id}/export")
+def export_template_package(template_id: str):
+    try:
+        metadata = template_library.get_template(template_id)
+        target = _template_export_cache_path(template_id, str(metadata.get("name") or "template"))
+        result = template_library.export_template(template_id, target)
+    except Exception as exc:
+        raise _template_http_error(exc) from exc
+    download_name = sanitize_filename_component(str(metadata.get("name") or "template"), fallback="template", preserve_spaces=True, max_length=96) + TEMPLATE_PACKAGE_SUFFIX
+    return FileResponse(result["path"], filename=download_name, media_type="application/zip")
+
+
+@app.post("/api/desktop/import/template")
+def desktop_import_template_package(payload: DesktopTemplateImportRequest, request: Request):
+    _desktop_file_manager(request)
+    try:
+        path = validate_readable_file(payload.path, {".zip"}, "template package")
+        return template_library.import_template(path)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/desktop/export/template")
+def desktop_export_template_package(payload: DesktopTemplateExportRequest, request: Request):
+    _desktop_file_manager(request)
+    try:
+        target = validate_export_target(payload.target_path, "template package export target")
+        return template_library.export_template(payload.template_id, target)
+    except KeyError as exc:
+        raise HTTPException(404, "template not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/api/projects/{project_id}/templates")
 def save_project_template(project_id: str, request: TemplateSaveRequest):
     try:
         project = store.get(project_id)
-        return template_library.save_template(project, request.name, request.description, request.tags)
+        return template_library.save_template(project, request.name, request.description, request.tags, voice_profiles=voice_library.list())
     except KeyError as exc:
         raise HTTPException(404, "project not found") from exc
     except ValueError as exc:
@@ -1655,6 +1774,9 @@ def delete_project_template(template_id: str):
         raise HTTPException(422, str(exc)) from exc
     if not deleted:
         raise HTTPException(404, "template not found")
+    safe_id = "".join(ch for ch in template_id if ch.isalnum() or ch in {"_", "-"})
+    for path in TEMPLATE_EXPORTS.glob(f"{safe_id}-*{TEMPLATE_PACKAGE_SUFFIX}"):
+        path.unlink(missing_ok=True)
     return {"ok": True}
 
 

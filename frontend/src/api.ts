@@ -1,4 +1,4 @@
-import type { AudioClip, BootstrapInstallState, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
@@ -76,10 +76,20 @@ export const api = {
   saveProject: (project: Project) => request<Project>(`/api/projects/${project.id}`, json({ method: 'PUT', body: JSON.stringify(project) })),
   duplicateProject: (projectId: string) => request<Project>(`/api/projects/${projectId}/duplicate`, json({ method: 'POST' })),
   deleteProject: (projectId: string) => request<any>(`/api/projects/${projectId}`, { method: 'DELETE' }),
+  listBuiltinProjectTemplates: () => request<BuiltinProjectTemplate[]>('/api/builtin-project-templates'),
+  createBuiltinTemplateProject: (templateId: string, title?: string) => request<Project>(`/api/projects/builtin-templates/${encodeURIComponent(templateId)}`, json({ method: 'POST', body: JSON.stringify({ title: title || null }) })),
   listTemplates: (query = '') => request<any[]>(`/api/templates${query ? `?query=${encodeURIComponent(query)}` : ''}`),
   saveTemplate: (projectId: string, payload: { name: string; description?: string; tags?: string[] }) => request<any>(`/api/projects/${projectId}/templates`, json({ method: 'POST', body: JSON.stringify(payload) })),
   instantiateTemplate: (templateId: string, title?: string) => request<Project>(`/api/templates/${encodeURIComponent(templateId)}/instantiate`, json({ method: 'POST', body: JSON.stringify({ title: title || null }) })),
   deleteTemplate: (templateId: string) => request<any>(`/api/templates/${encodeURIComponent(templateId)}`, { method: 'DELETE' }),
+  templatePackageExportUrl: (templateId: string) => `/api/templates/${encodeURIComponent(templateId)}/export`,
+  importTemplatePackage: (file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    return request<any>('/api/templates/import', { method: 'POST', body })
+  },
+  importDesktopTemplatePackage: (path: string, token?: string | null) => desktopPost<any>('/api/desktop/import/template', { path }, token),
+  exportDesktopTemplatePackage: (templateId: string, targetPath: string, token?: string | null) => desktopPost<{ path: string; file_name: string; bytes: number; sha256: string }>('/api/desktop/export/template', { template_id: templateId, target_path: targetPath }, token),
   listSamples: (query = '') => request<any[]>(`/api/samples${query ? `?query=${encodeURIComponent(query)}` : ''}`),
   saveMidiSample: (projectId: string, payload: { clip_id: string; name: string; description?: string; tags?: string[] }) => request<any>(`/api/projects/${projectId}/samples/midi`, json({ method: 'POST', body: JSON.stringify(payload) })),
   saveVocalSample: (projectId: string, payload: { track_id: string; clip_id: string; name: string; description?: string; tags?: string[] }) => request<any>(`/api/projects/${projectId}/samples/vocal`, json({ method: 'POST', body: JSON.stringify(payload) })),

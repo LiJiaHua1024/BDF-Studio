@@ -66,6 +66,7 @@ def test_local_template_library_browser(tmp_path):
             page.on("dialog", lambda dialog: dialog.accept())
             page.goto(base + "/?qa=template-library", wait_until="networkidle")
             page.wait_for_timeout(900)
+            assert page.locator(".first-run-welcome").count() == 0, "existing nonblank workspaces must not show the first-run card"
 
             page.locator("button.project-action").click()
             page.locator(".template-name-input").fill("Browser Template")
@@ -76,6 +77,21 @@ def test_local_template_library_browser(tmp_path):
             row.wait_for(timeout=5000)
             assert "KB assets" in row.inner_text()
             page.screenshot(path=str(ARTIFACTS / "01_template_saved.png"), full_page=True)
+
+            with page.expect_download(timeout=8000) as download_info:
+                row.locator(".template-export-button").click()
+            download = download_info.value
+            assert download.suggested_filename.endswith(".openace-template.zip")
+            package_path = tmp_path / "browser-roundtrip.openace-template.zip"
+            download.save_as(package_path)
+            assert package_path.is_file()
+            import zipfile
+            with zipfile.ZipFile(package_path) as archive:
+                names = set(archive.namelist())
+                assert {"openace-template.json", "template.json", "project.openace.json"}.issubset(names)
+                packaged_project = archive.read("project.openace.json").decode("utf-8")
+                assert str(tmp_path) not in packaged_project
+                assert "openace-template-asset://" in packaged_project
 
             row.locator(".template-instantiate-button").click()
             page.wait_for_timeout(1000)
@@ -106,6 +122,19 @@ def test_local_template_library_browser(tmp_path):
             assert clip_path.is_file(), "template deletion must not delete instantiated project assets"
             assert httpx.get(f"{base}/api/templates", timeout=3).json() == []
             page.screenshot(path=str(ARTIFACTS / "03_template_deleted_instance_persistent.png"), full_page=True)
+
+            page.locator(".template-package-input").set_input_files(str(package_path))
+            imported_row = page.locator(".template-library-row", has_text="Browser Template")
+            imported_row.wait_for(timeout=5000)
+            imported_templates = httpx.get(f"{base}/api/templates", timeout=3).json()
+            assert len(imported_templates) == 1
+            assert imported_templates[0]["imported_from_package"] is True
+            assert imported_templates[0]["asset_count"] >= 1
+            page.screenshot(path=str(ARTIFACTS / "04_template_package_imported.png"), full_page=True)
+            imported_row.locator(".template-delete-button").click()
+            page.wait_for_timeout(600)
+            assert httpx.get(f"{base}/api/templates", timeout=3).json() == []
+            assert clip_path.is_file(), "deleting an imported template must not delete existing instance assets"
             overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             assert overflow <= 1
             results.update({"instance_id": instance["id"], "clip_path": str(clip_path), "clip_exists": clip_path.is_file()})

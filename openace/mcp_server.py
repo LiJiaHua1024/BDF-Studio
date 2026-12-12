@@ -24,6 +24,10 @@ from openace.core.audio_file_imports import (
     copy_audio_imports_to_uploads,
     place_imported_audio_file_batch,
 )
+from openace.core.builtin_templates import (
+    build_builtin_project_template,
+    builtin_project_template_catalog,
+)
 from openace.core.chords import (
     configure_chord_track,
     create_default_chord_clip,
@@ -306,7 +310,7 @@ def delete_sample_clip(sample_id: str) -> str:
 def save_project_template(project_id: str, name: str, description: str = "", tags: str = "") -> str:
     """Save a project as a local user-defined song template with independent packaged media assets; not ACE community/cloud template parity."""
     project = store.get(project_id)
-    result = template_library.save_template(project, name, description, [item.strip() for item in tags.split(",") if item.strip()])
+    result = template_library.save_template(project, name, description, [item.strip() for item in tags.split(",") if item.strip()], voice_profiles=voice_library().list())
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -325,6 +329,29 @@ def instantiate_project_template(template_id: str, title: str | None = None) -> 
 def delete_project_template(template_id: str) -> str:
     """Delete a local template without deleting already instantiated project assets."""
     return json.dumps({"ok": template_library.delete_template(template_id)})
+
+
+def export_project_template(template_id: str, target_path: str) -> str:
+    """Export a local template as a portable .openace-template.zip package with validated assets and voice-reference metadata."""
+    return json.dumps(template_library.export_template(template_id, Path(target_path)), ensure_ascii=False)
+
+
+def import_project_template(package_path: str) -> str:
+    """Validate and import a portable .openace-template.zip package into the local template library."""
+    return json.dumps(template_library.import_template(Path(package_path)), ensure_ascii=False)
+
+
+def list_builtin_project_templates() -> str:
+    """List the original zero-copyright built-in starter project templates."""
+    return json.dumps(builtin_project_template_catalog(), ensure_ascii=False)
+
+
+def create_builtin_project_template(template_id: str, title: str | None = None) -> str:
+    """Create a normal editable project from an original built-in starter template."""
+    project = build_builtin_project_template(template_id, title)
+    store.save(project)
+    notify_web(project)
+    return json.dumps(project.model_dump(mode="json"), ensure_ascii=False)
 
 
 def duplicate_project(project_id: str, title: str | None = None) -> str:
@@ -1884,6 +1911,10 @@ def build_mcp_server():
     mcp.tool()(list_project_templates)
     mcp.tool()(instantiate_project_template)
     mcp.tool()(delete_project_template)
+    mcp.tool()(export_project_template)
+    mcp.tool()(import_project_template)
+    mcp.tool()(list_builtin_project_templates)
+    mcp.tool()(create_builtin_project_template)
     mcp.tool()(duplicate_project)
     mcp.tool()(organize_project)
     mcp.tool()(delete_project)

@@ -34,6 +34,11 @@
 - **自然乐谱控制演唱（`--control score` 默认，ASR 清晰度 `0.973`）**：点击顶栏 `工程管理器` → **打开示例工程**（对接 `POST /api/projects/studio-demo`）即可一键加载 F 大调内置示例曲《`OpenACE Studio Demo：晚风与星海`》，也可在渲染面板按轨切换 **音高控制**（`自动 / 乐谱 / 旋律`）。真实 Tesla T4 成品试听见 [docs/gpu_studio_demo/REPORT.md](docs/gpu_studio_demo/REPORT.md)（[成品母带 MP3](docs/gpu_studio_demo/studio_demo_master_192k.mp3) / [自然人声干声 MP3](docs/gpu_studio_demo/studio_demo_vocal_dry_192k.mp3)）。
 - **多语种与 ACE-Step 物理显卡验证**：英语（`1.0` ASR）、粤语（`yue`，`0.8–0.9` ASR）、中英混合 `--control score` 干声，以及 `repaint`、`complete`（`Vocal2BGM`）、`lego` 弦乐分层与 `cover` 音乐增强的真实 T4 实测样本见 [docs/gpu_v02_validation/REPORT.md](docs/gpu_v02_validation/REPORT.md)。
 
+### 首次启动模板与可移植歌曲模板包
+
+- **干净的首次引导卡**：在全新工作区或只有未改动空白默认工程时，OpenACE 只显示一次可关闭的本地引导卡，可一键打开 Studio Demo、从空白工程开始，或从 4 个原创 CC0 风格基础模板创建完全可编辑工程（流行抒情 4/4、国风五声编配、电子四拍、四部清唱和声）。
+- **本地可移植模板包**：工程库中的用户模板可导出/导入 `.openace-template.zip`，包内带有 schema/manifest 校验、路径安全 zip 条目、SHA-256 素材完整性校验、可移植素材引用以及有界的自定义声库引用元数据。这只是本地文件包迁移能力，并不声称对齐 ACE 社区/云端 Creative Library。
+
 ---
 
 ## CPU 与 NVIDIA GPU 能力对照

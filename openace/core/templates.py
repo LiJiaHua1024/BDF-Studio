@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import time
+import zipfile
 from collections.abc import Iterable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from openace.core.models import Project, new_id
@@ -23,7 +25,18 @@ from openace.core.platform_utils import (
 )
 from openace.core.project_store import ProjectStore, normalize_project_tags
 
-TEMPLATE_SCHEMA_VERSION = 1
+TEMPLATE_SCHEMA_VERSION = 2
+TEMPLATE_READABLE_SCHEMA_VERSIONS = {1, 2}
+TEMPLATE_PACKAGE_SCHEMA_VERSION = 1
+TEMPLATE_PACKAGE_FORMAT = "openace-template"
+TEMPLATE_PACKAGE_SUFFIX = ".openace-template.zip"
+TEMPLATE_ASSET_URI_PREFIX = "openace-template-asset://"
+MAX_TEMPLATE_PACKAGE_MEMBERS = 520
+MAX_TEMPLATE_PACKAGE_ASSETS = 512
+MAX_TEMPLATE_PACKAGE_UNCOMPRESSED_BYTES = 3 * 1024**3
+MAX_TEMPLATE_METADATA_BYTES = 4 * 1024**2
+MAX_TEMPLATE_PROJECT_BYTES = 64 * 1024**2
+MAX_TEMPLATE_VOICE_REFERENCES = 64
 
 
 def _clean_text(value: str, label: str, maximum: int) -> str:
@@ -64,6 +77,235 @@ def _rewrite_strings(value: Any, mapping: dict[str, str]) -> Any:
     if isinstance(value, dict):
         return {key: _rewrite_strings(item, mapping) for key, item in value.items()}
     return value
+
+
+def _redact_absolute_strings(value: Any) -> Any:
+    if isinstance(value, str):
+        return "" if is_absolute_filesystem_path(value) else value
+    if isinstance(value, list):
+        return [_redact_absolute_strings(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _redact_absolute_strings(item) for key, item in value.items()}
+    return value
+
+
+def _asset_uri(asset_name: str) -> str:
+    return TEMPLATE_ASSET_URI_PREFIX + asset_name
+
+
+def _asset_name_from_uri(value: Any) -> str | None:
+    if not isinstance(value, str) or not value.startswith(TEMPLATE_ASSET_URI_PREFIX):
+        return None
+    asset_name = value[len(TEMPLATE_ASSET_URI_PREFIX):]
+    if not asset_name or "/" in asset_name or "\\" in asset_name or Path(asset_name).name != asset_name:
+        return None
+    return asset_name
+
+
+def _valid_asset_name(value: Any) -> bool:
+    if not isinstance(value, str) or not value or value in {".", ".."}:
+        return False
+    return value == sanitize_filename_component(value, fallback="__invalid_asset__", preserve_spaces=True, max_length=160)
+
+
+def _valid_sha256(value: Any) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def _profile_value(profile: Any, key: str, default: Any = None) -> Any:
+    if isinstance(profile, dict):
+        return profile.get(key, default)
+    return getattr(profile, key, default)
+
+
+def _voice_reference_uses(project: Project) -> list[dict[str, Any]]:
+    uses: list[dict[str, Any]] = []
+    for track in project.tracks:
+        if track.reference_voice_path or str(track.voice_id or "") not in {"", "zero-shot-reference"}:
+            uses.append({
+                "voice_id": str(track.voice_id or ""),
+                "reference_voice_path": track.reference_voice_path,
+                "use": {"track_id": track.id, "track_name": track.name, "role": "track"},
+            })
+        for voice in track.unison_voices:
+            if voice.reference_voice_path or str(voice.voice_id or "") not in {"", "zero-shot-reference"}:
+                uses.append({
+                    "voice_id": str(voice.voice_id or ""),
+                    "reference_voice_path": voice.reference_voice_path,
+                    "use": {"track_id": track.id, "track_name": track.name, "role": "unison", "unison_voice_id": voice.id},
+                })
+    return uses
+
+
+def _voice_reference_manifest(
+    project: Project,
+    asset_entries: list[dict[str, Any]],
+    asset_name_by_path: dict[str, str],
+    voice_profiles: Iterable[Any] | None,
+) -> list[dict[str, Any]]:
+    profiles = {}
+    for profile in voice_profiles or []:
+        voice_id = str(_profile_value(profile, "id", "") or "")
+        if voice_id:
+            profiles[voice_id] = profile
+
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    asset_info = {str(item.get("asset")): item for item in asset_entries}
+    for item in _voice_reference_uses(project):
+        reference = str(item.get("reference_voice_path") or "")
+        voice_id = _clean_text(str(item.get("voice_id") or "external-reference"), "voice id", 120) or "external-reference"
+        key = (voice_id, reference)
+        entry = grouped.get(key)
+        if entry is None:
+            profile = profiles.get(voice_id)
+            asset_name = asset_name_by_path.get(reference)
+            if reference and asset_name is None:
+                try:
+                    asset_name = asset_name_by_path.get(str(Path(reference).resolve()))
+                except OSError:
+                    asset_name = None
+            asset = asset_info.get(asset_name or "")
+            fallback_name = Path(reference).stem if reference else voice_id
+            entry = {
+                "voice_id": voice_id,
+                "name": _clean_text(str(_profile_value(profile, "name", fallback_name) or fallback_name), "voice name", 120),
+                "origin": _clean_text(str(_profile_value(profile, "origin", "external") or "external"), "voice origin", 80),
+                "native_language": _clean_text(str(_profile_value(profile, "native_language", "") or ""), "voice language", 24) or None,
+                "license_label": _clean_text(str(_profile_value(profile, "license_label", "") or ""), "voice license", 240) or None,
+                "tags": normalize_project_tags(list(_profile_value(profile, "tags", []) or [])),
+                "reference_file": _clean_text(Path(reference).name if reference else "", "voice reference file", 160) or None,
+                "reference_asset": asset_name,
+                "reference_sha256": asset.get("sha256") if asset else None,
+                "profile_found_in_source_library": profile is not None,
+                "uses": [],
+            }
+            grouped[key] = entry
+        if len(entry["uses"]) < 16:
+            use = dict(item["use"])
+            use["track_name"] = _clean_text(str(use.get("track_name") or ""), "track name", 120)
+            entry["uses"].append(use)
+
+    entries = sorted(grouped.values(), key=lambda item: (str(item.get("voice_id")), str(item.get("reference_file") or "")))
+    if len(entries) > MAX_TEMPLATE_VOICE_REFERENCES:
+        raise ValueError(f"template supports at most {MAX_TEMPLATE_VOICE_REFERENCES} custom voice references")
+    return entries
+
+
+def _validated_package_project_payload(payload: dict[str, Any], asset_names: set[str]) -> Project:
+    try:
+        project = Project.model_validate(payload)
+    except Exception as exc:
+        raise ValueError("template project payload is invalid") from exc
+    for raw in _walk_strings(payload):
+        if isinstance(raw, str) and raw.startswith(TEMPLATE_ASSET_URI_PREFIX):
+            asset_name = _asset_name_from_uri(raw)
+            if asset_name is None or asset_name not in asset_names:
+                raise ValueError("template project references an unknown packaged asset")
+        elif is_absolute_filesystem_path(raw):
+            raise ValueError("template project contains a non-portable absolute path")
+    for path in _required_project_media_paths(project):
+        asset_name = _asset_name_from_uri(path)
+        if asset_name is None or asset_name not in asset_names:
+            raise ValueError("template project contains an external playback-critical media reference")
+    return project
+
+
+def _validate_template_metadata_document(metadata: Any, *, package: bool = False) -> dict[str, Any]:
+    if not isinstance(metadata, dict):
+        raise ValueError("template metadata must be a JSON object")
+    version = metadata.get("schema_version")
+    if package:
+        if version != TEMPLATE_SCHEMA_VERSION:
+            raise ValueError(f"template package schema version must be {TEMPLATE_SCHEMA_VERSION}")
+    elif version not in TEMPLATE_READABLE_SCHEMA_VERSIONS:
+        raise ValueError(f"unsupported template schema version: {version}")
+    name = _clean_text(str(metadata.get("name") or ""), "name", 80)
+    if not name:
+        raise ValueError("template name must be non-empty")
+    _clean_text(str(metadata.get("description") or ""), "description", 500)
+    normalize_project_tags(list(metadata.get("tags") or []))
+    assets = metadata.get("assets")
+    if not isinstance(assets, list) or len(assets) > MAX_TEMPLATE_PACKAGE_ASSETS:
+        raise ValueError("template metadata contains an invalid asset list")
+    seen: set[str] = set()
+    total_bytes = 0
+    for item in assets:
+        if not isinstance(item, dict) or not _valid_asset_name(item.get("asset")):
+            raise ValueError("template metadata contains an unsafe asset path")
+        asset_name = str(item["asset"])
+        if asset_name in seen:
+            raise ValueError("template metadata contains duplicate assets")
+        seen.add(asset_name)
+        if not _valid_sha256(item.get("sha256")):
+            raise ValueError("template metadata contains an invalid asset hash")
+        try:
+            size = int(item.get("bytes", -1))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("template metadata contains an invalid asset size") from exc
+        if size < 0 or size > MAX_TEMPLATE_PACKAGE_UNCOMPRESSED_BYTES:
+            raise ValueError("template metadata contains an invalid asset size")
+        total_bytes += size
+    if int(metadata.get("asset_count", len(assets)) or 0) != len(assets) or int(metadata.get("asset_bytes", total_bytes) or 0) != total_bytes:
+        raise ValueError("template asset count/byte metadata is inconsistent")
+    voices = metadata.get("voice_references", [])
+    if not isinstance(voices, list) or len(voices) > MAX_TEMPLATE_VOICE_REFERENCES:
+        raise ValueError("template metadata contains an invalid voice reference list")
+    for voice in voices:
+        if not isinstance(voice, dict):
+            raise ValueError("template voice references must be objects")
+        _clean_text(str(voice.get("voice_id") or ""), "voice id", 120)
+        _clean_text(str(voice.get("name") or ""), "voice name", 120)
+        _clean_text(str(voice.get("origin") or ""), "voice origin", 80)
+        _clean_text(str(voice.get("native_language") or ""), "voice language", 24)
+        _clean_text(str(voice.get("license_label") or ""), "voice license", 240)
+        _clean_text(str(voice.get("reference_file") or ""), "voice reference file", 160)
+        tags = voice.get("tags", [])
+        if not isinstance(tags, list) or len(tags) > 24:
+            raise ValueError("template voice reference tags are invalid")
+        normalize_project_tags(tags)
+        if voice.get("reference_asset") is not None and str(voice.get("reference_asset")) not in seen:
+            raise ValueError("template voice reference points at an unknown asset")
+        if voice.get("reference_sha256") is not None and not _valid_sha256(voice.get("reference_sha256")):
+            raise ValueError("template voice reference contains an invalid asset hash")
+        uses = voice.get("uses", [])
+        if not isinstance(uses, list) or len(uses) > 16:
+            raise ValueError("template voice reference uses must be a bounded list")
+        for use in uses:
+            if not isinstance(use, dict):
+                raise ValueError("template voice reference uses must be objects")
+            _clean_text(str(use.get("track_id") or ""), "voice use track id", 120)
+            _clean_text(str(use.get("track_name") or ""), "voice use track name", 120)
+            _clean_text(str(use.get("role") or ""), "voice use role", 40)
+    return metadata
+
+
+def _validate_template_package_filename(path: Path) -> None:
+    if not path.name.lower().endswith(TEMPLATE_PACKAGE_SUFFIX):
+        raise ValueError(f"template package filename must end with {TEMPLATE_PACKAGE_SUFFIX}")
+
+
+def _zip_member_parts(name: str) -> tuple[str, ...]:
+    if not name or "\\" in name:
+        raise ValueError(f"unsafe template package path: {name}")
+    posix = PurePosixPath(name)
+    if posix.is_absolute() or ".." in posix.parts or posix.as_posix() != name or (posix.parts and ":" in posix.parts[0]):
+        raise ValueError(f"unsafe template package path: {name}")
+    return posix.parts
+
+
+def _copy_zip_member(archive: zipfile.ZipFile, member: zipfile.ZipInfo, target: Path) -> None:
+    written = 0
+    with archive.open(member) as source, target.open("wb") as destination:
+        while True:
+            chunk = source.read(1024 * 1024)
+            if not chunk:
+                break
+            written += len(chunk)
+            if written > member.file_size:
+                raise ValueError(f"template package member exceeds its declared size: {member.filename}")
+            destination.write(chunk)
+    if written != member.file_size or target.stat().st_size != member.file_size:
+        raise ValueError(f"template package member is truncated or corrupt: {member.filename}")
 
 
 def _required_project_media_paths(project: Project) -> list[str]:
@@ -119,8 +361,14 @@ class LocalTemplateLibrary:
             metadata = json.loads(read_text_shared(path, encoding="utf-8"))
         except Exception as exc:
             raise ValueError(f"template metadata is unreadable: {template_id}") from exc
-        if metadata.get("schema_version") != TEMPLATE_SCHEMA_VERSION:
-            raise ValueError(f"unsupported template schema version: {metadata.get('schema_version')}")
+        version = metadata.get("schema_version")
+        if version not in TEMPLATE_READABLE_SCHEMA_VERSIONS:
+            raise ValueError(f"unsupported template schema version: {version}")
+        return metadata
+
+    def get_template(self, template_id: str) -> dict[str, Any]:
+        metadata = dict(self._metadata(template_id))
+        metadata["id"] = template_id
         return metadata
 
     def list_templates(self, query: str = "") -> list[dict[str, Any]]:
@@ -147,7 +395,7 @@ class LocalTemplateLibrary:
         templates.sort(key=lambda item: (-(float(item.get("updated_at") or 0)), str(item.get("name", "")).lower()))
         return templates
 
-    def save_template(self, project: Project, name: str, description: str = "", tags: list[str] | None = None) -> dict[str, Any]:
+    def save_template(self, project: Project, name: str, description: str = "", tags: list[str] | None = None, voice_profiles: Iterable[Any] | None = None) -> dict[str, Any]:
         template_name = _clean_text(name, "name", 80)
         if not template_name:
             raise ValueError("template name must be non-empty")
@@ -169,17 +417,15 @@ class LocalTemplateLibrary:
         try:
             payload = project.model_dump(mode="json")
             source_paths: list[str] = []
-            for raw in _walk_strings(payload):
-                if not is_absolute_filesystem_path(raw):
-                    continue
-                path = Path(raw)
+            for raw in required:
                 try:
-                    if path.is_file():
-                        source_paths.append(str(path.resolve()))
+                    source_paths.append(str(Path(raw).resolve()))
                 except OSError:
                     continue
             source_paths = list(dict.fromkeys(source_paths))
             entries: list[dict[str, Any]] = []
+            source_by_asset: dict[str, str] = {}
+            asset_name_by_path: dict[str, str] = {}
             mapping: dict[str, str] = {}
             for index, source_text in enumerate(source_paths):
                 source = Path(source_text)
@@ -188,24 +434,26 @@ class LocalTemplateLibrary:
                 shutil.copy2(source, destination)
                 entries.append({
                     "asset": asset_name,
-                    "source_path": source_text,
                     "sha256": _sha256(destination),
                     "bytes": destination.stat().st_size,
                 })
+                source_by_asset[asset_name] = source_text
+                asset_name_by_path[source_text] = asset_name
             # Map both resolved and exact serialized spellings after copying. Exact
             # serialized strings are the ones that matter for project references.
-            for entry in entries:
-                asset_path = final / "assets" / entry["asset"]
-                mapping[entry["source_path"]] = str(asset_path)
-            for raw in _walk_strings(payload):
-                if is_absolute_filesystem_path(raw):
-                    try:
-                        resolved = str(Path(raw).resolve())
-                    except OSError:
-                        continue
-                    if resolved in mapping:
-                        mapping[raw] = mapping[resolved]
-            payload = _rewrite_strings(payload, mapping)
+            # Unlike schema v1, the stored payload uses portable asset URIs rather
+            # than this machine's template-library absolute path.
+            for asset_name, source_text in source_by_asset.items():
+                mapping[source_text] = _asset_uri(asset_name)
+            for raw in required:
+                try:
+                    resolved = str(Path(raw).resolve())
+                except OSError:
+                    continue
+                if resolved in mapping:
+                    mapping[raw] = mapping[resolved]
+                    asset_name_by_path[raw] = asset_name_by_path[resolved]
+            payload = _redact_absolute_strings(_rewrite_strings(payload, mapping))
             template_project = Project.model_validate(payload)
             template_project.save(temporary / "project.openace.json")
             now = time.time()
@@ -221,6 +469,7 @@ class LocalTemplateLibrary:
                 "asset_count": len(entries),
                 "asset_bytes": sum(int(item["bytes"]) for item in entries),
                 "assets": entries,
+                "voice_references": _voice_reference_manifest(project, entries, asset_name_by_path, voice_profiles),
                 "created_at": now,
                 "updated_at": now,
                 "local_only": True,
@@ -276,6 +525,7 @@ class LocalTemplateLibrary:
                     raise ValueError(f"instantiated template asset failed integrity validation: {item['asset']}")
                 mapping[str(source)] = str(destination)
                 mapping[str(source.resolve())] = str(destination)
+                mapping[_asset_uri(str(item["asset"]))] = str(destination)
             payload = _rewrite_strings(payload, mapping)
             project = Project.model_validate(payload)
             project.id = project.id
@@ -284,6 +534,212 @@ class LocalTemplateLibrary:
             return project
         except Exception:
             shutil.rmtree(self.instances_root / project.id, ignore_errors=True)
+            raise
+
+    def _portable_template_documents(self, template_id: str) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+        metadata, assets = self._verified_assets(template_id)
+        template_project_path = self._project_path(template_id)
+        if not template_project_path.exists():
+            raise ValueError("template project payload is missing")
+        template_project = Project.load(template_project_path)
+        directory = self._template_dir(template_id)
+        mapping: dict[str, str] = {}
+        for item in assets:
+            asset_name = str(item["asset"])
+            source = directory / "assets" / asset_name
+            uri = _asset_uri(asset_name)
+            mapping[str(source)] = uri
+            mapping[str(source.resolve())] = uri
+        payload = _rewrite_strings(template_project.model_dump(mode="json"), mapping)
+        asset_names = {str(item["asset"]) for item in assets}
+        project = _validated_package_project_payload(payload, asset_names)
+
+        normalized_assets = [
+            {"asset": str(item["asset"]), "sha256": str(item["sha256"]), "bytes": int(item["bytes"])}
+            for item in assets
+        ]
+        normalized_metadata = dict(metadata)
+        normalized_metadata.update({
+            "schema_version": TEMPLATE_SCHEMA_VERSION,
+            "track_count": len(project.tracks),
+            "asset_count": len(normalized_assets),
+            "asset_bytes": sum(int(item["bytes"]) for item in normalized_assets),
+            "assets": normalized_assets,
+            "voice_references": list(metadata.get("voice_references") or []),
+            "local_only": True,
+        })
+        _validate_template_metadata_document(normalized_metadata, package=True)
+        return normalized_metadata, payload, normalized_assets
+
+    def export_template(self, template_id: str, target_path: Path) -> dict[str, Any]:
+        """Write a portable, privacy-safe `.openace-template.zip` package."""
+        metadata, payload, assets = self._portable_template_documents(template_id)
+        target = Path(target_path)
+        _validate_template_package_filename(target)
+        parent = target.parent
+        if not parent.is_dir():
+            raise ValueError(f"template export parent directory does not exist: {parent}")
+        if target.exists() and not target.is_file():
+            raise ValueError(f"template export target is not a regular file: {target}")
+
+        temporary = target.with_name(f".{target.name}.{new_id('tmp')}.part")
+        try:
+            manifest = {
+                "format": TEMPLATE_PACKAGE_FORMAT,
+                "package_schema_version": TEMPLATE_PACKAGE_SCHEMA_VERSION,
+                "template_schema_version": TEMPLATE_SCHEMA_VERSION,
+                "template_id": str(metadata.get("id") or template_id),
+                "name": metadata.get("name"),
+                "asset_count": len(assets),
+                "asset_bytes": sum(int(item["bytes"]) for item in assets),
+                "voice_reference_count": len(metadata.get("voice_references") or []),
+                "exported_at": time.time(),
+            }
+            with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
+                archive.writestr("openace-template.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+                archive.writestr("template.json", json.dumps(metadata, ensure_ascii=False, indent=2))
+                archive.writestr("project.openace.json", json.dumps(payload, ensure_ascii=False, indent=2))
+                directory = self._template_dir(template_id)
+                for item in assets:
+                    asset_name = str(item["asset"])
+                    archive.write(directory / "assets" / asset_name, f"assets/{asset_name}")
+            atomic_replace(temporary, target)
+            return {
+                "path": str(target),
+                "file_name": target.name,
+                "bytes": target.stat().st_size,
+                "sha256": _sha256(target),
+            }
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
+
+    def import_template(self, source_path: Path) -> dict[str, Any]:
+        """Validate and atomically install a `.openace-template.zip` package."""
+        source = Path(source_path)
+        _validate_template_package_filename(source)
+        if not source.is_file():
+            raise ValueError(f"template package is not a readable file: {source}")
+        if source.stat().st_size > MAX_TEMPLATE_PACKAGE_UNCOMPRESSED_BYTES:
+            raise ValueError("template package compressed file is too large")
+
+        staging = self.root / f".import-{new_id('template')}"
+        (staging / "assets").mkdir(parents=True, exist_ok=False)
+        required_names = {"openace-template.json", "template.json", "project.openace.json"}
+        try:
+            try:
+                archive_context = zipfile.ZipFile(source)
+            except zipfile.BadZipFile as exc:
+                raise ValueError("template package is not a readable zip archive") from exc
+            with archive_context as archive:
+                infos = archive.infolist()
+                if len(infos) > MAX_TEMPLATE_PACKAGE_MEMBERS:
+                    raise ValueError("template package contains too many members")
+                file_infos: list[zipfile.ZipInfo] = []
+                seen_names: set[str] = set()
+                total_uncompressed = 0
+                for member in infos:
+                    parts = _zip_member_parts(member.filename)
+                    if member.is_dir():
+                        if parts != ("assets",):
+                            raise ValueError(f"unexpected template package directory: {member.filename}")
+                        continue
+                    is_document = len(parts) == 1 and parts[0] in required_names
+                    is_asset = len(parts) == 2 and parts[0] == "assets" and _valid_asset_name(parts[1])
+                    if not is_document and not is_asset:
+                        raise ValueError(f"unexpected template package member: {member.filename}")
+                    key = member.filename.lower()
+                    if key in seen_names:
+                        raise ValueError("template package contains duplicate member names")
+                    seen_names.add(key)
+                    mode = (member.external_attr >> 16) & 0o170000
+                    if mode not in {0, 0o100000}:
+                        raise ValueError(f"unsafe template package member type: {member.filename}")
+                    if parts[0] == "openace-template.json" and member.file_size > 1024 * 1024:
+                        raise ValueError("template package manifest is too large")
+                    if parts[0] == "template.json" and member.file_size > MAX_TEMPLATE_METADATA_BYTES:
+                        raise ValueError("template package metadata is too large")
+                    if parts[0] == "project.openace.json" and member.file_size > MAX_TEMPLATE_PROJECT_BYTES:
+                        raise ValueError("template package project payload is too large")
+                    total_uncompressed += int(member.file_size)
+                    if total_uncompressed > MAX_TEMPLATE_PACKAGE_UNCOMPRESSED_BYTES:
+                        raise ValueError("template package uncompressed content is too large")
+                    file_infos.append(member)
+
+                names = {member.filename for member in file_infos}
+                missing = sorted(required_names - names)
+                if missing:
+                    raise ValueError("template package is missing required files: " + ", ".join(missing))
+
+                staging_root = staging.resolve()
+                for member in file_infos:
+                    parts = _zip_member_parts(member.filename)
+                    target = (staging / Path(*parts)).resolve()
+                    if not target.is_relative_to(staging_root):
+                        raise ValueError(f"unsafe template package path: {member.filename}")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    _copy_zip_member(archive, member, target)
+
+            try:
+                manifest = json.loads(read_text_shared(staging / "openace-template.json", encoding="utf-8"))
+                metadata = json.loads(read_text_shared(staging / "template.json", encoding="utf-8"))
+                payload = json.loads(read_text_shared(staging / "project.openace.json", encoding="utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                raise ValueError("template package contains invalid JSON") from exc
+            if not isinstance(manifest, dict) or manifest.get("format") != TEMPLATE_PACKAGE_FORMAT:
+                raise ValueError("template package manifest format is invalid")
+            if manifest.get("package_schema_version") != TEMPLATE_PACKAGE_SCHEMA_VERSION:
+                raise ValueError(f"unsupported template package schema version: {manifest.get('package_schema_version')}")
+            if manifest.get("template_schema_version") != TEMPLATE_SCHEMA_VERSION:
+                raise ValueError(f"template package requires template schema {TEMPLATE_SCHEMA_VERSION}")
+            _validate_template_metadata_document(metadata, package=True)
+            if manifest.get("template_id") != str(metadata.get("id") or "") or manifest.get("name") != metadata.get("name"):
+                raise ValueError("template package manifest identity is inconsistent")
+            assets_for_counts = list(metadata.get("assets") or [])
+            if (
+                int(manifest.get("asset_count", len(assets_for_counts)) or 0) != len(assets_for_counts)
+                or int(manifest.get("asset_bytes", sum(int(item["bytes"]) for item in assets_for_counts)) or 0) != sum(int(item["bytes"]) for item in assets_for_counts)
+                or int(manifest.get("voice_reference_count", len(metadata.get("voice_references") or [])) or 0) != len(metadata.get("voice_references") or [])
+            ):
+                raise ValueError("template package manifest counts are inconsistent")
+            original_id = str(metadata.get("id") or "")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", original_id):
+                raise ValueError("template metadata contains an unsafe template id")
+            assets = list(metadata.get("assets") or [])
+            asset_names = {str(item["asset"]) for item in assets}
+            disk_assets = {path.name for path in (staging / "assets").iterdir() if path.is_file()}
+            if disk_assets != asset_names:
+                raise ValueError("template package assets do not exactly match metadata")
+            for item in assets:
+                asset = staging / "assets" / str(item["asset"])
+                if asset.stat().st_size != int(item["bytes"]) or _sha256(asset) != item["sha256"]:
+                    raise ValueError(f"template asset failed integrity validation: {item['asset']}")
+            if not isinstance(payload, dict):
+                raise ValueError("template project payload must be a JSON object")
+            project = _validated_package_project_payload(payload, asset_names)
+            if len(project.tracks) != int(metadata.get("track_count", len(project.tracks)) or 0):
+                raise ValueError("template track-count metadata is inconsistent")
+            for raw in _walk_strings(metadata):
+                if is_absolute_filesystem_path(raw):
+                    raise ValueError("template metadata contains a non-portable absolute path")
+
+            template_id = original_id if not (self.root / original_id).exists() else new_id("template")
+            metadata = dict(metadata)
+            metadata["id"] = template_id
+            if template_id != original_id:
+                metadata["source_template_id"] = original_id
+            metadata["imported_from_package"] = True
+            metadata["updated_at"] = time.time()
+            (staging / "template.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+            (staging / "openace-template.json").unlink(missing_ok=True)
+            final = self.root / template_id
+            atomic_replace(staging, final)
+            return dict(metadata)
+        except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise ValueError("template package is corrupt or uses an unsupported zip encoding") from exc
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
             raise
 
     def cleanup_instance_assets(self, project_id: str) -> None:

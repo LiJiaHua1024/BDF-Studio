@@ -33,7 +33,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, importAudioClip } from '../api'
-import { isDesktopWebView, isFramelessDesktopChrome, openDesktopFileDialog } from '../desktopBridge'
+import { desktopSessionToken, isDesktopWebView, isFramelessDesktopChrome, openDesktopFileDialog, saveDesktopFileDialog } from '../desktopBridge'
 import { tr, useI18n } from '../i18n'
 import type { DesktopLocalFile, Project } from '../types'
 import type { StudioDrawerTab } from './StudioDock'
@@ -274,6 +274,7 @@ export default function TransportBar(props: Props) {
   const [templateDescription, setTemplateDescription] = useState('')
   const [templateTags, setTemplateTags] = useState('')
   const [templateMessage, setTemplateMessage] = useState('')
+  const [templatePackageBusy, setTemplatePackageBusy] = useState('')
   const [importMenuOpen, setImportMenuOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [tagEditor, setTagEditor] = useState<{ projectId: string; value: string } | null>(null)
@@ -307,6 +308,7 @@ export default function TransportBar(props: Props) {
   const countInCancelRef = useRef<(() => void) | null>(null)
   const recordingStartedPlaybackRef = useRef(false)
   const midiImportInputRef = useRef<HTMLInputElement | null>(null)
+  const templatePackageInputRef = useRef<HTMLInputElement | null>(null)
   const ustxImportInputRef = useRef<HTMLInputElement | null>(null)
   const audioImportInputRef = useRef<HTMLInputElement | null>(null)
   const propsRef = useRef(props)
@@ -775,6 +777,10 @@ export default function TransportBar(props: Props) {
     return () => { cancelled = true }
   }, [managerOpen])
 
+  async function refreshTemplateList() {
+    setTemplates(await api.listTemplates())
+  }
+
   async function saveCurrentTemplate() {
     const name = templateName.trim()
     if (!name) {
@@ -784,7 +790,7 @@ export default function TransportBar(props: Props) {
     try {
       await api.saveProject(props.project)
       const saved = await api.saveTemplate(props.project.id, { name, description: templateDescription, tags: templateTags.split(',').map(tag => tag.trim()).filter(Boolean) })
-      setTemplates(await api.listTemplates())
+      await refreshTemplateList()
       setTemplateName(''); setTemplateDescription(''); setTemplateTags('')
       setTemplateMessage(t('Saved local template “{name}”', { name: saved.name }))
     } catch (error: any) {
@@ -796,11 +802,92 @@ export default function TransportBar(props: Props) {
     if (!window.confirm(t('Delete this local template? Instantiated projects keep their copied assets.'))) return
     try {
       await api.deleteTemplate(templateId)
-      setTemplates(await api.listTemplates())
+      await refreshTemplateList()
       setTemplateMessage(t('Local template deleted'))
     } catch (error: any) {
       setTemplateMessage(error?.message || String(error))
     }
+  }
+
+  function downloadBrowserTemplatePackage(item: any) {
+    const anchor = document.createElement('a')
+    anchor.href = api.templatePackageExportUrl(item.id)
+    anchor.download = `${item.name || 'template'}.openace-template.zip`
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    setTemplateMessage(t('Template package download started'))
+  }
+
+  async function exportTemplatePackage(item: any) {
+    if (templatePackageBusy) return
+    setTemplatePackageBusy(item.id)
+    setTemplateMessage('')
+    try {
+      if (isDesktopWebView()) {
+        const dialog = await saveDesktopFileDialog({
+          save_filename: `${item.name || 'template'}.openace-template.zip`,
+          file_types: ['OpenACE template packages (*.zip)'],
+        })
+        if (dialog) {
+          if (!dialog.ok) throw new Error(dialog.error || t('Native save dialog failed'))
+          if (!dialog.canceled && dialog.path) {
+            let targetPath = dialog.path
+            const lowerTarget = targetPath.toLowerCase()
+            if (!lowerTarget.endsWith('.openace-template.zip')) {
+              targetPath = `${lowerTarget.endsWith('.zip') ? targetPath.slice(0, -4) : targetPath}.openace-template.zip`
+            }
+            const result = await api.exportDesktopTemplatePackage(item.id, targetPath, desktopSessionToken())
+            setTemplateMessage(t('Exported template package to {path}', { path: result.path }))
+          }
+          return
+        }
+      }
+      downloadBrowserTemplatePackage(item)
+    } catch (error: any) {
+      setTemplateMessage(error?.message || String(error))
+    } finally {
+      setTemplatePackageBusy('')
+    }
+  }
+
+  async function finishTemplatePackageImport(startImport: () => Promise<any>) {
+    if (templatePackageBusy) return
+    setTemplatePackageBusy('import')
+    setTemplateMessage('')
+    try {
+      const imported = await startImport()
+      await refreshTemplateList()
+      setTemplateMessage(t('Imported template package “{name}”', { name: imported.name || '' }))
+    } catch (error: any) {
+      setTemplateMessage(error?.message || String(error))
+    } finally {
+      setTemplatePackageBusy('')
+    }
+  }
+
+  async function chooseTemplatePackageImport() {
+    if (!isDesktopWebView()) {
+      templatePackageInputRef.current?.click()
+      return
+    }
+    const dialog = await openDesktopFileDialog({ file_types: ['OpenACE template packages (*.zip)'], allow_multiple: false })
+    if (!dialog) {
+      templatePackageInputRef.current?.click()
+      return
+    }
+    if (!dialog.ok) {
+      setTemplateMessage(dialog.error || t('Native open dialog failed'))
+      return
+    }
+    if (dialog.canceled || !dialog.path) return
+    void finishTemplatePackageImport(() => api.importDesktopTemplatePackage(dialog.path, desktopSessionToken()))
+  }
+
+  function handleTemplatePackageFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    if (file) void finishTemplatePackageImport(() => api.importTemplatePackage(file))
+    event.target.value = ''
   }
 
   const visibleProjects = props.projects.filter(item => {
@@ -1029,12 +1116,16 @@ export default function TransportBar(props: Props) {
               <input className="template-name-input" placeholder={t('Template name')} value={templateName} onChange={event => setTemplateName(event.target.value)} />
               <input className="template-description-input" placeholder={t('Description (optional)')} value={templateDescription} onChange={event => setTemplateDescription(event.target.value)} />
               <input className="template-tags-input" placeholder={t('tags, comma-separated')} value={templateTags} onChange={event => setTemplateTags(event.target.value)} />
-              <button type="button" className="template-save-button" onClick={() => void saveCurrentTemplate()}>{t('Save current as template')}</button>
+              <div className="template-package-actions">
+                <button type="button" className="template-save-button" onClick={() => void saveCurrentTemplate()}>{t('Save current as template')}</button>
+                <button type="button" className="template-import-button" disabled={Boolean(templatePackageBusy)} onClick={() => void chooseTemplatePackageImport()}>{templatePackageBusy === 'import' ? t('Working…') : t('Import package')}</button>
+              </div>
               {templateMessage && <div className="template-message">{templateMessage}</div>}
               <div className="template-library-list">
                 {templates.map(item => (
                   <div className="template-library-row" key={item.id}>
                     <div className="template-summary"><strong>{item.name}</strong><span>{item.track_count ?? '?'} {t('tracks')} · {Math.round((item.asset_bytes || 0) / 1024)} KB {t('assets')}{(item.tags || []).length ? ' · ' + item.tags.map((tag: string) => `#${tag}`).join(' ') : ''}</span>{item.description && <span>{item.description}</span>}</div>
+                    <button type="button" className="template-export-button" disabled={Boolean(templatePackageBusy)} title={t('Export as .openace-template.zip')} onClick={() => void exportTemplatePackage(item)}>{templatePackageBusy === item.id ? t('Working…') : t('Export')}</button>
                     <button type="button" className="template-instantiate-button" onClick={() => { props.onInstantiateTemplate(item.id); setManagerOpen(false) }}>{t('Use')}</button>
                     <button type="button" className="danger template-delete-button" onClick={() => void deleteTemplate(item.id)}>{t('Delete')}</button>
                   </div>
@@ -1326,6 +1417,7 @@ export default function TransportBar(props: Props) {
             </>
           )}
           <input ref={midiImportInputRef} className="visually-hidden-file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl" onChange={event => handleImportFile('midi', event)} />
+          <input ref={templatePackageInputRef} className="visually-hidden-file template-package-input" type="file" accept=".zip" onChange={handleTemplatePackageFile} />
           <input ref={ustxImportInputRef} className="visually-hidden-file" type="file" accept=".ustx,.zip,.ufdata" onChange={event => handleImportFile('ustx', event)} />
           <input ref={audioImportInputRef} className="visually-hidden-file" type="file" accept="audio/*,.wav,.mp3,.flac" disabled={props.importingAudio} onChange={event => handleImportFile('audio', event)} />
         </div>

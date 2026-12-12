@@ -1029,3 +1029,64 @@
     grid-template-columns: 176px 212px minmax(300px, 1fr) 256px;
   }
 }
+
+.template-package-actions {
+  display: grid;
+  grid-template-columns: 1fr 104px;
+  gap: 6px;
+}
+
+.template-import-button {
+  height: 28px;
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-md);
+  background: var(--oa-bg-surface);
+  color: var(--oa-text-secondary);
+  font-size: 10.5px;
+}
+
+.template-import-button:hover:not(:disabled) {
+  background: var(--oa-bg-control);
+  color: var(--oa-text-primary);
+}
+
+.template-library-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px 38px 48px;
+  gap: 4px;
+  align-items: center;
+}
+
+.template-library-row > button {
+  height: 24px;
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-sm);
+  background: var(--oa-bg-void);
+  color: var(--oa-text-secondary);
+  font-size: 9.5px;
+  padding: 0 4px;
+}
+
+.template-library-row > button:hover:not(:disabled) {
+  background: var(--oa-bg-control);
+  color: var(--oa-text-primary);
+}
+
+.template-library-row > button.template-delete-button {
+  border-color: rgba(239, 68, 68, 0.42);
+  color: #fca5a5;
+  background: var(--oa-record-soft);
+}
+
+.template-library-row > button:disabled,
+.template-import-button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.template-message {
+  color: var(--oa-text-secondary);
+  font-size: 10px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}

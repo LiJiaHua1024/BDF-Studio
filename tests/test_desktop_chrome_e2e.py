@@ -1,3 +1,4 @@
+import json
 import os
 import socket
 import subprocess
@@ -417,6 +418,75 @@ window.pywebview.api.reveal_path = path => {
                 assert "save:Native Export QA.wav" in page.evaluate("window.__openaceWindowCalls")
                 page.locator(".desktop-export-result button").click()
                 page.wait_for_function("window.__openaceWindowCalls.includes('reveal:/tmp/native-export.wav')", timeout=3000)
+                page.close()
+            finally:
+                browser.close()
+    finally:
+        server.kill()
+        server.wait(timeout=5)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_desktop_template_package_import_export_use_native_dialogs_and_token(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    server, base = _start_server(tmp_path)
+    try:
+        project = httpx.post(f"{base}/api/projects", json={"title": "Native Template QA"}).json()
+        saved = httpx.post(f"{base}/api/projects/{project['id']}/templates", json={"name": "Native Template", "description": "desktop", "tags": ["desktop"]})
+        assert saved.status_code == 200, saved.text
+        native_mock = PYWEBVIEW_CONTROL_MOCK + """
+window.pywebview.api.open_file_dialog = payload => {
+  window.__openaceWindowCalls.push(`open:${(payload.file_types || []).join('|')}`);
+  return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-template.openace-template.zip'], path: '/tmp/native-template.openace-template.zip' });
+};
+window.pywebview.api.save_file_dialog = payload => {
+  window.__openaceWindowCalls.push(`save:${payload.save_filename}:${(payload.file_types || []).join('|')}`);
+  return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-template'], path: '/tmp/native-template' });
+};
+"""
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                page.add_init_script(native_mock)
+                export_requests = []
+                import_requests = []
+
+                def fulfill_export(route):
+                    request = route.request
+                    export_requests.append({"token": request.headers.get("x-openace-desktop-token"), "payload": request.post_data_json})
+                    route.fulfill(status=200, content_type="application/json", body=json.dumps({"path": "/tmp/native-template.openace-template.zip", "file_name": "native-template.openace-template.zip", "bytes": 123, "sha256": "0" * 64}))
+
+                def fulfill_import(route):
+                    request = route.request
+                    import_requests.append({"token": request.headers.get("x-openace-desktop-token"), "payload": request.post_data_json})
+                    route.fulfill(status=200, content_type="application/json", body=json.dumps({"id": "template_imported", "name": "Native Template", "imported_from_package": True}))
+
+                page.route("**/api/desktop/export/template", fulfill_export)
+                page.route("**/api/desktop/import/template", fulfill_import)
+                page.goto(f"{base}/?desktop=1&chrome=frameless", wait_until="networkidle")
+                page.wait_for_selector("button.project-action", timeout=8000)
+                page.locator("button.project-action").click()
+                row = page.locator(".template-library-row", has_text="Native Template")
+                row.wait_for(timeout=5000)
+                row.locator(".template-export-button").click()
+                page.wait_for_timeout(350)
+                assert export_requests, "desktop template export POST was not issued"
+                assert export_requests[0]["token"] == "desktop-chrome-e2e-token"
+                assert export_requests[0]["payload"]["target_path"] == "/tmp/native-template.openace-template.zip"
+                assert export_requests[0]["payload"]["template_id"] == saved.json()["id"]
+
+                page.locator(".template-import-button").click()
+                page.wait_for_timeout(350)
+                assert import_requests, "desktop template import POST was not issued"
+                assert import_requests[0]["token"] == "desktop-chrome-e2e-token"
+                assert import_requests[0]["payload"] == {"path": "/tmp/native-template.openace-template.zip"}
+                calls = page.evaluate("window.__openaceWindowCalls")
+                assert any(call.startswith("save:Native Template.openace-template.zip:") and "*.zip" in call for call in calls), calls
+                assert any(call.startswith("open:") and "*.zip" in call for call in calls), calls
                 page.close()
             finally:
                 browser.close()

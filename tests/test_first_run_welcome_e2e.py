@@ -1,0 +1,124 @@
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from tests.browser_utils import default_browser_executable
+
+ROOT = Path(__file__).resolve().parent.parent
+ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "first_run_template_welcome"
+
+
+def wait_health(base: str):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        try:
+            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+                return
+        except Exception:
+            time.sleep(0.1)
+    raise RuntimeError("server did not start")
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_first_run_template_wizard_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    data = tmp_path / "data"
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8852"
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8852"
+    results = {"console_errors": []}
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(base + "/?qa=first-run-welcome", wait_until="networkidle")
+            card = page.locator(".first-run-welcome")
+            card.wait_for(timeout=8000)
+            assert page.locator(".first-run-template-card").count() == 4
+            text = card.inner_text()
+            assert "Open Studio Demo" in text
+            assert "Start blank project" in text
+            assert "Pop Ballad 4/4" in text
+            assert "Chinese Pentatonic Arrangement" in text
+            assert "Electronic Four-on-the-Floor" in text
+            assert "SATB A Cappella" in text
+            assert "no community/cloud service" in text
+            page.screenshot(path=str(ARTIFACTS / "01_first_run_english.png"), full_page=True)
+
+            page.locator(".first-run-welcome-close").click()
+            page.wait_for_timeout(250)
+            assert card.count() == 0
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(800)
+            assert page.locator(".first-run-welcome").count() == 0, "dismissal must be one-time and non-nagging"
+
+            page.evaluate("localStorage.removeItem('openace_first_run_template_welcome_dismissed')")
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector(".first-run-welcome", timeout=8000)
+            page.get_by_role("button", name="Start blank project").click()
+            page.wait_for_timeout(500)
+            assert page.locator(".first-run-welcome").count() == 0
+            assert page.locator(".title-input").input_value() == "Untitled OpenACE Project"
+            blank_projects = httpx.get(f"{base}/api/projects", timeout=3).json()
+            assert len(blank_projects) == 1, "blank choice must reuse the auto-created untouched blank project rather than spamming duplicates"
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            assert page.locator(".first-run-welcome").count() == 0, "completing the blank action must also suppress the card"
+
+            page.evaluate("localStorage.removeItem('openace_first_run_template_welcome_dismissed')")
+            page.goto(base + "/?qa=first-run-welcome-zh&lang=zh-CN", wait_until="networkidle")
+            card = page.locator(".first-run-welcome")
+            card.wait_for(timeout=8000)
+            zh_text = card.inner_text()
+            assert "开始你的第一个 OpenACE 工程" in zh_text
+            assert "流行抒情 4/4" in zh_text
+            assert "国风五声编配" in zh_text
+            assert "电子四拍" in zh_text
+            assert "四部清唱和声" in zh_text
+            page.screenshot(path=str(ARTIFACTS / "02_first_run_chinese.png"), full_page=True)
+
+            page.locator(".first-run-template-card", has_text="流行抒情 4/4").click()
+            page.wait_for_timeout(1400)
+            assert page.locator(".first-run-welcome").count() == 0
+            assert page.locator(".title-input").input_value() == "流行抒情 4/4"
+            projects = httpx.get(f"{base}/api/projects", timeout=3).json()
+            created_summary = next(item for item in projects if item["title"] == "流行抒情 4/4")
+            created = httpx.get(f"{base}/api/projects/{created_summary['id']}", timeout=3).json()
+            assert created["metadata"]["builtin_template_id"] == "pop-ballad-4x4"
+            assert created["metadata"]["template_provenance"] == "openace-builtin-original"
+            assert created["metadata"]["community_template"] is False
+            assert sum(len(track.get("notes", [])) for track in created["tracks"]) == 18
+            assert len(created["chord_track"]["clips"]) == 1
+            assert any(item["title"] == "Untitled OpenACE Project" for item in projects), "the untouched blank project must not be destructively replaced"
+            page.screenshot(path=str(ARTIFACTS / "03_builtin_template_project.png"), full_page=True)
+            overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+            assert overflow <= 1
+            results.update({"created_project_id": created["id"], "project_count": len(projects)})
+            browser.close()
+        results["console_errors"] = [error for error in errors if "/api/events" not in error and "favicon" not in error]
+        assert results["console_errors"] == []
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
+    (ARTIFACTS / "results.json").write_text(json.dumps(results, indent=2))

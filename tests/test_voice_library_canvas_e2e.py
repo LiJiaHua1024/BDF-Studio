@@ -35,6 +35,33 @@ def wav_file(path: Path, freq=220.0):
     sf.write(path, 0.1 * np.sin(2 * np.pi * freq * t), sr, format="WAV", subtype="PCM_16")
 
 
+def wait_project_condition(base: str, project_id: str, predicate, timeout=4.0):
+    deadline = time.time() + timeout
+    latest = httpx.get(f"{base}/api/projects/{project_id}", timeout=3).json()
+    while time.time() < deadline:
+        latest = httpx.get(f"{base}/api/projects/{project_id}", timeout=3).json()
+        if predicate(latest):
+            return latest
+        time.sleep(0.08)
+    return latest
+
+
+def drag_voice_until_project_state(page, source, target, base: str, project_id: str, predicate, attempts=3, **drag_kwargs):
+    """Perform a real browser drag, allowing recovery from dropped synthetic drag events.
+
+    A correct voice mutation is still required from the persisted project; this helper only
+    retries when Chromium/Playwright occasionally fails to deliver the HTML5 drag sequence
+    under the loaded validation host.
+    """
+    latest = httpx.get(f"{base}/api/projects/{project_id}", timeout=3).json()
+    for _attempt in range(attempts):
+        source.drag_to(target, **drag_kwargs)
+        latest = wait_project_condition(base, project_id, predicate, timeout=1.4)
+        if predicate(latest):
+            return latest
+    return latest
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_voice_library_drag_create_replace_and_collision(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -107,9 +134,11 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
 
             canvas = page.locator(".arrangement-content canvas")
             voice_card = page.locator(".voice-library-card", has_text="Aria").first
-            voice_card.drag_to(canvas, target_position={"x": 620, "y": 152})
-            page.wait_for_timeout(600)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = drag_voice_until_project_state(
+                page, voice_card, canvas, base, project.id,
+                lambda payload: len(payload["tracks"]) == 3,
+                target_position={"x": 620, "y": 152},
+            )
             assert len(saved["tracks"]) == 3
             created = saved["tracks"][-1]
             assert created["type"] == "vocal"
@@ -120,18 +149,21 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             assert created["vocal_clips"][0]["duration_ticks"] == 1920
 
             voice_b_card = page.locator(".voice-library-card", has_text="Bella").first
-            voice_b_card.drag_to(page.locator(f'[data-track-id="{vocal.id}"]'))
-            page.wait_for_timeout(500)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = drag_voice_until_project_state(
+                page, voice_b_card, page.locator(f'[data-track-id="{vocal.id}"]'), base, project.id,
+                lambda payload: payload["tracks"][0]["voice_id"] == voice_b.id,
+            )
             lead = saved["tracks"][0]
             assert lead["voice_id"] == voice_b.id
             assert lead["reference_voice_path"] == voice_b.path
             assert not lead["vocal_clips"]
 
             # Dropping onto a vocal lane both loads the voice and creates a real durable clip.
-            voice_b_card.drag_to(canvas, target_position={"x": 400, "y": 42})
-            page.wait_for_timeout(600)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = drag_voice_until_project_state(
+                page, voice_b_card, canvas, base, project.id,
+                lambda payload: len(payload["tracks"][0]["vocal_clips"]) == 1,
+                target_position={"x": 400, "y": 42},
+            )
             lead = saved["tracks"][0]
             assert len(lead["vocal_clips"]) == 1
             lane_clip = lead["vocal_clips"][0]

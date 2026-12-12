@@ -16,17 +16,19 @@ import VideoLane from './components/VideoLane'
 import VideoMonitor from './components/VideoMonitor'
 import TransportBar from './components/TransportBar'
 import { OpenAceMark } from './components/DesktopWindowChrome'
+import FirstRunWelcomeCard from './components/FirstRunWelcomeCard'
 import { DawModal } from './components/daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
-import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, DesktopCapabilities, DesktopLocalFile, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
+import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopLocalFile, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
 import { tr, useI18n } from './i18n'
 import { videoTrack } from './video'
 import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
 import { createStudioSyncChannel, desktopSessionToken, isDesktopWebView, openSubWindow, parseSubWindowParams, resolveDesktopClose, shouldSuppressDesktopShortcut, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
+import { FIRST_RUN_WELCOME_DISMISSED_KEY, isBlankDefaultProject, shouldShowFirstRunTemplateWizard, builtinTemplateName } from './welcomeTemplates'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -825,7 +827,7 @@ async function materializeIndependentVocalPlaybackMixes(project: Project): Promi
 }
 
 export default function App() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [project, setProject] = useState<Project | null>(null)
   const [selectedTrackId, setSelectedTrackId] = useState<string>()
   const [selectedMidiClipId, setSelectedMidiClipId] = useState<string>()
@@ -871,6 +873,10 @@ export default function App() {
   const [setupNudgeDismissed, setSetupNudgeDismissed] = useState(false)
   const [defaultVoices, setDefaultVoices] = useState<VoiceProfile[]>([])
   const [desktopCapabilities, setDesktopCapabilities] = useState<DesktopCapabilities | null>(null)
+  const [firstRunWelcomeOpen, setFirstRunWelcomeOpen] = useState(false)
+  const [builtinTemplates, setBuiltinTemplates] = useState<BuiltinProjectTemplate[]>([])
+  const [firstRunBusy, setFirstRunBusy] = useState('')
+  const [firstRunError, setFirstRunError] = useState('')
   const syncChannelRef = useRef<StudioSyncChannel | null>(null)
   const lastTransportSyncAtRef = useRef(0)
   const [autoRenderPref, setAutoRenderPref] = useState<'auto' | 'on' | 'off'>(() => {
@@ -1167,21 +1173,36 @@ export default function App() {
     async function boot() {
       try {
         const list = await api.listProjects()
+        const workspaceWasEmpty = list.length === 0
         let current: Project
+        let projectSummaries = list
         const rememberedId = window.localStorage.getItem('openace_current_project_id')
         const remembered = rememberedId && list.some(item => item.id === rememberedId) ? rememberedId : null
         if (list.length) current = await api.getProject(remembered || list[0].id)
-        else current = await api.createProject('Untitled OpenACE Project')
+        else {
+          current = await api.createProject('Untitled OpenACE Project')
+          projectSummaries = await api.listProjects()
+        }
         if (!current.tracks.length) {
           const track = await api.addTrack(current.id, { name: 'Vocal 1', type: 'vocal', language: 'zh', color: '#7c5cff' })
           current = await api.getProject(current.id)
           current.tracks = current.tracks.length ? current.tracks : [track]
         }
+        const welcomeVisible = shouldShowFirstRunTemplateWizard({
+          workspaceWasEmpty,
+          projectCount: list.length,
+          project: current,
+          dismissed: window.localStorage.getItem(FIRST_RUN_WELCOME_DISMISSED_KEY) === '1',
+        })
         if (!cancelled) {
-          setProjectList(list)
+          setProjectList(projectSummaries)
           setProjectRef(current)
           applyLoopFromProject(current)
           setSelectedTrackId(current.tracks[0]?.id)
+          setFirstRunWelcomeOpen(welcomeVisible)
+        }
+        if (welcomeVisible) {
+          api.listBuiltinProjectTemplates().then(items => { if (!cancelled) setBuiltinTemplates(items) }).catch(() => { if (!cancelled) setBuiltinTemplates([]) })
         }
         const initialJobs = await api.jobs()
         for (const job of initialJobs) {
@@ -1617,7 +1638,7 @@ export default function App() {
     } catch (e: any) { setError(e.message || String(e)) }
   }, [setProjectRef, applyLoopFromProject])
 
-  const activateNewProject = useCallback(async (loader: () => Promise<Project>) => {
+  const activateNewProject = useCallback(async (loader: () => Promise<Project>): Promise<Project | null> => {
     try {
       const next = await loader()
       const list = await api.listProjects()
@@ -1636,7 +1657,8 @@ export default function App() {
       setSourceAudio('')
       setSourceClipId(undefined)
       locallyDeletingProjectId.current = null
-    } catch (e: any) { setError(e.message || String(e)); locallyDeletingProjectId.current = null }
+      return next
+    } catch (e: any) { setError(e.message || String(e)); locallyDeletingProjectId.current = null; return null }
   }, [setProjectRef, applyLoopFromProject])
 
   const createNewProject = useCallback(
@@ -1648,6 +1670,43 @@ export default function App() {
     () => activateNewProject(() => api.createStudioDemo()),
     [activateNewProject],
   )
+
+  const completeFirstRunWelcome = useCallback(() => {
+    window.localStorage.setItem(FIRST_RUN_WELCOME_DISMISSED_KEY, '1')
+    setFirstRunWelcomeOpen(false)
+    setFirstRunBusy('')
+    setFirstRunError('')
+  }, [])
+
+  const finishFirstRunAction = useCallback(async (kind: string, loader: () => Promise<Project | null>) => {
+    setFirstRunBusy(kind)
+    setFirstRunError('')
+    try {
+      const created = await loader()
+      if (!created) throw new Error(t('Unable to create the selected project'))
+      completeFirstRunWelcome()
+    } catch (error: any) {
+      setFirstRunBusy('')
+      setFirstRunError(error?.message || t('Unable to create the selected project'))
+    }
+  }, [completeFirstRunWelcome, t])
+
+  const startFirstRunBlank = useCallback(() => {
+    void finishFirstRunAction('blank', async () => {
+      if (isBlankDefaultProject(projectRef.current)) return projectRef.current
+      return activateNewProject(() => api.createProject('Untitled OpenACE Project'))
+    })
+  }, [activateNewProject, finishFirstRunAction])
+
+  const startFirstRunDemo = useCallback(() => {
+    void finishFirstRunAction('demo', () => activateNewProject(() => api.createStudioDemo()))
+  }, [activateNewProject, finishFirstRunAction])
+
+  const startFirstRunTemplate = useCallback((templateId: string) => {
+    const template = builtinTemplates.find(item => item.id === templateId)
+    const title = template ? builtinTemplateName(template, locale) : undefined
+    void finishFirstRunAction(templateId, () => activateNewProject(() => api.createBuiltinTemplateProject(templateId, title)))
+  }, [activateNewProject, builtinTemplates, finishFirstRunAction, locale])
 
 
   const duplicateProjectById = useCallback(async (projectId?: string) => {
@@ -4349,6 +4408,16 @@ export default function App() {
           onPopOut={() => void handlePopOutWindow('video')}
         />
       )}
+      <FirstRunWelcomeCard
+        open={firstRunWelcomeOpen}
+        templates={builtinTemplates}
+        busy={firstRunBusy}
+        error={firstRunError}
+        onBlank={startFirstRunBlank}
+        onDemo={startFirstRunDemo}
+        onTemplate={startFirstRunTemplate}
+        onDismiss={completeFirstRunWelcome}
+      />
       <DawModal
         open={closePrompt.open}
         title={t('Unsaved changes')}
