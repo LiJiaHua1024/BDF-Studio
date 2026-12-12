@@ -707,6 +707,8 @@ export interface DesktopCapabilities {
   supports_subwindows: boolean
   frameless: boolean
   window_chrome: 'frameless' | 'native' | 'browser'
+  window_state_persistence?: boolean
+  restore_subwindows?: boolean
   open_windows: SubWindowKind[]
   available_kinds: SubWindowKind[]
 }

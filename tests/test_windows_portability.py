@@ -461,6 +461,7 @@ def test_start_bat_and_start_ps1_contracts():
         "pythonw.exe",
         "--console",
         'start "OpenACE Studio"',
+        "-m openace.desktop %*",
     ):
         assert token in bat, f"Missing expected token in start.bat: {token}"
 
@@ -478,6 +479,8 @@ def test_start_bat_and_start_ps1_contracts():
         "function Test-PythonCommand",
         "[switch]$NativeFrame",
         "--native-frame",
+        "[switch]$NoRestoreSubwindows",
+        "--no-restore-subwindows",
         "[switch]$Console",
         "[switch]$InstallShortcut",
         "install_desktop_shortcut.py",

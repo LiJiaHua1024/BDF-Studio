@@ -146,6 +146,8 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1 -InstallShortcut
 
 Desktop mode starts silently through `pythonw.exe` when the environment is ready, shows an instant dark Splash page while the local engine becomes healthy, and writes rotating UTF-8 runtime logs to `data\logs\openace.log` (`openace.log.1` and later are rotated backups). Use `start.bat --console` or `start.ps1 -Console` for a foreground diagnostic console. The Setup / Runtime Diagnostics panel also includes **View runtime log** and **Open log directory** actions.
 
+The native shell persists its main-window position/size/maximized state plus the geometry and popped-out state of the Mixer, Video, Setup, and Jobs subwindows in `data\desktop_state.json` (or `%OPENACE_DATA_DIR%\desktop_state.json`). Saved positions are checked against the currently connected monitors before restoration so unplugging an external display does not leave windows off-screen. Previously open subwindows reopen after the local engine is healthy; use `start.ps1 -NoRestoreSubwindows`, `start.bat --no-restore-subwindows`, or `OPENACE_RESTORE_SUBWINDOWS=0` to opt out for a launch while still remembering geometry.
+
 In browser mode, open **<http://127.0.0.1:8787>**.
 
 ### 2. Full Neural GPU Installation (~12 GB NVIDIA GPU)

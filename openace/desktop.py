@@ -20,6 +20,11 @@ import httpx
 import uvicorn
 
 from openace.core.desktop_logging import configure_desktop_logging
+from openace.core.desktop_state import (
+    DesktopStateStore,
+    desktop_state_path,
+    resolve_window_geometry,
+)
 from openace.core.platform_utils import configure_utf8_stdio
 from openace.core.service_discovery import clear_loopback_discovery, write_loopback_discovery
 from openace.server import app as server_app
@@ -280,6 +285,138 @@ def frameless_chrome_enabled(native_frame: bool = False, environ: Mapping[str, s
     return not native_frame and not native_env
 
 
+def restore_subwindows_enabled(
+    disabled: bool = False,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    """Automatic child-window restoration is opt-out; geometry persistence remains enabled."""
+    if disabled:
+        return False
+    env = os.environ if environ is None else environ
+    raw = str(env.get("OPENACE_RESTORE_SUBWINDOWS", "")).strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def _webview_screens(webview_module: Any) -> list[Any]:
+    """Best-effort logical screen rectangles; validation falls back safely when unavailable."""
+    try:
+        screens = getattr(webview_module, "screens", [])
+        return list(screens or [])
+    except Exception:
+        logger.debug("Unable to enumerate desktop screens before window creation", exc_info=True)
+        return []
+
+
+def _safe_getattr(value: Any, name: str, default: Any = None) -> Any:
+    try:
+        return getattr(value, name, default)
+    except Exception:
+        return default
+
+
+def _native_window_maximized(window: Any) -> bool | None:
+    """Best-effort native maximized probe used to order asynchronous pywebview events.
+
+    pywebview emits ``maximized`` and ``resized`` on independent handler threads. WinForms in
+    particular emits both from the same native resize callback, so a resize handler can win the
+    race and accidentally treat the maximized screen size as the normal restore rectangle. The
+    public pywebview ``window.maximized`` attribute is stale, but native hosts expose enough
+    state for a narrow best-effort check. ``None`` means the host does not expose a readable
+    state and callers must fall back to event-tracked state.
+    """
+    native = _safe_getattr(window, "native")
+    if native is None:
+        return None
+    for method_name in ("isMinimized", "is_minimized"):
+        method = _safe_getattr(native, method_name)
+        if callable(method):
+            try:
+                if method():
+                    return None
+            except Exception:
+                pass
+    for method_name in ("isMaximized", "is_maximized"):
+        method = _safe_getattr(native, method_name)
+        if callable(method):
+            try:
+                return bool(method())
+            except Exception:
+                pass
+    state = _safe_getattr(native, "WindowState")
+    if state is None:
+        window_state = _safe_getattr(native, "windowState")
+        if callable(window_state):
+            try:
+                state = window_state()
+            except Exception:
+                state = None
+    if state is not None:
+        try:
+            if "maximized" in str(state).lower():
+                return True
+            if "minimized" in str(state).lower():
+                return None
+            if "normal" in str(state).lower():
+                return False
+        except Exception:
+            pass
+    return None
+
+
+def _native_window_minimized(window: Any) -> bool:
+    """Best-effort positive minimized probe; unknown states are treated as not minimized."""
+    native = _safe_getattr(window, "native")
+    if native is None:
+        return False
+    for method_name in ("isMinimized", "is_minimized"):
+        method = _safe_getattr(native, method_name)
+        if callable(method):
+            try:
+                if method():
+                    return True
+            except Exception:
+                pass
+    state = _safe_getattr(native, "WindowState")
+    if state is None:
+        window_state = _safe_getattr(native, "windowState")
+        if callable(window_state):
+            try:
+                state = window_state()
+            except Exception:
+                state = None
+    try:
+        return state is not None and "minimized" in str(state).lower()
+    except Exception:
+        return False
+
+
+def _read_live_window_geometry(window: Any) -> dict[str, int]:
+    """Read pywebview's public geometry properties from a live backend window.
+
+    Production callers invoke this after native creation or from pywebview's ``shown`` event.
+    A missing/uninitialized ``gui`` attribute rejects pre-start windows without blocking in
+    pywebview's shown-event-backed properties; lightweight fake windows without that attribute
+    remain directly readable in tests.
+    """
+    if hasattr(window, "gui") and getattr(window, "gui", None) is None:
+        return {}
+    try:
+        geometry = {
+            "x": int(round(float(window.x))),
+            "y": int(round(float(window.y))),
+            "width": int(round(float(window.width))),
+            "height": int(round(float(window.height))),
+        }
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return {}
+    except Exception:
+        logger.debug("Unable to read live native window geometry", exc_info=True)
+        return {}
+    if geometry["width"] <= 0 or geometry["height"] <= 0:
+        return {}
+    return geometry
+
+
 def desktop_icon_path() -> Path | None:
     """Return the best bundled OpenACE icon for the current desktop platform."""
     icons = Path(__file__).resolve().parent / "resources" / "icons"
@@ -307,7 +444,7 @@ def _webview_start_kwargs(webview_module: Any, *, debug: bool, icon_path: Path |
 
 
 def _extract_win32_hwnd(window: Any) -> int | None:
-    native = getattr(window, "native", None)
+    native = _safe_getattr(window, "native")
     if native is None:
         return None
     handle = getattr(native, "Handle", None)
@@ -493,6 +630,7 @@ def _navigate_to_app_when_ready(
     server_thread: threading.Thread,
     base_url: str,
     log_path: str | Path,
+    on_ready: Any | None = None,
 ) -> None:
     """Replace the instant splash page with the real app only after backend health succeeds."""
     try:
@@ -506,6 +644,11 @@ def _navigate_to_app_when_ready(
         _wait_for_initial_document_ready(window)
         window.load_url(app_url)
         logger.info("Desktop backend healthy; navigated main window to %s", app_url)
+        if callable(on_ready):
+            try:
+                on_ready()
+            except Exception:
+                logger.exception("Desktop post-navigation initialization failed")
     except Exception as exc:
         logger.exception("OpenACE desktop window failed to navigate to the healthy backend")
         _load_error_page(window, str(exc), log_path)
@@ -630,16 +773,26 @@ class DesktopWindowManager:
         *,
         webview_module: Any | None = None,
         frameless: bool = True,
+        state_store: DesktopStateStore | None = None,
+        screens_provider: Any | None = None,
+        restore_subwindows: bool = True,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.event_bus = event_bus
         self._webview = webview_module
         self.frameless = bool(frameless)
         self.window_chrome = "frameless" if self.frameless else "native"
+        self._state_store = state_store
+        self._screens_provider = screens_provider
+        self.restore_subwindows = bool(restore_subwindows)
         self._lock = threading.RLock()
         self._main_window: Any | None = None
         self._subwindows: dict[str, Any] = {}
         self._subwindow_urls: dict[str, str] = {}
+        self._tracked_windows: dict[int, tuple[str, Any]] = {}
+        self._window_geometry: dict[int, dict[str, Any]] = {}
+        self._shutting_down = False
+        self._restored_subwindows = False
 
     def _require_webview(self) -> Any:
         if self._webview is None:
@@ -662,6 +815,218 @@ class DesktopWindowManager:
         bridge._attach_window(window)
         return window
 
+    def _screens(self) -> list[Any]:
+        provider = self._screens_provider
+        if provider is not None:
+            try:
+                return list(provider() or [])
+            except Exception:
+                logger.debug("Desktop screens provider failed", exc_info=True)
+                return []
+        if self._webview is not None:
+            return _webview_screens(self._webview)
+        return []
+
+    def creation_geometry(
+        self,
+        kind: str,
+        *,
+        default_width: int,
+        default_height: int,
+        min_width: int,
+        min_height: int,
+    ) -> dict[str, Any]:
+        saved = self._state_store.window_state(kind) if self._state_store is not None else None
+        return resolve_window_geometry(
+            saved,
+            self._screens(),
+            default_width=default_width,
+            default_height=default_height,
+            min_width=min_width,
+            min_height=min_height,
+        )
+
+    @staticmethod
+    def _event_int(value: Any) -> int | None:
+        try:
+            return int(round(float(value)))
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    @staticmethod
+    def _initial_geometry_from_window(window: Any) -> dict[str, Any]:
+        kwargs = getattr(window, "kwargs", {})
+        if not isinstance(kwargs, dict):
+            kwargs = {}
+        return {
+            "x": getattr(window, "initial_x", kwargs.get("x")),
+            "y": getattr(window, "initial_y", kwargs.get("y")),
+            "width": getattr(window, "initial_width", kwargs.get("width")),
+            "height": getattr(window, "initial_height", kwargs.get("height")),
+            "maximized": bool(getattr(window, "maximized", kwargs.get("maximized", False))),
+        }
+
+    def _tracked_snapshot(self, window: Any) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._window_geometry.get(id(window)) or {})
+
+    def _record_tracked_window(self, kind: str, window: Any) -> None:
+        if self._state_store is None:
+            return
+        snapshot = self._tracked_snapshot(window)
+        if snapshot:
+            self._state_store.record_window_geometry(kind, snapshot)
+
+    def _untrack_window(self, window: Any) -> None:
+        with self._lock:
+            key = id(window)
+            self._tracked_windows.pop(key, None)
+            self._window_geometry.pop(key, None)
+
+    def _track_window_geometry(self, kind: str, window: Any, initial_geometry: dict[str, Any] | None) -> None:
+        initial = dict(initial_geometry or self._initial_geometry_from_window(window))
+        tracked = {
+            "x": initial.get("x"),
+            "y": initial.get("y"),
+            "width": initial.get("width"),
+            "height": initial.get("height"),
+            "maximized": bool(initial.get("maximized", False)),
+        }
+        key = id(window)
+        with self._lock:
+            self._tracked_windows[key] = (kind, window)
+            self._window_geometry[key] = tracked
+
+        def persist() -> None:
+            if self._state_store is None:
+                return
+            with self._lock:
+                snapshot = dict(tracked)
+            self._state_store.record_window_geometry(kind, snapshot)
+
+        def on_moved(x: Any = None, y: Any = None) -> None:
+            x_value = self._event_int(x)
+            y_value = self._event_int(y)
+            minimized_position = x_value is not None and y_value is not None and x_value <= -30000 and y_value <= -30000
+            if x_value is None or y_value is None or minimized_position or _native_window_minimized(window):
+                return
+            with self._lock:
+                maximized = _native_window_maximized(window)
+                if maximized is None:
+                    maximized = bool(tracked.get("maximized"))
+                tracked["maximized"] = bool(maximized)
+                if not maximized:
+                    tracked["x"] = x_value
+                    tracked["y"] = y_value
+            persist()
+
+        def on_resized(width: Any = None, height: Any = None) -> None:
+            width_value = self._event_int(width)
+            height_value = self._event_int(height)
+            transient_minimized_size = (
+                width_value is not None
+                and height_value is not None
+                and (width_value < 32 or height_value < 32)
+            )
+            if width_value is None or height_value is None or transient_minimized_size or _native_window_minimized(window):
+                return
+            with self._lock:
+                maximized = _native_window_maximized(window)
+                if maximized is None:
+                    maximized = bool(tracked.get("maximized"))
+                tracked["maximized"] = bool(maximized)
+                if not maximized:
+                    tracked["width"] = width_value
+                    tracked["height"] = height_value
+            persist()
+
+        def on_maximized() -> None:
+            with self._lock:
+                tracked["maximized"] = True
+            try:
+                window.maximized = True
+                window.minimized = False
+            except Exception:
+                pass
+            persist()
+
+        def on_restored() -> None:
+            with self._lock:
+                tracked["maximized"] = False
+            try:
+                window.maximized = False
+                window.minimized = False
+            except Exception:
+                pass
+            persist()
+
+        def on_minimized() -> None:
+            try:
+                window.minimized = True
+            except Exception:
+                pass
+
+        events = getattr(window, "events", None)
+        if events is None:
+            return
+        for event_name, handler in (
+            ("moved", on_moved),
+            ("resized", on_resized),
+            ("maximized", on_maximized),
+            ("restored", on_restored),
+            ("minimized", on_minimized),
+        ):
+            slot = getattr(events, event_name, None)
+            if slot is not None:
+                try:
+                    slot += handler
+                except Exception:
+                    logger.debug("Unable to subscribe to pywebview %s event", event_name, exc_info=True)
+        if self._state_store is not None:
+            shown = getattr(events, "shown", None)
+            if shown is not None:
+                try:
+                    shown += lambda *args, key=kind, target=window: self.capture_window_geometry(key, target)
+                except Exception:
+                    logger.debug("Unable to subscribe to pywebview shown geometry capture", exc_info=True)
+            threading.Thread(
+                target=self.capture_window_geometry,
+                args=(kind, window),
+                daemon=True,
+                name=f"openace-{kind}-geometry-capture",
+            ).start()
+
+    def capture_window_geometry(self, kind: str, window: Any) -> bool:
+        """Merge an exact live public-property read into the normal-frame geometry cache."""
+        if _native_window_minimized(window):
+            return False
+        live = _read_live_window_geometry(window)
+        if not live:
+            return False
+        with self._lock:
+            tracked = self._window_geometry.get(id(window))
+            if tracked is None:
+                return False
+            maximized = _native_window_maximized(window)
+            if maximized is not None:
+                tracked["maximized"] = bool(maximized)
+            if not tracked.get("maximized"):
+                tracked.update(live)
+        self._record_tracked_window(kind, window)
+        return True
+
+    def record_all_tracked_window_geometry(self) -> None:
+        """Persist event-cached geometry without touching native windows after loop exit."""
+        with self._lock:
+            tracked = list(self._tracked_windows.values())
+        for kind, window in tracked:
+            self._record_tracked_window(kind, window)
+
+    def flush_state(self) -> None:
+        self.record_all_tracked_window_geometry()
+        if self._state_store is not None:
+            self._state_store.flush()
+
     def main_window_url(self) -> str:
         return f"{self.base_url}/?desktop=1&chrome={self.window_chrome}"
 
@@ -682,13 +1047,19 @@ class DesktopWindowManager:
         with self._lock:
             return sorted(self._subwindows.keys())
 
-    def attach_main_window(self, window: Any) -> None:
+    def _handle_main_window_closed(self) -> None:
+        with self._lock:
+            self._shutting_down = True
+        self.close_all_subwindows(shutdown=True)
+
+    def attach_main_window(self, window: Any, initial_geometry: dict[str, Any] | None = None) -> None:
         with self._lock:
             self._main_window = window
+        self._track_window_geometry("main", window, initial_geometry)
         _attach_dark_titlebar(window)
         events = getattr(window, "events", None)
         if events is not None and hasattr(events, "closed"):
-            events.closed += self.close_all_subwindows
+            events.closed += self._handle_main_window_closed
 
     def capabilities(self) -> dict[str, Any]:
         with self._lock:
@@ -698,6 +1069,12 @@ class DesktopWindowManager:
                 "supports_subwindows": True,
                 "frameless": self.frameless,
                 "window_chrome": self.window_chrome,
+                "window_state_persistence": self._state_store is not None,
+                "restore_subwindows": bool(
+                    self.restore_subwindows
+                    and self._state_store is not None
+                    and self._state_store.restore_subwindows_enabled()
+                ),
                 "open_windows": sorted(self._subwindows.keys()),
                 "available_kinds": list(SUBWINDOW_SPECS.keys()),
             }
@@ -711,6 +1088,35 @@ class DesktopWindowManager:
                     method()
                 except Exception:
                     pass
+
+    def restore_open_subwindows(self) -> list[str]:
+        """Recreate child windows recorded open at the previous desktop-shell exit."""
+        if self._state_store is None or not self.restore_subwindows:
+            return []
+        if not self._state_store.restore_subwindows_enabled():
+            return []
+        with self._lock:
+            if self._restored_subwindows or self._shutting_down:
+                return []
+            self._restored_subwindows = True
+        open_states = self._state_store.open_subwindows()
+        restored: list[str] = []
+        for kind in SUBWINDOW_SPECS:
+            with self._lock:
+                if self._shutting_down:
+                    break
+            state = open_states.get(kind)
+            if not state:
+                continue
+            try:
+                result = self.open_window(kind, project_id=state.get("project_id"))
+                if result.get("created"):
+                    restored.append(kind)
+            except Exception:
+                logger.exception("Unable to restore desktop %s subwindow", kind)
+        if restored:
+            logger.info("Restored desktop subwindows: %s", ", ".join(restored))
+        return restored
 
     def open_window(self, kind: str, project_id: str | None = None) -> dict[str, Any]:
         normalized = str(kind or "").strip().lower()
@@ -729,6 +1135,8 @@ class DesktopWindowManager:
                         self._subwindow_urls[normalized] = url
                     except Exception:
                         pass
+                if self._state_store is not None:
+                    self._state_store.record_subwindow_open(normalized, True, project_id=project_id)
                 self._bring_to_front(existing)
                 return {
                     "ok": True,
@@ -738,20 +1146,44 @@ class DesktopWindowManager:
                     "open_windows": sorted(self._subwindows.keys()),
                 }
 
+        min_width, min_height = spec["min_size"]
+        geometry = self.creation_geometry(
+            normalized,
+            default_width=spec["width"],
+            default_height=spec["height"],
+            min_width=min_width,
+            min_height=min_height,
+        )
         child = self.create_window(
             title=spec["title"],
             url=url,
-            width=spec["width"],
-            height=spec["height"],
+            width=geometry["width"],
+            height=geometry["height"],
+            x=geometry["x"],
+            y=geometry["y"],
+            maximized=geometry["maximized"],
             min_size=spec["min_size"],
             background_color="#101115",
         )
+        self._track_window_geometry(normalized, child, geometry)
         _attach_dark_titlebar(child)
         with self._lock:
             self._subwindows[normalized] = child
             self._subwindow_urls[normalized] = url
+        if self._state_store is not None:
+            self._state_store.record_subwindow_open(normalized, True, project_id=project_id)
 
         events = getattr(child, "events", None)
+        if events is not None and hasattr(events, "closing"):
+            def _on_closing(*_args: Any, key: str = normalized, target: Any = child) -> None:
+                with self._lock:
+                    current = self._subwindows.get(key) is target
+                    shutting_down = self._shutting_down
+                if current and not shutting_down and self._state_store is not None:
+                    self._record_tracked_window(key, target)
+                    self._state_store.record_subwindow_open(key, False)
+
+            events.closing += _on_closing
         if events is not None and hasattr(events, "closed"):
             def _on_closed(*_args: Any, key: str = normalized, target: Any = child) -> None:
                 removed = False
@@ -760,7 +1192,12 @@ class DesktopWindowManager:
                         self._subwindows.pop(key, None)
                         self._subwindow_urls.pop(key, None)
                         removed = True
+                    shutting_down = self._shutting_down
                 if removed:
+                    self._record_tracked_window(key, target)
+                    self._untrack_window(target)
+                    if self._state_store is not None and not shutting_down:
+                        self._state_store.record_subwindow_open(key, False)
                     self._publish_windows()
 
             events.closed += _on_closed
@@ -779,6 +1216,11 @@ class DesktopWindowManager:
         with self._lock:
             child = self._subwindows.pop(normalized, None)
             self._subwindow_urls.pop(normalized, None)
+        if child is not None:
+            self._record_tracked_window(normalized, child)
+            self._untrack_window(child)
+            if self._state_store is not None:
+                self._state_store.record_subwindow_open(normalized, False)
         if child is not None and hasattr(child, "destroy"):
             try:
                 child.destroy()
@@ -787,18 +1229,25 @@ class DesktopWindowManager:
         self._publish_windows()
         return {"ok": True, "kind": normalized, "closed": child is not None, "open_windows": self.open_kinds()}
 
-    def close_all_subwindows(self) -> None:
+    def close_all_subwindows(self, *, shutdown: bool = False) -> None:
+        if shutdown:
+            with self._lock:
+                self._shutting_down = True
         with self._lock:
-            children = list(self._subwindows.values())
+            items = list(self._subwindows.items())
             self._subwindows.clear()
             self._subwindow_urls.clear()
-        for child in children:
+        for kind, child in items:
+            self._record_tracked_window(kind, child)
+            self._untrack_window(child)
+            if self._state_store is not None and not shutdown:
+                self._state_store.record_subwindow_open(kind, False)
             if hasattr(child, "destroy"):
                 try:
                     child.destroy()
                 except Exception:
                     pass
-        if children:
+        if items:
             self._publish_windows()
 
     def set_title(self, title: str) -> dict[str, Any]:
@@ -843,15 +1292,28 @@ def _main_inner(args: argparse.Namespace, log_path: Path) -> int:
     connect = _connect_host(args.host)
     frameless = frameless_chrome_enabled(args.native_frame)
     base_url = f"http://{connect}:{args.port}"
+    state_store = DesktopStateStore(desktop_state_path())
+    restore_children = restore_subwindows_enabled(getattr(args, "no_restore_subwindows", False))
     manager: DesktopWindowManager | None = None
     server: uvicorn.Server | None = None
     server_thread: threading.Thread | None = None
     startup_error: Exception | None = None
 
+    def build_manager(url: str) -> DesktopWindowManager:
+        return DesktopWindowManager(
+            url,
+            server_app.event_bus,
+            webview_module=webview,
+            frameless=frameless,
+            state_store=state_store,
+            screens_provider=lambda: _webview_screens(webview),
+            restore_subwindows=restore_children,
+        )
+
     try:
         listen_port = _resolve_listen_port(args.host, args.port, strict_port=args.strict_port)
         base_url = f"http://{connect}:{listen_port}"
-        manager = DesktopWindowManager(base_url, server_app.event_bus, webview_module=webview, frameless=frameless)
+        manager = build_manager(base_url)
         server_app.set_desktop_window_manager(manager)
 
         config = uvicorn.Config(server_app.app, host=args.host, port=listen_port, log_level="warning")
@@ -864,7 +1326,7 @@ def _main_inner(args: argparse.Namespace, log_path: Path) -> int:
         startup_error = exc
         logger.exception("OpenACE desktop backend failed before the main window opened")
         if manager is None:
-            manager = DesktopWindowManager(base_url, server_app.event_bus, webview_module=webview, frameless=frameless)
+            manager = build_manager(base_url)
             server_app.set_desktop_window_manager(manager)
 
     navigation_thread: threading.Thread | None = None
@@ -874,20 +1336,31 @@ def _main_inner(args: argparse.Namespace, log_path: Path) -> int:
             if startup_error is None
             else desktop_error_html(str(startup_error), log_path)
         )
+        main_geometry = manager.creation_geometry(
+            "main",
+            default_width=1440,
+            default_height=900,
+            min_width=1060,
+            min_height=680,
+        )
         main_window = manager.create_window(
             title="OpenACE Studio",
             html=initial_html,
-            width=1440,
-            height=900,
+            width=main_geometry["width"],
+            height=main_geometry["height"],
+            x=main_geometry["x"],
+            y=main_geometry["y"],
+            maximized=main_geometry["maximized"],
             min_size=(1060, 680),
             background_color="#101115",
         )
-        manager.attach_main_window(main_window)
+        manager.attach_main_window(main_window, initial_geometry=main_geometry)
         if startup_error is None and server_thread is not None:
             app_url = manager.main_window_url()
             navigation_thread = threading.Thread(
                 target=_navigate_to_app_when_ready,
                 args=(main_window, app_url, server_thread, base_url, log_path),
+                kwargs={"on_ready": manager.restore_open_subwindows},
                 daemon=True,
                 name="openace-desktop-navigation",
             )
@@ -896,7 +1369,8 @@ def _main_inner(args: argparse.Namespace, log_path: Path) -> int:
     finally:
         if navigation_thread is not None:
             navigation_thread.join(timeout=1.0)
-        manager.close_all_subwindows()
+        manager.close_all_subwindows(shutdown=True)
+        manager.flush_state()
         server_app.set_desktop_window_manager(None)
         if server is not None:
             server.should_exit = True
@@ -915,6 +1389,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--strict-port", action="store_true")
     parser.add_argument("--web", action="store_true", help="run plain web server instead of desktop WebView")
     parser.add_argument("--native-frame", action="store_true", help="use the native OS titlebar instead of frameless OpenACE chrome")
+    parser.add_argument("--no-restore-subwindows", action="store_true", help="do not reopen subwindows that were open when desktop mode last exited")
     parser.add_argument("--console", action="store_true", help="mirror runtime logs to the current console for diagnostics")
     parser.add_argument("--open-browser", action="store_true")
     parser.add_argument("--debug", action="store_true")

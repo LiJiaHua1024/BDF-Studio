@@ -85,3 +85,61 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - `data\logs\openace.log` plus any rotated files after a normal launch, a `-Console` launch, and an intentional failure launch.
 - Screenshots of both shortcut property sheets (Target, Start in, Icon) and the shortcuts as rendered in Explorer/Start Menu.
 - Exact PowerShell/batch command, Windows version/build, and whether terminal startup itself was visible.
+
+## M1.3 — window geometry and popped-out subwindow persistence
+
+Status: **Implemented on the work branch; not manually verified on Windows yet.** Linux tests use fake pywebview windows plus pure multi-monitor rectangle validation. They cannot prove real WebView2 coordinate spaces, high-DPI scaling, native maximize restore rectangles, or physical monitor-removal behavior.
+
+### Clean-exit geometry restoration pass
+
+1. Delete or move aside `data\desktop_state.json` for a first-run baseline, then launch the desktop app normally.
+2. Move and resize the main window to a clearly non-default rectangle. Open Mixer, Video Monitor, Setup, and Jobs; move/resize each to distinct recognizable positions.
+3. Close one subwindow deliberately (for example Jobs), leave the other subwindows open, then close the main window cleanly.
+4. Relaunch normally.
+   - Expected: the main window returns close to its previous logical position/size; Mixer/Video/Setup return to their previous positions/sizes and reopen only after the local engine is healthy; Jobs remains closed because it was closed by the user before exit.
+   - Expected: project-dependent Mixer/Video windows reopen against the same project id that was active when they were popped out, or fail visibly rather than silently binding to the wrong project.
+5. Inspect `data\desktop_state.json` (or `%OPENACE_DATA_DIR%\desktop_state.json`).
+   - Expected: UTF-8 schema-versioned JSON contains `main`, `subwindows`, normal-frame `x/y/width/height`, `maximized`, `open`, and relevant `project_id` fields. There must be no browser-localStorage dependency for native geometry.
+
+### Maximized-window restore rectangle pass
+
+1. Resize the main window to a known non-maximized rectangle, then maximize it.
+2. Close while maximized and relaunch.
+   - Expected: the window starts maximized.
+3. Restore/unmaximize it.
+   - Expected: it returns to the known pre-maximize rectangle, not to a full-screen-sized normal rectangle.
+4. Repeat for at least the Mixer subwindow.
+5. Also test minimize → restore and maximize → minimize → restore.
+   - Expected: minimize itself is not persisted as a startup state, and maximizing/minimizing does not corrupt the normal restore rectangle.
+
+### Multi-monitor, high-DPI, and monitor-removal pass
+
+1. With at least two monitors, place the second monitor to the **left/above** the primary in Windows display settings so it uses negative logical coordinates. If possible, use different scaling factors such as 100% and 150%.
+2. Move the main window and one subwindow onto that negative-coordinate monitor; close cleanly and relaunch while the monitor remains attached.
+   - Expected: both windows return to the second monitor at usable positions and sizes without DPI doubling/offsets.
+3. Close the app, disable or unplug the second monitor, then relaunch.
+   - Expected: windows whose saved rectangles are no longer usefully visible are pulled back centered onto a remaining visible monitor. They must not open off-screen or with only an inaccessible one-pixel sliver; the frameless top drag strip must be grabbable.
+4. Re-enable the second monitor and relaunch.
+   - Expected: behavior remains sane. It is acceptable for the sanitized fallback rectangle to remain on the primary monitor; the hard requirement is only that windows never become unreachable.
+
+### Optional subwindow restoration opt-out pass
+
+1. Leave at least two subwindows open, close the app cleanly, then relaunch with `start.ps1 -NoRestoreSubwindows`, `start.bat --no-restore-subwindows`, or `OPENACE_RESTORE_SUBWINDOWS=0`.
+   - Expected: no previously open subwindow is recreated automatically, but main-window geometry still restores.
+2. Manually reopen Mixer or Video during that same session.
+   - Expected: the subwindow still uses its last saved geometry even though automatic restoration was disabled.
+3. Relaunch without the opt-out.
+   - Expected: subwindows that were open at the previous exit once again restore automatically.
+
+### Crash/forced-close best-effort pass
+
+1. Move windows, wait at least two seconds so debounced state writes can flush, then terminate the desktop process from Task Manager rather than closing cleanly.
+2. Relaunch.
+   - Expected: the last flushed geometry is restored best-effort. Do not treat exact sub-millisecond crash-time positions as a hard failure; atomic state must never be truncated/corrupt JSON.
+
+### Diagnostic evidence to collect for M1.3
+
+- Screen recording of clean exit/relaunch restoration, maximize restore, user-closed versus open-at-exit subwindows, and monitor unplug fallback.
+- Copies of `desktop_state.json` before closing and after relaunch for each pass.
+- Windows display arrangement screenshot, per-monitor DPI percentages, Windows build, WebView2 version, and pywebview version.
+- `data\logs\openace.log` lines covering startup, subwindow restoration, and shutdown.

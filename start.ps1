@@ -5,6 +5,7 @@ param(
     [switch]$OpenBrowser,
     [switch]$Web,
     [switch]$NativeFrame,
+    [switch]$NoRestoreSubwindows,
     [switch]$Console,
     [switch]$InstallShortcut,
     [switch]$WithAudio,
@@ -189,6 +190,9 @@ if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import webview")) {
 $DesktopArgs = @("-m", "openace.desktop", "--host", $BindHost, "--port", "$Port")
 if ($NativeFrame) {
     $DesktopArgs += "--native-frame"
+}
+if ($NoRestoreSubwindows) {
+    $DesktopArgs += "--no-restore-subwindows"
 }
 if ($Console) {
     $DesktopArgs += "--console"
