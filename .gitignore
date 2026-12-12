@@ -20,6 +20,7 @@ artifacts/gpu_studio_demo_work/
 artifacts/e2e_screenshots/desktop_chrome_qa/
 artifacts/e2e_screenshots/harmony_pronunciation_qa/
 artifacts/e2e_screenshots/render_progress_shortcuts_qa/
+artifacts/e2e_screenshots/interaction_layers_edge_qa/
 *.wav
 *.mp4
 .DS_Store

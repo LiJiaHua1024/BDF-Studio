@@ -130,8 +130,10 @@ export default function TempoLane(props: Props) {
   const rangeToggleRef = useRef<HTMLButtonElement | null>(null)
   const rangePopoverRef = useRef<HTMLDivElement | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; tick: number } | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
   const [hoverHandleTick, setHoverHandleTick] = useState<number | null>(null)
   useDismissibleLayer(rangeOpen, () => setRangeOpen(false), [rangeToggleRef, rangePopoverRef])
+  useDismissibleLayer(Boolean(menu), () => setMenu(null), menuRef)
   const ppq = props.project.ppq
   const scrollTicks = props.timeline.scrollTicks
   const pxPerBeat = props.timeline.pxPerBeat
@@ -630,7 +632,7 @@ export default function TempoLane(props: Props) {
       {menu && menuPoint && (
         <>
           <div className="tempo-menu-backdrop" onClick={() => setMenu(null)} />
-          <div className="tempo-context-menu" style={{ left: menu.x, top: menu.y }} onClick={event => event.stopPropagation()}>
+          <div ref={menuRef} className="tempo-context-menu" style={{ left: menu.x, top: menu.y }} onClick={event => event.stopPropagation()}>
             <label>BPM<input aria-label={t('Context tempo BPM')} type="number" min={MIN_BPM} max={MAX_BPM} step="0.1" value={menuPoint.bpm} onChange={event => {
               const value = clampBpm(Number(event.target.value) || menuPoint.bpm)
               props.updateProject(project => {

@@ -14,6 +14,7 @@ import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, saveDesktopFileDialog } from '../desktopBridge'
 import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
+import { edgeAxisScrollVelocity, edgeScrollDistancePx } from '../edgeAutoScroll'
 
 const LABEL_WIDTH = 64
 const RULER_HEIGHT = 24
@@ -434,7 +435,7 @@ interface Props {
   endTransaction(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   timeline: TimelineState
-  onTimelineChange(timeline: TimelineState): void
+  onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean }): void
   repaintRange: { start: number; end: number }
   onRepaintRange(range: { start: number; end: number }): void
   loopRange?: { start: number; end: number } | null
@@ -512,11 +513,17 @@ export default function ArrangementView(props: Props) {
   const scrollTicks = props.timeline.scrollTicks
   const pxPerBeat = props.timeline.pxPerBeat
   const dragRef = useRef<DragState | null>(null)
+  const edgePointerRef = useRef<{ clientX: number; clientY: number } | null>(null)
+  const edgeScrollTicksRef = useRef(scrollTicks)
+  const edgeScrollApplyRef = useRef<(deltaTicks: number) => number>(() => 0)
+  const arrangementDragUpdateRef = useRef<(clientX: number, clientY: number) => void>(() => {})
   const repaintDragRef = useRef<{ anchorTicks: number; currentTicks: number } | null>(null)
   const loopDragRef = useRef<{ mode: 'create' | 'move' | 'resize-start' | 'resize-end'; anchorTicks: number; startX: number; moved: boolean; originalStart?: number; originalEnd?: number } | null>(null)
   const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({})
   const [waveformFailures, setWaveformFailures] = useState<Record<string, boolean>>({})
   const [menu, setMenu] = useState<{ x: number; y: number; trackId: string; clipId: string | null; midiClipId?: string | null; vocalClipId?: string | null; ticks: number } | null>(null)
+  const arrangementMenuRef = useRef<HTMLDivElement | null>(null)
+  useDismissibleLayer(Boolean(menu), () => setMenu(null), arrangementMenuRef)
   const [clipEditorTarget, setClipEditorTarget] = useState<{ trackId: string; clipId: string } | null>(null)
   const clipEditorOpenedAnchorRef = useRef(0)
   const clipEditorOpenedWinnerRevisionRef = useRef(0)
@@ -571,6 +578,8 @@ export default function ArrangementView(props: Props) {
   }, [props.editorAnchorTicks, props.playheadTicks, props.project, props.clipEditorWinnerKind, props.clipEditorWinnerTrackId, props.clipEditorWinnerClipId, props.clipEditorWinnerRevision, clipEditorTarget])
   const [selectedClips, setSelectedClips] = useState<{ trackId: string; clipId: string }[]>([])
   const [marquee, setMarquee] = useState<{ startX: number; startY: number; currentX: number; currentY: number; additive: boolean } | null>(null)
+  const marqueeRef = useRef(marquee)
+  marqueeRef.current = marquee
   const [rangeSelection, setRangeSelection] = useState<RangeSelectionState | null>(null)
   const [vocalRangeDragPreview, setVocalRangeDragPreview] = useState<{ startTicks: number; endTicks: number; deltaTicks: number; trackIds: string[] } | null>(null)
 
@@ -586,13 +595,15 @@ export default function ArrangementView(props: Props) {
     props.onScoreSelectionChange?.(trackIds.length || coveredTrackIds.length ? { startTicks: rangeSelection.startTicks, endTicks: rangeSelection.endTicks, trackIds, coveredTrackIds } : null)
   }, [scoreSelectionKey])
   const arrangementHoverRef = useRef(false)
-  const [mediaDropTarget, setMediaDropTarget] = useState<{ x: number; y: number; height: number } | null>(null)
+  const mediaDropIndicatorRef = useRef<HTMLDivElement | null>(null)
   const [clipProcessing, setClipProcessing] = useState('')
   const [clipToolError, setClipToolError] = useState('')
   const [clipToolNotice, setClipToolNotice] = useState('')
   const [warpDragPreview, setWarpDragPreview] = useState<{ clipId: string; markerId: string; targetSeconds: number; targets?: Record<string, number> } | null>(null)
   const [warpMarkerSelection, setWarpMarkerSelection] = useState<{ clipId: string; ids: string[]; anchorId?: string } | null>(null)
   const [clipEditorMenu, setClipEditorMenu] = useState<{ x: number; y: number; trackId: string; clipId: string; targetSeconds: number; markerId?: string } | null>(null)
+  const clipEditorMenuRef = useRef<HTMLDivElement | null>(null)
+  useDismissibleLayer(Boolean(clipEditorMenu), () => setClipEditorMenu(null), clipEditorMenuRef)
   const [clipExtractTrack, setClipExtractTrack] = useState('vocals')
   const [clipEditorViews, setClipEditorViews] = useState<Record<string, { start: number; zoom: number }>>({})
   const [pitchShiftDraft, setPitchShiftDraft] = useState(2)
@@ -652,14 +663,58 @@ export default function ArrangementView(props: Props) {
   const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
   const tickForX = (x: number) => Math.max(0, Math.round(scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq))
 
-  useEffect(() => () => closeAudioContextRef(audioContextRef), [])
+  edgeScrollApplyRef.current = deltaTicks => {
+    if (!Number.isFinite(deltaTicks) || deltaTicks === 0) return 0
+    const current = edgeScrollTicksRef.current
+    const next = Math.max(0, current + deltaTicks)
+    const applied = next - current
+    if (!applied) return 0
+    edgeScrollTicksRef.current = next
+    const deltaPx = (applied / ppq) * pxPerBeat
+    if (dragRef.current) dragRef.current.startX -= deltaPx
+    if (loopDragRef.current) loopDragRef.current.startX -= deltaPx
+    setMarquee(currentMarquee => currentMarquee ? { ...currentMarquee, startX: currentMarquee.startX - deltaPx } : currentMarquee)
+    props.onTimelineChange({ ...props.timeline, scrollTicks: next }, { systemGenerated: true })
+    return applied
+  }
 
   useEffect(() => {
-    if (!clipEditorMenu) return
-    const close = () => setClipEditorMenu(null)
-    window.addEventListener('pointerdown', close)
-    return () => window.removeEventListener('pointerdown', close)
-  }, [clipEditorMenu])
+    edgeScrollTicksRef.current = scrollTicks
+  }, [scrollTicks])
+
+  useEffect(() => {
+    let raf = 0
+    let lastTime = performance.now()
+    const frame = (now: number) => {
+      const elapsedMs = Math.max(0, now - lastTime)
+      lastTime = now
+      const pointerPosition = edgePointerRef.current
+      const dragActive = Boolean(dragRef.current || loopDragRef.current || repaintDragRef.current || marqueeRef.current)
+      const viewport = arrangementRef.current
+      if (pointerPosition && dragActive && viewport) {
+        const rect = viewport.getBoundingClientRect()
+        const velocityX = edgeAxisScrollVelocity(pointerPosition.clientX - rect.left, rect.width)
+        const velocityY = edgeAxisScrollVelocity(pointerPosition.clientY - rect.top, rect.height)
+        let scrolled = false
+        if (velocityX) {
+          const distancePx = edgeScrollDistancePx(velocityX, elapsedMs)
+          const deltaTicks = (distancePx / Math.max(1, pxPerBeat)) * ppq
+          scrolled = edgeScrollApplyRef.current(deltaTicks) !== 0
+        }
+        if (velocityY) {
+          const before = viewport.scrollTop
+          viewport.scrollTop += edgeScrollDistancePx(velocityY, elapsedMs)
+          scrolled = scrolled || viewport.scrollTop !== before
+        }
+        if (scrolled) arrangementDragUpdateRef.current(pointerPosition.clientX, pointerPosition.clientY)
+      }
+      raf = window.requestAnimationFrame(frame)
+    }
+    raf = window.requestAnimationFrame(frame)
+    return () => window.cancelAnimationFrame(raf)
+  }, [ppq, pxPerBeat])
+
+  useEffect(() => () => closeAudioContextRef(audioContextRef), [])
 
   useEffect(() => {
     const onLoopShortcut = (event: KeyboardEvent) => {
@@ -1857,6 +1912,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function onPointerDown(event: React.PointerEvent) {
+    edgePointerRef.current = { clientX: event.clientX, clientY: event.clientY }
     const pos = pointer(event)
     if (event.button !== 0) return
     if (event.altKey && pos.x >= LABEL_WIDTH) {
@@ -2121,6 +2177,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function onPointerMove(event: React.PointerEvent) {
+    edgePointerRef.current = { clientX: event.clientX, clientY: event.clientY }
     const pos = pointer(event)
     const loopDrag = loopDragRef.current
     if (loopDrag) {
@@ -2498,7 +2555,12 @@ export default function ArrangementView(props: Props) {
     }, true, drag.kind === 'stretch-right' || drag.kind === 'vocal-resize-left' || drag.kind === 'vocal-resize-right')
   }
 
+  arrangementDragUpdateRef.current = (clientX, clientY) => {
+    onPointerMove({ clientX, clientY } as React.PointerEvent)
+  }
+
   function onPointerUp(event: React.PointerEvent) {
+    edgePointerRef.current = null
     const pos = pointer(event)
     const loopDrag = loopDragRef.current
     if (loopDrag) {
@@ -4640,55 +4702,78 @@ export default function ArrangementView(props: Props) {
     return true
   }
 
+  function clearMediaDropLeaveTimer() {
+    if (mediaDropLeaveTimer.current !== null) {
+      window.clearTimeout(mediaDropLeaveTimer.current)
+      mediaDropLeaveTimer.current = null
+    }
+  }
+
+  function showMediaDropIndicator(target: { x: number; y: number; height: number }) {
+    const indicator = mediaDropIndicatorRef.current
+    if (!indicator) return
+    indicator.hidden = false
+    indicator.style.left = `${target.x}px`
+    indicator.style.top = `${target.y}px`
+    indicator.style.height = `${target.height}px`
+  }
+
+  function hideMediaDropIndicator() {
+    const indicator = mediaDropIndicatorRef.current
+    if (indicator) indicator.hidden = true
+  }
+
+  function clearMediaDropIndicator() {
+    clearMediaDropLeaveTimer()
+    hideMediaDropIndicator()
+  }
+
+  useEffect(() => {
+    const clearDragFeedback = () => clearMediaDropIndicator()
+    document.addEventListener('dragend', clearDragFeedback, true)
+    return () => {
+      document.removeEventListener('dragend', clearDragFeedback, true)
+      clearMediaDropLeaveTimer()
+    }
+  }, [])
+
   function onMediaDragOver(event: React.DragEvent) {
     if (!event.dataTransfer.types.includes('application/x-openace-media') && !event.dataTransfer.types.includes('application/x-openace-voice') && !externalFileDragMayIncludeMidi(event)) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
     const pos = mediaDropPosition(event)
     const row = Math.max(0, Math.floor((pos.y - RULER_HEIGHT) / ROW_HEIGHT))
-    if (mediaDropLeaveTimer.current !== null) {
-      window.clearTimeout(mediaDropLeaveTimer.current)
-      mediaDropLeaveTimer.current = null
-    }
-    setMediaDropTarget({ x: xForTick(pos.ticks), y: RULER_HEIGHT + row * ROW_HEIGHT, height: ROW_HEIGHT })
+    clearMediaDropLeaveTimer()
+    showMediaDropIndicator({ x: xForTick(pos.ticks), y: RULER_HEIGHT + row * ROW_HEIGHT, height: ROW_HEIGHT })
   }
 
   function onMediaDragLeave(event: React.DragEvent) {
     const nextTarget = event.relatedTarget as Node | null
     if (nextTarget && (event.currentTarget as Node).contains(nextTarget)) return
-    if (mediaDropLeaveTimer.current !== null) window.clearTimeout(mediaDropLeaveTimer.current)
+    clearMediaDropLeaveTimer()
     mediaDropLeaveTimer.current = window.setTimeout(() => {
       mediaDropLeaveTimer.current = null
-      setMediaDropTarget(null)
+      hideMediaDropIndicator()
     }, 160)
   }
 
   async function onMediaDrop(event: React.DragEvent) {
     if (handleVoiceDrop(event)) {
-      if (mediaDropLeaveTimer.current !== null) {
-        window.clearTimeout(mediaDropLeaveTimer.current)
-        mediaDropLeaveTimer.current = null
-      }
-      setMediaDropTarget(null)
+      clearMediaDropIndicator()
       return
     }
     if (await handleExternalFileDrop(event)) {
-      if (mediaDropLeaveTimer.current !== null) {
-        window.clearTimeout(mediaDropLeaveTimer.current)
-        mediaDropLeaveTimer.current = null
-      }
-      setMediaDropTarget(null)
+      clearMediaDropIndicator()
       return
     }
     const mediaName = event.dataTransfer.getData('application/x-openace-media')
-    if (!mediaName) return
+    if (!mediaName) {
+      clearMediaDropIndicator()
+      return
+    }
     event.preventDefault()
     const pos = mediaDropPosition(event)
-    if (mediaDropLeaveTimer.current !== null) {
-      window.clearTimeout(mediaDropLeaveTimer.current)
-      mediaDropLeaveTimer.current = null
-    }
-    setMediaDropTarget(null)
+    clearMediaDropIndicator()
     const targetTrack = pos.track && (pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track : undefined
     try {
       await api.placeMediaClip(props.project.id, mediaName, pos.ticks, targetTrack?.id)
@@ -4751,8 +4836,8 @@ export default function ArrangementView(props: Props) {
 
   return (
     <div ref={arrangementRef} className={`arrangement-view${props.voicePlacement ? ' voice-placement-armed' : ''}`} style={{ height: arrangementViewportHeight }} onPointerEnter={() => { arrangementHoverRef.current = true }} onPointerLeave={() => { arrangementHoverRef.current = false }} onClick={() => setMenu(null)} onScroll={event => setArrangementScrollTop((event.target as HTMLDivElement).scrollTop)}>
-      <div className="arrangement-content" style={{ height: arrangementContentHeight }} onDragOver={onMediaDragOver} onDrop={event => { void onMediaDrop(event) }} onDragLeave={onMediaDragLeave}>
-        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
+      <div className="arrangement-content" style={{ height: arrangementContentHeight }} onDragEnter={onMediaDragOver} onDragOver={onMediaDragOver} onDrop={event => { void onMediaDrop(event) }} onDragLeave={onMediaDragLeave}>
+        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
         {vocalRenderOverlays.map(overlay => {
           const percent = overlay.fraction >= 1 ? 100 : Math.min(99, Math.round(overlay.fraction * 100))
           return (
@@ -4774,11 +4859,11 @@ export default function ArrangementView(props: Props) {
           )
         })}
         <div className="arrangement-playhead-overlay" style={{ transform: `translateX(${xForTick(props.playheadTicks)}px)` }} />
-        {mediaDropTarget && <div className="media-drop-indicator" style={{ left: mediaDropTarget.x, top: mediaDropTarget.y, height: mediaDropTarget.height }} />}
+        <div ref={mediaDropIndicatorRef} className="media-drop-indicator" hidden />
         {props.voicePlacement && <div className="voice-placement-hint">{locale === 'zh-CN' ? <>点击人声轨或空白画布放置 <b>{props.voicePlacement.name}</b>；按 Esc 取消</> : <>Click a vocal lane or empty canvas to place <b>{props.voicePlacement.name}</b>; Esc cancels</>}</div>}
         <input ref={midiImportInputRef} className="midi-clip-import-input" type="file" accept=".mid,.midi,audio/midi" style={{ display: 'none' }} onChange={event => { void onMidiClipImportFile(event) }} />
       {menu && (
-        <div className={`piano-context-menu arrangement-context-menu${midiArrangementMenu ? ' midi-arrangement-menu' : ''}${rangeSelection ? ' has-range-selection' : ''}`} style={{ left: menuLeft, top: menuTop }} onClick={event => event.stopPropagation()}>
+        <div ref={arrangementMenuRef} className={`piano-context-menu arrangement-context-menu${midiArrangementMenu ? ' midi-arrangement-menu' : ''}${rangeSelection ? ' has-range-selection' : ''}`} style={{ left: menuLeft, top: menuTop }} onClick={event => event.stopPropagation()}>
           {rangeSelection && <>
             <button className="wide-menu-action" aria-label={t('Copy selected part')} title={`${t('Copy selected part')} — ${bindingHint('arrangement.copy')}`} onClick={copySelectedRange}>{t('Copy selected part')} <span className="shortcut-hint">{bindingHint('arrangement.copy')}</span></button>
             <button className="wide-menu-action" onClick={duplicateSelectedRange}>{t('Duplicate selected part')}</button>
@@ -5299,7 +5384,7 @@ export default function ArrangementView(props: Props) {
                 </div>
               </div>
             </div>
-            {clipEditorMenu && clipEditorMenu.clipId === clip.id && clipEditorMenu.trackId === track.id ? <div className="warp-context-menu" style={{ left: clipEditorMenu.x, top: clipEditorMenu.y }} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
+            {clipEditorMenu && clipEditorMenu.clipId === clip.id && clipEditorMenu.trackId === track.id ? <div ref={clipEditorMenuRef} className="warp-context-menu" style={{ left: clipEditorMenu.x, top: clipEditorMenu.y }} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
               <button type="button" onClick={() => { insertWarpMarker(target, clip, visibleSeconds, clipEditorMenu.targetSeconds); setClipEditorMenu(null) }}>{t('Insert warp marker')}</button>
               {clipEditorMenu.markerId && (() => {
                 const markerIndex = activeWarpMarkers.findIndex(item => item.id === clipEditorMenu.markerId)

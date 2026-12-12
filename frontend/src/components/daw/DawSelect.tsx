@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown } from 'lucide-react'
 import { useI18n } from '../../i18n'
+import { useDismissibleLayer } from '../../hooks/useDismissibleLayer'
 
 export interface DawSelectOption {
   value: string
@@ -63,26 +64,12 @@ export function DawSelect(props: DawSelectProps) {
     if (!open) return
     const activeIdx = props.options.findIndex(opt => opt.value === props.value && !opt.disabled)
     setHighlightIndex(activeIdx >= 0 ? activeIdx : 0)
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node | null
-      if (wrapRef.current?.contains(target) || menuRef.current?.contains(target)) return
-      setOpen(false)
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        setOpen(false)
-        selectRef.current?.focus()
-      }
-    }
-    document.addEventListener('mousedown', onPointerDown, true)
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown, true)
-      window.removeEventListener('keydown', onKeyDown, true)
-    }
   }, [open, props.options, props.value])
+
+  useDismissibleLayer(open, reason => {
+    setOpen(false)
+    if (reason === 'escape') selectRef.current?.focus()
+  }, [wrapRef, menuRef])
 
   function chooseOption(option: DawSelectOption) {
     if (option.disabled) return

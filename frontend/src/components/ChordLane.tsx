@@ -8,6 +8,7 @@ import { barForTick, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { chordLabel, chordTrack, makeDefaultChordClip, CHORD_QUALITY_INTERVALS, CHORD_ROOT_NAMES } from '../chords'
 import { matchesShortcut } from '../shortcuts'
+import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 
 const HEIGHT = 46
 const LABEL_WIDTH = 64
@@ -51,6 +52,8 @@ export default function ChordLane(props: Props) {
   const [showBassKeyboard, setShowBassKeyboard] = useState(false)
   const [error, setError] = useState('')
   const [menu, setMenu] = useState<{ x: number; y: number; clipId: string | null; ticks: number } | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  useDismissibleLayer(Boolean(menu), () => setMenu(null), menuRef)
   const chordClipboardRef = useRef<ChordClip | null>(null)
   const ppq = props.project.ppq
   const scrollTicks = props.timeline.scrollTicks
@@ -474,7 +477,7 @@ export default function ChordLane(props: Props) {
           onChange={value => props.updateProject(project => { chordTrack(project).volume = value }, false, undefined, 'chord-volume')}
         />
       </div>
-      {menu && <div className="piano-context-menu chord-context-menu" style={{ left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 150) }} onClick={event => event.stopPropagation()}>
+      {menu && <div ref={menuRef} className="piano-context-menu chord-context-menu" style={{ left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 150) }} onClick={event => event.stopPropagation()}>
         {menu.clipId && <button onClick={() => copyChordClip(menu.clipId!)}>{t('Copy chord clip')}</button>}
         <button disabled={!chordClipboardRef.current} onClick={() => pasteChordClip(menu.ticks)}>{t('Paste chord clip here')}</button>
         {menu.clipId && <button onClick={() => duplicateChordClipAtEnd(menu.clipId!)}>{t('Duplicate chord clip')}</button>}

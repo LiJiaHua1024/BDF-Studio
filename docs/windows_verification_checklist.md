@@ -338,3 +338,43 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - Windows build, WebView2 Runtime version, browser keyboard layout/IME, monitor DPI, physical key chords used, and whether any system/IME shortcut intercepted them.
 - A screen recording of remap → reload → reset in English and Chinese, including one blocked conflict and one virtual-keyboard precedence check.
 - `data\logs\openace.log`, browser console output, and job JSON excerpts proving final `clip_progress` keys/values for successful, cache-reuse, fallback, failed/cancelled, and restarted jobs where practical.
+
+## M2.4 — popup layer dismissal, media-drop feedback, edge autoscroll, and track-name affordance
+
+Status: **Implemented on the work branch; not manually verified on Windows yet.** Linux validation covers the shared layer coordinator, editable-canvas click consumption, nested/topmost Escape behavior, imperative native HTML5 media-drop feedback, exact Alt versus snapped placement, stationary vertical/horizontal edge autoscroll, release stop behavior, and English/Chinese long-track-name layout in production Chromium. It cannot prove physical WebView2 pointer capture, Windows native HTML5 drag delivery, trackpad/inertial scrolling, high-DPI edge-hit feel, or native tooltip rendering.
+
+### Popup dismissal and click-through pass
+
+1. Open an arrangement context menu, then open the shortcut-center modal without using the mouse (for example with the physical `?` shortcut).
+   - Expected: the arrangement menu remains underneath. The first Escape closes only the modal; a second Escape closes the arrangement menu. No lower arrangement/editor shortcut fires while either layer is active.
+2. Reopen an arrangement context menu and click once on an empty piano-roll canvas position.
+   - Expected: the menu closes and that click does not create/select/move a note. A second ordinary click in the same place still uses the active piano tool normally, proving only the dismissal click was consumed.
+3. Repeat with the unpinned Studio drawer over the piano roll and with nested Voice Library → custom select menus.
+   - Expected: opening/interacting with the portal select does not close its parent. Escape closes the select first and the parent second. Clicking an ordinary non-canvas control outside a layer may both close the layer and activate that control, matching normal desktop-menu behavior.
+4. While recording a shortcut in the shortcut center, press Escape with focus both inside and outside the capture control.
+   - Expected: Escape never closes the whole modal accidentally or leaks into lower arrangement/editor shortcuts; use the explicit Cancel control to exit capture.
+
+### Media-drop feedback and edge-autoscroll pass
+
+1. Drag a media-library audio row into an audio/accompaniment lane using a shallow lower-diagonal path while holding Alt, without releasing immediately.
+   - Expected: the cyan insertion line is visible before mouseup at the exact terminal position. Alt placement preserves the unsnapped tick; the equivalent non-Alt drag remains snapped to the active musical grid. Drop and leave-without-drop both clear the indicator, with no stale line after `dragend`.
+2. Create enough tracks to overflow vertically and zoom/scroll so the arrangement also has horizontal runway. Drag a clip toward the right edge and hold the pointer stationary.
+   - Expected: horizontal autoscroll is smooth/eased rather than a jump, the dragged clip continues advancing truthfully instead of merely sliding away from the pointer, and releasing the mouse stops scrolling immediately without runaway movement.
+3. Start a marquee or compatible cross-track drag and hold near the lower arrangement edge.
+   - Expected: the real arrangement viewport scrolls vertically while the gesture remains active and stops on pointerup/cancel. Playback position, follow-playhead state, snapping, and clip collision semantics are not changed by autoscroll.
+4. Repeat at 100% and at least one high-DPI scale with a mouse and, if available, a precision trackpad.
+   - Expected: the edge zone is neither dead nor uncontrollably fast, and pointer capture continues correctly when the cursor leaves the arrangement bounds.
+
+### Long-track-name pass
+
+1. Give an audio track a very long English name and reload in English and Chinese.
+   - Expected: the rail input remains compact/directly editable (about 60px wide), selection and keyboard editing still work, the full native accessible tooltip/title exposes the complete name, and no custom overlay blocks adjacent controls.
+2. Edit the name again while it is clipped.
+   - Expected: the hover/title text updates to the new full value and persists with the project.
+
+### Diagnostic evidence to collect for M2.4
+
+- Screen recordings of the nested Escape sequence, canvas click-through prevention followed by a successful second click, and Voice Library/select interaction at 100% and high DPI.
+- Screen recordings or frame captures of an Alt lower-diagonal media drag with the indicator visible before release, plus project JSON proving exact unsnapped versus snapped tick placement.
+- Screen recordings of stationary right-edge clip dragging and lower-edge marquee autoscroll, including pointer release; note mouse/trackpad type, monitor scale, WebView2 Runtime version, and Windows build.
+- Browser console output and `data\logs\openace.log` if any native drag, pointer-capture, tooltip, or scrolling behavior differs from the Linux Chromium validation.

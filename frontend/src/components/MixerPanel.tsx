@@ -7,6 +7,7 @@ import LoudnessMeter from './LoudnessMeter'
 import { api } from '../api'
 import { tr, useI18n } from '../i18n'
 import { DawKnob, DawSelect, DawSlider } from './daw'
+import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 
 interface Props {
   project: Project
@@ -507,6 +508,8 @@ function FxLibraryModal(props: {
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const modalRef = useRef<HTMLElement | null>(null)
+  useDismissibleLayer(true, props.onClose, modalRef)
   const effects = props.library?.effects || []
   const chains = props.library?.chains || []
   const likes = new Set(props.library?.likes || [])
@@ -527,7 +530,7 @@ function FxLibraryModal(props: {
   const showChains = tab === 'all' || tab === 'chains'
   return (
     <div className="fx-library-backdrop" role="presentation" onClick={props.onClose}>
-      <section className="fx-library-modal" role="dialog" aria-label={t('FX Library')} onClick={event => event.stopPropagation()}>
+      <section ref={modalRef} className="fx-library-modal" role="dialog" aria-label={t('FX Library')} onClick={event => event.stopPropagation()}>
         <header className="fx-library-head">
           <div>
             <strong>{t('FX Library')}</strong>
@@ -585,7 +588,7 @@ function FxLibraryModal(props: {
               <article className="fx-library-card chain" key={chain.id} data-chain-id={chain.id}>
                 {renamingId === chain.id ? (
                   <div className="fx-chain-rename">
-                    <input aria-label={t('Rename FX chain')} value={renameValue} onChange={event => setRenameValue(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { props.onRenameChain(chain, renameValue); setRenamingId(null) } if (event.key === 'Escape') setRenamingId(null) }} autoFocus />
+                    <input aria-label={t('Rename FX chain')} value={renameValue} onChange={event => setRenameValue(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { props.onRenameChain(chain, renameValue); setRenamingId(null) } if (event.key === 'Escape') { event.stopPropagation(); setRenamingId(null) } }} autoFocus />
                     <button onClick={() => { props.onRenameChain(chain, renameValue); setRenamingId(null) }}>{t('Save')}</button>
                     <button onClick={() => setRenamingId(null)}>{t('Cancel')}</button>
                   </div>
@@ -630,23 +633,16 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
   const [libraryError, setLibraryError] = useState('')
   const [saveChainDraft, setSaveChainDraft] = useState<{ name: string; effects: EffectInstance[]; error: string; saving: boolean } | null>(null)
   const dragEffectId = useRef<string | null>(null)
+  const chipMenuRef = useRef<HTMLDivElement | null>(null)
+  const saveChainDialogRef = useRef<HTMLElement | null>(null)
+  useDismissibleLayer(Boolean(chipMenu), () => setChipMenu(null), chipMenuRef)
+  useDismissibleLayer(Boolean(saveChainDraft), () => { if (!saveChainDraft?.saving) setSaveChainDraft(null) }, saveChainDialogRef)
   useEffect(() => {
     setSelectedFxIds([])
     setSelectionAnchorId(null)
     setChipMenu(null)
     setDropIndex(null)
   }, [props.title])
-  useEffect(() => {
-    if (!chipMenu) return
-    const close = () => setChipMenu(null)
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') setChipMenu(null) }
-    window.addEventListener('click', close)
-    window.addEventListener('keydown', key)
-    return () => {
-      window.removeEventListener('click', close)
-      window.removeEventListener('keydown', key)
-    }
-  }, [chipMenu])
   useEffect(() => {
     if (!libraryOpen) return
     let cancelled = false
@@ -1230,7 +1226,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
       )}
       {saveChainDraft && (
         <div className="fx-save-backdrop" role="presentation" onClick={() => !saveChainDraft.saving && setSaveChainDraft(null)}>
-          <section className="fx-save-dialog" role="dialog" aria-label={t('Save FX Chain')} onClick={event => event.stopPropagation()}>
+          <section ref={saveChainDialogRef} className="fx-save-dialog" role="dialog" aria-label={t('Save FX Chain')} onClick={event => event.stopPropagation()}>
             <strong>{t('Save FX Chain')}</strong>
             <span>{saveChainDraft.effects.length === 1 ? t('{count} selected insert will be stored locally and shared across projects.', { count: 1 }) : t('{count} selected inserts will be stored locally and shared across projects.', { count: saveChainDraft.effects.length })}</span>
             <input
@@ -1256,7 +1252,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
         const nextBypassed = target ? !target.bypassed : true
         const nextActive = target ? !target.active : true
         return (
-          <div className="fx-chip-menu" style={{ left: chipMenu.x, top: chipMenu.y }} role="menu" onClick={event => event.stopPropagation()}>
+          <div ref={chipMenuRef} className="fx-chip-menu" style={{ left: chipMenu.x, top: chipMenu.y }} role="menu" onClick={event => event.stopPropagation()}>
             <button disabled={!hasSelection} onClick={() => { copySelection(); setChipMenu(null) }}>{t('Copy')}</button>
             <button disabled={!effectChainClipboard.length} onClick={() => { pasteClipboard(); setChipMenu(null) }}>{t('Paste')}</button>
             <button disabled={!hasSelection} onClick={() => { deleteSelection(); setChipMenu(null) }}>{t('Delete')}</button>

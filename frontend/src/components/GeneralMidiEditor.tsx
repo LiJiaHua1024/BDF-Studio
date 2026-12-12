@@ -1640,15 +1640,6 @@ export default function GeneralMidiEditor(props: Props) {
   }
 
   useEffect(() => {
-    const closeMenu = (event: PointerEvent) => {
-      const target = event.target as HTMLElement | null
-      if (!target?.closest('.general-midi-context-menu')) setContextMenu(null)
-    }
-    window.addEventListener('pointerdown', closeMenu, true)
-    return () => window.removeEventListener('pointerdown', closeMenu, true)
-  }, [])
-
-  useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return

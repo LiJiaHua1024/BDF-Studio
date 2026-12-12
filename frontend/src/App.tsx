@@ -14,6 +14,7 @@ import SignatureLane from './components/SignatureLane'
 import ChordLane from './components/ChordLane'
 import VideoLane from './components/VideoLane'
 import VideoMonitor from './components/VideoMonitor'
+import { consumeDismissalPointerEvent, shouldConsumeDismissalTarget } from './hooks/useDismissibleLayer'
 import TransportBar from './components/TransportBar'
 import { OpenAceMark } from './components/DesktopWindowChrome'
 import FirstRunWelcomeCard from './components/FirstRunWelcomeCard'
@@ -942,7 +943,11 @@ export default function App() {
       if (target.closest('.studio-drawer-overlay, .track-list, .transport-bar, .oa-studio-dock-layer, .oa-select-menu, .oa-modal, .oa-modal-backdrop, .oa-render-alert, .oa-setup-nudge')) {
         return
       }
+      if (target.closest('[role="menu"], [role="dialog"], .piano-context-menu, .track-context-menu, .fx-chip-menu, .v2-editor-actions-popover')) {
+        return
+      }
       if (target.closest('.arrangement-view, .piano-roll-wrap, .gm-roll-wrap, .timeline-ruler')) {
+        if (shouldConsumeDismissalTarget(target)) consumeDismissalPointerEvent(event)
         setStudioDrawerTab(null)
       }
     }
@@ -3370,9 +3375,9 @@ export default function App() {
     }
   }, [metronomeEnabled, playing, project, clearMetronome, scheduleMetronome])
 
-  const handleUserTimelineChange = useCallback((next: TimelineState) => {
+  const handleUserTimelineChange = useCallback((next: TimelineState, options?: { systemGenerated?: boolean }) => {
     const prev = timelineRef.current
-    if (playing && next.scrollTicks !== prev.scrollTicks && next.pxPerBeat === prev.pxPerBeat) setFollowSuspended(true)
+    if (playing && !options?.systemGenerated && next.scrollTicks !== prev.scrollTicks && next.pxPerBeat === prev.pxPerBeat) setFollowSuspended(true)
     const scrollOnly = next.pxPerBeat === prev.pxPerBeat && next.gridDivision === prev.gridDivision && next.gridMode === prev.gridMode
     timelineRef.current = next
     if (!scrollOnly) {

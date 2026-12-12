@@ -43,6 +43,7 @@ import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings 
 import { useShortcutVersion } from '../shortcutHooks'
 import { DawCheckbox, DawSelect, MetronomeIcon } from './daw'
 import { DesktopWindowBrand, DesktopWindowControls, OpenAceMark } from './DesktopWindowChrome'
+import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 
 interface ProjectSummary { id: string; title: string; bpm?: number; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[] }
 interface Props {
@@ -314,6 +315,14 @@ export default function TransportBar(props: Props) {
   const punchStopTimerRef = useRef<number | null>(null)
   const countInCancelRef = useRef<(() => void) | null>(null)
   const recordingStartedPlaybackRef = useRef(false)
+  const managerTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const managerPopoverRef = useRef<HTMLDivElement | null>(null)
+  const importTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const importMenuRef = useRef<HTMLDivElement | null>(null)
+  const recordPrefsTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const recordPrefsPopoverRef = useRef<HTMLDivElement | null>(null)
+  const recordChoiceTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const recordChoicePopoverRef = useRef<HTMLDivElement | null>(null)
   const midiImportInputRef = useRef<HTMLInputElement | null>(null)
   const templatePackageInputRef = useRef<HTMLInputElement | null>(null)
   const ustxImportInputRef = useRef<HTMLInputElement | null>(null)
@@ -324,12 +333,10 @@ export default function TransportBar(props: Props) {
   const suppressTempoClickRef = useRef(false)
   const [signatureEdit, setSignatureEdit] = useState<string | null>(null)
   const [signatureEditError, setSignatureEditError] = useState('')
-  useEffect(() => {
-    if (!importMenuOpen) return
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setImportMenuOpen(false) }
-    window.addEventListener('keydown', closeOnEscape)
-    return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [importMenuOpen])
+  useDismissibleLayer(managerOpen, () => setManagerOpen(false), [managerTriggerRef, managerPopoverRef])
+  useDismissibleLayer(importMenuOpen, () => setImportMenuOpen(false), [importTriggerRef, importMenuRef])
+  useDismissibleLayer(recordPrefsOpen, () => setRecordPrefsOpen(false), [recordPrefsTriggerRef, recordPrefsPopoverRef])
+  useDismissibleLayer(recordChoiceOpen, () => setRecordChoiceOpen(false), [recordChoiceTriggerRef, recordChoicePopoverRef])
 
   async function chooseImport(kind: 'midi' | 'ustx' | 'audio') {
     setImportMenuOpen(false)
@@ -673,32 +680,12 @@ export default function TransportBar(props: Props) {
     else void startRecording(trackId)
   }
 
-  useEffect(() => {
-    if (!recordChoiceOpen) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        setRecordChoiceOpen(false)
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [recordChoiceOpen])
-
-  useEffect(() => {
-    if (!recordPrefsOpen) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        setRecordPrefsOpen(false)
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [recordPrefsOpen])
-
   function toggleRecording() {
-    if (recordBusy || recordChoiceOpen) return
+    if (recordBusy) return
+    if (recordChoiceOpen) {
+      setRecordChoiceOpen(false)
+      return
+    }
     if (!recording && !preCounting && !props.midiRecording && props.recordingTrackEmpty && props.armedTrackId && props.recordingTrackType !== 'midi' && props.recordingTrackType !== 'ai_instrument') {
       setManagerOpen(false)
       setImportMenuOpen(false)
@@ -769,14 +756,6 @@ export default function TransportBar(props: Props) {
     recordStreamRef.current?.getTracks().forEach(track => track.stop())
   }, [])
 
-  useEffect(() => {
-    if (!managerOpen) return
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setManagerOpen(false)
-    }
-    window.addEventListener('keydown', closeOnEscape)
-    return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [managerOpen])
   useEffect(() => {
     if (!managerOpen) return
     let cancelled = false
@@ -977,6 +956,7 @@ export default function TransportBar(props: Props) {
         />
         <button
           type="button"
+          ref={managerTriggerRef}
           className={`icon-button project-action ${managerOpen ? 'active' : ''}`}
           data-short="Proj"
           onClick={() => {
@@ -1013,7 +993,7 @@ export default function TransportBar(props: Props) {
       {managerOpen && (
         <>
           <div className="project-manager-backdrop" onClick={() => setManagerOpen(false)} />
-          <div className="project-manager-popover" role="dialog" aria-label={t('Project manager')}>
+          <div ref={managerPopoverRef} className="project-manager-popover" role="dialog" aria-label={t('Project manager')}>
             <div className="popover-header">
               <strong>{t('Project Library')}</strong>
               <div className="popover-header-actions">
@@ -1080,7 +1060,7 @@ export default function TransportBar(props: Props) {
                         placeholder={t('comma-separated tags')}
                         onChange={event => setTagEditor({ projectId: item.id, value: event.target.value })}
                         onKeyDown={event => {
-                          if (event.key === 'Escape') setTagEditor(null)
+                          if (event.key === 'Escape') { event.stopPropagation(); setTagEditor(null) }
                           if (event.key === 'Enter') {
                             props.onUpdateProjectOrganization(item.id, { tags: tagEditor.value.split(',').map(tag => tag.trim()).filter(Boolean) })
                             setTagEditor(null)
@@ -1101,7 +1081,7 @@ export default function TransportBar(props: Props) {
                         placeholder={t('comma-separated folders')}
                         onChange={event => setFolderEditor({ projectId: item.id, value: event.target.value })}
                         onKeyDown={event => {
-                          if (event.key === 'Escape') setFolderEditor(null)
+                          if (event.key === 'Escape') { event.stopPropagation(); setFolderEditor(null) }
                           if (event.key === 'Enter') {
                             props.onUpdateProjectOrganization(item.id, { folders: folderEditor.value.split(',').map(folder => folder.trim()).filter(Boolean) })
                             setFolderEditor(null)
@@ -1213,6 +1193,7 @@ export default function TransportBar(props: Props) {
           </button>
           <button
             type="button"
+            ref={recordChoiceTriggerRef}
             className={`icon-button transport-icon record-toggle ${anyRecording ? 'active' : ''}`}
             disabled={recordBusy}
             title={recordError || (anyRecording ? `${t('Stop recording and playback')} — ${bindingHint('transport.toggle-recording')}/${bindingHint('transport.play-pause')}` : (props.recordingTrackType === 'vocal' || props.recordingTrackType === 'midi' || props.recordingTrackType === 'ai_instrument') ? `${t('Record MIDI at the playhead')} — ${bindingHint('transport.toggle-recording')}` : `${t('Record microphone audio at the playhead')} — ${bindingHint('transport.toggle-recording')}`)}
@@ -1237,7 +1218,7 @@ export default function TransportBar(props: Props) {
           {recordPrefsOpen && (
             <>
               <div className="recording-prefs-backdrop" onClick={() => setRecordPrefsOpen(false)} />
-              <div className="recording-prefs-popover" role="dialog" aria-label={t('Recording preferences')} onClick={event => event.stopPropagation()}>
+              <div ref={recordPrefsPopoverRef} className="recording-prefs-popover" role="dialog" aria-label={t('Recording preferences')} onClick={event => event.stopPropagation()}>
                 <div className="popover-header">
                   <strong>{t('Recording Preferences')}</strong>
                   <button type="button" className="popover-close" aria-label={t('Close recording preferences')} onClick={() => setRecordPrefsOpen(false)}>
@@ -1305,7 +1286,7 @@ export default function TransportBar(props: Props) {
           {recordChoiceOpen && (
             <>
               <div className="recording-prefs-backdrop" onClick={() => setRecordChoiceOpen(false)} />
-              <div className="recording-prefs-popover record-choice-popover" role="dialog" aria-label={t('Choose recording type')} onClick={event => event.stopPropagation()}>
+              <div ref={recordChoicePopoverRef} className="recording-prefs-popover record-choice-popover" role="dialog" aria-label={t('Choose recording type')} onClick={event => event.stopPropagation()}>
                 <strong>{t('Record to empty track')}</strong>
                 <p>{t('This track is empty. Choose whether to capture microphone audio or MIDI notes.')}</p>
                 <div className="record-choice-actions">
@@ -1339,6 +1320,7 @@ export default function TransportBar(props: Props) {
         </button>
         <button
           type="button"
+          ref={recordPrefsTriggerRef}
           className={`icon-button transport-icon record-prefs-toggle ${recordPrefsOpen ? 'active' : ''}`}
           title={t('Recording preferences — pre-count and latency compensation')}
           aria-label={t('Recording preferences')}
@@ -1389,6 +1371,7 @@ export default function TransportBar(props: Props) {
         <div className="import-menu-wrap">
           <button
             type="button"
+            ref={importTriggerRef}
             className={`icon-button import-menu-button ${importMenuOpen ? 'active' : ''} ${props.importingAudio ? 'importing' : ''}`}
             data-short="Imp"
             title={t('Import project, vocal score, or audio')}
@@ -1408,7 +1391,7 @@ export default function TransportBar(props: Props) {
           {importMenuOpen && (
             <>
               <div className="import-menu-backdrop" onClick={() => setImportMenuOpen(false)} />
-              <div className="import-menu-popover" role="menu" aria-label={t('Import files')}>
+              <div ref={importMenuRef} className="import-menu-popover" role="menu" aria-label={t('Import files')}>
                 <button type="button" role="menuitem" onClick={() => chooseImport('midi')}>
                   <FileMusic size={14} className="import-menu-icon" aria-hidden="true" />
                   <div className="import-menu-copy">

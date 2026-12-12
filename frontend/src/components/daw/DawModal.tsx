@@ -1,7 +1,8 @@
-import { useEffect } from 'react'
+import { useRef } from 'react'
 import type { ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { useI18n } from '../../i18n'
+import { useDismissibleLayer } from '../../hooks/useDismissibleLayer'
 
 export interface DawModalProps {
   open: boolean
@@ -18,30 +19,27 @@ export interface DawModalProps {
 /** Unified dark-glass commercial DAW modal with Escape close and crisp two-column form support. */
 export function DawModal(props: DawModalProps) {
   const { t } = useI18n()
-  useEffect(() => {
-    if (!props.open || props.closeOnEscape === false) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        props.onClose()
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [props.open, props.closeOnEscape, props.onClose])
+  const modalRef = useRef<HTMLElement | null>(null)
+  useDismissibleLayer(props.open, props.onClose, modalRef, {
+    ignoreSelectors: ['.oa-select-menu'],
+    closeOnEscape: props.closeOnEscape !== false,
+  })
 
   if (!props.open) return null
 
   return (
-    <div className="oa-modal-backdrop" onClick={props.onClose}>
+    <div className="oa-modal-backdrop">
       <section
+        ref={modalRef}
         className={`oa-modal ${props.className || ''}`}
         role="dialog"
         aria-modal="true"
         aria-label={props.ariaLabel || props.title}
         style={props.width ? { width: props.width } : undefined}
         onClick={event => event.stopPropagation()}
-        onKeyDown={event => event.stopPropagation()}
+        onKeyDown={event => {
+          if (event.key !== 'Escape') event.stopPropagation()
+        }}
       >
         <header className="oa-modal-header">
           <h3 className="oa-modal-title">{props.title}</h3>

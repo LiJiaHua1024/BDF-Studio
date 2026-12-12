@@ -7,8 +7,14 @@ export const DEFAULT_DISMISS_IGNORE_SELECTORS = [
   '.oa-modal-backdrop',
 ]
 
+export type DismissReason = 'pointer' | 'escape'
+
 export interface DismissibleContainerLike {
   contains?(node: unknown): boolean
+}
+
+interface ClosestCapableTarget {
+  closest?: (selector: string) => unknown
 }
 
 export function shouldDismissOnTarget(
@@ -22,7 +28,7 @@ export function shouldDismissOnTarget(
       return false
     }
   }
-  const element = target as { closest?: (selector: string) => unknown }
+  const element = target as ClosestCapableTarget
   if (typeof element.closest === 'function') {
     for (const selector of ignoreSelectors) {
       if (element.closest(selector)) return false
@@ -31,14 +37,89 @@ export function shouldDismissOnTarget(
   return true
 }
 
+export function shouldConsumeDismissalTarget(target: EventTarget | null): boolean {
+  if (!target) return false
+  const element = target as ClosestCapableTarget
+  return typeof element.closest === 'function' && Boolean(element.closest('canvas'))
+}
+
+export function consumeDismissalPointerEvent(event: Pick<Event, 'preventDefault' | 'stopPropagation' | 'stopImmediatePropagation'>): void {
+  event.preventDefault()
+  event.stopPropagation()
+  event.stopImmediatePropagation?.()
+}
+
+export type DismissEscapePolicy = boolean | ((event: KeyboardEvent) => boolean)
+
+export interface DismissibleLayerRegistration {
+  containers: () => Array<DismissibleContainerLike | null | undefined>
+  ignoreSelectors: () => string[]
+  shouldDismissTarget: (target: EventTarget | null) => boolean
+  closeOnEscape: (event: KeyboardEvent) => boolean
+  onClose: (reason: DismissReason) => void
+}
+
+interface ActiveDismissibleLayer extends DismissibleLayerRegistration {
+  id: number
+}
+
+const activeLayers: ActiveDismissibleLayer[] = []
+let nextLayerId = 1
+
+function topmostLayer(): ActiveDismissibleLayer | undefined {
+  return activeLayers[activeLayers.length - 1]
+}
+
+function targetInteractsWithLayer(layer: ActiveDismissibleLayer, target: EventTarget | null): boolean {
+  return !shouldDismissOnTarget(target, layer.containers(), layer.ignoreSelectors())
+}
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  const layer = topmostLayer()
+  if (!layer) return
+  if (targetInteractsWithLayer(layer, event.target)) return
+  if (!layer.shouldDismissTarget(event.target)) return
+  if (shouldConsumeDismissalTarget(event.target)) consumeDismissalPointerEvent(event)
+  layer.onClose('pointer')
+}
+
+function onWindowKeyDown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || event.defaultPrevented) return
+  const layer = topmostLayer()
+  if (!layer) return
+  event.preventDefault()
+  event.stopPropagation()
+  event.stopImmediatePropagation()
+  if (!layer.closeOnEscape(event)) return
+  layer.onClose('escape')
+}
+
+function installGlobalDismissListeners(): void {
+  if (typeof document !== 'undefined') document.addEventListener('pointerdown', onDocumentPointerDown, true)
+  if (typeof window !== 'undefined') window.addEventListener('keydown', onWindowKeyDown)
+}
+
+export function registerDismissibleLayer(registration: DismissibleLayerRegistration): () => void {
+  const layer: ActiveDismissibleLayer = { ...registration, id: nextLayerId++ }
+  activeLayers.push(layer)
+  return () => {
+    const index = activeLayers.findIndex(item => item.id === layer.id)
+    if (index >= 0) activeLayers.splice(index, 1)
+  }
+}
+
+installGlobalDismissListeners()
+
 export interface UseDismissibleLayerOptions {
   ignoreSelectors?: string[]
-  closeOnEscape?: boolean
+  closeOnEscape?: DismissEscapePolicy
+  /** Return false for outside targets that intentionally should not dismiss this layer. */
+  dismissTarget?: (target: EventTarget | null) => boolean
 }
 
 export function useDismissibleLayer(
   open: boolean,
-  onClose: () => void,
+  onClose: (reason?: DismissReason) => void,
   containerRefs: RefObject<HTMLElement | null> | Array<RefObject<HTMLElement | null>>,
   options?: UseDismissibleLayerOptions,
 ): void {
@@ -46,29 +127,24 @@ export function useDismissibleLayer(
   onCloseRef.current = onClose
   const refsRef = useRef(containerRefs)
   refsRef.current = containerRefs
-  const ignoreKey = (options?.ignoreSelectors ?? DEFAULT_DISMISS_IGNORE_SELECTORS).join('\0')
-  const closeOnEscape = options?.closeOnEscape !== false
+  const optionsRef = useRef(options)
+  optionsRef.current = options
 
   useEffect(() => {
     if (!open) return
-    const ignoreSelectors = ignoreKey ? ignoreKey.split('\0') : []
-    const onPointerDown = (event: PointerEvent) => {
-      const refs = Array.isArray(refsRef.current) ? refsRef.current : [refsRef.current]
-      const containers = refs.map(ref => ref.current)
-      if (shouldDismissOnTarget(event.target, containers, ignoreSelectors)) {
-        onCloseRef.current()
-      }
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!closeOnEscape || event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      onCloseRef.current()
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [open, ignoreKey, closeOnEscape])
+    return registerDismissibleLayer({
+      containers: () => {
+        const refs = Array.isArray(refsRef.current) ? refsRef.current : [refsRef.current]
+        return refs.map(ref => ref.current)
+      },
+      ignoreSelectors: () => optionsRef.current?.ignoreSelectors ?? DEFAULT_DISMISS_IGNORE_SELECTORS,
+      shouldDismissTarget: target => optionsRef.current?.dismissTarget?.(target) ?? true,
+      closeOnEscape: event => {
+        const policy = optionsRef.current?.closeOnEscape
+        if (typeof policy === 'function') return policy(event)
+        return policy !== false
+      },
+      onClose: reason => onCloseRef.current(reason),
+    })
+  }, [open])
 }

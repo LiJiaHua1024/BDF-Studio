@@ -134,6 +134,19 @@ function TrackList(props: Props) {
   const [lanesMenuOpen, setLanesMenuOpen] = useState(false)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const voiceLibraryRef = useRef<HTMLDivElement | null>(null)
+  const trackMenuRef = useRef<HTMLDivElement | null>(null)
+  const lanesMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const lanesMenuRef = useRef<HTMLDivElement | null>(null)
+  const addMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const addMenuRef = useRef<HTMLDivElement | null>(null)
+  const doublesDialogRef = useRef<HTMLDivElement | null>(null)
+  const harmonyDialogRef = useRef<HTMLDivElement | null>(null)
+
+  useDismissibleLayer(Boolean(menu), () => setMenu(null), trackMenuRef)
+  useDismissibleLayer(lanesMenuOpen, () => setLanesMenuOpen(false), [lanesMenuTriggerRef, lanesMenuRef])
+  useDismissibleLayer(addMenuOpen, () => setAddMenuOpen(false), [addMenuTriggerRef, addMenuRef])
+  useDismissibleLayer(Boolean(doublesTrackId), () => { if (!doublesBusy) setDoublesTrackId(null) }, doublesDialogRef)
+  useDismissibleLayer(Boolean(harmonyTrackId), () => { if (!harmonyBusy) setHarmonyTrackId(null) }, harmonyDialogRef)
 
   useDismissibleLayer(
     voiceLibraryOpen && !props.voicePlacementVoiceId,
@@ -208,23 +221,6 @@ function TrackList(props: Props) {
   useEffect(() => {
     props.onSelectionChange?.(selectionAnchorRef.current || props.selectedTrackId)
   }, [props.selectedTrackId])
-
-  useEffect(() => {
-    if (!menu && !lanesMenuOpen && !addMenuOpen) return
-    const close = () => {
-      setMenu(null)
-      setLanesMenuOpen(false)
-      setAddMenuOpen(false)
-    }
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
-    window.addEventListener('pointerdown', close)
-    window.addEventListener('keydown', key)
-    return () => {
-      window.removeEventListener('pointerdown', close)
-      window.removeEventListener('keydown', key)
-    }
-  }, [menu, lanesMenuOpen, addMenuOpen])
-
 
   useEffect(() => {
     if (!voiceLibraryOpen) return
@@ -339,6 +335,10 @@ function TrackList(props: Props) {
     setVoiceLibraryOpen(false)
     if (!orderedSelection().includes(trackId)) setSelectedTrackIds([trackId])
     props.onSelect(trackId)
+    if (event.type === 'click' && menu?.trackId === trackId) {
+      setMenu(null)
+      return
+    }
     setMenu({ trackId, x: event.clientX, y: event.clientY })
   }
 
@@ -561,6 +561,7 @@ function TrackList(props: Props) {
       <div className="panel-title-row v2-rail-head">
         <button
           type="button"
+          ref={lanesMenuTriggerRef}
           className={`v2-rail-icon-btn ${lanesMenuOpen ? 'active' : ''}`}
           title={t('Global lanes & Voice Library')}
           aria-label={t('Track lanes menu')}
@@ -592,6 +593,7 @@ function TrackList(props: Props) {
         )}
         <button
           type="button"
+          ref={addMenuTriggerRef}
           className={`v2-rail-icon-btn ${addMenuOpen ? 'active' : ''}`}
           title={t('Add track')}
           aria-label={t('Add track')}
@@ -608,7 +610,7 @@ function TrackList(props: Props) {
         </button>
       </div>
       {lanesMenuOpen && (
-        <div className="rail-menu-popover" role="menu" aria-label={t('Track lanes options')} onPointerDown={event => event.stopPropagation()}>
+        <div ref={lanesMenuRef} className="rail-menu-popover" role="menu" aria-label={t('Track lanes options')} onPointerDown={event => event.stopPropagation()}>
           <button
             type="button"
             className={`rail-menu-item ${props.globalTracksVisible === false ? '' : 'active'}`}
@@ -648,7 +650,7 @@ function TrackList(props: Props) {
         </div>
       )}
       {addMenuOpen && (
-        <div className="rail-menu-popover" role="menu" aria-label={t('Add track')} onPointerDown={event => event.stopPropagation()}>
+        <div ref={addMenuRef} className="rail-menu-popover" role="menu" aria-label={t('Add track')} onPointerDown={event => event.stopPropagation()}>
           <button type="button" className="rail-menu-item" onClick={() => { props.onAddTrack('vocal'); setAddMenuOpen(false) }}>
             <Mic size={13} aria-hidden="true" />
             <span>{t('+ Vocal')}</span>
@@ -767,6 +769,7 @@ function TrackList(props: Props) {
               ref={element => { nameInputs.current[track.id] = element }}
               className="track-name"
               aria-label={t('Track {index} name', { index: trackIndex + 1 })}
+              title={track.name}
               value={track.name}
               onMouseDown={e => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); applyTrackSelection(track.id, e.shiftKey) }}
               onClick={e => e.stopPropagation()}
@@ -861,6 +864,7 @@ function TrackList(props: Props) {
       )}
       {menu && menuTrack && (
         <div
+          ref={trackMenuRef}
           className="track-context-menu"
           style={{ left: menuLeft, top: menuTop, width: menuWidth }}
           onPointerDown={event => event.stopPropagation()}
@@ -909,7 +913,7 @@ function TrackList(props: Props) {
       )}
       {doublesTrackId && (
         <div className="modal-backdrop" onClick={() => !doublesBusy && setDoublesTrackId(null)}>
-          <div className="doubles-dialog" onClick={event => event.stopPropagation()}>
+          <div ref={doublesDialogRef} className="doubles-dialog" onClick={event => event.stopPropagation()}>
             <div className="doubles-head">
               <h3>{t('Create vocal doubles')}</h3>
               <button type="button" className="popover-close" aria-label={t('Close vocal doubles')} disabled={doublesBusy} onClick={() => setDoublesTrackId(null)}>
@@ -940,7 +944,7 @@ function TrackList(props: Props) {
       )}
       {harmonyTrackId && (
         <div className="modal-backdrop" onClick={() => !harmonyBusy && setHarmonyTrackId(null)}>
-          <div className="doubles-dialog harmony-dialog" data-testid="harmony-dialog" onClick={event => event.stopPropagation()}>
+          <div ref={harmonyDialogRef} className="doubles-dialog harmony-dialog" data-testid="harmony-dialog" onClick={event => event.stopPropagation()}>
             <div className="doubles-head">
               <h3>{t('Create harmony')}</h3>
               <button type="button" className="popover-close" aria-label={t('Close harmony dialog')} disabled={harmonyBusy} onClick={() => setHarmonyTrackId(null)}>

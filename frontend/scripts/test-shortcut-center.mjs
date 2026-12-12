@@ -166,7 +166,7 @@ test('shortcut center and remappable handlers are structurally wired without rep
   assert.match(modal, /shortcut-search/)
   assert.match(modal, /closeOnEscape=\{!recordingId\}/)
   assert.match(modal, /autoFocus data-testid="shortcut-search"/)
-  assert.match(read('../src/components/daw/DawModal.tsx'), /onKeyDown=\{event => event\.stopPropagation\(\)\}/)
+  assert.match(read('../src/components/daw/DawModal.tsx'), /event\.key !== 'Escape'/)
   assert.match(modal, /closest\('button'\)/)
 
   const zh = read('../src/i18n/zhCN/shell.ts')
