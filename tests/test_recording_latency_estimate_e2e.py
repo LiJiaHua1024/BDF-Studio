@@ -96,7 +96,8 @@ def test_browser_recording_latency_auto_estimate_is_truthful_and_persistent(tmp_
             assert clamped_info["totalMs"] == 500
             assert clamped_info["clamped"] is True
             assert 610 <= clamped_info["unclampedMs"] <= 615, clamped_info
-            assert "500ms applied, clamped from 611.6ms" in clamped_detail, clamped_detail
+            expected_clamped_text = f"500ms applied, clamped from {clamped_info['unclampedMs']:.1f}ms"
+            assert expected_clamped_text in clamped_detail, clamped_detail
 
             input_box.fill("37")
             page.wait_for_timeout(100)

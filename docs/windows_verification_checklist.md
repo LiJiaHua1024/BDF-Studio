@@ -518,3 +518,41 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - Project JSON/undo depth before and after reset if investigating persistence behavior; the expected result is byte-for-byte project equality and unchanged undo depth.
 - Notes on audible artifacts, added latency, or output-level changes. The monitor is passive, so any audible difference caused merely by opening it is a defect.
 - A clear record that realtime browser evidence is not certified EBU R128 measurement evidence. Use the ffmpeg export measurement path for export compliance claims.
+
+## M3.4 — acoustic loopback recording-latency calibration
+
+Status: **Implemented on the work branch; not manually verified on Windows yet.** Linux validation covers the real TypeScript FFT/cross-correlation DSP, irregularly spaced varied chirp generation, direct-path versus reflection handling, silence/noise/out-of-range rejection, shared-clock AudioContext/AudioWorklet capture, raw-input constraints, explicit apply semantics, cancellation/resource cleanup, Chinese copy, narrow layout, and a production-Chromium digital loopback harness. That harness is browser-pipeline evidence only; it cannot prove physical speaker/microphone acoustics, Windows audio-driver latency, WebView2 `AudioWorklet`/media-permission behavior, Bluetooth/device sample-rate behavior, or perceptual overdub alignment.
+
+### Physical acoustic measurement pass
+
+1. On Windows, use the real speakers/output path and microphone/input device normally used for overdub recording. Open Recording Preferences and choose **Measure acoustically…**.
+   - Expected: the preparation dialog explains the real monitoring path, microphone placement, quiet-room requirement, audible chirps, and raw capture processing. Cancel closes it without microphone capture, playback, or compensation change.
+2. Start the measurement with the microphone close to the speakers and the room quiet.
+   - Expected: several short varied chirps are audible; the microphone itself is not audibly monitored through OpenACE; progress completes within a few seconds. If WebView2 or the OS blocks microphone permission, the wizard fails with a visible localized error and leaves compensation unchanged.
+3. Inspect a successful result before clicking Apply.
+   - Expected: measured roundtrip is shown with sub-millisecond detail, plus integer applied precision, confidence, correlation SNR, peak ratio, and host sample rate. The existing manual compensation input and `openace_record_latency_comp_ms` do not change merely because analysis succeeded.
+4. Click **Apply compensation**, close the wizard, and reopen Recording Preferences.
+   - Expected: the manual input equals the rounded integer result, the acoustic-measurement history is shown truthfully, and the browser-only Auto-estimate remains separately labeled as non-acoustic.
+5. Repeat the measurement two or three times without moving the devices.
+   - Expected: repeated results should normally cluster within a few milliseconds. Large variance, medium/low confidence, or a low peak ratio means the acoustic setup is ambiguous; the user is warned rather than being told the number is certified.
+
+### Failure, routing, and recording-behavior pass
+
+1. Mute the speakers or move the microphone away and run the wizard with a known pre-existing manual compensation value.
+   - Expected: the result is no usable signal or low confidence, Apply is disabled, no spurious latency is presented as an applied precision value, and the pre-existing compensation remains unchanged.
+2. Select a non-default input device on an audio/accompaniment track and, where supported, a numeric input channel. Run the wizard with that track armed.
+   - Expected: the measurement request uses the same exact device/channel path. A missing device/channel fails visibly rather than silently falling back to another microphone.
+3. Apply a successful measurement, then record a short percussive overdub or MIDI performance while listening to a metronome/reference clip.
+   - Expected: future audio PCM and MIDI note timing use the existing compensation path (leading PCM trim / earlier note onsets); the measurement itself creates no project edit, undo entry, render job, or autosave mutation. Do not expect already-recorded clips to move.
+4. Compare against the legacy **Auto-estimate** result.
+   - Expected: Auto-estimate still reports browser input/output latency breakdown and is not renamed or misrepresented as acoustic calibration. Differences from the acoustic result are plausible because drivers, aggregation, processing, and acoustic path differ; neither value is certified universal truth.
+5. Repeat the wizard in Chinese and at narrow width/high DPI.
+   - Expected: preparation, progress, confidence, failure, and apply copy is real Chinese; technical units such as ms, dB, Hz, and SNR may remain symbolic; the modal does not create horizontal overflow or cover critical transport controls after closing.
+
+### Diagnostic evidence to collect for M3.4
+
+- Screen recording of preparation → audible chirps → result → before/after Apply, plus one muted/no-signal failure at 100% and at least one high-DPI scale.
+- Windows build, WebView2 Runtime version, pywebview version, speaker/output device, microphone/input device, input channel, sample rates, Bluetooth/USB/analog device type, monitor DPI, browser console output, and `data\logs\openace.log` if media capture or AudioWorklet behavior differs from Linux Chromium validation.
+- The measured/confidence values from repeated runs and the exact before/after compensation values. Include microphone distance and whether echo cancellation or vendor input processing was enabled outside OpenACE.
+- A short recorded audio/MIDI alignment example if investigating perceptual overdub timing. Treat this as practical device-specific evidence, not proof of ACE proprietary calibration internals.
+- A clear record that Linux acceptance used a browser digital loopback plus synthetic DSP fixtures, not physical acoustic loopback evidence.

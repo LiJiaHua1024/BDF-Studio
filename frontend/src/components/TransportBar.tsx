@@ -44,6 +44,7 @@ import { useShortcutVersion } from '../shortcutHooks'
 import { DawCheckbox, DawSelect, MetronomeIcon } from './daw'
 import { DesktopWindowBrand, DesktopWindowControls, OpenAceMark } from './DesktopWindowChrome'
 import { CompactLoudnessMeter } from './LoudnessMeter'
+import LatencyCalibrationWizard, { qualityLabelKey, type LatencyCalibrationMeasurement } from './LatencyCalibrationWizard'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 
 interface ProjectSummary { id: string; title: string; bpm?: number; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[] }
@@ -267,6 +268,25 @@ function readLatencyEstimateInfo(): LatencyEstimateInfo | null {
   }
 }
 
+type StoredLatencyCalibrationMeasurement = LatencyCalibrationMeasurement & { appliedMs: number }
+
+function readLatencyCalibrationMeasurement(): StoredLatencyCalibrationMeasurement | null {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem('openace_record_latency_acoustic_measurement') || 'null')
+    if (!parsed || !Number.isFinite(Number(parsed.latencyMs)) || !Number.isFinite(Number(parsed.appliedMs)) || !Number.isFinite(Number(parsed.confidence))) return null
+    return {
+      ...parsed,
+      latencyMs: Number(parsed.latencyMs),
+      appliedMs: Number(parsed.appliedMs),
+      confidence: Number(parsed.confidence),
+      sampleRate: Number(parsed.sampleRate) || 0,
+      measuredAt: String(parsed.measuredAt || ''),
+    }
+  } catch {
+    return null
+  }
+}
+
 function formatTime(project: Project, ticks: number) {
   const seconds = ticksToSeconds(project, ticks)
   const m = Math.floor(seconds / 60)
@@ -310,6 +330,8 @@ export default function TransportBar(props: Props) {
   const [latencyEstimateBusy, setLatencyEstimateBusy] = useState(false)
   const [latencyEstimateError, setLatencyEstimateError] = useState('')
   const [latencyEstimate, setLatencyEstimate] = useState<LatencyEstimateInfo | null>(() => readLatencyEstimateInfo())
+  const [latencyCalibrationOpen, setLatencyCalibrationOpen] = useState(false)
+  const [latencyCalibrationMeasurement, setLatencyCalibrationMeasurement] = useState<StoredLatencyCalibrationMeasurement | null>(() => readLatencyCalibrationMeasurement())
   const [autoPunchEnabled, setAutoPunchEnabled] = useState(() => window.localStorage.getItem('openace_record_auto_punch') === 'on')
   const recorderRef = useRef<MediaRecorder | null>(null)
   const recordStreamRef = useRef<MediaStream | null>(null)
@@ -414,6 +436,15 @@ export default function TransportBar(props: Props) {
     } finally {
       setRecordBusy(false)
     }
+  }
+
+  function applyLatencyCalibration(milliseconds: number, measurement: LatencyCalibrationMeasurement) {
+    const appliedMs = Math.max(0, Math.min(500, Math.round(milliseconds)))
+    const stored: StoredLatencyCalibrationMeasurement = { ...measurement, appliedMs }
+    setLatencyCompMs(appliedMs)
+    setLatencyCalibrationMeasurement(stored)
+    window.localStorage.setItem('openace_record_latency_comp_ms', String(appliedMs))
+    window.localStorage.setItem('openace_record_latency_acoustic_measurement', JSON.stringify(stored))
   }
 
   async function estimateRecordingLatency() {
@@ -1280,7 +1311,9 @@ export default function TransportBar(props: Props) {
                   </div>
                 </label>
                 <button type="button" className="latency-estimate-button" disabled={latencyEstimateBusy} onClick={() => void estimateRecordingLatency()}>{latencyEstimateBusy ? t('Estimating…') : t('Auto-estimate')}</button>
+                <button type="button" className="latency-calibration-button" onClick={() => { setRecordPrefsOpen(false); setLatencyCalibrationOpen(true) }}>{t('Measure acoustically…')}</button>
                 {latencyEstimate && <p className="latency-estimate-detail" aria-label={t('Recording latency estimate detail')}>{t('Last browser estimate: {total}ms {clampNote} ({input}ms input + {output}ms output via {source}).', { total: latencyEstimate.totalMs, clampNote: latencyEstimate.clamped ? t('applied, clamped from {ms}ms', { ms: latencyEstimate.unclampedMs.toFixed(1) }) : t('total'), input: latencyEstimate.inputMs.toFixed(1), output: latencyEstimate.outputMs.toFixed(1), source: latencyEstimate.outputSource })}</p>}
+                {latencyCalibrationMeasurement && <p className="latency-acoustic-detail" aria-label={t('Acoustic latency measurement detail')}>{t('Last acoustic measurement: {applied}ms applied ({measured}ms measured, {quality} {confidence}/100).', { applied: latencyCalibrationMeasurement.appliedMs, measured: latencyCalibrationMeasurement.latencyMs.toFixed(1), quality: t(qualityLabelKey(latencyCalibrationMeasurement.quality)), confidence: latencyCalibrationMeasurement.confidence })}</p>}
                 {latencyEstimateError && <p className="latency-estimate-error" role="alert">{latencyEstimateError}</p>}
                 <p>{t('Positive compensation trims that many milliseconds from the start of captured audio and shifts recorded MIDI notes earlier by the same amount, moving recorded transients/onsets earlier.')}</p>
                 <p>{t('Auto-estimate is bounded to browser-reported input latency plus output/base latency for the currently selected input device; it is not an acoustic loopback measurement or ACE proprietary calibration.')}</p>
@@ -1448,6 +1481,13 @@ export default function TransportBar(props: Props) {
           <span className="btn-label">{t('Studio')}</span>
         </button>
       </div>
+      <LatencyCalibrationWizard
+        open={latencyCalibrationOpen}
+        inputDeviceId={props.recordingInputDeviceId}
+        inputChannel={props.recordingInputChannel}
+        onClose={() => setLatencyCalibrationOpen(false)}
+        onApply={applyLatencyCalibration}
+      />
       <DesktopWindowControls />
     </header>
   )

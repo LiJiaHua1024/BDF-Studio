@@ -128,11 +128,11 @@ def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
             page.wait_for_timeout(850)
             saved = httpx.get(f"{base}/api/projects/{project_id}").json()
             assert saved["metadata"]["audio_input_channels"][track_id] == 1
-            page.locator('button[title="Undo Ctrl+Z"]').click()
+            page.locator('button[aria-label="Undo"]').click()
             page.wait_for_timeout(700)
             saved = httpx.get(f"{base}/api/projects/{project_id}").json()
             assert track_id not in (saved.get("metadata") or {}).get("audio_input_channels", {})
-            page.locator('button[title="Redo Ctrl+Y"]').click()
+            page.locator('button[aria-label="Redo"]').click()
             page.wait_for_timeout(700)
             saved = httpx.get(f"{base}/api/projects/{project_id}").json()
             assert saved["metadata"]["audio_input_channels"][track_id] == 1
