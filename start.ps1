@@ -5,6 +5,8 @@ param(
     [switch]$OpenBrowser,
     [switch]$Web,
     [switch]$NativeFrame,
+    [switch]$Console,
+    [switch]$InstallShortcut,
     [switch]$WithAudio,
     [switch]$WithGpu,
     [switch]$SkipBuild,
@@ -151,6 +153,18 @@ if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import sys, numpy, sc
     if ($LASTEXITCODE -ne 0) { throw "NumPy/SciPy repair failed" }
 }
 
+if ($InstallShortcut) {
+    Write-Host "[OpenACE] Installing per-user desktop and Start Menu shortcuts..."
+    $ShortcutArgs = @(
+        "scripts/install_desktop_shortcut.py",
+        "--host", $BindHost,
+        "--port", "$Port",
+        "--working-directory", $Root
+    )
+    & $VenvPython @ShortcutArgs
+    if ($LASTEXITCODE -ne 0) { throw "install_desktop_shortcut.py failed" }
+}
+
 $UseWebMode = $Web -or $OpenBrowser -or ($env:OPENACE_WEB -eq "1")
 if ($UseWebMode) {
     $ServerArgs = @("-m", "openace.server.app", "--host", $BindHost, "--port", "$Port")
@@ -175,6 +189,33 @@ if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import webview")) {
 $DesktopArgs = @("-m", "openace.desktop", "--host", $BindHost, "--port", "$Port")
 if ($NativeFrame) {
     $DesktopArgs += "--native-frame"
+}
+if ($Console) {
+    $DesktopArgs += "--console"
+}
+
+if ($Console) {
+    & $VenvPython @DesktopArgs
+    exit $LASTEXITCODE
+}
+
+$VenvPythonW = Join-Path $Root ".venv\Scripts\pythonw.exe"
+$LogDataDir = if ($env:OPENACE_DATA_DIR) { $env:OPENACE_DATA_DIR } else { Join-Path $Root "data" }
+$RuntimeLogPath = Join-Path $LogDataDir "logs\openace.log"
+if (Test-Path $VenvPythonW) {
+    Write-Host "[OpenACE] Starting desktop silently with pythonw.exe..."
+    $process = Start-Process -FilePath $VenvPythonW -ArgumentList $DesktopArgs -WorkingDirectory $Root -PassThru
+    Start-Sleep -Milliseconds 800
+    if ($process.HasExited) {
+        throw "OpenACE desktop exited during startup (code $($process.ExitCode)). Inspect $RuntimeLogPath or rerun with -Console."
+    }
+    Write-Host "[OpenACE] Desktop is running in the background. Runtime log: $RuntimeLogPath"
+    exit 0
+}
+
+Write-Warning "pythonw.exe was not found in .venv; falling back to the console Python launcher."
+if (-not ($DesktopArgs -contains "--console")) {
+    $DesktopArgs += "--console"
 }
 & $VenvPython @DesktopArgs
 exit $LASTEXITCODE

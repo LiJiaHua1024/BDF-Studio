@@ -457,6 +457,10 @@ def test_start_bat_and_start_ps1_contracts():
         "if errorlevel 1",
         "Gyan.FFmpeg",
         "-m openace.server.app",
+        "OPENACE_CONSOLE_MODE",
+        "pythonw.exe",
+        "--console",
+        'start "OpenACE Studio"',
     ):
         assert token in bat, f"Missing expected token in start.bat: {token}"
 
@@ -474,6 +478,12 @@ def test_start_bat_and_start_ps1_contracts():
         "function Test-PythonCommand",
         "[switch]$NativeFrame",
         "--native-frame",
+        "[switch]$Console",
+        "[switch]$InstallShortcut",
+        "install_desktop_shortcut.py",
+        "pythonw.exe",
+        "Start-Process",
+        "--console",
     ):
         assert token in ps1, f"Missing expected token in start.ps1: {token}"
     assert 'import fastapi, huggingface_hub" *> $null' not in ps1

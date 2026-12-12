@@ -9,7 +9,7 @@
 2. Install OpenACE from the work branch/release artifact according to `README.md`; if testing source, use the same Python version as the packaged app.
 3. Before each pass, set aside the exact commit hash and build artifact hash. Record GPU driver/model if audio/ML inference is also being tested.
 4. Baseline log paths to inspect:
-   - Desktop/server runtime log once M1.2 lands: `data/logs/openace.log`
+   - Canonical desktop/server runtime log: `data/logs/openace.log` (rotated as `openace.log.1`, `.2`, …)
    - Browser/WebView console only when launched with `--debug`
    - Windows Event Viewer only if the process terminates before Python logging initializes
 
@@ -45,3 +45,43 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - `openace-desktop` command used and whether `--native-frame` was set.
 - Screen recording of drag, double-click maximize/restore, subwindow close, and main-window close cleanup.
 - Any Python traceback, console output, or `%APPDATA%/pywebview` WebView cache anomaly.
+
+## M1.2 — silent startup, rotating runtime log, Splash, and shortcuts
+
+Status: **Implemented on the work branch; not manually verified on Windows yet.** Linux unit/API/browser tests validate structure and behavior with fake windows/real uvicorn, but they cannot prove real Windows console suppression, WebView2 visual timing, Explorer integration, or shortcut icon rendering.
+
+### Silent desktop startup and Splash pass
+
+1. Ensure `.venv` and `frontend\dist` are already built, then launch `start.ps1` or `start.bat` with no `--console` / `-Console` option.
+   - Expected: startup uses `.venv\Scripts\pythonw.exe`; no persistent black Python console appears. If the launcher script itself was started from an existing terminal, that terminal may print launcher status and return, but the app must not keep a Python console window open.
+2. Measure/observe the first window.
+   - Expected: a dark OpenACE Studio Splash appears quickly instead of a blank white WebView. It shows the original OpenACE mark, “正在初始化本地引擎与界面…”, a spinner, a draggable frameless surface, and a working close button while initialization is still in progress.
+3. Wait for backend health.
+   - Expected: the same window navigates seamlessly to the normal frameless workstation URL (`/?desktop=1&chrome=frameless`) without opening a second window and without a prolonged white flash.
+4. Optional native-frame combination: repeat with `-NativeFrame` / `--native-frame` and confirm the Splash still appears inside the native-framed window before navigation.
+
+### Runtime logging and diagnostics pass
+
+1. After startup, inspect `data\logs\openace.log` with a UTF-8-capable editor.
+   - Expected: startup, port/chrome mode, backend-health navigation, warnings/errors, and shutdown lines are present with timestamps; Chinese/UTF-8 text is not mojibake. `openace.log.1` and later files are reserved for rotation as size grows.
+2. Launch `start.ps1 -Console` or `start.bat --console`.
+   - Expected: logs are also mirrored into the foreground console for diagnosis; closing the window exits cleanly.
+3. Open Setup / Runtime Diagnostics in the workstation.
+   - Click **View runtime log**. Expected: the tail of `openace.log` appears inside the panel, long logs are explicitly truncated rather than freezing the UI, and a missing log is reported truthfully.
+   - Click **Open log directory**. Expected: Explorer opens `data\logs` (or the configured `OPENACE_DATA_DIR\logs`). If Explorer cannot be opened, the UI reports the error instead of failing silently.
+
+### Shortcut installer pass
+
+1. Run `start.ps1 -InstallShortcut` or `.venv\Scripts\python.exe scripts\install_desktop_shortcut.py`.
+   - Expected: command exits zero and prints JSON containing `uses_pythonw: true` (unless pythonw is genuinely absent), the icon path, working directory, and created shortcut paths.
+2. Inspect both `%USERPROFILE%\Desktop\OpenACE Studio.lnk` and `%APPDATA%\Microsoft\Windows\Start Menu\Programs\OpenACE Studio.lnk`.
+   - Expected: both use the original multi-size OpenACE ICO, target `.venv\Scripts\pythonw.exe`, use arguments equivalent to `-m openace.desktop --host 127.0.0.1 --port 8787`, and have the repository/application directory as working directory.
+3. Launch from the Desktop shortcut.
+   - Expected: no black console appears, Splash shows, the workstation loads, taskbar/icon branding is correct, and closing the main window exits the pythonw/background server process.
+
+### Diagnostic evidence to collect for M1.2
+
+- Screen recording from double-click/shortcut launch through Splash → workstation navigation.
+- `data\logs\openace.log` plus any rotated files after a normal launch, a `-Console` launch, and an intentional failure launch.
+- Screenshots of both shortcut property sheets (Target, Start in, Icon) and the shortcuts as rendered in Explorer/Start Menu.
+- Exact PowerShell/batch command, Windows version/build, and whether terminal startup itself was visible.

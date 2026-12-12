@@ -502,6 +502,13 @@ export const STUDIO_INSPECTOR_ZH_CN: Record<string, string> = {
   // Runtime diagnostics tab
   'Runtime Diagnostics': '运行环境诊断',
   'Refresh': '刷新',
+  'Runtime Log': '运行日志',
+  'View runtime log': '查看运行日志',
+  'Open log directory': '打开日志目录',
+  'Runtime log action failed: {error}': '运行日志操作失败：{error}',
+  'Log file has not been created yet': '日志文件尚未创建',
+  'Showing the last 64 KB of the log': '仅显示日志末尾 64 KB',
+  'Log file is empty': '日志文件为空',
   'Checking environment…': '正在检测运行环境…',
   'Failed to load runtime diagnostics: {error}': '加载运行环境诊断失败：{error}',
   'All Engines Ready': '全部引擎就绪',

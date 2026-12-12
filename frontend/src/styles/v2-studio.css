@@ -3579,6 +3579,92 @@
   word-break: break-word;
 }
 
+.sys-log-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: #17191e;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+
+.sys-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sys-log-head strong {
+  flex: 1 1 auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #f3f5f8;
+}
+
+.sys-log-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.sys-log-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #1a1c22;
+  color: var(--oa-text-secondary);
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sys-log-btn:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.sys-log-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.sys-log-path {
+  color: var(--oa-text-muted);
+  font-size: 9.5px;
+  line-height: 1.35;
+  word-break: break-all;
+}
+
+.sys-log-view {
+  min-width: 0;
+}
+
+.sys-runtime-log-content {
+  margin: 4px 0 0;
+  padding: 7px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: 6px;
+  background: #0e1014;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #b7c2d6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9.5px;
+  line-height: 1.38;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .v2-track-job-status {
   margin-top: 8px;
   padding: 7px 9px;

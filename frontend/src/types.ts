@@ -620,6 +620,14 @@ export interface RuntimeModelStatus {
   installed_voices?: string[]
 }
 
+export interface RuntimeLogTail {
+  path: string
+  exists: boolean
+  size_bytes: number
+  truncated: boolean
+  content: string
+}
+
 export interface RuntimeDiagnostics {
   overall_status: 'ready' | 'degraded' | 'missing_required'
   fixture_mode: boolean

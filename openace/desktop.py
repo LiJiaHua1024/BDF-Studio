@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import html
 import inspect
+import logging
 import os
 import socket
 import sys
@@ -17,6 +19,7 @@ from urllib.parse import quote
 import httpx
 import uvicorn
 
+from openace.core.desktop_logging import configure_desktop_logging
 from openace.core.platform_utils import configure_utf8_stdio
 from openace.core.service_discovery import clear_loopback_discovery, write_loopback_discovery
 from openace.server import app as server_app
@@ -58,6 +61,215 @@ _DARK_CAPTION_COLORREF = 0x00151110
 _DARK_TEXT_COLORREF = 0x00E8ECF0
 _DARK_BORDER_COLORREF = 0x002E2623
 _SWP_FRAMECHANGED_FLAGS = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020
+
+logger = logging.getLogger("openace.desktop")
+
+
+def desktop_icon_svg_markup() -> str:
+    """Return the bundled clean-room OpenACE SVG for embedding in the local splash page."""
+    icon = Path(__file__).resolve().parent / "resources" / "icons" / "openace.svg"
+    try:
+        return icon.read_text(encoding="utf-8")
+    except OSError:
+        return (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" aria-hidden="true">'
+            '<rect x="3" y="3" width="58" height="58" rx="16" fill="#151923" stroke="#425071" stroke-width="2"/>'
+            '<path d="M15 39C20 27 23 21 27 21C32 21 34 34 39 34C44 34 45 26 50 26" fill="none" stroke="#6f96ff" stroke-width="5" stroke-linecap="round"/>'
+            '</svg>'
+        )
+
+
+def _splash_page(
+    *,
+    status_zh: str,
+    status_en: str,
+    error: str | None = None,
+    log_path: str | Path | None = None,
+) -> str:
+    escaped_error = html.escape(error or "")
+    escaped_log = html.escape(str(log_path or ""))
+    error_block = ""
+    spinner = '<div class="splash-spinner" aria-hidden="true"></div>'
+    if error is not None:
+        spinner = ""
+        log_line = f'<div class="splash-log-path">日志 / Log: <code>{escaped_log}</code></div>' if log_path else ""
+        error_block = (
+            '<div class="splash-error" role="alert">'
+            '<strong>初始化失败 / Initialization failed</strong>'
+            f'<pre>{escaped_error}</pre>'
+            '</div>'
+            f'{log_line}'
+        )
+    markup = desktop_icon_svg_markup()
+    return f'''<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenACE Studio</title>
+<style>
+html, body {{
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #101115;
+  color: #e8edf8;
+  font-family: "Inter", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}}
+.openace-splash {{
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 13px;
+  padding: 42px;
+  position: relative;
+  user-select: none;
+  background:
+    radial-gradient(circle at 50% 33%, rgba(82, 116, 255, 0.15), transparent 34%),
+    linear-gradient(180deg, #13141a 0%, #0e0f12 100%);
+}}
+.openace-splash-hero {{
+  display: contents;
+  cursor: move;
+}}
+.openace-splash-mark {{
+  width: 74px;
+  height: 74px;
+  filter: drop-shadow(0 10px 28px rgba(50, 86, 220, 0.34));
+}}
+.openace-splash-mark svg {{
+  width: 74px;
+  height: 74px;
+  display: block;
+}}
+.openace-splash h1 {{
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  font-weight: 700;
+}}
+.openace-splash-status-zh {{
+  margin: 0;
+  color: #cdd7ef;
+  font-size: 14px;
+}}
+.openace-splash-status-en {{
+  margin: -6px 0 0;
+  color: #758096;
+  font-size: 11px;
+}}
+.splash-spinner {{
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2px solid rgba(116, 146, 255, 0.18);
+  border-top-color: #7ba0ff;
+  animation: openace-splash-spin 0.9s linear infinite;
+}}
+.splash-close {{
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 31px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: #9aa6bb;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}}
+.splash-close:hover {{
+  color: #ffffff;
+  background: rgba(220, 38, 38, 0.86);
+  border-color: rgba(248, 113, 113, 0.72);
+}}
+.splash-error {{
+  max-width: 650px;
+  max-height: 38vh;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 10px;
+  background: rgba(90, 22, 28, 0.38);
+  color: #ffd7d7;
+  font-size: 12px;
+  cursor: default;
+  user-select: text;
+}}
+.splash-error pre {{
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 8px 0 0;
+  font: 11px/1.45 "Cascadia Mono", "Consolas", monospace;
+}}
+.splash-log-path {{
+  max-width: 700px;
+  color: #8792a8;
+  font-size: 11px;
+  word-break: break-all;
+  cursor: default;
+  user-select: text;
+}}
+.splash-log-path code {{
+  color: #c8d3ed;
+}}
+@keyframes openace-splash-spin {{
+  to {{ transform: rotate(360deg); }}
+}}
+</style>
+</head>
+<body>
+<main class="openace-splash">
+  <button type="button" class="splash-close" aria-label="Close" onclick="openaceSplashClose()">×</button>
+  <div class="openace-splash-hero pywebview-drag-region">
+    <div class="openace-splash-mark" aria-hidden="true">{markup}</div>
+    <h1>OpenACE Studio</h1>
+    <p class="openace-splash-status-zh">{html.escape(status_zh)}</p>
+    <p class="openace-splash-status-en">{html.escape(status_en)}</p>
+    {spinner}
+  </div>
+  {error_block}
+</main>
+<script>
+function openaceSplashClose() {{
+  var api = window.pywebview && window.pywebview.api;
+  if (api && typeof api.close_current_window === 'function') {{
+    api.close_current_window();
+    return;
+  }}
+  window.close();
+}}
+</script>
+</body>
+</html>'''
+
+
+def desktop_splash_html() -> str:
+    """Instant local loading page shown while the embedded backend becomes healthy."""
+    return _splash_page(
+        status_zh="正在初始化本地引擎与界面…",
+        status_en="Initializing the local engine and interface…",
+    )
+
+
+def desktop_error_html(error: str, log_path: str | Path | None = None) -> str:
+    """Failure page shown inside the already-open window when backend startup fails."""
+    return _splash_page(
+        status_zh="本地引擎未能完成初始化",
+        status_en="The local engine could not finish initializing",
+        error=error,
+        log_path=log_path,
+    )
+
 
 
 def frameless_chrome_enabled(native_frame: bool = False, environ: Mapping[str, str] | None = None) -> bool:
@@ -233,6 +445,26 @@ def _resolve_listen_port(host: str, preferred_port: int, *, strict_port: bool = 
         return int(free_sock.getsockname()[1])
 
 
+def _wait_for_initial_document_ready(window: Any, timeout: float = 4.0, paint_settle: float = 0.12) -> None:
+    """Let the inline Splash document load/paint before replacing it with the workstation URL.
+
+    pywebview's ``shown`` event can precede WebView2 document rendering. Waiting for the first
+    ``loaded`` event prevents a fast local backend from cancelling the inline Splash before it
+    ever becomes visible; the short settle time gives the compositor a chance to present one
+    dark frame. The bounded wait avoids trapping error handling if a platform never emits the
+    event for inline HTML.
+    """
+    loaded_event = getattr(getattr(window, "events", None), "loaded", None)
+    wait = getattr(loaded_event, "wait", None)
+    if not callable(wait):
+        return
+    try:
+        if wait(timeout):
+            time.sleep(max(0.0, paint_settle))
+    except Exception:
+        logger.debug("Initial Splash document readiness wait failed", exc_info=True)
+
+
 def _wait_server_ready(base_url: str, server_thread: threading.Thread, timeout_s: float = 15.0) -> None:
     deadline = time.monotonic() + timeout_s
     health_url = f"{base_url}/api/health"
@@ -246,6 +478,37 @@ def _wait_server_ready(base_url: str, server_thread: threading.Thread, timeout_s
         except Exception:
             time.sleep(0.1)
     raise RuntimeError(f"OpenACE backend did not respond at {health_url} within {timeout_s:.1f}s")
+
+
+def _load_error_page(window: Any, error: str, log_path: str | Path) -> None:
+    try:
+        window.load_html(desktop_error_html(error, log_path))
+    except Exception:
+        logger.exception("Unable to render desktop startup error page")
+
+
+def _navigate_to_app_when_ready(
+    window: Any,
+    app_url: str,
+    server_thread: threading.Thread,
+    base_url: str,
+    log_path: str | Path,
+) -> None:
+    """Replace the instant splash page with the real app only after backend health succeeds."""
+    try:
+        _wait_server_ready(base_url, server_thread)
+    except Exception as exc:
+        logger.exception("OpenACE backend failed before the desktop shell became ready")
+        _wait_for_initial_document_ready(window)
+        _load_error_page(window, str(exc), log_path)
+        return
+    try:
+        _wait_for_initial_document_ready(window)
+        window.load_url(app_url)
+        logger.info("Desktop backend healthy; navigated main window to %s", app_url)
+    except Exception as exc:
+        logger.exception("OpenACE desktop window failed to navigate to the healthy backend")
+        _load_error_page(window, str(exc), log_path)
 
 
 class DesktopBridge:
@@ -566,18 +829,7 @@ def _fallback_to_web(reason: str, host: str, port: int, open_browser: bool) -> i
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    configure_utf8_stdio()
-    parser = argparse.ArgumentParser(prog="openace-desktop")
-    parser.add_argument("--host", default=os.environ.get("OPENACE_HOST", "127.0.0.1"))
-    parser.add_argument("--port", type=int, default=int(os.environ.get("OPENACE_PORT", "8787")))
-    parser.add_argument("--strict-port", action="store_true")
-    parser.add_argument("--web", action="store_true", help="run plain web server instead of desktop WebView")
-    parser.add_argument("--native-frame", action="store_true", help="use the native OS titlebar instead of frameless OpenACE chrome")
-    parser.add_argument("--open-browser", action="store_true")
-    parser.add_argument("--debug", action="store_true")
-    args, _ = parser.parse_known_args(argv)
-
+def _main_inner(args: argparse.Namespace, log_path: Path) -> int:
     if args.web or os.environ.get("OPENACE_WEB") == "1":
         return _fallback_to_web("Web mode requested", args.host, args.port, args.open_browser)
 
@@ -588,38 +840,99 @@ def main(argv: list[str] | None = None) -> int:
     if webview is None:
         return _fallback_to_web("pywebview is not installed (install with `pip install -e .[desktop]`)", args.host, args.port, args.open_browser)
 
-    listen_port = _resolve_listen_port(args.host, args.port, strict_port=args.strict_port)
     connect = _connect_host(args.host)
-    base_url = f"http://{connect}:{listen_port}"
     frameless = frameless_chrome_enabled(args.native_frame)
-    manager = DesktopWindowManager(base_url, server_app.event_bus, webview_module=webview, frameless=frameless)
-    server_app.set_desktop_window_manager(manager)
-
-    config = uvicorn.Config(server_app.app, host=args.host, port=listen_port, log_level="warning")
-    server = uvicorn.Server(config)
-    server_thread = threading.Thread(target=server.run, daemon=True, name="openace-desktop-server")
-    server_thread.start()
-    write_loopback_discovery(args.host, listen_port)
+    base_url = f"http://{connect}:{args.port}"
+    manager: DesktopWindowManager | None = None
+    server: uvicorn.Server | None = None
+    server_thread: threading.Thread | None = None
+    startup_error: Exception | None = None
 
     try:
-        _wait_server_ready(base_url, server_thread)
+        listen_port = _resolve_listen_port(args.host, args.port, strict_port=args.strict_port)
+        base_url = f"http://{connect}:{listen_port}"
+        manager = DesktopWindowManager(base_url, server_app.event_bus, webview_module=webview, frameless=frameless)
+        server_app.set_desktop_window_manager(manager)
+
+        config = uvicorn.Config(server_app.app, host=args.host, port=listen_port, log_level="warning")
+        server = uvicorn.Server(config)
+        server_thread = threading.Thread(target=server.run, daemon=True, name="openace-desktop-server")
+        server_thread.start()
+        write_loopback_discovery(args.host, listen_port)
+        logger.info("OpenACE desktop backend starting on %s (chrome=%s)", base_url, manager.window_chrome)
+    except Exception as exc:
+        startup_error = exc
+        logger.exception("OpenACE desktop backend failed before the main window opened")
+        if manager is None:
+            manager = DesktopWindowManager(base_url, server_app.event_bus, webview_module=webview, frameless=frameless)
+            server_app.set_desktop_window_manager(manager)
+
+    navigation_thread: threading.Thread | None = None
+    try:
+        initial_html = (
+            desktop_splash_html()
+            if startup_error is None
+            else desktop_error_html(str(startup_error), log_path)
+        )
         main_window = manager.create_window(
             title="OpenACE Studio",
-            url=manager.main_window_url(),
+            html=initial_html,
             width=1440,
             height=900,
             min_size=(1060, 680),
             background_color="#101115",
         )
         manager.attach_main_window(main_window)
+        if startup_error is None and server_thread is not None:
+            app_url = manager.main_window_url()
+            navigation_thread = threading.Thread(
+                target=_navigate_to_app_when_ready,
+                args=(main_window, app_url, server_thread, base_url, log_path),
+                daemon=True,
+                name="openace-desktop-navigation",
+            )
+            navigation_thread.start()
         webview.start(**_webview_start_kwargs(webview, debug=args.debug, icon_path=desktop_icon_path()))
     finally:
+        if navigation_thread is not None:
+            navigation_thread.join(timeout=1.0)
         manager.close_all_subwindows()
         server_app.set_desktop_window_manager(None)
-        server.should_exit = True
-        server_thread.join(timeout=4.0)
+        if server is not None:
+            server.should_exit = True
+        if server_thread is not None:
+            server_thread.join(timeout=4.0)
         clear_loopback_discovery()
+        logger.info("OpenACE desktop backend stopped")
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    configure_utf8_stdio()
+    parser = argparse.ArgumentParser(prog="openace-desktop")
+    parser.add_argument("--host", default=os.environ.get("OPENACE_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("OPENACE_PORT", "8787")))
+    parser.add_argument("--strict-port", action="store_true")
+    parser.add_argument("--web", action="store_true", help="run plain web server instead of desktop WebView")
+    parser.add_argument("--native-frame", action="store_true", help="use the native OS titlebar instead of frameless OpenACE chrome")
+    parser.add_argument("--console", action="store_true", help="mirror runtime logs to the current console for diagnostics")
+    parser.add_argument("--open-browser", action="store_true")
+    parser.add_argument("--debug", action="store_true")
+    args, _ = parser.parse_known_args(argv)
+
+    stderr_is_console = False
+    try:
+        stderr_is_console = bool(sys.stderr is not None and sys.stderr.isatty())
+    except Exception:
+        stderr_is_console = False
+    console_logging = bool(args.console or args.debug or stderr_is_console)
+    with configure_desktop_logging(console=console_logging) as log_session:
+        logger.info("OpenACE desktop launcher starting; runtime log: %s", log_session.log_path)
+        try:
+            return _main_inner(args, log_session.log_path)
+        except Exception:
+            logger.exception("OpenACE desktop launcher failed")
+            raise
 
 
 if __name__ == "__main__":

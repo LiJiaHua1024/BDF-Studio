@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from openace.desktop import desktop_error_html, desktop_splash_html
 from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -94,6 +95,40 @@ def _layout_metrics(page) -> dict:
     })()""")
 
 
+def test_desktop_splash_and_error_pages_render_without_overflow():
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+        try:
+            pages = [
+                ("splash_loading", desktop_splash_html()),
+                ("splash_error", desktop_error_html("backend <boom>\n traceback details", "data/logs/openace.log")),
+            ]
+            for name, html in pages:
+                page = browser.new_page(viewport={"width": 720, "height": 520})
+                page.set_content(html)
+                metrics = page.evaluate("""(() => ({
+                  horizontalOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                  dragRegion: Boolean(document.querySelector('.openace-splash-hero.pywebview-drag-region')),
+                  closeInsideDrag: Boolean(document.querySelector('.pywebview-drag-region .splash-close')),
+                  errorOutsideDrag: Boolean(document.querySelector('.pywebview-drag-region .splash-error')),
+                }))()""")
+                assert metrics == {
+                    "horizontalOverflow": 0,
+                    "dragRegion": True,
+                    "closeInsideDrag": False,
+                    "errorOutsideDrag": False,
+                }, metrics
+                page.screenshot(path=str(ARTIFACTS / f"{name}.png"), full_page=True)
+                page.close()
+        finally:
+            browser.close()
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_frameless_desktop_chrome_controls_and_compact_layout(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -173,6 +208,9 @@ def test_frameless_subwindow_chrome_replaces_legacy_close_topbar(tmp_path):
     chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
+    log_dir = tmp_path / "data" / "logs"
+    log_dir.mkdir(parents=True)
+    (log_dir / "openace.log").write_text("桌面运行日志 UTF-8\nsecond runtime line\n", encoding="utf-8")
     server, base = _start_server(tmp_path)
     try:
         httpx.post(f"{base}/api/projects", json={"title": "Desktop Subwindow QA"})
@@ -190,6 +228,23 @@ def test_frameless_subwindow_chrome_replaces_legacy_close_topbar(tmp_path):
                 page.locator(".desktop-window-control-close").click()
                 page.wait_for_function("window.__openaceWindowCalls.includes('close')")
                 page.close()
+
+                setup = browser.new_page(viewport={"width": 720, "height": 680})
+                setup.add_init_script(PYWEBVIEW_CONTROL_MOCK)
+                setup.goto(f"{base}/?desktop=1&window=setup&chrome=frameless", wait_until="networkidle")
+                setup.wait_for_selector(".sys-log-view-btn", timeout=8000)
+                assert setup.locator(".sys-log-open-dir-btn").count() == 1
+                setup.locator(".sys-log-view-btn").click()
+                setup.wait_for_selector(".sys-runtime-log-content", timeout=5000)
+                assert "桌面运行日志 UTF-8" in setup.locator(".sys-runtime-log-content").inner_text()
+                setup_metrics = setup.evaluate("""(() => ({
+                  horizontalOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                  logButtons: document.querySelectorAll('.sys-log-btn').length,
+                }))()""")
+                assert setup_metrics["horizontalOverflow"] == 0, setup_metrics
+                assert setup_metrics["logButtons"] == 2, setup_metrics
+                setup.screenshot(path=str(ARTIFACTS / "frameless_setup_runtime_log.png"), full_page=True)
+                setup.close()
             finally:
                 browser.close()
     finally:

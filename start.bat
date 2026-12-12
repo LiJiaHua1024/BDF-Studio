@@ -75,10 +75,13 @@ if errorlevel 1 (
 )
 
 set "OPENACE_WEB_MODE=0"
+set "OPENACE_CONSOLE_MODE=0"
 if "%OPENACE_WEB%"=="1" set "OPENACE_WEB_MODE=1"
 for %%A in (%*) do (
   if /I "%%~A"=="--web" set "OPENACE_WEB_MODE=1"
   if /I "%%~A"=="--open-browser" set "OPENACE_WEB_MODE=1"
+  if /I "%%~A"=="--console" set "OPENACE_CONSOLE_MODE=1"
+  if /I "%%~A"=="/console" set "OPENACE_CONSOLE_MODE=1"
 )
 
 if "%OPENACE_WEB_MODE%"=="1" (
@@ -93,7 +96,25 @@ if errorlevel 1 (
   ".venv\Scripts\python.exe" -m pip install -e ".[desktop]" >nul 2>&1
 )
 
-".venv\Scripts\python.exe" -m openace.desktop %*
+if "%OPENACE_CONSOLE_MODE%"=="1" (
+  ".venv\Scripts\python.exe" -m openace.desktop --console %*
+  if errorlevel 1 goto :fail
+  exit /b 0
+)
+
+if exist ".venv\Scripts\pythonw.exe" (
+  echo [OpenACE] Starting desktop silently with pythonw.exe...
+  if defined OPENACE_DATA_DIR (
+    echo [OpenACE] Runtime log: %OPENACE_DATA_DIR%\logs\openace.log
+  ) else (
+    echo [OpenACE] Runtime log: %CD%\data\logs\openace.log
+  )
+  start "OpenACE Studio" /D "%CD%" ".venv\Scripts\pythonw.exe" -m openace.desktop %*
+  exit /b 0
+)
+
+echo [OpenACE] Warning: pythonw.exe was not found in .venv; using the console Python launcher.
+".venv\Scripts\python.exe" -m openace.desktop --console %*
 if errorlevel 1 goto :fail
 exit /b 0
 

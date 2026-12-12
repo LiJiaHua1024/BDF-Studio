@@ -40,6 +40,7 @@ class _FakeWebViewWindow:
         self.kwargs = kwargs
         self.title = kwargs.get("title", "")
         self.url = kwargs.get("url", "")
+        self.html = kwargs.get("html", "")
         self.events = SimpleNamespace(closed=_EventSlot(), shown=_EventSlot())
         self.restored = 0
         self.shown = 0
@@ -73,6 +74,9 @@ class _FakeWebViewWindow:
     def load_url(self, url: str) -> None:
         self.url = url
         self.loaded_urls.append(url)
+
+    def load_html(self, html: str) -> None:
+        self.html = html
 
     def set_title(self, title: str) -> None:
         self.title = title
@@ -263,7 +267,9 @@ def test_desktop_icon_resources_exist_and_have_valid_container_magic():
     assert int.from_bytes(ico_bytes[4:6], "little") >= 3
 
 
-def test_desktop_main_window_creation_honors_frameless_default_and_native_fallback():
+def test_desktop_main_window_creation_honors_frameless_default_and_native_fallback(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
+
     class _StartWebView(_FakeWebViewModule):
         def __init__(self) -> None:
             super().__init__()
@@ -296,7 +302,8 @@ def test_desktop_main_window_creation_honors_frameless_default_and_native_fallba
     frameless_main = frameless_wv.created[0]
     assert frameless_main.kwargs["frameless"] is True
     assert frameless_main.kwargs["easy_drag"] is False
-    assert frameless_main.url == "http://127.0.0.1:8899/?desktop=1&chrome=frameless"
+    assert "正在初始化本地引擎与界面" in frameless_main.kwargs["html"]
+    assert frameless_main.loaded_urls == ["http://127.0.0.1:8899/?desktop=1&chrome=frameless"]
     assert Path(frameless_wv.start_calls[0]["icon"]).name in {"openace.png", "openace.ico"}
 
     native_wv = _StartWebView()
@@ -304,10 +311,129 @@ def test_desktop_main_window_creation_honors_frameless_default_and_native_fallba
     native_main = native_wv.created[0]
     assert native_main.kwargs["frameless"] is False
     assert native_main.kwargs["easy_drag"] is False
-    assert native_main.url == "http://127.0.0.1:8899/?desktop=1&chrome=native"
+    assert native_main.loaded_urls == ["http://127.0.0.1:8899/?desktop=1&chrome=native"]
 
 
-def test_desktop_main_web_and_missing_webview_fallback():
+def test_desktop_main_prewindow_startup_failure_stays_visible_with_log_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
+
+    class _ImmediateStartWebView(_FakeWebViewModule):
+        def start(self, debug=False, icon=None):
+            pass
+
+    fake_wv = _ImmediateStartWebView()
+    with (
+        patch.object(desktop, "_has_graphical_display", return_value=True),
+        patch.object(desktop, "_load_webview", return_value=fake_wv),
+        patch.object(desktop, "_resolve_listen_port", side_effect=OSError("strict port <busy>")),
+        patch.object(desktop, "write_loopback_discovery", return_value=None),
+        patch.object(desktop, "clear_loopback_discovery", return_value=None),
+    ):
+        assert desktop.main(["--host", "127.0.0.1", "--port", "8899", "--strict-port"]) == 0
+
+    main_window = fake_wv.created[0]
+    assert "初始化失败" in main_window.kwargs["html"]
+    assert "strict port &lt;busy&gt;" in main_window.kwargs["html"]
+    assert "openace.log" in main_window.kwargs["html"]
+    assert main_window.loaded_urls == []
+    log_text = (tmp_path / "data" / "logs" / "openace.log").read_text(encoding="utf-8")
+    assert "failed before the main window opened" in log_text
+    assert "strict port <busy>" in log_text
+
+
+def test_desktop_main_splash_navigates_after_real_uvicorn_health(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
+    port = _free_port()
+
+    class _BlockingWebView(_FakeWebViewModule):
+        def __init__(self) -> None:
+            super().__init__()
+            self.start_calls: list[dict] = []
+
+        def start(self, debug=False, icon=None):
+            self.start_calls.append({"debug": debug, "icon": icon})
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                if self.created and self.created[0].loaded_urls:
+                    return
+                time.sleep(0.02)
+            raise RuntimeError("fake desktop window was not navigated after backend health")
+
+    fake_wv = _BlockingWebView()
+    with (
+        patch.object(desktop, "_has_graphical_display", return_value=True),
+        patch.object(desktop, "_load_webview", return_value=fake_wv),
+    ):
+        assert desktop.main(["--host", "127.0.0.1", "--port", str(port), "--strict-port"]) == 0
+
+    main_window = fake_wv.created[0]
+    app_url = f"http://127.0.0.1:{port}/?desktop=1&chrome=frameless"
+    assert "正在初始化本地引擎与界面" in main_window.kwargs["html"]
+    assert main_window.loaded_urls == [app_url]
+    log_path = tmp_path / "data" / "logs" / "openace.log"
+    assert log_path.exists()
+    log_text = log_path.read_text(encoding="utf-8")
+    assert "OpenACE desktop launcher starting" in log_text
+    assert "Desktop backend healthy; navigated main window" in log_text
+
+
+def test_splash_and_startup_error_pages_have_desktop_chrome_escape_hatch():
+    splash = desktop.desktop_splash_html()
+    assert "正在初始化本地引擎与界面" in splash
+    assert "pywebview-drag-region" in splash
+    assert "close_current_window" in splash
+    assert "<svg" in splash
+
+    fake_window = _FakeWebViewWindow()
+    dead_thread = SimpleNamespace(is_alive=lambda: False)
+    with patch.object(desktop, "_wait_server_ready", side_effect=RuntimeError("backend <boom>")):
+        desktop._navigate_to_app_when_ready(
+            fake_window,
+            "http://127.0.0.1:8899/?desktop=1&chrome=frameless",
+            dead_thread,
+            "http://127.0.0.1:8899",
+            "data/logs/openace.log",
+        )
+    assert "初始化失败" in fake_window.html
+    assert "backend &lt;boom&gt;" in fake_window.html
+    assert "data/logs/openace.log" in fake_window.html
+    assert fake_window.loaded_urls == []
+
+
+def test_navigation_waits_for_initial_splash_document_before_loading_app():
+    fake_window = _FakeWebViewWindow()
+
+    class _LoadedEvent:
+        def __init__(self) -> None:
+            self.timeout = None
+
+        def wait(self, timeout):
+            self.timeout = timeout
+            assert fake_window.loaded_urls == []
+            return True
+
+    loaded_event = _LoadedEvent()
+    fake_window.events = SimpleNamespace(loaded=loaded_event)
+    sleeps: list[float] = []
+    dead_thread = SimpleNamespace(is_alive=lambda: True)
+    with (
+        patch.object(desktop, "_wait_server_ready", return_value=None),
+        patch.object(desktop.time, "sleep", side_effect=lambda seconds: sleeps.append(seconds)),
+    ):
+        desktop._navigate_to_app_when_ready(
+            fake_window,
+            "http://127.0.0.1:8899/?desktop=1&chrome=frameless",
+            dead_thread,
+            "http://127.0.0.1:8899",
+            "data/logs/openace.log",
+        )
+    assert loaded_event.timeout == 4.0
+    assert sleeps == [0.12]
+    assert fake_window.loaded_urls == ["http://127.0.0.1:8899/?desktop=1&chrome=frameless"]
+
+
+def test_desktop_main_web_and_missing_webview_fallback(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
     with patch.object(server_app, "run") as run_server:
         assert desktop.main(["--web", "--host", "127.0.0.1", "--port", "8899"]) == 0
     run_server.assert_called_once_with(["--host", "127.0.0.1", "--port", "8899"])

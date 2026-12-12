@@ -136,7 +136,15 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1 -Web -OpenBrowser
 # Optional native Windows titlebar fallback instead of the frameless OpenACE strip:
 powershell -ExecutionPolicy Bypass -File .\start.ps1 -NativeFrame
 # Equivalent advanced override: set OPENACE_NATIVE_FRAME=1 before launch.
+# Foreground diagnostic mode when troubleshooting startup:
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -Console
+# Install per-user Desktop + Start Menu shortcuts that launch silently with pythonw.exe:
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -InstallShortcut
+# The shortcut installer can also be inspected/run directly:
+.venv\Scripts\python.exe scripts\install_desktop_shortcut.py --dry-run
 ```
+
+Desktop mode starts silently through `pythonw.exe` when the environment is ready, shows an instant dark Splash page while the local engine becomes healthy, and writes rotating UTF-8 runtime logs to `data\logs\openace.log` (`openace.log.1` and later are rotated backups). Use `start.bat --console` or `start.ps1 -Console` for a foreground diagnostic console. The Setup / Runtime Diagnostics panel also includes **View runtime log** and **Open log directory** actions.
 
 In browser mode, open **<http://127.0.0.1:8787>**.
 

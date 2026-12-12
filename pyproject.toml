@@ -52,6 +52,7 @@ openace-tool = "openace.cli:main"
 openace-mcp = "openace.mcp_server:main"
 openace-server = "openace.server.app:run"
 openace-desktop = "openace.desktop:main"
+openace-install-shortcut = "openace.core.desktop_shortcut:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["openace"]

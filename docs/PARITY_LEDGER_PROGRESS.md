@@ -9,7 +9,7 @@
 | Item | Status | Commit | Validation evidence | Windows / GPU truth boundary |
 |---|---|---|---|---|
 | M1.1 Frameless dark desktop chrome, custom window controls, original icon | Implemented — automated Linux validation green | `c1adc88` | Ruff green; frontend `npm test`/`tsc`/Vite build green; `tests/test_desktop_shell.py` unit/API tests green; `tests/test_desktop_chrome_e2e.py` Chromium frameless/native/subwindow/layout/control tests green; 71-test taskbook regression set green. Wheel inspection confirms `openace/resources/icons/openace.{svg,png,ico}` packaged. | Real Windows WebView2 drag, maximize/restore, close/taskbar/icon behavior is **not** physically verified on this Linux host and remains manual-checklist work. |
-| M1.2 Silent Windows startup, rotating log, splash, shortcut installer | Not started | — | — | Requires real Windows manual verification. |
+| M1.2 Silent Windows startup, rotating log, splash, shortcut installer | Implemented — automated Linux validation green; Windows manual pass pending | M1.2 implementation commit on this branch | Ruff green; frontend `npm test`/`tsc`/Vite build green; desktop runtime/shell/API/browser regression selection green; wheel inspection confirms runtime modules/icons/entry point packaged. | Real Windows `pythonw.exe` console suppression, WebView2 first-frame timing/drag, Explorer/Start Menu shortcut rendering, taskbar behavior, and file-manager opening are **not** physically verified on this Linux host and remain manual-checklist work. |
 | M1.3 Window geometry/subwindow state persistence | Not started | — | — | Requires real Windows/multi-monitor manual verification. |
 | M1.4 Native dialogs, reveal-in-folder, dirty-close guard, update check | Not started | — | — | Requires real Windows manual verification. |
 | M2.1–M5.2 | Not started | — | — | See milestone-specific rows when opened. |
@@ -55,6 +55,42 @@ Automated validation run on this Linux host:
 - pywebview 6.2.1 was inspected locally: `create_window` accepts `frameless`/`easy_drag`, `start` accepts `icon`, and its frameless drag-region script uses delegated `document.body` handling that re-queries `.pywebview-drag-region` on each mousedown, so React-rendered drag regions are still covered when `easy_drag=False` disables whole-window dragging.
 
 Truth boundary: this host has no display backend and no Windows/WebView2 runtime. Native drag movement, native taskbar/icon behavior, real maximize/minimize/restore events, high-DPI Windows rendering, and actual subwindow cleanup must be manually verified with `docs/windows_verification_checklist.md` before being claimed as Windows-passed.
+
+## M1.2 implementation specification (opened and completed 2026-12-12)
+
+**Observed baseline gap.** Desktop mode was launched through console Python from both Windows launchers, so a persistent black console could remain visible; stdout/stderr and startup failures had no canonical durable rotating log; the main window was created directly at the final URL and could expose a blank/white WebView while uvicorn and the frontend were still initializing; startup failure details could vanish entirely under `pythonw.exe`; and no per-user shortcut installer existed for the new OpenACE icon.
+
+**Intended behavior.**
+
+1. Canonical desktop runtime logging lives at `OPENACE_DATA_DIR/logs/openace.log` (default `data/logs/openace.log`), is UTF-8, rotates by size with bounded backups, captures stdout/stderr and uncaught main/thread exceptions, and mirrors to a console only in explicit diagnostic mode.
+2. `start.ps1` / `start.bat` prefer `.venv\Scripts\pythonw.exe` once the environment is ready, while `start.ps1 -Console` and `start.bat --console` retain a foreground diagnostic console. `pythonw` absence falls back loudly to console Python rather than failing silently.
+3. The first desktop window immediately displays a local branded dark Splash document. The shell waits for backend `/api/health` and for the inline Splash document's first load/paint opportunity before navigating the same window to the real workstation URL. Backend-thread failure, health timeout, navigation failure, and pre-window failures such as strict-port conflicts render an escaped bilingual error page with the log path instead of disappearing.
+4. Setup / Runtime Diagnostics exposes truthful runtime-log tail viewing (bounded to avoid UI freezes) and a server-mediated button that opens only the canonical log directory in the platform file manager.
+5. A Windows-only per-user shortcut installer creates Desktop and Start Menu `.lnk` files targeting `pythonw.exe -m openace.desktop`, using the original multi-size OpenACE ICO, correct working directory, Unicode/apostrophe-safe PowerShell quoting, encoded UTF-16LE PowerShell invocation, dry-run/JSON output, a source script wrapper, and the packaged `openace-install-shortcut` entry point.
+
+## M1.2 completion evidence (2026-12-12)
+
+Implemented pieces:
+
+- `openace/core/desktop_logging.py` now owns the rotating UTF-8 runtime log session (2 MiB current file plus four rotating backups by default), line-buffered stdout/stderr capture, uncaught exception hooks, optional console mirroring, safe stream/handler restoration for embedding/tests, bounded log-tail reads, and shell-free platform directory opening. `openace.desktop` initializes this before startup work and enables console mirroring for `--console`, `--debug`, or an already-attached TTY.
+- `openace/desktop.py` now creates the main window on an inline dark bilingual Splash using the original OpenACE vector mark, exposes a close control outside the pywebview drag ancestry, waits for uvicorn health before same-window navigation, waits briefly for initial document load/paint so a fast local backend cannot cancel the Splash before its first dark frame, and renders escaped startup/navigation failures with the canonical log path. Even strict-port/pre-window failures now keep the branded error window alive instead of vanishing under `pythonw`.
+- `start.ps1` gained `-Console` and `-InstallShortcut`; when ready it launches hidden `pythonw.exe`, performs an early-exit check, prints the runtime-log path, and falls back to console Python with a warning. `start.bat` gained `--console`/`/console` detection, silent `pythonw.exe` launch, runtime-log path output, UTF-8-safe CRLF preservation, and the same console fallback.
+- `/api/system/log` returns canonical log metadata plus at most a 64 KiB UTF-8 tail; `/api/system/log/open-directory` accepts no user path and opens only the configured log directory, returning actionable 503 errors when no file manager is available. The Setup diagnostics panel adds compact **View runtime log** / **Open log directory** actions, a scrollable truthfully truncated log view, Chinese translations, and no horizontal overflow in the 720px setup subwindow.
+- `openace/core/desktop_shortcut.py`, `scripts/install_desktop_shortcut.py`, and the packaged `openace-install-shortcut` console script implement Windows COM shortcut creation through UTF-16LE-encoded PowerShell, prefer sibling `pythonw.exe`, use `openace.ico`, support Desktop/Start Menu toggles and dry-run JSON, fail loudly off Windows unless dry-run is requested, and cover Unicode/apostrophe path quoting.
+- `README.md` documents silent startup, console diagnosis, runtime-log locations/UI actions, and shortcut installation; `docs/windows_verification_checklist.md` now has a real-machine M1.2 pass for silent startup, Splash timing, logging, diagnostics, shortcut properties, icons, and cleanup.
+
+Automated validation run on this Linux host:
+
+- `.venv/bin/ruff check openace scripts tests` — passed.
+- `cd frontend && npm test && npx tsc --noEmit && npm run build` — passed (16 Node structural tests; production Vite build succeeded).
+- Taskbook regression selection covering desktop runtime, desktop shell, desktop browser chrome/Splash/diagnostics, bootstrap install API, Windows portability, runtime diagnostics, Studio demo, visual alignment, i18n, and voice-library canvas — **87 passed** in 80.47s. The final expanded `tests/test_desktop_runtime.py` file (adding the explicit console-mirroring case) separately passed **11/11**.
+- `tests/test_desktop_shell.py` includes a real in-process uvicorn health/navigation integration pass with a fake pywebview window; it verifies initial Splash HTML, same-window navigation to the frameless URL, and actual runtime-log lines. A separate strict-port/pre-window failure test verifies the error page and durable log rather than silent disappearance.
+- `tests/test_desktop_chrome_e2e.py` verifies rendered Splash/error documents in headless Chromium with zero horizontal overflow, a drag region that does not contain close/error controls, runtime-log viewing in the 720px setup subwindow, and the existing frameless/native control regression.
+- `tests/test_desktop_runtime.py` verifies UTF-8 rotation/stdio capture/restoration, explicit console mirroring, bounded Unicode log tails, API open-directory success/failure, shortcut dry-run/CLI JSON, encoded PowerShell roundtrips, fake-COM result parsing, off-Windows loud failure, and Unicode/apostrophe path escaping.
+- `uv build --wheel` inspection confirmed `openace/core/desktop_logging.py`, `openace/core/desktop_shortcut.py`, the original SVG/ICO resources, and the `openace-install-shortcut` entry point are packaged.
+
+Truth boundary: this host cannot physically verify a black-console-free Windows launch, WebView2 first-frame timing/compositor behavior, native Splash dragging/close hit-testing, taskbar/icon rendering, Explorer/Start Menu `.lnk` creation, or Windows file-manager opening. Those remain explicit manual items in `docs/windows_verification_checklist.md`; no Windows pass is claimed here.
+
 
 ## M6 find/fix inbox
 

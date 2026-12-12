@@ -58,6 +58,11 @@ from openace.core.chords import (
 )
 from openace.core.consolidation import consolidate_project_clips, consolidate_track_clips
 from openace.core.demo_projects import build_studio_demo_project
+from openace.core.desktop_logging import (
+    desktop_log_path,
+    open_directory_in_file_manager,
+    read_log_tail,
+)
 from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.editing import add_effect as add_effect_operation
 from openace.core.editing import (
@@ -788,6 +793,21 @@ def system_install_start(request: SystemInstallStartRequest) -> dict[str, Any]:
 @app.post("/api/system/install/cancel")
 def system_install_cancel() -> dict[str, Any]:
     return bootstrap_manager.cancel()
+
+
+@app.get("/api/system/log")
+def system_runtime_log() -> dict[str, Any]:
+    return read_log_tail(desktop_log_path(DATA))
+
+
+@app.post("/api/system/log/open-directory")
+def system_open_log_directory() -> dict[str, Any]:
+    log_dir = desktop_log_path(DATA).parent
+    try:
+        open_directory_in_file_manager(log_dir)
+    except Exception as exc:
+        raise HTTPException(503, f"unable to open log directory: {exc}") from exc
+    return {"ok": True, "path": str(log_dir)}
 
 
 @app.get("/api/desktop/capabilities")

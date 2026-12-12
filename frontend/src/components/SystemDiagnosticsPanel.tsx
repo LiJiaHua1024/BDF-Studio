@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Check, Copy, Cpu, Download, Film, HardDrive, RefreshCw, Square, Terminal } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Cpu, Download, FileText, Film, FolderOpen, HardDrive, RefreshCw, Square, Terminal } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
-import type { BootstrapInstallState, RuntimeDiagnostics, RuntimeModelStatus } from '../types'
+import type { BootstrapInstallState, RuntimeDiagnostics, RuntimeLogTail, RuntimeModelStatus } from '../types'
 
 interface Props {
   installState?: BootstrapInstallState | null
@@ -54,6 +54,10 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [localInstall, setLocalInstall] = useState<BootstrapInstallState | null>(null)
   const [installActionError, setInstallActionError] = useState('')
   const [startingProfile, setStartingProfile] = useState<'vocal' | 'full' | null>(null)
+  const [runtimeLog, setRuntimeLog] = useState<RuntimeLogTail | null>(null)
+  const [runtimeLogOpen, setRuntimeLogOpen] = useState(false)
+  const [runtimeLogLoading, setRuntimeLogLoading] = useState(false)
+  const [runtimeLogError, setRuntimeLogError] = useState('')
   const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => {
     const saved = window.localStorage.getItem('openace.chinaMirror')
     if (saved === '1') return true
@@ -139,6 +143,29 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       }
     } catch (err: any) {
       setInstallActionError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const loadRuntimeLog = async () => {
+    setRuntimeLogLoading(true)
+    setRuntimeLogError('')
+    try {
+      const next = await api.systemRuntimeLog()
+      setRuntimeLog(next)
+      setRuntimeLogOpen(true)
+    } catch (err) {
+      setRuntimeLogError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setRuntimeLogLoading(false)
+    }
+  }
+
+  const openLogDirectory = async () => {
+    setRuntimeLogError('')
+    try {
+      await api.openSystemLogDirectory()
+    } catch (err) {
+      setRuntimeLogError(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -298,6 +325,45 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
             <pre ref={logRef} className="sys-install-log">
               {(effectiveInstall?.logs || []).join('\n')}
             </pre>
+          </div>
+        )}
+      </div>
+
+      <div className="sys-log-card">
+        <div className="sys-log-head">
+          <strong>{t('Runtime Log')}</strong>
+          <div className="sys-log-actions">
+            <button
+              type="button"
+              className="sys-log-btn sys-log-view-btn"
+              disabled={runtimeLogLoading}
+              onClick={() => void loadRuntimeLog()}
+            >
+              <FileText size={12} aria-hidden="true" />
+              <span>{t('View runtime log')}</span>
+            </button>
+            <button
+              type="button"
+              className="sys-log-btn sys-log-open-dir-btn"
+              onClick={() => void openLogDirectory()}
+            >
+              <FolderOpen size={12} aria-hidden="true" />
+              <span>{t('Open log directory')}</span>
+            </button>
+          </div>
+        </div>
+        {runtimeLog?.path && <div className="sys-log-path">{runtimeLog.path}</div>}
+        {runtimeLogError && <div className="error-banner">{t('Runtime log action failed: {error}', { error: runtimeLogError })}</div>}
+        {runtimeLogOpen && runtimeLog && (
+          <div className="sys-log-view">
+            {!runtimeLog.exists ? (
+              <div className="sys-diag-muted">{t('Log file has not been created yet')}</div>
+            ) : (
+              <>
+                {runtimeLog.truncated && <div className="sys-diag-muted">{t('Showing the last 64 KB of the log')}</div>}
+                <pre className="sys-runtime-log-content">{runtimeLog.content || t('Log file is empty')}</pre>
+              </>
+            )}
           </div>
         )}
       </div>
