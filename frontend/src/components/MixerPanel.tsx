@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Headphones, Heart, Power, X } from 'lucide-react'
-import type { EffectInstance, FxChainPreset, FxLibraryState, LoudnessReading, Project, Track } from '../types'
+import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Headphones, Heart, Power, Redo2, Undo2, X } from 'lucide-react'
+import type { BusTrack, EffectInstance, FxChainPreset, FxLibraryState, LoudnessReading, Project, SendRoute, Track } from '../types'
 import { projectMasterVolume } from '../types'
 import LevelMeter from './LevelMeter'
 import LoudnessMeter from './LoudnessMeter'
@@ -8,12 +8,20 @@ import { api } from '../api'
 import { tr, useI18n } from '../i18n'
 import { DawKnob, DawSelect, DawSlider } from './daw'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { MASTER_OUTPUT_TARGET, activeSends, routingOutputTarget, routingPatchCreatesCycle } from '../routing'
 
 interface Props {
   project: Project
   selectedTrackId?: string
   onSelect(trackId: string): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
+  onPatchBus?(busId: string, patch: Partial<BusTrack>): void
+  onAddBus?(): void
+  onDeleteBus?(busId: string): void
+  onUndo?(): void
+  onRedo?(): void
+  canUndo?: boolean
+  canRedo?: boolean
   onMasterVolume(volume: number): void
   onChordTrackPatch?(patch: { mute?: boolean; volume?: number }): void
   onVideoTrackPatch?(patch: { mute?: boolean; solo?: boolean; volume?: number }): void
@@ -1275,6 +1283,205 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
   )
 }
 
+function RoutingEditor(props: {
+  project: Project
+  ownerKind: 'track' | 'bus'
+  ownerId: string
+  onPatchTrack(trackId: string, patch: Partial<Track>): void
+  onPatchBus?(busId: string, patch: Partial<BusTrack>): void
+  onClose(): void
+}) {
+  const { t } = useI18n()
+  const [cycleNotice, setCycleNotice] = useState(false)
+  const owner = props.ownerKind === 'track'
+    ? props.project.tracks.find(track => track.id === props.ownerId)
+    : (props.project.buses || []).find(bus => bus.id === props.ownerId)
+  if (!owner) return null
+  const buses = props.project.buses || []
+  const sends = owner.sends || []
+  const patchRouting = (patch: Partial<Track> & Partial<BusTrack>) => {
+    if (props.ownerKind === 'track') props.onPatchTrack(owner.id, patch)
+    else props.onPatchBus?.(owner.id, patch)
+  }
+  const replaceSends = (nextSends: SendRoute[]) => {
+    patchRouting({ sends: nextSends.map(send => ({ ...send, level: Math.max(0, Math.min(2, Number(send.level) || 0)) })) })
+  }
+  const outputOptions = [
+    { value: MASTER_OUTPUT_TARGET, label: t('Master') },
+    ...buses.map(bus => ({
+      value: bus.id,
+      label: bus.name,
+      disabled: bus.id === owner.id || routingPatchCreatesCycle(props.project, owner.id, bus.id, sends),
+    })),
+  ]
+  const sendTargetOptions = (send?: SendRoute) => buses.map(bus => {
+    const duplicated = sends.some(item => item.id !== send?.id && item.target_bus_id === bus.id)
+    const candidateSends = send
+      ? sends.map(item => item.id === send.id ? { ...item, target_bus_id: bus.id } : item)
+      : [...sends, { id: `send_candidate_${owner.id}`, target_bus_id: bus.id, level: 0.5 }]
+    return {
+      value: bus.id,
+      label: bus.name,
+      disabled: bus.id === owner.id || duplicated || routingPatchCreatesCycle(props.project, owner.id, undefined, candidateSends),
+    }
+  })
+  const addSend = (targetBusId: string) => {
+    if (!targetBusId) return
+    const options = sendTargetOptions()
+    if (options.find(option => option.value === targetBusId)?.disabled) return
+    setCycleNotice(false)
+    replaceSends([...sends, {
+      id: `send_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+      target_bus_id: targetBusId,
+      level: 0.5,
+    }])
+  }
+  const patchSendLevel = (send: SendRoute, level: number) => {
+    const candidateSends = sends.map(item => item.id === send.id ? { ...item, level } : item)
+    if (level > 0 && routingPatchCreatesCycle(props.project, owner.id, undefined, candidateSends)) {
+      setCycleNotice(true)
+      return
+    }
+    setCycleNotice(false)
+    replaceSends(candidateSends)
+  }
+
+  return (
+    <div className="mixer-fx-drawer v2-fx-panel routing-drawer" data-routing-owner={owner.id} onClick={event => event.stopPropagation()}>
+      <div className="mixer-fx-head">
+        <strong>{t('Routing: {title}', { title: owner.name })}</strong>
+        <button type="button" className="icon-button" title={t('Close routing panel')} aria-label={t('Close routing panel')} onClick={props.onClose}>
+          <ChevronLeft size={14} aria-hidden="true" />
+        </button>
+      </div>
+      <section className="routing-card" aria-label={t('Output routing')}>
+        <label className="routing-field">
+          <span>{t('Output')}</span>
+          <DawSelect
+            ariaLabel={t('{name} output target', { name: owner.name })}
+            value={routingOutputTarget(owner)}
+            options={outputOptions}
+            onChange={value => patchRouting({ output_target: value })}
+          />
+        </label>
+        <div className="routing-note">{t('Direct output is exactly one target. Targets that would create a bus cycle are disabled.')}</div>
+      </section>
+      <section className="routing-card" aria-label={t('Send routing')}>
+        <div className="routing-section-head">
+          <strong>{t('Sends')}</strong>
+          <span>{activeSends(owner).length ? t('{count} active', { count: activeSends(owner).length }) : t('Post-fader')}</span>
+        </div>
+        {sends.length === 0 && <div className="routing-empty">{t('No sends. This strip passes only to its direct output.')}</div>}
+        {sends.map(send => {
+          const target = buses.find(bus => bus.id === send.target_bus_id)
+          return (
+            <div className="send-row" key={send.id} data-send-id={send.id}>
+              <DawSelect
+                compact
+                ariaLabel={t('{name} send target', { name: owner.name })}
+                value={send.target_bus_id}
+                options={sendTargetOptions(send)}
+                onChange={value => replaceSends(sends.map(item => item.id === send.id ? { ...item, target_bus_id: value } : item))}
+              />
+              <DawKnob
+                size={40}
+                min={0}
+                max={2}
+                step={0.01}
+                defaultValue={0.5}
+                value={send.level}
+                ariaLabel={t('{name} send level to {target}', { name: owner.name, target: target?.name || send.target_bus_id })}
+                title={t('Post-fader send level — 0% disables this send; double-click resets to 50%')}
+                formatValue={value => `${Math.round(value * 100)}%`}
+                onChange={value => patchSendLevel(send, value)}
+              />
+              <button
+                type="button"
+                className="send-delete"
+                aria-label={t('Remove send to {target}', { target: target?.name || send.target_bus_id })}
+                title={t('Remove send')}
+                onClick={() => replaceSends(sends.filter(item => item.id !== send.id))}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            </div>
+          )
+        })}
+        {buses.length > 0 && (
+          <label className="routing-field add-send-field">
+            <span>{t('Add send')}</span>
+            <DawSelect
+              ariaLabel={t('Add send target for {name}', { name: owner.name })}
+              value=""
+              placeholder={t('Choose bus…')}
+              options={sendTargetOptions()}
+              onChange={addSend}
+            />
+          </label>
+        )}
+        {buses.length === 0 && <div className="routing-empty">{t('Create a bus before adding sends.')}</div>}
+        {cycleNotice && <div className="routing-cycle-warning" role="alert">{t('This send level was not applied because it would activate a bus routing cycle. Change the target or downstream routing first.')}</div>}
+        <div className="routing-note">{t('Sends are additive post-insert/post-fader/post-pan stereo taps. Zero percent disables a send. Pre-fader taps and per-send pan are not faked in this version.')}</div>
+      </section>
+    </div>
+  )
+}
+
+function BusNameEditor(props: { bus: BusTrack; onPatchBus?(busId: string, patch: Partial<BusTrack>): void }) {
+  const { t } = useI18n()
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(props.bus.name)
+  const skipBlurCommitRef = useRef(false)
+
+  useEffect(() => {
+    if (!editing) setDraft(props.bus.name)
+  }, [editing, props.bus.name])
+
+  const commit = () => {
+    const name = draft.trim().slice(0, 96)
+    if (name && name !== props.bus.name) props.onPatchBus?.(props.bus.id, { name })
+    setDraft(name || props.bus.name)
+    setEditing(false)
+  }
+
+  return (
+    <input
+      className="mixer-bus-name mixer-bus-name-input"
+      aria-label={t('{name} bus name', { name: props.bus.name })}
+      title={t('Rename bus')}
+      style={{ borderColor: props.bus.color }}
+      value={editing ? draft : props.bus.name}
+      onFocus={() => {
+        setEditing(true)
+        setDraft(props.bus.name)
+      }}
+      onChange={event => setDraft(event.target.value)}
+      onBlur={() => {
+        if (skipBlurCommitRef.current) {
+          skipBlurCommitRef.current = false
+          return
+        }
+        commit()
+      }}
+      onKeyDown={event => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          event.currentTarget.blur()
+        } else if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          skipBlurCommitRef.current = true
+          setDraft(props.bus.name)
+          setEditing(false)
+          event.currentTarget.blur()
+        }
+      }}
+      onMouseDown={event => event.stopPropagation()}
+      onClick={event => event.stopPropagation()}
+    />
+  )
+}
+
 function volumeDb(volume: number): string {
   if (volume <= 0.0001) return '-∞ dB'
   const db = 20 * Math.log10(volume)
@@ -1439,7 +1646,9 @@ function RoomEffectPanel(props: {
 
 export default function MixerPanel(props: Props) {
   const { t } = useI18n()
-  const [fxTarget, setFxTarget] = useState<{ kind: 'master' } | { kind: 'track'; trackId: string } | null>(null)
+  const [fxTarget, setFxTarget] = useState<{ kind: 'master' } | { kind: 'track'; trackId: string } | { kind: 'bus'; busId: string } | null>(null)
+  const [routingTarget, setRoutingTarget] = useState<{ kind: 'track' | 'bus'; id: string } | null>(null)
+  const [confirmDeleteBusId, setConfirmDeleteBusId] = useState<string | null>(null)
   const [roomOpen, setRoomOpen] = useState(false)
   const [loudnessOpen, setLoudnessOpen] = useState(false)
   const mixerHeadRef = useRef<HTMLDivElement | null>(null)
@@ -1501,10 +1710,20 @@ export default function MixerPanel(props: Props) {
   }, [])
 
   const fxTrack = fxTarget?.kind === 'track' ? props.project.tracks.find(track => track.id === fxTarget.trackId) : undefined
-  const fxEffects = fxTarget?.kind === 'master' ? (props.project.master_effects || []) : (fxTrack?.effects || [])
+  const fxBus = fxTarget?.kind === 'bus' ? (props.project.buses || []).find(bus => bus.id === fxTarget.busId) : undefined
+  const fxEffects = fxTarget?.kind === 'master' ? (props.project.master_effects || []) : (fxTrack?.effects || fxBus?.effects || [])
   const changeFxEffects = (effects: EffectInstance[]) => {
     if (fxTarget?.kind === 'master') props.onMasterEffects?.(effects)
     else if (fxTrack) props.onPatchTrack(fxTrack.id, { effects })
+    else if (fxBus) props.onPatchBus?.(fxBus.id, { effects })
+  }
+  const openFxTarget = (target: typeof fxTarget) => {
+    setRoutingTarget(null)
+    setFxTarget(target)
+  }
+  const openRoutingTarget = (target: { kind: 'track' | 'bus'; id: string }) => {
+    setFxTarget(null)
+    setRoutingTarget(current => current?.kind === target.kind && current.id === target.id ? null : target)
   }
   const hasVocalTrack = props.project.tracks.some(track => track.type === 'vocal')
   const embeddedRoomNode = fxTarget && fxTrack?.type === 'vocal' ? (
@@ -1521,6 +1740,15 @@ export default function MixerPanel(props: Props) {
       <div ref={mixerHeadRef} className="panel-title-row v2-mixer-head">
         <div className="panel-title">{t('Mixer')}</div>
         <div className="v2-mixer-head-actions">
+          {props.onUndo && (
+            <>
+              <button type="button" className="toggle mixer-undo-toggle" title={t('Undo')} aria-label={t('Undo')} disabled={!props.canUndo} onClick={props.onUndo}><Undo2 size={11} aria-hidden="true" /></button>
+              <button type="button" className="toggle mixer-undo-toggle" title={t('Redo')} aria-label={t('Redo')} disabled={!props.canRedo} onClick={props.onRedo}><Redo2 size={11} aria-hidden="true" /></button>
+            </>
+          )}
+          {props.onAddBus && (
+            <button type="button" className="toggle add-bus-toggle" title={t('Add mixer bus')} aria-label={t('Add mixer bus')} onClick={props.onAddBus}>{t('+ Bus')}</button>
+          )}
           {hasVocalTrack && (
             <button className={roomOpen ? 'toggle active room-toggle' : 'toggle room-toggle'} title={t('Room Effect — shared vocal positioning')} onClick={() => setRoomOpen(open => !open)}>{t('Room')}</button>
           )}
@@ -1597,7 +1825,7 @@ export default function MixerPanel(props: Props) {
                 onChange={props.onMasterVolume}
               />
             </div>
-            <button type="button" className={fxTarget?.kind === 'master' ? 'toggle active' : 'toggle'} title={t('Master insert effects')} onClick={() => setFxTarget(fxTarget?.kind === 'master' ? null : { kind: 'master' })}>FX{(props.project.master_effects || []).length ? ` ${(props.project.master_effects || []).length}` : ''}</button>
+            <button type="button" className={fxTarget?.kind === 'master' ? 'toggle active' : 'toggle'} title={t('Master insert effects')} onClick={() => openFxTarget(fxTarget?.kind === 'master' ? null : { kind: 'master' })}>FX{(props.project.master_effects || []).length ? ` ${(props.project.master_effects || []).length}` : ''}</button>
           </div>
         )}
       </div>
@@ -1657,7 +1885,14 @@ export default function MixerPanel(props: Props) {
               <div className="v2-mixer-row2" onClick={event => event.stopPropagation()}>
                 <button type="button" className={track.mute ? 'toggle active' : 'toggle'} title={t('Mute')} onClick={() => props.onPatchTrack(track.id, { mute: !track.mute })}>M</button>
                 <button type="button" className={track.solo ? 'toggle active solo' : 'toggle solo'} title={t('Solo — Ctrl/⌘ click for additive multi-solo')} onClick={event => props.onSoloTrack(track.id, event.ctrlKey || event.metaKey)}>S</button>
-                <button type="button" className={(fxTarget?.kind === 'track' && fxTarget.trackId === track.id) || (track.effects || []).length ? 'toggle active fx-btn' : 'toggle fx-btn'} title={t('Track insert effects')} onClick={() => setFxTarget(fxTarget?.kind === 'track' && fxTarget.trackId === track.id ? null : { kind: 'track', trackId: track.id })}>FX{(track.effects || []).length ? ` ${(track.effects || []).length}` : ''}</button>
+                <button type="button" className={(fxTarget?.kind === 'track' && fxTarget.trackId === track.id) || (track.effects || []).length ? 'toggle active fx-btn' : 'toggle fx-btn'} title={t('Track insert effects')} onClick={() => openFxTarget(fxTarget?.kind === 'track' && fxTarget.trackId === track.id ? null : { kind: 'track', trackId: track.id })}>FX{(track.effects || []).length ? ` ${(track.effects || []).length}` : ''}</button>
+                <button
+                  type="button"
+                  className={routingTarget?.kind === 'track' && routingTarget.id === track.id ? 'toggle active route-btn' : 'toggle route-btn'}
+                  aria-label={t('{name} output routing', { name: track.name })}
+                  title={t('Output routing and sends')}
+                  onClick={() => openRoutingTarget({ kind: 'track', id: track.id })}
+                >{t('Out')}</button>
                 {(track.type === 'audio' || track.type === 'accompaniment') && props.onInputMonitorToggle && (
                   <button
                     type="button"
@@ -1755,14 +1990,94 @@ export default function MixerPanel(props: Props) {
           ))}
         </div>
       </div>
+      <div className="mixer-bus-dock" aria-label={t('Mixer buses')}>
+          {(props.project.buses || []).map(bus => (
+            <div
+              key={bus.id}
+              data-bus-id={bus.id}
+              className="mixer-strip mixer-bus-strip"
+              onClick={event => event.stopPropagation()}
+            >
+              <span className="mixer-strip-name sr-only-inline">{bus.name}</span>
+              <div className="v2-mixer-row1">
+                <DawSlider
+                  className="mixer-pan-bar"
+                  ariaLabel={t('{name} pan', { name: bus.name })}
+                  title={t('Pan — double-click resets to center')}
+                  min={-1}
+                  max={1}
+                  step={0.01}
+                  defaultValue={0}
+                  bipolar
+                  value={bus.pan}
+                  onChange={value => props.onPatchBus?.(bus.id, { pan: value })}
+                />
+                <div className="mixer-meter-fader" title={t('{name} · {db} — double-click resets to 0 dB', { name: bus.name, db: volumeDb(bus.volume) })}>
+                  {props.getTrackLevel && <LevelMeter getLevel={() => props.getTrackLevel!(bus.id)} />}
+                  <DawSlider
+                    className="mixer-vol-bar"
+                    inputClassName="mixer-fader"
+                    ariaLabel={t('{name} volume', { name: bus.name })}
+                    title={t('Bus fader ({db}) — double-click resets to 0 dB', { db: volumeDb(bus.volume) })}
+                    min={0}
+                    max={2}
+                    step={0.01}
+                    defaultValue={1}
+                    value={bus.volume}
+                    onChange={value => props.onPatchBus?.(bus.id, { volume: value })}
+                  />
+                </div>
+              </div>
+              <div className="v2-mixer-row2">
+                <BusNameEditor bus={bus} onPatchBus={props.onPatchBus} />
+                <button type="button" className={bus.mute ? 'toggle active' : 'toggle'} title={t('Mute')} aria-label={t('{name} mute', { name: bus.name })} onClick={() => props.onPatchBus?.(bus.id, { mute: !bus.mute })}>M</button>
+                <button type="button" className={(fxTarget?.kind === 'bus' && fxTarget.busId === bus.id) || (bus.effects || []).length ? 'toggle active fx-btn' : 'toggle fx-btn'} title={t('Bus insert effects')} aria-label={t('{name} bus insert effects', { name: bus.name })} onClick={() => openFxTarget(fxTarget?.kind === 'bus' && fxTarget.busId === bus.id ? null : { kind: 'bus', busId: bus.id })}>FX{(bus.effects || []).length ? ` ${(bus.effects || []).length}` : ''}</button>
+                <button
+                  type="button"
+                  className={routingTarget?.kind === 'bus' && routingTarget.id === bus.id ? 'toggle active route-btn' : 'toggle route-btn'}
+                  aria-label={t('{name} output routing', { name: bus.name })}
+                  title={t('Output routing and sends')}
+                  onClick={() => openRoutingTarget({ kind: 'bus', id: bus.id })}
+                >{t('Out')}</button>
+                {props.onDeleteBus && (
+                  <button
+                    type="button"
+                    className={confirmDeleteBusId === bus.id ? 'toggle active danger bus-delete' : 'toggle danger bus-delete'}
+                    aria-label={confirmDeleteBusId === bus.id ? t('Confirm delete bus {name}', { name: bus.name }) : t('Delete bus {name}', { name: bus.name })}
+                    title={confirmDeleteBusId === bus.id ? t('Click again to delete; routed outputs return to Master') : t('Delete bus')}
+                    onClick={() => {
+                      if (confirmDeleteBusId === bus.id) {
+                        props.onDeleteBus!(bus.id)
+                        setConfirmDeleteBusId(null)
+                        if (routingTarget?.kind === 'bus' && routingTarget.id === bus.id) setRoutingTarget(null)
+                      } else {
+                        setConfirmDeleteBusId(bus.id)
+                      }
+                    }}
+                  >{confirmDeleteBusId === bus.id ? t('Sure?') : '×'}</button>
+                )}
+              </div>
+            </div>
+          ))}
+      </div>
       {loudnessOpen && props.getLoudness && props.onResetLoudness && (
         <div className="mixer-loudness-footer">
           <LoudnessMeter getReading={props.getLoudness} onReset={props.onResetLoudness} />
         </div>
       )}
-      {fxTarget && (fxTarget.kind === 'master' || fxTrack) && (
+      {routingTarget && (
+        <RoutingEditor
+          project={props.project}
+          ownerKind={routingTarget.kind}
+          ownerId={routingTarget.id}
+          onPatchTrack={props.onPatchTrack}
+          onPatchBus={props.onPatchBus}
+          onClose={() => setRoutingTarget(null)}
+        />
+      )}
+      {fxTarget && (fxTarget.kind === 'master' || fxTrack || fxBus) && (
         <EffectsEditor
-          title={fxTarget.kind === 'master' ? t('Master') : fxTrack!.name}
+          title={fxTarget.kind === 'master' ? t('Master') : (fxTrack?.name || fxBus?.name || '')}
           effects={fxEffects}
           onChange={changeFxEffects}
           onClose={() => setFxTarget(null)}

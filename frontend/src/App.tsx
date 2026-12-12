@@ -23,7 +23,7 @@ import { DawModal } from './components/daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
-import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopLocalFile, EffectInstance, HarmonyGenerateOptions, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
+import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, BusTrack, BuiltinProjectTemplate, DesktopCapabilities, DesktopLocalFile, EffectInstance, HarmonyGenerateOptions, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
 import { tr, useI18n } from './i18n'
@@ -33,6 +33,7 @@ import { createStudioSyncChannel, desktopSessionToken, isDesktopWebView, openSub
 import { FIRST_RUN_WELCOME_DISMISSED_KEY, isBlankDefaultProject, shouldShowFirstRunTemplateWizard, builtinTemplateName } from './welcomeTemplates'
 import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from './shortcuts'
 import { useShortcutVersion } from './shortcutHooks'
+import { MASTER_OUTPUT_TARGET, activeSends, busTopology, planRoutingLatency, routingEdgeKey, routingOutputTarget } from './routing'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -241,7 +242,11 @@ function maxTrackEffectLatencySeconds(project: Project | null | undefined, sampl
 }
 
 function projectUsesLimiter(project?: Project | null): boolean {
-  return Boolean(project && ((project.master_effects || []).some(effect => effect.type === 'little_limiter' && effect.active && !effect.bypassed) || project.tracks.some(track => (track.effects || []).some(effect => effect.type === 'little_limiter' && effect.active && !effect.bypassed))))
+  return Boolean(project && (
+    (project.master_effects || []).some(effect => effect.type === 'little_limiter' && effect.active && !effect.bypassed) ||
+    project.tracks.some(track => (track.effects || []).some(effect => effect.type === 'little_limiter' && effect.active && !effect.bypassed)) ||
+    (project.buses || []).some(bus => (bus.effects || []).some(effect => effect.type === 'little_limiter' && effect.active && !effect.bypassed))
+  ))
 }
 
 const limiterWorkletLoads = new WeakMap<BaseAudioContext, Promise<void>>()
@@ -447,6 +452,15 @@ function playbackAudioSnapshot(project: Project): string {
     master_effects: project.master_effects || [],
     room_size: project.room_size || 'studio_8',
     chord_track: project.chord_track || null,
+    buses: (project.buses || []).map(bus => ({
+      id: bus.id,
+      mute: bus.mute,
+      volume: bus.volume,
+      pan: bus.pan,
+      effects: bus.effects || [],
+      output_target: bus.output_target || 'master',
+      sends: bus.sends || [],
+    })),
     tracks: project.tracks.map(track => ({
       id: track.id,
       room_x: track.room_x || 0,
@@ -455,6 +469,8 @@ function playbackAudioSnapshot(project: Project): string {
       solo: track.solo,
       volume: track.volume,
       pan: track.pan,
+      output_target: track.output_target || 'master',
+      sends: track.sends || [],
       effects: track.effects || [],
       mix_automation: { volume: track.automation?.volume || [], pan: track.automation?.pan || [] },
       render_path: track.render_path,
@@ -502,6 +518,8 @@ interface PlaybackGraph {
   sources: (AudioBufferSourceNode | OscillatorNode)[]
   transitionGains: GainNode[]
   analysers: Record<string, AnalyserNode>
+  routingDelayNodes: DelayNode[]
+  maxRoutingDelaySeconds: number
   masterAnalyser?: AnalyserNode
   masterInput?: GainNode
   loudnessFeed?: GainNode
@@ -522,6 +540,8 @@ interface PlaybackState {
   startToken?: object
   generation: number
   analysers: Record<string, AnalyserNode>
+  routingDelayNodes: DelayNode[]
+  maxRoutingDelaySeconds: number
   masterAnalyser?: AnalyserNode
   masterInput?: GainNode
   loudnessNode?: AudioWorkletNode
@@ -1011,7 +1031,7 @@ export default function App() {
   const lastDirectEdit = useRef<{ key: string; time: number }>({ key: '', time: 0 })
   const locallyDeletingProjectId = useRef<string | null>(null)
   const saveTimer = useRef<number | null>(null)
-  const playback = useRef<PlaybackState>({ startMs: 0, startTicks: 0, startContextTime: 0, raf: 0, sources: [], transitionGains: [], starting: false, generation: 0, analysers: {}, loudness: emptyLoudnessReading() })
+  const playback = useRef<PlaybackState>({ startMs: 0, startTicks: 0, startContextTime: 0, raf: 0, sources: [], transitionGains: [], routingDelayNodes: [], maxRoutingDelaySeconds: 0, starting: false, generation: 0, analysers: {}, loudness: emptyLoudnessReading() })
   const playbackSnapshotRef = useRef('')
   const playbackRebuildTimer = useRef<number | null>(null)
   const loopRestarting = useRef(false)
@@ -1398,6 +1418,40 @@ export default function App() {
       loopRange: loopEnabled ? loopRange : null,
     })
   }, [project?.id, playing, playheadTicks, loopEnabled, loopRange])
+
+  useEffect(() => {
+    if (!project?.id) return
+    let raf = 0
+    let lastPublished = 0
+    const publishLevels = (time = performance.now()) => {
+      if (time - lastPublished < 90) return
+      lastPublished = time
+      const levels: Record<string, number> = {}
+      for (const [trackId, analyser] of Object.entries(playback.current.analysers)) {
+        levels[trackId] = analyserPeakLevel(analyser)
+      }
+      syncChannelRef.current?.post({
+        type: 'mixer_levels',
+        projectId: project.id,
+        levels,
+        master: analyserPeakLevel(playback.current.masterAnalyser),
+      })
+    }
+    const tick = (time: number) => {
+      publishLevels(time)
+      raf = requestAnimationFrame(tick)
+    }
+    publishLevels()
+    raf = requestAnimationFrame(tick)
+    // Background windows throttle both rAF and timers differently across browser
+    // embeddings. The interval is a fallback for popup-visible/main-hidden cases;
+    // the 90ms gate prevents double publication while the main window is active.
+    const timer = window.setInterval(() => publishLevels(), 250)
+    return () => {
+      cancelAnimationFrame(raf)
+      window.clearInterval(timer)
+    }
+  }, [project?.id])
 
   const handlePopOutWindow = useCallback(async (kind: SubWindowKind) => {
     const opened = await openSubWindow(kind, projectRef.current?.id, desktopCapabilities)
@@ -2617,6 +2671,7 @@ export default function App() {
         try { source.disconnect() } catch {}
       })
       pending.transitionGains.forEach(gain => { try { gain.disconnect() } catch {} })
+      pending.routingDelayNodes.forEach(node => { try { node.disconnect() } catch {} })
       try { pending.masterAnalyser?.disconnect() } catch {}
       if (pending.loudnessFeed && playback.current.loudnessNode) {
         try { pending.loudnessFeed.disconnect(playback.current.loudnessNode) } catch {}
@@ -2645,6 +2700,8 @@ export default function App() {
     playback.current.sources = pending.sources
     playback.current.transitionGains = pending.transitionGains
     playback.current.analysers = pending.analysers
+    playback.current.routingDelayNodes = pending.routingDelayNodes
+    playback.current.maxRoutingDelaySeconds = pending.maxRoutingDelaySeconds
     playback.current.masterAnalyser = pending.masterAnalyser
     playback.current.masterInput = pending.masterInput
     playback.current.loudnessFeed = pending.loudnessFeed
@@ -2672,6 +2729,9 @@ export default function App() {
     unregisterCompressorMeters(playback.current.meterOwner)
     playback.current.meterOwner = undefined
     playback.current.sources.forEach(source => { try { source.stop() } catch {} })
+    playback.current.routingDelayNodes.forEach(node => { try { node.disconnect() } catch {} })
+    playback.current.routingDelayNodes = []
+    playback.current.maxRoutingDelaySeconds = 0
     playback.current.sources = []
     playback.current.transitionGains = []
     const oldMasterAnalyser = playback.current.masterAnalyser
@@ -2789,12 +2849,17 @@ export default function App() {
     const oldGains = playback.current.transitionGains
     const oldMasterAnalyser = playback.current.masterAnalyser
     const oldLoudnessFeed = playback.current.loudnessFeed
+    const oldRoutingDelayNodes = playback.current.routingDelayNodes
+    const oldRoutingDelaySeconds = playback.current.maxRoutingDelaySeconds
     const persistentLoudnessNode = playback.current.loudnessNode
     playback.current.sources = []
     playback.current.transitionGains = []
+    playback.current.routingDelayNodes = []
+    playback.current.maxRoutingDelaySeconds = 0
     playback.current.loudnessFeed = undefined
     const cleanup = () => {
       oldGains.forEach(gain => { try { gain.disconnect() } catch {} })
+      oldRoutingDelayNodes.forEach(node => { try { node.disconnect() } catch {} })
       try { oldMasterAnalyser?.disconnect() } catch {}
       if (oldLoudnessFeed && persistentLoudnessNode) {
         try { oldLoudnessFeed.disconnect(persistentLoudnessNode) } catch {}
@@ -2819,7 +2884,7 @@ export default function App() {
         source.stop(now + fadeSeconds + 0.03)
       } catch {}
     })
-    window.setTimeout(cleanup, Math.ceil((fadeSeconds + 0.08) * 1000))
+    window.setTimeout(cleanup, Math.ceil((fadeSeconds + oldRoutingDelaySeconds + 0.08) * 1000))
   }, [discardPendingLoopGraph])
 
   const schedulePlayback = useCallback(async (targetProject: Project, startTicks: number, continuous = false, transitionFadeInSeconds = 0, deferredStartClock?: number) => {
@@ -2918,6 +2983,24 @@ export default function App() {
     if (playback.current.generation !== generation) return false
     const nextAnalysers: Record<string, AnalyserNode> = {}
     const meterOwner = {}
+    const decodedTrackIds = new Set(tracksAndBuffers.flatMap(item => item ? [item.track.id] : []))
+    const zeroLatencyDirectMasterSourceIds: string[] = []
+    if (audible.some(track => track.id === 'openace-video-track') && decodedTrackIds.has('openace-video-track')) zeroLatencyDirectMasterSourceIds.push('openace-video-track')
+    if (chordBuffer) zeroLatencyDirectMasterSourceIds.push('openace-chord-track')
+    const audibleSourceTrackIds = audible
+      .filter(track => targetProject.tracks.some(sourceTrack => sourceTrack.id === track.id))
+      .filter(track => decodedTrackIds.has(track.id)
+        || (track.type === 'midi' && (track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length))
+        || vocalTrackUsesGuidePreview(track, track.playbackSources.length))
+      .map(track => track.id)
+    let orderedBuses: BusTrack[]
+    try {
+      orderedBuses = busTopology(targetProject)
+    } catch (error) {
+      console.warn('Playback routing graph is invalid', error)
+      return false
+    }
+    const routingLatencyPlan = planRoutingLatency(targetProject, ctx.sampleRate, effectChainLatencySeconds, zeroLatencyDirectMasterSourceIds, audibleSourceTrackIds)
     const masterInput = ctx.createGain()
     masterInput.gain.value = projectMasterVolume(targetProject)
     const masterPreFader = ctx.createGain()
@@ -2976,6 +3059,55 @@ export default function App() {
     const scheduleOffsetSeconds = continuous && !deferred
       ? ticksToSeconds(targetProject, playback.current.startTicks) + (baseClock - playback.current.startContextTime)
       : ticksToSeconds(targetProject, startTicks)
+    const busGraphs = new Map<string, { input: GainNode; output: AnalyserNode }>()
+    const nextRoutingDelayNodes: DelayNode[] = []
+    let maxRoutingDelaySeconds = 0
+    const connectOutputToTarget = (outputNode: AudioNode, sourceId: string, target: string, kind: 'direct' | 'send', sendId?: string, sendLevel = 1) => {
+      const targetNode = target === MASTER_OUTPUT_TARGET ? masterPreFader : busGraphs.get(target)?.input
+      if (!targetNode) return
+      let tail: AudioNode = outputNode
+      const edge = routingLatencyPlan.edges[routingEdgeKey(sourceId, target, kind, sendId)]
+      if (edge?.delaySeconds > 0.000001) {
+        const delay = ctx.createDelay(Math.max(0.05, edge.delaySeconds + 0.01))
+        delay.delayTime.value = edge.delaySeconds
+        nextRoutingDelayNodes.push(delay)
+        maxRoutingDelaySeconds = Math.max(maxRoutingDelaySeconds, edge.delaySeconds)
+        tail.connect(delay)
+        tail = delay
+      }
+      if (kind === 'send') {
+        const sendGain = ctx.createGain()
+        sendGain.gain.value = Math.max(0, Math.min(2, sendLevel))
+        tail.connect(sendGain)
+        tail = sendGain
+      }
+      tail.connect(targetNode)
+    }
+    const connectOwnerOutputs = (owner: Track | BusTrack, outputNode: AudioNode) => {
+      connectOutputToTarget(outputNode, owner.id, routingOutputTarget(owner), 'direct')
+      for (const send of activeSends(owner)) connectOutputToTarget(outputNode, owner.id, send.target_bus_id, 'send', send.id, send.level)
+    }
+    const connectDirectMasterZeroSource = (sourceId: string, outputNode: AudioNode) => {
+      connectOutputToTarget(outputNode, sourceId, MASTER_OUTPUT_TARGET, 'direct')
+    }
+    for (const bus of orderedBuses) {
+      const input = ctx.createGain()
+      input.gain.value = bus.mute ? 0 : 1
+      const volume = ctx.createGain()
+      volume.gain.value = bus.volume
+      const panner = ctx.createStereoPanner()
+      panner.pan.value = bus.pan
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 512
+      effectChainTail(ctx, input, bus.effects, undefined, meterOwner).connect(volume)
+      volume.connect(panner).connect(analyser)
+      busGraphs.set(bus.id, { input, output: analyser })
+      nextAnalysers[bus.id] = analyser
+    }
+    for (const bus of orderedBuses) {
+      const graph = busGraphs.get(bus.id)
+      if (graph) connectOwnerOutputs(bus, graph.output)
+    }
     const trackInputs = new Map<string, GainNode>()
     const inputForTrack = (track: Track) => {
       const existing = trackInputs.get(track.id)
@@ -3002,9 +3134,9 @@ export default function App() {
           returnsSpatialPanner: roomNodes.length === 7 && roomTail === roomNodes[6],
         }
       }
-      effectChainTail(ctx, roomTail, track.effects, undefined, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(targetProject, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(volume)
+      effectChainTail(ctx, roomTail, track.effects, undefined, meterOwner).connect(volume)
       volume.connect(panner).connect(analyser)
-      analyser.connect(masterPreFader)
+      connectOwnerOutputs(track, analyser)
       nextAnalysers[track.id] = analyser
       trackInputs.set(track.id, input)
       return input
@@ -3104,7 +3236,8 @@ export default function App() {
       transitionGain.gain.value = transitionFadeInSeconds > 0.001 ? 0.0001 : 1
       const gain = ctx.createGain()
       gain.gain.value = Math.max(0, Math.min(2, chordState.volume ?? 0.8))
-      source.connect(transitionGain).connect(gain).connect(masterPreFader)
+      source.connect(transitionGain).connect(gain)
+      connectDirectMasterZeroSource('openace-chord-track', gain)
       const localOffset = scheduleOffsetSeconds
       if (localOffset >= 0 && localOffset < chordBuffer.duration) {
         pendingSourceStarts.push({ source, when: baseClock, offset: Math.min(Math.max(0, chordBuffer.duration - 0.03), localOffset), duration: Math.max(0.01, chordBuffer.duration - localOffset) })
@@ -3250,11 +3383,14 @@ export default function App() {
       try { masterAnalyser.disconnect() } catch {}
       return false
     }
+    maxRoutingDelaySeconds = Math.max(maxRoutingDelaySeconds, routingLatencyPlan.masterInputLatencySeconds)
     const graph: PlaybackGraph = {
       project: targetProject,
       sources: nextSources,
       transitionGains: nextTransitionGains,
       analysers: nextAnalysers,
+      routingDelayNodes: nextRoutingDelayNodes,
+      maxRoutingDelaySeconds,
       masterAnalyser,
       masterInput,
       loudnessFeed: nextLoudnessFeed,
@@ -3270,6 +3406,8 @@ export default function App() {
       playback.current.sources = nextSources
       playback.current.transitionGains = nextTransitionGains
       playback.current.analysers = nextAnalysers
+      playback.current.routingDelayNodes = nextRoutingDelayNodes
+      playback.current.maxRoutingDelaySeconds = maxRoutingDelaySeconds
       playback.current.masterAnalyser = masterAnalyser
       playback.current.masterInput = masterInput
       playback.current.loudnessFeed = nextLoudnessFeed
@@ -3752,6 +3890,49 @@ export default function App() {
     }, false, false, effectsUndoKey(patch.effects, `track-${trackId}-effects`))
   }, [updateProject])
 
+  const patchBus = useCallback((busId: string, patch: Partial<BusTrack>) => {
+    updateProject(next => {
+      const bus = (next.buses || []).find(item => item.id === busId)
+      if (!bus) return
+      const sanitized: Partial<BusTrack> = { ...patch }
+      if (sanitized.volume !== undefined) sanitized.volume = Math.max(0, Math.min(2, sanitized.volume))
+      if (sanitized.pan !== undefined) sanitized.pan = Math.max(-1, Math.min(1, sanitized.pan))
+      if (sanitized.sends) sanitized.sends = sanitized.sends.map(send => ({ ...send, level: Math.max(0, Math.min(2, Number(send.level) || 0)) }))
+      Object.assign(bus, sanitized)
+    }, false, false, effectsUndoKey(patch.effects, `bus-${busId}-effects`) || `bus-${busId}-${Object.keys(patch).sort().join('-')}`)
+  }, [updateProject])
+
+  const addBus = useCallback(() => {
+    const busId = `bus_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
+    updateProject(next => {
+      const palette = ['#3aa98f', '#4f83e3', '#c7863d', '#b75fd6', '#d65767', '#79a93d']
+      const buses = next.buses || []
+      const bus: BusTrack = {
+        id: busId,
+        type: 'bus',
+        name: `Bus ${buses.length + 1}`,
+        color: palette[buses.length % palette.length],
+        mute: false,
+        volume: 1,
+        pan: 0,
+        effects: [],
+        output_target: 'master',
+        sends: [],
+      }
+      next.buses = [...buses, bus]
+    }, false, false, `bus-add-${busId}`)
+  }, [updateProject])
+
+  const deleteBus = useCallback((busId: string) => {
+    updateProject(next => {
+      next.buses = (next.buses || []).filter(bus => bus.id !== busId)
+      for (const owner of [...next.tracks, ...(next.buses || [])]) {
+        if ((owner.output_target || 'master') === busId) owner.output_target = 'master'
+        owner.sends = (owner.sends || []).filter(send => send.target_bus_id !== busId)
+      }
+    }, false, false, `bus-delete-${busId}`)
+  }, [updateProject])
+
 
   function patchMasterVolume(volume: number) {
     const clamped = Math.max(0, Math.min(2, volume))
@@ -4019,6 +4200,9 @@ export default function App() {
             selectedTrackId={selectedTrack?.id}
             onSelect={setSelectedTrackId}
             onPatchTrack={patchTrack}
+            onPatchBus={patchBus}
+            onAddBus={addBus}
+            onDeleteBus={deleteBus}
             onMasterVolume={patchMasterVolume}
             onChordTrackPatch={patchChordTrack}
             onVideoTrackPatch={patchVideoTrack}

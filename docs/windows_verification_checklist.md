@@ -378,3 +378,55 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - Screen recordings or frame captures of an Alt lower-diagonal media drag with the indicator visible before release, plus project JSON proving exact unsnapped versus snapped tick placement.
 - Screen recordings of stationary right-edge clip dragging and lower-edge marquee autoscroll, including pointer release; note mouse/trackpad type, monitor scale, WebView2 Runtime version, and Windows build.
 - Browser console output and `data\logs\openace.log` if any native drag, pointer-capture, tooltip, or scrolling behavior differs from the Linux Chromium validation.
+
+## M3.1 — mixer bus/send routing, realtime DAG, and routing-aware latency
+
+Status: **Implemented on the work branch; not manually verified on Windows yet.** Linux validation covers durable schema/validation, atomic FastAPI rejection, numerical offline export, production-Chromium realtime WebAudio routing, nested bus meters, live routing rebuilds, cycle prevention/activation warnings, undo/redo, two-step deletion cleanup, popped-out Mixer creation/deletion/undo/redo/mirrored meters, and Chinese layout. It cannot prove physical WebView2 AudioWorklet/device latency, Windows audio-output synchronization, native popup BroadcastChannel behavior across WebView2 windows, high-DPI rotary-knob feel, or perceptual clickless alignment.
+
+### Bus routing and realtime playback pass
+
+1. On Windows, create a project with a short audible audio clip, then add two buses in the Mixer. Rename the first bus, route it into the second, route the source track into the first, and add a parallel send to the second.
+   - Expected: all controls remain usable at 100% and at least one high-DPI scale; the output selector offers exactly Master plus valid buses; self/cyclic/duplicate destinations are disabled; send rotary knobs are keyboard- and mouse-operable; no arrangement-track rows or geometry change.
+2. Add real reverb/EQ and a limiter to one bus, then start playback.
+   - Expected: both source and nested bus meters show signal in the main Mixer; muting a bus during playback audibly/visually blocks all signal through it without stopping transport; unmuting rebuilds the graph cleanly. The result should remain free of repeated restart clicks or runaway delay beyond the documented small limiter-alignment latency.
+3. If practical, compare a parallel direct-plus-send path against a nested limiter path using a transient/metronome-like click.
+   - Expected: direct, send, and nested-bus arrivals remain musically aligned; the common downstream Master chain is not double-compensated. Perceptual alignment is a manual boundary because Linux headless Chromium cannot prove physical Windows output latency.
+4. Create a zero-level parked send that would become cyclic only when raised, then try to raise it.
+   - Expected: the parked state is allowed, activation is refused with the explicit cycle warning, the durable project remains at zero, and undo/redo/history is not polluted by a fake successful edit.
+5. Play a project containing chord-track audio and an embedded-video audio track while buses use limiter lookahead.
+   - Expected: chord/video remain fixed direct-Master sources and stay aligned with routed material; they do not become assignable bus inputs in this slice.
+
+### Mixer management, persistence, and popped-out-window pass
+
+1. Rename a bus with Enter, blur, and Escape-cancel cases; reload/restart the project.
+   - Expected: committed nonempty names persist, Escape restores the prior name without leaking into global undo/cancel behavior, and empty/overlong names are rejected or reverted truthfully.
+2. Delete a downstream bus using the explicit two-step control after routing tracks/buses into it.
+   - Expected: the first click only arms confirmation, the second deletes once; direct outputs return to Master and sends to the deleted bus disappear in the same undoable mutation. Undo restores the bus and prior references exactly; redo reapplies cleanup.
+3. Pop out the Mixer as a native WebView2 subwindow while audio is playing.
+   - Expected: the popup shows the same bus strips and routing controls, live mirrored meters continue moving, Add/Delete Bus works, popup Undo/Redo buttons and the customized `Mod+Z`/`Mod+Y` bindings work, and closing/reopening the popup does not disturb main-window playback. If WebView2 does not deliver BroadcastChannel meter messages across native windows, record that as a defect rather than treating static/zero meters as acceptable.
+4. Edit bus volume/pan/send levels with mouse wheel/drag/keyboard at high DPI.
+   - Expected: controls do not jump, clip outside the strip, or accidentally select text; continuous adjustments coalesce into sensible undo steps rather than hundreds of entries.
+
+### Export/API truthfulness pass
+
+1. Export a master WAV for direct-to-Master, direct-to-bus, nested-bus, and parallel-send variants.
+   - Expected: offline export follows the same audible DAG as playback: direct-to-bus is not also direct-to-Master, send level scales only the sent copy, muted buses block throughput, and bus inserts/tails are included. Master effects remain downstream.
+2. Export stems for the same routed project and inspect `manifest.json`.
+   - Expected: stems remain per-source/pre-bus and the manifest explicitly says send, bus, and master processing are excluded; no hidden bus print is present.
+3. If comfortable using developer tools or a local HTTP client, send an invalid routing patch/save (missing target, duplicate send target, self-target, out-of-range level, or active cycle).
+   - Expected: the response is HTTP 422 and the previously saved project is unchanged; no partial mutation appears after reload.
+
+### Chinese/localization and layout pass
+
+1. Switch the UI to Chinese and repeat bus creation, rename, routing, send-level adjustment, cycle-warning activation, FX editing, and two-step deletion at narrow width/high DPI.
+   - Expected: controls use real Chinese copy without untranslated routing residue; the compact bus dock and routing drawer do not overflow horizontally; technical units such as dB/% may remain symbolic.
+2. Confirm long bilingual bus names.
+   - Expected: names are editable/persistent within the documented length limit and clipped visually without covering meter/fader/FX/Out/delete controls.
+
+### Diagnostic evidence to collect for M3.1
+
+- Screen recordings of nested bus playback with visible main/popup meters, live mute/unmute rebuilds, send adjustment, cycle-disabled choices, and the parked-send activation warning.
+- The test project JSON before/after delete → undo → redo, popup create/undo/redo/delete, and reload persistence.
+- Exported master/stem files plus the stem manifest for at least one routed project.
+- Windows build, WebView2 Runtime version, audio device/sample rate, monitor DPI, pywebview version, and whether AudioWorklet/limiter playback produced any console or runtime-log warnings.
+- Notes on perceived latency/alignment and any audible clicks. Do not treat fixture tones as proof of commercial ACE routing or DSP parity; they validate only the documented OpenACE DAG semantics.

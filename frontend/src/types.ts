@@ -265,6 +265,25 @@ export interface EffectInstance {
   little_limiter?: LimiterSettings | null
 }
 
+export interface SendRoute {
+  id: string
+  target_bus_id: string
+  level: number
+}
+
+export interface BusTrack {
+  id: string
+  type: 'bus'
+  name: string
+  color: string
+  mute: boolean
+  volume: number
+  pan: number
+  output_target?: string
+  sends?: SendRoute[]
+  effects?: EffectInstance[]
+}
+
 export interface UnisonVoice {
   id: string
   voice_id: string
@@ -302,6 +321,8 @@ export interface Track {
   solo: boolean
   volume: number
   pan: number
+  output_target?: string
+  sends?: SendRoute[]
   effects?: EffectInstance[]
   midi_channel?: number | null
   midi_program?: number | null
@@ -425,6 +446,7 @@ export interface Project {
   chord_track?: ChordTrackState
   video_track?: VideoTrackState
   tracks: Track[]
+  buses?: BusTrack[]
   master_effects?: EffectInstance[]
   room_size?: 'studio_8' | 'choir_16' | 'church_30'
   created_at: number

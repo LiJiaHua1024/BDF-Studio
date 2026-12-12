@@ -4205,3 +4205,231 @@
     grid-template-columns: 1fr;
   }
 }
+
+.mixer-panel.v2-mixer-panel .v2-mixer-head .toggle.add-bus-toggle {
+  height: 18px;
+  min-width: 34px;
+  padding: 0 5px;
+  font-size: 9px;
+  border: 0;
+  border-radius: 4px;
+  background: #1c1e24;
+  color: #9ba1ae;
+}
+
+.mixer-panel.v2-mixer-panel .v2-mixer-head .toggle.add-bus-toggle:hover {
+  background: #25352f;
+  color: #b9f6df;
+}
+
+.mixer-panel.v2-mixer-panel .v2-mixer-head .toggle.mixer-undo-toggle {
+  height: 18px;
+  min-width: 20px;
+  padding: 0 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: #1c1e24;
+  color: #9ba1ae;
+}
+
+.mixer-panel.v2-mixer-panel .v2-mixer-head .toggle.mixer-undo-toggle:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.mixer-panel.v2-mixer-panel .mixer-bus-strip {
+  background: #121918;
+}
+
+.mixer-panel.v2-mixer-panel .mixer-bus-strip:hover {
+  background: #16211f;
+}
+
+.mixer-bus-name {
+  flex: 0 1 54px;
+  min-width: 34px;
+  max-width: 54px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-left: 2px solid #3aa98f;
+  padding-left: 4px;
+  color: #c8eee2;
+  font-size: 9px;
+  font-weight: 650;
+}
+
+.mixer-bus-name-input {
+  height: 18px;
+  box-sizing: border-box;
+  border-top: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.035);
+  font: inherit;
+  outline: none;
+}
+
+.mixer-bus-name-input:focus {
+  background: rgba(93, 224, 190, 0.10);
+  color: #f2fffb;
+}
+
+.mixer-panel.v2-mixer-panel .v2-mixer-row2 .toggle.route-btn {
+  min-width: 31px;
+  padding-inline: 3px;
+  white-space: nowrap;
+  font-size: 8.5px;
+  color: #9fc5df;
+}
+
+.mixer-panel.v2-mixer-panel .v2-mixer-row2 .toggle.route-btn.active {
+  background: rgba(65, 147, 191, 0.28);
+  color: #e2f5ff;
+}
+
+.mixer-panel.v2-mixer-panel .v2-mixer-row2 .toggle.danger,
+.mixer-panel.v2-mixer-panel .v2-mixer-row2 .toggle.bus-delete {
+  color: #c98d92;
+}
+
+.mixer-panel.v2-mixer-panel .v2-mixer-row2 .toggle.bus-delete.active {
+  background: rgba(190, 65, 78, 0.28);
+  color: #ffe4e7;
+  min-width: 36px;
+}
+
+.routing-drawer {
+  width: 312px;
+}
+
+.routing-card {
+  margin: 0;
+  padding: 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #191b20;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.routing-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: #aeb5c2;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.routing-field .oa-select {
+  width: 100%;
+}
+
+.routing-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #eef1f6;
+  font-size: 11px;
+}
+
+.routing-section-head span {
+  color: #89909e;
+  font-size: 9px;
+}
+
+.routing-note,
+.routing-empty {
+  color: #89909e;
+  font-size: 9.5px;
+  line-height: 1.45;
+}
+
+.routing-empty {
+  padding: 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.send-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.send-row:last-of-type {
+  border-bottom: 0;
+}
+
+.send-row .oa-knob {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+}
+
+.send-row .oa-knob-value {
+  font-size: 8px;
+  color: #9ba1ae;
+}
+
+.send-delete {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: #24262d;
+  color: #b98c91;
+  cursor: pointer;
+}
+
+.send-delete:hover {
+  background: #40272b;
+  color: #ffe0e4;
+}
+
+.mixer-bus-dock {
+  flex: none;
+  max-height: 174px;
+  overflow-y: auto;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  background: #101615;
+}
+
+.mixer-bus-dock:empty {
+  display: none;
+}
+
+.mixer-bus-dock .mixer-strip {
+  min-height: 58px;
+  max-height: 58px;
+  box-sizing: border-box;
+  padding: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.routing-cycle-warning {
+  padding: 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.10);
+  color: #f8d594;
+  font-size: 9.5px;
+  line-height: 1.4;
+}

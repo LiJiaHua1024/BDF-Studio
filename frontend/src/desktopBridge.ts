@@ -311,6 +311,12 @@ export type StudioSyncMessage =
       type: 'project_switch'
       projectId: string
     }
+  | {
+      type: 'mixer_levels'
+      projectId: string
+      levels: Record<string, number>
+      master: number
+    }
 
 export interface StudioSyncChannel {
   post(message: StudioSyncMessage): void

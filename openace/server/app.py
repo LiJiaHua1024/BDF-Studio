@@ -75,15 +75,18 @@ from openace.core.desktop_logging import (
 )
 from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.editing import add_effect as add_effect_operation
+from openace.core.editing import create_bus as create_bus_operation
 from openace.core.editing import (
     create_vocal_doubles,
     insert_melismatic_note,
     ripple_delete_time_range,
 )
+from openace.core.editing import delete_bus as delete_bus_operation
 from openace.core.editing import delete_effect as delete_effect_operation
 from openace.core.editing import merge_notes as merge_notes_operation
 from openace.core.editing import set_clip_color as set_clip_color_operation
 from openace.core.editing import split_note as split_note_operation
+from openace.core.editing import update_bus as update_bus_operation
 from openace.core.editing import update_effect as update_effect_operation
 from openace.core.editing import update_track as update_track_operation
 from openace.core.fx_library import (
@@ -192,6 +195,7 @@ from openace.core.pronunciation import (
     reset_pronunciation_override,
 )
 from openace.core.render_fingerprint import vocal_render_input_hash
+from openace.core.routing import validate_project_routing
 from openace.core.runtime_diagnostics import collect_runtime_diagnostics
 from openace.core.sample_library import LocalSampleLibrary
 from openace.core.score_batch_imports import place_imported_score_file_batch
@@ -509,6 +513,11 @@ class CreateTrackRequest(BaseModel):
     color: str = "#7c5cff"
 
 
+class CreateBusRequest(BaseModel):
+    name: str = ""
+    color: str = ""
+
+
 class SplitNoteRequest(BaseModel):
     split_ticks: int
 
@@ -762,6 +771,7 @@ def get_project(project_id: str) -> Project:
 
 def validate_project_editing_invariants(project: Project) -> None:
     try:
+        validate_project_routing(project)
         for track in project.tracks:
             automation_sources = [track.automation, *((clip.automation) for clip in track.vocal_clips or [])]
             for automation in automation_sources:
@@ -1430,6 +1440,42 @@ def remove_track_effect(project_id: str, track_id: str, effect_id: str):
     return {"deleted": True, "effect": effect_id}
 
 
+@app.post("/api/projects/{project_id}/buses/{bus_id}/effects")
+def add_bus_effect(project_id: str, bus_id: str, request: EffectAddRequest):
+    project = get_project(project_id)
+    try:
+        effect = add_effect_operation(project, request.type, bus_id)
+    except (KeyError, ValueError) as exc:
+        raise _effect_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return effect.model_dump(mode="json")
+
+
+@app.patch("/api/projects/{project_id}/buses/{bus_id}/effects/{effect_id}")
+def patch_bus_effect(project_id: str, bus_id: str, effect_id: str, payload: dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        effect = update_effect_operation(project, effect_id, payload, bus_id)
+    except (KeyError, ValueError) as exc:
+        raise _effect_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return effect.model_dump(mode="json")
+
+
+@app.delete("/api/projects/{project_id}/buses/{bus_id}/effects/{effect_id}")
+def remove_bus_effect(project_id: str, bus_id: str, effect_id: str):
+    project = get_project(project_id)
+    try:
+        delete_effect_operation(project, effect_id, bus_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"deleted": True, "effect": effect_id}
+
+
 @app.get("/api/fx-library")
 def read_fx_library():
     return library_payload(library_root(DATA))
@@ -1914,6 +1960,51 @@ def patch_track(project_id: str, track_id: str, payload: dict[str, Any]):
     store.save(project)
     publish_project(project)
     return track.model_dump(mode="json")
+
+
+def _bus_error(exc: Exception):
+    if isinstance(exc, KeyError):
+        return HTTPException(404, str(exc))
+    return HTTPException(422, str(exc))
+
+
+@app.post("/api/projects/{project_id}/buses")
+def create_project_bus(project_id: str, request: CreateBusRequest):
+    project = get_project(project_id)
+    try:
+        bus = create_bus_operation(project, request.name or None, request.color or None)
+        validate_project_editing_invariants(project)
+    except (KeyError, ValueError) as exc:
+        raise _bus_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return bus.model_dump(mode="json")
+
+
+@app.patch("/api/projects/{project_id}/buses/{bus_id}")
+def patch_project_bus(project_id: str, bus_id: str, payload: dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        bus = update_bus_operation(project, bus_id, payload)
+        validate_project_editing_invariants(project)
+    except (KeyError, ValueError) as exc:
+        raise _bus_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return bus.model_dump(mode="json")
+
+
+@app.delete("/api/projects/{project_id}/buses/{bus_id}")
+def delete_project_bus(project_id: str, bus_id: str):
+    project = get_project(project_id)
+    try:
+        delete_bus_operation(project, bus_id)
+        validate_project_editing_invariants(project)
+    except (KeyError, ValueError) as exc:
+        raise _bus_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"deleted": True, "bus": bus_id, "project": project.model_dump(mode="json")}
 
 
 def _video_error(exc: Exception):

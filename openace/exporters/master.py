@@ -28,6 +28,14 @@ from openace.core.platform_utils import (
     ffmpeg_install_hint,
     sanitize_filename_component,
 )
+from openace.core.routing import (
+    MASTER_OUTPUT_TARGET,
+    active_sends,
+    bus_topology,
+    output_target,
+    project_uses_bus_routing,
+    validate_project_routing,
+)
 from openace.core.vocal_rendering import (
     independent_vocal_clip_render_sources,
     independent_vocal_mix_audio,
@@ -703,11 +711,87 @@ def _slice_timeline_mix(samples: np.ndarray, sample_rate: int, range_seconds: tu
     return samples[start:end]
 
 
-def _project_master_mix(project: Project, sample_rate: int) -> np.ndarray:
-    """Render the pre-mastering project mix including master effects."""
-    buffers: list[tuple[np.ndarray, int]] = []
+def _sum_buffers_without_gain_correction(buffers: list[tuple[np.ndarray, int]], sample_rate: int) -> np.ndarray:
+    """Sum timeline-aligned buffers without inserting hidden per-node peak normalization."""
+    arrays: list[np.ndarray] = []
+    max_len = 0
+    for data, source_rate in buffers:
+        if source_rate != sample_rate:
+            data = resample_linear(data, source_rate, sample_rate)
+        if data.ndim == 1:
+            data = data[:, None]
+        if data.shape[1] == 1:
+            data = data.repeat(2, axis=1)
+        arrays.append(np.asarray(data[:, :2], dtype=np.float32))
+        max_len = max(max_len, len(data))
+    if not arrays:
+        return np.zeros((0, 2), dtype=np.float32)
+    mixed = np.zeros((max_len, 2), dtype=np.float32)
+    for data in arrays:
+        mixed[:len(data)] += data
+    return mixed
+
+
+def _apply_bus_mix(bus, data: np.ndarray) -> np.ndarray:
+    """Apply static bus volume/pan with the same stereo-panner law as source tracks."""
+    if not len(data):
+        return data
+    pans = np.full(len(data), float(bus.pan), dtype=np.float32)
+    return _apply_stereo_panner_series(data, pans) * float(bus.volume)
+
+
+def _accumulate_routing_input(existing: np.ndarray | None, contribution: np.ndarray) -> np.ndarray:
+    return _accumulate_timeline_buffer(existing, contribution, 0)
+
+
+def _distribute_routed_output(owner, data: np.ndarray, bus_inputs: dict[str, np.ndarray | None], master_inputs: list[tuple[np.ndarray, int]], sample_rate: int) -> None:
+    """Send one post-fader node output to its direct target and additive bus sends."""
+    if not len(data):
+        return
+    direct = output_target(owner.output_target)
+    if direct == MASTER_OUTPUT_TARGET:
+        master_inputs.append((data, sample_rate))
+    else:
+        bus_inputs[direct] = _accumulate_routing_input(bus_inputs.get(direct), data)
+    for send in active_sends(owner):
+        contribution = data * float(send.level)
+        target = str(send.target_bus_id)
+        bus_inputs[target] = _accumulate_routing_input(bus_inputs.get(target), contribution)
+
+
+def _routed_master_input_buffers(project: Project, sample_rate: int) -> list[tuple[np.ndarray, int]]:
+    """Render source tracks through the validated mixer-bus DAG into pre-master inputs."""
+    master_inputs: list[tuple[np.ndarray, int]] = []
+    bus_inputs: dict[str, np.ndarray | None] = {bus.id: None for bus in project.buses}
+
     for track in audible_tracks(project):
-        buffers.extend(_track_audio_buffers(project, track, sample_rate))
+        source_buffers = _track_audio_buffers(project, track, sample_rate)
+        post_fader = _sum_buffers_without_gain_correction(source_buffers, sample_rate)
+        if len(post_fader):
+            _distribute_routed_output(track, post_fader, bus_inputs, master_inputs, sample_rate)
+
+    for bus in bus_topology(project):
+        input_buffer = bus_inputs.get(bus.id)
+        if input_buffer is None or not len(input_buffer) or bus.mute:
+            continue
+        effected = apply_effect_chain(input_buffer, sample_rate, bus.effects, preserve_tail=True)
+        post_fader = _apply_bus_mix(bus, effected)
+        _distribute_routed_output(bus, post_fader, bus_inputs, master_inputs, sample_rate)
+
+    return master_inputs
+
+
+def _project_master_mix(project: Project, sample_rate: int) -> np.ndarray:
+    """Render the pre-mastering project mix including bus routing and master effects."""
+    validate_project_routing(project)
+    if project_uses_bus_routing(project):
+        buffers = _routed_master_input_buffers(project, sample_rate)
+    else:
+        # Preserve the long-standing flat summation exactly when no active routing
+        # edge exists; merely adding an unused bus must not change exported samples.
+        buffers = []
+        for track in audible_tracks(project):
+            buffers.extend(_track_audio_buffers(project, track, sample_rate))
     video_buffer = _embedded_video_audio_buffer(project, sample_rate)
     if video_buffer is not None:
         buffers.append(video_buffer)
@@ -772,7 +856,7 @@ def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 480
     temporary = tempfile.TemporaryDirectory(prefix="openace-stems-", dir=output_path.parent)
     stem_dir = Path(temporary.name)
     range_seconds = _validated_export_range_seconds(project, start_ticks, end_ticks)
-    manifest = {"sample_rate": sample_rate, "format": "pcm_s24le wav", "processing": "active track insert effects and room effect with preserved decay tails, clip gain, clip fades, automatic same-track crossfades, static/automated track volume/pan; no master effects or per-stem loudness normalization", "range_ticks": {"start": start_ticks, "end": end_ticks} if range_seconds is not None else None, "tracks": [], "skipped": []}
+    manifest = {"sample_rate": sample_rate, "format": "pcm_s24le wav", "processing": "active track insert effects and room effect with preserved decay tails, clip gain, clip fades, automatic same-track crossfades, static/automated track volume/pan; source stems are pre-bus and exclude send, bus, and master processing; no per-stem loudness normalization", "range_ticks": {"start": start_ticks, "end": end_ticks} if range_seconds is not None else None, "tracks": [], "skipped": []}
     used_names: set[str] = set()
     for index, track in enumerate(audible_tracks(project), 1):
         buffers = _track_audio_buffers(project, track, sample_rate)

@@ -308,6 +308,42 @@ class ReverbSettings(BaseModel):
         return float(value)
 
 
+class SendRoute(BaseModel):
+    """A post-fader stereo send from a source track or bus into a mixer bus."""
+
+    id: str = Field(default_factory=lambda: new_id("send"))
+    target_bus_id: str
+    level: float = 0.0
+
+    @field_validator("id")
+    @classmethod
+    def id_is_present(cls, value: str) -> str:
+        send_id = str(value).strip()
+        if not send_id:
+            raise ValueError("send id must not be empty")
+        if len(send_id) > 128:
+            raise ValueError("send id is too long")
+        return send_id
+
+    @field_validator("target_bus_id")
+    @classmethod
+    def target_is_present(cls, value: str) -> str:
+        target = str(value).strip()
+        if not target:
+            raise ValueError("send target bus id must not be empty")
+        if len(target) > 128:
+            raise ValueError("send target bus id is too long")
+        return target
+
+    @field_validator("level")
+    @classmethod
+    def level_is_bounded(cls, value: float) -> float:
+        level = float(value)
+        if not math.isfinite(level) or not 0.0 <= level <= 2.0:
+            raise ValueError("send level must be finite and within [0, 2]")
+        return level
+
+
 class EffectInstance(BaseModel):
     id: str = Field(default_factory=lambda: new_id("fx"))
     type: Literal["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"] = "eq3"
@@ -553,6 +589,10 @@ class Track(BaseModel):
     solo: bool = False
     volume: float = 0.8
     pan: float = 0.0
+    # Post-fader direct output target: exactly "master" or one Project.buses id.
+    # Sends are additive post-insert/post-fader/post-pan stereo taps.
+    output_target: str = "master"
+    sends: list[SendRoute] = Field(default_factory=list)
     effects: list[EffectInstance] = Field(default_factory=list)
     midi_channel: int | None = Field(default=None, ge=0, le=15)
     midi_program: int | None = Field(default=None, ge=0, le=127)
@@ -626,6 +666,16 @@ class Track(BaseModel):
             setattr(effective, lane, sorted(by_tick.values(), key=lambda point: point.ticks))
         return effective
 
+    @field_validator("output_target")
+    @classmethod
+    def output_target_is_present(cls, value: str) -> str:
+        target = str(value).strip()
+        if not target:
+            raise ValueError("track output target must not be empty")
+        if len(target) > 128:
+            raise ValueError("track output target is too long")
+        return target
+
     def add_note(self, note: Note) -> Note:
         self.notes.append(note)
         self.notes.sort(key=lambda n: (n.start_ticks, n.pitch))
@@ -641,6 +691,69 @@ class Track(BaseModel):
             if note.id == note_id:
                 return note
         raise KeyError(f"note not found: {note_id}")
+
+
+class BusTrack(BaseModel):
+    """A mixer-only summing bus in the project routing DAG.
+
+    Buses deliberately do not carry arrangement clips, notes, instruments, input
+    monitoring, or room-effect state. They are processing/routing nodes only.
+    """
+
+    id: str = Field(default_factory=lambda: new_id("bus"))
+    type: Literal["bus"] = "bus"
+    name: str = "Bus"
+    color: str = "#3aa98f"
+    mute: bool = False
+    volume: float = 1.0
+    pan: float = 0.0
+    effects: list[EffectInstance] = Field(default_factory=list)
+    output_target: str = "master"
+    sends: list[SendRoute] = Field(default_factory=list)
+
+    @field_validator("name")
+    @classmethod
+    def name_is_present(cls, value: str) -> str:
+        name = str(value).strip()
+        if not name:
+            raise ValueError("bus name must not be empty")
+        if len(name) > 96:
+            raise ValueError("bus name must be at most 96 characters")
+        return name
+
+    @field_validator("color")
+    @classmethod
+    def valid_bus_color(cls, value: str) -> str:
+        color = str(value).strip().lower()
+        if not re.fullmatch(r"#[0-9a-f]{6}", color):
+            raise ValueError("bus color must be a #RRGGBB hex color")
+        return color
+
+    @field_validator("volume")
+    @classmethod
+    def volume_is_bounded(cls, value: float) -> float:
+        volume = float(value)
+        if not math.isfinite(volume) or not 0.0 <= volume <= 2.0:
+            raise ValueError("bus volume must be finite and within [0, 2]")
+        return volume
+
+    @field_validator("pan")
+    @classmethod
+    def pan_is_bounded(cls, value: float) -> float:
+        pan = float(value)
+        if not math.isfinite(pan) or not -1.0 <= pan <= 1.0:
+            raise ValueError("bus pan must be finite and within [-1, 1]")
+        return pan
+
+    @field_validator("output_target")
+    @classmethod
+    def output_target_is_present(cls, value: str) -> str:
+        target = str(value).strip()
+        if not target:
+            raise ValueError("bus output target must not be empty")
+        if len(target) > 128:
+            raise ValueError("bus output target is too long")
+        return target
 
 
 def ensure_track_vocal_clip_integrity(track: Track, ppq: int = PPQ) -> None:
@@ -843,6 +956,7 @@ class Project(BaseModel):
     chord_track: ChordTrackState = Field(default_factory=ChordTrackState)
     video_track: VideoTrackState = Field(default_factory=VideoTrackState)
     tracks: list[Track] = Field(default_factory=list)
+    buses: list[BusTrack] = Field(default_factory=list)
     master_effects: list[EffectInstance] = Field(default_factory=list)
     room_size: Literal["studio_8", "choir_16", "church_30"] = "studio_8"
     created_at: float = Field(default_factory=time.time)
@@ -863,6 +977,17 @@ class Project(BaseModel):
             if track.id == track_id:
                 return track
         raise KeyError(f"track not found: {track_id}")
+
+    def add_bus(self, bus: BusTrack) -> BusTrack:
+        self.buses.append(bus)
+        self.touch()
+        return bus
+
+    def bus(self, bus_id: str) -> BusTrack:
+        for bus in self.buses:
+            if bus.id == bus_id:
+                return bus
+        raise KeyError(f"bus not found: {bus_id}")
 
     def vocal_tracks(self) -> list[Track]:
         return [track for track in self.tracks if track.type == TrackType.VOCAL]
@@ -1160,7 +1285,10 @@ class Project(BaseModel):
         import os
         import tempfile
 
+        from openace.core.routing import validate_project_routing
+
         ensure_vocal_clip_integrity(self)
+        validate_project_routing(self)
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = self.dump_json() + "\n"
         temporary_name = None

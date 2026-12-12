@@ -13,6 +13,7 @@ import {
 import { tStatus, useI18n } from '../i18n'
 import type {
   BootstrapInstallState,
+  BusTrack,
   EffectInstance,
   Project,
   RenderJob,
@@ -20,6 +21,7 @@ import type {
   Track,
 } from '../types'
 import { videoTrack } from '../video'
+import { matchesShortcut } from '../shortcuts'
 import MixerPanel from './MixerPanel'
 import { DesktopWindowBrand, DesktopWindowControls } from './DesktopWindowChrome'
 import SystemDiagnosticsPanel from './SystemDiagnosticsPanel'
@@ -32,6 +34,10 @@ interface Props {
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
+}
+
+function effectsUndoKey(effects: EffectInstance[] | undefined, prefix: string): string | undefined {
+  return Array.isArray(effects) ? `${prefix}:${effects.map(effect => `${effect.id}:${effect.type}`).join('|')}` : undefined
 }
 
 const WINDOW_TITLE_KEYS: Record<SubWindowKind, string> = {
@@ -50,6 +56,8 @@ export default function SubWindowApp(props: Props) {
   const [installState, setInstallState] = useState<BootstrapInstallState | null>(null)
   const [error, setError] = useState('')
   const [clockNow, setClockNow] = useState(() => Date.now())
+  const [pastMutations, setPastMutations] = useState<Project[]>([])
+  const [futureMutations, setFutureMutations] = useState<Project[]>([])
   const [transport, setTransport] = useState<{
     playing: boolean
     playheadTicks: number
@@ -60,6 +68,8 @@ export default function SubWindowApp(props: Props) {
   const saveTimerRef = useRef<number | null>(null)
   const saveChainRef = useRef<Promise<void>>(Promise.resolve())
   const syncChannelRef = useRef<StudioSyncChannel | null>(null)
+  const syncedMixerLevelsRef = useRef<{ projectId: string; levels: Record<string, number>; master: number; at: number } | null>(null)
+  const lastUndoableEditRef = useRef<{ key: string; time: number }>({ key: '', time: 0 })
 
   const setProjectRef = useCallback((next: Project | null) => {
     projectRef.current = next
@@ -101,11 +111,17 @@ export default function SubWindowApp(props: Props) {
       setSelectedTrackId(current =>
         current && loaded.tracks.some(track => track.id === current) ? current : loaded.tracks[0]?.id,
       )
+      setPastMutations([])
+      setFutureMutations([])
+      lastUndoableEditRef.current = { key: '', time: 0 }
       return
     }
     const created = await api.createProject('Untitled OpenACE Project')
     setProjectRef(created)
     setSelectedTrackId(created.tracks[0]?.id)
+    setPastMutations([])
+    setFutureMutations([])
+    lastUndoableEditRef.current = { key: '', time: 0 }
   }, [setProjectRef])
 
   useEffect(() => {
@@ -151,6 +167,15 @@ export default function SubWindowApp(props: Props) {
             playheadTicks: message.playheadTicks,
             loopRange: message.loopRange,
           })
+        }
+        return
+      }
+      if (message.type === 'mixer_levels') {
+        syncedMixerLevelsRef.current = {
+          projectId: message.projectId,
+          levels: message.levels || {},
+          master: Number(message.master) || 0,
+          at: performance.now(),
         }
       }
     })
@@ -233,15 +258,65 @@ export default function SubWindowApp(props: Props) {
     }, 90)
   }, [setProjectRef])
 
-  const mutateProject = useCallback((mutator: (next: Project) => void) => {
+  const mutateProject = useCallback((mutator: (next: Project) => void, undoKey?: string) => {
     const current = projectRef.current
     if (!current) return
     const next = clone(current)
     mutator(next)
     next.updated_at = Date.now() / 1000
+    const now = performance.now()
+    const key = undoKey || mutator.toString()
+    if (key !== lastUndoableEditRef.current.key || now - lastUndoableEditRef.current.time > 900) {
+      setPastMutations(items => [...items.slice(-80), clone(current)])
+      setFutureMutations([])
+    }
+    lastUndoableEditRef.current = { key, time: now }
     setProjectRef(next)
     persistProject(next)
   }, [setProjectRef, persistProject])
+
+  const undoMutation = useCallback(() => {
+    const current = projectRef.current
+    if (!current || !pastMutations.length) return
+    const previous = pastMutations[pastMutations.length - 1]
+    setPastMutations(items => items.slice(0, -1))
+    setFutureMutations(items => [...items, clone(current)])
+    const versioned = clone(previous)
+    versioned.updated_at = Date.now() / 1000
+    lastUndoableEditRef.current = { key: '', time: 0 }
+    setProjectRef(versioned)
+    persistProject(versioned)
+  }, [pastMutations, setProjectRef, persistProject])
+
+  const redoMutation = useCallback(() => {
+    const current = projectRef.current
+    if (!current || !futureMutations.length) return
+    const nextMutation = futureMutations[futureMutations.length - 1]
+    setFutureMutations(items => items.slice(0, -1))
+    setPastMutations(items => [...items, clone(current)])
+    const versioned = clone(nextMutation)
+    versioned.updated_at = Date.now() / 1000
+    lastUndoableEditRef.current = { key: '', time: 0 }
+    setProjectRef(versioned)
+    persistProject(versioned)
+  }, [futureMutations, setProjectRef, persistProject])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (matchesShortcut(event, 'edit.redo')) {
+        event.preventDefault()
+        redoMutation()
+      } else if (matchesShortcut(event, 'edit.undo')) {
+        event.preventDefault()
+        undoMutation()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [undoMutation, redoMutation])
 
   const selectTrack = useCallback((trackId: string) => {
     setSelectedTrackId(trackId)
@@ -258,8 +333,62 @@ export default function SubWindowApp(props: Props) {
     mutateProject(next => {
       const target = next.tracks.find(item => item.id === trackId)
       if (target) Object.assign(target, patch)
-    })
+    }, effectsUndoKey(patch.effects, `track-${trackId}-effects`) || `track-${trackId}-${Object.keys(patch).sort().join('-')}`)
   }, [mutateProject])
+
+  const patchBus = useCallback((busId: string, patch: Partial<BusTrack>) => {
+    mutateProject(next => {
+      const target = (next.buses || []).find(item => item.id === busId)
+      if (!target) return
+      const sanitized: Partial<BusTrack> = { ...patch }
+      if (sanitized.volume !== undefined) sanitized.volume = Math.max(0, Math.min(2, sanitized.volume))
+      if (sanitized.pan !== undefined) sanitized.pan = Math.max(-1, Math.min(1, sanitized.pan))
+      if (sanitized.sends) sanitized.sends = sanitized.sends.map(send => ({ ...send, level: Math.max(0, Math.min(2, Number(send.level) || 0)) }))
+      Object.assign(target, sanitized)
+    }, effectsUndoKey(patch.effects, `bus-${busId}-effects`) || `bus-${busId}-${Object.keys(patch).sort().join('-')}`)
+  }, [mutateProject])
+
+  const addBus = useCallback(() => {
+    const busId = `bus_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
+    mutateProject(next => {
+      const palette = ['#3aa98f', '#4f83e3', '#c7863d', '#b75fd6', '#d65767', '#79a93d']
+      const buses = next.buses || []
+      next.buses = [...buses, {
+        id: busId,
+        type: 'bus',
+        name: `Bus ${buses.length + 1}`,
+        color: palette[buses.length % palette.length],
+        mute: false,
+        volume: 1,
+        pan: 0,
+        effects: [],
+        output_target: 'master',
+        sends: [],
+      }]
+    }, `bus-add-${busId}`)
+  }, [mutateProject])
+
+  const deleteBus = useCallback((busId: string) => {
+    mutateProject(next => {
+      next.buses = (next.buses || []).filter(bus => bus.id !== busId)
+      for (const owner of [...next.tracks, ...(next.buses || [])]) {
+        if ((owner.output_target || 'master') === busId) owner.output_target = 'master'
+        owner.sends = (owner.sends || []).filter(send => send.target_bus_id !== busId)
+      }
+    }, `bus-delete-${busId}`)
+  }, [mutateProject])
+
+  const getSyncedTrackLevel = useCallback((trackId: string) => {
+    const synced = syncedMixerLevelsRef.current
+    if (!synced || synced.projectId !== projectRef.current?.id || performance.now() - synced.at > 2500) return 0
+    return Math.max(0, Math.min(1, Number(synced.levels[trackId] || 0)))
+  }, [])
+
+  const getSyncedMasterLevel = useCallback(() => {
+    const synced = syncedMixerLevelsRef.current
+    if (!synced || synced.projectId !== projectRef.current?.id || performance.now() - synced.at > 2500) return 0
+    return Math.max(0, Math.min(1, Number(synced.master) || 0))
+  }, [])
 
   const patchMasterVolume = useCallback((volume: number) => {
     const clamped = Math.max(0, Math.min(2, volume))
@@ -426,12 +555,21 @@ export default function SubWindowApp(props: Props) {
             selectedTrackId={selectedTrackId}
             onSelect={selectTrack}
             onPatchTrack={patchTrack}
+            onPatchBus={patchBus}
+            onAddBus={addBus}
+            onDeleteBus={deleteBus}
+            onUndo={undoMutation}
+            onRedo={redoMutation}
+            canUndo={pastMutations.length > 0}
+            canRedo={futureMutations.length > 0}
             onMasterVolume={patchMasterVolume}
             onChordTrackPatch={patchChordTrack}
             onVideoTrackPatch={patchVideoTrack}
             onMasterEffects={patchMasterEffects}
             onRoomSizeChange={patchRoomSize}
             onSoloTrack={soloTrackAce}
+            getTrackLevel={getSyncedTrackLevel}
+            getMasterLevel={getSyncedMasterLevel}
           />
         </div>
       )}

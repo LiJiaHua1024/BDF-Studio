@@ -14,6 +14,7 @@ from openace.core.models import (
     CLIP_VOCAL_CONTROL_LANES,
     AudioClip,
     Breath,
+    BusTrack,
     EffectInstance,
     EnvelopePoint,
     MidiClip,
@@ -21,6 +22,7 @@ from openace.core.models import (
     Phoneme,
     PitchPoint,
     Project,
+    SendRoute,
     TempoPoint,
     TimeSignature,
     TimeSignaturePoint,
@@ -35,12 +37,14 @@ from openace.core.phonemes import (
     ensure_ordered_note_phonemes,
     phonemes_for_text,
 )
+from openace.core.routing import cleanup_bus_references, validate_project_routing
 from openace.core.timing import validate_absolute_beat_anchor
 
 AUTOMATION_KEYS = {"pitch_cents", "dynamic", "air", "falsetto", "tension", "energy", "volume", "pan"}
 
 
 def validate_project(project: Project) -> None:
+    validate_project_routing(project)
     for track in project.tracks:
         for automation in [track.automation, *[clip.automation for clip in track.vocal_clips or []]]:
             for point in automation.pitch_cents:
@@ -63,7 +67,7 @@ def validate_project(project: Project) -> None:
 
 _TRACK_PATCH_FIELDS = {
     "name", "color", "language", "mute", "solo", "volume", "pan",
-    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer", "instrument_name", "instrument_backend", "voice_id", "reference_voice_path", "vocal_control_mode",
+    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer", "instrument_name", "instrument_backend", "voice_id", "reference_voice_path", "vocal_control_mode", "output_target", "sends",
 }
 _SUPPORTED_LANGUAGES = {
     "zh", "zh-cn", "mandarin", "cmn",
@@ -72,6 +76,18 @@ _SUPPORTED_LANGUAGES = {
     "mixed", "multilingual", "zh-en", "en-zh",
     "mixed-yue", "yue-en", "en-yue", "cantonese-english",
 }
+
+
+def _validated_send_list(value: Any) -> list[SendRoute]:
+    if not isinstance(value, list):
+        raise ValueError("sends must be a list of send route objects")
+    sends = []
+    for item in value:
+        try:
+            sends.append(item if isinstance(item, SendRoute) else SendRoute.model_validate(item))
+        except Exception as exc:
+            raise ValueError(f"invalid send route: {exc}") from exc
+    return sends
 
 
 def update_track(project: Project, track_id: str, patch: dict[str, Any]) -> Track:
@@ -138,6 +154,12 @@ def update_track(project: Project, track_id: str, patch: dict[str, Any]) -> Trac
                 value = str(value).strip()
             elif key == "reference_voice_path" and value is not None:
                 value = str(value).strip() or None
+            elif key == "output_target":
+                value = str(value).strip()
+                if not value:
+                    raise ValueError("track output target must not be empty")
+            elif key == "sends":
+                value = _validated_send_list(value)
             elif key == "vocal_control_mode":
                 value = str(value).strip().lower()
                 if value not in {"auto", "score", "melody"}:
@@ -150,21 +172,107 @@ def update_track(project: Project, track_id: str, patch: dict[str, Any]) -> Trac
     return track
 
 
+_BUS_PATCH_FIELDS = {"name", "color", "mute", "volume", "pan", "output_target", "sends"}
+_BUS_COLORS = ["#3aa98f", "#4f83e3", "#c7863d", "#b75fd6", "#d65767", "#79a93d"]
+
+
+def create_bus(project: Project, name: str | None = None, color: str | None = None) -> BusTrack:
+    """Create a mixer-only bus after validating the resulting routing graph."""
+    ordinal = len(project.buses) + 1
+    bus = BusTrack(
+        name=(name or f"Bus {ordinal}").strip() or f"Bus {ordinal}",
+        color=color or _BUS_COLORS[(ordinal - 1) % len(_BUS_COLORS)],
+    )
+    project.add_bus(bus)
+    try:
+        validate_project(project)
+    except Exception:
+        project.buses = [item for item in project.buses if item.id != bus.id]
+        raise
+    return bus
+
+
+def update_bus(project: Project, bus_id: str, patch: dict[str, Any]) -> BusTrack:
+    """Update validated mixer/routing fields on one bus atomically."""
+    unknown = sorted(set(patch) - _BUS_PATCH_FIELDS)
+    if unknown:
+        raise ValueError("unsupported bus patch fields: " + ", ".join(unknown))
+    bus = project.bus(bus_id)
+    original = bus.model_copy(deep=True)
+    try:
+        for key, value in patch.items():
+            if key == "name":
+                value = str(value).strip()
+                if not value:
+                    raise ValueError("bus name must not be empty")
+                if len(value) > 96:
+                    raise ValueError("bus name must be at most 96 characters")
+            elif key == "color":
+                value = str(value).strip().lower()
+                if not re.fullmatch(r"#[0-9a-f]{6}", value):
+                    raise ValueError("bus color must be a #RRGGBB hex color")
+            elif key == "mute":
+                value = bool(value)
+            elif key == "volume":
+                value = float(value)
+                if not math.isfinite(value) or not 0.0 <= value <= 2.0:
+                    raise ValueError("bus volume must be finite and within [0, 2]")
+            elif key == "pan":
+                value = float(value)
+                if not math.isfinite(value) or not -1.0 <= value <= 1.0:
+                    raise ValueError("bus pan must be finite and within [-1, 1]")
+            elif key == "output_target":
+                value = str(value).strip()
+                if not value:
+                    raise ValueError("bus output target must not be empty")
+            elif key == "sends":
+                value = _validated_send_list(value)
+            setattr(bus, key, value)
+        validate_project(project)
+    except Exception:
+        project.buses = [original if item.id == bus_id else item for item in project.buses]
+        raise
+    return bus
+
+
+def delete_bus(project: Project, bus_id: str) -> bool:
+    """Delete a bus and clean all references in one undoable project mutation."""
+    original_tracks = [track.model_copy(deep=True) for track in project.tracks]
+    original_buses = [bus.model_copy(deep=True) for bus in project.buses]
+    try:
+        bus = project.bus(bus_id)
+        project.buses = [item for item in project.buses if item.id != bus_id]
+        cleanup_bus_references(project, bus.id)
+        validate_project(project)
+    except Exception:
+        project.tracks = original_tracks
+        project.buses = original_buses
+        raise
+    return True
+
+
+def _effect_owner(project: Project, owner_id: str):
+    try:
+        return project.track(owner_id)
+    except KeyError:
+        return project.bus(owner_id)
+
+
 def _effect_chain(project: Project, track_id: str | None) -> list[EffectInstance]:
     if track_id is None:
         return project.master_effects
-    return project.track(track_id).effects
+    return _effect_owner(project, track_id).effects
 
 
 def _replace_effect_chain(project: Project, track_id: str | None, chain: list[EffectInstance]) -> None:
     if track_id is None:
         project.master_effects = chain
     else:
-        project.track(track_id).effects = chain
+        _effect_owner(project, track_id).effects = chain
 
 
 def add_effect(project: Project, kind: str, track_id: str | None = None) -> EffectInstance:
-    """Append a validated built-in insert to a track or the master bus."""
+    """Append a validated built-in insert to a source track, mixer bus, or the master chain."""
     if kind not in {"eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"}:
         raise ValueError("unsupported built-in effect type: " + str(kind))
     chain = list(_effect_chain(project, track_id))
@@ -175,7 +283,7 @@ def add_effect(project: Project, kind: str, track_id: str | None = None) -> Effe
 
 
 def update_effect(project: Project, effect_id: str, patch: dict[str, Any], track_id: str | None = None) -> EffectInstance:
-    """Update EQ state/bypass/active/order atomically on a track or master insert chain."""
+    """Update insert state/bypass/active/order atomically on a source track, bus, or master chain."""
     allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reverb", "deesser", "vocal_eq", "limiter", "reorder_index"}
     unknown = sorted(set(patch) - allowed)
     if unknown:
