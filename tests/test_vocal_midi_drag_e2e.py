@@ -10,7 +10,7 @@ import pytest
 
 from openace.core.models import Project, Track, TrackType
 from openace.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, undo_depth, wait_for_undo_ready
 from tests.test_vocal_midi_drag_import import write_overlap_midi
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,6 +58,7 @@ def test_vocal_midi_arrangement_drag_normal_ctrl_and_undo_browser(tmp_path):
             page.goto(base + "/?qa=vocal-midi-drag", wait_until="networkidle")
             page.wait_for_selector(".arrangement-view canvas", timeout=5000)
             page.wait_for_timeout(700)
+            initial_undo_depth = undo_depth(page)
 
             def synthetic_drop(x: float, ctrl: bool):
                 page.evaluate(
@@ -98,6 +99,7 @@ def test_vocal_midi_arrangement_drag_normal_ctrl_and_undo_browser(tmp_path):
             assert normal_notes[1]["start_ticks"] - normal_start == 240
             assert lead["vocal_clips"]
             assert all(note["clip_id"] for note in lead["notes"])
+            wait_for_undo_ready(page, initial_undo_depth + 1)
 
             # Ctrl/⌘ modifies the same real external MIDI drop into deterministic
             # monophonic melody lanes. It is not a fake polyphonic vocal lane.
@@ -119,10 +121,17 @@ def test_vocal_midi_arrangement_drag_normal_ctrl_and_undo_browser(tmp_path):
             assert split["notes"][0]["clip_id"] == split["vocal_clips"][0]["id"]
             lead_split_note = next(note for note in lead["notes"] if note["pitch"] == 60 and note["start_ticks"] > normal_start + 720)
             assert lead_split_note["duration_ticks"] == 960
+            page.wait_for_selector(f'[data-track-id="{split["id"]}"]', timeout=5000)
+            wait_for_undo_ready(page, initial_undo_depth + 2)
 
             # The drag import is one undoable arrangement transaction.
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(700)
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                if len(saved["tracks"]) == 1:
+                    break
+                time.sleep(0.15)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert len(saved["tracks"]) == 1
             assert not any(note["start_ticks"] > normal_start + 720 for note in saved["tracks"][0]["notes"])

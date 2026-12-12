@@ -21,6 +21,7 @@ from openace.core.phonemes import (
     cantonese_jyutping_syllables,
     ensure_note_phonemes,
     phonemes_for_text,
+    soulx_mandarin_tone3,
 )
 from openace.core.pitch import midi_to_hz, note_expression_cents, pitch_envelope_state
 from openace.core.platform_utils import atomic_replace, utf8_subprocess_env
@@ -174,9 +175,9 @@ def _mandarin_syllables(text: str, phoneset: set[str]) -> list[str]:
         values = lazy_pinyin(char, style=Style.TONE3, errors=lambda x: [])
         if not values or not values[0]:
             raise PhonemeError(f"no Mandarin pronunciation found for '{char}'")
-        syllable = values[0].replace("u:", "v").replace("ü", "v")
-        if not syllable[-1].isdigit():
-            syllable += "5"
+        syllable = soulx_mandarin_tone3(values[0])
+        if not syllable:
+            raise PhonemeError(f"invalid Mandarin pronunciation '{values[0]}' for '{char}'")
         token = "zh_" + syllable
         if token not in phoneset:
             raise PhonemeError(f"phoneme '{token}' for '{char}' is not in SoulX-Singer phoneset")

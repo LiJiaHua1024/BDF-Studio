@@ -9,7 +9,7 @@ from pathlib import Path
 
 def default_browser_executable() -> str:
     """Return an installed Chrome/Edge executable path, or a non-existent sentinel."""
-    names = ("chrome", "google-chrome", "chromium", "msedge") if os.name != "nt" else ("chrome.exe", "msedge.exe")
+    names = ("chrome", "google-chrome", "google-chrome-stable", "chromium", "msedge") if os.name != "nt" else ("chrome.exe", "msedge.exe")
     for name in names:
         found = shutil.which(name)
         if found:
@@ -38,13 +38,40 @@ def default_browser_executable() -> str:
             Path("/usr/bin/google-chrome"),
             Path("/usr/bin/chromium"),
             Path("/usr/bin/chromium-browser"),
-            Path("/home/ubuntu/.local/bin/google-chrome"),
+            Path.home() / ".local" / "bin" / "google-chrome-stable",
+            Path.home() / ".local" / "bin" / "google-chrome",
         ))
 
     for candidate in candidates:
         if candidate.exists():
             return str(candidate)
     return str(candidates[-1]) if candidates else "browser-not-found"
+
+
+def wait_for_clip_error(page, text: str, timeout_ms: int = 5000):
+    page.wait_for_function(
+        """expected => ((document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || '').includes(expected))""",
+        arg=text,
+        timeout=timeout_ms,
+    )
+
+
+def undo_depth(page) -> int:
+    value = page.locator('[data-testid="undo-button"]').first.get_attribute("data-undo-depth")
+    return int(value or 0)
+
+
+def wait_for_undo_ready(page, minimum_depth: int = 1, timeout_ms: int = 5000):
+    """Wait until the async edit transaction has rendered into the real undo control."""
+    page.wait_for_function(
+        """minimum => {
+          const button = document.querySelector('[data-testid="undo-button"]')
+          return Boolean(button && !button.disabled && Number(button.dataset.undoDepth || 0) >= minimum)
+        }""",
+        arg=minimum_depth,
+        timeout=timeout_ms,
+    )
+    page.wait_for_timeout(100)
 
 
 def open_studio_tab(page, tab: str, timeout_ms: int = 5000):

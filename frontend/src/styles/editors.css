@@ -575,3 +575,104 @@
 .scale-settings-toggle.active {
   color: var(--oa-accent-hover);
 }
+
+.pronunciation-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 7px 0 8px;
+  padding: 7px;
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-md);
+  background: color-mix(in srgb, var(--oa-bg-control) 72%, transparent);
+}
+
+.pronunciation-title {
+  margin-bottom: 5px;
+  color: var(--oa-text-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pronunciation-status {
+  color: var(--oa-text-secondary);
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.pronunciation-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: 0 1 auto;
+  max-height: 92px;
+  min-height: 28px;
+  margin-bottom: 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.pronunciation-candidate {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 25px;
+  padding: 4px 7px;
+  border: 1px solid var(--oa-border-default);
+  border-radius: 999px;
+  background: var(--oa-bg-control);
+  color: var(--oa-text-primary);
+  cursor: pointer;
+}
+
+.pronunciation-candidate:hover,
+.pronunciation-candidate.active {
+  border-color: var(--oa-accent-strong, #7c5cff);
+  background: color-mix(in srgb, var(--oa-accent-strong, #7c5cff) 24%, var(--oa-bg-control));
+}
+
+.pronunciation-candidate .pronunciation-label {
+  font-weight: 700;
+}
+
+.pronunciation-candidate .pronunciation-syllable {
+  color: var(--oa-text-secondary);
+  font-size: 9px;
+}
+
+.pronunciation-candidate em {
+  padding: 1px 4px;
+  border-radius: 999px;
+  background: #2c7a55;
+  color: #dfffea;
+  font-size: 8px;
+  font-style: normal;
+  text-transform: uppercase;
+}
+
+.phoneme-editor {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 292px;
+  max-height: min(250px, calc(100% - 10px));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.phoneme-editor input,
+.phoneme-actions {
+  flex: 0 0 auto;
+}
+
+.pronunciation-candidate:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.pronunciation-candidate em.unavailable {
+  background: #6f3542;
+  color: #ffdce4;
+}

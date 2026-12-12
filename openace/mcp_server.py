@@ -51,6 +51,7 @@ from openace.core.fx_library import (
     save_user_chain,
     set_effect_like,
 )
+from openace.core.harmony import create_harmony_track
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.instrument_unison import (
     add_instrument_unison_layer,
@@ -131,6 +132,12 @@ from openace.core.project_store import (
     ProjectStore,
     normalize_project_folders,
     normalize_project_tags,
+)
+from openace.core.pronunciation import (
+    apply_pronunciation_override,
+    pronunciation_candidates,
+    pronunciation_payload,
+    reset_pronunciation_override,
 )
 from openace.core.runtime_diagnostics import collect_runtime_diagnostics
 from openace.core.sample_library import LocalSampleLibrary
@@ -910,6 +917,35 @@ def create_vocal_doubles(project_id: str, track_id: str, count: int = 2, similar
     tracks = editing.create_vocal_doubles(project, track_id, count, similarity, randomize_user_pitch, seed)
     save_and_notify(project)
     return dumps({"tracks": [track.model_dump(mode="json") for track in tracks]})
+
+
+def create_harmony(project_id: str, track_id: str, mode: str, delay_ticks: int = 0, volume: float = 0.65, scale_root: int = 0, scale_type: str = "major", name: str | None = None) -> str:
+    """Create one deterministic editable harmony vocal track using chord-scale context or the explicit fallback scale."""
+    project = store.get(project_id)
+    track = create_harmony_track(project, track_id, mode, delay_ticks, volume, scale_root, scale_type, name)
+    save_and_notify(project)
+    return dumps({"tracks": [track.model_dump(mode="json")]})
+
+
+def list_pronunciation_candidates(lyric: str, language: str) -> str:
+    """List real pypinyin/pycantonese dictionary pronunciation candidates for one Han lyric."""
+    return dumps({"candidates": pronunciation_candidates(lyric, language)})
+
+
+def apply_note_pronunciation(project_id: str, track_id: str, note_id: str, syllable: str) -> str:
+    """Apply a dictionary-attested syllable-level Mandarin/Cantonese pronunciation override."""
+    project = store.get(project_id)
+    note = apply_pronunciation_override(project, track_id, note_id, syllable)
+    save_and_notify(project)
+    return dumps(pronunciation_payload(note))
+
+
+def reset_note_pronunciation(project_id: str, track_id: str, note_id: str) -> str:
+    """Clear a note's manual pronunciation override so automatic lyric tokenization is used."""
+    project = store.get(project_id)
+    note = reset_pronunciation_override(project, track_id, note_id)
+    save_and_notify(project)
+    return dumps(pronunciation_payload(note))
 
 
 def duplicate_track(project_id: str, track_id: str, name: str | None = None) -> str:
@@ -1949,6 +1985,10 @@ def build_mcp_server():
     mcp.tool()(configure_vocal_unison)
     mcp.tool()(edit_vocal_unison)
     mcp.tool()(create_vocal_doubles)
+    mcp.tool()(create_harmony)
+    mcp.tool()(list_pronunciation_candidates)
+    mcp.tool()(apply_note_pronunciation)
+    mcp.tool()(reset_note_pronunciation)
     mcp.tool()(duplicate_track)
     mcp.tool()(delete_track)
     mcp.tool()(reorder_track)

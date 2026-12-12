@@ -52,6 +52,7 @@ from openace.core.fx_library import (
     save_user_chain,
     set_effect_like,
 )
+from openace.core.harmony import create_harmony_track
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.instrument_unison import (
     add_instrument_unison_layer,
@@ -133,6 +134,12 @@ from openace.core.project_store import (
     ProjectStore,
     normalize_project_folders,
     normalize_project_tags,
+)
+from openace.core.pronunciation import (
+    apply_pronunciation_override,
+    pronunciation_candidates,
+    pronunciation_payload,
+    reset_pronunciation_override,
 )
 from openace.core.runtime_diagnostics import collect_runtime_diagnostics
 from openace.core.sample_library import LocalSampleLibrary
@@ -709,6 +716,34 @@ def cmd_vocal_doubles(args) -> None:
     tracks = editing.create_vocal_doubles(project, args.track, args.count, args.similarity, args.randomize_user_pitch, args.seed)
     save_and_notify(store, project)
     emit({"tracks": [track.model_dump(mode="json") for track in tracks]})
+
+
+def cmd_harmony(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    track = create_harmony_track(project, args.track, args.mode, args.delay_ticks, args.volume, args.scale_root, args.scale_type, args.name)
+    save_and_notify(store, project)
+    emit({"tracks": [track.model_dump(mode="json")]})
+
+
+def cmd_pronunciation_candidates(args) -> None:
+    emit({"candidates": pronunciation_candidates(args.lyric, args.language)})
+
+
+def cmd_apply_pronunciation(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    note = apply_pronunciation_override(project, args.track, args.note, args.syllable)
+    save_and_notify(store, project)
+    emit(pronunciation_payload(note))
+
+
+def cmd_reset_pronunciation(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    note = reset_pronunciation_override(project, args.track, args.note)
+    save_and_notify(store, project)
+    emit(pronunciation_payload(note))
 
 
 def cmd_duplicate_track(args) -> None:
@@ -2042,6 +2077,35 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--randomize-user-pitch", action="store_true")
     p.add_argument("--seed", type=int)
     p.set_defaults(func=cmd_vocal_doubles)
+
+    p = sub.add_parser("harmony")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("mode", choices=["third_up", "third_down", "fifth_up", "fifth_down", "octave_up", "octave_down"])
+    p.add_argument("--delay-ticks", type=int, default=0)
+    p.add_argument("--volume", type=float, default=0.65)
+    p.add_argument("--scale-root", type=int, default=0)
+    p.add_argument("--scale-type", default="major")
+    p.add_argument("--name")
+    p.set_defaults(func=cmd_harmony)
+
+    p = sub.add_parser("pronunciation-candidates")
+    p.add_argument("lyric")
+    p.add_argument("language")
+    p.set_defaults(func=cmd_pronunciation_candidates)
+
+    p = sub.add_parser("apply-pronunciation")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("note")
+    p.add_argument("syllable")
+    p.set_defaults(func=cmd_apply_pronunciation)
+
+    p = sub.add_parser("reset-pronunciation")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("note")
+    p.set_defaults(func=cmd_reset_pronunciation)
 
     p = sub.add_parser("duplicate-track")
     p.add_argument("project")

@@ -2,9 +2,10 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { AudioWaveform, Heart, Info, Layers, Menu, Mic, MoreHorizontal, Music2, Plus, SlidersVertical, Sparkles, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
-import type { LoudnessReading, Project, Track, VoiceLibraryState, VoiceProfile } from '../types'
+import type { HarmonyGenerateOptions, HarmonyMode, LoudnessReading, Project, Track, VoiceLibraryState, VoiceProfile } from '../types'
 import { vocalRenderIsStale } from '../renderFingerprint'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { SCALE_ROOT_NAMES, SCALE_TYPES, validScaleType } from '../scales'
 import { DawCheckbox, DawSelect, DawSlider } from './daw'
 
 interface Props {
@@ -15,6 +16,7 @@ interface Props {
   onAddTrack(type: 'vocal' | 'accompaniment' | 'audio' | 'midi' | 'ai_instrument', afterTrackId?: string): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
   onCreateVocalDoubles?(trackId: string, options: { count: number; similarity: number; randomize_user_pitch: boolean }): Promise<void>
+  onCreateHarmony?(trackId: string, options: HarmonyGenerateOptions): Promise<void>
   updateProject(mutator: (project: Project) => void, transient?: boolean): void
   getTrackLevel?(trackId: string): number
   getMasterLevel?(): number
@@ -39,6 +41,24 @@ interface MenuState {
 }
 
 const TRACK_COLORS = ['#7c5cff', '#2fb996', '#e6a23c', '#e45c7a', '#46a3ff', '#9b7e46']
+
+const HARMONY_MODE_OPTIONS: { value: HarmonyMode; label: string }[] = [
+  { value: 'third_up', label: 'Upper third' },
+  { value: 'third_down', label: 'Lower third' },
+  { value: 'fifth_up', label: 'Upper fifth' },
+  { value: 'fifth_down', label: 'Lower fifth' },
+  { value: 'octave_up', label: 'Octave up' },
+  { value: 'octave_down', label: 'Octave down' },
+]
+
+function storedScaleRoot(): number {
+  const value = Number(window.localStorage.getItem('openace_scale_root') || 0)
+  return Number.isFinite(value) ? Math.max(0, Math.min(11, Math.round(value))) : 0
+}
+
+function storedScaleType(): string {
+  return validScaleType(window.localStorage.getItem('openace_scale_type'))
+}
 
 const TRACK_TYPE_LABEL_KEYS: Record<Track['type'], string> = {
   vocal: 'Vocal',
@@ -81,6 +101,14 @@ function TrackList(props: Props) {
   const [doublesRandomPitch, setDoublesRandomPitch] = useState(false)
   const [doublesBusy, setDoublesBusy] = useState(false)
   const [doublesError, setDoublesError] = useState<string>('')
+  const [harmonyTrackId, setHarmonyTrackId] = useState<string | null>(null)
+  const [harmonyMode, setHarmonyMode] = useState<HarmonyMode>('third_up')
+  const [harmonyDelayTicks, setHarmonyDelayTicks] = useState(12)
+  const [harmonyVolume, setHarmonyVolume] = useState(0.65)
+  const [harmonyScaleRoot, setHarmonyScaleRoot] = useState(storedScaleRoot)
+  const [harmonyScaleType, setHarmonyScaleType] = useState(storedScaleType)
+  const [harmonyBusy, setHarmonyBusy] = useState(false)
+  const [harmonyError, setHarmonyError] = useState<string>('')
   const [selectedTrackIds, setSelectedTrackIds] = useState<string[]>([])
   const nameInputs = useRef<Record<string, HTMLInputElement | null>>({})
   const trackClipboardRef = useRef<Track[]>([])
@@ -422,6 +450,38 @@ function TrackList(props: Props) {
       setDoublesError(error?.message || String(error))
     } finally {
       setDoublesBusy(false)
+    }
+  }
+
+  function openHarmonyPanel(trackId: string) {
+    const source = props.project.tracks.find(track => track.id === trackId)
+    setHarmonyTrackId(trackId)
+    setHarmonyMode('third_up')
+    setHarmonyDelayTicks(12)
+    setHarmonyVolume(Math.max(0.2, Math.min(1, (source?.volume ?? 0.8) * 0.8)))
+    setHarmonyScaleRoot(storedScaleRoot())
+    setHarmonyScaleType(storedScaleType())
+    setHarmonyError('')
+    setMenu(null)
+  }
+
+  async function submitHarmony() {
+    if (!harmonyTrackId || !props.onCreateHarmony || harmonyBusy) return
+    setHarmonyBusy(true)
+    setHarmonyError('')
+    try {
+      await props.onCreateHarmony(harmonyTrackId, {
+        mode: harmonyMode,
+        delay_ticks: Math.max(0, Math.min(240, Math.round(harmonyDelayTicks))),
+        volume: Math.max(0, Math.min(1, harmonyVolume)),
+        scale_root: harmonyScaleRoot,
+        scale_type: harmonyScaleType,
+      })
+      setHarmonyTrackId(null)
+    } catch (error: any) {
+      setHarmonyError(error?.message || String(error))
+    } finally {
+      setHarmonyBusy(false)
     }
   }
 
@@ -809,6 +869,7 @@ function TrackList(props: Props) {
           <button disabled={!trackClipboardRef.current.length} onClick={() => pasteTracksBelow(menuTrack.id)}>{t('Paste tracks below')}</button>
           <button onClick={() => duplicateTracks(menuSelection)}>{menuSelection.length > 1 ? t('Duplicate {count} tracks', { count: menuSelection.length }) : t('Duplicate track')}</button>
           <button disabled={menuSelection.length !== 1 || menuTrack.type !== 'vocal' || !menuTrack.notes.length || !props.onCreateVocalDoubles} title={menuTrack.type !== 'vocal' ? t('Vocal doubles require a vocal track') : !menuTrack.notes.length ? t('Vocal doubles require notes') : t('Create editable humanized vocal-double tracks')} onClick={() => openDoublesPanel(menuTrack.id)}>{t('Create vocal doubles')}</button>
+          <button disabled={menuSelection.length !== 1 || menuTrack.type !== 'vocal' || !menuTrack.notes.length || !props.onCreateHarmony} title={menuTrack.type !== 'vocal' ? t('Harmony generation requires a vocal track') : !menuTrack.notes.length ? t('Harmony generation requires notes') : t('Create one editable chord/scale-aware harmony vocal track')} onClick={() => openHarmonyPanel(menuTrack.id)}>{t('Create harmony…')}</button>
           <button disabled={menuSelection.length !== 1 || menuIndex <= 0} title={menuSelection.length !== 1 ? t('Move one track at a time') : undefined} onClick={() => moveTrack(menuTrack.id, -1)}>{t('Move up')}</button>
           <button disabled={menuSelection.length !== 1 || menuIndex < 0 || menuIndex >= props.project.tracks.length - 1} title={menuSelection.length !== 1 ? t('Move one track at a time') : undefined} onClick={() => moveTrack(menuTrack.id, 1)}>{t('Move down')}</button>
           <div className="track-menu-mixing" onClick={event => event.stopPropagation()}>
@@ -869,6 +930,62 @@ function TrackList(props: Props) {
             <div className="dialog-actions">
               <button type="button" disabled={doublesBusy} onClick={() => setDoublesTrackId(null)}>{t('Cancel')}</button>
               <button type="button" className="primary" disabled={doublesBusy} onClick={() => void submitDoubles()}>{doublesBusy ? t('Creating…') : t('Create doubles')}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {harmonyTrackId && (
+        <div className="modal-backdrop" onClick={() => !harmonyBusy && setHarmonyTrackId(null)}>
+          <div className="doubles-dialog harmony-dialog" data-testid="harmony-dialog" onClick={event => event.stopPropagation()}>
+            <div className="doubles-head">
+              <h3>{t('Create harmony')}</h3>
+              <button type="button" className="popover-close" aria-label={t('Close harmony dialog')} disabled={harmonyBusy} onClick={() => setHarmonyTrackId(null)}>
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
+            <p className="hint">{t('Creates one normal editable vocal track and never overwrites the source melody. Chord events choose diatonic third/fifth quality when present; otherwise the fallback scale below is used.')}</p>
+            <div className="doubles-field">
+              <span className="doubles-field-label">{t('Harmony interval')}</span>
+              <DawSelect
+                ariaLabel={t('Harmony interval')}
+                value={harmonyMode}
+                onChange={value => setHarmonyMode(value as HarmonyMode)}
+                options={HARMONY_MODE_OPTIONS.map(option => ({ value: option.value, label: t(option.label) }))}
+              />
+            </div>
+            <div className="doubles-field">
+              <span className="doubles-field-label">{t('Voice delay {value} ticks', { value: Math.round(harmonyDelayTicks) })}</span>
+              <DawSlider ariaLabel={t('Harmony voice delay')} min={0} max={240} step={1} defaultValue={12} value={harmonyDelayTicks} onChange={setHarmonyDelayTicks} />
+            </div>
+            <div className="doubles-field">
+              <span className="doubles-field-label">{t('Harmony volume {value}%', { value: Math.round(harmonyVolume * 100) })}</span>
+              <DawSlider ariaLabel={t('Harmony volume')} min={0} max={1} step={0.01} defaultValue={0.65} value={harmonyVolume} onChange={setHarmonyVolume} />
+            </div>
+            <div className="doubles-field harmony-key-grid">
+              <label>
+                <span className="doubles-field-label">{t('Fallback key')}</span>
+                <DawSelect
+                  ariaLabel={t('Fallback key root')}
+                  value={String(harmonyScaleRoot)}
+                  onChange={value => setHarmonyScaleRoot(Number(value))}
+                  options={SCALE_ROOT_NAMES.map((label, index) => ({ value: String(index), label }))}
+                />
+              </label>
+              <label>
+                <span className="doubles-field-label">{t('Scale')}</span>
+                <DawSelect
+                  ariaLabel={t('Fallback scale type')}
+                  value={harmonyScaleType}
+                  onChange={setHarmonyScaleType}
+                  options={SCALE_TYPES.map(([id, label]) => ({ value: id, label: t(label) }))}
+                />
+              </label>
+            </div>
+            <p className="hint">{t('This is a deterministic OpenACE chord-scale writing aid, not a hidden ACE/AI arranger. Generated notes, lyrics, phonemes, timing, volume, and clips remain fully editable.')}</p>
+            {harmonyError && <div className="error-text">{harmonyError}</div>}
+            <div className="dialog-actions">
+              <button type="button" disabled={harmonyBusy} onClick={() => setHarmonyTrackId(null)}>{t('Cancel')}</button>
+              <button type="button" className="primary" disabled={harmonyBusy} onClick={() => void submitHarmony()}>{harmonyBusy ? t('Creating…') : t('Create harmony')}</button>
             </div>
           </div>
         </div>

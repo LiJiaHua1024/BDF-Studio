@@ -46,42 +46,51 @@ def test_transport_tempo_vertical_drag_and_exact_entry(tmp_path):
             page.goto(base, wait_until="networkidle")
             page.wait_for_selector(".tempo-box input")
             tempo = page.locator(".tempo-box input")
-            box = tempo.bounding_box()
-            assert box
-            cx = box["x"] + box["width"] / 2
-            cy = box["y"] + box["height"] / 2
+
+            def tempo_center():
+                box = tempo.bounding_box()
+                assert box
+                return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+            cx, cy = tempo_center()
+
+            def wait_bpm(expected: float, timeout: float = 4.0):
+                deadline = time.time() + timeout
+                while time.time() < deadline:
+                    value = httpx.get(f"{base}/api/projects/{project['id']}").json()["bpm"]
+                    if value == expected:
+                        return
+                    time.sleep(0.12)
+                assert httpx.get(f"{base}/api/projects/{project['id']}").json()["bpm"] == expected
 
             # ACE-style vertical drag: upward raises tempo, downward lowers it. 0.25 BPM/pixel gives exact deterministic control.
             page.mouse.move(cx, cy)
             page.mouse.down()
             page.mouse.move(cx, cy - 40, steps=5)
             page.mouse.up()
-            page.wait_for_timeout(550)
-            assert httpx.get(f"{base}/api/projects/{project['id']}").json()["bpm"] == 130
+            wait_bpm(130)
+            cx, cy = tempo_center()
             page.mouse.move(cx, cy)
             page.mouse.down()
             page.mouse.move(cx, cy + 80, steps=5)
             page.mouse.up()
-            page.wait_for_timeout(550)
-            assert httpx.get(f"{base}/api/projects/{project['id']}").json()["bpm"] == 110
+            wait_bpm(110)
 
             # One undo reverts each continuous drag gesture rather than dozens of intermediate samples.
             page.wait_for_timeout(950)
+            cx, cy = tempo_center()
             page.mouse.move(cx, cy)
             page.mouse.down()
             page.mouse.move(cx, cy - 20, steps=4)
             page.mouse.up()
-            page.wait_for_timeout(450)
-            assert httpx.get(f"{base}/api/projects/{project['id']}").json()["bpm"] == 115
+            wait_bpm(115)
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(550)
-            assert httpx.get(f"{base}/api/projects/{project['id']}").json()["bpm"] == 110
+            wait_bpm(110)
 
             # Double-click remains the exact numeric-entry path.
             tempo.dblclick()
             tempo.fill("127.5")
-            page.wait_for_timeout(650)
-            assert httpx.get(f"{base}/api/projects/{project['id']}").json()["bpm"] == 127.5
+            wait_bpm(127.5)
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_tempo_drag.png"))
             assert errors == []

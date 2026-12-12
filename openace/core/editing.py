@@ -55,7 +55,7 @@ def validate_project(project: Project) -> None:
                 raise ValueError("vocal notes may not overlap on a monophonic track; trim or move the conflicting note")
         ensure_ordered_note_phonemes(
             track.notes,
-            track.language,
+            lambda note, track=track: effective_note_language(note, track),
             lambda note: project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0,
         )
         validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)

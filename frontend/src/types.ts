@@ -8,6 +8,32 @@ export interface Phoneme {
   locked: boolean
 }
 
+export interface PronunciationCandidate {
+  syllable: string
+  label: string
+  token: string
+  is_default: boolean
+  source: string
+  renderable: boolean
+}
+
+export interface PronunciationNotePayload {
+  note_id: string
+  lyric: string
+  phonemes: Phoneme[]
+  symbols: string[]
+}
+
+export type HarmonyMode = 'third_up' | 'third_down' | 'fifth_up' | 'fifth_down' | 'octave_up' | 'octave_down'
+
+export interface HarmonyGenerateOptions {
+  mode: HarmonyMode
+  delay_ticks: number
+  volume: number
+  scale_root: number
+  scale_type: string
+}
+
 export interface Note {
   id: string
   start_ticks: number

@@ -11,7 +11,12 @@ import pytest
 
 from openace.core.models import Project, Track, TrackType
 from openace.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import (
+    default_browser_executable,
+    undo_depth,
+    wait_for_clip_error,
+    wait_for_undo_ready,
+)
 from tests.test_audio_file_drag_import import write_wav
 from tests.test_ufdata import SAMPLE
 
@@ -59,6 +64,7 @@ def test_mixed_score_audio_arrangement_drag_order_undo_and_rejections(tmp_path):
             page.goto(base + "/?qa=mixed-file-batch-drag", wait_until="networkidle")
             page.wait_for_selector(".arrangement-view canvas", timeout=5000)
             page.wait_for_timeout(700)
+            initial_undo_depth = undo_depth(page)
 
             def drop(entries, x=340, y=220):
                 page.evaluate(
@@ -92,12 +98,12 @@ def test_mixed_score_audio_arrangement_drag_order_undo_and_rejections(tmp_path):
             starts = [audio_clip["start_ticks"]] + [t["notes"][0]["start_ticks"] for t in current["tracks"][2:]]
             assert starts == [starts[0]] * 3
             assert audio_clip["duration_ticks"] > 0
+            wait_for_undo_ready(page, initial_undo_depth + 1)
             # Unsupported unrelated payload is loudly rejected without mutation.
             before = saved()
             drop([{"name": "choir.ufdata", "type": "application/json", "b64": ufdata_b64}, {"name": "notes.txt", "type": "text/plain", "b64": base64.b64encode(b'x').decode()}])
-            page.wait_for_timeout(500)
+            wait_for_clip_error(page, "other file types")
             assert saved()["tracks"] == before["tracks"]
-            assert "other file types" in (page.evaluate("()=>document.querySelector('.clip-tool-error')?.textContent||document.querySelector('.audio-tool-toast')?.textContent||''"))
             # Occupied-lane mixed drops remain explicitly unsupported.
             drop(
                 [
@@ -106,15 +112,21 @@ def test_mixed_score_audio_arrangement_drag_order_undo_and_rejections(tmp_path):
                 ],
                 y=75,
             )
-            page.wait_for_timeout(500)
+            wait_for_clip_error(page, "empty arrangement canvas")
             assert len(saved()["tracks"]) == 4
-            assert "empty arrangement canvas" in (page.evaluate("()=>document.querySelector('.clip-tool-error')?.textContent||document.querySelector('.audio-tool-toast')?.textContent||''"))
+            def wait_project(predicate, timeout=5.0):
+                deadline = time.time() + timeout
+                while time.time() < deadline:
+                    current = saved()
+                    if predicate(current):
+                        return current
+                    time.sleep(0.15)
+                return saved()
+
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(800)
-            assert len(saved()["tracks"]) == 1
+            assert len(wait_project(lambda current: len(current["tracks"]) == 1)["tracks"]) == 1
             page.keyboard.press("Control+Shift+z")
-            page.wait_for_timeout(800)
-            assert len(saved()["tracks"]) == 4
+            assert len(wait_project(lambda current: len(current["tracks"]) == 4)["tracks"]) == 4
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
             assert [t["name"] for t in saved()["tracks"]] == ["Existing", "Audio — take", "Lead", "Harmony"]

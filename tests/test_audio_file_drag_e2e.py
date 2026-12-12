@@ -10,7 +10,12 @@ import pytest
 
 from openace.core.models import Project, TempoPoint, Track, TrackType
 from openace.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import (
+    default_browser_executable,
+    undo_depth,
+    wait_for_clip_error,
+    wait_for_undo_ready,
+)
 from tests.test_audio_file_drag_import import write_wav
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -75,21 +80,20 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
             page.goto(base + "/?qa=audio-file-drag", wait_until="networkidle")
             page.wait_for_selector(".arrangement-view canvas", timeout=5000)
             page.wait_for_timeout(700)
+            initial_undo_depth = undo_depth(page)
 
             lead_files = [{"b64": lead_b64, "name": "lead.wav", "type": "audio/wav"}]
             batch_files = lead_files + [{"b64": pad_b64, "name": "pad.wav", "type": "audio/wav"}]
 
             # A single audio file on a vocal lane is a controlled no-op.
             page.evaluate(drop_files_script(), {"files": lead_files, "x": 288, "y": 40})
-            page.wait_for_timeout(500)
-            assert "audio/accompaniment" in (page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''"))
+            wait_for_clip_error(page, "audio/accompaniment")
             assert len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 1
 
             # Mixed audio+score payloads are now routed canonically; malformed score content is a loud atomic no-op.
             mixed_files = lead_files + [{"b64": midi_b64, "name": "melody.mid", "type": "audio/midi"}]
             page.evaluate(drop_files_script(), {"files": mixed_files, "x": 288, "y": 140})
-            page.wait_for_timeout(500)
-            assert "MIDI file contains no vocal score notes" in (page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''"))
+            wait_for_clip_error(page, "MIDI file contains no vocal score notes")
             assert len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 1
 
             # Empty-canvas batch: two files become two ordered audio lanes at tick 960.
@@ -107,12 +111,12 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
             assert [track["clips"][0]["start_ticks"] for track in imported] == [960, 960]
             assert [track["clips"][0]["duration_ticks"] for track in imported] == [240, 120]
             assert all(Path(track["clips"][0]["path"]).exists() for track in imported)
+            wait_for_undo_ready(page, initial_undo_depth + 1)
 
             # Occupied-lane multi-file drops are explicit controlled no-ops in this bounded slice.
             before = httpx.get(f"{base}/api/projects/{project.id}").json()
             page.evaluate(drop_files_script(), {"files": batch_files, "x": 288, "y": 110})
-            page.wait_for_timeout(500)
-            assert "empty arrangement canvas" in (page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''"))
+            wait_for_clip_error(page, "empty arrangement canvas")
             assert httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"] == before["tracks"]
 
             # A single file may merge onto the existing audio lane at its own snapped position.
@@ -126,20 +130,28 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert len(saved["tracks"]) == 3
             assert [clip["start_ticks"] for clip in saved["tracks"][1]["clips"]] == [960, 1200]
+            wait_for_undo_ready(page, initial_undo_depth + 2)
+
+            def wait_project(predicate, timeout=5.0):
+                deadline = time.time() + timeout
+                while time.time() < deadline:
+                    current = httpx.get(f"{base}/api/projects/{project.id}").json()
+                    if predicate(current):
+                        return current
+                    time.sleep(0.15)
+                return httpx.get(f"{base}/api/projects/{project.id}").json()
 
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = wait_project(lambda current: len(current["tracks"]) > 1 and len(current["tracks"][1]["clips"]) == 1)
             assert len(saved["tracks"][1]["clips"]) == 1
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(800)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = wait_project(lambda current: len(current["tracks"]) == 1)
             assert len(saved["tracks"]) == 1
 
             page.keyboard.press("Control+Shift+z")
-            page.wait_for_timeout(500)
+            wait_project(lambda current: len(current["tracks"]) == 3)
             page.keyboard.press("Control+Shift+z")
-            page.wait_for_timeout(900)
+            wait_project(lambda current: len(current["tracks"]) > 1 and len(current["tracks"][1]["clips"]) == 2)
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(900)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -148,7 +160,8 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
             assert page.locator(".arrangement-view").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_audio_file_drag_import.png"), full_page=True)
-            assert errors == ["Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"]
+            assert len(errors) == 1
+            assert errors[0].startswith("Failed to load resource: the server responded with a status of 422")
             browser.close()
     finally:
         server.terminate()

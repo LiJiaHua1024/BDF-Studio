@@ -13,6 +13,22 @@ class PhonemeError(ValueError):
     pass
 
 
+def soulx_mandarin_tone3(raw: str) -> str | None:
+    """Normalize one pypinyin tone-numbered syllable to SoulX's upstream spelling.
+
+    pypinyin writes ü as ``v`` (or occasionally ``ü``), while SoulX's public
+    syllable phoneset writes the same vowel as ``u:`` (for example ``lu:4``).
+    """
+    text = str(raw or "").strip().lower().replace("ü", "u:").replace("v", "u:")
+    match = re.fullmatch(r"([a-z:]+)([1-5]?)", text)
+    if not match:
+        return None
+    base, tone = match.groups()
+    if not base or base.count(":") > 1 or (":" in base and "u:" not in base):
+        return None
+    return f"{base}{tone or '5'}"
+
+
 @dataclass(frozen=True)
 class PhonemeToken:
     symbol: str

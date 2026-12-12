@@ -21,7 +21,7 @@ import { DawModal } from './components/daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
-import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopLocalFile, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
+import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopLocalFile, EffectInstance, HarmonyGenerateOptions, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
 import { tr, useI18n } from './i18n'
@@ -2440,6 +2440,26 @@ export default function App() {
     }
   }, [applyLoopFromProject, rememberUndoSignature, setProjectRef])
 
+  const createHarmony = useCallback(async (trackId: string, options: HarmonyGenerateOptions) => {
+    const current = projectRef.current
+    if (!current) return
+    const before = clone(current)
+    try {
+      await api.saveProject(current)
+      const response = await api.createHarmony(current.id, trackId, options)
+      setPast(items => [...items.slice(-80), before])
+      setFuture([])
+      rememberUndoSignature(response.project)
+      setProjectRef(response.project)
+      applyLoopFromProject(response.project)
+      if (response.tracks[0]?.id) setSelectedTrackId(response.tracks[0].id)
+    } catch (error: any) {
+      const message = error?.message || String(error)
+      setError(message)
+      throw error
+    }
+  }, [applyLoopFromProject, rememberUndoSignature, setProjectRef])
+
   function prepareRecordingMode(trackId: string, mode: 'audio' | 'midi') {
     updateProject(next => {
       const track = next.tracks.find(item => item.id === trackId)
@@ -3862,6 +3882,7 @@ export default function App() {
         playheadTicks={playheadTicks}
         canUndo={past.length > 0}
         canRedo={future.length > 0}
+        undoDepth={past.length}
         onPlayToggle={playToggle}
         onStop={stop}
         onBackToStart={backToStart}
@@ -3957,6 +3978,7 @@ export default function App() {
           onAddTrack={addTrackByType}
           onPatchTrack={patchTrack}
           onCreateVocalDoubles={createVocalDoubles}
+          onCreateHarmony={createHarmony}
           updateProject={updateProject}
           getTrackLevel={getTrackLevel}
           getMasterLevel={getMasterLevel}

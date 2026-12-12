@@ -270,3 +270,34 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - Windows build, WebView2 Runtime version, pywebview version, monitor DPI, exact filenames used, and screenshots of any Windows filename normalization prompts.
 - A sample exported `.openace-template.zip` plus extracted JSON/hash evidence (do not attach private voice/audio content; use synthetic test media).
 - `data\logs\openace.log` and browser console output for any failed import/export.
+
+## M2.2 — pronunciation quick selection and harmony generation
+
+Status: **Implemented on the work branch; not manually verified on Windows yet.** Linux validation covers FastAPI/CLI/MCP atoms, headless Chromium Mandarin/Cantonese candidate selection, fingerprint staleness/reset, deterministic harmony creation, undo/redo, ordinary note editing, persistence, Chinese copy, and popover geometry. It cannot prove physical WebView2 high-DPI rendering, Windows keyboard-hook interactions, native trackpad/wheel nested scrolling, or real GPU vocal-render output.
+
+### Pronunciation picker pass
+
+1. On Windows, open a project with one Mandarin note whose lyric is `行` and one Cantonese (`yue`) note whose lyric is `行` at several monitor DPI scales (100%, 150%, 200%).
+   - Expected: right-click → **Phonemes…** and selecting a note then pressing `Alt+P` both open the same picker. Mandarin shows real readings such as `xíng/xing2`, `háng/hang2`, `héng/heng2`; Cantonese shows attested rime-cantonese alternatives such as `hong6`, `hang4`, and `haang4`. The automatic/default reading is marked truthfully.
+2. Inspect the floating panel at the bottom and edges of a small clip-editor window.
+   - Expected: the Apply/Reset controls remain inside the visible piano-roll area, candidate overflow is scrollable, and the panel does not clip through the bottom automation lane or trigger canvas/note clicks underneath.
+3. Select a reading that is not marked **no token** on a track with a matching fresh render.
+   - Expected: exactly one syllable-level `zh_*`/`yue_*` override is written, the stale-render indicator appears through the normal fingerprint path, and **Reset auto** restores the automatic reading and clears staleness when the render input again matches.
+4. Confirm that readings marked **no token** remain disabled.
+   - Expected: OpenACE does not write a token that the pinned/live SoulX phoneset cannot represent. On a machine with a real GPU/SoulX installation, render one selected override and record whether the audible reading changes truthfully; do not treat fixture audio as neural validation.
+
+### Harmony generation pass
+
+1. Create/select a vocal track with notes and a chord track, then right-click it and choose **Create harmony…** in English and Chinese.
+   - Expected: the dialog offers upper/lower third, upper/lower fifth, and octave up/down; voice delay, harmony volume, fallback key, and scale controls are usable with mouse and keyboard at high DPI. Copy must say that the source is never overwritten and that this is deterministic OpenACE writing aid rather than hidden ACE/AI arranging.
+2. Generate an upper-third harmony with a small nonzero delay and reduced volume.
+   - Expected: exactly one normal editable vocal track appears immediately after the source, with fresh note/clip IDs, copied lyrics/phonemes/voice/reference/effects/unison/control settings, cleared render provenance, delayed note/automation/breath timing, and no change to the source melody. Chord-covered notes use chord-scale interval quality; uncovered notes use the selected fallback scale.
+3. Edit the generated notes, undo/redo generation, reload the project, and render on a real GPU machine if available.
+   - Expected: the harmony behaves as ordinary editable vocal data, undo removes the whole generation as one transaction and redo restores it, persistence survives reload, and neural rendering uses the generated notes without copying stale source audio.
+
+### Diagnostic evidence to collect for M2.2
+
+- Screen recordings of English/Chinese picker and harmony dialogs at the smallest supported window size and at least one high-DPI scale.
+- Windows build, WebView2 Runtime version, pywebview version, keyboard layout/input method, monitor DPI, and whether Alt+P was intercepted by any IME or system shortcut.
+- A test project before/after pronunciation override and harmony generation, plus render fingerprints or logs proving stale/reset behavior.
+- If a Windows NVIDIA GPU host is available, neural-render inputs/outputs for one Mandarin `háng` and one Cantonese `haang4` override; clearly label any CI fixture audio as non-neural.

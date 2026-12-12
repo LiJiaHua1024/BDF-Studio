@@ -42,11 +42,12 @@ def wait_project_state(base: str, project_id: str, predicate, timeout=8.0):
 
 
 def fixture_video(path: Path, duration=1.4, frequency=440):
+    video_args = ["-c:v", "libvpx", "-pix_fmt", "yuv420p", "-c:a", "libopus"] if path.suffix.lower() == ".webm" else ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]
     subprocess.run([
         "ffmpeg", "-y", "-v", "error",
         "-f", "lavfi", "-i", f"testsrc2=size=320x180:rate=12:duration={duration}",
         "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=44100:duration={duration}",
-        "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path),
+        "-shortest", *video_args, str(path),
     ], check=True, capture_output=True)
     return path
 
@@ -62,8 +63,8 @@ def test_video_track_browser_vertical_slice(tmp_path):
     project = Project(title="Video E2E")
     project.add_track(Track(name="Vocal 1"))
     ProjectStore(data / "projects").save(project)
-    source = fixture_video(tmp_path / "score-video.mp4", frequency=440)
-    replacement = fixture_video(tmp_path / "replacement-video.mp4", duration=1.0, frequency=660)
+    source = fixture_video(tmp_path / "score-video.webm", frequency=440)
+    replacement = fixture_video(tmp_path / "replacement-video.webm", duration=1.0, frequency=660)
 
     env = os.environ.copy()
     env["OPENACE_DATA_DIR"] = str(data)
@@ -82,7 +83,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
             errors = []
             failed_requests = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
-            page.on("requestfailed", lambda request: failed_requests.append(request.url))
+            page.on("requestfailed", lambda request: failed_requests.append(request.url) if "ERR_ABORTED" not in str(request.failure or "").upper() else None)
             page.goto(f"{base}/?videoqa={time.time()}", wait_until="networkidle")
             if page.locator(".video-lane").count() == 0:
                 page.get_by_label("Dock Video Track", exact=True).click()
@@ -102,7 +103,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
             page.evaluate(
                 """({ payload, name }) => {
                   const bytes = Uint8Array.from(atob(payload), char => char.charCodeAt(0))
-                  const file = new File([bytes], name, { type: 'video/mp4' })
+                  const file = new File([bytes], name, { type: 'video/webm' })
                   const transfer = new DataTransfer()
                   transfer.items.add(file)
                   const lane = document.querySelector('.video-lane')

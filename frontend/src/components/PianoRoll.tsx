@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Eraser, Lock, MoreHorizontal, MousePointer2, Paintbrush, Pencil, Scissors, SlidersVertical, X } from 'lucide-react'
 import { api } from '../api'
-import type { Note, Project, TimelineState, Track } from '../types'
+import type { Note, Project, PronunciationCandidate, TimelineState, Track } from '../types'
 import { effectiveGridDivision, snapTicksToStep, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, secondsToTicks, tickDurationSeconds, ticksForBar, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
@@ -22,6 +22,18 @@ const RULER_HEIGHT = 30
 const VELOCITY_HEIGHT = 54
 const MIN_PITCH = 24
 const MAX_PITCH = 96
+
+const SINGLE_HAN_LYRIC = /^[\u3400-\u9fff\uf900-\ufaff]$/
+const PHONEME_EDITOR_WIDTH = 292
+const PHONEME_EDITOR_MAX_HEIGHT = 250
+const PRONUNCIATION_LANGUAGES = new Set([
+  'zh', 'zh-cn', 'mandarin', 'cmn', 'mixed', 'multilingual', 'zh-en', 'en-zh',
+  'yue', 'cantonese', 'zh-hk', 'mixed-yue', 'yue-en', 'en-yue', 'cantonese-english',
+])
+
+function pronunciationSelectionEligible(lyric: string, language: string): boolean {
+  return SINGLE_HAN_LYRIC.test(lyric.trim()) && PRONUNCIATION_LANGUAGES.has(language.toLowerCase())
+}
 
 function hexChannels(color: string): [number, number, number] {
   const normalized = color.trim().replace('#', '')
@@ -85,7 +97,7 @@ interface Props {
   onSeek(ticks: number): void
   beginTransaction(): void
   endTransaction(): void
-  updateProject(mutator: (project: Project) => void, transient?: boolean): void
+  updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   timeline: TimelineState
   loopRange?: { start: number; end: number } | null
   loopEnabled?: boolean
@@ -361,7 +373,7 @@ export default function PianoRoll(props: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number; noteId?: string; splitTicks?: number } | null>(null)
   const [splitError, setSplitError] = useState<string | null>(null)
   const [vibratoEditor, setVibratoEditor] = useState<{ noteId: string; x: number; y: number } | null>(null)
-  const [phonemeEditor, setPhonemeEditor] = useState<{ noteId: string; x: number; y: number; value: string; error?: string } | null>(null)
+  const [phonemeEditor, setPhonemeEditor] = useState<{ noteId: string; x: number; y: number; value: string; error?: string; candidates?: PronunciationCandidate[]; candidatesLoading?: boolean; candidatesError?: string } | null>(null)
   const [batchLyricEditor, setBatchLyricEditor] = useState<{ value: string; skipTenuto: boolean; fillRest: boolean } | null>(null)
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
   const actionsWrapRef = useRef<HTMLDivElement | null>(null)
@@ -2615,17 +2627,63 @@ export default function PianoRoll(props: Props) {
     }, false)
   }
 
+  async function loadPronunciationCandidates(noteId: string, lyric: string, language: string) {
+    if (!pronunciationSelectionEligible(lyric, language)) return
+    try {
+      const response = await api.pronunciationCandidates(lyric.trim(), language)
+      setPhonemeEditor(current => current && current.noteId === noteId
+        ? { ...current, candidates: response.candidates, candidatesLoading: false, candidatesError: undefined }
+        : current)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setPhonemeEditor(current => current && current.noteId === noteId
+        ? { ...current, candidates: [], candidatesLoading: false, candidatesError: message }
+        : current)
+    }
+  }
+
   function openPhonemeEditor(x = 100, y = 92) {
     if (selectedNoteIds.length !== 1 || !props.track) return
     const note = editorNotes.find(item => item.id === selectedNoteIds[0])
     if (!note) return
+    const language = note.language || props.track.language
+    const eligible = pronunciationSelectionEligible(note.lyric, language)
+    const wrapWidth = wrapRef.current?.clientWidth || 900
+    const wrapHeight = wrapRef.current?.clientHeight || 420
+    const cssMaxHeight = Math.min(PHONEME_EDITOR_MAX_HEIGHT, Math.max(0, wrapHeight - 10))
+    const maxX = Math.max(6, wrapWidth - PHONEME_EDITOR_WIDTH - 6)
+    const maxY = Math.max(6, wrapHeight - cssMaxHeight - 6)
     setPhonemeEditor({
       noteId: note.id,
-      x: Math.max(8, Math.min(x, (wrapRef.current?.clientWidth || 900) - 270)),
-      y: Math.max(34, Math.min(y, (wrapRef.current?.clientHeight || 420) - 170)),
+      x: Math.max(6, Math.min(x, maxX)),
+      y: Math.max(6, Math.min(y, maxY)),
       value: note.phonemes.map(item => item.symbol).join(' '),
+      candidates: [],
+      candidatesLoading: eligible,
     })
+    if (eligible) void loadPronunciationCandidates(note.id, note.lyric, language)
     setMenu(null)
+  }
+
+  function adoptServerNoteMutation(project: Project, serverProject: Project, trackId: string) {
+    const incoming = serverProject.tracks.find(item => item.id === trackId)
+    const target = project.tracks.find(item => item.id === trackId)
+    if (!incoming || !target) return
+    target.notes = incoming.notes
+    target.vocal_clips = incoming.vocal_clips
+  }
+
+  async function applyPronunciationCandidate(candidate: PronunciationCandidate) {
+    if (!phonemeEditor || !props.track) return
+    const noteId = phonemeEditor.noteId
+    try {
+      await api.saveProject(props.project)
+      const result = await api.applyPronunciationOverride(props.project.id, props.track.id, noteId, candidate.syllable)
+      props.updateProject(project => adoptServerNoteMutation(project, result.project, props.track?.id || ''), false, true, `pronunciation:${noteId}:${candidate.token}`)
+      setPhonemeEditor(current => current && current.noteId === noteId ? { ...current, value: candidate.token, error: undefined } : current)
+    } catch (error) {
+      setPhonemeEditor(current => current ? { ...current, error: error instanceof Error ? error.message : String(error) } : current)
+    }
   }
 
   async function applyPhonemeOverride() {
@@ -2646,14 +2704,17 @@ export default function PianoRoll(props: Props) {
     }
   }
 
-  function resetPhonemes() {
+  async function resetPhonemes() {
     if (!phonemeEditor || !props.track) return
     const noteId = phonemeEditor.noteId
-    props.updateProject(project => {
-      const target = project.tracks.find(item => item.id === props.track?.id)?.notes.find(item => item.id === noteId)
-      if (target) target.phonemes = []
-    }, false)
-    setPhonemeEditor(null)
+    try {
+      await api.saveProject(props.project)
+      const result = await api.resetPronunciationOverride(props.project.id, props.track.id, noteId)
+      props.updateProject(project => adoptServerNoteMutation(project, result.project, props.track?.id || ''), false, true, `pronunciation-reset:${noteId}`)
+      setPhonemeEditor(null)
+    } catch (error) {
+      setPhonemeEditor(current => current ? { ...current, error: error instanceof Error ? error.message : String(error) } : current)
+    }
   }
 
   function nudgeSelection(direction: 'left' | 'right' | 'up' | 'down', octave = false) {
@@ -2748,6 +2809,11 @@ export default function PianoRoll(props: Props) {
     }
     if ((event.ctrlKey || event.metaKey) && key === 'd') {
       event.preventDefault(); duplicateSelection(); return
+    }
+    if (event.altKey && !event.ctrlKey && !event.metaKey && key === 'p') {
+      event.preventDefault()
+      if (selectedNoteIds.length === 1) openPhonemeEditor()
+      return
     }
     if (!event.ctrlKey && !event.metaKey && !event.altKey) {
       if (key === 'v') setTool('select')
@@ -3007,7 +3073,7 @@ export default function PianoRoll(props: Props) {
             <button disabled={!selectedNoteIds.length} onClick={() => menuAction(quantizeSelection)}>{t('Quantize')}</button>
             <button disabled={selectedNoteIds.length < 2} onClick={() => menuAction(() => void mergeSelectedNotes())}>{t('Merge contiguous')}</button>
             <button disabled={selectedNoteIds.length !== 1} onClick={() => openVibratoEditor(menu.x + 8, menu.y + 8)}>{t('Vibrato…')}</button>
-            <button disabled={selectedNoteIds.length !== 1} onClick={() => openPhonemeEditor(menu.x + 8, menu.y + 8)}>{t('Phonemes…')}</button>
+            <button disabled={selectedNoteIds.length !== 1} title={t('Edit manual phonemes or choose a dictionary pronunciation (Alt+P)')} onClick={() => openPhonemeEditor(menu.x + 8, menu.y + 8)}>{t('Phonemes…')}</button>
             <button disabled={!editorNotes.length} onClick={() => menuAction(openLyricsPanel)}>{t('Edit lyrics…')}</button>
             <button disabled={!selectedNoteIds.length} className="danger" onClick={() => menuAction(deleteSelection)}>{t('Delete')}</button>
           </div>
@@ -3071,6 +3137,37 @@ export default function PianoRoll(props: Props) {
         {phonemeEditor && (
           <div ref={phonemeEditorRef} className="phoneme-editor" style={{ left: phonemeEditor.x, top: phonemeEditor.y }}>
             <div className="vibrato-header"><strong>{t('Manual phonemes')}</strong><button aria-label={t('Close phoneme editor')} onClick={() => setPhonemeEditor(null)}><X size={13} aria-hidden="true" /></button></div>
+            {(phonemeEditor.candidatesLoading || Boolean(phonemeEditor.candidates?.length) || phonemeEditor.candidatesError) && (
+              <div className="pronunciation-panel" data-testid="pronunciation-candidates" title={t('Real pypinyin/rime-cantonese dictionary readings. Enabled choices exist in the SoulX phoneset and write exact syllable overrides.')}>
+                <div className="pronunciation-title">{t('Dictionary pronunciations')}</div>
+                {phonemeEditor.candidatesLoading && <div className="pronunciation-status">{t('Loading dictionary readings…')}</div>}
+                {!phonemeEditor.candidatesLoading && phonemeEditor.candidatesError && <div className="phoneme-error">{phonemeEditor.candidatesError}</div>}
+                {!phonemeEditor.candidatesLoading && !phonemeEditor.candidatesError && Boolean(phonemeEditor.candidates?.length) && (
+                  <>
+                    <div className="pronunciation-candidates">
+                      {(phonemeEditor.candidates || []).map(candidate => {
+                        const active = phonemeEditor.value.split(/\s+/).includes(candidate.token)
+                        return (
+                          <button
+                            type="button"
+                            key={candidate.token}
+                            className={`pronunciation-candidate ${active ? 'active' : ''}`}
+                            title={candidate.renderable ? t('Use {label} ({syllable}); writes an exact syllable-level override', { label: candidate.label, syllable: candidate.syllable }) : t('{label} ({syllable}) is attested in the dictionary but unavailable in the SoulX phoneset', { label: candidate.label, syllable: candidate.syllable })}
+                            disabled={!candidate.renderable}
+                            onClick={() => void applyPronunciationCandidate(candidate)}
+                          >
+                            <span className="pronunciation-label">{candidate.label}</span>
+                            <span className="pronunciation-syllable">{candidate.syllable}</span>
+                            {candidate.is_default && <em>{t('auto')}</em>}
+                            {!candidate.renderable && <em className="unavailable">{t('no token')}</em>}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
             <input
               autoFocus
               value={phonemeEditor.value}
@@ -3081,7 +3178,7 @@ export default function PianoRoll(props: Props) {
             {phonemeEditor.error && <div className="phoneme-error">{phonemeEditor.error}</div>}
             <div className="phoneme-actions">
               <button onClick={applyPhonemeOverride}>{t('Apply')}</button>
-              <button onClick={resetPhonemes}>{t('Reset auto')}</button>
+              <button onClick={() => void resetPhonemes()}>{t('Reset auto')}</button>
             </div>
           </div>
         )}

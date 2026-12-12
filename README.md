@@ -39,6 +39,11 @@
 - **Clean first-run starter card:** On a fresh or untouched-blank workspace, OpenACE shows one dismissible local-first card for opening the Studio Demo, starting blank, or creating editable projects from four original CC0-style starter skeletons (Pop Ballad 4/4, Chinese Pentatonic Arrangement, Electronic Four-on-the-Floor, and SATB A Cappella).
 - **Portable local template packages:** Project Library templates can be exported/imported as `.openace-template.zip` files with schema/manifest validation, path-safe zip members, SHA-256-checked media assets, portable asset references, and bounded custom voice-reference metadata. This is local file-package portability only—not ACE community/cloud Creative Library parity.
 
+### Pronunciation & Harmony Writing Aids
+
+- **Dictionary heteronym quick selection:** In the Piano Roll, a single Mandarin/Cantonese Han lyric note can open real `pypinyin` / rime-cantonese pronunciation candidates from the right-click phoneme editor or `Alt+P`. Choosing a renderable reading writes an exact SoulX syllable-level override, marks missing upstream phoneset readings as unavailable instead of guessing, supports reset-to-automatic, and invalidates the real vocal-render fingerprint.
+- **Deterministic harmony tracks:** A vocal track's context menu can create one ordinary editable harmony vocal track using upper/lower thirds, fifths, or octaves. Chord-track events choose documented chord-scale third/fifth quality when present; otherwise the explicit fallback key/scale is used. Voice delay and volume are adjustable, source tracks are never overwritten, and this is an open deterministic writing aid rather than a reproduction of ACE's proprietary smart-harmony logic.
+
 ---
 
 ## CPU vs. NVIDIA GPU Capability Matrix

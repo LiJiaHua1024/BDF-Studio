@@ -1050,3 +1050,15 @@
     grid-template-columns: 1fr;
   }
 }
+
+.harmony-key-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr;
+  gap: 8px;
+}
+
+.harmony-key-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}

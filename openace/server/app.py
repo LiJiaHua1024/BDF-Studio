@@ -96,6 +96,7 @@ from openace.core.fx_library import (
     save_user_chain,
     set_effect_like,
 )
+from openace.core.harmony import HARMONY_MODES, create_harmony_track, harmony_modes
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.instrument_unison import (
     add_instrument_unison_layer,
@@ -182,6 +183,13 @@ from openace.core.project_store import (
     ProjectStore,
     normalize_project_folders,
     normalize_project_tags,
+)
+from openace.core.pronunciation import (
+    PronunciationError,
+    apply_pronunciation_override,
+    pronunciation_candidates,
+    pronunciation_payload,
+    reset_pronunciation_override,
 )
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.runtime_diagnostics import collect_runtime_diagnostics
@@ -653,6 +661,19 @@ class VocalDoublesRequest(BaseModel):
     similarity: float = 87.5
     randomize_user_pitch: bool = False
     seed: int | None = None
+
+
+class HarmonyGenerateRequest(BaseModel):
+    mode: str
+    delay_ticks: int = 0
+    volume: float = 0.65
+    scale_root: int = 0
+    scale_type: str = "major"
+    name: str | None = None
+
+
+class PronunciationApplyRequest(BaseModel):
+    syllable: str
 
 
 class MidiClipCreateRequest(BaseModel):
@@ -3143,6 +3164,61 @@ def vocal_doubles(project_id: str, track_id: str, request: VocalDoublesRequest):
     store.save(project)
     publish_project(project)
     return {"project": project.model_dump(mode="json"), "tracks": [track.model_dump(mode="json") for track in created]}
+
+
+@app.get("/api/pronunciation-candidates")
+def get_pronunciation_candidates(lyric: str, language: str):
+    try:
+        return {"candidates": pronunciation_candidates(lyric, language)}
+    except PronunciationError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/notes/{note_id}/pronunciation")
+def apply_note_pronunciation(project_id: str, track_id: str, note_id: str, request: PronunciationApplyRequest):
+    project = get_project(project_id)
+    try:
+        note = apply_pronunciation_override(project, track_id, note_id, request.syllable)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (PronunciationError, PhonemeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    validate_project_editing_invariants(project)
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "note": pronunciation_payload(note)}
+
+
+@app.delete("/api/projects/{project_id}/tracks/{track_id}/notes/{note_id}/pronunciation")
+def reset_note_pronunciation(project_id: str, track_id: str, note_id: str):
+    project = get_project(project_id)
+    try:
+        note = reset_pronunciation_override(project, track_id, note_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    validate_project_editing_invariants(project)
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "note": pronunciation_payload(note)}
+
+
+@app.get("/api/harmony-modes")
+def list_harmony_modes():
+    return {"modes": harmony_modes(), "supported": sorted(HARMONY_MODES)}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/harmony")
+def generate_harmony(project_id: str, track_id: str, request: HarmonyGenerateRequest):
+    project = get_project(project_id)
+    try:
+        harmony = create_harmony_track(project, track_id, request.mode, request.delay_ticks, request.volume, request.scale_root, request.scale_type, request.name)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ValueError, PhonemeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "tracks": [harmony.model_dump(mode="json")]}
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/notes")

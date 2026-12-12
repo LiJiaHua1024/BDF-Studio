@@ -10,7 +10,7 @@ import pytest
 
 from openace.core.models import Project, Track, TrackType
 from openace.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, undo_depth, wait_for_undo_ready
 from tests.test_vocal_ufdata_drag_import import write_ufdata
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,6 +58,7 @@ def test_vocal_ufdata_arrangement_drag_and_undo_browser(tmp_path):
             page.goto(base + "/?qa=vocal-ufdata-drag", wait_until="networkidle")
             page.wait_for_selector(".arrangement-view canvas", timeout=5000)
             page.wait_for_timeout(700)
+            initial_undo_depth = undo_depth(page)
 
             page.evaluate(
                 """({ufdataB64}) => {
@@ -89,9 +90,15 @@ def test_vocal_ufdata_arrangement_drag_and_undo_browser(tmp_path):
             assert len(saved["tracks"]) == 2 and len(saved["tracks"][1]["notes"]) == 1
             assert lead["vocal_clips"]
             assert all(note["clip_id"] == lead["vocal_clips"][0]["id"] for note in notes)
+            wait_for_undo_ready(page, initial_undo_depth + 1)
 
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(700)
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                if not saved["tracks"][0]["notes"] and len(saved["tracks"]) == 1:
+                    break
+                time.sleep(0.15)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert not saved["tracks"][0]["notes"] and len(saved["tracks"]) == 1
 
