@@ -9,6 +9,8 @@ import { SCALE_ROOT_NAMES, scalePitchClasses, validScaleType } from '../scales'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import { tr, useI18n } from '../i18n'
+import { formatChord, matchesShortcut, shortcutBindings } from '../shortcuts'
+import { useShortcutVersion } from '../shortcutHooks'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
@@ -270,6 +272,8 @@ function hasOverlap(notes: MidiNote[], clipDuration: number) {
 
 export default function GeneralMidiEditor(props: Props) {
   const { locale, t } = useI18n()
+  useShortcutVersion()
+  const bindingHint = (id: string) => shortcutBindings(id).map(formatChord).join(' / ')
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [tool, setTool] = useState<Tool>('select')
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([])
@@ -1647,7 +1651,7 @@ export default function GeneralMidiEditor(props: Props) {
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
+      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
       if (!editorHoverRef.current) return
       const text = event.clipboardData?.getData('text/plain') || ''
       const markedSystemPayload = text.includes(GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND)
@@ -1664,33 +1668,33 @@ export default function GeneralMidiEditor(props: Props) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
+      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
       const mod = event.ctrlKey || event.metaKey
       const key = event.key.toLowerCase()
-      if (!mod && !event.altKey && key === 'v') {
+      if (matchesShortcut(event, 'piano.tool-select')) {
         event.preventDefault(); setTool('select'); return
       }
-      if (!mod && !event.altKey && key === 'b') {
+      if (matchesShortcut(event, 'piano.tool-pencil')) {
         event.preventDefault(); setTool('pencil'); return
       }
-      if (!mod && !event.altKey && key === 'e') {
+      if (matchesShortcut(event, 'piano.tool-erase')) {
         event.preventDefault(); setTool('erase'); return
       }
-      if (mod && key === 'c' && selectedNoteIds.length) {
+      if (matchesShortcut(event, 'piano.copy') && selectedNoteIds.length) {
         event.preventDefault(); copySelectedNotes(); return
       }
-      if (mod && key === 'x' && selectedNoteIds.length) {
+      if (matchesShortcut(event, 'midi.cut-selection') && selectedNoteIds.length) {
         event.preventDefault(); copySelectedNotes(); deleteSelectedNotes(); return
       }
-      if (mod && key === 'd' && selectedNoteIds.length) {
+      if (matchesShortcut(event, 'piano.duplicate') && selectedNoteIds.length) {
         event.preventDefault(); duplicateSelectedNotes(); return
       }
-      if (mod && key === 'c' && selectedControlIds.length) {
+      if (matchesShortcut(event, 'piano.copy') && selectedControlIds.length) {
         event.preventDefault()
         copySelectedControlPoints()
         return
       }
-      if (mod && key === 'x' && selectedControlIds.length) {
+      if (matchesShortcut(event, 'midi.cut-selection') && selectedControlIds.length) {
         event.preventDefault()
         if (copySelectedControlPoints()) deleteSelectedControlPoints()
         return
@@ -1708,12 +1712,12 @@ export default function GeneralMidiEditor(props: Props) {
         }
         return
       }
-      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedNoteIds.length) {
+      if (matchesShortcut(event, 'piano.delete') && selectedNoteIds.length) {
         event.preventDefault()
         deleteSelectedNotes()
         return
       }
-      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedControlIds.length) {
+      if (matchesShortcut(event, 'piano.delete') && selectedControlIds.length) {
         event.preventDefault()
         deleteSelectedControlPoints()
         return
@@ -1816,10 +1820,10 @@ export default function GeneralMidiEditor(props: Props) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, select, [contenteditable="true"]') || !clip) return
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'e') {
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || !clip) return
+      if (matchesShortcut(event, 'midi.split-clip')) {
         event.preventDefault(); splitClipAtPlayhead()
-      } else if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key === '0') {
+      } else if (matchesShortcut(event, 'midi.toggle-clip-disabled')) {
         event.preventDefault(); mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)
       }
     }
@@ -1842,7 +1846,7 @@ export default function GeneralMidiEditor(props: Props) {
             <button
               key={item}
               className={tool === item ? 'active' : ''}
-              title={item === 'select' ? t('Note Mover (V)') : item === 'pencil' ? t('Note Brush (B)') : t('Erase (E)')}
+              title={item === 'select' ? t('Note Mover (V)').split('(V)').join(`(${bindingHint('piano.tool-select')})`) : item === 'pencil' ? t('Note Brush (B)').split('(B)').join(`(${bindingHint('piano.tool-pencil')})`) : t('Erase (E)').split('(E)').join(`(${bindingHint('piano.tool-erase')})`)}
               aria-label={item === 'select' ? t('Mover') : item === 'pencil' ? t('Brush') : t('Erase')}
               onClick={() => setTool(item)}
             >
@@ -1918,10 +1922,10 @@ export default function GeneralMidiEditor(props: Props) {
                 <div className="v2-editor-actions-popover" role="menu" onClick={event => event.stopPropagation()}>
                   <div className="v2-actions-grid">
                     <button onClick={() => { mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false); setActionsMenuOpen(false) }}>{clip.disabled ? t('Enable') : t('Disable')}</button>
-                    <button title={t('Copy selected notes (Ctrl/⌘+C)')} disabled={!selectedNoteIds.length} onClick={() => { copySelectedNotes(); setActionsMenuOpen(false) }}>{t('Copy notes')}</button>
+                    <button title={t('Copy selected notes (Ctrl/⌘+C)').split('Ctrl/⌘+C').join(bindingHint('piano.copy'))} disabled={!selectedNoteIds.length} onClick={() => { copySelectedNotes(); setActionsMenuOpen(false) }}>{t('Copy notes')}</button>
                     <button title={notePasteProblem() || t('Paste copied notes at the playhead (Ctrl/⌘+V)')} onClick={() => { void pasteGmNotesFromControls(); setActionsMenuOpen(false) }}>{t('Paste notes')}</button>
-                    <button title={duplicateNotesProblem() || t('Duplicate selected notes immediately after their range (Ctrl/⌘+D)')} disabled={Boolean(duplicateNotesProblem())} onClick={() => { duplicateSelectedNotes(); setActionsMenuOpen(false) }}>{t('Dup notes')}</button>
-                    <button title={t('Delete selected notes')} disabled={!selectedNoteIds.length} onClick={() => { deleteSelectedNotes(); setActionsMenuOpen(false) }}>{t('Delete notes')}</button>
+                    <button title={duplicateNotesProblem() || t('Duplicate selected notes immediately after their range (Ctrl/⌘+D)').split('Ctrl/⌘+D').join(bindingHint('piano.duplicate'))} disabled={Boolean(duplicateNotesProblem())} onClick={() => { duplicateSelectedNotes(); setActionsMenuOpen(false) }}>{t('Dup notes')}</button>
+                    <button title={`${t('Delete selected notes')} — ${bindingHint('piano.delete')}`} disabled={!selectedNoteIds.length} onClick={() => { deleteSelectedNotes(); setActionsMenuOpen(false) }}>{t('Delete notes')}</button>
                     <button title={t('Add another simultaneous controller lane (maximum three)')} disabled={controlLanes.length >= 3} onClick={() => {
                       const preferred = ['pitch_bend', 'cc1', 'cc7', 'cc64'].find(key => !controlLanes.some(lane => lane.key === key)) || `cc${controlLanes.length + 1}`
                       const id = `lane_${crypto.randomUUID().slice(0, 8)}`
@@ -1942,10 +1946,10 @@ export default function GeneralMidiEditor(props: Props) {
                     <button title={t('Move the active controller lane toward the editor bottom')} disabled={activeLaneIndex >= controlLanes.length - 1} onClick={() => { moveActiveLane(1); setActionsMenuOpen(false) }}>{t('Lane down')}</button>
                     <button title={t('Make the active controller lane shorter')} disabled={controllerLaneHeight(activeLane?.height) <= MIN_CONTROLLER_LANE_HEIGHT} onClick={() => { resizeActiveLane(-13); setActionsMenuOpen(false) }}>{t('Lane shorter')}</button>
                     <button title={t('Make the active controller lane taller')} disabled={controllerLaneHeight(activeLane?.height) >= MAX_CONTROLLER_LANE_HEIGHT} onClick={() => { resizeActiveLane(13); setActionsMenuOpen(false) }}>{t('Lane taller')}</button>
-                    <button title={t('Copy selected controller anchors across visible lanes (Ctrl/⌘+C)')} disabled={!selectedControlIds.length} onClick={() => { copySelectedControlPoints(); setActionsMenuOpen(false) }}>{t('Copy anchors')}</button>
+                    <button title={t('Copy selected controller anchors across visible lanes (Ctrl/⌘+C)').split('Ctrl/⌘+C').join(bindingHint('piano.copy'))} disabled={!selectedControlIds.length} onClick={() => { copySelectedControlPoints(); setActionsMenuOpen(false) }}>{t('Copy anchors')}</button>
                     <button title={controllerPasteProblem() || t('Paste copied controller lanes at the playhead (Ctrl/⌘+V)')} onClick={() => { void pasteGmControllersFromControls(); setActionsMenuOpen(false) }}>{t('Paste anchors')}</button>
-                    <button title={t('Delete selected controller anchors across visible lanes')} disabled={!selectedControlIds.length} onClick={() => { deleteSelectedControlPoints(); setActionsMenuOpen(false) }}>{t('Del anchors')}</button>
-                    <button title={t('Split clip at playhead')} onClick={() => { splitClipAtPlayhead(); setActionsMenuOpen(false) }}>{t('Split clip')}</button>
+                    <button title={`${t('Delete selected controller anchors across visible lanes')} — ${bindingHint('piano.delete')}`} disabled={!selectedControlIds.length} onClick={() => { deleteSelectedControlPoints(); setActionsMenuOpen(false) }}>{t('Del anchors')}</button>
+                    <button title={`${t('Split clip at playhead')} — ${bindingHint('midi.split-clip')}`} onClick={() => { splitClipAtPlayhead(); setActionsMenuOpen(false) }}>{t('Split clip')}</button>
                     <button title={t('Duplicate clip immediately after its end')} onClick={() => { duplicateClip(); setActionsMenuOpen(false) }}>{t('Dup clip')}</button>
                     <button className="danger" title={t('Delete this clip')} onClick={() => { props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false); setActionsMenuOpen(false) }}>{t('Delete clip')}</button>
                   </div>

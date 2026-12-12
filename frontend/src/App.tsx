@@ -17,6 +17,7 @@ import VideoMonitor from './components/VideoMonitor'
 import TransportBar from './components/TransportBar'
 import { OpenAceMark } from './components/DesktopWindowChrome'
 import FirstRunWelcomeCard from './components/FirstRunWelcomeCard'
+import ShortcutHelp from './components/ShortcutHelp'
 import { DawModal } from './components/daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale } from './renderFingerprint'
@@ -29,6 +30,8 @@ import { videoTrack } from './video'
 import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
 import { createStudioSyncChannel, desktopSessionToken, isDesktopWebView, openSubWindow, parseSubWindowParams, resolveDesktopClose, shouldSuppressDesktopShortcut, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
 import { FIRST_RUN_WELCOME_DISMISSED_KEY, isBlankDefaultProject, shouldShowFirstRunTemplateWizard, builtinTemplateName } from './welcomeTemplates'
+import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from './shortcuts'
+import { useShortcutVersion } from './shortcutHooks'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -828,6 +831,8 @@ async function materializeIndependentVocalPlaybackMixes(project: Project): Promi
 
 export default function App() {
   const { t, locale } = useI18n()
+  useShortcutVersion()
+  const bindingHint = (id: string) => shortcutBindings(id).map(formatChord).join(' / ')
   const [project, setProject] = useState<Project | null>(null)
   const [selectedTrackId, setSelectedTrackId] = useState<string>()
   const [selectedMidiClipId, setSelectedMidiClipId] = useState<string>()
@@ -866,6 +871,7 @@ export default function App() {
   const [globalTracksVisible, setGlobalTracksVisible] = useState(() => window.localStorage.getItem('openace_global_tracks') !== 'off')
   const [clipEditorVisible, setClipEditorVisible] = useState(() => window.localStorage.getItem('openace_clip_editor') !== 'hidden')
   const [studioDrawerTab, setStudioDrawerTab] = useState<StudioDrawerTab | null>(null)
+  const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false)
   const [drawerPinned, setDrawerPinned] = useState(() => window.localStorage.getItem('openace.studioDrawerPinned') === '1')
   const [arrangementScoreSelection, setArrangementScoreSelection] = useState<ArrangementScoreSelection | null>(null)
   const [diagnostics, setDiagnostics] = useState<RuntimeDiagnostics | null>(null)
@@ -3590,12 +3596,12 @@ export default function App() {
     }
     const editableTarget = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      return Boolean(target?.closest('input, textarea, select, [contenteditable="true"]'))
+      return Boolean(target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (editableTarget(event)) return
+      if (editableTarget(event) || isShortcutCaptureEvent(event)) return
       const key = event.key.toLowerCase()
-      if (!event.ctrlKey && !event.metaKey && !event.altKey && key === '/') {
+      if (matchesShortcut(event, 'transport.virtual-keyboard')) {
         event.preventDefault()
         event.stopImmediatePropagation()
         toggleVirtualKeyboard()
@@ -3693,32 +3699,38 @@ export default function App() {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement
-      const isUndoGesture = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z'
-      const isRedoGesture = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y'
+      const isUndoGesture = matchesShortcut(event, 'edit.undo')
+      const isRedoGesture = matchesShortcut(event, 'edit.redo')
       const isRangeInput = target instanceof HTMLInputElement && target.type === 'range'
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') {
-        if (isRangeInput && (isUndoGesture || isRedoGesture)) {
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.closest('[contenteditable="true"], [role="dialog"]')) {
+        if (isRangeInput && (event.ctrlKey || event.metaKey) && (isUndoGesture || isRedoGesture)) {
           event.preventDefault()
-          isUndoGesture && event.shiftKey ? redo() : isUndoGesture ? undo() : redo()
-        } else if (isUndoGesture && target.classList.contains('lyric-editor') && !(target as HTMLInputElement).value) {
+          isUndoGesture ? undo() : redo()
+        } else if (isUndoGesture && (event.ctrlKey || event.metaKey) && target.classList.contains('lyric-editor') && !(target as HTMLInputElement).value) {
           event.preventDefault()
-          event.shiftKey ? redo() : undo()
+          undo()
         }
         return
       }
-      if (event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (matchesShortcut(event, 'help.shortcuts')) {
+        event.preventDefault()
+        setShortcutHelpOpen(open => !open)
+        return
+      }
+      if (matchesShortcut(event, 'app.toggle-clip-editor')) {
         event.preventDefault()
         if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
         else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
         return
       }
-      if (event.code === 'Space') { event.preventDefault(); event.shiftKey ? continuePlayToggle() : playToggle() }
-      if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === 'Enter' && !target.closest('button, [role="dialog"]')) { event.preventDefault(); backToStart() }
-      if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'l') { event.preventDefault(); toggleLoop() }
-      if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'm') { event.preventDefault(); toggleMixer() }
-      if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 's' && selectedTrack) { event.preventDefault(); soloTrackAce(selectedTrack.id, false) }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? redo() : undo() }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); redo() }
+      if (matchesShortcut(event, 'transport.continue-play')) { event.preventDefault(); continuePlayToggle() }
+      else if (matchesShortcut(event, 'transport.play-pause')) { event.preventDefault(); playToggle() }
+      if (matchesShortcut(event, 'transport.back-to-start') && !target.closest('button, [role="dialog"]')) { event.preventDefault(); backToStart() }
+      if (matchesShortcut(event, 'transport.toggle-loop')) { event.preventDefault(); toggleLoop() }
+      if (matchesShortcut(event, 'mixer.toggle')) { event.preventDefault(); toggleMixer() }
+      if (matchesShortcut(event, 'mixer.solo-selected') && selectedTrack) { event.preventDefault(); soloTrackAce(selectedTrack.id, false) }
+      if (matchesShortcut(event, 'edit.undo')) { event.preventDefault(); undo() }
+      if (matchesShortcut(event, 'edit.redo')) { event.preventDefault(); redo() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -3965,6 +3977,7 @@ export default function App() {
         studioDrawerTab={studioDrawerTab}
         onOpenExport={() => toggleStudioTab('export')}
         onToggleStudioDrawer={() => setStudioDrawerTab(current => (current ? null : 'voice'))}
+        onShortcutHelp={() => setShortcutHelpOpen(true)}
         saveState={saveState}
         saveError={saveError}
         onRetrySave={() => projectRef.current && void saveProjectNow(projectRef.current)}
@@ -4075,6 +4088,7 @@ export default function App() {
           )}
           <ArrangementView
             project={project}
+            renderJobs={jobs}
             selectedTrackId={selectedTrack?.id}
             playheadTicks={playheadTicks}
             editorAnchorTicks={clipEditorAnchorTicks}
@@ -4145,7 +4159,7 @@ export default function App() {
               <button
                 type="button"
                 className="editor-visibility-toggle v2-clip-close-btn"
-                title={scoreEditorKind ? t('Hide Clip Editor (Shift+Tab); double-click a vocal or MIDI clip to reopen') : t('Close Clip Editor')}
+                title={scoreEditorKind ? t('Hide Clip Editor (Shift+Tab); double-click a vocal or MIDI clip to reopen').split('Shift+Tab').join(bindingHint('app.toggle-clip-editor')) : t('Close Clip Editor')}
                 aria-label={t('Close Clip Editor')}
                 onClick={() => {
                   if (scoreEditorKind) setClipEditorVisibility(false)
@@ -4203,17 +4217,23 @@ export default function App() {
                       headerPrefix={clipHeaderPrefix}
                       headerSuffix={clipHeaderSuffix}
                       vocalStatusControl={clipEditorTrack.type === 'vocal' ? (() => {
-                        const trackJob = jobs.find(j => j.project_id === project.id && j.track_id === clipEditorTrack.id && j.mode === 'svs_score')
+                        const trackJobs = jobs.filter(j => j.project_id === project.id && j.track_id === clipEditorTrack.id && j.mode === 'svs_score')
+                        const trackJob = trackJobs.find(j => j.status === 'running') || trackJobs.find(j => j.status === 'queued') || trackJobs[0]
                         const activeNotes = activeVocalGuideNotes(clipEditorTrack)
                         if (trackJob && (trackJob.status === 'queued' || trackJob.status === 'running')) {
+                          const clipFraction = activeVocalClip?.id ? trackJob.clip_progress?.[activeVocalClip.id] : undefined
+                          const progressFraction = trackJob.status === 'queued' ? 0 : Math.max(0, Math.min(1, clipFraction ?? trackJob.progress ?? 0))
+                          const percent = progressFraction >= 1 ? 100 : Math.min(99, Math.round(progressFraction * 100))
                           return (
                             <button
                               type="button"
+                              data-testid="piano-vocal-render-progress"
                               className="v2-vocal-status-pill is-running"
                               onClick={() => setStudioDrawerTab('jobs')}
-                              title={t('View render jobs')}
+                              title={`${trackJob.message || t('View render jobs')} · ${percent}%`}
                             >
-                              <span>{t('Rendering AI…')}</span>
+                              <span>{trackJob.status === 'queued' ? t('Render queued…') : t('Rendering AI… {percent}%', { percent })}</span>
+                              <i className="v2-vocal-status-progress" aria-hidden="true"><b style={{ width: `${percent}%` }} /></i>
                             </button>
                           )
                         }
@@ -4293,7 +4313,7 @@ export default function App() {
               <button
                 type="button"
                 className="editor-visibility-toggle"
-                title={scoreEditorKind ? t('Show Clip Editor (Shift+Tab)') : markerAudioClip ? t('Open/close Audio Editor for the audio clip at the marker line (Shift+Tab)') : t('Clip Editor is available for vocal and MIDI score tracks; place the marker line on an audio clip or double-click it to edit audio')}
+                title={(scoreEditorKind ? t('Show Clip Editor (Shift+Tab)') : markerAudioClip ? t('Open/close Audio Editor for the audio clip at the marker line (Shift+Tab)') : t('Clip Editor is available for vocal and MIDI score tracks; place the marker line on an audio clip or double-click it to edit audio')).split('Shift+Tab').join(bindingHint('app.toggle-clip-editor'))}
                 disabled={!scoreEditorKind && !markerAudioClip}
                 onClick={() => {
                   if (scoreEditorKind) setClipEditorVisibility(true)
@@ -4457,6 +4477,7 @@ export default function App() {
         <p>{t('This project has unsaved changes. Save before closing OpenACE?')}</p>
         {closePrompt.error && <p className="inline-error" role="alert">{closePrompt.error}</p>}
       </DawModal>
+      <ShortcutHelp open={shortcutHelpOpen} onClose={() => setShortcutHelpOpen(false)} />
       {error && <div className="error-banner global" onClick={() => setError('')}>{error}</div>}
     </div>
   )

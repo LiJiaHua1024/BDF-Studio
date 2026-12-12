@@ -2,6 +2,8 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { AudioWaveform, Heart, Info, Layers, Menu, Mic, MoreHorizontal, Music2, Plus, SlidersVertical, Sparkles, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
+import { formatChord, shortcutBindings } from '../shortcuts'
+import { useShortcutVersion } from '../shortcutHooks'
 import type { HarmonyGenerateOptions, HarmonyMode, LoudnessReading, Project, Track, VoiceLibraryState, VoiceProfile } from '../types'
 import { vocalRenderIsStale } from '../renderFingerprint'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
@@ -93,6 +95,8 @@ function cloneTrackModel(track: Track, copiedName = false): Track {
 }
 
 function TrackList(props: Props) {
+  useShortcutVersion()
+  const bindingHint = (id: string) => shortcutBindings(id).map(formatChord).join(' / ')
   const { locale, t } = useI18n()
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [doublesTrackId, setDoublesTrackId] = useState<string | null>(null)
@@ -669,7 +673,7 @@ function TrackList(props: Props) {
             <button
               type="button"
               className="rail-square-btn"
-              title={t('Open Mixer (M)')}
+              title={t('Open Mixer (M)').split('(M)').join(`(${bindingHint('mixer.toggle')})`)}
               aria-label={t('Open Mixer')}
               onClick={() => props.onOpenMixer?.()}
             >

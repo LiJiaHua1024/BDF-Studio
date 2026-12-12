@@ -3,6 +3,7 @@ import { useI18n } from '../i18n'
 import { barForTick, normalizedSignatureMap, signatureAtBar, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import type { Project, TimelineState } from '../types'
+import { matchesShortcut } from '../shortcuts'
 
 const HEIGHT = 42
 const LABEL_WIDTH = 64
@@ -182,22 +183,23 @@ export default function SignatureLane(props: Props) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (selectedBar === null) return
       const marker = normalizedSignatureMap(props.project).find(point => point.bar === selectedBar)
       if (!marker) return
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+      const fixedPasteChord = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v'
+      if (matchesShortcut(event, 'arrangement.copy')) {
         clipboardRef.current = { numerator: marker.numerator, denominator: marker.denominator }
         event.preventDefault()
         event.stopPropagation()
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v' && clipboardRef.current) {
+      } else if (fixedPasteChord && clipboardRef.current) {
         const bar = Math.max(1, barForTick(props.project, props.playheadTicks))
         const clip = clipboardRef.current
         props.updateProject(project => writeMarker(project, null, { bar, ...clip }), false)
         setSelectedBar(bar)
         event.preventDefault()
         event.stopPropagation()
-      } else if ((event.key === 'Delete' || event.key === 'Backspace') && selectedBar > 0) {
+      } else if (matchesShortcut(event, 'arrangement.delete') && selectedBar > 0) {
         props.updateProject(project => {
           project.signature_map = sortedPositive(project).filter(point => point.bar !== selectedBar)
         }, false)

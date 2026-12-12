@@ -301,3 +301,40 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - Windows build, WebView2 Runtime version, pywebview version, keyboard layout/input method, monitor DPI, and whether Alt+P was intercepted by any IME or system shortcut.
 - A test project before/after pronunciation override and harmony generation, plus render fingerprints or logs proving stale/reset behavior.
 - If a Windows NVIDIA GPU host is available, neural-render inputs/outputs for one Mandarin `háng` and one Cantonese `haang4` override; clearly label any CI fixture audio as non-neural.
+
+## M2.3 — clip render progress, rendered waveforms, and shortcut center
+
+Status: **Implemented on the work branch; not manually verified on Windows yet.** Linux validation covers durable per-clip job metadata, monotonic/cache/fallback/recovery behavior, production-browser overlay geometry, decoded waveform replacement, PianoRoll pill hit-testing, remapping/persistence/conflict/reset/search/category behavior, Chinese copy, narrow layout, and the expanded regression suite. It cannot prove physical WebView2 keyboard-hook/IME interactions, Windows-reserved shortcut interception, high-DPI hit-testing, native GPU render duration, or real Windows audio-decoder behavior.
+
+### Render progress and waveform pass
+
+1. On Windows, create a vocal track with at least two separated durable clips and render it on a GPU machine if available; otherwise use a clearly labeled fixture only for UI timing validation.
+   - Expected: each active clip shows a passive overlay exactly inside its arrangement clip rectangle. The currently rendering clip reports a truthful nonzero percentage; not-yet-started clips are quiet/queued rather than pretending to be neural-active. Overlays never intercept clip dragging, marquee selection, context menus, zoom, or scroll.
+2. Watch the Piano Roll while rendering with one clip open.
+   - Expected: the vocal-status pill remains inside the visible toolbar without clipping or occlusion, uses the current clip's progress when the job exposes it, caps incomplete rounded percentages below 100%, and opens the Jobs drawer when clicked.
+3. Let the job complete and inspect arrangement clips without opening the Jobs drawer.
+   - Expected: progress overlays disappear after the real decoded waveform is available; each clip-local render appears as a solid waveform at the exact clip position with documented pre-roll trimmed. Note thumbnails remain only where no rendered output exists; disabled clips remain visually disabled.
+4. Edit only the second clip and render again on a machine where cache reuse is possible.
+   - Expected: unchanged clips reach completion through truthful cache reuse rather than claims of fresh neural work; the edited clip rerenders, fingerprints/revisioned waveform cache keys update, and no stale waveform remains after reload.
+5. Restart the backend during a render if practical.
+   - Expected: interrupted jobs do not retain stale per-clip percentages; recoverable jobs requeue cleanly, and already integrated output is adopted without inventing new per-clip neural work.
+
+### Shortcut reference and customization pass
+
+1. Press `?` (including the physical shifted-key form produced by the active Windows keyboard layout/IME) and click the transport shortcut-help button in English and Chinese.
+   - Expected: the same bilingual shortcut center opens, category filtering and keyboard-accessible tab semantics work, search matches labels/action ids/default/custom chords (including `Ctrl+Alt+L` style input), reference-only rows are visibly badged, and narrow/high-DPI layouts have no horizontal clipping.
+2. Remap Loop to `Ctrl+Alt+L` and Mixer to `Ctrl+Alt+M` using real physical keys.
+   - Expected: capture does not trigger the underlying transport/mixer actions, Apply succeeds only when there is no hard conflict, transport/menu tooltips update immediately, defaults no longer trigger the remapped actions, the new chords do, and both mappings survive reload/restart of the same desktop profile.
+3. Attempt to assign conflicts such as arrangement copy to `Ctrl+Z`, MIDI cut to `Ctrl+V`, or a piano tool to an arrow key.
+   - Expected: the conflicting action is named, Apply remains blocked, and no partial override is written. Reset the individual row and Reset-all; defaults return immediately and localStorage is cleared when empty.
+4. Verify reference-only boundaries.
+   - Expected: browser/system paste, mouse gestures, arrow-key nudging, and virtual-piano note letters are documented but not falsely customizable. While the virtual MIDI keyboard is enabled, its note letters still take precedence as documented; while a modal/editor input is focused, remapped plain letters do not trigger global transport or undo actions.
+5. Test Windows/OS/browser-reserved chords deliberately.
+   - Expected: OpenACE does not claim it can override system shortcuts. Desktop suppression of browser-dangerous chords still applies, and the footer accurately frames custom shortcuts as local to the current browser/desktop profile.
+
+### Diagnostic evidence to collect for M2.3
+
+- Screen recordings of two-clip render progress at 100% and at least one high-DPI scale, cache reuse, waveform replacement, and overlay/passive-hit behavior.
+- Windows build, WebView2 Runtime version, browser keyboard layout/IME, monitor DPI, physical key chords used, and whether any system/IME shortcut intercepted them.
+- A screen recording of remap → reload → reset in English and Chinese, including one blocked conflict and one virtual-keyboard precedence check.
+- `data\logs\openace.log`, browser console output, and job JSON excerpts proving final `clip_progress` keys/values for successful, cache-reuse, fallback, failed/cancelled, and restarted jobs where practical.

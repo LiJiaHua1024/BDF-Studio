@@ -7,6 +7,7 @@ import { gridStepTicks, snapTicksToStep } from '../types'
 import { barForTick, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { chordLabel, chordTrack, makeDefaultChordClip, CHORD_QUALITY_INTERVALS, CHORD_ROOT_NAMES } from '../chords'
+import { matchesShortcut } from '../shortcuts'
 
 const HEIGHT = 46
 const LABEL_WIDTH = 64
@@ -437,8 +438,8 @@ export default function ChordLane(props: Props) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable="true"]') || !selected) return
-      if (event.key !== 'Delete' && event.key !== 'Backspace') return
+      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]') || !selected) return
+      if (!matchesShortcut(event, 'arrangement.delete')) return
       props.updateProject(project => {
         const track = chordTrack(project)
         track.clips = track.clips.filter(clip => clip.id !== selected.clipId)

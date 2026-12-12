@@ -44,6 +44,11 @@
 - **Dictionary heteronym quick selection:** In the Piano Roll, a single Mandarin/Cantonese Han lyric note can open real `pypinyin` / rime-cantonese pronunciation candidates from the right-click phoneme editor or `Alt+P`. Choosing a renderable reading writes an exact SoulX syllable-level override, marks missing upstream phoneset readings as unavailable instead of guessing, supports reset-to-automatic, and invalidates the real vocal-render fingerprint.
 - **Deterministic harmony tracks:** A vocal track's context menu can create one ordinary editable harmony vocal track using upper/lower thirds, fifths, or octaves. Chord-track events choose documented chord-scale third/fifth quality when present; otherwise the explicit fallback key/scale is used. Voice delay and volume are adjustable, source tracks are never overwritten, and this is an open deterministic writing aid rather than a reproduction of ACE's proprietary smart-harmony logic.
 
+### Render Progress & Shortcut Center
+
+- **In-place vocal render feedback:** Clip-local vocal jobs publish truthful per-clip progress; arrangement clips show passive queued/progress overlays at their exact geometry, the Piano Roll status pill exposes clip-specific progress when available, and finished clip renders are drawn as decoded waveforms in place (with pre-roll trimming) instead of permanent note thumbnails.
+- **Searchable customizable shortcuts:** Press `?` or the transport help button to open a bilingual shortcut reference. Arrangement, Piano Roll, Mixer, and Transport actions resolve through one registry; remappable chords persist locally per browser/desktop profile, hard conflicts are rejected, reset/reset-all restore defaults, and browser-controlled paste, mouse gestures, arrow nudging, and virtual-piano note letters remain explicitly reference-only.
+
 ---
 
 ## CPU vs. NVIDIA GPU Capability Matrix

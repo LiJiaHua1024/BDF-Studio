@@ -1199,6 +1199,7 @@ class RenderJob(BaseModel):
     mode: RenderMode
     status: RenderJobStatus = RenderJobStatus.QUEUED
     progress: float = 0.0
+    clip_progress: dict[str, float] = Field(default_factory=dict)
     message: str = "queued"
     output_path: str | None = None
     diagnostic_path: str | None = None

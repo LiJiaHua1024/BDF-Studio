@@ -16,6 +16,8 @@ import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
 import { DawCheckbox, DawSelect, DawSlider, PitchCurveIcon, VibratoIcon } from './daw'
+import { formatChord, matchesShortcut, shortcutBindings } from '../shortcuts'
+import { useShortcutVersion } from '../shortcutHooks'
 
 const KEY_WIDTH = 64
 const RULER_HEIGHT = 30
@@ -344,6 +346,14 @@ function lyricLanguageProblem(text: string, language: string): string {
 
 export default function PianoRoll(props: Props) {
   const { locale, t } = useI18n()
+  useShortcutVersion()
+  const bindingHint = (id: string) => shortcutBindings(id).map(formatChord).join(' / ')
+  const shortcutTitle = (key: string, id: string, token: string) => {
+    const hint = bindingHint(id)
+    const translated = t(key)
+    const needle = `(${token})`
+    return translated.includes(needle) ? translated.split(needle).join(`(${hint})`) : `${translated} (${hint})`
+  }
   const latestTimelineRef = useRef(props.timeline)
   latestTimelineRef.current = props.timeline
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -2778,7 +2788,6 @@ export default function PianoRoll(props: Props) {
   function handleEditorKey(event: KeyboardEvent) {
     const target = event.target as HTMLElement
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable) return
-    const key = event.key.toLowerCase()
     if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.startsWith('Arrow')) {
       const direction = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[event.key] as 'left' | 'right' | 'up' | 'down' | undefined
       if (direction && selectedNoteIds.length) {
@@ -2787,47 +2796,48 @@ export default function PianoRoll(props: Props) {
         return
       }
     }
-    if ((event.ctrlKey || event.metaKey) && key === 'j') {
+    if (matchesShortcut(event, 'piano.merge-notes')) {
       event.preventDefault(); void mergeSelectedNotes(); return
     }
-    if ((event.ctrlKey || event.metaKey) && key === 'u') {
+    if (matchesShortcut(event, 'piano.quantize')) {
       event.preventDefault(); quantizeSelection(); return
     }
-    if ((event.ctrlKey || event.metaKey) && key === 'a') {
+    if (matchesShortcut(event, 'piano.select-all')) {
       event.preventDefault()
       setSelectedNoteIds(editorNotes.filter(note => pitchVisibleWhenFolded(note.pitch)).map(note => note.id))
       return
     }
-    if ((event.ctrlKey || event.metaKey) && key === 'e') {
+    if (matchesShortcut(event, 'piano.split-at-playhead')) {
       event.preventDefault()
-      if (event.shiftKey) splitSelectedAtPlayhead()
-      else openLyricsPanel()
+      splitSelectedAtPlayhead()
       return
     }
-    if ((event.ctrlKey || event.metaKey) && key === 'c') {
+    if (matchesShortcut(event, 'piano.lyrics-panel')) {
+      event.preventDefault()
+      openLyricsPanel()
+      return
+    }
+    if (matchesShortcut(event, 'piano.copy')) {
       event.preventDefault(); copySelection(); return
     }
-    if ((event.ctrlKey || event.metaKey) && key === 'd') {
+    if (matchesShortcut(event, 'piano.duplicate')) {
       event.preventDefault(); duplicateSelection(); return
     }
-    if (event.altKey && !event.ctrlKey && !event.metaKey && key === 'p') {
+    if (matchesShortcut(event, 'piano.open-phonemes')) {
       event.preventDefault()
       if (selectedNoteIds.length === 1) openPhonemeEditor()
       return
     }
-    if (!event.ctrlKey && !event.metaKey && !event.altKey) {
-      if (key === 'v') setTool('select')
-      if (key === 'b') setTool('pencil')
-      if (key === 'x') setTool('slicer')
-      if (key === 'e') setTool('erase')
-      if (key === 'p') setTool('pitch')
-      if (key === '1') setTool('pitchBrush')
-      if (key === '2') setTool('fixedBrush')
-      if (key === '3') setTool('pitchEraser')
-      if (key === '4') setTool('vibrato')
-      if (key === '5') setTool('modulation')
-      if (key === 'q') quantizeSelection()
-    }
+    if (matchesShortcut(event, 'piano.tool-select')) { event.preventDefault(); setTool('select'); return }
+    if (matchesShortcut(event, 'piano.tool-pencil')) { event.preventDefault(); setTool('pencil'); return }
+    if (matchesShortcut(event, 'piano.tool-slicer')) { event.preventDefault(); setTool('slicer'); return }
+    if (matchesShortcut(event, 'piano.tool-erase')) { event.preventDefault(); setTool('erase'); return }
+    if (matchesShortcut(event, 'piano.tool-pitch')) { event.preventDefault(); setTool('pitch'); return }
+    if (matchesShortcut(event, 'piano.tool-pitch-brush')) { event.preventDefault(); setTool('pitchBrush'); return }
+    if (matchesShortcut(event, 'piano.tool-fixed-brush')) { event.preventDefault(); setTool('fixedBrush'); return }
+    if (matchesShortcut(event, 'piano.tool-pitch-eraser')) { event.preventDefault(); setTool('pitchEraser'); return }
+    if (matchesShortcut(event, 'piano.tool-vibrato')) { event.preventDefault(); setTool('vibrato'); return }
+    if (matchesShortcut(event, 'piano.tool-modulation')) { event.preventDefault(); setTool('modulation'); return }
     if (event.key === 'Escape' && anchorSessionRef.current) {
       event.preventDefault()
       endAnchorSession()
@@ -2838,17 +2848,17 @@ export default function PianoRoll(props: Props) {
       setSelectedVibratoNoteIds([])
       return
     }
-    if ((event.key === 'Delete' || event.key === 'Backspace') && selectedVibratoNoteIds.length) {
+    if (matchesShortcut(event, 'piano.delete') && selectedVibratoNoteIds.length) {
       event.preventDefault()
       deleteSelectedVibratos()
       return
     }
-    if ((event.key === 'Delete' || event.key === 'Backspace') && selectedPitchAnchors.length) {
+    if (matchesShortcut(event, 'piano.delete') && selectedPitchAnchors.length) {
       event.preventDefault()
       deleteSelectedPitchAnchors()
       return
     }
-    if ((event.key === 'Delete' || event.key === 'Backspace') && selectedNoteIds.length) deleteSelection()
+    if (matchesShortcut(event, 'piano.delete') && selectedNoteIds.length) deleteSelection()
   }
 
   useEffect(() => {
@@ -2862,7 +2872,7 @@ export default function PianoRoll(props: Props) {
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
+      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
       const text = event.clipboardData?.getData('text/plain') || ''
       const marked = text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND)
       if (!pianoHoverRef.current && !marked) return
@@ -2914,6 +2924,7 @@ export default function PianoRoll(props: Props) {
             <span className="v2-toolbar-sep" aria-hidden="true" />
           </div>
         )}
+        {props.vocalStatusControl}
         <div className="editor-toolbar-controls v2-toolbar-selects">
           <label className="v2-toolbar-select-label"><span className="v2-sr-label">{t('Grid')}</span>
             <DawSelect
@@ -2957,23 +2968,22 @@ export default function PianoRoll(props: Props) {
         </div>
         <span className="v2-toolbar-sep" aria-hidden="true" />
         <div className="tool-group">
-          <button className={tool === 'select' ? 'tool active' : 'tool'} onClick={() => setTool('select')} title={t('Note Mover (V); select/move')}><MousePointer2 size={12} aria-hidden="true" /></button>
-          <button className={tool === 'pencil' ? 'tool active' : 'tool'} onClick={() => setTool('pencil')} title={t('Note Brush (B); drag to draw, hold Ctrl/⌘ for off-grid editing')}><Pencil size={12} aria-hidden="true" /></button>
-          <button className={tool === 'slicer' ? 'tool active' : 'tool'} onClick={() => setTool('slicer')} title={t('Note Slicer (X); click inside a note to split at the grid, hold Ctrl/⌘ to split off-grid')}><Scissors size={12} aria-hidden="true" /><span>{t('Slice')}</span></button>
-          <button className={tool === 'erase' ? 'tool active' : 'tool'} onClick={() => setTool('erase')} title={t('Eraser (E)')}><Eraser size={12} aria-hidden="true" /></button>
+          <button className={tool === 'select' ? 'tool active' : 'tool'} onClick={() => setTool('select')} title={shortcutTitle('Note Mover (V); select/move', 'piano.tool-select', 'V')}><MousePointer2 size={12} aria-hidden="true" /></button>
+          <button className={tool === 'pencil' ? 'tool active' : 'tool'} onClick={() => setTool('pencil')} title={shortcutTitle('Note Brush (B); drag to draw, hold Ctrl/⌘ for off-grid editing', 'piano.tool-pencil', 'B')}><Pencil size={12} aria-hidden="true" /></button>
+          <button className={tool === 'slicer' ? 'tool active' : 'tool'} onClick={() => setTool('slicer')} title={shortcutTitle('Note Slicer (X); click inside a note to split at the grid, hold Ctrl/⌘ to split off-grid', 'piano.tool-slicer', 'X')}><Scissors size={12} aria-hidden="true" /><span>{t('Slice')}</span></button>
+          <button className={tool === 'erase' ? 'tool active' : 'tool'} onClick={() => setTool('erase')} title={shortcutTitle('Eraser (E)', 'piano.tool-erase', 'E')}><Eraser size={12} aria-hidden="true" /></button>
           <span className="v2-toolbar-sep" aria-hidden="true" />
-          <button className={tool === 'pitchBrush' ? 'tool active' : 'tool'} onClick={() => setTool('pitchBrush')} title={t('Freehand user-pitch brush (1); left-drag draws voiced pitch, Alt draws dashed voiceless pitch, voiceless consonants default dashed, Shift+Alt forces voiced, right-drag erases')}><Paintbrush size={12} aria-hidden="true" /><span>{t('Pitch')}</span></button>
-          <button className={tool === 'fixedBrush' ? 'tool active' : 'tool'} onClick={() => setTool('fixedBrush')} title={t('Fixed brush (2); lock fresh rendered pitch when available, otherwise the deterministic target pitch, as user pitch')}><Lock size={12} aria-hidden="true" /><span>{t('Fixed')}</span></button>
-          <button className={tool === 'pitchEraser' ? 'tool active' : 'tool'} onClick={() => setTool('pitchEraser')} title={t('Pitch eraser (3); drag to erase user-pitch automation and per-note anchors while preserving outside automation')}><Eraser size={12} aria-hidden="true" /><span>{t('Pitch')}</span></button>
-          <button className={tool === 'vibrato' ? 'tool active' : 'tool'} onClick={() => setTool('vibrato')} title={t('Vibrato tool (4); drag right-to-left on a note to reshape vibrato, drag blank space to marquee-select vibratos, Delete removes selected vibratos')}><VibratoIcon size={12} aria-hidden="true" /><span>{t('Vib')}</span></button>
-          <button className={tool === 'modulation' ? 'tool active' : 'tool'} onClick={() => setTool('modulation')} title={t('Pitch modulation (5); drag vertically on a note: down flattens deterministic vibrato, up amplifies it')}><SlidersVertical size={12} aria-hidden="true" /><span>{t('Mod')}</span></button>
-          <button className={tool === 'pitch' ? 'tool active' : 'tool'} onClick={() => setTool('pitch')} title={t('Per-note pitch anchors (P); double-click starts a curve, clicks append, right-click/Escape ends, marquee selects, Alt+click deletes')}><PitchCurveIcon size={12} aria-hidden="true" /><span>{t('Anchor')}</span></button>
+          <button className={tool === 'pitchBrush' ? 'tool active' : 'tool'} onClick={() => setTool('pitchBrush')} title={shortcutTitle('Freehand user-pitch brush (1); left-drag draws voiced pitch, Alt draws dashed voiceless pitch, voiceless consonants default dashed, Shift+Alt forces voiced, right-drag erases', 'piano.tool-pitch-brush', '1')}><Paintbrush size={12} aria-hidden="true" /><span>{t('Pitch')}</span></button>
+          <button className={tool === 'fixedBrush' ? 'tool active' : 'tool'} onClick={() => setTool('fixedBrush')} title={shortcutTitle('Fixed brush (2); lock fresh rendered pitch when available, otherwise the deterministic target pitch, as user pitch', 'piano.tool-fixed-brush', '2')}><Lock size={12} aria-hidden="true" /><span>{t('Fixed')}</span></button>
+          <button className={tool === 'pitchEraser' ? 'tool active' : 'tool'} onClick={() => setTool('pitchEraser')} title={shortcutTitle('Pitch eraser (3); drag to erase user-pitch automation and per-note anchors while preserving outside automation', 'piano.tool-pitch-eraser', '3')}><Eraser size={12} aria-hidden="true" /><span>{t('Pitch')}</span></button>
+          <button className={tool === 'vibrato' ? 'tool active' : 'tool'} onClick={() => setTool('vibrato')} title={shortcutTitle('Vibrato tool (4); drag right-to-left on a note to reshape vibrato, drag blank space to marquee-select vibratos, Delete removes selected vibratos', 'piano.tool-vibrato', '4')}><VibratoIcon size={12} aria-hidden="true" /><span>{t('Vib')}</span></button>
+          <button className={tool === 'modulation' ? 'tool active' : 'tool'} onClick={() => setTool('modulation')} title={shortcutTitle('Pitch modulation (5); drag vertically on a note: down flattens deterministic vibrato, up amplifies it', 'piano.tool-modulation', '5')}><SlidersVertical size={12} aria-hidden="true" /><span>{t('Mod')}</span></button>
+          <button className={tool === 'pitch' ? 'tool active' : 'tool'} onClick={() => setTool('pitch')} title={shortcutTitle('Per-note pitch anchors (P); double-click starts a curve, clicks append, right-click/Escape ends, marquee selects, Alt+click deletes', 'piano.tool-pitch', 'P')}><PitchCurveIcon size={12} aria-hidden="true" /><span>{t('Anchor')}</span></button>
         </div>
         <div className="v2-toolbar-right">
-          {props.vocalStatusControl}
           {selectedNoteIds.length ? <div className="selection-count">{t('{count} selected', { count: selectedNoteIds.length })}</div> : <div className="selection-count" />}
           {pitchReadout ? <div className="pitch-readout">{pitchReadout}</div> : null}
-          <button className="tool v2-ghost-text-btn" onClick={openLyricsPanel} disabled={!editorNotes.length} title={t('Open the ACE-style lyrics panel (Ctrl/⌘+E)')}>{t('Lyrics…')}</button>
+          <button className="tool v2-ghost-text-btn" onClick={openLyricsPanel} disabled={!editorNotes.length} title={`${t('Lyrics…')} — ${bindingHint('piano.lyrics-panel')}`}>{t('Lyrics…')}</button>
           <div ref={actionsWrapRef} className="v2-editor-actions-wrap">
             <button
               type="button"
@@ -2988,12 +2998,12 @@ export default function PianoRoll(props: Props) {
             {actionsMenuOpen && (
               <div className="v2-editor-actions-popover" role="menu" onClick={event => event.stopPropagation()}>
                 <div className="v2-actions-grid">
-                  <button className="tool" onClick={() => { copySelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length} title={t('Copy (Ctrl+C)')}>{t('Copy')}</button>
+                  <button className="tool" onClick={() => { copySelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length} title={`${t('Copy')} — ${bindingHint('piano.copy')}`}>{t('Copy')}</button>
                   <button className="tool" onClick={() => { pasteClipboard(); setActionsMenuOpen(false) }} title={t('Paste at playhead (Ctrl+V)')}>{t('Paste')}</button>
-                  <button className="tool" onClick={() => { duplicateSelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length} title={t('Duplicate (Ctrl+D)')}>{t('Duplicate')}</button>
-                  <button className="tool" onClick={() => { quantizeSelection(); setActionsMenuOpen(false) }} title={t('Quantize selection/all (Q or Ctrl/⌘+U)')}>{t('Quantize')}</button>
-                  <button className="tool" onClick={() => { splitSelectedAtPlayhead(); setActionsMenuOpen(false) }} disabled={!selectedNoteContainsPlayhead()} title={t('Split selected note at playhead (Ctrl/⌘+Shift+E)')}>{t('Split note')}</button>
-                  <button className="tool" onClick={() => { void mergeSelectedNotes(); setActionsMenuOpen(false) }} disabled={selectedNoteIds.length < 2} title={t('Merge exactly contiguous selected notes (Ctrl+J)')}>{t('Merge notes')}</button>
+                  <button className="tool" onClick={() => { duplicateSelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length} title={`${t('Duplicate')} — ${bindingHint('piano.duplicate')}`}>{t('Duplicate')}</button>
+                  <button className="tool" onClick={() => { quantizeSelection(); setActionsMenuOpen(false) }} title={`${t('Quantize')} — ${bindingHint('piano.quantize')}`}>{t('Quantize')}</button>
+                  <button className="tool" onClick={() => { splitSelectedAtPlayhead(); setActionsMenuOpen(false) }} disabled={!selectedNoteContainsPlayhead()} title={`${t('Split note')} — ${bindingHint('piano.split-at-playhead')}`}>{t('Split note')}</button>
+                  <button className="tool" onClick={() => { void mergeSelectedNotes(); setActionsMenuOpen(false) }} disabled={selectedNoteIds.length < 2} title={`${t('Merge notes')} — ${bindingHint('piano.merge-notes')}`}>{t('Merge notes')}</button>
                   <button className="tool" onClick={() => { openVibratoEditor(); setActionsMenuOpen(false) }} disabled={selectedNoteIds.length !== 1} title={t('Edit vibrato numerically for selected note')}>{t('Vibrato…')}</button>
                 </div>
                 <div className="v2-actions-sliders">
@@ -3073,7 +3083,7 @@ export default function PianoRoll(props: Props) {
             <button disabled={!selectedNoteIds.length} onClick={() => menuAction(quantizeSelection)}>{t('Quantize')}</button>
             <button disabled={selectedNoteIds.length < 2} onClick={() => menuAction(() => void mergeSelectedNotes())}>{t('Merge contiguous')}</button>
             <button disabled={selectedNoteIds.length !== 1} onClick={() => openVibratoEditor(menu.x + 8, menu.y + 8)}>{t('Vibrato…')}</button>
-            <button disabled={selectedNoteIds.length !== 1} title={t('Edit manual phonemes or choose a dictionary pronunciation (Alt+P)')} onClick={() => openPhonemeEditor(menu.x + 8, menu.y + 8)}>{t('Phonemes…')}</button>
+            <button disabled={selectedNoteIds.length !== 1} title={`${t('Phonemes…')} — ${bindingHint('piano.open-phonemes')}`} onClick={() => openPhonemeEditor(menu.x + 8, menu.y + 8)}>{t('Phonemes…')}</button>
             <button disabled={!editorNotes.length} onClick={() => menuAction(openLyricsPanel)}>{t('Edit lyrics…')}</button>
             <button disabled={!selectedNoteIds.length} className="danger" onClick={() => menuAction(deleteSelection)}>{t('Delete')}</button>
           </div>

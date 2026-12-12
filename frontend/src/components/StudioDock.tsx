@@ -12,6 +12,8 @@ import {
   Wand2,
 } from 'lucide-react'
 import { useI18n } from '../i18n'
+import { formatChord, shortcutBindings } from '../shortcuts'
+import { useShortcutVersion } from '../shortcutHooks'
 
 export type StudioDrawerTab = 'voice' | 'lyrics' | 'ai' | 'library' | 'jobs' | 'export' | 'system'
 
@@ -32,6 +34,7 @@ interface Props {
  */
 function StudioDock(props: Props) {
   const { t } = useI18n()
+  useShortcutVersion()
   return (
     <div className="oa-studio-dock-layer" aria-label={t('Studio floating dock')}>
       <div className="oa-studio-dock-capsule oa-studio-dock-center">
@@ -95,7 +98,7 @@ function StudioDock(props: Props) {
         <button
           type="button"
           className={`oa-dock-icon-btn ${props.clipEditorOpen ? 'active' : ''}`}
-          title={t('Clip Editor (Shift+Tab)')}
+          title={t('Clip Editor (Shift+Tab)').split('Shift+Tab').join(shortcutBindings('app.toggle-clip-editor').map(formatChord).join(' / '))}
           aria-label={t('Toggle Clip Editor')}
           onClick={props.onToggleClipEditor}
         >
@@ -107,7 +110,7 @@ function StudioDock(props: Props) {
         <button
           type="button"
           className={`oa-dock-icon-btn ${props.mixerOpen ? 'active' : ''}`}
-          title={t('Mixer (M)')}
+          title={t('Mixer (M)').split('(M)').join(`(${shortcutBindings('mixer.toggle').map(formatChord).join(' / ')})`)}
           aria-label={t('Dock Mixer')}
           onClick={props.onToggleMixer}
         >

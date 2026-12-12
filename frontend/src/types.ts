@@ -588,6 +588,7 @@ export interface RenderJob {
   mode: string
   status: 'queued' | 'running' | 'completed' | 'failed' | 'canceled'
   progress: number
+  clip_progress?: Record<string, number>
   message: string
   output_path?: string | null
   diagnostic_path?: string | null

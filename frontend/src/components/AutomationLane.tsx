@@ -6,6 +6,7 @@ import { barTicks as musicalBarTicks, isBeatStart, isMeasureStart, tickDurationS
 import { zoomTimelineAt } from '../timelineZoom'
 import { vocalAutomationTargetForLane } from '../vocalAutomation'
 import { DawKnob, DawSelect, DawSlider } from './daw'
+import { matchesShortcut } from '../shortcuts'
 
 const KEY_WIDTH = 64
 
@@ -903,8 +904,8 @@ function AutomationLane(props: Props) {
   useEffect(() => {
     const onCopyKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'c') return
+      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
+      if (!matchesShortcut(event, 'arrangement.copy')) return
       if (!automationHoverRef.current || !selection || tab === 'breath') return
       copyAutomationSelection()
       event.preventDefault()
@@ -917,7 +918,7 @@ function AutomationLane(props: Props) {
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
+      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
       if (!automationHoverRef.current || tab === 'breath') return
       const text = event.clipboardData?.getData('text/plain') || ''
       const marked = text.includes(AUTOMATION_CLIPBOARD_KIND)

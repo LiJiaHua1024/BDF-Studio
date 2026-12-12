@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRightToLine,
   Circle,
+  CircleHelp,
   Copy,
   Download,
   FileAudio2,
@@ -38,6 +39,8 @@ import { tr, useI18n } from '../i18n'
 import type { DesktopLocalFile, Project } from '../types'
 import type { StudioDrawerTab } from './StudioDock'
 import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds, ticksToSeconds } from '../tempo'
+import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
+import { useShortcutVersion } from '../shortcutHooks'
 import { DawCheckbox, DawSelect, MetronomeIcon } from './daw'
 import { DesktopWindowBrand, DesktopWindowControls, OpenAceMark } from './DesktopWindowChrome'
 
@@ -100,6 +103,7 @@ interface Props {
   studioDrawerTab?: StudioDrawerTab | null
   onOpenExport?(): void
   onToggleStudioDrawer?(): void
+  onShortcutHelp?(): void
 }
 
 
@@ -268,6 +272,8 @@ function formatTime(project: Project, ticks: number) {
 
 export default function TransportBar(props: Props) {
   const { locale, toggleLocale, t } = useI18n()
+  useShortcutVersion()
+  const bindingHint = (id: string) => shortcutBindings(id).map(formatChord).join(' / ')
   const framelessDesktopChrome = isFramelessDesktopChrome()
   const [managerOpen, setManagerOpen] = useState(false)
   const [templates, setTemplates] = useState<any[]>([])
@@ -740,14 +746,14 @@ export default function TransportBar(props: Props) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
-      if (event.code === 'Space' && anyRecording) {
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
+      if ((matchesShortcut(event, 'transport.play-pause') || matchesShortcut(event, 'transport.continue-play')) && anyRecording) {
         event.preventDefault()
         event.stopImmediatePropagation()
         stopRecordingAndPlayback()
         return
       }
-      if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'r') {
+      if (matchesShortcut(event, 'transport.toggle-recording')) {
         event.preventDefault()
         toggleRecording()
       }
@@ -1194,10 +1200,10 @@ export default function TransportBar(props: Props) {
         </div>
 
         <div className="transport-controls">
-          <button type="button" className="icon-button transport-icon back-start-button" title={t('Back to start — Enter')} aria-label={t('Back to start')} onClick={props.onBackToStart}>
+          <button type="button" className="icon-button transport-icon back-start-button" title={`${t('Back to start')} — ${bindingHint('transport.back-to-start')}`} aria-label={t('Back to start')} onClick={props.onBackToStart}>
             <SkipBack size={14} strokeWidth={1.8} aria-hidden="true" />
           </button>
-          <button type="button" className={`play-button ${props.playing ? 'playing' : ''}`} title={t('Play / Pause — Space')} aria-label={props.playing ? t('Pause') : t('Play')} onClick={props.onPlayToggle}>
+          <button type="button" className={`play-button ${props.playing ? 'playing' : ''}`} title={`${t('Play / Pause')} — ${bindingHint('transport.play-pause')}`} aria-label={props.playing ? t('Pause') : t('Play')} onClick={props.onPlayToggle}>
             {props.playing
               ? <Pause size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
               : <Play size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />}
@@ -1209,7 +1215,7 @@ export default function TransportBar(props: Props) {
             type="button"
             className={`icon-button transport-icon record-toggle ${anyRecording ? 'active' : ''}`}
             disabled={recordBusy}
-            title={recordError || (anyRecording ? t('Stop recording and playback — R/Space') : (props.recordingTrackType === 'vocal' || props.recordingTrackType === 'midi' || props.recordingTrackType === 'ai_instrument') ? t('Record MIDI at the playhead — R') : t('Record microphone audio at the playhead — R'))}
+            title={recordError || (anyRecording ? `${t('Stop recording and playback')} — ${bindingHint('transport.toggle-recording')}/${bindingHint('transport.play-pause')}` : (props.recordingTrackType === 'vocal' || props.recordingTrackType === 'midi' || props.recordingTrackType === 'ai_instrument') ? `${t('Record MIDI at the playhead')} — ${bindingHint('transport.toggle-recording')}` : `${t('Record microphone audio at the playhead')} — ${bindingHint('transport.toggle-recording')}`)}
             aria-label={t('Record')}
             onClick={toggleRecording}
           >
@@ -1221,7 +1227,7 @@ export default function TransportBar(props: Props) {
           <button type="button" className={props.metronomeEnabled ? 'icon-button transport-icon metro-toggle active' : 'icon-button transport-icon metro-toggle'} data-short="Met" title={t('Metronome clicks during playback')} aria-label={t('Metronome')} onClick={props.onMetronomeToggle}>
             <MetronomeIcon size={13} />
           </button>
-          <button type="button" className={props.loopEnabled ? 'icon-button transport-icon loop-toggle active' : 'icon-button transport-icon loop-toggle'} data-short="Lp" title={t('Loop playback — L')} aria-label={t('Loop playback')} onClick={props.onLoopToggle}>
+          <button type="button" className={props.loopEnabled ? 'icon-button transport-icon loop-toggle active' : 'icon-button transport-icon loop-toggle'} data-short="Lp" title={`${t('Loop playback')} — ${bindingHint('transport.toggle-loop')}`} aria-label={t('Loop playback')} onClick={props.onLoopToggle}>
             <Repeat size={13} strokeWidth={1.85} aria-hidden="true" />
           </button>
           <button type="button" className={props.followPlayback ? 'icon-button transport-icon follow-toggle active' : 'icon-button transport-icon follow-toggle'} data-short="Flw" title={t('Follow playhead during playback')} aria-label={t('Follow playhead')} onClick={props.onFollowToggle}>
@@ -1325,10 +1331,10 @@ export default function TransportBar(props: Props) {
 
       <div className="transport-group transport-right">
         {recordError && <button type="button" className="record-error" title={recordError} onClick={() => setRecordError('')}>{t('Record failed')}</button>}
-        <button type="button" data-testid="undo-button" data-undo-depth={props.undoDepth} className="icon-button transport-icon" title={t('Undo Ctrl+Z')} aria-label={t('Undo')} disabled={!props.canUndo} onClick={props.onUndo}>
+        <button type="button" data-testid="undo-button" data-undo-depth={props.undoDepth} className="icon-button transport-icon" title={`${t('Undo')} — ${bindingHint('edit.undo')}`} aria-label={t('Undo')} disabled={!props.canUndo} onClick={props.onUndo}>
           <Undo2 size={13} strokeWidth={1.85} aria-hidden="true" />
         </button>
-        <button type="button" className="icon-button transport-icon" title={t('Redo Ctrl+Y')} aria-label={t('Redo')} disabled={!props.canRedo} onClick={props.onRedo}>
+        <button type="button" className="icon-button transport-icon" title={`${t('Redo')} — ${bindingHint('edit.redo')}`} aria-label={t('Redo')} disabled={!props.canRedo} onClick={props.onRedo}>
           <Redo2 size={13} strokeWidth={1.85} aria-hidden="true" />
         </button>
         <button
@@ -1345,18 +1351,28 @@ export default function TransportBar(props: Props) {
         >
           <SlidersHorizontal size={13} strokeWidth={1.85} aria-hidden="true" />
         </button>
-        <button type="button" className={`icon-button transport-icon mixer-toggle ${props.mixerOpen ? 'active' : ''}`} data-short="Mix" title={t('Open/collapse mixer — M')} aria-label={t('Toggle mixer')} onClick={props.onMixerToggle}>
+        <button type="button" className={`icon-button transport-icon mixer-toggle ${props.mixerOpen ? 'active' : ''}`} data-short="Mix" title={`${t('Toggle mixer')} — ${bindingHint('mixer.toggle')}`} aria-label={t('Toggle mixer')} onClick={props.onMixerToggle}>
           <SlidersVertical size={13} strokeWidth={1.85} aria-hidden="true" />
         </button>
         <button
           type="button"
           className={`icon-button transport-icon virtual-midi-toggle ${props.virtualKeyboardActive ? 'active' : ''}`}
-          title={t('Virtual MIDI keyboard — / (octave {octave}, velocity {velocity})', { octave: `${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}`, velocity: props.virtualKeyboardVelocity || 96 })}
+          title={t('Virtual MIDI keyboard — / (octave {octave}, velocity {velocity})', { octave: `${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}`, velocity: props.virtualKeyboardVelocity || 96 }).split('— /').join(`— ${bindingHint('transport.virtual-keyboard')}`)}
           aria-label={t('Virtual MIDI keyboard')}
           data-short="Keys"
           onClick={props.onVirtualKeyboardToggle}
         >
           <Keyboard size={13} strokeWidth={1.85} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          data-testid="shortcut-help-button"
+          className="icon-button transport-icon shortcut-help-toggle"
+          title={`${t('Keyboard Shortcuts')} — ${bindingHint('help.shortcuts')}`}
+          aria-label={t('Keyboard Shortcuts')}
+          onClick={props.onShortcutHelp}
+        >
+          <CircleHelp size={13} strokeWidth={1.85} aria-hidden="true" />
         </button>
         <button
           type="button"

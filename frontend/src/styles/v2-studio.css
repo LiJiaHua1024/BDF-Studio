@@ -3712,6 +3712,7 @@
 }
 
 .v2-vocal-status-pill {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -3743,6 +3744,23 @@
   border-color: rgba(96, 165, 250, 0.5);
   background: rgba(59, 130, 246, 0.18);
   color: #bfdbfe;
+}
+
+.v2-vocal-status-progress {
+  position: relative;
+  width: 28px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(191, 219, 254, 0.22);
+}
+
+.v2-vocal-status-progress b {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: #93c5fd;
+  transition: width 160ms ease-out;
 }
 
 .v2-vocal-status-pill.is-error {

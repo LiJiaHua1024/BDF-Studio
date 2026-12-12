@@ -5,13 +5,15 @@ import { api, renderFileUrl } from '../api'
 import { tStatus, tr, useI18n } from '../i18n'
 import { DawKnob, DawSelect, SegmentedControl } from './daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
-import type { ArrangementScoreSelection, AudioClip, MidiClip, Note, Project, TimelineState, Track, WarpMarker } from '../types'
+import type { ArrangementScoreSelection, AudioClip, MidiClip, Note, Project, RenderJob, TimelineState, Track, VocalClip, WarpMarker } from '../types'
 import { gridStepTicks, snapTicksToStep, sliceMidiControllerCurves, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { closeAudioContextRef } from '../audioContextCleanup'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, saveDesktopFileDialog } from '../desktopBridge'
+import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
+import { useShortcutVersion } from '../shortcutHooks'
 
 const LABEL_WIDTH = 64
 const RULER_HEIGHT = 24
@@ -134,6 +136,28 @@ function vocalClipViews(track: Track, ppq: number) {
     }))
   }
   return vocalNoteGroups(track, ppq).map(group => ({ id: null as string | null, ...group, name: `${group.count} notes`, disabled: false, color: null as string | null }))
+}
+
+function waveformCacheKey(path: string, revision?: number, fingerprint?: string | null) {
+  return revision || fingerprint ? `${path}#v${revision || 0}:${fingerprint || 'unversioned'}` : path
+}
+
+function vocalWaveformSource(project: Project, track: Track, clip: VocalClip | null, startTicks: number) {
+  if (clip?.render_path) {
+    return {
+      path: clip.render_path,
+      cacheKey: waveformCacheKey(clip.render_path, clip.render_revision, clip.render_fingerprint),
+      offsetSeconds: Math.max(0, Number(clip.render_preroll_seconds || 0)),
+    }
+  }
+  if (track.render_path) {
+    return {
+      path: track.render_path,
+      cacheKey: waveformCacheKey(track.render_path, track.render_revision, track.render_fingerprint),
+      offsetSeconds: ticksToSeconds(project, Math.max(0, startTicks)),
+    }
+  }
+  return null
 }
 
 const CLIP_COLORS = ['#7c5cff', '#2fb996', '#e6a23c', '#e45c7a', '#46a3ff', '#9b7e46']
@@ -392,6 +416,7 @@ function loadArrangementClipboard(): ArrangementClipboardSnapshot {
 
 interface Props {
   project: Project
+  renderJobs?: RenderJob[]
   selectedTrackId?: string
   playheadTicks: number
   editorAnchorTicks?: number
@@ -478,6 +503,8 @@ interface WaveformData {
 
 export default function ArrangementView(props: Props) {
   const { locale, t } = useI18n()
+  useShortcutVersion()
+  const bindingHint = (id: string) => shortcutBindings(id).map(formatChord).join(' / ')
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const arrangementRef = useRef<HTMLDivElement | null>(null)
   const clipEditorRef = useRef<HTMLDivElement | null>(null)
@@ -488,6 +515,7 @@ export default function ArrangementView(props: Props) {
   const repaintDragRef = useRef<{ anchorTicks: number; currentTicks: number } | null>(null)
   const loopDragRef = useRef<{ mode: 'create' | 'move' | 'resize-start' | 'resize-end'; anchorTicks: number; startX: number; moved: boolean; originalStart?: number; originalEnd?: number } | null>(null)
   const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({})
+  const [waveformFailures, setWaveformFailures] = useState<Record<string, boolean>>({})
   const [menu, setMenu] = useState<{ x: number; y: number; trackId: string; clipId: string | null; midiClipId?: string | null; vocalClipId?: string | null; ticks: number } | null>(null)
   const [clipEditorTarget, setClipEditorTarget] = useState<{ trackId: string; clipId: string } | null>(null)
   const clipEditorOpenedAnchorRef = useRef(0)
@@ -635,9 +663,9 @@ export default function ArrangementView(props: Props) {
 
   useEffect(() => {
     const onLoopShortcut = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'l') return
+      if (!matchesShortcut(event, 'arrangement.loop-from-selection')) return
       const targetElement = event.target as HTMLElement | null
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       event.preventDefault()
       event.stopPropagation()
       if (props.loopEnabled) {
@@ -673,8 +701,8 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onKeyDownCapture = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'j' || !selectedClips.length) return
+      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
+      if (!matchesShortcut(event, 'arrangement.consolidate') || !selectedClips.length) return
       event.preventDefault()
       event.stopImmediatePropagation()
       void consolidateClips({ trackId: selectedClips[0].trackId, clipId: selectedClips[0].clipId })
@@ -686,10 +714,8 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onClipboardShortcut = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
-      const key = event.key.toLowerCase()
-      if (key !== 'c') return
+      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
+      if (!matchesShortcut(event, 'arrangement.copy')) return
       if (!arrangementHoverRef.current) return
       const handled = copyArrangementSelectionShortcut()
       if (!handled) return
@@ -703,7 +729,7 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onArrangementPaste = (event: ClipboardEvent) => {
       const targetElement = event.target as HTMLElement | null
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (!arrangementHoverRef.current) return
       const text = event.clipboardData?.getData('text/plain') || ''
       const markedSystemPayload = text.includes('openace-arrangement-clipboard')
@@ -722,8 +748,8 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'i') {
-        if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (matchesShortcut(event, 'arrangement.insert-warp-marker')) {
+        if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
         if (!clipEditorTarget) return
         const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
         const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)
@@ -734,8 +760,8 @@ export default function ArrangementView(props: Props) {
         insertWarpMarkerAtPlayhead(clipEditorTarget, clip, visibleSeconds)
         return
       }
-      if (event.key !== 'Delete' && event.key !== 'Backspace') return
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (!matchesShortcut(event, 'arrangement.delete')) return
+      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (!clipEditorTarget || !warpMarkerSelection || warpMarkerSelection.clipId !== clipEditorTarget.clipId || !warpMarkerSelection.ids.length) return
       const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
       const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)
@@ -752,8 +778,8 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
-      if ((event.key !== 'Delete' && event.key !== 'Backspace') || !rangeSelection || !arrangementHoverRef.current) return
+      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+      if (!matchesShortcut(event, 'arrangement.delete') || !rangeSelection || !arrangementHoverRef.current) return
       event.preventDefault()
       event.stopPropagation()
       deleteSelectedRange()
@@ -765,8 +791,8 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
-      if (event.ctrlKey || event.metaKey || event.altKey || event.key !== '0') return
+      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+      if (!matchesShortcut(event, 'arrangement.toggle-disabled')) return
       if (rangeSelection && arrangementHoverRef.current) {
         event.preventDefault()
         toggleSelectedRangeDisabled()
@@ -793,11 +819,18 @@ export default function ArrangementView(props: Props) {
 
   useEffect(() => {
     let cancelled = false
-    const paths = Array.from(new Set(props.project.tracks.flatMap(track => track.clips.map(clip => clip.path))))
-    for (const path of paths) {
-      if (!path || waveforms[path]) continue
-      if (!waveformCache.current.has(path)) {
-        waveformCache.current.set(path, (async () => {
+    const sources = new Map<string, string>()
+    for (const track of props.project.tracks) {
+      for (const clip of track.clips) sources.set(clip.path, clip.path)
+      if (track.render_path) sources.set(waveformCacheKey(track.render_path, track.render_revision, track.render_fingerprint), track.render_path)
+      for (const clip of track.vocal_clips || []) {
+        if (clip.render_path) sources.set(waveformCacheKey(clip.render_path, clip.render_revision, clip.render_fingerprint), clip.render_path)
+      }
+    }
+    for (const [cacheKey, path] of sources) {
+      if (!path || waveforms[cacheKey]) continue
+      if (!waveformCache.current.has(cacheKey)) {
+        waveformCache.current.set(cacheKey, (async () => {
           const url = renderFileUrl(path)
           if (!url) throw new Error('no render URL')
           const response = await fetch(url)
@@ -828,11 +861,13 @@ export default function ArrangementView(props: Props) {
           return { peaks, leftPeaks, rightPeaks, channels, durationSeconds: buffer.duration }
         })())
       }
-      waveformCache.current.get(path)!
+      waveformCache.current.get(cacheKey)!
         .then(peaks => {
-          if (!cancelled) setWaveforms(current => current[path] ? current : { ...current, [path]: peaks })
+          if (!cancelled) setWaveforms(current => current[cacheKey] ? current : { ...current, [cacheKey]: peaks })
         })
-        .catch(() => {})
+        .catch(() => {
+          if (!cancelled) setWaveformFailures(current => current[cacheKey] ? current : { ...current, [cacheKey]: true })
+        })
     }
     return () => { cancelled = true }
   }, [props.project, waveforms])
@@ -944,10 +979,40 @@ export default function ArrangementView(props: Props) {
               const label = fittedCanvasText(ctx, group.name, Math.max(0, w - 12))
               if (label) ctx.fillText(label, x + 6, clipTop + 13)
             }
+            const durableClip = group.id ? (track.vocal_clips || []).find(clip => clip.id === group.id) || null : null
+            const renderedSource = vocalWaveformSource(props.project, track, durableClip, group.start)
+            const renderedWaveform = renderedSource ? waveforms[renderedSource.cacheKey] : null
             const groupNotes = track.notes.filter(note => (
               group.id ? note.clip_id === group.id : (note.start_ticks >= group.start && note.start_ticks <= group.end)
             ))
-            if (groupNotes.length && !group.disabled) {
+            if (renderedWaveform && renderedSource) {
+              const visibleDuration = Math.max(0.001, tickDurationSeconds(props.project, group.start, Math.max(1, group.end - group.start)))
+              const sourceDuration = Math.max(0.001, renderedWaveform.durationSeconds)
+              const startRatio = Math.max(0, Math.min(1, renderedSource.offsetSeconds / sourceDuration))
+              const endRatio = Math.max(startRatio, Math.min(1, (renderedSource.offsetSeconds + visibleDuration) / sourceDuration))
+              const centerY = bodyTop + bodyH * 0.52
+              const maxAmp = bodyH * 0.39
+              const usable = Math.max(1, Math.floor(w - 8))
+              const tops: [number, number][] = []
+              ctx.fillStyle = group.disabled ? 'rgba(91, 97, 111, 0.30)' : 'rgba(11, 13, 17, 0.82)'
+              for (let px = 0; px < usable; px++) {
+                const ratio = startRatio + (px / usable) * (endRatio - startRatio)
+                const index = Math.min(renderedWaveform.peaks.length - 1, Math.floor(ratio * renderedWaveform.peaks.length))
+                const amp = Math.max(0.55, renderedWaveform.peaks[index] * maxAmp)
+                tops.push([x + 4 + px, centerY - amp])
+              }
+              if (tops.length) {
+                ctx.beginPath()
+                ctx.moveTo(tops[0][0], centerY)
+                for (const [wx, top] of tops) ctx.lineTo(wx, top)
+                for (let index = tops.length - 1; index >= 0; index--) {
+                  const [wx, top] = tops[index]
+                  ctx.lineTo(wx, centerY + (centerY - top))
+                }
+                ctx.closePath()
+                ctx.fill()
+              }
+            } else if (groupNotes.length && !group.disabled) {
               const totalSpanTicks = Math.max(1, group.end - group.start)
               ctx.fillStyle = 'rgba(12, 14, 18, 0.78)'
               drawClipPreviewNotes(
@@ -4630,6 +4695,46 @@ export default function ArrangementView(props: Props) {
     } catch {}
   }
 
+  const vocalRenderOverlays = props.project.tracks.flatMap((track, trackIndex) => {
+    if (track.type !== 'vocal') return []
+    const trackJobs = (props.renderJobs || []).filter(job => job.project_id === props.project.id && job.track_id === track.id && job.mode === 'svs_score')
+    const activeJob = trackJobs.find(job => job.status === 'running') || trackJobs.find(job => job.status === 'queued')
+    const latestTerminalJob = trackJobs.find(job => job.status === 'completed' || job.status === 'failed' || job.status === 'canceled')
+    const completedJob = latestTerminalJob?.status === 'completed' ? latestTerminalJob : null
+    if (!activeJob && !completedJob) return []
+    const y = RULER_HEIGHT + trackIndex * ROW_HEIGHT
+    const clipTop = y + 3
+    const clipH = ROW_HEIGHT - 6
+    return vocalClipViews(track, ppq).flatMap(group => {
+      if (group.disabled) return []
+      const durableClip = group.id ? (track.vocal_clips || []).find(clip => clip.id === group.id) || null : null
+      const renderedSource = vocalWaveformSource(props.project, track, durableClip, group.start)
+      const waveformReady = Boolean(renderedSource && waveforms[renderedSource.cacheKey])
+      const waveformFailed = Boolean(renderedSource && waveformFailures[renderedSource.cacheKey])
+      let fraction: number | null = null
+      let queued = false
+      if (activeJob) {
+        const clipFraction = group.id ? activeJob.clip_progress?.[group.id] : undefined
+        fraction = activeJob.status === 'queued' ? 0 : Math.max(0, Math.min(1, clipFraction ?? activeJob.progress ?? 0))
+        queued = activeJob.status === 'queued' || fraction === 0
+      } else if (completedJob && renderedSource && !waveformReady && !waveformFailed) {
+        fraction = 1
+      }
+      if (fraction === null) return []
+      const x = xForTick(group.start)
+      const w = Math.max(10, ((group.end - group.start) / ppq) * pxPerBeat)
+      if (x + w < LABEL_WIDTH || x > window.innerWidth) return []
+      return [{
+        key: `${track.id}:${group.id || `legacy-${group.start}`}`,
+        x,
+        y: clipTop,
+        width: w,
+        height: clipH,
+        fraction,
+        queued,
+      }]
+    })
+  })
   const arrangementContentHeight = Math.max(132, RULER_HEIGHT + props.project.tracks.length * ROW_HEIGHT + 6)
   const arrangementViewportHeight = Math.min(arrangementContentHeight, 210)
   const menuTrack = menu ? props.project.tracks.find(item => item.id === menu.trackId) : undefined
@@ -4648,6 +4753,26 @@ export default function ArrangementView(props: Props) {
     <div ref={arrangementRef} className={`arrangement-view${props.voicePlacement ? ' voice-placement-armed' : ''}`} style={{ height: arrangementViewportHeight }} onPointerEnter={() => { arrangementHoverRef.current = true }} onPointerLeave={() => { arrangementHoverRef.current = false }} onClick={() => setMenu(null)} onScroll={event => setArrangementScrollTop((event.target as HTMLDivElement).scrollTop)}>
       <div className="arrangement-content" style={{ height: arrangementContentHeight }} onDragOver={onMediaDragOver} onDrop={event => { void onMediaDrop(event) }} onDragLeave={onMediaDragLeave}>
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
+        {vocalRenderOverlays.map(overlay => {
+          const percent = overlay.fraction >= 1 ? 100 : Math.min(99, Math.round(overlay.fraction * 100))
+          return (
+            <div
+              key={overlay.key}
+              data-testid="vocal-render-progress"
+              className={`vocal-render-progress${overlay.queued ? ' is-queued' : ''}`}
+              style={{ left: overlay.x, top: overlay.y, width: overlay.width, height: overlay.height }}
+              role="progressbar"
+              aria-label={t('Vocal render progress')}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={percent}
+              title={overlay.queued ? tStatus('queued', locale) : t('Vocal render progress {percent}%', { percent })}
+            >
+              <div className="vocal-render-progress-fill" style={{ width: `${percent}%` }} />
+              {overlay.width > 46 && <span>{overlay.queued ? tStatus('queued', locale) : `${percent}%`}</span>}
+            </div>
+          )
+        })}
         <div className="arrangement-playhead-overlay" style={{ transform: `translateX(${xForTick(props.playheadTicks)}px)` }} />
         {mediaDropTarget && <div className="media-drop-indicator" style={{ left: mediaDropTarget.x, top: mediaDropTarget.y, height: mediaDropTarget.height }} />}
         {props.voicePlacement && <div className="voice-placement-hint">{locale === 'zh-CN' ? <>点击人声轨或空白画布放置 <b>{props.voicePlacement.name}</b>；按 Esc 取消</> : <>Click a vocal lane or empty canvas to place <b>{props.voicePlacement.name}</b>; Esc cancels</>}</div>}
@@ -4655,11 +4780,11 @@ export default function ArrangementView(props: Props) {
       {menu && (
         <div className={`piano-context-menu arrangement-context-menu${midiArrangementMenu ? ' midi-arrangement-menu' : ''}${rangeSelection ? ' has-range-selection' : ''}`} style={{ left: menuLeft, top: menuTop }} onClick={event => event.stopPropagation()}>
           {rangeSelection && <>
-            <button className="wide-menu-action" aria-label={t('Copy selected part')} title={t('Copy selected part (Ctrl/⌘+C while hovering the arrangement)')} onClick={copySelectedRange}>{t('Copy selected part')} <span className="shortcut-hint">Ctrl/⌘+C</span></button>
+            <button className="wide-menu-action" aria-label={t('Copy selected part')} title={`${t('Copy selected part')} — ${bindingHint('arrangement.copy')}`} onClick={copySelectedRange}>{t('Copy selected part')} <span className="shortcut-hint">{bindingHint('arrangement.copy')}</span></button>
             <button className="wide-menu-action" onClick={duplicateSelectedRange}>{t('Duplicate selected part')}</button>
             <button className="wide-menu-action" onClick={splitSelectedRange}>{t('Split out selected part')}</button>
-            <button className="wide-menu-action" onClick={toggleSelectedRangeDisabled}>{t('Activate/Deactivate selected part')} <span className="shortcut-hint">0</span></button>
-            <button className="wide-menu-action" onClick={deleteSelectedRange}>{t('Delete selected part')} <span className="shortcut-hint">Del</span></button>
+            <button className="wide-menu-action" onClick={toggleSelectedRangeDisabled}>{t('Activate/Deactivate selected part')} <span className="shortcut-hint">{bindingHint('arrangement.toggle-disabled')}</span></button>
+            <button className="wide-menu-action" onClick={deleteSelectedRange}>{t('Delete selected part')} <span className="shortcut-hint">{bindingHint('arrangement.delete')}</span></button>
             {scoreExportTrackIds(rangeSelection).length > 0 && <div className="arrangement-export-actions" onClick={event => event.stopPropagation()}>
               <span>{t('Export selected score')}</span>
               {isDesktopWebView() ? (
@@ -4676,10 +4801,10 @@ export default function ArrangementView(props: Props) {
             </div>}
           </>}
           {!midiArrangementMenu && <>
-            {menu.clipId && <button onClick={() => toggleClipsDisabled(operationClips(menu))}>{operationClips(menu).every(item => item.clip.disabled) ? t('Enable clip') : t('Disable clip')} <span className="shortcut-hint">0</span></button>}
+            {menu.clipId && <button onClick={() => toggleClipsDisabled(operationClips(menu))}>{operationClips(menu).every(item => item.clip.disabled) ? t('Enable clip') : t('Disable clip')} <span className="shortcut-hint">{bindingHint('arrangement.toggle-disabled')}</span></button>}
             {menu.clipId && <button onClick={() => splitClip(menu)}>{t('Split at cursor')}</button>}
-            {menu.clipId && <button disabled={clipProcessing === 'consolidate'} title={t('Consolidate selected clips independently on their audio/accompaniment tracks into real PCM clips')} onClick={() => void consolidateClips(menu)}>{t('Consolidate')} <span className="shortcut-hint">Ctrl/⌘+J</span></button>}
-            {menu.clipId && <button aria-label={t('Copy')} title={t('Copy (Ctrl/⌘+C while hovering the arrangement)')} onClick={() => copyClip(menu)}>{t('Copy')} <span className="shortcut-hint">Ctrl/⌘+C</span></button>}
+            {menu.clipId && <button disabled={clipProcessing === 'consolidate'} title={t('Consolidate selected clips independently on their audio/accompaniment tracks into real PCM clips')} onClick={() => void consolidateClips(menu)}>{t('Consolidate')} <span className="shortcut-hint">{bindingHint('arrangement.consolidate')}</span></button>}
+            {menu.clipId && <button aria-label={t('Copy')} title={`${t('Copy')} — ${bindingHint('arrangement.copy')}`} onClick={() => copyClip(menu)}>{t('Copy')} <span className="shortcut-hint">{bindingHint('arrangement.copy')}</span></button>}
             <button aria-label={t('Paste copied part at cursor')} disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || t('Paste the copied arrangement part as one atomic cross-type operation; Ctrl/⌘+V pastes at the playhead while hovering the arrangement')} onClick={() => void pasteCopiedPart(menu)}>{t('Paste copied part at cursor / keyboard playhead')} <span className="shortcut-hint">Ctrl/⌘+V</span></button>
             <button className="wide-menu-action" disabled={!(props.repaintRange.end > props.repaintRange.start)} onClick={() => { void rippleDeleteSelectedTimeRange() }}>{t('Ripple delete time range')}</button>
             {menu.clipId && <button onClick={() => duplicateClip(menu)}>{t('Duplicate')}</button>}
@@ -4698,14 +4823,14 @@ export default function ArrangementView(props: Props) {
               setMenu(null)
             }}>{t('Open vocal editor')}</button>
             <button onClick={() => void splitVocalClipAtCursor(menu)}>{t('Split at cursor')}</button>
-            <button aria-label={t('Copy vocal clip')} title={t('Copy vocal clip (Ctrl/⌘+C while hovering the arrangement)')} onClick={() => void copyVocalClip(menu)}>{t('Copy vocal clip')} <span className="shortcut-hint">Ctrl/⌘+C</span></button>
+            <button aria-label={t('Copy vocal clip')} title={`${t('Copy vocal clip')} — ${bindingHint('arrangement.copy')}`} onClick={() => void copyVocalClip(menu)}>{t('Copy vocal clip')} <span className="shortcut-hint">{bindingHint('arrangement.copy')}</span></button>
             <button onClick={() => void duplicateVocalClip(menu)}>{t('Duplicate vocal clip')}</button>
             <button onClick={() => void deleteVocalClip(menu)}>{t('Delete vocal clip')}</button>
             <button onClick={() => void toggleVocalClipDisabled(menu)}>{vocalMenuClip(menu)?.clip.disabled ? t('Activate clip') : t('Deactivate clip')}</button>
           </>}
           {midiArrangementMenu && <>
             {menu.midiClipId && <button onClick={() => toggleMidiClipDisabled(menu)}>{midiMenuClip(menu)?.clip.disabled ? t('Enable MIDI clip') : t('Disable MIDI clip')}</button>}
-            {menu.midiClipId && <button aria-label={t('Copy MIDI clip')} title={t('Copy MIDI clip (Ctrl/⌘+C while hovering the arrangement)')} onClick={() => copyMidiClip(menu)}>{t('Copy MIDI clip')} <span className="shortcut-hint">Ctrl/⌘+C</span></button>}
+            {menu.midiClipId && <button aria-label={t('Copy MIDI clip')} title={`${t('Copy MIDI clip')} — ${bindingHint('arrangement.copy')}`} onClick={() => copyMidiClip(menu)}>{t('Copy MIDI clip')} <span className="shortcut-hint">{bindingHint('arrangement.copy')}</span></button>}
             <button aria-label={t('Paste copied part at cursor')} disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || t('Paste the copied arrangement part as one atomic cross-type operation; Ctrl/⌘+V pastes at the playhead while hovering the arrangement')} onClick={() => void pasteCopiedPart(menu)}>{t('Paste copied part at cursor / keyboard playhead')} <span className="shortcut-hint">Ctrl/⌘+V</span></button>
             {menu.midiClipId && <button onClick={() => duplicateMidiClip(menu)}>{t('Duplicate MIDI clip')}</button>}
             {menu.midiClipId && <button onClick={() => deleteMidiClip(menu)}>{t('Delete MIDI clip')}</button>}
@@ -4919,7 +5044,7 @@ export default function ArrangementView(props: Props) {
                     <button type="button" disabled={busy} onClick={() => timeStretchFromInput(target)}>{clipProcessing === 'time_stretch' ? t('Stretching…') : t('Apply')}</button>
                   </label>
                 </div>
-                <div className="audio-clip-editor-note">{t('Non-destructive proxy warp: drag the ruler to pan/zoom, double-click the waveform or press Ctrl/⌘+I to insert markers, drag a lone start marker to slide audio, drag interior/end markers (Ctrl/⌘ bypasses snap), double-click interior markers to delete. Other bake actions require Warp off. Stem extraction sends the audible segment to ACE-Step.')}</div>
+                <div className="audio-clip-editor-note">{t('Non-destructive proxy warp: drag the ruler to pan/zoom, double-click the waveform or press Ctrl/⌘+I to insert markers, drag a lone start marker to slide audio, drag interior/end markers (Ctrl/⌘ bypasses snap), double-click interior markers to delete. Other bake actions require Warp off. Stem extraction sends the audible segment to ACE-Step.').split('Ctrl/⌘+I').join(bindingHint('arrangement.insert-warp-marker'))}</div>
               </div>
             )}
             <div className="audio-clip-editor-body v2-audio-body">

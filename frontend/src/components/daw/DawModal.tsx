@@ -10,6 +10,7 @@ export interface DawModalProps {
   width?: number
   className?: string
   onClose(): void
+  closeOnEscape?: boolean
   children: ReactNode
   footer?: ReactNode
 }
@@ -18,7 +19,7 @@ export interface DawModalProps {
 export function DawModal(props: DawModalProps) {
   const { t } = useI18n()
   useEffect(() => {
-    if (!props.open) return
+    if (!props.open || props.closeOnEscape === false) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -27,7 +28,7 @@ export function DawModal(props: DawModalProps) {
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [props.open, props.onClose])
+  }, [props.open, props.closeOnEscape, props.onClose])
 
   if (!props.open) return null
 
@@ -40,6 +41,7 @@ export function DawModal(props: DawModalProps) {
         aria-label={props.ariaLabel || props.title}
         style={props.width ? { width: props.width } : undefined}
         onClick={event => event.stopPropagation()}
+        onKeyDown={event => event.stopPropagation()}
       >
         <header className="oa-modal-header">
           <h3 className="oa-modal-title">{props.title}</h3>

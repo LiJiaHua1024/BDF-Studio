@@ -6,6 +6,7 @@ import type { Project, TimelineState } from '../types'
 import { gridStepTicks, snapTicksToStep } from '../types'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { DawSelect, PitchCurveIcon } from './daw'
+import { matchesShortcut } from '../shortcuts'
 
 const HEIGHT = 42
 const LABEL_WIDTH = 64
@@ -576,17 +577,17 @@ export default function TempoLane(props: Props) {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (!(event.ctrlKey || event.metaKey) && event.key !== 'Delete' && event.key !== 'Backspace') return
       const target = event.target as HTMLElement | null
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
+      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
       const key = event.key.toLowerCase()
-      if ((event.ctrlKey || event.metaKey) && key === 'c' && positiveSelectedPoints.length) {
+      const fixedPasteChord = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && key === 'v'
+      if (matchesShortcut(event, 'arrangement.copy') && positiveSelectedPoints.length) {
         event.preventDefault()
         copySelectedPoints()
-      } else if ((event.ctrlKey || event.metaKey) && key === 'v' && clipboardRef.current.length) {
+      } else if (fixedPasteChord && clipboardRef.current.length) {
         event.preventDefault()
         pasteCopiedPoints()
-      } else if ((event.key === 'Delete' || event.key === 'Backspace') && positiveSelectedPoints.length) {
+      } else if (matchesShortcut(event, 'arrangement.delete') && positiveSelectedPoints.length) {
         event.preventDefault()
         deleteSelectedPoints()
       }

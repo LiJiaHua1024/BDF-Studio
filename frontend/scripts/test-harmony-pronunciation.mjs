@@ -17,7 +17,7 @@ test('dictionary pronunciation API and picker wiring are explicit', () => {
   assert.match(piano, /api\.applyPronunciationOverride\(props\.project\.id, props\.track\.id, noteId, candidate\.syllable\)/)
   assert.match(piano, /data-testid="pronunciation-candidates"/)
   assert.match(piano, /disabled=\{!candidate\.renderable\}/)
-  assert.match(piano, /event\.altKey[^\n]+key === 'p'/)
+  assert.match(piano, /matchesShortcut\(event, 'piano\.open-phonemes'\)/)
   assert.match(piano, /target\.notes = incoming\.notes/)
   assert.match(piano, /target\.vocal_clips = incoming\.vocal_clips/)
 

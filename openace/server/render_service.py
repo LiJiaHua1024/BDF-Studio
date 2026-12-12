@@ -501,6 +501,7 @@ class RenderService:
                     continue
                 job.status = RenderJobStatus.QUEUED
                 job.progress = 0.0
+                job.clip_progress = {}
                 job.error = None
                 job.finished_at = None
                 job.message = "requeued after backend restart"
@@ -600,11 +601,37 @@ class RenderService:
         job.message = message
         self._publish_job(job)
 
+    def _report_job_clip_progress(self, job_id: str, clip_id: str, clip_progress: float, progress: float, message: str) -> None:
+        job = self.jobs.get(job_id)
+        if job is None or job.status != RenderJobStatus.RUNNING or self.cancellation_token(job_id).cancelled:
+            return
+        with self._state_lock:
+            job.clip_progress[clip_id] = max(job.clip_progress.get(clip_id, 0.0), min(1.0, max(0.0, clip_progress)))
+            job.progress = max(job.progress, min(0.95, progress))
+            job.message = message
+        self._publish_job(job)
+
     def _progress_callback(self, job_id: str):
         loop = asyncio.get_running_loop()
 
         def report(progress: float, message: str) -> None:
             loop.call_soon_threadsafe(self._report_job_progress, job_id, progress, message)
+
+        return report
+
+    def _clip_progress_callback(self, job_id: str, clip_id: str, base_progress: float, progress_span: float, label: str):
+        loop = asyncio.get_running_loop()
+
+        def report(progress: float, message: str) -> None:
+            bounded = max(0.0, min(1.0, progress))
+            loop.call_soon_threadsafe(
+                self._report_job_clip_progress,
+                job_id,
+                clip_id,
+                bounded,
+                base_progress + bounded * progress_span,
+                f"{label}: {message}",
+            )
 
         return report
 
@@ -1430,6 +1457,12 @@ class RenderService:
                             provenance = "OPENACE_CI_SYNTH_FIXTURE=1 — ORCHESTRATION TEST AUDIO, NOT MODEL OUTPUT" if self.fixture_mode else self.vocal_engine_name
                             await asyncio.to_thread(write_diagnostic, diagnostic, latest_project, latest_track.active_vocal_notes(), audio, sr, actual_f0, provenance, latest_track.active_vocal_automation().pitch_cents)
                     self._report_job_progress(job_id, 0.92, "adopting existing recovered vocal render")
+                    try:
+                        recovered_clip_specs = build_vocal_clip_render_plan(latest_project, latest_track)
+                    except ClipLocalRenderUnsupported:
+                        recovered_clip_specs = None
+                    if recovered_clip_specs is not None:
+                        job.clip_progress = {spec.clip.id: 1.0 for spec in recovered_clip_specs}
                     job.output_path = str(wav)
                     job.diagnostic_path = str(diagnostic)
                     job.acoustic_metrics_path = str(acoustic_metrics_path) if acoustic_metrics_path.exists() else None
@@ -1458,15 +1491,15 @@ class RenderService:
             if clip_specs is not None:
                 cache_dir = self.render_root / project.id / "vocal_clip_cache"
                 total = len(clip_specs)
-                outer_progress = self._progress_callback(job_id)
+                with self._state_lock:
+                    job.clip_progress = {spec.clip.id: 0.0 for spec in clip_specs}
+                self._publish_job(job)
                 applied_lane_names: set[str] = set()
                 for index, spec in enumerate(clip_specs):
                     self.raise_if_cancelled(job_id)
                     base = 0.06 + 0.68 * index / max(1, total)
                     span = 0.68 / max(1, total)
-
-                    def clip_progress(progress: float, message: str, *, clip_index=index + 1, base_progress=base, progress_span=span) -> None:
-                        outer_progress(base_progress + max(0.0, min(1.0, progress)) * progress_span, f"vocal clip {clip_index}/{total}: {message}")
+                    clip_progress = self._clip_progress_callback(job_id, spec.clip.id, base, span, f"vocal clip {index + 1}/{total}")
 
                     path, cache_hit, clip_lanes, clip_breaths, clip_breaths_skipped, clip_breath_donor, clip_preroll_s = await self._render_vocal_clip_cached(
                         job_id,
@@ -1477,6 +1510,13 @@ class RenderService:
                         clip_progress,
                     )
                     cache_hits += 1 if cache_hit else 0
+                    self._report_job_clip_progress(
+                        job_id,
+                        spec.clip.id,
+                        1.0,
+                        base + span,
+                        f"vocal clip {index + 1}/{total}: {'cache reuse' if cache_hit else 'complete'}",
+                    )
                     applied_lane_names.update(clip_lanes)
                     breath_applied += clip_breaths
                     breath_skipped += clip_breaths_skipped
