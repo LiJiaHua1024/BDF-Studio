@@ -36,13 +36,14 @@ import {
 import { api, importAudioClip } from '../api'
 import { desktopSessionToken, isDesktopWebView, isFramelessDesktopChrome, openDesktopFileDialog, saveDesktopFileDialog } from '../desktopBridge'
 import { tr, useI18n } from '../i18n'
-import type { DesktopLocalFile, Project } from '../types'
+import type { DesktopLocalFile, LoudnessReading, Project } from '../types'
 import type { StudioDrawerTab } from './StudioDock'
 import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
 import { DawCheckbox, DawSelect, MetronomeIcon } from './daw'
 import { DesktopWindowBrand, DesktopWindowControls, OpenAceMark } from './DesktopWindowChrome'
+import { CompactLoudnessMeter } from './LoudnessMeter'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 
 interface ProjectSummary { id: string; title: string; bpm?: number; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[] }
@@ -105,6 +106,8 @@ interface Props {
   onOpenExport?(): void
   onToggleStudioDrawer?(): void
   onShortcutHelp?(): void
+  getLoudness?(): LoudnessReading
+  onResetLoudness?(): void
 }
 
 
@@ -988,6 +991,9 @@ export default function TransportBar(props: Props) {
           <span className="save-dot" aria-hidden="true" />
           <span className="save-label">{props.saveState === 'saved' ? t('Saved') : props.saveState === 'saving' ? t('Saving…') : t('Retry')}</span>
         </button>
+        {props.getLoudness && props.onResetLoudness && (
+          <CompactLoudnessMeter getReading={props.getLoudness} onReset={props.onResetLoudness} />
+        )}
       </div>
 
       {managerOpen && (

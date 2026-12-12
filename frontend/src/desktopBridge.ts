@@ -1,5 +1,5 @@
 import { api } from './api'
-import type { DesktopCapabilities, DesktopFileDialogPayload, DesktopFileDialogResult, SubWindowKind } from './types'
+import type { DesktopCapabilities, DesktopFileDialogPayload, DesktopFileDialogResult, LoudnessReading, SubWindowKind } from './types'
 
 const VALID_SUBWINDOW_KINDS: ReadonlySet<string> = new Set(['mixer', 'video', 'setup', 'jobs'])
 
@@ -316,6 +316,15 @@ export type StudioSyncMessage =
       projectId: string
       levels: Record<string, number>
       master: number
+      loudness?: LoudnessReading
+    }
+  | {
+      type: 'loudness_reset'
+      projectId: string
+    }
+  | {
+      type: 'loudness_reset_applied'
+      projectId: string
     }
 
 export interface StudioSyncChannel {

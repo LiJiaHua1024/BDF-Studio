@@ -15,6 +15,7 @@ import type {
   BootstrapInstallState,
   BusTrack,
   EffectInstance,
+  LoudnessReading,
   Project,
   RenderJob,
   SubWindowKind,
@@ -38,6 +39,10 @@ function clone<T>(value: T): T {
 
 function effectsUndoKey(effects: EffectInstance[] | undefined, prefix: string): string | undefined {
   return Array.isArray(effects) ? `${prefix}:${effects.map(effect => `${effect.id}:${effect.type}`).join('|')}` : undefined
+}
+
+function emptySyncedLoudnessReading(): LoudnessReading {
+  return { available: false, exact48k: false, sampleRate: 0, momentary: -120, shortTerm: -120, integrated: -120, truePeakDb: -120, maxMomentary: -120, maxShortTerm: -120, history: [] }
 }
 
 const WINDOW_TITLE_KEYS: Record<SubWindowKind, string> = {
@@ -69,6 +74,8 @@ export default function SubWindowApp(props: Props) {
   const saveChainRef = useRef<Promise<void>>(Promise.resolve())
   const syncChannelRef = useRef<StudioSyncChannel | null>(null)
   const syncedMixerLevelsRef = useRef<{ projectId: string; levels: Record<string, number>; master: number; at: number } | null>(null)
+  const syncedLoudnessRef = useRef<{ projectId: string; reading: LoudnessReading; at: number } | null>(null)
+  const loudnessResetPendingRef = useRef(false)
   const lastUndoableEditRef = useRef<{ key: string; time: number }>({ key: '', time: 0 })
 
   const setProjectRef = useCallback((next: Project | null) => {
@@ -170,12 +177,30 @@ export default function SubWindowApp(props: Props) {
         }
         return
       }
+      if (message.type === 'loudness_reset_applied') {
+        if (!projectRef.current || message.projectId === projectRef.current.id) {
+          loudnessResetPendingRef.current = false
+          syncedLoudnessRef.current = {
+            projectId: message.projectId,
+            reading: emptySyncedLoudnessReading(),
+            at: performance.now(),
+          }
+        }
+        return
+      }
       if (message.type === 'mixer_levels') {
         syncedMixerLevelsRef.current = {
           projectId: message.projectId,
           levels: message.levels || {},
           master: Number(message.master) || 0,
           at: performance.now(),
+        }
+        if (message.loudness && !loudnessResetPendingRef.current) {
+          syncedLoudnessRef.current = {
+            projectId: message.projectId,
+            reading: message.loudness,
+            at: performance.now(),
+          }
         }
       }
     })
@@ -390,6 +415,20 @@ export default function SubWindowApp(props: Props) {
     return Math.max(0, Math.min(1, Number(synced.master) || 0))
   }, [])
 
+  const getSyncedLoudness = useCallback(() => {
+    const synced = syncedLoudnessRef.current
+    if (!synced || synced.projectId !== projectRef.current?.id || performance.now() - synced.at > 2500) return emptySyncedLoudnessReading()
+    return synced.reading
+  }, [])
+
+  const requestLoudnessReset = useCallback(() => {
+    const projectId = projectRef.current?.id
+    if (!projectId) return
+    loudnessResetPendingRef.current = true
+    syncedLoudnessRef.current = { projectId, reading: emptySyncedLoudnessReading(), at: performance.now() }
+    syncChannelRef.current?.post({ type: 'loudness_reset', projectId })
+  }, [])
+
   const patchMasterVolume = useCallback((volume: number) => {
     const clamped = Math.max(0, Math.min(2, volume))
     mutateProject(next => {
@@ -570,6 +609,8 @@ export default function SubWindowApp(props: Props) {
             onSoloTrack={soloTrackAce}
             getTrackLevel={getSyncedTrackLevel}
             getMasterLevel={getSyncedMasterLevel}
+            getLoudness={getSyncedLoudness}
+            onResetLoudness={requestLoudnessReset}
           />
         </div>
       )}

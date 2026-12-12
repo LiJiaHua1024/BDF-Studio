@@ -555,8 +555,10 @@ interface PlaybackState {
 }
 
 function emptyLoudnessReading(): LoudnessReading {
-  return { available: false, exact48k: false, sampleRate: 0, momentary: -120, shortTerm: -120, maxMomentary: -120, maxShortTerm: -120, history: [] }
+  return { available: false, exact48k: false, sampleRate: 0, momentary: -120, shortTerm: -120, integrated: -120, truePeakDb: -120, maxMomentary: -120, maxShortTerm: -120, history: [] }
 }
+
+const loudnessResetEpochs = new WeakMap<AudioWorkletNode, number>()
 
 interface CompressorMeterNodes {
   input: AnalyserNode
@@ -1033,6 +1035,19 @@ export default function App() {
   const locallyDeletingProjectId = useRef<string | null>(null)
   const saveTimer = useRef<number | null>(null)
   const playback = useRef<PlaybackState>({ startMs: 0, startTicks: 0, startContextTime: 0, raf: 0, sources: [], transitionGains: [], routingDelayNodes: [], maxRoutingDelaySeconds: 0, starting: false, generation: 0, analysers: {}, loudness: emptyLoudnessReading() })
+  const resetLoudness = useCallback(() => {
+    const loudnessNode = playback.current.loudnessNode
+    if (loudnessNode) {
+      const epoch = (loudnessResetEpochs.get(loudnessNode) ?? 0) + 1
+      try {
+        loudnessNode.port.postMessage({ type: 'reset', epoch })
+        loudnessResetEpochs.set(loudnessNode, epoch)
+      } catch {}
+    }
+    playback.current.loudness = { ...emptyLoudnessReading(), available: playback.current.loudness.available, exact48k: playback.current.loudness.exact48k, sampleRate: playback.current.loudness.sampleRate }
+    const projectId = projectRef.current?.id
+    if (projectId) syncChannelRef.current?.post({ type: 'loudness_reset_applied', projectId })
+  }, [])
   const playbackSnapshotRef = useRef('')
   const playbackRebuildTimer = useRef<number | null>(null)
   const loopRestarting = useRef(false)
@@ -1360,6 +1375,11 @@ export default function App() {
         if (current && message.projectId === current.id && current.tracks.some(track => track.id === message.selectedTrackId)) {
           setSelectedTrackId(message.selectedTrackId)
         }
+        return
+      }
+      if (message.type === 'loudness_reset') {
+        const current = projectRef.current
+        if (current && message.projectId === current.id) resetLoudness()
       }
     })
     return () => {
@@ -1367,7 +1387,7 @@ export default function App() {
       channel.close()
       syncChannelRef.current = null
     }
-  }, [])
+  }, [resetLoudness])
 
   useEffect(() => {
     if (!isDesktopWebView() && !desktopCapabilities?.desktop_mode) return
@@ -1436,6 +1456,10 @@ export default function App() {
         projectId: project.id,
         levels,
         master: analyserPeakLevel(playback.current.masterAnalyser),
+        loudness: {
+          ...playback.current.loudness,
+          history: playback.current.loudness.history.slice(-120),
+        },
       })
     }
     const tick = (time: number) => {
@@ -2760,6 +2784,7 @@ export default function App() {
   const invalidatePlaybackOutput = useCallback(() => {
     playback.current.loudnessNode = undefined
     playback.current.loudnessSink = undefined
+    playback.current.loudness = emptyLoudnessReading()
     playback.current.ctx = undefined
     playbackClockProbe.current = { clock: -1, wall: 0 }
     closeSharedPlaybackContext()
@@ -2801,10 +2826,6 @@ export default function App() {
     return { active: true, data, sampleRate: analyser.context.sampleRate }
   }, [])
   const getLoudness = useCallback(() => playback.current.loudness, [])
-  const resetLoudness = useCallback(() => {
-    playback.current.loudnessNode?.port.postMessage({ type: 'reset' })
-    playback.current.loudness = { ...emptyLoudnessReading(), available: playback.current.loudness.available, exact48k: playback.current.loudness.exact48k, sampleRate: playback.current.loudness.sampleRate }
-  }, [])
 
 
   const masterVolumeSetting = project ? projectMasterVolume(project) : 1
@@ -3057,12 +3078,15 @@ export default function App() {
           loudnessNode.port.onmessage = event => {
             if (playback.current.loudnessNode !== loudnessNode) return
             const data = event.data || {}
+            if (Number(data.epoch ?? 0) !== (loudnessResetEpochs.get(loudnessNode) ?? 0)) return
             const reading = playback.current.loudness
             reading.available = true
             reading.exact48k = Boolean(data.exact48k)
             reading.sampleRate = Number(data.sampleRate || ctx.sampleRate)
             reading.momentary = Number(data.momentary ?? -120)
             reading.shortTerm = Number(data.shortTerm ?? -120)
+            reading.integrated = Number(data.integrated ?? -120)
+            reading.truePeakDb = Number(data.truePeakDb ?? -120)
             reading.maxMomentary = Math.max(reading.maxMomentary, reading.momentary)
             reading.maxShortTerm = Math.max(reading.maxShortTerm, reading.shortTerm)
             reading.history.push({ time: performance.now() / 1000, momentary: reading.momentary, shortTerm: reading.shortTerm })
@@ -4244,6 +4268,8 @@ export default function App() {
         onOpenExport={() => toggleStudioTab('export')}
         onToggleStudioDrawer={() => setStudioDrawerTab(current => (current ? null : 'voice'))}
         onShortcutHelp={() => setShortcutHelpOpen(true)}
+        getLoudness={getLoudness}
+        onResetLoudness={resetLoudness}
         saveState={saveState}
         saveError={saveError}
         onRetrySave={() => projectRef.current && void saveProjectNow(projectRef.current)}

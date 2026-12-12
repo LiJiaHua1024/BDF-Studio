@@ -344,6 +344,8 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
 
             # The popped-out mixer does not own the WebAudio engine, but it must still
             # expose real mirrored bus meters rather than omitting the meter surface.
+            page.get_by_label("Back to start", exact=True).click()
+            page.wait_for_timeout(120)
             page.get_by_label("Play", exact=True).click()
             page.wait_for_selector('button[aria-label="Pause"]', timeout=5000)
             deadline = time.time() + 4

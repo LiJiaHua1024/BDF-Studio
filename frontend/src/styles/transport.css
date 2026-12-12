@@ -1090,3 +1090,48 @@
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
+
+.transport-loudness-pill {
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border: 1px solid var(--oa-border-default);
+  border-radius: 6px;
+  background: #101318;
+  color: var(--oa-text-muted);
+  font-family: var(--oa-font-mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.transport-loudness-pill:hover {
+  border-color: var(--oa-border-strong);
+  color: var(--oa-text-secondary);
+}
+
+.transport-loudness-unit {
+  color: #79aee8;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.transport-loudness-value {
+  min-width: 96px;
+  text-align: left;
+}
+
+@media (max-width: 1340px) {
+  .transport-loudness-pill {
+    display: none;
+  }
+}
+
+@media (max-width: 1859px) {
+  .transport-bar.is-frameless-desktop .transport-loudness-pill {
+    display: none;
+  }
+}

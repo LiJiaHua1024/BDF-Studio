@@ -188,6 +188,27 @@ def test_frameless_desktop_chrome_controls_and_compact_layout(tmp_path):
                     assert errors == [], errors
                     page.close()
 
+                wide_loudness = browser.new_page(viewport={"width": 1920, "height": 900})
+                wide_loudness.add_init_script(PYWEBVIEW_CONTROL_MOCK)
+                wide_loudness.goto(f"{base}/?desktop=1&chrome=frameless", wait_until="networkidle")
+                wide_loudness.wait_for_selector(".transport-loudness-pill", timeout=5000)
+                wide_loudness.wait_for_timeout(250)
+                wide_geometry = wide_loudness.evaluate("""(() => {
+                  const pill = document.querySelector('.transport-loudness-pill')
+                  const center = document.querySelector('.transport-center')
+                  return {
+                    visible: pill && getComputedStyle(pill).display !== 'none' && pill.getBoundingClientRect().width > 0,
+                    pillRight: pill ? pill.getBoundingClientRect().right : 0,
+                    centerLeft: center ? center.getBoundingClientRect().left : 0,
+                  }
+                })()""")
+                assert wide_geometry["visible"] is True, wide_geometry
+                assert wide_geometry["pillRight"] < wide_geometry["centerLeft"], wide_geometry
+                wide_loudness.set_viewport_size({"width": 1859, "height": 900})
+                wide_loudness.wait_for_timeout(150)
+                assert not wide_loudness.locator(".transport-loudness-pill").is_visible()
+                wide_loudness.close()
+
                 native = browser.new_page(viewport={"width": 1120, "height": 800})
                 native.goto(f"{base}/?desktop=1&chrome=native", wait_until="networkidle")
                 native.wait_for_selector(".transport-bar", timeout=5000)

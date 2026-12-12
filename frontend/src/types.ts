@@ -669,6 +669,8 @@ export interface LoudnessReading {
   sampleRate: number
   momentary: number
   shortTerm: number
+  integrated: number
+  truePeakDb: number
   maxMomentary: number
   maxShortTerm: number
   history: LoudnessHistoryPoint[]

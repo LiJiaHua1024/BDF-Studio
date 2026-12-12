@@ -254,6 +254,11 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'No playback loudness history': '暂无回放响度历史',
   'K-weighted BS.1770-style momentary/short-term loudness at the 48 kHz host monitor rate': '48 kHz 宿主监听采样率下的 BS.1770 K 加权瞬时/短时响度',
   'K-weighted loudness approximation: host monitor rate is not exactly 48 kHz': 'K 加权响度近似值：宿主监听采样率非标准 48 kHz',
+  'K-weighted BS.1770-style momentary/short-term/integrated loudness at the 48 kHz host monitor rate; true peak is interpolated and approximate': '48 kHz 宿主监听采样率下的 BS.1770 K 加权瞬时/短时/综合响度；真峰值为插值近似值',
+  'K-weighted loudness approximation: host monitor rate is not exactly 48 kHz; true peak is also approximate': 'K 加权响度近似值：宿主监听采样率非标准 48 kHz；真峰值同为近似值',
+  'Realtime master loudness monitor. Click to reset the measurement; open the Mixer for the full M/S/I history graph. True peak is approximate.': '实时主控响度监视器。点击复位测量；打开混音台可查看完整 M/S/I 历史图。真峰值为近似值。',
+  'Realtime loudness measurement is unavailable until the browser audio monitor starts': '实时响度测量将在浏览器音频监视器启动后可用',
+  'Reset realtime loudness measurement': '复位实时响度测量',
   'Reset': '重置',
 
   // Tempo / Signature / Chord / Video Lanes & Video Monitor

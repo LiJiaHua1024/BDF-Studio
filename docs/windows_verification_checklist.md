@@ -475,3 +475,46 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - Exported master/stem files for at least one frozen project and one bounced project; note sample rates/channel counts and any perceived level change.
 - Windows build, WebView2 Runtime version, audio device/sample rate, monitor DPI, pywebview version, browser console output, and `data\logs\openace.log` if playback or menu behavior differs from Linux Chromium validation.
 - Notes on audible clicks, level changes, or latency. Do not treat deterministic fixture audio as evidence of commercial ACE neural-render quality or proprietary freeze/bounce internals.
+
+## M3.3 — realtime EBU R128 loudness monitoring and popup synchronization
+
+Status: **Implemented on the work branch; not manually verified on Windows yet.** Linux validation covers the real AudioWorklet numerical core, gated Integrated loudness, interpolated approximate True Peak, transport/full-Mixer displays, cross-window BroadcastChannel synchronization and reset, worklet epoch plus cross-window reset-confirmation race protection, unavailable fallback without BroadcastChannel, Chinese copy, narrow-width collapse, production-Chromium playback behavior, and regression evidence that reset creates no project/undo mutation. It cannot prove physical WebView2 AudioWorklet behavior, native Windows audio-device sample rate/latency, native multi-window BroadcastChannel delivery, audible output quality, or certified measurement compliance.
+
+### Realtime measurement and reset pass
+
+1. On Windows, play a project with continuous audible program material and open the Mixer loudness panel.
+   - Expected: the transport loudness pill shows live `I` and `TP≈`; the full panel shows live `M`, `S`, `I`, maximum short-term, `TP≈`, and the history graph. Values move during playback and decay honestly during silence rather than freezing at a fake zero.
+2. Compare the monitor before/after changing master volume, master insert effects, mute/solo, and bus routing.
+   - Expected: the meter reflects the same post-master-effect/post-master-fader monitor signal the user hears. It must not add a second audible path, extra gain, transport restart, or routing delay.
+3. Click the compact transport pill and then the full-panel Reset button in separate runs, both while paused and while playback continues.
+   - Expected: current/peak/integrated/history state clears once and then re-accumulates from new audio. Reset must not create an undo step, dirty the project, or change the saved project JSON.
+4. If the Windows audio device runs at a non-48 kHz host rate, inspect the unit labels.
+   - Expected: the UI explicitly uses `LUFS≈`/approximate copy rather than presenting the fixed 48 kHz K-weighting coefficients as exact certified measurement.
+5. Resize the window through wide, approximately 1366 px, and narrow widths at 100% and high DPI.
+   - Expected: while visible, the compact pill does not overlap tempo/transport/project controls or create page-level horizontal overflow; at narrow widths it collapses cleanly while the full Mixer panel remains available. In frameless desktop chrome it may remain collapsed below very wide desktop widths rather than overlapping the native-window title/transport controls.
+
+### Popped-out Mixer synchronization pass
+
+1. Pop out the Mixer as a native WebView2 subwindow while playback is running.
+   - Expected: the popup loudness panel mirrors the main-window live M/S/I/max/TP≈ readings and history rather than showing a static decorative copy.
+2. Reset from the popup, then repeat playback and reset from the main-window transport pill.
+   - Expected: in both directions the main audio owner clears the worklet measurement and both windows subsequently reflect the reset. There should be no reset echo loop, stale pre-reset values reappearing, or duplicated undo/project mutations.
+3. If WebView2 does not deliver BroadcastChannel messages across native windows, or if the channel is unavailable in an embedded host, record exact browser/runtime versions.
+   - Expected: the popup must remain truthfully unavailable/static. Any apparently live motion or plausible nonzero values would be fabricated and are defects, not acceptable fallback behavior.
+4. Focus the popup and leave the main window visible but unfocused for at least 30 seconds.
+   - Expected: popup/main loudness painting continues through the interval fallback even if requestAnimationFrame is throttled; meter motion does not require constant focus switching.
+
+### Offline-export boundary and Chinese pass
+
+1. Export a master WAV for the same project and compare the export workflow with the realtime monitor.
+   - Expected: offline ffmpeg loudnorm behavior is unchanged and remains the export-compliance authority. The realtime `TP≈` pill/panel is only a monitoring aid and must not claim to certify the exported file.
+2. Switch the UI to Chinese and repeat playback, reset, popup synchronization, and narrow-width layout checks.
+   - Expected: loudness panel/reset/transport tooltip copy is real Chinese without untranslated explanatory residue; technical symbols such as LUFS, M/S/I, LU, and TP≈ may remain symbolic.
+
+### Diagnostic evidence to collect for M3.3
+
+- Screen recordings of continuous playback with the transport pill and full Mixer panel visible, reset while paused/playing, popup synchronization, reset in both directions, and narrow-width collapse at 100% and at least one high-DPI scale.
+- Windows audio device sample rate, output device type, WebView2 Runtime version, Windows build, monitor DPI, pywebview version, browser console output, and `data\logs\openace.log` if AudioWorklet or BroadcastChannel behavior differs from Linux Chromium validation.
+- Project JSON/undo depth before and after reset if investigating persistence behavior; the expected result is byte-for-byte project equality and unchanged undo depth.
+- Notes on audible artifacts, added latency, or output-level changes. The monitor is passive, so any audible difference caused merely by opening it is a defect.
+- A clear record that realtime browser evidence is not certified EBU R128 measurement evidence. Use the ffmpeg export measurement path for export compliance claims.

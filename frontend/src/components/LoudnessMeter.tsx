@@ -11,11 +11,25 @@ function format(value: number) {
   return value <= -119.5 ? '−∞' : value.toFixed(1)
 }
 
+function formatCompact(value: number) {
+  return value <= -119.5 ? '−∞' : String(Math.round(value))
+}
+
+function panelTitle(reading: LoudnessReading, translate: (key: string) => string) {
+  if (!reading.available) return translate('Realtime loudness measurement is unavailable until the browser audio monitor starts')
+  return reading.exact48k
+    ? translate('K-weighted BS.1770-style momentary/short-term/integrated loudness at the 48 kHz host monitor rate; true peak is interpolated and approximate')
+    : translate('K-weighted loudness approximation: host monitor rate is not exactly 48 kHz; true peak is also approximate')
+}
+
 export default function LoudnessMeter(props: Props) {
   const { locale, t } = useI18n()
+  const panelRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const momentaryRef = useRef<HTMLSpanElement | null>(null)
   const shortTermRef = useRef<HTMLSpanElement | null>(null)
+  const integratedRef = useRef<HTMLSpanElement | null>(null)
+  const truePeakRef = useRef<HTMLSpanElement | null>(null)
   const maximumRef = useRef<HTMLSpanElement | null>(null)
   const unitRef = useRef<HTMLSpanElement | null>(null)
   const getReadingRef = useRef(props.getReading)
@@ -23,9 +37,13 @@ export default function LoudnessMeter(props: Props) {
 
   useEffect(() => {
     let raf = 0
-    const draw = () => {
+    let lastPaint = 0
+    const draw = (time = performance.now()) => {
+      if (time - lastPaint < 80) return
+      lastPaint = time
       const canvas = canvasRef.current
       const reading = getReadingRef.current()
+      if (panelRef.current) panelRef.current.title = panelTitle(reading, t)
       if (canvas) {
         const width = 190
         const height = 44
@@ -68,6 +86,8 @@ export default function LoudnessMeter(props: Props) {
           drawLine('shortTerm', '#f59e0b')
           if (momentaryRef.current) momentaryRef.current.textContent = `M ${format(reading.momentary)}`
           if (shortTermRef.current) shortTermRef.current.textContent = `S ${format(reading.shortTerm)}`
+          if (integratedRef.current) integratedRef.current.textContent = `I ${format(reading.integrated)}`
+          if (truePeakRef.current) truePeakRef.current.textContent = `TP≈ ${format(reading.truePeakDb)}`
           if (maximumRef.current) maximumRef.current.textContent = `${tr('max')} ${format(reading.maxShortTerm)}`
           if (unitRef.current) unitRef.current.textContent = `${tr('Loudness')} ${reading.available ? (reading.exact48k ? 'LUFS' : 'LUFS≈') : tr('unavailable')}`
           if (!points.length) {
@@ -77,23 +97,78 @@ export default function LoudnessMeter(props: Props) {
           }
         }
       }
-      raf = requestAnimationFrame(draw)
     }
-    raf = requestAnimationFrame(draw)
-    return () => cancelAnimationFrame(raf)
+    const tick = (time: number) => {
+      draw(time)
+      raf = requestAnimationFrame(tick)
+    }
+    draw()
+    raf = requestAnimationFrame(tick)
+    const timer = window.setInterval(() => draw(), 250)
+    return () => {
+      cancelAnimationFrame(raf)
+      window.clearInterval(timer)
+    }
   }, [locale])
 
   const reading = props.getReading()
   const unit = reading.exact48k ? 'LUFS' : 'LUFS≈'
   return (
-    <div className="loudness-panel" title={reading.exact48k ? t('K-weighted BS.1770-style momentary/short-term loudness at the 48 kHz host monitor rate') : t('K-weighted loudness approximation: host monitor rate is not exactly 48 kHz')}>
+    <div ref={panelRef} className="loudness-panel" title={panelTitle(reading, t)}>
       <div className="loudness-head"><span ref={unitRef}>{t('Loudness')} {reading.available ? unit : t('unavailable')}</span><button onClick={props.onReset}>{t('Reset')}</button></div>
       <canvas ref={canvasRef} />
       <div className="loudness-values">
         <span ref={momentaryRef}>M {format(reading.momentary)}</span>
         <span ref={shortTermRef}>S {format(reading.shortTerm)}</span>
+        <span ref={integratedRef}>I {format(reading.integrated)}</span>
+        <span ref={truePeakRef}>TP≈ {format(reading.truePeakDb)}</span>
         <span ref={maximumRef}>{t('max')} {format(reading.maxShortTerm)}</span>
       </div>
     </div>
+  )
+}
+
+export function CompactLoudnessMeter(props: Props) {
+  const { locale, t } = useI18n()
+  const valueRef = useRef<HTMLSpanElement | null>(null)
+  const unitRef = useRef<HTMLSpanElement | null>(null)
+  const getReadingRef = useRef(props.getReading)
+  getReadingRef.current = props.getReading
+
+  useEffect(() => {
+    let raf = 0
+    let lastPaint = 0
+    const paint = (time = performance.now()) => {
+      if (time - lastPaint < 80) return
+      lastPaint = time
+      const reading = getReadingRef.current()
+      if (valueRef.current) valueRef.current.textContent = `I ${formatCompact(reading.integrated)} · TP≈ ${formatCompact(reading.truePeakDb)}`
+      if (unitRef.current) unitRef.current.textContent = reading.available ? (reading.exact48k ? 'LUFS' : 'LUFS≈') : 'LUFS —'
+    }
+    const tick = (time: number) => {
+      paint(time)
+      raf = requestAnimationFrame(tick)
+    }
+    paint()
+    raf = requestAnimationFrame(tick)
+    const timer = window.setInterval(() => paint(), 250)
+    return () => {
+      cancelAnimationFrame(raf)
+      window.clearInterval(timer)
+    }
+  }, [locale])
+
+  const reading = props.getReading()
+  return (
+    <button
+      type="button"
+      className="transport-loudness-pill"
+      title={t('Realtime master loudness monitor. Click to reset the measurement; open the Mixer for the full M/S/I history graph. True peak is approximate.')}
+      aria-label={t('Reset realtime loudness measurement')}
+      onClick={props.onReset}
+    >
+      <span ref={unitRef} className="transport-loudness-unit">{reading.available ? (reading.exact48k ? 'LUFS' : 'LUFS≈') : 'LUFS —'}</span>
+      <span ref={valueRef} className="transport-loudness-value">I {formatCompact(reading.integrated)} · TP≈ {formatCompact(reading.truePeakDb)}</span>
+    </button>
   )
 }
