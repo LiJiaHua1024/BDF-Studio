@@ -85,6 +85,9 @@ from openace.core.media_library import (
     upsert_smart_collection,
 )
 from openace.core.media_library import media_entry as core_media_entry
+from openace.core.media_library import (
+    update_media_organization as update_media_organization_entry,
+)
 from openace.core.midi_clips import (
     create_midi_clip,
     create_midi_track,
@@ -1805,6 +1808,24 @@ def cmd_place_media_clip(args) -> None:
     emit({"track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")})
 
 
+def _comma_labels(value: str | None) -> list[str] | None:
+    if value is None:
+        return None
+    return [item.strip() for item in value.split(",")]
+
+
+def cmd_organize_media(args) -> None:
+    entry = update_media_organization_entry(
+        DATA / "uploads",
+        args.media_name,
+        _comma_labels(args.tags),
+        _comma_labels(args.folders),
+        args.display_name,
+    )
+    notify_media(entry, "updated")
+    emit(entry)
+
+
 def cmd_rename_media(args) -> None:
     entry = rename_media(DATA / "uploads", args.media_name, args.display_name or "")
     notify_media(entry, "updated")
@@ -3034,6 +3055,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--start-ticks", type=int, default=0)
     p.add_argument("--track-id")
     p.set_defaults(func=cmd_place_media_clip)
+
+    p = sub.add_parser("organize-media")
+    p.add_argument("media_name")
+    p.add_argument("--display-name", default=None)
+    p.add_argument("--tags", default=None, help="comma-separated media tags; explicit empty string clears tags")
+    p.add_argument("--folders", default=None, help="comma-separated media folders; explicit empty string clears folders")
+    p.set_defaults(func=cmd_organize_media)
 
     p = sub.add_parser("rename-media")
     p.add_argument("media_name")

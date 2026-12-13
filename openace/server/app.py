@@ -128,6 +128,9 @@ from openace.core.media_library import (
     load_smart_collections,
     upsert_smart_collection,
 )
+from openace.core.media_library import (
+    update_media_organization as update_media_organization_entry,
+)
 from openace.core.midi_clips import (
     create_midi_clip,
     create_midi_track,
@@ -4725,21 +4728,6 @@ def save_media_metadata(metadata: dict[str, Any]) -> None:
     atomic_write_text(media_metadata_path(), json.dumps(metadata, ensure_ascii=False, indent=2))
 
 
-def clean_media_labels(values: list[str] | None, field: str) -> list[str]:
-    if values is None:
-        return []
-    cleaned = []
-    for value in values:
-        item = str(value).strip()
-        if not item:
-            continue
-        if len(item) > 40:
-            raise ValueError(f"media {field} must be at most 40 characters")
-        if item not in cleaned:
-            cleaned.append(item)
-    return cleaned[:24]
-
-
 def media_entry(path: Path) -> dict[str, Any]:
     parts = path.name.split("_", 2)
     display_name = parts[2] if len(parts) == 3 else path.name
@@ -4836,32 +4824,13 @@ def delete_media_smart_collection(collection_id: str):
 
 @app.patch("/api/media/{media_name}/organization")
 def update_media_organization(media_name: str, request: MediaOrganizationRequest):
-    path = media_path_for(media_name)
+    media_path_for(media_name)
     try:
-        tags = clean_media_labels(request.tags, "tags") if request.tags is not None else None
-        folders = clean_media_labels(request.folders, "folders") if request.folders is not None else None
+        entry = update_media_organization_entry(UPLOADS, media_name, request.tags, request.folders, request.display_name)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    metadata = load_media_metadata()
-    current = dict(metadata.get(path.name) or {})
-    if tags is not None:
-        current["tags"] = tags
-    if folders is not None:
-        current["folders"] = folders
-    if request.display_name is not None:
-        display = request.display_name.strip()
-        if len(display) > 120:
-            raise HTTPException(422, "media display name must be 120 characters or fewer")
-        if display:
-            current["display_name"] = display
-        else:
-            current.pop("display_name", None)
-    if current.get("tags") or current.get("folders") or current.get("display_name"):
-        metadata[path.name] = current
-    else:
-        metadata.pop(path.name, None)
-    save_media_metadata(metadata)
-    entry = media_entry(path)
     publish_media_library("updated", entry)
     return entry
 

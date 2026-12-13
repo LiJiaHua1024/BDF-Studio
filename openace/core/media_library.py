@@ -198,6 +198,54 @@ def filter_media_smart_collection(items: list[dict[str, Any]], collection: dict[
     return [item for item in items if media_matches_smart_collection(item, collection)]
 
 
+def clean_media_labels(values: list[str] | None, field: str) -> list[str]:
+    if values is None:
+        return []
+    cleaned = []
+    for value in values:
+        item = str(value).strip()
+        if not item:
+            continue
+        if len(item) > 40:
+            raise ValueError(f"media {field} must be at most 40 characters")
+        if item not in cleaned:
+            cleaned.append(item)
+    return cleaned[:24]
+
+
+def update_media_organization(
+    root: Path,
+    media_name: str,
+    tags: list[str] | None = None,
+    folders: list[str] | None = None,
+    display_name: str | None = None,
+) -> dict[str, Any]:
+    """Patch durable media-bin organization metadata while preserving omitted fields."""
+    path = resolve_media(root, media_name)
+    cleaned_tags = clean_media_labels(tags, "tags") if tags is not None else None
+    cleaned_folders = clean_media_labels(folders, "folders") if folders is not None else None
+    metadata = load_media_metadata(root)
+    current = dict(metadata.get(path.name) or {})
+    if cleaned_tags is not None:
+        current["tags"] = cleaned_tags
+    if cleaned_folders is not None:
+        current["folders"] = cleaned_folders
+    if display_name is not None:
+        display = str(display_name).strip()
+        if len(display) > 120:
+            raise ValueError("media display name must be 120 characters or fewer")
+        if display:
+            current["display_name"] = display
+        else:
+            current.pop("display_name", None)
+    if current.get("tags") or current.get("folders") or current.get("display_name"):
+        metadata[path.name] = current
+    else:
+        metadata.pop(path.name, None)
+    save_media_metadata(root, metadata)
+    return media_entry(path)
+
+
 def rename_media(root: Path, media_name: str, display_name: str) -> dict[str, Any]:
     """Set or clear a stable media-bin display alias without renaming the source file."""
     path = resolve_media(root, media_name)

@@ -86,6 +86,7 @@ from openace.core.media_library import (
 )
 from openace.core.media_library import media_entry as core_media_entry
 from openace.core.media_library import rename_media as rename_media_entry
+from openace.core.media_library import update_media_organization as update_media_organization_entry
 from openace.core.midi_clips import (
     create_midi_clip,
     create_midi_track,
@@ -736,6 +737,13 @@ def place_media(project_id: str, media_name: str, start_ticks: int = 0, track_id
     track, clip = place_media_clip(store, project, DATA / "uploads", media_name, start_ticks, track_id)
     notify_web(project)
     return dumps({"track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")})
+
+
+def update_media_organization(media_name: str, tags: list[str] | None = None, folders: list[str] | None = None, display_name: str | None = None) -> str:
+    """Patch durable media-bin display alias/tags/folders, preserving omitted fields and clearing explicitly empty lists."""
+    entry = update_media_organization_entry(DATA / "uploads", media_name, tags, folders, display_name)
+    notify_media(entry, "updated")
+    return dumps(entry)
 
 
 def rename_media(media_name: str, display_name: str = "") -> str:
@@ -2531,6 +2539,7 @@ def build_mcp_server():
     mcp.tool()(delete_smart_media_collection)
     mcp.tool()(filter_media_by_smart_collection)
     mcp.tool()(place_media)
+    mcp.tool()(update_media_organization)
     mcp.tool()(rename_media)
     mcp.tool()(delete_media)
     mcp.tool()(add_track)

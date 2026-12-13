@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-044 implementation specification — media organization metadata is not agent-operable (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** The browser media bin exposes durable per-media display alias, tags, and folders through REST `PATCH /api/media/{media}/organization`; smart collections and filtering depend on those labels. CLI/MCP expose list/rename/delete/place and smart-collection lifecycle, but no atom can edit tags/folders or perform the combined organization patch. An automation agent therefore cannot curate media for the same user-visible library workflow.
+
+**Expected bounded behavior.** CLI/MCP expose an organization atom that validates and patches display name/tags/folders with the same semantics as REST: omitted fields preserve current values, explicit empty labels clear them, entries are bounded/deduplicated, missing media fails loudly, and successful mutation returns the refreshed media entry and publishes the existing media-library synchronization notification. File bytes and arrangement clips are unchanged.
+
+**Failing-first evidence plan.** Add focused CLI/MCP contracts requiring `organize-media` and `update_media_organization`. Before repair the CLI parser rejects the command and the MCP tool list lacks the tool.
+
+**Fix / validation / rollback.** Extract the REST inline organization validation/persistence logic into a shared media-library core helper used by FastAPI, CLI, and MCP; keep notification thin. Do not change upload probing, media deletion in-use protection, smart-rule evaluation, placement, or arrangement semantics. Validate positive patch/preserve/clear roundtrips, invalid-label and missing-media loud failures, media/smart-collection/CLI/MCP regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the shared-helper/adapter/test/ledger diff.
+
 ## M6-043 implementation specification — Video Composer sessions are not agent-inspectable or independently creatable (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1762,6 +1774,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** The read atom exposes current durable session state, not proprietary semantic video understanding or cloud chat history; generation still uses only measurable local visual signals plus ACE-Step text2music.
 
+## M6-044 completion evidence — media organization agents (2026-12-14)
+
+**Failure-first evidence.** Before repair, CLI rejected `organize-media` as an invalid command and the MCP stdio tool list lacked `update_media_organization`; both contracts failed at surface discovery.
+
+**Implemented fix.** The REST inline organization validation/persistence logic is now a shared media-library core helper used by FastAPI, CLI, and MCP. Omitted fields preserve current values, explicit empty CLI strings/MCP arrays clear labels, labels remain bounded/deduplicated, display aliases are bounded or cleared, missing media fails loudly, and successful mutations return the refreshed entry plus the existing media-library synchronization notification. File bytes, arrangement clips, upload probing, deletion protection, and smart-rule evaluation are unchanged.
+
+**Validation.** Focused contracts passed **2/2**: CLI patch/preserve/clear roundtrips returned exact labels, invalid 41-character tags and missing media failed without success output, and MCP changes were visible through `list_media_files`. Regression passed **45/45** across media organization/agent operations, media-bin API, M4.3 library behavior, CLI editing, and MCP stdio/HTTP. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** The CLI expresses optional list omission as absent flags and explicit clearing as `--tags ''`/`--folders ''`; MCP naturally distinguishes omitted/null from empty arrays. Label counts retain the preexisting REST semantics of trimming after validation rather than inventing a new rejection rule.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete.
