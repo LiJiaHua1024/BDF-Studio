@@ -1017,6 +1017,7 @@ export default function App() {
   metronomeEnabledRef.current = metronomeEnabled
   const [jobs, setJobs] = useState<RenderJob[]>([])
   const [soundPoolSyncVersion, setSoundPoolSyncVersion] = useState(0)
+  const [speechStoryboardSyncVersion, setSpeechStoryboardSyncVersion] = useState(0)
   const [addLayerPanelOpen, setAddLayerPanelOpen] = useState(false)
   const [enhancerPanelOpen, setEnhancerPanelOpen] = useState(false)
   const [addLayerAudition, setAddLayerAuditionState] = useState<AddLayerAuditionPlayback | null>(null)
@@ -1401,6 +1402,14 @@ export default function App() {
         const data = JSON.parse((event as MessageEvent).data)
         if (data.payload?.project_id && data.payload.project_id === projectRef.current?.id) {
           setSoundPoolSyncVersion(count => count + 1)
+        }
+      } catch {}
+    })
+    source.addEventListener('speech_storyboard', event => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data)
+        if (data.payload?.project_id && data.payload.project_id === projectRef.current?.id) {
+          setSpeechStoryboardSyncVersion(count => count + 1)
         }
       } catch {}
     })
@@ -4970,6 +4979,7 @@ export default function App() {
               playheadTicks={coarsePlayheadTicks}
               jobs={jobs}
               soundPoolSyncVersion={soundPoolSyncVersion}
+              speechStoryboardSyncVersion={speechStoryboardSyncVersion}
               repaintRange={repaintRange}
               onRepaintRange={setRepaintRange}
               sourceAudio={sourceAudio}

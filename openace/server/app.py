@@ -1090,6 +1090,10 @@ def publish_sound_pool_update(project_id: str, action: str, entry: dict[str, Any
     })
 
 
+def publish_speech_storyboard_update(project_id: str, rows: list[dict[str, Any]]) -> None:
+    event_bus.publish("speech_storyboard", {"project_id": project_id, "rows": rows})
+
+
 @app.post("/api/internal/project-updated")
 def internal_project_updated(payload: dict[str, Any]):
     # Local first-party processes (CLI/MCP) use this loopback notification so external
@@ -1108,6 +1112,16 @@ def internal_sound_pool_updated(payload: dict[str, Any]):
     action = str(payload.get("action") or "updated")
     entry = payload.get("entry") if isinstance(payload.get("entry"), dict) else None
     publish_sound_pool_update(project_id, action, entry, str(payload.get("entry_id") or ""))
+    return {"ok": True}
+
+
+@app.post("/api/internal/speech-storyboard-updated")
+def internal_speech_storyboard_updated(payload: dict[str, Any]):
+    project_id = str(payload.get("project_id") or "")
+    rows = payload.get("rows")
+    if not project_id or not isinstance(rows, list):
+        raise HTTPException(400, "project_id and rows are required")
+    publish_speech_storyboard_update(project_id, rows)
     return {"ok": True}
 
 
@@ -4370,44 +4384,24 @@ class SpeechStoryboardRequest(BaseModel):
     rows: list[dict]
 
 
-def _speech_storyboard_path(project_id: str) -> Path:
-    return DATA / "speech_storyboards" / f"{project_id}.json"
-
-
 @app.get("/api/projects/{project_id}/speech/storyboard")
 def speech_storyboard_get(project_id: str) -> dict[str, Any]:
     get_project(project_id)
-    import json as jsonlib
-
-    from openace.core.platform_utils import read_text_shared
-    path = _speech_storyboard_path(project_id)
-    if not path.exists():
-        return {"rows": []}
-    try:
-        stored = jsonlib.loads(read_text_shared(path))
-    except (ValueError, OSError):
-        return {"rows": []}
-    rows = stored.get("rows") if isinstance(stored, dict) else None
-    return {"rows": rows if isinstance(rows, list) else []}
+    from openace.core.speech_storyboard import load_speech_storyboard_rows
+    return {"rows": load_speech_storyboard_rows(DATA, project_id)}
 
 
 @app.put("/api/projects/{project_id}/speech/storyboard")
 def speech_storyboard_put(project_id: str, payload: SpeechStoryboardRequest) -> dict[str, Any]:
     """Persist the editable storyboard table per project; validation is loud and non-mutating."""
     get_project(project_id)
-    import json as jsonlib
-
-    from openace.core.platform_utils import atomic_write_text
-    from openace.core.speech import validate_storyboard_rows
+    from openace.core.speech_storyboard import save_speech_storyboard_rows
     try:
-        rows = validate_storyboard_rows(payload.rows)
+        rows = save_speech_storyboard_rows(DATA, project_id, payload.rows)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    path = _speech_storyboard_path(project_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    serializable = [{"voice": row.voice, "text": row.text, "speed": row.speed, "pitch": row.pitch, "pause_after_ms": row.pause_after_ms} for row in rows]
-    atomic_write_text(path, jsonlib.dumps({"rows": serializable}, ensure_ascii=False, indent=2))
-    return {"rows": serializable}
+    publish_speech_storyboard_update(project_id, rows)
+    return {"rows": rows}
 
 
 @app.post("/api/projects/{project_id}/render/text2music")

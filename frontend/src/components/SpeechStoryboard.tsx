@@ -13,6 +13,7 @@ interface Props {
   defaultVoice: string
   onRowsChange?: (rows: SpeechStoryboardRowPayload[]) => void
   rowsRef?: React.MutableRefObject<SpeechStoryboardRowPayload[]>
+  refreshToken?: number
 }
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
@@ -55,7 +56,7 @@ export default function SpeechStoryboard(props: Props) {
     }).catch(() => { if (!cancelled) setLoaded(true) })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.projectId])
+  }, [props.projectId, props.refreshToken])
 
   useEffect(() => () => {
     audioRef.current?.pause()

@@ -21,6 +21,7 @@ interface Props {
   playheadTicks: number
   jobs: RenderJob[]
   soundPoolSyncVersion?: number
+  speechStoryboardSyncVersion?: number
   repaintRange: { start: number; end: number }
   onRepaintRange(range: { start: number; end: number }): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
@@ -2170,6 +2171,7 @@ function RenderPanel(props: Props) {
             voices={PIPER_SPEECH_VOICES as SpeechVoiceOption[]}
             defaultVoice={speechVoice}
             rowsRef={speechRowsRef}
+            refreshToken={props.speechStoryboardSyncVersion || 0}
             onRowsChange={rows => setSpeechRowCount(rows.length)}
           />
           <div className="repaint-grid sound-settings-grid speech-settings-grid">

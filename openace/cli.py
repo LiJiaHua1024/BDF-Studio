@@ -162,6 +162,8 @@ from openace.core.sound_pool import (
     pool_root,
     rename_pool_entry,
 )
+from openace.core.speech import storyboard_rows_from_script
+from openace.core.speech_storyboard import load_speech_storyboard_rows, save_speech_storyboard_rows
 from openace.core.templates import LocalTemplateLibrary
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.core.unison import (
@@ -308,6 +310,16 @@ def notify_sound_pool(payload: dict) -> None:
         import urllib.request
         body = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(loopback_server_base_url() + "/api/internal/sound-pool-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
+def notify_speech_storyboard(project_id: str, rows: list[dict]) -> None:
+    try:
+        import urllib.request
+        body = json.dumps({"project_id": project_id, "rows": rows}, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/speech-storyboard-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
         urllib.request.urlopen(request, timeout=0.25).read()
     except Exception:
         pass
@@ -1251,13 +1263,42 @@ def cmd_sound_generate(args) -> None:
     emit(result.model_dump(mode="json"))
 
 
+def cmd_parse_speech_storyboard(args) -> None:
+    store, _ = services()
+    store.get(args.project)
+    emit({"rows": storyboard_rows_from_script(args.script, args.voice)})
+
+
+def cmd_get_speech_storyboard(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    emit({"rows": load_speech_storyboard_rows(DATA, project.id)})
+
+
+def cmd_set_speech_storyboard(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    rows = json_payload(args.rows_json)
+    if not isinstance(rows, list):
+        raise ValueError("speech storyboard rows-json must be a JSON array")
+    saved = save_speech_storyboard_rows(DATA, project.id, rows)
+    notify_speech_storyboard(project.id, saved)
+    emit({"rows": saved})
+
+
 def cmd_speech_generate(args) -> None:
     store, service = services()
+    speech_rows = None
+    if args.rows_json:
+        speech_rows = json_payload(args.rows_json)
+        if not isinstance(speech_rows, list):
+            raise ValueError("speech generation rows-json must be a JSON array")
     job = service.create_job(
         args.project,
         RenderMode.SPEECH_GENERATE,
         caption=args.script,
         arrangement_start_ticks=args.start_ticks,
+        speech_rows=speech_rows,
         speech_voice=args.voice,
         speech_speed=args.speed,
         speech_pitch=args.pitch,
@@ -2710,10 +2751,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--loudness", type=float, default=1.0, help="post-generation loudness scale, x0.5 to x2")
     p.set_defaults(func=cmd_sound_generate)
 
+    p = sub.add_parser("parse-speech-storyboard")
+    p.add_argument("project")
+    p.add_argument("--script", required=True, help="speech script; explicit @piper-voice mentions switch speakers")
+    p.add_argument("--voice", default="en_US-lessac-medium", help="default curated Piper voice id")
+    p.set_defaults(func=cmd_parse_speech_storyboard)
+
+    p = sub.add_parser("get-speech-storyboard")
+    p.add_argument("project")
+    p.set_defaults(func=cmd_get_speech_storyboard)
+
+    p = sub.add_parser("set-speech-storyboard")
+    p.add_argument("project")
+    p.add_argument("--rows-json", required=True, help="storyboard row JSON array or path")
+    p.set_defaults(func=cmd_set_speech_storyboard)
+
     p = sub.add_parser("speech-generate")
     p.add_argument("project")
     p.add_argument("--start-ticks", type=int, required=True, help="arrangement playhead insertion tick")
-    p.add_argument("--script", required=True, help="speech script; explicit @piper-voice mentions switch speakers")
+    p.add_argument("--script", default="", help="speech script; explicit @piper-voice mentions switch speakers")
+    p.add_argument("--rows-json", default="", help="optional explicit validated storyboard row JSON array or path")
     p.add_argument("--voice", default="en_US-lessac-medium", help="default curated Piper voice id")
     p.add_argument("--speed", type=float, default=1.0, help="speech speed scale x0.5 to x2")
     p.add_argument("--pitch", type=float, default=0.0, help="post-generation pitch shift in semitones, -12 to +12")

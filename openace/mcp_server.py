@@ -162,6 +162,8 @@ from openace.core.sound_pool import (
     pool_root,
     rename_pool_entry,
 )
+from openace.core.speech import storyboard_rows_from_script
+from openace.core.speech_storyboard import load_speech_storyboard_rows, save_speech_storyboard_rows
 from openace.core.templates import LocalTemplateLibrary
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.core.unison import (
@@ -316,6 +318,16 @@ def notify_sound_pool(payload: dict) -> None:
         import urllib.request
         body = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(loopback_server_base_url() + "/api/internal/sound-pool-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
+def notify_speech_storyboard(project_id: str, rows: list[dict]) -> None:
+    try:
+        import urllib.request
+        body = json.dumps({"project_id": project_id, "rows": rows}, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/speech-storyboard-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
         urllib.request.urlopen(request, timeout=0.25).read()
     except Exception:
         pass
@@ -1359,7 +1371,27 @@ async def sound_generate(project_id: str, start_s: float, end_s: float, prompt: 
     return dumps(result.model_dump(mode="json"))
 
 
-async def speech_generate(project_id: str, arrangement_start_ticks: int, script: str, voice: str = "en_US-lessac-medium", speed: float = 1.0, pitch: float = 0.0, loudness: float = 1.0) -> str:
+def parse_speech_storyboard(project_id: str, script: str, voice: str = "en_US-lessac-medium") -> str:
+    """Parse an @piper-voice script into default validated storyboard rows without mutating project state."""
+    store.get(project_id)
+    return json.dumps({"rows": storyboard_rows_from_script(script, voice)}, ensure_ascii=False)
+
+
+def get_speech_storyboard(project_id: str) -> str:
+    """Read the durable per-project speech storyboard table."""
+    project = store.get(project_id)
+    return json.dumps({"rows": load_speech_storyboard_rows(DATA, project.id)}, ensure_ascii=False)
+
+
+def set_speech_storyboard(project_id: str, rows: list[dict]) -> str:
+    """Replace the durable per-project speech storyboard after strict row validation."""
+    project = store.get(project_id)
+    saved = save_speech_storyboard_rows(DATA, project.id, rows)
+    notify_speech_storyboard(project.id, saved)
+    return json.dumps({"rows": saved}, ensure_ascii=False)
+
+
+async def speech_generate(project_id: str, arrangement_start_ticks: int, script: str = "", voice: str = "en_US-lessac-medium", speed: float = 1.0, pitch: float = 0.0, loudness: float = 1.0, speech_rows: list[dict] | None = None) -> str:
     """Generate bounded local speech with real open Piper neural TTS at an arrangement tick.
 
     Explicit @piper-voice mentions switch among up to four curated voices. This is not
@@ -1370,6 +1402,7 @@ async def speech_generate(project_id: str, arrangement_start_ticks: int, script:
         RenderMode.SPEECH_GENERATE,
         caption=script,
         arrangement_start_ticks=arrangement_start_ticks,
+        speech_rows=speech_rows,
         speech_voice=voice,
         speech_speed=speed,
         speech_pitch=pitch,
@@ -2435,6 +2468,9 @@ def build_mcp_server():
     mcp.tool()(delete_sound_pool_entry)
     mcp.tool()(place_sound_pool_entry)
     mcp.tool()(sound_generate)
+    mcp.tool()(parse_speech_storyboard)
+    mcp.tool()(get_speech_storyboard)
+    mcp.tool()(set_speech_storyboard)
     mcp.tool()(speech_generate)
     mcp.tool()(video_compose_music)
     mcp.tool()(music_enhance)
