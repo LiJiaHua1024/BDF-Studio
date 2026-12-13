@@ -411,7 +411,9 @@ def dumps(value) -> str:
 
 
 def create_project(title: str = "Untitled OpenACE Project") -> str:
-    return dumps(store.create(title).model_dump(mode="json"))
+    project = store.create(title)
+    notify_web(project)
+    return dumps(project.model_dump(mode="json"))
 
 
 def list_projects() -> str:

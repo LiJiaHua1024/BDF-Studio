@@ -1,0 +1,114 @@
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from tests.browser_utils import default_browser_executable
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _wait_health(base: str) -> None:
+    deadline = time.time() + 12
+    while time.time() < deadline:
+        try:
+            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+                return
+        except Exception:
+            pass
+        time.sleep(0.12)
+    raise RuntimeError("server did not start")
+
+
+def _wait_for(predicate, timeout=8, interval=0.15, message="condition timed out"):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if predicate():
+                return
+        except Exception:
+            pass
+        time.sleep(interval)
+    raise AssertionError(message)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_mcp_project_create_delete_invalidate_open_project_manager_without_reload(tmp_path):
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    port = _free_port()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    mcp_env = os.environ.copy()
+    mcp_env["OPENACE_DATA_DIR"] = str(data)
+    mcp_env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    try:
+        _wait_health(base)
+        httpx.post(f"{base}/api/projects", json={"title": "Initial Project"}, timeout=5).raise_for_status()
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                errors = []
+                page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+                page.goto(base + "/?qa=mcp-project-sync", wait_until="networkidle")
+                page.wait_for_selector("button.project-action", timeout=8000)
+                page.locator("button.project-action").click()
+                page.wait_for_selector(".project-manager-row", timeout=8000)
+                assert page.locator(".project-manager-row", has_text="MCP External Project").count() == 0
+
+                created = subprocess.run(
+                    [sys.executable, "-c", "from openace.mcp_server import create_project; print(create_project('MCP External Project'))"],
+                    cwd=ROOT,
+                    env=mcp_env,
+                    encoding="utf-8",
+                    capture_output=True,
+                    timeout=20,
+                )
+                assert created.returncode == 0, created.stderr + created.stdout
+                created_project = json.loads(created.stdout)
+                row = page.locator(".project-manager-row", has_text="MCP External Project")
+                _wait_for(lambda: row.count() == 1, message="MCP-created project did not appear in the open project manager")
+
+                deleted = subprocess.run(
+                    [sys.executable, "-c", f"from openace.mcp_server import delete_project; print(delete_project({created_project['id']!r}))"],
+                    cwd=ROOT,
+                    env=mcp_env,
+                    encoding="utf-8",
+                    capture_output=True,
+                    timeout=20,
+                )
+                assert deleted.returncode == 0, deleted.stderr + deleted.stdout
+                _wait_for(lambda: row.count() == 0, message="MCP-deleted project did not disappear from the open project manager")
+                assert errors == [], "browser console errors: " + repr(errors)
+            finally:
+                browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)

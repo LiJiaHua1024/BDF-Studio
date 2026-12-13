@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-041 implementation specification — MCP-created projects do not invalidate the open project manager (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** REST project creation publishes `project_updated`, and CLI `create-project` forwards the same notification. MCP `create_project` persists a new project but performs no loopback notification. Consequently an already-open browser project manager never discovers the externally created project without reload/navigation, even though duplicate/delete/instantiate paths already synchronize.
+
+**Expected bounded behavior.** MCP `create_project` behaves like REST/CLI: after the project is durably created it best-effort publishes the same full project update, allowing open browser project lists to insert the summary without reload. Failure to reach an optional loopback server must not fail project creation.
+
+**Failing-first evidence plan.** Add a production-browser regression that opens the project manager, creates a second project by invoking the real MCP tool implementation in a sibling Python process, and requires its row to appear without reload; then deletes it through MCP and requires removal. Before repair the create mutation remains invisible and the test fails at the appearance assertion.
+
+**Fix / validation / rollback.** Add the existing `notify_web(project)` call to the MCP creation atom only; do not change project schema, ordering, deletion, duplication, template instantiation, or first-run behavior. Validate focused browser evidence, project/template CLI/MCP regressions, frontend production build, Ruff, diff hygiene, and artifact cleanliness. Rollback is the one-line product change plus test/ledger diff.
+
 ## M6-040 implementation specification — template-library agent mutations do not invalidate the open project manager (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1696,6 +1708,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** Events remain invalidation signals and clients refetch bounded summaries; no community/cloud template catalog is implied. Instantiation remains a project-creation event rather than a template-library mutation.
 
+## M6-041 completion evidence — MCP project creation synchronization (2026-12-14)
+
+**Failure-first evidence.** The production-browser regression opened the project manager, then invoked the real MCP `create_project` implementation in a sibling Python process. The project was durably created, but the already-open manager never gained `MCP External Project`, failing exactly at `MCP-created project did not appear in the open project manager` before repair.
+
+**Implemented fix.** MCP `create_project` now follows the REST/CLI contract: after durable creation it forwards the same best-effort `project_updated` loopback notification. Optional notification failure still cannot fail project creation; deletion behavior is unchanged.
+
+**Validation.** The focused production-browser regression passed: the externally created row appeared without reload and disappeared after MCP deletion, with no browser console errors. Regression passed **16/16** across the new sync evidence, CLI project inspection, MCP stdio/HTTP, and template-library contracts. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This closes creation-notification parity only; project-list ordering/organization remains derived from subsequent full project summaries and is not a separate collaborative transaction protocol.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete.
