@@ -251,3 +251,57 @@ def test_job_persist_snapshot_does_not_walk_dict_while_create_inserts(tmp_path, 
     assert not creator.is_alive()
     assert errors == []
     assert seed.id in service.jobs
+
+
+def test_vocal_completion_save_commit_wins_over_late_cancellation(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
+    project = service.store.create("cancel commit race")
+    track = project.tracks[0]
+    track.notes.append(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你", velocity=90))
+    service.store.save(project)
+    job = service.create_job(project.id, mode=RenderMode.SVS_SCORE, track_id=track.id)
+
+    original_save = service.store.save
+
+    def cancel_inside_committed_save(next_project):
+        service.cancel_job(job.id)
+        return original_save(next_project)
+
+    monkeypatch.setattr(service.store, "save", cancel_inside_committed_save)
+    result = asyncio.run(service.run_vocal_render(job.id))
+
+    completion = service.store.get(project.id)
+    completed_track = completion.track(track.id)
+    assert completed_track.render_path == result.output_path
+    assert completed_track.render_fingerprint
+    assert result.status == RenderJobStatus.COMPLETED
+    assert result.message != "cancelled"
+
+
+def test_vocal_completion_cancellation_before_integration_save_is_not_adopted(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
+    project = service.store.create("cancel before commit")
+    track = project.tracks[0]
+    track.notes.append(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你", velocity=90))
+    service.store.save(project)
+    job = service.create_job(project.id, mode=RenderMode.SVS_SCORE, track_id=track.id)
+
+    import openace.server.render_service as render_service_module
+
+    original_diagnostic = render_service_module.write_diagnostic
+
+    def cancel_after_diagnostic(*args, **kwargs):
+        original_diagnostic(*args, **kwargs)
+        service.cancel_job(job.id)
+
+    monkeypatch.setattr(render_service_module, "write_diagnostic", cancel_after_diagnostic)
+    result = asyncio.run(service.run_vocal_render(job.id))
+
+    completion = service.store.get(project.id)
+    completed_track = completion.track(track.id)
+    assert result.status == RenderJobStatus.CANCELED
+    assert result.message == "cancelled"
+    assert not completed_track.render_path
+    assert not completed_track.render_fingerprint

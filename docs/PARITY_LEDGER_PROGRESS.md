@@ -1090,6 +1090,20 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** Fixture evidence proves orchestration/timeline geometry, not perceptual quality of Demucs or SoulX-SVC. Optional SVC lyric transcription/editable-score extraction remains best-effort as before. This slice does not audit every AI-engine timing decision inside proprietary/neural models; it covers OpenACE's arrangement integration of rendered seconds.
 
+## M6-014 implementation specification — vocal completion can be both adopted and canceled (2026-12-13)
+
+**Dimension.** M6 dimension 7: AI render-job workflow, retry/cancel/recovery/state truthfulness.
+
+**Observed defect.** Vocal rendering performs a final cancellation checkpoint *after* the latest project has already been mutated and saved with `render_path`, `render_fingerprint`, clip render outputs, and a render revision. If the user cancellation lands in that small window (or during the atomic save), the project contains the completed render while the job is recorded as `canceled`. A user may then retry and duplicate work, or distrust a render that is already audible in the arrangement.
+
+**Root cause.** Cancellation is cooperative, but the vocal completion path does not define a precise point of no return. It checks for cancellation both before integration and again after adoption, so the same durable operation can be committed in the project store and rejected in the job ledger.
+
+**Expected bounded behavior.** Cancellation before the completion-integration save must still win: no project mutation is saved and the job becomes canceled. Once the integration save begins/succeeds, adoption is the point of no return and the job must complete truthfully. In particular, a cancellation racing inside the save must not produce “project adopted output + job canceled.” Engine/render cancellation before that boundary remains unchanged.
+
+**Failing-first evidence plan.** Add a deterministic backend race regression using the explicit fixture engine. Monkeypatch the project store save for one render so it calls `cancel_job` inside the save transaction, then allow the save to succeed. Before repair the project has the render fingerprint/path while the job result is `canceled`; the expected truthful result is `completed` because adoption was committed.
+
+**Fix / validation / rollback.** Move the vocal completion cancellation boundary immediately before the durable integration save and remove the contradictory post-adoption checkpoint. Do not change engine cancellation, project merge/fingerprint logic, clip-local rendering, or recovery adoption. Validate focused cancellation/render tests, broader render recovery/queue/completion regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the small render-service/test/ledger diff.
+
 ## M6-013 completion evidence — Jobs panel reports global FIFO order (2026-12-13)
 
 **Failure-first evidence.** In the production browser with one fixture-delayed running vocal render and two queued vocal renders, the older queued job visibly reported `queued … FIFO #2` while the later queued job occupied the apparent first position. The failure was exactly `assert "FIFO #1" in "queued 1.8s · FIFO #2"`. Backend queue order itself was already proven FIFO; the defect was the panel's state reporting.
@@ -1100,6 +1114,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** Queue positions are derived from durable job creation order as observed by the app. They are operational UI feedback, not a new authoritative scheduler API; backend FIFO execution remains separately regression-tested. Extremely concurrent creation/enqueue interleavings are not redefined by this display-only fix.
 
+## M6-014 completion evidence — vocal render adoption and cancellation no longer contradict (2026-12-13)
+
+**Failure-first evidence.** The deterministic race regression invoked `cancel_job` inside the final project-store save. Before repair the saved track already had the job's `render_path` and a nonempty `render_fingerprint`, but the returned job was `canceled` instead of `completed` (`RenderJobStatus.CANCELED != COMPLETED`). That is exactly the split-brain state the audit predicted.
+
+**Implemented fix.** Vocal completion now performs its last cooperative cancellation check immediately before durable integration save. Once that save begins/succeeds, adoption is the point of no return and the job completes; the contradictory post-adoption checkpoint was removed. Engine cancellation, clip-local rendering, fingerprint/project merge logic, recovery adoption, and diagnostics are unchanged.
+
+**Validation.** The race test now passes, and a negative control passes: cancellation after diagnostic generation but before integration save still produces `canceled` with no `render_path`/fingerprint adoption. Focused cancellation pair passed **2/2**. Broader backend regression across cancellation, completion merge, progress, queue, tempo alignment, sound/speech generation, Add a Layer, enhancer versions, and render fingerprints passed with **64 passed, 1 environment-dependent skip, 0 failures**. Backend restart recovery regression passed **1/1**. Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No frontend code changed.
+
+**Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete.

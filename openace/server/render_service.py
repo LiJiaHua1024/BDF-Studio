@@ -2101,13 +2101,13 @@ class RenderService:
                     latest_clip.render_path = output_path
                     latest_clip.render_fingerprint = fingerprint
                     latest_clip.render_preroll_seconds = preroll_s
+            self.raise_if_cancelled(job_id)
             self.store.save(latest_project)
             self._publish_project(latest_project)
             job.output_path = str(wav)
             job.diagnostic_path = str(diagnostic)
             job.acoustic_metrics_path = str(acoustic_metrics_path) if acoustic_metrics_path is not None else None
             job.acoustic_metrics = acoustic_metrics
-            self.raise_if_cancelled(job_id)
             job.status = RenderJobStatus.COMPLETED
             job.progress = 1.0
             if applied_lanes and breath_applied:
