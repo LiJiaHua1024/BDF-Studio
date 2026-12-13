@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-055 implementation specification — structured editing payloads silently ignore unsupported keys (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and atomic validation before mutation.
+
+**Observed defect.** Several agent-facing editing atoms still accept raw object payloads and validate them with Pydantic’s default ignore-extra behavior. Misspelled optional fields in automation points, breaths, audio clips, and tempo/signature markers can therefore be silently dropped while the command reports success. Breath/audio upsert can also accept a caller-forged `id` even though object identity is server-owned or already addressed by the update selector.
+
+**Expected bounded behavior.** Public structured editing payloads reject unknown keys before mutation. Upsert payloads reject `id`; identity is returned by creation or selected by `breath_id`/`clip_id` on update. Valid documented model fields—including advanced clip fields intentionally exposed by the low-level upsert atom—remain supported. Tempo/signature semantics, automation redistribution into vocal clips, file-existence validation, sorting, and normalization remain unchanged.
+
+**Failing-first evidence plan.** Add CLI/MCP contracts proving misspelled optional keys currently succeed while leaving defaults in place, and forged clip identity is accepted. After repair the same calls must fail without durable mutation while valid baseline operations still pass existing regressions.
+
+**Fix / validation / rollback.** Add a shared strict payload-object helper in editing core and apply it before all automation-point, breath, audio-clip, tempo-point, initial-signature, and signature-point model validation. Validate focused strictness, editing/timing/audio/MCP/CLI regressions, Ruff, diff hygiene, frontend gates, and artifact cleanliness. Rollback is the core/test/ledger diff.
+
 ## M6-054 implementation specification — note creation silently ignores unsupported payload fields (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and atomic creation semantics.
@@ -2004,6 +2016,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This closes unsupported top-level note-creation keys and forged public creation identity. It does not claim every other nested creative payload object is strict yet; breath, audio-clip upsert, expression-point, and similar object payloads remain a separate audit surface.
 
+## M6-055 completion evidence — strict structured editing payloads (2026-12-14)
+
+**Failure-first evidence.** Before repair, CLI/MCP accepted misspelled optional keys such as automation `voicing`, breath `intensit`, audio-clip `gain`, and tempo `curvee`; commands exited successfully while silently retaining defaults. Audio-clip creation also accepted a caller-forged `id`. The MCP audio-clip tool reproduced the same silent success.
+
+**Implemented fix.** Editing core now validates raw structured payload objects before model construction or mutation. Automation points, breaths, audio clips, tempo points, initial signatures, and signature points reject unknown keys with field names in the error. Breath/audio upsert rejects caller-supplied `id`; object identity remains server-minted on creation or selected by the explicit update id. Validation is performed before arrangement mutation, so rejected batches do not partially persist. Valid model fields and all existing normalization/redistribution semantics remain unchanged.
+
+**Validation.** Focused CLI/MCP contracts passed: typo and forged-id payloads were rejected without durable mutation, and valid automation/tempo/breath/audio-clip operations persisted correctly. Regression across structured strictness, editing operations, audio-clip editing, tempo map, time signature, interop, expression/tempo inversion, CLI editing, MCP stdio/HTTP, and note creation/patch strictness passed **128 passed / 1 environment-dependent skip**. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This item covers the named editing payload families only. MIDI replacement notes/controllers, warp-marker arrays, pasted serialized vocal notes, and other specialized nested creative payloads are not yet claimed strict and remain part of the continuing payload-validation audit.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete. M6-053 is complete. M6-054 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete. M6-053 is complete. M6-054 is complete. M6-055 is complete.

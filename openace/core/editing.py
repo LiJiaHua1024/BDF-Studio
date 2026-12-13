@@ -44,6 +44,20 @@ from openace.core.timing import validate_absolute_beat_anchor
 AUTOMATION_KEYS = {"pitch_cents", "dynamic", "air", "falsetto", "tension", "energy", "volume", "pan"}
 
 
+def validate_payload_object_fields(payload: dict[str, Any], model: type, label: str, *, forbidden: set[str] | None = None) -> None:
+    """Reject silent raw-object editing typos before model construction or mutation."""
+    if not isinstance(payload, dict):
+        raise ValueError(f"{label} payload must be an object")
+    keys = set(payload)
+    blocked = sorted(keys & (forbidden or set()))
+    if blocked:
+        details = ", ".join(blocked)
+        raise ValueError(f"server-owned {label} id cannot be supplied through this editing payload: {details}")
+    unknown = sorted(keys - set(model.model_fields))
+    if unknown:
+        raise ValueError(f"unknown {label} fields: " + ", ".join(unknown))
+
+
 def validate_project_summary(project: Project) -> tuple[dict[str, Any], bool]:
     """Validate/prepare note phonemes and report whether durable note state changed."""
     before = project.model_dump(mode="json")
@@ -1078,6 +1092,8 @@ def set_automation_lane(project: Project, track_id: str, lane: str, points: list
     if lane not in AUTOMATION_KEYS:
         raise ValueError(f"unsupported automation lane: {lane}")
     track = project.track(track_id)
+    for point in points:
+        validate_payload_object_fields(point, EnvelopePoint, "automation point")
     parsed = sorted((EnvelopePoint.model_validate(point) for point in points), key=lambda point: point.ticks)
     if lane == "pitch_cents":
         if any(point.value < -600 or point.value > 600 for point in parsed):
@@ -1111,6 +1127,7 @@ def set_automation_lane(project: Project, track_id: str, lane: str, points: list
 
 
 def upsert_breath(project: Project, track_id: str, payload: dict[str, Any], breath_id: str | None = None) -> Breath:
+    validate_payload_object_fields(payload, Breath, "breath", forbidden={"id"})
     track = project.track(track_id)
     if breath_id:
         for index, breath in enumerate(track.breaths):
@@ -1167,6 +1184,7 @@ def set_clip_color(project: Project, clip_id: str, color: Any) -> tuple[str, Aud
 
 
 def upsert_audio_clip(project: Project, track_id: str, payload: dict[str, Any], clip_id: str | None = None) -> AudioClip:
+    validate_payload_object_fields(payload, AudioClip, "audio clip", forbidden={"id"})
     track = project.track(track_id)
     path = payload.get("path")
     if path is not None and not Path(str(path)).exists():
@@ -1195,6 +1213,8 @@ def delete_audio_clip(project: Project, track_id: str, clip_id: str) -> bool:
 
 
 def set_tempo_map(project: Project, bpm: float | None, points: list[dict[str, Any]]) -> list[TempoPoint]:
+    for point in points:
+        validate_payload_object_fields(point, TempoPoint, "tempo point")
     if bpm is not None:
         if bpm < 1 or bpm > 360:
             raise ValueError("bpm must be between 1 and 360")
@@ -1219,9 +1239,11 @@ def set_tempo_map(project: Project, bpm: float | None, points: list[dict[str, An
 def set_signature_map(project: Project, time_signature: dict[str, Any] | None, points: list[dict[str, Any]]) -> list[TimeSignaturePoint]:
     """Validated measure-addressed section signature editing shared by CLI/MCP."""
     if time_signature is not None:
+        validate_payload_object_fields(time_signature, TimeSignature, "time signature")
         project.time_signature = TimeSignature.model_validate(time_signature)
     parsed: list[TimeSignaturePoint] = []
     for raw in points:
+        validate_payload_object_fields(raw, TimeSignaturePoint, "signature point")
         if int(raw.get("bar", 0)) <= 0:
             raise ValueError("positive signature markers must use bar numbers greater than zero; edit the initial signature separately")
         point = TimeSignaturePoint.model_validate(raw)
