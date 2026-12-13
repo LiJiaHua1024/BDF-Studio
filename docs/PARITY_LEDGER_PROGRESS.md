@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-040 implementation specification — template-library agent mutations do not invalidate the open project manager (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** Local song templates are durable user-facing library objects. REST, CLI, and MCP can save/import/delete them, but the open browser project manager refreshes its template list only when opened or after its own local action. No template-library SSE exists, so an external agent mutation leaves the visible list stale indefinitely. Export/instantiate do not mutate the template library itself; instantiate remains project creation synchronization.
+
+**Expected bounded behavior.** Successful REST, CLI, and MCP template save/import/delete mutations publish a bounded `template_library` SSE event. An open production-browser project manager invalidates/refetches the template list without reload. Template assets remain local, independently packaged, validated files; no community/cloud template catalog behavior is implied.
+
+**Failing-first evidence plan.** Add a production-browser regression that opens the project manager empty, saves a real template through the CLI, requires its row to appear without reload, then deletes it through the CLI and requires the row to disappear. Before repair the initial save remains invisible.
+
+**Fix / validation / rollback.** Add one internal template-library notification loopback plus direct REST publishing, thin CLI/MCP best-effort notification helpers, and a project-manager listener reusing the existing template-list refresh path. Do not change package validation, asset copying, instantiation independence, export bytes, or project semantics. Validate focused browser evidence, template backend/browser regressions, CLI/MCP contracts, frontend Node/TypeScript/build gates, Ruff, diff hygiene, and artifact cleanliness. Rollback is the event/publisher/frontend/test/ledger diff.
+
 ## M6-039 implementation specification — FX-library agent mutations do not invalidate open panels (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1674,6 +1686,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** Events are invalidation signals rather than a full replicated library database; the client refetches the bounded library payload. Native plugin scan inventory remains runtime capability probing and is not represented as persisted FX-library state.
 
+## M6-040 completion evidence — template-library synchronization (2026-12-14)
+
+**Failure-first evidence.** The production-browser regression opened the project manager with no `External Template` row and saved a real template through the external CLI. The save succeeded durably, but the open manager never gained the row, failing exactly at `CLI-saved template did not appear in the open project manager` before repair.
+
+**Implemented fix.** REST template save/import (including the desktop-native import endpoint) and delete now publish bounded `template_library` SSE events after successful durable mutation; CLI/MCP forward the same best-effort events through the loopback server. While the project manager is open it listens for `template_library` and reuses its existing validated `GET /api/templates` refresh path. Export/instantiate semantics are unchanged.
+
+**Validation.** The focused production-browser regression passed: the externally saved row appeared without reload and disappeared after external CLI deletion, with no browser console errors. Backend regression passed **25/25** across template-library API/CLI/MCP contracts plus CLI editing and MCP stdio/HTTP. Serial production browser acceptance passed **2/2** across the existing comprehensive template roundtrip workflow and the new sync regression. Frontend Node structural suites passed and `tsc && vite build` passed. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** Events remain invalidation signals and clients refetch bounded summaries; no community/cloud template catalog is implied. Instantiation remains a project-creation event rather than a template-library mutation.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete.

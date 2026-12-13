@@ -804,8 +804,16 @@ export default function TransportBar(props: Props) {
   useEffect(() => {
     if (!managerOpen) return
     let cancelled = false
-    api.listTemplates().then(items => { if (!cancelled) setTemplates(items) }).catch(() => { if (!cancelled) setTemplates([]) })
-    return () => { cancelled = true }
+    const loadTemplates = () => {
+      api.listTemplates().then(items => { if (!cancelled) setTemplates(items) }).catch(() => { if (!cancelled) setTemplates([]) })
+    }
+    loadTemplates()
+    const events = new EventSource('/api/events')
+    events.addEventListener('template_library', loadTemplates)
+    return () => {
+      cancelled = true
+      events.close()
+    }
   }, [managerOpen])
 
   async function refreshTemplateList() {

@@ -1111,6 +1111,14 @@ def publish_fx_library_update(action: str, effect_type: str = "", chain: dict[st
     })
 
 
+def publish_template_library_update(action: str, template: dict[str, Any] | None = None, template_id: str = "") -> None:
+    event_bus.publish("template_library", {
+        "action": action,
+        "template": template,
+        "template_id": template_id or str((template or {}).get("id") or ""),
+    })
+
+
 @app.post("/api/internal/project-updated")
 def internal_project_updated(payload: dict[str, Any]):
     # Local first-party processes (CLI/MCP) use this loopback notification so external
@@ -1129,6 +1137,13 @@ def internal_sound_pool_updated(payload: dict[str, Any]):
     action = str(payload.get("action") or "updated")
     entry = payload.get("entry") if isinstance(payload.get("entry"), dict) else None
     publish_sound_pool_update(project_id, action, entry, str(payload.get("entry_id") or ""))
+    return {"ok": True}
+
+
+@app.post("/api/internal/template-library-updated")
+def internal_template_library_updated(payload: dict[str, Any]):
+    template = payload.get("template") if isinstance(payload.get("template"), dict) else None
+    publish_template_library_update(str(payload.get("action") or "updated"), template, str(payload.get("template_id") or ""))
     return {"ok": True}
 
 
@@ -2230,7 +2245,9 @@ async def import_template_package(file: Annotated[UploadFile, File(...)]):
                 if total > MAX_TEMPLATE_PACKAGE_UNCOMPRESSED_BYTES:
                     raise ValueError("template package compressed file is too large")
                 handle.write(chunk)
-        return template_library.import_template(temporary)
+        template = template_library.import_template(temporary)
+        publish_template_library_update("imported", template)
+        return template
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:
@@ -2255,9 +2272,11 @@ def desktop_import_template_package(payload: DesktopTemplateImportRequest, reque
     _desktop_file_manager(request)
     try:
         path = validate_readable_file(payload.path, {".zip"}, "template package")
-        return template_library.import_template(path)
+        template = template_library.import_template(path)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    publish_template_library_update("imported", template)
+    return template
 
 
 @app.post("/api/desktop/export/template")
@@ -2276,11 +2295,13 @@ def desktop_export_template_package(payload: DesktopTemplateExportRequest, reque
 def save_project_template(project_id: str, request: TemplateSaveRequest):
     try:
         project = store.get(project_id)
-        return template_library.save_template(project, request.name, request.description, request.tags, voice_profiles=voice_library.list())
+        template = template_library.save_template(project, request.name, request.description, request.tags, voice_profiles=voice_library.list())
     except KeyError as exc:
         raise HTTPException(404, "project not found") from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    publish_template_library_update("created", template)
+    return template
 
 
 @app.post("/api/templates/{template_id}/instantiate")
@@ -2308,6 +2329,7 @@ def delete_project_template(template_id: str):
     safe_id = "".join(ch for ch in template_id if ch.isalnum() or ch in {"_", "-"})
     for path in TEMPLATE_EXPORTS.glob(f"{safe_id}-*{TEMPLATE_PACKAGE_SUFFIX}"):
         path.unlink(missing_ok=True)
+    publish_template_library_update("deleted", template_id=template_id)
     return {"ok": True}
 
 

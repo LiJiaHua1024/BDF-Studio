@@ -324,6 +324,17 @@ def notify_sound_pool(payload: dict) -> None:
         pass
 
 
+def notify_template_library(action: str, template: dict | None = None, template_id: str = "") -> None:
+    try:
+        import urllib.request
+        payload = {"action": action, "template": template, "template_id": template_id or str((template or {}).get("id") or "")}
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/template-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
 def notify_fx_library(action: str, effect_type: str = "", chain: dict | None = None, chain_id: str = "") -> None:
     try:
         import urllib.request
@@ -503,6 +514,7 @@ def save_project_template(project_id: str, name: str, description: str = "", tag
     """Save a project as a local user-defined song template with independent packaged media assets; not ACE community/cloud template parity."""
     project = store.get(project_id)
     result = template_library.save_template(project, name, description, [item.strip() for item in tags.split(",") if item.strip()], voice_profiles=voice_library().list())
+    notify_template_library("created", result)
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -520,7 +532,10 @@ def instantiate_project_template(template_id: str, title: str | None = None) -> 
 
 def delete_project_template(template_id: str) -> str:
     """Delete a local template without deleting already instantiated project assets."""
-    return json.dumps({"ok": template_library.delete_template(template_id)})
+    deleted = template_library.delete_template(template_id)
+    if deleted:
+        notify_template_library("deleted", template_id=template_id)
+    return json.dumps({"ok": deleted})
 
 
 def export_project_template(template_id: str, target_path: str) -> str:
@@ -530,7 +545,9 @@ def export_project_template(template_id: str, target_path: str) -> str:
 
 def import_project_template(package_path: str) -> str:
     """Validate and import a portable .openace-template.zip package into the local template library."""
-    return json.dumps(template_library.import_template(Path(package_path)), ensure_ascii=False)
+    template = template_library.import_template(Path(package_path))
+    notify_template_library("imported", template)
+    return json.dumps(template, ensure_ascii=False)
 
 
 def list_builtin_project_templates() -> str:

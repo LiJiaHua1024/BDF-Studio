@@ -315,6 +315,17 @@ def notify_sound_pool(payload: dict) -> None:
         pass
 
 
+def notify_template_library(action: str, template: dict | None = None, template_id: str = "") -> None:
+    try:
+        import urllib.request
+        payload = {"action": action, "template": template, "template_id": template_id or str((template or {}).get("id") or "")}
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/template-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
 def notify_fx_library(action: str, effect_type: str = "", chain: dict | None = None, chain_id: str = "") -> None:
     try:
         import urllib.request
@@ -559,6 +570,7 @@ def cmd_save_template(args) -> None:
     store, _ = services()
     project = store.get(args.project)
     result = template_library().save_template(project, args.name, args.description or "", args.tags.split(",") if args.tags else [], voice_profiles=voice_library().list())
+    notify_template_library("created", result)
     emit(result)
 
 
@@ -574,7 +586,10 @@ def cmd_instantiate_template(args) -> None:
 
 
 def cmd_delete_template(args) -> None:
-    emit({"ok": template_library().delete_template(args.template)})
+    deleted = template_library().delete_template(args.template)
+    if deleted:
+        notify_template_library("deleted", template_id=args.template)
+    emit({"ok": deleted})
 
 
 def cmd_export_template(args) -> None:
@@ -582,7 +597,9 @@ def cmd_export_template(args) -> None:
 
 
 def cmd_import_template(args) -> None:
-    emit(template_library().import_template(Path(args.package)))
+    template = template_library().import_template(Path(args.package))
+    notify_template_library("imported", template)
+    emit(template)
 
 
 def cmd_list_builtin_templates(args) -> None:
