@@ -1483,7 +1483,7 @@ def place_sound_pool_entry(project_id: str, entry_id: str, arrangement_start_tic
     }, ensure_ascii=False)
 
 
-async def sound_generate(project_id: str, start_s: float, end_s: float, prompt: str, reference_audio: str = "", pitch: float = 0.0, loudness: float = 1.0) -> str:
+async def sound_generate(project_id: str, start_s: float, end_s: float, prompt: str, reference_audio: str = "", pitch: float = 0.0, loudness: float = 1.0, loop_ready: bool = False, loop_crossfade_ms: float = 250.0) -> str:
     """Generate a bounded local sound-effect/ambience approximation inside an arrangement time selection.
 
     This uses the real local ACE-Step music model (text2music, or cover conditioning for one
@@ -1499,6 +1499,8 @@ async def sound_generate(project_id: str, start_s: float, end_s: float, prompt: 
         end_s=end_s,
         sound_pitch_shift=pitch,
         sound_loudness=loudness,
+        sound_loop_ready=loop_ready,
+        sound_loop_crossfade_ms=loop_crossfade_ms,
     )
     result = await render_service.run_music_generation(job.id, job.source_audio, prompt, start_s, end_s)
     notify_web(store.get(project_id))

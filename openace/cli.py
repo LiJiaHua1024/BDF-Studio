@@ -1370,6 +1370,8 @@ def cmd_sound_generate(args) -> None:
         end_s=args.end,
         sound_pitch_shift=args.pitch,
         sound_loudness=args.loudness,
+        sound_loop_ready=args.loop_ready,
+        sound_loop_crossfade_ms=args.loop_crossfade_ms,
     )
     result = asyncio.run(service.run_music_generation(job.id, job.source_audio, args.prompt, args.start, args.end))
     notify_web(store.get(args.project))
@@ -2952,6 +2954,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reference-audio", default=None, help="optional single reference audio file up to 30 seconds/10 MB; real generated audio is looped or trimmed to the exact selection duration")
     p.add_argument("--pitch", type=float, default=0.0, help="post-generation pitch shift in semitones, -12 to +12")
     p.add_argument("--loudness", type=float, default=1.0, help="post-generation loudness scale, x0.5 to x2")
+    p.add_argument("--loop-ready", action="store_true", help="quantize the selection up to whole beats and self-crossfade the generated tail for seamless looping")
+    p.add_argument("--loop-crossfade-ms", type=float, default=250.0, help="loop-ready head/tail self-crossfade length in milliseconds, 10-2000")
     p.set_defaults(func=cmd_sound_generate)
 
     p = sub.add_parser("parse-speech-storyboard")

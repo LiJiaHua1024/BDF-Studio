@@ -195,3 +195,67 @@ async def test_sound_generator_mcp_tool(tmp_path):
             clip = next(clip for track in payload["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id") == job["id"])
             assert clip["start_ticks"] == 0
             assert clip["duration_ticks"] == 1440
+
+
+def test_sound_loop_ready_cli_agent_roundtrip(tmp_path, monkeypatch):
+    store, _service, project = make_service(tmp_path, monkeypatch)
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    cli = subprocess.run(
+        [
+            sys.executable, "-m", "openace.cli", "sound-generate", project.id,
+            "--start", "0", "--end", "1.2", "--prompt", "loopable vinyl texture",
+            "--loop-ready", "--loop-crossfade-ms", "250",
+        ],
+        cwd=ROOT,
+        env=env,
+        encoding="utf-8",
+        capture_output=True,
+    )
+    assert cli.returncode == 0, cli.stderr + cli.stdout
+    payload = json.loads(cli.stdout)
+    assert payload["sound_loop_ready"] is True
+    assert payload["sound_loop_crossfade_ms"] == pytest.approx(250.0)
+    assert payload["sound_loop_beats"] == 3
+    assert payload["duration_seconds"] == pytest.approx(1.5)
+    audio, sr = read_audio(Path(payload["output_path"]))
+    assert len(audio) / sr == pytest.approx(1.5, abs=0.001)
+    clip = next(clip for track in store.get(project.id).tracks for clip in track.clips if clip.created_by_job_id == payload["id"])
+    assert clip.duration_ticks == 1440
+
+
+@pytest.mark.asyncio
+async def test_sound_loop_ready_mcp_agent_roundtrip(tmp_path):
+    pytest.importorskip("mcp")
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            created = await session.call_tool("create_project", {"title": "MCP Loop Sound"})
+            project = json.loads(created.content[0].text)
+            generated = await session.call_tool(
+                "sound_generate",
+                {
+                    "project_id": project["id"],
+                    "start_s": 0.0,
+                    "end_s": 1.2,
+                    "prompt": "loopable room tone",
+                    "loop_ready": True,
+                    "loop_crossfade_ms": 250.0,
+                },
+            )
+            assert not generated.isError, generated.content[0].text
+            job = json.loads(generated.content[0].text)
+            assert job["sound_loop_ready"] is True
+            assert job["sound_loop_crossfade_ms"] == pytest.approx(250.0)
+            assert job["sound_loop_beats"] == 3
+            assert job["duration_seconds"] == pytest.approx(1.5)
+            audio, sr = read_audio(Path(job["output_path"]))
+            assert len(audio) / sr == pytest.approx(1.5, abs=0.001)

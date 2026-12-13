@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-051 implementation specification — loop-ready sound generation is unavailable to agents (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, creative-parameter parity, and truthful output behavior.
+
+**Observed defect.** The Sound Generator UI/REST exposes loop-ready seamless output with a bounded crossfade. The backend truthfully quantizes the selection to whole beats at the arrangement insertion tempo, generates the continuation tail, folds it over the opening, and records loop metadata in the durable sound pool. CLI/MCP expose pitch/loudness/reference inputs but no loop-ready or crossfade arguments, so agents cannot request this user-visible output shape even though the implementation already exists.
+
+**Expected bounded behavior.** CLI `sound-generate` and MCP `sound_generate` accept optional loop-ready/crossfade controls using the exact RenderService validation and quantization semantics. Job payloads expose `sound_loop_ready`, normalized crossfade milliseconds, quantized duration/beat count, actual output length, arrangement duration, and pool metadata consistently with REST/UI. Omitting the controls preserves existing non-loop behavior.
+
+**Failing-first evidence plan.** Add CLI/MCP generation contracts using a 1.2-second selection at 120 BPM, requiring 3 quantized beats/1.5 seconds and loop metadata. Before repair the CLI parser rejects the loop arguments and the MCP tool rejects/lacks the additional fields.
+
+**Fix / validation / rollback.** Thinly pass the new optional controls into the existing `create_job` path; do not alter beat quantization, DSP crossfade, generation duration, pool persistence, or non-loop defaults. Validate focused agents, existing sound generator/pool/DSP/API tests, CLI/MCP contracts, Ruff, diff hygiene, and artifact cleanliness. Rollback is the adapter/test/ledger diff.
+
 ## M6-050 implementation specification — note patches silently ignore unsupported and structural fields (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and atomic behavior.
@@ -1916,6 +1928,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This strictness applies to the atomic note-patch endpoint/tool, not arbitrary whole-project replacement import; interchange/whole-project loading remains a separate validation boundary. `clip_id` reassignment must continue through clip-aware operations rather than generic note patching.
 
+## M6-051 completion evidence — loop-ready sound generation agents (2026-12-14)
+
+**Failure-first evidence.** Before repair, the CLI parser rejected `--loop-ready/--loop-crossfade-ms`; MCP accepted the extra fields but silently discarded them and completed a non-loop job with `sound_loop_ready: false`, making the parity gap both present and misleading.
+
+**Implemented fix.** CLI and MCP now thinly pass optional loop-ready/crossfade controls into the existing Sound Generator RenderService path. Beat quantization, generation-tail folding, actual DSP, pool metadata, arrangement placement, SSE, and non-loop defaults are unchanged. A separate test-only commit (`fdaf168`) repaired stale Undo/Redo browser locators so the existing production-browser regression could execute rather than failing before product assertions.
+
+**Validation.** Focused agent contracts passed **2/2**: a 1.2s selection at 120 BPM produced `sound_loop_ready: true`, 250ms crossfade metadata, 3 beats/1.5s job duration, a real 1.5s output WAV, and a 1440-tick arrangement clip through both CLI and MCP. Backend sound-generator, loop DSP/pool, and MCP stdio/HTTP regression passed **22/22**. Existing production-browser Sound Generator and CLI-generated sound-pool SSE acceptance passed **2/2**. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean; regenerated screenshot artifacts were restored because they were not evidence changes.
+
+**Remaining truth boundary.** Loop-ready remains real post-generation quantization/self-crossfade DSP, not a proprietary loop-aware generative model. Agents still receive generation completion rather than perceptual proof of musical seamlessness beyond the existing measurable waveform/DSP contracts.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete.
