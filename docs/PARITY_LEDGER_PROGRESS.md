@@ -966,6 +966,20 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This slice does not implement re-expansion of the unwarped input domain, redesign single-marker warp slide, or address split/consolidate, reverse/tempo retargeting, rollback, or orphan cleanup. The fixed-sleep `tests/test_arrangement_e2e.py` harness limitation remains unrelated and unclaimed. Dimension-5 inspection found no additional immediately reproducible defect in the reviewed analyze/bake/split/marker paths after this slice, but that is not a claim of exhaustive parity with ACE's proprietary warp internals.
 
+## M6-009 implementation specification — source-track pan is not durably validated (2026-12-13)
+
+**Dimension.** M6 dimension 6: mixer, bus routing, Freeze/Bounce, built-in DSP, and plugin-host precision.
+
+**Observed defect.** Atomic source-track patches validate pan as finite normalized gain position in `[-1, 1]`, browser playback clamps stereo panning into the same domain, offline export clamps pan series before applying WebAudio-style stereo-panner semantics, and `BusTrack.pan` already has durable finite `[-1, 1]` validation. `Track.pan` itself nevertheless remains an unconstrained float. A whole-project save can therefore persist impossible source-track pan values (for example `2` or NaN/infinity through non-JSON model construction), after which the UI/offline render silently clamp or reinterpret the corrupt state instead of rejecting it atomically.
+
+**Root cause.** Source tracks predate the stricter bus routing schema and never received the same model-level pan invariant. The atomic patch path validates pan, but the workstation's whole-project save path validates the Pydantic model directly and does not re-run every atomic field policy.
+
+**Expected bounded behavior.** Source-track static pan is finite and normalized in `[-1, 1]` consistently across schema, whole-project save, atomic track patch, CLI/MCP mutation surfaces, browser playback, offline export, Freeze/Bounce downstream processing, and mixer UI. Out-of-range or non-finite pan is rejected atomically with no partial mutation. This slice does not change stereo-panner math, automation pan ranges, bus pan, width/room spatialization, or any audible mapping.
+
+**Failing-first evidence plan.** Extend the focused track-agent regression so direct project schema validation rejects pan below `-1`, above `1`, NaN, and infinity. Run it before the fix and record the exact acceptance of invalid state. Then align the model and validate the same focused backend/browser/frontend gates used for the adjacent volume-domain repair.
+
+**Fix / validation / rollback.** Add bounded `Track.pan` schema validation only. Rollback is the small model/test/ledger diff.
+
 ## M6-008 completion evidence — source-track volume uses one finite 0–2 gain domain (2026-12-13)
 
 **Failure-first evidence.** Before the fix, the focused track-agent regression failed exactly at `editing.update_track(project, track.id, {"volume": 1.2, "name": "Boosted Lead"})` with `ValueError: track volume must be normalized in [0, 1]`, even though the production mixer fader/browser playback domain is 0–2 and existing fixtures legitimately use volume 2.0. The same audit showed `Track.volume` had no durable Pydantic range constraint, so whole-project save could carry values the atomic validator would reject.
@@ -976,6 +990,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This slice aligns static source-track volume only. It does not redesign fader taper, offline whole-project peak normalization, loudness calibration, automation interpolation, panning validation, or perceptual parity with ACE's proprietary mixer. Browser evidence verifies the existing production mixer/routing surface remains functional; it does not measure physical audio-device output.
 
+## M6-009 completion evidence — source-track pan is durably bounded (2026-12-13)
+
+**Failure-first evidence.** Before the fix, the focused track-agent regression failed at direct project schema validation with `Failed: DID NOT RAISE ValueError` for invalid pan. `Track.pan=±1.01`, NaN, or infinity could enter the durable model even though atomic patches, bus pan, browser playback, and offline stereo-panner processing all use finite normalized `[-1, 1]` semantics.
+
+**Implemented fix.** `openace/core/models.py` now constrains source-track `pan` with the same finite normalized `[-1, 1]` schema domain used throughout playback/export. No stereo-panner math, automation interpolation, room spatialization, bus pan, mixer geometry, or audible routing behavior changed.
+
+**Validation.** Focused track-agent regression passed **2/2**. Focused backend mixer/routing regression (`test_track_agent_operations.py`, `test_mixer_effects.py`, `test_bus_routing.py`, `test_freeze_bounce.py`, `test_stem_export.py`, `test_conflict_safe_project_save.py`) passed **67/67**. Production-browser `tests/test_bus_routing_e2e.py` passed **1/1**. Frontend Node suite passed **104/104**; TypeScript and production Vite build passed with unchanged bundle `dist/assets/index-CKRXM0wm.js`. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This slice covers static source-track pan only. It does not redesign mix automation lane ranges or add a broad schema hardening pass for every expressive automation field; that remains an explicitly bounded audit question rather than claimed parity. Browser evidence does not measure physical audio-device output or ACE proprietary panner taper beyond the already documented WebAudio-style law.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete.

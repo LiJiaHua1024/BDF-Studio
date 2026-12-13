@@ -795,7 +795,7 @@ class Track(BaseModel):
     mute: bool = False
     solo: bool = False
     volume: float = Field(default=0.8, ge=0.0, le=2.0)
-    pan: float = 0.0
+    pan: float = Field(default=0.0, ge=-1.0, le=1.0)
     # Post-fader direct output target: exactly "master" or one Project.buses id.
     # Sends are additive post-insert/post-fader/post-pan stereo taps.
     output_target: str = "master"

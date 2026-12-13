@@ -34,6 +34,9 @@ def test_update_duplicate_reorder_delete_track_semantics(tmp_path):
     for invalid_volume in (-0.01, 2.01, float("nan"), float("inf")):
         with pytest.raises(ValueError, match="volume"):
             type(track).model_validate({**track.model_dump(mode="json"), "volume": invalid_volume})
+    for invalid_pan in (-1.01, 1.01, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="pan"):
+            type(track).model_validate({**track.model_dump(mode="json"), "pan": invalid_pan})
     with pytest.raises(ValueError, match="midi_channel"):
         editing.update_track(project, track.id, {"midi_channel": 16})
     with pytest.raises(ValueError, match="midi_input_channel"):
