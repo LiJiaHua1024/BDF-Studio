@@ -928,6 +928,54 @@ export interface SystemUpdateCheckState {
   error?: string | null
 }
 
+export interface HandoffSettings {
+  enabled: boolean
+  directory: string
+  auto_mirror_renders: boolean
+  auto_mirror_exports: boolean
+  watch_enabled: boolean
+  settings_error?: string
+}
+
+export interface HandoffHotfolderItem {
+  path: string
+  file_name: string
+  size: number
+  action: string
+  message: string
+  detected_at?: number
+}
+
+export interface HandoffEvent {
+  type: string
+  time: number
+  payload: Record<string, unknown>
+}
+
+export interface HandoffStatus {
+  settings: HandoffSettings
+  directory_valid: boolean
+  directory_error: string
+  watcher_running: boolean
+  events: HandoffEvent[]
+  recent_hotfolder: HandoffHotfolderItem[]
+  truth_boundary: string
+}
+
+export interface HandoffArtifact {
+  root?: string
+  directory?: string
+  primary_path: string
+  primary_url?: string
+  files: { role: string; path: string; file_name: string; size: number; mtime_ns?: number; sha256: string }[]
+  manifest_path?: string
+  zip_path?: string
+  copied?: boolean
+  mirrored_at?: number
+  kind?: string
+  truth_boundary?: string
+}
+
 export interface DesktopCapabilities {
   desktop_mode: boolean
   backend: string

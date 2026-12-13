@@ -1317,3 +1317,68 @@
   border-left: 2px solid #4ade80;
   padding-left: 6px;
 }
+
+.midi-clock-toggle {
+  min-width: 54px;
+  gap: 4px;
+  font-size: 8.5px;
+  letter-spacing: 0.02em;
+}
+
+.midi-clock-toggle .midi-clock-label {
+  font-weight: 700;
+}
+
+.midi-clock-toggle .midi-clock-summary {
+  max-width: 48px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.82;
+}
+
+.midi-clock-toggle.clock-driven {
+  box-shadow: 0 0 0 1px rgb(105 211 255 / 0.34), 0 0 10px rgb(105 211 255 / 0.18);
+}
+
+.midi-clock-popover {
+  width: 292px;
+}
+
+.midi-clock-enable-row,
+.midi-clock-input-row {
+  grid-template-columns: 96px 1fr !important;
+}
+
+.midi-clock-status {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 9px;
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid #30384f;
+  border-radius: 7px;
+  background: rgb(0 0 0 / 0.18);
+  font-size: 10.5px;
+}
+
+.midi-clock-status strong {
+  color: #eaf4ff;
+}
+
+.midi-clock-degraded {
+  margin: 6px 0;
+  color: #d5a96f;
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+@media (max-width: 1450px) {
+  .midi-clock-toggle {
+    min-width: 42px;
+  }
+
+  .midi-clock-toggle .midi-clock-summary {
+    display: none;
+  }
+}

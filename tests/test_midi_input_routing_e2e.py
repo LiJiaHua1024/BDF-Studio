@@ -111,10 +111,10 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             page.screenshot(path=str(ARTIFACTS / "01_midi_input_routing.png"))
 
             # Undo/redo are real project operations even when initiated from the toolbar.
-            page.locator('button[title="Undo Ctrl+Z"]').click()
+            page.locator('button[aria-label="Undo"]').click()
             page.wait_for_timeout(500)
             assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_device_id"] is None
-            page.locator('button[title^="Redo"]').click()
+            page.locator('button[aria-label="Redo"]').click()
             page.wait_for_timeout(700)
             assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_device_id"] == "dev-a"
 
@@ -170,11 +170,11 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             mode_select.select_option(value="polyphonic")
             page.wait_for_timeout(850)
             assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_mode"] == "polyphonic"
-            page.locator('button[title="Undo Ctrl+Z"]').click()
+            page.locator('button[aria-label="Undo"]').click()
             page.wait_for_timeout(600)
             assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_mode"] == "monophonic"
             assert mode_select.input_value() == "monophonic"
-            page.locator('button[title^="Redo"]').click()
+            page.locator('button[aria-label="Redo"]').click()
             page.wait_for_timeout(700)
             assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_mode"] == "polyphonic"
             assert mode_select.input_value() == "polyphonic"

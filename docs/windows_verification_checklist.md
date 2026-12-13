@@ -748,3 +748,56 @@ Status: **Implemented on `feat/v03-desktop-and-parity`; not manually verified wi
 - Exported before/after WAVs plus measurement notes proving real offline DSP for each insert position; include exact plug-in parameter snapshots.
 - `data\logs\openace.log`, browser/WebView console output, and server tracebacks for any failed plug-in. Save scan JSON/capabilities JSON alongside the recording.
 - A clear statement of which plug-ins were proprietary versus open-source and their licenses. Linux CI fixture evidence must not be cited as real Windows `.vst3` evidence; macOS AU requires a separate real-macOS checklist/pass.
+
+## M5.2 — external DAW handoff, hotfolder watching, and Web MIDI Clock
+
+Status: **Implemented on `feat/v03-desktop-and-parity`; not manually verified on Windows/WebView2, with physical MIDI hardware, or inside a real third-party DAW yet.** Linux validation used production Chromium, deterministic injected Web MIDI messages, temporary local audio/MIDI fixtures, and validation-only static ffmpeg/ffprobe. It did **not** prove Windows WebView2 DataTransfer drag-out, native folder-dialog/Reveal shell behavior, physical MIDI device timing, or Reaper/Cubase/FL Studio/Logic import compatibility.
+
+### Handoff directory, package, and clip-artifact pass
+
+1. Start the Windows desktop build and open Export → **DAW Handoff**. Use the native **Browse…** folder chooser to select a new empty folder on a normal user-writable drive.
+   - Expected: the chooser is a real native folder dialog, cancellation does not change settings, and the selected absolute path persists after restarting OpenACE. Browser/manual path entry still works truthfully when native browsing is unavailable.
+2. Try invalid directories: a relative path, URL-like path, file path, nonexistent path, overly long path, system root such as `C:\` or `C:\Windows`, and a path containing NUL if the UI/API permits it.
+   - Expected: every invalid path is rejected with an actionable error; `data\handoff_settings.json` is not corrupted and no watcher starts for an invalid directory.
+3. Enable the handoff directory and click **Handoff project package** on a non-silent project containing vocals, MIDI material, lyrics, audio, and—if available—a video clip.
+   - Expected: one `<Project>_handoff` folder appears containing a real offline master WAV, project `.mid`, `.lrc`, and `handoff_manifest.json`. The manifest hashes/sizes match the files; timing/tempo metadata is present; no `.tmp`/partial files remain. The WAV is the real offline master mixdown, not merely copied source audio.
+4. Prepare a stems ZIP and a latest rendered vocal. Then prepare one audio clip with trim/gain/manual fades and, if possible, a same-track overlap; one MIDI clip; one clip-local rendered vocal; and one video clip.
+   - Expected: the audio artifact contains only the visible clip slice with clip gain/fades/automatic overlap envelopes. It must **not** contain track inserts, room effect, fader/pan, sends, bus, or master processing. Warped clips must come from the already rendered warp proxy. MIDI remains at project-timeline positions and disabled explicit clips still export their notes. Rendered-vocal copy fails loudly when no completed PCM exists. Video copy is source media only and does not claim baked trim/transform/timeline placement.
+5. Use **Copy real path**, paste into Explorer/another application, and use **Reveal** for both the folder and an artifact.
+   - Expected: the clipboard receives the exact absolute local path and Explorer opens/selects the real file or folder. Failure must be visible; copy remains the fallback.
+6. Attempt to drag the artifact link into Explorer and into at least one installed DAW.
+   - Expected: HTML5 `DownloadURL` drag-out is best-effort and host-dependent. If WebView2/Windows or the DAW ignores it, OpenACE must not report drag success; Reveal/copy path remain the truthful fallback. Record exactly which targets accepted or rejected the drag.
+
+### Render/export mirroring and hotfolder pass
+
+1. Enable **Mirror completed vocal renders** and **Mirror WAV/stem exports**. Complete a real vocal render and a normal master WAV/stems ZIP export.
+   - Expected: semantic latest-output files appear atomically in the handoff folder with adjacent `.handoff.json` metadata. The original render/export completes normally even if the handoff directory later becomes unwritable; the failure is reported as a handoff event and does not silently invalidate the render/export.
+2. Enable **Watch hotfolder (notification only)** before putting any audio in the folder, then restart OpenACE.
+   - Expected: initial existing contents establish a baseline and do not flood the UI. The watcher is off unless explicitly enabled.
+3. Copy a new WAV/MP3/FLAC into the folder from Explorer or another DAW. Also test a partially copied `.part`/`.tmp` file, a hidden file, a non-audio file, a nested file within depth two, and a file that continues changing size.
+   - Expected: only stable supported audio produces one SSE/UI notification after repeated stable scans. Temporary/hidden/non-audio files are ignored, scanning is bounded/nonblocking, and nothing is imported or added to the project automatically.
+4. Click **Import at playhead** for the incoming hint.
+   - Expected: this explicit click is the only project-mutating import path; the clip lands at the playhead through the real audio-import pipeline. In desktop mode the native local-file atom is used rather than pretending browser drag semantics occurred.
+5. Confirm OpenACE-written mirrors/package audio are not re-reported as external incoming audio on later scans. If a false positive appears, preserve the folder contents and metadata sidecars as diagnostic evidence.
+
+### Physical MIDI Clock / DAW transport-following pass
+
+1. Connect a real MIDI interface or controller capable of sending MIDI Clock, Start, Continue, Stop, and Song Position Pointer. On Windows, verify the device appears in the Web MIDI implementation used by WebView2; if WebView2 does not expose it, record that host limitation rather than treating it as an OpenACE sync failure.
+2. Open the transport **CLK** popover without enabling sync.
+   - Expected: unsupported Web MIDI or zero inputs produce explanatory degraded copy and normal OpenACE playback remains unaffected. Enabling sync is manual; it never turns on silently.
+3. Select the specific input rather than Any where possible. Start the external clock at a tempo different from the OpenACE project tempo.
+   - Expected: `0xFA` Start seeks OpenACE to song start before playback; `0xFB` Continue resumes from the stopped external position; `0xFC` stops truthfully; 24-PPQN pulses advance the external musical reference. OpenACE project BPM/tempo-map data must remain unchanged before/during/after sync.
+4. Run for at least two minutes at a stable external tempo, then change tempo gradually and abruptly.
+   - Expected: tempo estimation is bounded/smoothed; long-term drift is corrected only through bounded rate-limited seeks. Already-rendered audio is not time-stretched or repitched. The popover truthfully exposes running/clock-driven state, estimated BPM, drift, and corrective-seek count.
+5. Send Song Position Pointer positions, including zero and a nonzero bar position.
+   - Expected: SPP is interpreted in sixteenth-note MIDI beats and the next Start/Continue anchors at the corresponding project tick where representable. No project tempo or note data is rewritten.
+6. Import the handoff WAV/MIDI/LRC package and at least one clip artifact into a real DAW.
+   - Expected: document the exact DAW/version and what aligned correctly. MIDI project-timeline positions, tempo events, lyrics, WAV duration/sample rate, and clip slice boundaries should be inspected. Any DAW-specific import interpretation is a host limitation/remaining gap, not silent OpenACE parity.
+
+### Windows diagnostic evidence to collect for M5.2
+
+- Windows version/build, WebView2 Runtime version, OpenACE commit/artifact hash, MIDI interface/device/driver names, DAW names/versions, monitor DPI, and whether the test ran in desktop or browser mode.
+- Screen recording of native folder selection, invalid-path rejection, package/stems/vocal/clip preparation, copy/Reveal, attempted drag-out success/failure, watcher notification, explicit import, and Chinese/narrow layout.
+- The generated handoff folder tree, manifest, metadata sidecars, hashes, and at least one pair of source/artifact audio measurements proving exact visible-slice duration and envelope behavior.
+- Screen recording or MIDI monitor log showing physical Start/Continue/Stop/SPP/Clock messages, OpenACE transport position, estimated BPM/drift/correction count, unchanged project tempo data, and stop behavior.
+- `data\logs\openace.log`, WebView console output, and any scan/mirror errors. Clearly label injected-browser-message Linux evidence as distinct from physical MIDI hardware and real DAW ingestion evidence.

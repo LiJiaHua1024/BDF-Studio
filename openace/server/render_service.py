@@ -664,6 +664,15 @@ class RenderService:
     def _publish_job(self, job: RenderJob) -> None:
         self._persist_jobs()
         event_bus.publish("render_job", job.model_dump(mode="json"))
+        if job.status == RenderJobStatus.COMPLETED and job.output_path:
+            callback = getattr(self, "completed_render_output_callback", None)
+            if callable(callback):
+                try:
+                    callback(job)
+                except Exception:
+                    # Handoff mirroring is strictly best-effort: a sync-directory
+                    # failure must never alter or invalidate the completed render.
+                    pass
 
     def _publish_project(self, project: Project) -> None:
         event_bus.publish(

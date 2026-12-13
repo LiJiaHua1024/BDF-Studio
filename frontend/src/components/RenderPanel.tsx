@@ -12,6 +12,7 @@ import { classifyRenderFailure, preferredDefaultVoiceForTrack } from '../vocalGu
 import { DawCheckbox, DawSelect, DawSlider } from './daw'
 import type { StudioDrawerTab } from './StudioDock'
 import SystemDiagnosticsPanel from './SystemDiagnosticsPanel'
+import HandoffPanel from './HandoffPanel'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, revealDesktopPath, saveDesktopFileDialog } from '../desktopBridge'
 
 interface Props {
@@ -2492,6 +2493,9 @@ function RenderPanel(props: Props) {
         {exportRangeMode === 'loop' && !playbackLoop && <div className="export-range-hint warning">{t('No valid playback loop range is saved in this project.')}</div>}
         {exportRangeMode === 'arrangement' && arrangementScoreRange && <div className="export-range-hint">{t("MIDI/UFDATA export ticks {start}–{end} from the arrangement marquee selection, restricted to its {count} selected score track(s). Overlapping notes/clips are cut and shifted to zero under OpenACE's documented interpretation; audio, karaoke, and project interchange exports remain full-length because ACE does not document exact selection semantics for them.", { start: arrangementScoreRange.start, end: arrangementScoreRange.end, count: props.arrangementScoreSelection?.trackIds.length || 0 })}</div>}
         {exportRangeMode === 'arrangement' && !arrangementScoreRange && <div className="export-range-hint warning">{t('No active arrangement score selection. Drag a marquee across vocal or MIDI score clips first.')}</div>}
+        <div className="handoff-export-section">
+          <HandoffPanel project={props.project} playheadTicks={props.playheadTicks} />
+        </div>
         {videoClip && (
           <div className="video-export-editor">
             <div className="panel-subtitle">{t('Export Video')}</div>

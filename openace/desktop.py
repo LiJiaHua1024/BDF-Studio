@@ -748,6 +748,9 @@ class DesktopBridge:
     def open_file_dialog(self, options: dict[str, Any] | None = None) -> dict[str, Any]:
         return self._manager.open_file_dialog(options, window=self._window)
 
+    def open_folder_dialog(self, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._manager.open_folder_dialog(options, window=self._window)
+
     def save_file_dialog(self, options: dict[str, Any] | None = None) -> dict[str, Any]:
         return self._manager.save_file_dialog(options, window=self._window)
 
@@ -1180,7 +1183,7 @@ class DesktopWindowManager:
         }
 
     def _file_dialog_type(self, name: str, fallback: int) -> int:
-        webview_module = self._webview
+        webview_module = getattr(self, "_webview", None)
         enum = getattr(webview_module, "FileDialog", None) if webview_module is not None else None
         value = getattr(enum, name, fallback)
         try:
@@ -1190,6 +1193,9 @@ class DesktopWindowManager:
 
     def open_file_dialog(self, options: dict[str, Any] | None = None, *, window: Any | None = None) -> dict[str, Any]:
         return self._create_file_dialog(self._file_dialog_type("OPEN", 10), options, window=window)
+
+    def open_folder_dialog(self, options: dict[str, Any] | None = None, *, window: Any | None = None) -> dict[str, Any]:
+        return self._create_file_dialog(self._file_dialog_type("FOLDER", 20), options, window=window)
 
     def save_file_dialog(self, options: dict[str, Any] | None = None, *, window: Any | None = None) -> dict[str, Any]:
         return self._create_file_dialog(self._file_dialog_type("SAVE", 30), options, window=window)

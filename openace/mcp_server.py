@@ -4,6 +4,8 @@ import argparse
 import asyncio
 import json
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from openace.core import editing
@@ -52,6 +54,13 @@ from openace.core.fx_library import (
     rename_user_chain,
     save_user_chain,
     set_effect_like,
+)
+from openace.core.handoff import (
+    HandoffService,
+    export_handoff_package,
+    prepare_clip_handoff,
+    prepare_rendered_vocal_track,
+    prepare_stems_handoff,
 )
 from openace.core.harmony import create_harmony_track
 from openace.core.instrument_library import InstrumentLibrary
@@ -196,8 +205,70 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("OPENACE_DATA_DIR", ROOT / "data"))
 store = ProjectStore(DATA / "projects")
 render_service = RenderService(store, DATA / "renders")
+handoff_service = HandoffService(DATA, background_watcher=False)
 template_library = LocalTemplateLibrary(DATA / "templates", DATA / "template_instances")
 sample_library = LocalSampleLibrary(DATA / "samples")
+render_handoff_mirrors: dict[str, dict] = {}
+render_handoff_mirror_futures = {}
+render_handoff_state_lock = threading.Lock()
+render_handoff_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="openace-mcp-handoff-mirror")
+
+
+def _perform_completed_render_mirror(job) -> None:
+    try:
+        artifact = handoff_service.mirror_completed_render(job, store.get(job.project_id))
+        if artifact:
+            with render_handoff_state_lock:
+                if len(render_handoff_mirrors) >= 64:
+                    render_handoff_mirrors.pop(next(iter(render_handoff_mirrors)))
+                render_handoff_mirrors[job.id] = {"ok": True, "artifact": artifact}
+    except Exception as exc:
+        handoff_service.record_error("mirror_render", exc)
+        with render_handoff_state_lock:
+            if len(render_handoff_mirrors) >= 64:
+                render_handoff_mirrors.pop(next(iter(render_handoff_mirrors)))
+            render_handoff_mirrors[job.id] = {"ok": False, "operation": "mirror_render", "error": str(exc)}
+
+
+def _mirror_completed_render_job(job) -> None:
+    # The completion hook runs inside the MCP event loop. Perform file copying in
+    # one bounded worker and let render-tool responses await that worker without
+    # blocking other MCP traffic.
+    snapshot = job.model_copy(deep=True)
+    with render_handoff_state_lock:
+        if len(render_handoff_mirror_futures) >= 64:
+            render_handoff_mirror_futures.pop(next(iter(render_handoff_mirror_futures)))
+        render_handoff_mirror_futures[job.id] = render_handoff_executor.submit(_perform_completed_render_mirror, snapshot)
+
+
+render_service.completed_render_output_callback = _mirror_completed_render_job
+
+
+async def render_job_payload(result) -> dict:
+    payload = result.model_dump(mode="json")
+    with render_handoff_state_lock:
+        future = render_handoff_mirror_futures.pop(result.id, None)
+    if future is not None:
+        try:
+            await asyncio.wrap_future(future)
+        except Exception as exc:
+            render_handoff_mirrors[result.id] = {"ok": False, "operation": "mirror_render", "error": str(exc)}
+    with render_handoff_state_lock:
+        mirror = render_handoff_mirrors.pop(result.id, None)
+    if mirror:
+        payload["handoff_mirror"] = mirror
+    return payload
+
+
+def mirror_export_to_handoff(project, output: Path, fmt: str) -> dict | None:
+    if fmt not in {"wav", "stems"}:
+        return None
+    try:
+        artifact = handoff_service.mirror_export_file(project, output, fmt)
+    except Exception as exc:
+        handoff_service.record_error("mirror_export", exc)
+        return {"ok": False, "operation": "mirror_export", "error": str(exc)}
+    return {"ok": True, "artifact": artifact} if artifact else None
 
 
 def notify_web(project) -> None:
@@ -1072,7 +1143,7 @@ async def render_vocal(project_id: str, track_id: str) -> str:
     job = render_service.create_job(project_id, RenderMode.SVS_SCORE, track_id)
     result = await render_service.run_vocal_render(job.id)
     notify_web(store.get(project_id))
-    return dumps(result.model_dump(mode="json"))
+    return dumps(await render_job_payload(result))
 
 
 async def vocal2bgm(project_id: str, source_audio: str = "", caption: str = "professional instrumental accompaniment", track_id: str = "", clip_id: str = "", music_track_classes: list[str] | None = None) -> str:
@@ -1128,7 +1199,7 @@ async def extract_stem(project_id: str, music_track: str, source_audio: str = ""
     job = render_service.create_job(project_id, RenderMode.EXTRACT_STEM, track_id or None, source_audio=source_audio or None, caption="", clip_id=clip_id or None, music_track=music_track)
     result = await render_service.run_music_generation(job.id, source_audio, "")
     notify_web(store.get(project_id))
-    return dumps(result.model_dump(mode="json"))
+    return dumps(await render_job_payload(result))
 
 
 async def cover_generate(project_id: str, source_audio: str = "", caption: str = "faithful musical cover", cover_strength: float = 1.0, track_id: str = "", clip_id: str = "", lyrics: str = "") -> str:
@@ -1253,7 +1324,7 @@ async def separate_stems(project_id: str, source_audio: str = "", clip_id: str =
     job = render_service.create_job(project_id, RenderMode.SEPARATE, source_audio=source_audio or None, clip_id=clip_id or None)
     result = await render_service.run_separation(job.id, source_audio)
     notify_web(store.get(project_id))
-    return dumps(result.model_dump(mode="json"))
+    return dumps(await render_job_payload(result))
 
 
 async def svc_convert(project_id: str, source_audio: str, reference_voice: str, clip_id: str = "", pitch_shift: int = 0, auto_shift: bool = False) -> str:
@@ -1261,7 +1332,7 @@ async def svc_convert(project_id: str, source_audio: str, reference_voice: str, 
     job = render_service.create_job(project_id, RenderMode.SVC, source_audio=source_audio, reference_voice=reference_voice, clip_id=clip_id or None, pitch_shift=pitch_shift, auto_shift=auto_shift)
     result = await render_service.run_svc(job.id, source_audio, reference_voice)
     notify_web(store.get(project_id))
-    return dumps(result.model_dump(mode="json"))
+    return dumps(await render_job_payload(result))
 
 
 def cancel_render_job(job_id: str) -> str:
@@ -1321,7 +1392,11 @@ def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int
         export_midi(slice_project_score_range(project, start, end, track_ids=selected_track_ids) if start is not None else project, output)
     else:
         exporters[fmt](project, output)
-    return dumps({"output": str(output), "bytes": output.stat().st_size})
+    mirror = mirror_export_to_handoff(project, output, fmt)
+    payload = {"output": str(output), "bytes": output.stat().st_size}
+    if mirror is not None:
+        payload["handoff_mirror"] = mirror
+    return dumps(payload)
 
 
 def export_video(
@@ -2090,6 +2165,66 @@ def system_diagnostics() -> str:
     return dumps(collect_runtime_diagnostics(data_dir=DATA))
 
 
+def notify_handoff_settings() -> None:
+    try:
+        import urllib.request
+
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/handoff-settings-updated", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
+def handoff_status() -> str:
+    return json.dumps(handoff_service.status(), ensure_ascii=False)
+
+
+def configure_handoff(directory: str | None = None, enabled: bool | None = None, watch_enabled: bool | None = None, auto_mirror_renders: bool | None = None, auto_mirror_exports: bool | None = None) -> str:
+    patch = {}
+    if directory is not None:
+        patch["directory"] = directory
+    if enabled is not None:
+        patch["enabled"] = enabled
+    if watch_enabled is not None:
+        patch["watch_enabled"] = watch_enabled
+    if auto_mirror_renders is not None:
+        patch["auto_mirror_renders"] = auto_mirror_renders
+    if auto_mirror_exports is not None:
+        patch["auto_mirror_exports"] = auto_mirror_exports
+    settings = handoff_service.update_settings(patch)
+    notify_handoff_settings()
+    return json.dumps({"ok": True, "settings": settings, "status": handoff_service.status()}, ensure_ascii=False)
+
+
+def scan_handoff_hotfolder() -> str:
+    return json.dumps({"ok": True, "detected": handoff_service.scan_once(strict=True), "status": handoff_service.status()}, ensure_ascii=False)
+
+
+def _handoff_root() -> Path:
+    root = handoff_service.configured_directory()
+    if root is None:
+        raise ValueError("configure and enable a handoff directory first")
+    return root
+
+
+def export_handoff_package_tool(project_id: str) -> str:
+    return json.dumps(export_handoff_package(store.get(project_id), _handoff_root()), ensure_ascii=False)
+
+
+def prepare_handoff_stems(project_id: str) -> str:
+    return json.dumps(prepare_stems_handoff(store.get(project_id), _handoff_root()), ensure_ascii=False)
+
+
+def prepare_handoff_rendered_vocal(project_id: str, track_id: str) -> str:
+    return json.dumps(prepare_rendered_vocal_track(store.get(project_id), track_id, _handoff_root()), ensure_ascii=False)
+
+
+def prepare_handoff_clip(project_id: str, track_id: str, kind: str, clip_id: str) -> str:
+    if kind not in {"audio", "midi", "vocal", "video"}:
+        raise ValueError("handoff clip kind must be audio, midi, vocal, or video")
+    return json.dumps(prepare_clip_handoff(store.get(project_id), track_id, kind, clip_id, _handoff_root()), ensure_ascii=False)
+
+
 def build_mcp_server():
     try:
         from mcp.server.fastmcp import FastMCP
@@ -2255,6 +2390,13 @@ def build_mcp_server():
     mcp.tool()(import_arrangement_files_into_project)
     mcp.tool()(import_musicxml_project)
     mcp.tool()(import_ufdata_project)
+    mcp.tool()(handoff_status)
+    mcp.tool()(configure_handoff)
+    mcp.tool()(scan_handoff_hotfolder)
+    mcp.tool()(export_handoff_package_tool)
+    mcp.tool()(prepare_handoff_stems)
+    mcp.tool()(prepare_handoff_rendered_vocal)
+    mcp.tool()(prepare_handoff_clip)
     mcp.tool()(system_diagnostics)
     return mcp
 

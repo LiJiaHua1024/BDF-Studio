@@ -32,6 +32,7 @@ import { tr, useI18n } from './i18n'
 import { videoTrack } from './video'
 import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
 import { frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
+import { beginMidiClockTransport, clockReferenceTicks, correctiveMidiClockSeek, createMidiClockState, midiClockStatusSnapshot, observeMidiClockPulse, resetMidiClockTransport, songPositionTicks, stopMidiClockTransport, type MidiClockStatusSnapshot } from './midiClock'
 import { createStudioSyncChannel, desktopSessionToken, isDesktopWebView, openSubWindow, parseSubWindowParams, resolveDesktopClose, shouldSuppressDesktopShortcut, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
 import { FIRST_RUN_WELCOME_DISMISSED_KEY, isBlankDefaultProject, shouldShowFirstRunTemplateWizard, builtinTemplateName } from './welcomeTemplates'
 import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from './shortcuts'
@@ -1040,6 +1041,10 @@ export default function App() {
   const [virtualKeyboardVelocity, setVirtualKeyboardVelocity] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_velocity') || 96))
   const [midiRecording, setMidiRecording] = useState(false)
   const [midiInputDevices, setMidiInputDevices] = useState<{ id: string; name: string }[]>([])
+  const [midiClockEnabled, setMidiClockEnabled] = useState(() => window.localStorage.getItem('openace_midi_clock_enabled') === 'on')
+  const [midiClockInputId, setMidiClockInputId] = useState(() => window.localStorage.getItem('openace_midi_clock_input') || '')
+  const [midiClockStatus, setMidiClockStatus] = useState<MidiClockStatusSnapshot>(() => midiClockStatusSnapshot(createMidiClockState()))
+  const [handoffExternalAudioHint, setHandoffExternalAudioHint] = useState<{ fileName: string; path: string; receivedAt: number } | null>(null)
   const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('openace_mixer_open') === 'on')
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([])
   const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
@@ -1086,8 +1091,16 @@ export default function App() {
   const playbackRecoveryInFlight = useRef(false)
   const playbackRecoveryAttempts = useRef(0)
   const playbackRecoveryGeneration = useRef(0)
-  const playToggleRef = useRef<(() => void) | null>(null)
+  const playToggleRef = useRef<((continueFromPause?: boolean) => void) | null>(null)
+  const seekTransportRef = useRef<((ticks: number) => void) | null>(null)
   const playbackAnchorTicksRef = useRef<number | null>(null)
+  const midiClockRef = useRef(createMidiClockState())
+  const midiClockEnabledRef = useRef(midiClockEnabled)
+  const midiClockInputIdRef = useRef(midiClockInputId)
+  const playingRef = useRef(playing)
+  const playheadTicksRef = useRef(playheadTicks)
+  playingRef.current = playing
+  playheadTicksRef.current = playheadTicks
   loopRangeRef.current = loopRange
   loopEnabledRef.current = loopEnabled
 
@@ -1398,6 +1411,19 @@ export default function App() {
     source.addEventListener('voice_library', () => {
       api.listVoices().then(setDefaultVoices).catch(() => {})
     })
+    source.addEventListener('handoff', event => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data)
+        const handoffEvent = data.payload || data
+        if (handoffEvent?.type === 'external_audio' && handoffEvent.payload?.file_name) {
+          setHandoffExternalAudioHint({
+            fileName: String(handoffEvent.payload.file_name),
+            path: String(handoffEvent.payload.path || ''),
+            receivedAt: Date.now(),
+          })
+        }
+      } catch {}
+    })
     source.addEventListener('desktop_windows', event => {
       try {
         const data = JSON.parse((event as MessageEvent).data)
@@ -1408,6 +1434,12 @@ export default function App() {
     })
     return () => source.close()
   }, [setProjectRef, applyLoopFromProject])
+
+  useEffect(() => {
+    if (!handoffExternalAudioHint) return
+    const timeout = window.setTimeout(() => setHandoffExternalAudioHint(null), 12000)
+    return () => window.clearTimeout(timeout)
+  }, [handoffExternalAudioHint])
 
   useEffect(() => {
     const channel = createStudioSyncChannel()
@@ -3586,6 +3618,8 @@ export default function App() {
     void schedulePlayback(current, target)
   }, [playing, schedulePlayback, stopPlaybackAudio, selectedVocalClipId])
 
+  seekTransportRef.current = seekTransport
+
   useEffect(() => {
     if (!playing || !project) {
       playbackSnapshotRef.current = ''
@@ -3849,7 +3883,7 @@ export default function App() {
     }
   }, [project, playing, playheadTicks, schedulePlayback, stopPlaybackAudio, capMetronomeSessionsAt, clearMetronome, commitPendingLoopGraph, discardPendingLoopGraph, invalidatePlaybackOutput, scheduleMetronome, stopActiveSourcesAt])
 
-  playToggleRef.current = () => { void playToggle() }
+  playToggleRef.current = (continueFromPause = false) => { void playToggle(continueFromPause) }
 
   const startAddLayerAudition = useCallback((job: RenderJob) => {
     const current = projectRef.current
@@ -3981,6 +4015,119 @@ export default function App() {
     }
   })
 
+  const publishMidiClockStatus = useCallback(() => {
+    const snapshot = midiClockStatusSnapshot(midiClockRef.current)
+    setMidiClockStatus(snapshot)
+    ;(window as any).__openaceMidiClockStatus = snapshot
+  }, [])
+
+  useEffect(() => {
+    midiClockEnabledRef.current = midiClockEnabled
+    window.localStorage.setItem('openace_midi_clock_enabled', midiClockEnabled ? 'on' : 'off')
+    if (!midiClockEnabled) {
+      resetMidiClockTransport(midiClockRef.current)
+      publishMidiClockStatus()
+    }
+  }, [midiClockEnabled, publishMidiClockStatus])
+
+  useEffect(() => {
+    midiClockInputIdRef.current = midiClockInputId
+    window.localStorage.setItem('openace_midi_clock_input', midiClockInputId)
+    resetMidiClockTransport(midiClockRef.current)
+    publishMidiClockStatus()
+  }, [midiClockInputId, publishMidiClockStatus])
+
+  useEffect(() => {
+    resetMidiClockTransport(midiClockRef.current)
+    publishMidiClockStatus()
+  }, [project?.id, publishMidiClockStatus])
+
+  const transportReferenceSeconds = useCallback((project: Project): number => {
+    if (playingRef.current) {
+      const timingProject = playback.current.timingProject || project
+      const elapsed = playback.current.ctx
+        ? playback.current.ctx.currentTime - playback.current.startContextTime
+        : Math.max(0, (performance.now() - playback.current.startMs) / 1000)
+      return ticksToSeconds(timingProject, playback.current.startTicks) + elapsed
+    }
+    return ticksToSeconds(project, playheadTicksRef.current)
+  }, [])
+
+  const handleMidiClockRealtime = useCallback((status: number, data: Uint8Array | number[], inputId: string, receivedTimeMs?: number) => {
+    if (!midiClockEnabledRef.current) return
+    const selectedInput = midiClockInputIdRef.current
+    if (selectedInput && inputId !== selectedInput) return
+    const project = projectRef.current
+    if (!project) return
+    const clock = midiClockRef.current
+    const nowMs = Number.isFinite(receivedTimeMs) ? Number(receivedTimeMs) : performance.now()
+
+    if (status === 0xf2) {
+      if (data.length < 3) return
+      const midiBeats = ((Number(data[2]) & 0x7f) << 7) | (Number(data[1]) & 0x7f)
+      clock.anchorTicks = songPositionTicks(midiBeats, project.ppq)
+      clock.songPositionPending = true
+      clock.pulses = 0
+      if (clock.running && clock.anchorTicks !== null) {
+        seekTransportRef.current?.(clock.anchorTicks)
+        clock.lastDriftSeconds = 0
+      }
+      publishMidiClockStatus()
+      return
+    }
+
+    if (status === 0xfa || status === 0xfb) {
+      if (clock.running && status === 0xfb) return
+      // MIDI Start is explicitly song-start unless a Song Position Pointer was
+      // just supplied. Continue preserves the external sequence anchor; absent
+      // any external anchor, the first Continue adopts the current OpenACE playhead.
+      const anchor = clock.songPositionPending && clock.anchorTicks !== null
+        ? clock.anchorTicks
+        : status === 0xfa
+          ? 0
+          : (clock.anchorTicks ?? Math.max(0, Math.round(playheadTicksRef.current)))
+      clock.songPositionPending = false
+      beginMidiClockTransport(clock, anchor, nowMs, status === 0xfb)
+      // Start/Continue define the musical anchor before playback begins. Seeking
+      // first is essential when the transport is stopped away from that anchor;
+      // otherwise pressing play would incorrectly reuse the old local playhead.
+      seekTransportRef.current?.(anchor)
+      if (!playingRef.current) playToggleRef.current?.()
+      publishMidiClockStatus()
+      return
+    }
+
+    if (status === 0xfc) {
+      if (!clock.running) return
+      const wasClockDriven = clock.clockDriven
+      clock.anchorTicks = clockReferenceTicks(clock, project.ppq)
+      clock.pulses = 0
+      stopMidiClockTransport(clock)
+      if (wasClockDriven && playingRef.current) playToggleRef.current?.(true)
+      publishMidiClockStatus()
+      return
+    }
+
+    if (status !== 0xf8) return
+    observeMidiClockPulse(clock, nowMs)
+    if (!clock.running) {
+      publishMidiClockStatus()
+      return
+    }
+    const referenceTicks = clockReferenceTicks(clock, project.ppq)
+    const referenceSeconds = ticksToSeconds(project, referenceTicks)
+    const transportSeconds = transportReferenceSeconds(project)
+    const driftSeconds = referenceSeconds - transportSeconds
+    clock.lastDriftSeconds = driftSeconds
+    if (playingRef.current && correctiveMidiClockSeek(driftSeconds, nowMs, clock.lastCorrectionAtMs)) {
+      clock.corrections += 1
+      clock.lastCorrectionAtMs = nowMs
+      seekTransportRef.current?.(referenceTicks)
+      clock.lastDriftSeconds = 0
+    }
+    publishMidiClockStatus()
+  }, [publishMidiClockStatus, transportReferenceSeconds])
+
   useEffect(() => {
     if (!(navigator as any).requestMIDIAccess) return
     let cancelled = false
@@ -3999,7 +4146,13 @@ export default function App() {
       refreshInputs()
       for (const input of access.inputs.values()) {
         input.onmidimessage = (message: any) => {
-          const [status, note, velocity] = message.data || []
+          const data = message.data || []
+          const [status, note, velocity] = data
+          if (!status) return
+          if (status === 0xf2 || status >= 0xf8) {
+            handleMidiClockRealtime(status, data, String(input.id || ''), Number(message.receivedTime))
+            return
+          }
           const command = status & 0xf0
           const channel = status & 0x0f
           const routedTrack = midiMonitorTargetTrack()
@@ -4023,7 +4176,7 @@ export default function App() {
         access.onstatechange = null
       }
     }
-  }, [])
+  }, [handleMidiClockRealtime])
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -4385,6 +4538,12 @@ export default function App() {
         recordingInputDeviceId={isAudioInputTrack(recordingArmTrack) ? audioInputForTrack(recordingArmTrack?.id) : ''}
         recordingInputChannel={isAudioInputTrack(recordingArmTrack) ? audioInputChannelForTrack(recordingArmTrack?.id) : 0}
         onAudioInputRefresh={() => void refreshAudioInputDevices()}
+        midiInputDevices={midiInputDevices}
+        midiClockEnabled={midiClockEnabled}
+        midiClockInputId={midiClockInputId}
+        midiClockStatus={midiClockStatus}
+        onMidiClockEnabledChange={setMidiClockEnabled}
+        onMidiClockInputChange={setMidiClockInputId}
         midiRecording={midiRecording}
         onMidiRecordToggle={toggleMidiRecording}
         virtualKeyboardActive={virtualKeyboardActive}
@@ -4932,6 +5091,13 @@ export default function App() {
         {closePrompt.error && <p className="inline-error" role="alert">{closePrompt.error}</p>}
       </DawModal>
       <ShortcutHelp open={shortcutHelpOpen} onClose={() => setShortcutHelpOpen(false)} />
+      {handoffExternalAudioHint && (
+        <div className="handoff-global-hint" data-testid="handoff-global-hint" role="status" aria-live="polite">
+          <span>{t('Stable external audio detected in the DAW hotfolder: {name}. Nothing was imported automatically.', { name: handoffExternalAudioHint.fileName })}</span>
+          <button type="button" onClick={() => setStudioDrawerTab('export')}>{t('Open Handoff')}</button>
+          <button type="button" aria-label={t('Dismiss hotfolder hint')} onClick={() => setHandoffExternalAudioHint(null)}>×</button>
+        </div>
+      )}
       {error && <div className="error-banner global" onClick={() => setError('')}>{error}</div>}
     </div>
   )

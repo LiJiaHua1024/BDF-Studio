@@ -46,6 +46,7 @@ import { DesktopWindowBrand, DesktopWindowControls, OpenAceMark } from './Deskto
 import { CompactLoudnessMeter } from './LoudnessMeter'
 import LatencyCalibrationWizard, { qualityLabelKey, type LatencyCalibrationMeasurement } from './LatencyCalibrationWizard'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import type { MidiClockStatusSnapshot } from '../midiClock'
 
 interface ProjectSummary { id: string; title: string; bpm?: number; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[] }
 interface Props {
@@ -85,6 +86,12 @@ interface Props {
   recordingInputDeviceId?: string
   recordingInputChannel?: number
   onAudioInputRefresh?(): void
+  midiInputDevices?: { id: string; name: string }[]
+  midiClockEnabled?: boolean
+  midiClockInputId?: string
+  midiClockStatus?: MidiClockStatusSnapshot
+  onMidiClockEnabledChange?(enabled: boolean): void
+  onMidiClockInputChange?(inputId: string): void
   midiRecording?: boolean
   onMidiRecordToggle?(trackIdOverride?: string, punchRange?: { startTicks: number; endTicks: number }): void
   virtualKeyboardActive?: boolean
@@ -317,6 +324,7 @@ export default function TransportBar(props: Props) {
   const [recordElapsed, setRecordElapsed] = useState(0)
   const [recordPrefsOpen, setRecordPrefsOpen] = useState(false)
   const [recordChoiceOpen, setRecordChoiceOpen] = useState(false)
+  const [midiClockOpen, setMidiClockOpen] = useState(false)
   const [preCounting, setPreCounting] = useState(false)
   const [countInBeat, setCountInBeat] = useState('')
   const [preCountBars, setPreCountBars] = useState(() => {
@@ -348,6 +356,8 @@ export default function TransportBar(props: Props) {
   const recordPrefsPopoverRef = useRef<HTMLDivElement | null>(null)
   const recordChoiceTriggerRef = useRef<HTMLButtonElement | null>(null)
   const recordChoicePopoverRef = useRef<HTMLDivElement | null>(null)
+  const midiClockTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const midiClockPopoverRef = useRef<HTMLDivElement | null>(null)
   const midiImportInputRef = useRef<HTMLInputElement | null>(null)
   const templatePackageInputRef = useRef<HTMLInputElement | null>(null)
   const ustxImportInputRef = useRef<HTMLInputElement | null>(null)
@@ -362,6 +372,7 @@ export default function TransportBar(props: Props) {
   useDismissibleLayer(importMenuOpen, () => setImportMenuOpen(false), [importTriggerRef, importMenuRef])
   useDismissibleLayer(recordPrefsOpen, () => setRecordPrefsOpen(false), [recordPrefsTriggerRef, recordPrefsPopoverRef])
   useDismissibleLayer(recordChoiceOpen, () => setRecordChoiceOpen(false), [recordChoiceTriggerRef, recordChoicePopoverRef])
+  useDismissibleLayer(midiClockOpen, () => setMidiClockOpen(false), [midiClockTriggerRef, midiClockPopoverRef])
 
   async function chooseImport(kind: 'midi' | 'ustx' | 'audio') {
     setImportMenuOpen(false)
@@ -915,6 +926,19 @@ export default function TransportBar(props: Props) {
     const matchesFolder = !folderFilter || (item.folders || []).includes(folderFilter)
     return matchesFolder && (!query || item.title.toLowerCase().includes(query) || (item.tags || []).some(tag => tag.toLowerCase().includes(query)) || (item.folders || []).some(folder => folder.toLowerCase().includes(query)))
   })
+  const midiClockEnabled = Boolean(props.midiClockEnabled)
+  const midiClockState = props.midiClockStatus
+  const midiClockSummary = !midiClockEnabled
+    ? t('Off')
+    : midiClockState?.running
+      ? t('Following')
+      : midiClockState?.clockActive
+        ? t('Clock idle')
+        : t('Waiting')
+  const midiClockBpm = midiClockState?.estimatedBpm ? `${midiClockState.estimatedBpm.toFixed(1)} BPM` : t('BPM —')
+  const webMidiSupported = typeof navigator !== 'undefined' && Boolean((navigator as any).requestMIDIAccess)
+  const midiInputCount = (props.midiInputDevices || []).length
+
   const position = measurePosition(props.project, props.playheadTicks)
   const bars = position.bar
   const beats = position.beat
@@ -1251,6 +1275,59 @@ export default function TransportBar(props: Props) {
           <button type="button" className={props.followPlayback ? 'icon-button transport-icon follow-toggle active' : 'icon-button transport-icon follow-toggle'} data-short="Flw" title={t('Follow playhead during playback')} aria-label={t('Follow playhead')} onClick={props.onFollowToggle}>
             <ArrowRightToLine size={13} strokeWidth={1.85} aria-hidden="true" />
           </button>
+          <button
+            type="button"
+            ref={midiClockTriggerRef}
+            data-testid="midi-clock-control"
+            className={`icon-button transport-icon midi-clock-toggle ${midiClockEnabled ? 'active' : ''} ${midiClockState?.clockDriven ? 'clock-driven' : ''}`}
+            title={t('MIDI Clock external sync')}
+            aria-label={t('MIDI Clock external sync')}
+            aria-expanded={midiClockOpen}
+            onClick={() => {
+              setManagerOpen(false)
+              setImportMenuOpen(false)
+              setRecordChoiceOpen(false)
+              setRecordPrefsOpen(false)
+              setMidiClockOpen(open => !open)
+            }}
+          >
+            <span className="midi-clock-label">CLK</span>
+            <span className="midi-clock-summary">{midiClockSummary}</span>
+          </button>
+
+          {midiClockOpen && (
+            <>
+              <div className="recording-prefs-backdrop" onClick={() => setMidiClockOpen(false)} />
+              <div ref={midiClockPopoverRef} className="recording-prefs-popover midi-clock-popover" role="dialog" aria-label={t('MIDI Clock external sync')} onClick={event => event.stopPropagation()}>
+                <div className="popover-header">
+                  <strong>{t('MIDI Clock Sync')}</strong>
+                  <button type="button" className="popover-close" aria-label={t('Close MIDI Clock settings')} onClick={() => setMidiClockOpen(false)}>
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </div>
+                <label className="prefs-row midi-clock-enable-row">
+                  <span>{t('External clock')}</span>
+                  <input data-testid="midi-clock-enabled-toggle" type="checkbox" aria-label={t('Enable MIDI Clock sync')} checked={midiClockEnabled} onChange={event => props.onMidiClockEnabledChange?.(event.target.checked)} />
+                </label>
+                <label className="prefs-row midi-clock-input-row">
+                  <span>{t('Input')}</span>
+                  <select data-testid="midi-clock-input-select" aria-label={t('MIDI Clock input')} value={props.midiClockInputId || ''} onChange={event => props.onMidiClockInputChange?.(event.target.value)}>
+                    <option value="">{t('Any input')}</option>
+                    {(props.midiInputDevices || []).map(input => <option key={input.id} value={input.id}>{input.name}</option>)}
+                  </select>
+                </label>
+                <div className="midi-clock-status" data-testid="midi-clock-status" data-running={midiClockState?.running ? '1' : '0'} data-corrections={midiClockState?.corrections || 0}>
+                  <strong>{midiClockSummary}</strong>
+                  <span>{midiClockBpm}</span>
+                  <span>{t('{count} corrective seek(s)', { count: midiClockState?.corrections || 0 })}</span>
+                  <span>{t('drift {ms}ms', { ms: Math.round((midiClockState?.lastDriftSeconds || 0) * 1000) })}</span>
+                </div>
+                {!webMidiSupported && <p className="midi-clock-degraded">{t('Web MIDI is not available in this browser/host. MIDI Clock sync is disabled, but normal OpenACE playback is unaffected.')}</p>}
+                {webMidiSupported && midiInputCount === 0 && <p className="midi-clock-degraded">{t('No MIDI inputs are currently visible. Connect or enable a clock source; normal OpenACE playback remains unaffected.')}</p>}
+                <p>{t('OpenACE follows MIDI Start/Continue/Stop, Song Position Pointer, and clock pulses. Project tempo data is never rewritten; long-term tempo differences are corrected by bounded seeks no more often than once every 1.2 seconds. Already-rendered audio is not time-stretched to the external tempo.')}</p>
+              </div>
+            </>
+          )}
 
           {recordPrefsOpen && (
             <>

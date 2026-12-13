@@ -3873,6 +3873,24 @@ export default function ArrangementView(props: Props) {
     }
   }
 
+  async function handoffClipToDaw(menuItem: { trackId: string; clipId?: string | null; vocalClipId?: string | null; midiClipId?: string | null }, kind: 'audio' | 'vocal' | 'midi') {
+    const clipId = kind === 'vocal' ? menuItem.vocalClipId : kind === 'midi' ? menuItem.midiClipId : menuItem.clipId
+    if (!clipId) return
+    setClipToolError('')
+    setClipToolNotice('')
+    setClipProcessing(`handoff-${kind}`)
+    try {
+      const result = await api.prepareHandoffClip(props.project.id, menuItem.trackId, kind, clipId)
+      setClipToolNotice(t('Handoff clip written atomically: {name}', { name: result.files.find(file => file.role === 'primary')?.file_name || result.primary_path.split('/').pop() || result.primary_path }))
+      setMenu(null)
+    } catch (error: any) {
+      const raw = error?.message || String(error)
+      setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+    } finally {
+      setClipProcessing('')
+    }
+  }
+
   async function consolidateClips(menuItem: { trackId: string; clipId: string | null }) {
     const items = operationClips(menuItem)
     setClipToolError('')
@@ -4935,7 +4953,7 @@ export default function ArrangementView(props: Props) {
   const vocalArrangementMenu = Boolean(menuTrack && menuTrack.type === 'vocal')
   const vocalClipMenu = Boolean(menu?.vocalClipId)
   const menuWidth = rangeSelection ? 232 : 204
-  const baseMenuHeight = midiArrangementMenu ? (menu?.midiClipId ? 292 : 122) : vocalClipMenu ? 316 : menu?.clipId ? 270 : vocalArrangementMenu ? 100 : 74
+  const baseMenuHeight = midiArrangementMenu ? (menu?.midiClipId ? 318 : 122) : vocalClipMenu ? 342 : menu?.clipId ? 296 : vocalArrangementMenu ? 100 : 74
   const menuHeight = baseMenuHeight + (rangeSelection ? 208 : 0)
   const menuMargin = 4
   const menuLeft = menu ? Math.max(menuMargin, Math.min(menu.x, window.innerWidth - menuWidth - menuMargin)) : 0
@@ -4998,6 +5016,7 @@ export default function ArrangementView(props: Props) {
             {menu.clipId && <button disabled={clipProcessing === 'consolidate'} title={t('Consolidate selected clips independently on their audio/accompaniment tracks into real PCM clips')} onClick={() => void consolidateClips(menu)}>{t('Consolidate')} <span className="shortcut-hint">{bindingHint('arrangement.consolidate')}</span></button>}
             {menu.clipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'replace')}>{t('Bounce clip in place')}</button>}
             {menu.clipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'new_track')}>{t('Bounce clip to new audio track')}</button>}
+            {menu.clipId && <button data-testid="arrangement-handoff-clip" disabled={Boolean(clipProcessing)} onClick={() => void handoffClipToDaw(menu, 'audio')}>{t('Handoff clip to DAW')}</button>}
             {menu.clipId && <button aria-label={t('Copy')} title={`${t('Copy')} — ${bindingHint('arrangement.copy')}`} onClick={() => copyClip(menu)}>{t('Copy')} <span className="shortcut-hint">{bindingHint('arrangement.copy')}</span></button>}
             <button aria-label={t('Paste copied part at cursor')} disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || t('Paste the copied arrangement part as one atomic cross-type operation; Ctrl/⌘+V pastes at the playhead while hovering the arrangement')} onClick={() => void pasteCopiedPart(menu)}>{t('Paste copied part at cursor / keyboard playhead')} <span className="shortcut-hint">Ctrl/⌘+V</span></button>
             <button className="wide-menu-action" disabled={!(props.repaintRange.end > props.repaintRange.start)} onClick={() => { void rippleDeleteSelectedTimeRange() }}>{t('Ripple delete time range')}</button>
@@ -5024,6 +5043,7 @@ export default function ArrangementView(props: Props) {
             <button onClick={() => void toggleVocalClipDisabled(menu)}>{vocalMenuClip(menu)?.clip.disabled ? t('Activate clip') : t('Deactivate clip')}</button>
             {menu.vocalClipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'replace')}>{t('Bounce clip in place')}</button>}
             {menu.vocalClipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'new_track')}>{t('Bounce clip to new audio track')}</button>}
+            {menu.vocalClipId && <button data-testid="arrangement-handoff-clip" disabled={Boolean(clipProcessing)} onClick={() => void handoffClipToDaw(menu, 'vocal')}>{t('Handoff clip to DAW')}</button>}
           </>}
           {midiArrangementMenu && <>
             {menu.midiClipId && <button onClick={() => toggleMidiClipDisabled(menu)}>{midiMenuClip(menu)?.clip.disabled ? t('Enable MIDI clip') : t('Disable MIDI clip')}</button>}
@@ -5033,6 +5053,7 @@ export default function ArrangementView(props: Props) {
             {menu.midiClipId && <button onClick={() => deleteMidiClip(menu)}>{t('Delete MIDI clip')}</button>}
             {menu.midiClipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'replace')}>{t('Bounce clip in place')}</button>}
             {menu.midiClipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'new_track')}>{t('Bounce clip to new audio track')}</button>}
+            {menu.midiClipId && <button data-testid="arrangement-handoff-clip" disabled={Boolean(clipProcessing)} onClick={() => void handoffClipToDaw(menu, 'midi')}>{t('Handoff clip to DAW')}</button>}
             <button className="wide-menu-action" disabled={clipProcessing === 'midi-import'} title={t('Import a MIDI file as clip content at this arrangement position; destination project tempo remains authoritative')} onClick={() => void openMidiClipImport(menu)}>{clipProcessing === 'midi-import' ? t('Importing MIDI…') : t('Import MIDI as clip here')}</button>
           </>}
           {!midiArrangementMenu && menu.clipId && <div className="clip-color-menu" onClick={event => event.stopPropagation()}>

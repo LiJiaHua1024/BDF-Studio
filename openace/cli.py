@@ -54,6 +54,13 @@ from openace.core.fx_library import (
     save_user_chain,
     set_effect_like,
 )
+from openace.core.handoff import (
+    HandoffService,
+    export_handoff_package,
+    prepare_clip_handoff,
+    prepare_rendered_vocal_track,
+    prepare_stems_handoff,
+)
 from openace.core.harmony import create_harmony_track
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.instrument_unison import (
@@ -205,7 +212,22 @@ def emit(value: Any) -> None:
 
 def services() -> tuple[ProjectStore, RenderService]:
     store = ProjectStore(DATA / "projects")
-    return store, RenderService(store, DATA / "renders")
+    service = RenderService(store, DATA / "renders")
+    mirror_results: dict[str, dict] = {}
+
+    def mirror_completed_render(job) -> None:
+        handoff = handoff_service()
+        try:
+            artifact = handoff.mirror_completed_render(job, store.get(job.project_id))
+            if artifact:
+                mirror_results[job.id] = {"ok": True, "artifact": artifact}
+        except Exception as exc:
+            handoff.record_error("mirror_render", exc)
+            mirror_results[job.id] = {"ok": False, "operation": "mirror_render", "error": str(exc)}
+
+    service.completed_render_output_callback = mirror_completed_render
+    service.handoff_mirror_results = mirror_results
+    return store, service
 
 
 def template_library() -> LocalTemplateLibrary:
@@ -214,6 +236,32 @@ def template_library() -> LocalTemplateLibrary:
 
 def sample_library() -> LocalSampleLibrary:
     return LocalSampleLibrary(DATA / "samples")
+
+
+def render_job_payload(result, service: RenderService) -> dict:
+    payload = result.model_dump(mode="json")
+    mirror = getattr(service, "handoff_mirror_results", {}).get(result.id)
+    if mirror:
+        payload["handoff_mirror"] = mirror
+    return payload
+
+
+def handoff_service() -> HandoffService:
+    # CLI processes must not spawn a second long-lived watcher; the server owns
+    # background watching. Manual scan atoms still use the same bounded scanner.
+    return HandoffService(DATA, background_watcher=False)
+
+
+def mirror_export_to_handoff(project, output: Path, fmt: str) -> dict | None:
+    if fmt not in {"wav", "stems"}:
+        return None
+    service = handoff_service()
+    try:
+        artifact = service.mirror_export_file(project, output, fmt)
+    except Exception as exc:
+        service.record_error("mirror_export", exc)
+        return {"ok": False, "operation": "mirror_export", "error": str(exc)}
+    return {"ok": True, "artifact": artifact} if artifact else None
 
 
 def notify_web(project) -> None:
@@ -292,6 +340,63 @@ def json_payload(raw: str):
         # Inline JSON can exceed host filename limits; it is payload text, not a path.
         pass
     return json.loads(raw)
+
+
+def _handoff_directory(service: HandoffService) -> Path:
+    root = service.configured_directory()
+    if root is None:
+        raise ValueError("configure and enable a handoff directory first")
+    return root
+
+
+def notify_handoff_settings() -> None:
+    try:
+        import urllib.request
+
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/handoff-settings-updated", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
+def cmd_handoff(args) -> None:
+    service = handoff_service()
+    action = args.handoff_action
+    if action == "status":
+        emit(service.status())
+        return
+    if action == "configure":
+        patch = {}
+        if args.path is not None:
+            patch["directory"] = args.path
+        if args.enable is not None:
+            patch["enabled"] = args.enable
+        if args.watch_enabled is not None:
+            patch["watch_enabled"] = args.watch_enabled
+        if args.auto_mirror_renders is not None:
+            patch["auto_mirror_renders"] = args.auto_mirror_renders
+        if args.auto_mirror_exports is not None:
+            patch["auto_mirror_exports"] = args.auto_mirror_exports
+        settings = service.update_settings(patch)
+        notify_handoff_settings()
+        emit({"ok": True, "settings": settings, "status": service.status()})
+        return
+    if action == "scan":
+        emit({"ok": True, "detected": service.scan_once(strict=True), "status": service.status()})
+        return
+    store, _ = services()
+    project = store.get(args.project)
+    root = _handoff_directory(service)
+    if action == "package":
+        emit(export_handoff_package(project, root))
+    elif action == "stems":
+        emit(prepare_stems_handoff(project, root))
+    elif action == "rendered-vocal":
+        emit(prepare_rendered_vocal_track(project, args.track, root))
+    elif action == "clip":
+        emit(prepare_clip_handoff(project, args.track, args.kind, args.clip, root))
+    else:
+        raise ValueError(f"unsupported handoff action: {action}")
 
 
 def cmd_create_project(args) -> None:
@@ -940,7 +1045,7 @@ def cmd_render_vocal(args) -> None:
     job = service.create_job(args.project, RenderMode.SVS_SCORE, args.track)
     result = asyncio.run(service.run_vocal_render(job.id))
     notify_web(store.get(args.project))
-    emit(result.model_dump(mode="json"))
+    emit(render_job_payload(result, service))
 
 
 def cmd_vocal2bgm(args) -> None:
@@ -998,7 +1103,7 @@ def cmd_extract_stem(args) -> None:
     job = service.create_job(args.project, RenderMode.EXTRACT_STEM, args.track, source_audio=args.source_audio, caption="", clip_id=args.clip_id, music_track=args.music_track)
     result = asyncio.run(service.run_music_generation(job.id, args.source_audio, ""))
     notify_web(store.get(args.project))
-    emit(result.model_dump(mode="json"))
+    emit(render_job_payload(result, service))
 
 
 def cmd_cover(args) -> None:
@@ -1111,7 +1216,7 @@ def cmd_separate(args) -> None:
     job = service.create_job(args.project, RenderMode.SEPARATE, args.track, source_audio=args.source_audio, clip_id=args.clip_id)
     result = asyncio.run(service.run_separation(job.id, args.source_audio))
     notify_web(store.get(args.project))
-    emit(result.model_dump(mode="json"))
+    emit(render_job_payload(result, service))
 
 
 def cmd_svc(args) -> None:
@@ -1119,7 +1224,7 @@ def cmd_svc(args) -> None:
     job = service.create_job(args.project, RenderMode.SVC, args.track, source_audio=args.source_audio, reference_voice=args.reference_voice, clip_id=args.clip_id, pitch_shift=args.pitch_shift, auto_shift=args.auto_shift)
     result = asyncio.run(service.run_svc(job.id, args.source_audio, args.reference_voice))
     notify_web(store.get(args.project))
-    emit(result.model_dump(mode="json"))
+    emit(render_job_payload(result, service))
 
 
 def server_cancel_job(job_id: str) -> dict | None:
@@ -1220,7 +1325,11 @@ def cmd_export(args) -> None:
         export_project_video(project, output, range_mode=args.video_range_mode, settings=settings, start_ticks=args.start_ticks, end_ticks=args.end_ticks)
     else:
         raise SystemExit(f"unsupported format {args.format}")
-    emit({"output": str(output), "format": args.format, "bytes": output.stat().st_size})
+    mirror = mirror_export_to_handoff(project, output, args.format)
+    payload = {"output": str(output), "format": args.format, "bytes": output.stat().st_size}
+    if mirror is not None:
+        payload["handoff_mirror"] = mirror
+    emit(payload)
 
 
 def cmd_batch_add_notes(args) -> None:
@@ -3023,6 +3132,36 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("path")
     p.add_argument("--title")
     p.set_defaults(func=cmd_import_ufdata)
+
+    p = sub.add_parser("handoff", help="configure and use the external DAW handoff directory")
+    handoff_sub = p.add_subparsers(dest="handoff_action", required=True)
+    hp = handoff_sub.add_parser("status")
+    hp.set_defaults(func=cmd_handoff)
+    hp = handoff_sub.add_parser("configure")
+    hp.add_argument("--path", default=None)
+    hp.add_argument("--enable", action=argparse.BooleanOptionalAction, default=None)
+    hp.add_argument("--watch", dest="watch_enabled", action=argparse.BooleanOptionalAction, default=None)
+    hp.add_argument("--auto-mirror-renders", action=argparse.BooleanOptionalAction, default=None)
+    hp.add_argument("--auto-mirror-exports", action=argparse.BooleanOptionalAction, default=None)
+    hp.set_defaults(func=cmd_handoff)
+    hp = handoff_sub.add_parser("scan")
+    hp.set_defaults(func=cmd_handoff)
+    hp = handoff_sub.add_parser("package")
+    hp.add_argument("project")
+    hp.set_defaults(func=cmd_handoff)
+    hp = handoff_sub.add_parser("stems")
+    hp.add_argument("project")
+    hp.set_defaults(func=cmd_handoff)
+    hp = handoff_sub.add_parser("rendered-vocal")
+    hp.add_argument("project")
+    hp.add_argument("track")
+    hp.set_defaults(func=cmd_handoff)
+    hp = handoff_sub.add_parser("clip")
+    hp.add_argument("project")
+    hp.add_argument("track")
+    hp.add_argument("kind", choices=["audio", "midi", "vocal", "video"])
+    hp.add_argument("clip")
+    hp.set_defaults(func=cmd_handoff)
 
     p = sub.add_parser("export")
     p.add_argument("project")

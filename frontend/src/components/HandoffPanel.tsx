@@ -1,0 +1,364 @@
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { Download, FolderOpen, RefreshCw } from 'lucide-react'
+import { api, importAudioClip } from '../api'
+import { useI18n } from '../i18n'
+import type { HandoffArtifact, HandoffSettings, HandoffStatus, Project } from '../types'
+import { desktopSessionToken, isDesktopWebView, openDesktopFolderDialog, revealDesktopPath } from '../desktopBridge'
+
+interface Props {
+  project: Project
+  playheadTicks: number
+}
+
+interface ClipOption {
+  key: string
+  label: string
+  trackId: string
+  kind: 'audio' | 'midi' | 'vocal' | 'video'
+  clipId: string
+}
+
+function errorText(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error)
+  const detail = raw.match(/"detail":"((?:\\.|[^"])*)"/)?.[1]
+  if (detail) return detail.replace(/\\"/g, '"')
+  return raw.replace(/^\d+:\s*/, '')
+}
+
+function fileStem(path: string): string {
+  const normalized = String(path || '').replace(/\\/g, '/')
+  return normalized.split('/').pop() || normalized
+}
+
+
+function artifactPrimaryFile(artifact: HandoffArtifact): string {
+  const preferred = artifact.files.find(file => file.role === 'master_wav')
+    || artifact.files.find(file => file.path === artifact.primary_path)
+    || artifact.files.find(file => file.role !== 'metadata' && file.role !== 'manifest')
+  return preferred?.path || artifact.primary_path
+}
+
+function audioMimeForName(name: string): string {
+  const suffix = name.split('.').pop()?.toLowerCase() || ''
+  if (suffix === 'wav') return 'audio/wav'
+  if (suffix === 'mp3') return 'audio/mpeg'
+  if (suffix === 'flac') return 'audio/flac'
+  if (suffix === 'ogg') return 'audio/ogg'
+  if (suffix === 'm4a' || suffix === 'aac') return 'audio/aac'
+  return 'application/octet-stream'
+}
+
+function HandoffPanel(props: Props) {
+  const { t } = useI18n()
+  const [status, setStatus] = useState<HandoffStatus | null>(null)
+  const [optimisticSettings, setOptimisticSettings] = useState<Partial<HandoffSettings> | null>(null)
+  const [directoryDraft, setDirectoryDraft] = useState('')
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [artifact, setArtifact] = useState<HandoffArtifact | null>(null)
+  const [vocalTrackId, setVocalTrackId] = useState('')
+  const [clipChoice, setClipChoice] = useState('')
+
+  const refresh = useCallback(async () => {
+    try {
+      const next = await api.handoffStatus()
+      setStatus(next)
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }, [])
+
+  useEffect(() => {
+    void refresh()
+    const events = new EventSource('/api/events')
+    const listener = () => { void refresh() }
+    events.addEventListener('handoff', listener)
+    return () => {
+      events.removeEventListener('handoff', listener)
+      events.close()
+    }
+  }, [refresh])
+
+  useEffect(() => {
+    setDirectoryDraft(status?.settings.directory || '')
+  }, [status?.settings.directory])
+
+  const vocalTracks = useMemo(() => props.project.tracks.filter(track => track.type === 'vocal'), [props.project.tracks])
+  useEffect(() => {
+    if (!vocalTracks.some(track => track.id === vocalTrackId)) setVocalTrackId(vocalTracks[0]?.id || '')
+  }, [vocalTracks, vocalTrackId])
+
+  const clipOptions = useMemo<ClipOption[]>(() => {
+    const rows: ClipOption[] = []
+    for (const track of props.project.tracks) {
+      for (const clip of track.clips || []) {
+        rows.push({ key: `audio|${track.id}|${clip.id}`, label: `${t('Audio')} · ${track.name} · ${clip.label || clip.id}`, trackId: track.id, kind: 'audio', clipId: clip.id })
+      }
+      for (const clip of track.midi_clips || []) {
+        rows.push({ key: `midi|${track.id}|${clip.id}`, label: `MIDI · ${track.name} · ${clip.name || clip.id}`, trackId: track.id, kind: 'midi', clipId: clip.id })
+      }
+      for (const clip of track.vocal_clips || []) {
+        rows.push({ key: `vocal|${track.id}|${clip.id}`, label: `${t('Vocal')} · ${track.name} · ${clip.name || clip.id}`, trackId: track.id, kind: 'vocal', clipId: clip.id })
+      }
+    }
+    const videoClip = props.project.video_track?.clip
+    if (videoClip) rows.push({ key: `video||${videoClip.id}`, label: `${t('Video')} · ${videoClip.label || fileStem(videoClip.path)}`, trackId: '', kind: 'video', clipId: videoClip.id })
+    return rows
+  }, [props.project, t])
+
+  useEffect(() => {
+    if (!clipOptions.some(option => option.key === clipChoice)) setClipChoice(clipOptions[0]?.key || '')
+  }, [clipOptions, clipChoice])
+
+  async function updateSettings(patch: Partial<HandoffSettings>, successMessage = '') {
+    setBusy('settings')
+    setError('')
+    setNotice('')
+    setOptimisticSettings(patch)
+    try {
+      const result = await api.updateHandoffSettings(patch)
+      setStatus(result.status)
+      if (successMessage) setNotice(successMessage)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setOptimisticSettings(null)
+      setBusy('')
+    }
+  }
+
+  async function applyDirectory(directory = directoryDraft) {
+    await updateSettings({ directory: directory.trim() }, t('Handoff folder saved'))
+  }
+
+  async function browseForDirectory() {
+    setBusy('browse')
+    setError('')
+    try {
+      const result = await openDesktopFolderDialog({ directory: directoryDraft || undefined })
+      const path = result?.path || result?.paths?.[0] || ''
+      if (path) {
+        setDirectoryDraft(path)
+        await updateSettings({ directory: path }, t('Handoff folder saved'))
+      } else if (result && result.ok === false && result.error) {
+        setError(result.error)
+      }
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function toggleEnabled(enabled: boolean) {
+    const patch: Partial<HandoffSettings> = { enabled }
+    if (enabled && directoryDraft.trim() && directoryDraft.trim() !== status?.settings.directory) patch.directory = directoryDraft.trim()
+    await updateSettings(patch, enabled ? t('DAW handoff enabled') : t('DAW handoff disabled'))
+  }
+
+  async function revealPathTruthfully(path: string) {
+    setError('')
+    try {
+      const result = await revealDesktopPath(path)
+      if (!result?.ok) throw new Error(result?.error || 'native Reveal is unavailable in this browser/host')
+    } catch (err) {
+      setError(`${t('Reveal in folder failed; copy the visible real path instead.')}: ${errorText(err)}`)
+    }
+  }
+
+  async function copyArtifactPath() {
+    if (!artifact) return
+    setError('')
+    setNotice('')
+    try {
+      await navigator.clipboard.writeText(artifact.primary_path)
+      setNotice(t('Real handoff path copied to the clipboard.'))
+    } catch (err) {
+      setError(`${t('Clipboard copy failed; select and copy the visible path manually.')}: ${errorText(err)}`)
+    }
+  }
+
+  function beginArtifactDrag(event: React.DragEvent<HTMLAnchorElement>) {
+    if (!artifact) return
+    const filePath = artifactPrimaryFile(artifact)
+    const fileName = fileStem(filePath)
+    const downloadUrl = new URL(api.handoffFileUrl(filePath), window.location.href).toString()
+    // HTML5 DownloadURL is the standards-based Chromium drag-out hook. Some
+    // WebView2/host shells ignore it; copy/Reveal remain visible truthful fallbacks.
+    event.dataTransfer.setData('DownloadURL', `${audioMimeForName(fileName)}:${fileName}:${downloadUrl}`)
+    event.dataTransfer.setData('text/plain', artifact.primary_path)
+    event.dataTransfer.setData('text/uri-list', downloadUrl)
+    event.dataTransfer.effectAllowed = 'copy'
+  }
+
+  async function importIncomingAudio(item: HandoffStatus['recent_hotfolder'][number]) {
+    setBusy(`import:${item.path}`)
+    setError('')
+    setNotice('')
+    try {
+      if (isDesktopWebView()) {
+        // Desktop uses the existing validated local-file import atom rather than
+        // round-tripping bytes through a browser File object.
+        await api.importDesktopAudioClip({ project_id: props.project.id, path: item.path, start_ticks: props.playheadTicks }, desktopSessionToken())
+      } else {
+        const response = await fetch(api.handoffFileUrl(item.path))
+        if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`)
+        const blob = await response.blob()
+        const file = new File([blob], item.file_name, { type: audioMimeForName(item.file_name) })
+        await importAudioClip(props.project.id, file, props.playheadTicks)
+      }
+      setNotice(t('Imported {name} at the playhead; hotfolder watching itself remains manual and non-mutating.', { name: item.file_name }))
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function scanNow() {
+    setBusy('scan')
+    setError('')
+    setNotice('')
+    try {
+      const result = await api.scanHandoffHotfolder()
+      setStatus(result.status)
+      setNotice(result.detected.length ? t('Detected {count} stable external audio file(s); import remains manual.', { count: result.detected.length }) : t('Hotfolder scan completed; no new stable external audio.'))
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function runArtifact(kind: 'package' | 'stems' | 'vocal' | 'clip') {
+    setBusy(kind)
+    setError('')
+    setNotice('')
+    try {
+      let next: HandoffArtifact
+      if (kind === 'package') next = await api.createHandoffPackage(props.project.id)
+      else if (kind === 'stems') next = await api.createHandoffStems(props.project.id)
+      else if (kind === 'vocal') next = await api.prepareHandoffRenderedVocal(props.project.id, vocalTrackId)
+      else {
+        const option = clipOptions.find(item => item.key === clipChoice)
+        if (!option) throw new Error(t('Choose a clip first'))
+        next = await api.prepareHandoffClip(props.project.id, option.trackId, option.kind, option.clipId)
+      }
+      setArtifact(next)
+      setNotice(t('Handoff artifact written atomically: {name}', { name: fileStem(next.primary_path) }))
+      await refresh()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const settings = status?.settings ? { ...status.settings, ...(optimisticSettings || {}) } : undefined
+  const recentEvents = (status?.events || []).slice().reverse().slice(0, 4)
+  const recentHotfolder = (status?.recent_hotfolder || []).slice().reverse().slice(0, 4)
+  const handoffReady = Boolean(settings?.enabled && status?.directory_valid)
+  const desktopNative = isDesktopWebView()
+
+  return (
+    <section className="side-section handoff-panel" data-testid="handoff-panel">
+      <div className="panel-title">{t('DAW Handoff')}</div>
+      <p className="handoff-intro">{t('Write explicit project/stem/clip packages to a bounded folder for another DAW. Watching only reports stable external audio; OpenACE never imports hotfolder audio automatically.')}</p>
+
+      <label className="handoff-toggle-row">
+        <input data-testid="handoff-enabled-toggle" type="checkbox" checked={Boolean(settings?.enabled)} disabled={busy === 'settings'} onChange={event => void toggleEnabled(event.target.checked)} />
+        <span>{t('Enable handoff directory')}</span>
+      </label>
+
+      <label className="handoff-directory-row">
+        <span>{t('Folder')}</span>
+        <input data-testid="handoff-directory-input" type="text" value={directoryDraft} placeholder={t('/absolute/path/to/DAW handoff')} onChange={event => setDirectoryDraft(event.target.value)} onBlur={() => { if (directoryDraft.trim() && directoryDraft.trim() !== settings?.directory) void applyDirectory() }} />
+      </label>
+      <div className="handoff-button-row">
+        <button type="button" data-testid="handoff-browse-button" disabled={!desktopNative || busy === 'browse'} title={desktopNative ? t('Choose the handoff folder with the native folder dialog') : t('Native folder browsing requires desktop mode; enter the absolute path manually in a browser')} onClick={() => void browseForDirectory()}>{busy === 'browse' ? t('Choosing…') : t('Browse…')}</button>
+        <button type="button" disabled={busy === 'settings' || !directoryDraft.trim()} onClick={() => void applyDirectory()}>{t('Use folder')}</button>
+        {settings?.directory && desktopNative && <button type="button" title={settings.directory} onClick={() => void revealPathTruthfully(settings.directory)}><FolderOpen size={12} aria-hidden="true" /> {t('Reveal')}</button>}
+      </div>
+      {status?.directory_error && <div className="handoff-error" role="alert">{status.directory_error}</div>}
+      {settings?.settings_error && <div className="handoff-error" role="alert">{settings.settings_error}</div>}
+
+      <div className="handoff-options-grid">
+        <label><input data-testid="handoff-auto-render-toggle" type="checkbox" checked={Boolean(settings?.auto_mirror_renders)} disabled={!settings || busy === 'settings'} onChange={event => void updateSettings({ auto_mirror_renders: event.target.checked })} /> <span>{t('Mirror completed vocal renders')}</span></label>
+        <label><input data-testid="handoff-auto-export-toggle" type="checkbox" checked={Boolean(settings?.auto_mirror_exports)} disabled={!settings || busy === 'settings'} onChange={event => void updateSettings({ auto_mirror_exports: event.target.checked })} /> <span>{t('Mirror WAV/stem exports')}</span></label>
+        <label><input data-testid="handoff-watch-toggle" type="checkbox" checked={Boolean(settings?.watch_enabled)} disabled={!settings?.enabled || busy === 'settings'} onChange={event => void updateSettings({ watch_enabled: event.target.checked })} /> <span>{t('Watch hotfolder (notification only)')}</span></label>
+      </div>
+
+      <div className="handoff-actions">
+        <button type="button" data-testid="handoff-package-button" disabled={!handoffReady || Boolean(busy)} onClick={() => void runArtifact('package')}>{busy === 'package' ? t('Writing…') : t('Handoff project package')}</button>
+        <button type="button" data-testid="handoff-stems-button" disabled={!handoffReady || Boolean(busy)} onClick={() => void runArtifact('stems')}>{busy === 'stems' ? t('Writing…') : t('Handoff stems ZIP')}</button>
+      </div>
+
+      <div className="handoff-target-row">
+        <select data-testid="handoff-vocal-track-select" aria-label={t('Rendered vocal track')} value={vocalTrackId} onChange={event => setVocalTrackId(event.target.value)}>
+          {vocalTracks.length === 0 && <option value="">{t('No vocal track')}</option>}
+          {vocalTracks.map(track => <option key={track.id} value={track.id}>{track.name}</option>)}
+        </select>
+        <button type="button" data-testid="handoff-rendered-vocal-button" disabled={!handoffReady || !vocalTrackId || Boolean(busy)} onClick={() => void runArtifact('vocal')}>{busy === 'vocal' ? t('Copying…') : t('Handoff rendered vocal')}</button>
+      </div>
+
+      <div className="handoff-target-row">
+        <select data-testid="handoff-clip-select" aria-label={t('Clip for DAW handoff')} value={clipChoice} onChange={event => setClipChoice(event.target.value)}>
+          {clipOptions.length === 0 && <option value="">{t('No clips in project')}</option>}
+          {clipOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
+        </select>
+        <button type="button" data-testid="handoff-clip-button" disabled={!handoffReady || !clipChoice || Boolean(busy)} onClick={() => void runArtifact('clip')}>{busy === 'clip' ? t('Writing…') : t('Handoff selected clip')}</button>
+      </div>
+
+      <div className="handoff-button-row">
+        <button type="button" data-testid="handoff-scan-button" disabled={!handoffReady || busy === 'scan'} onClick={() => void scanNow()}><RefreshCw size={12} aria-hidden="true" /> {busy === 'scan' ? t('Scanning…') : t('Scan hotfolder now')}</button>
+      </div>
+
+      <div className="handoff-status" data-testid="handoff-status" aria-live="polite">
+        <span className={handoffReady ? 'ok' : 'warn'}>{handoffReady ? t('Ready') : t('Not configured')}</span>
+        <span>{settings?.watch_enabled ? (status?.watcher_running ? t('watcher running') : t('watcher stopped')) : t('watch off')}</span>
+        {status && <span>{t('{count} incoming hint(s)', { count: status.recent_hotfolder.length })}</span>}
+      </div>
+      {notice && <div className="handoff-notice">{notice}</div>}
+      {error && <div className="handoff-error" role="alert">{error}</div>}
+
+      {artifact && (
+        <div className="handoff-artifact" data-testid="handoff-artifact-result">
+          <strong>{fileStem(artifact.primary_path)}</strong>
+          <code className="handoff-real-path" data-testid="handoff-real-path">{artifact.primary_path}</code>
+          <span>{artifact.files.length} {t('file(s)')}</span>
+          <button type="button" data-testid="handoff-copy-path-button" onClick={() => void copyArtifactPath()}>{t('Copy real path')}</button>
+          <a
+            data-testid="handoff-drag-out"
+            href={api.handoffFileUrl(artifactPrimaryFile(artifact))}
+            download={fileStem(artifactPrimaryFile(artifact))}
+            draggable
+            onDragStart={beginArtifactDrag}
+            title={t('Drag out using the browser DownloadURL hint when the host supports it; copy/Reveal are the reliable fallbacks')}
+          ><Download size={12} aria-hidden="true" /> {t('Download / drag out')}</a>
+          {desktopNative && <button type="button" onClick={() => void revealPathTruthfully(artifact.primary_path)}><FolderOpen size={12} aria-hidden="true" /> {t('Reveal')}</button>}
+        </div>
+      )}
+
+      {recentHotfolder.length > 0 && (
+        <div className="handoff-recent" data-testid="handoff-hotfolder-list">
+          <div className="panel-subtitle">{t('Incoming hotfolder hints')}</div>
+          {recentHotfolder.map(item => (
+            <div key={`${item.path}:${item.detected_at || item.size}`} className="handoff-recent-row">
+              <span title={item.path}>{item.file_name}</span>
+              <button type="button" data-testid="handoff-import-incoming-button" disabled={busy === `import:${item.path}`} onClick={() => void importIncomingAudio(item)}>{busy === `import:${item.path}` ? t('Importing…') : t('Import at playhead')}</button>
+              <em>{t('manual import required')}</em>
+            </div>
+          ))}
+        </div>
+      )}
+      {recentEvents.length > 0 && (
+        <div className="handoff-recent handoff-event-log">
+          <div className="panel-subtitle">{t('Recent handoff activity')}</div>
+          {recentEvents.map((event, index) => <div key={`${event.time}:${index}`} className="handoff-recent-row"><span>{event.type}</span><em>{String(event.payload?.file_name || event.payload?.operation || '')}</em></div>)}
+        </div>
+      )}
+      {status?.truth_boundary && <p className="handoff-truth">{status.truth_boundary}</p>}
+    </section>
+  )
+}
+
+export default memo(HandoffPanel)

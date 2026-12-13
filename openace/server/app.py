@@ -12,6 +12,7 @@ import threading
 import time
 import webbrowser
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
@@ -101,6 +102,13 @@ from openace.core.fx_library import (
     rename_user_chain,
     save_user_chain,
     set_effect_like,
+)
+from openace.core.handoff import (
+    HandoffService,
+    export_handoff_package,
+    prepare_clip_handoff,
+    prepare_rendered_vocal_track,
+    prepare_stems_handoff,
 )
 from openace.core.harmony import HARMONY_MODES, create_harmony_track, harmony_modes
 from openace.core.instrument_library import InstrumentLibrary
@@ -285,6 +293,39 @@ for directory in (PROJECTS, RENDERS, UPLOADS, VOICES, INSTRUMENTS, EXPORTS, TEMP
 
 store = ProjectStore(PROJECTS)
 render_service = RenderService(store, RENDERS)
+
+
+def _publish_handoff_event(event: dict[str, Any]) -> None:
+    event_bus.publish("handoff", event)
+
+
+handoff_service = HandoffService(DATA, event_callback=_publish_handoff_event)
+
+
+handoff_mirror_executor: ThreadPoolExecutor | None = None
+handoff_mirror_executor_lock = threading.Lock()
+
+
+def _perform_completed_render_mirror(job) -> None:
+    try:
+        project = store.get(job.project_id)
+        handoff_service.mirror_completed_render(job, project)
+    except Exception as exc:
+        handoff_service.record_error("mirror_render", exc)
+
+
+def _mirror_completed_render_job(job) -> None:
+    # Render completion is published on the server event loop. Copying potentially
+    # large render output must not occupy that loop, especially if the configured
+    # disk is slow; mirror failures/results are reported asynchronously as events.
+    global handoff_mirror_executor
+    with handoff_mirror_executor_lock:
+        if handoff_mirror_executor is None:
+            handoff_mirror_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="openace-handoff-mirror")
+        handoff_mirror_executor.submit(_perform_completed_render_mirror, job.model_copy(deep=True))
+
+
+render_service.completed_render_output_callback = _mirror_completed_render_job
 voice_library = VoiceLibrary(VOICES)
 instrument_library = InstrumentLibrary(INSTRUMENTS)
 template_library = LocalTemplateLibrary(TEMPLATES, TEMPLATE_INSTANCES)
@@ -326,12 +367,19 @@ async def plugin_host_error_as_validation_response(_request: Request, exc: Plugi
 
 @app.on_event("startup")
 async def recover_interrupted_render_jobs():
+    handoff_service.sync_watcher_state()
     for recovered_job in render_service.recover_interrupted_jobs():
         render_service.enqueue_job(recovered_job.id)
 
 
 @app.on_event("shutdown")
 async def shutdown_render_queue():
+    global handoff_mirror_executor
+    handoff_service.stop_watcher()
+    with handoff_mirror_executor_lock:
+        if handoff_mirror_executor is not None:
+            handoff_mirror_executor.shutdown(wait=False, cancel_futures=True)
+            handoff_mirror_executor = None
     await render_service.shutdown()
     await asyncio.to_thread(bootstrap_manager.cancel)
 
@@ -446,6 +494,38 @@ class DesktopExportRequest(BaseModel):
     include_phonemes: bool = True
     merge_tracks: bool = False
     track_ids: str | None = None
+
+
+class HandoffSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool | None = None
+    directory: str | None = None
+    auto_mirror_renders: bool | None = None
+    auto_mirror_exports: bool | None = None
+    watch_enabled: bool | None = None
+
+
+class HandoffProjectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+
+
+class HandoffRenderedVocalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    track_id: str
+
+
+class HandoffClipRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    track_id: str = ""
+    kind: Literal["audio", "midi", "vocal", "video"]
+    clip_id: str
 
 
 class DesktopTemplateImportRequest(BaseModel):
@@ -965,6 +1045,16 @@ def internal_instrument_library_updated(payload: dict[str, Any]):
     return {"ok": True}
 
 
+@app.post("/api/internal/handoff-settings-updated")
+def internal_handoff_settings_updated():
+    # CLI/MCP processes share the same durable settings file but do not own the
+    # server's daemon watcher. This loopback notification lets a running server
+    # reconcile watcher lifecycle promptly instead of only after restart.
+    handoff_service.sync_watcher_state()
+    _publish_handoff_event({"type": "settings_updated", "time": time.time(), "payload": {}})
+    return {"ok": True, "status": handoff_service.status()}
+
+
 @app.post("/api/internal/project-deleted")
 def internal_project_deleted(payload: dict[str, Any]):
     project_id = str(payload.get("project_id") or "")
@@ -1133,6 +1223,12 @@ def desktop_set_title(request: DesktopTitleRequest) -> dict[str, Any]:
 def desktop_open_file_dialog(payload: DesktopFileDialogRequest, request: Request) -> dict[str, Any]:
     manager = _desktop_file_manager(request)
     return manager.open_file_dialog(payload.model_dump())
+
+
+@app.post("/api/desktop/files/open-folder")
+def desktop_open_folder_dialog(payload: DesktopFileDialogRequest, request: Request) -> dict[str, Any]:
+    manager = _desktop_file_manager(request)
+    return manager.open_folder_dialog(payload.model_dump())
 
 
 @app.post("/api/desktop/files/save")
@@ -1346,6 +1442,16 @@ def desktop_import_video(payload: DesktopVideoImportRequest, request: Request) -
     return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
 
 
+def _mirror_export_to_handoff(project_id: str, fmt: str, path: Path) -> None:
+    if fmt not in {"wav", "stems"}:
+        return
+    try:
+        project = get_project(project_id)
+        handoff_service.mirror_export_file(project, path, fmt)
+    except Exception as exc:
+        handoff_service.record_error("mirror_export", exc)
+
+
 @app.post("/api/desktop/export")
 def desktop_export_project(payload: DesktopExportRequest, request: Request) -> dict[str, Any]:
     _desktop_file_manager(request)
@@ -1383,12 +1489,97 @@ def desktop_export_project(payload: DesktopExportRequest, request: Request) -> d
         copied = copy_file_atomic(source, target)
     except (OSError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
+    _mirror_export_to_handoff(payload.project_id, payload.fmt, copied)
     return {
         "ok": True,
         "path": str(copied),
         "file_name": copied.name,
         "size": copied.stat().st_size,
     }
+
+
+def _handoff_http_error(exc: Exception):
+    if isinstance(exc, HTTPException):
+        return exc
+    return HTTPException(422, str(exc))
+
+
+@app.get("/api/handoff/status")
+def handoff_status() -> dict[str, Any]:
+    return handoff_service.status()
+
+
+@app.put("/api/handoff/settings")
+def update_handoff_settings(payload: HandoffSettingsRequest) -> dict[str, Any]:
+    patch = {key: value for key, value in payload.model_dump().items() if value is not None}
+    try:
+        settings = handoff_service.update_settings(patch)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    _publish_handoff_event({"type": "settings_updated", "time": time.time(), "payload": {}})
+    return {"ok": True, "settings": settings, "status": handoff_service.status()}
+
+
+@app.post("/api/handoff/scan")
+def scan_handoff_hotfolder() -> dict[str, Any]:
+    try:
+        detected = handoff_service.scan_once(strict=True)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"ok": True, "detected": detected, "status": handoff_service.status()}
+
+
+@app.post("/api/handoff/package")
+def create_handoff_package(payload: HandoffProjectRequest) -> dict[str, Any]:
+    try:
+        root = handoff_service.configured_directory()
+        if root is None:
+            raise ValueError("configure and enable a handoff directory first")
+        return export_handoff_package(get_project(payload.project_id), root)
+    except Exception as exc:
+        raise _handoff_http_error(exc) from exc
+
+
+@app.post("/api/handoff/stems")
+def create_handoff_stems(payload: HandoffProjectRequest) -> dict[str, Any]:
+    try:
+        root = handoff_service.configured_directory()
+        if root is None:
+            raise ValueError("configure and enable a handoff directory first")
+        return prepare_stems_handoff(get_project(payload.project_id), root)
+    except Exception as exc:
+        raise _handoff_http_error(exc) from exc
+
+
+@app.post("/api/handoff/rendered-vocal")
+def create_handoff_rendered_vocal(payload: HandoffRenderedVocalRequest) -> dict[str, Any]:
+    try:
+        root = handoff_service.configured_directory()
+        if root is None:
+            raise ValueError("configure and enable a handoff directory first")
+        return prepare_rendered_vocal_track(get_project(payload.project_id), payload.track_id, root)
+    except Exception as exc:
+        raise _handoff_http_error(exc) from exc
+
+
+@app.post("/api/handoff/clip")
+def create_handoff_clip(payload: HandoffClipRequest) -> dict[str, Any]:
+    try:
+        root = handoff_service.configured_directory()
+        if root is None:
+            raise ValueError("configure and enable a handoff directory first")
+        return prepare_clip_handoff(get_project(payload.project_id), payload.track_id, payload.kind, payload.clip_id, root)
+    except Exception as exc:
+        raise _handoff_http_error(exc) from exc
+
+
+@app.get("/api/handoff/file")
+def download_handoff_file(path: str):
+    try:
+        source = handoff_service.validate_file_in_directory(path)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return FileResponse(str(source), filename=source.name)
 
 
 @app.get("/api/events")
@@ -5184,6 +5375,7 @@ def export_project(
         merge_tracks=merge_tracks,
         track_ids=track_ids,
     )
+    _mirror_export_to_handoff(project_id, fmt, path)
     return FileResponse(str(path), filename=path.name)
 
 

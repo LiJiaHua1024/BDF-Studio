@@ -164,6 +164,7 @@ type PyWebViewApi = Record<string, unknown> & {
   toggle_maximize_current_window?: () => Promise<DesktopWindowControlResult>
   close_current_window?: () => Promise<DesktopWindowControlResult>
   open_file_dialog?: (payload: DesktopFileDialogPayload) => Promise<DesktopFileDialogResult>
+  open_folder_dialog?: (payload: DesktopFileDialogPayload) => Promise<DesktopFileDialogResult>
   save_file_dialog?: (payload: DesktopFileDialogPayload) => Promise<DesktopFileDialogResult>
   reveal_path?: (path: string) => Promise<{ ok: boolean; path?: string; mode?: string; error?: string }>
   resolve_close_request?: (action: 'close' | 'exit' | 'cancel') => Promise<{ ok: boolean; error?: string }>
@@ -251,14 +252,17 @@ export async function closeCurrentDesktopWindow(): Promise<DesktopWindowControlR
   return result
 }
 
-async function desktopFileDialog(kind: 'open' | 'save', payload: DesktopFileDialogPayload): Promise<DesktopFileDialogResult | null> {
-  const direct = await invokePyWebViewMethod<DesktopFileDialogResult>(kind === 'open' ? 'open_file_dialog' : 'save_file_dialog', payload)
+async function desktopFileDialog(kind: 'open' | 'folder' | 'save', payload: DesktopFileDialogPayload): Promise<DesktopFileDialogResult | null> {
+  const directMethod = kind === 'open' ? 'open_file_dialog' : kind === 'folder' ? 'open_folder_dialog' : 'save_file_dialog'
+  const direct = await invokePyWebViewMethod<DesktopFileDialogResult>(directMethod, payload)
   if (direct) return direct
   if (!isDesktopWebView()) return null
   try {
     return kind === 'open'
       ? await api.openDesktopFileDialog(payload, desktopSessionToken())
-      : await api.saveDesktopFileDialog(payload, desktopSessionToken())
+      : kind === 'folder'
+        ? await api.openDesktopFolderDialog(payload, desktopSessionToken())
+        : await api.saveDesktopFileDialog(payload, desktopSessionToken())
   } catch {
     return null
   }
@@ -266,6 +270,10 @@ async function desktopFileDialog(kind: 'open' | 'save', payload: DesktopFileDial
 
 export function openDesktopFileDialog(payload: DesktopFileDialogPayload): Promise<DesktopFileDialogResult | null> {
   return desktopFileDialog('open', payload)
+}
+
+export function openDesktopFolderDialog(payload: DesktopFileDialogPayload): Promise<DesktopFileDialogResult | null> {
+  return desktopFileDialog('folder', payload)
 }
 
 export function saveDesktopFileDialog(payload: DesktopFileDialogPayload): Promise<DesktopFileDialogResult | null> {

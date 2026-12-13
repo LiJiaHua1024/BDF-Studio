@@ -1,4 +1,4 @@
-import type { AudioClip, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, PluginHostCapabilities, PluginScanResult, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, HandoffArtifact, HandoffSettings, HandoffStatus, PluginHostCapabilities, PluginScanResult, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
@@ -67,6 +67,7 @@ export const api = {
   closeDesktopWindow: (kind: SubWindowKind) => request<{ ok: boolean; kind: SubWindowKind; open_windows: SubWindowKind[] }>('/api/desktop/windows/close', json({ method: 'POST', body: JSON.stringify({ kind }) })),
   setDesktopTitle: (title: string) => request<{ ok: boolean; title: string }>('/api/desktop/title', json({ method: 'POST', body: JSON.stringify({ title }) })),
   openDesktopFileDialog: (payload: DesktopFileDialogPayload, token?: string | null) => desktopPost<DesktopFileDialogResult>('/api/desktop/files/open', payload, token),
+  openDesktopFolderDialog: (payload: DesktopFileDialogPayload, token?: string | null) => desktopPost<DesktopFileDialogResult>('/api/desktop/files/open-folder', payload, token),
   saveDesktopFileDialog: (payload: DesktopFileDialogPayload, token?: string | null) => desktopPost<DesktopFileDialogResult>('/api/desktop/files/save', payload, token),
   revealDesktopPath: (path: string, token?: string | null) => desktopPost<{ ok: boolean; path: string; mode: string }>('/api/desktop/files/reveal', { path }, token),
   resolveDesktopClose: (action: 'close' | 'exit' | 'cancel', token?: string | null) => desktopPost<{ ok: boolean }>('/api/desktop/close/resolve', { action }, token),
@@ -75,6 +76,14 @@ export const api = {
   importDesktopMidiClips: (payload: { project_id: string; path: string; start_ticks: number; track_id?: string }, token?: string | null) => desktopPost<{ project: Project }>('/api/desktop/import/midi-clips', payload, token),
   importDesktopVideo: (payload: { project_id: string; path: string; start_ticks?: number; replace?: boolean }, token?: string | null) => desktopPost<{ project: Project; clip: any }>('/api/desktop/import/video', payload, token),
   exportDesktopProject: (payload: { project_id: string; fmt: string; target_path: string } & Record<string, unknown>, token?: string | null) => desktopPost<DesktopExportResult>('/api/desktop/export', payload, token),
+  handoffStatus: () => request<HandoffStatus>('/api/handoff/status'),
+  updateHandoffSettings: (patch: Partial<HandoffSettings>) => request<{ ok: boolean; settings: HandoffSettings; status: HandoffStatus }>('/api/handoff/settings', json({ method: 'PUT', body: JSON.stringify(patch) })),
+  scanHandoffHotfolder: () => request<{ ok: boolean; detected: HandoffStatus['recent_hotfolder']; status: HandoffStatus }>('/api/handoff/scan', json({ method: 'POST', body: JSON.stringify({}) })),
+  createHandoffPackage: (projectId: string) => request<HandoffArtifact>('/api/handoff/package', json({ method: 'POST', body: JSON.stringify({ project_id: projectId }) })),
+  createHandoffStems: (projectId: string) => request<HandoffArtifact>('/api/handoff/stems', json({ method: 'POST', body: JSON.stringify({ project_id: projectId }) })),
+  prepareHandoffRenderedVocal: (projectId: string, trackId: string) => request<HandoffArtifact>('/api/handoff/rendered-vocal', json({ method: 'POST', body: JSON.stringify({ project_id: projectId, track_id: trackId }) })),
+  prepareHandoffClip: (projectId: string, trackId: string, kind: 'audio' | 'midi' | 'vocal' | 'video', clipId: string) => request<HandoffArtifact>('/api/handoff/clip', json({ method: 'POST', body: JSON.stringify({ project_id: projectId, track_id: trackId, kind, clip_id: clipId }) })),
+  handoffFileUrl: (path: string) => `/api/handoff/file?path=${encodeURIComponent(path)}`,
   systemUpdateCheckStatus: () => request<SystemUpdateCheckState>('/api/system/update-check'),
   startSystemUpdateCheck: (force = false) => request<SystemUpdateCheckState>(`/api/system/update-check${force ? '?force=true' : ''}`, json({ method: 'POST', body: JSON.stringify({}) })),
   listProjects: () => request<any[]>('/api/projects'),
