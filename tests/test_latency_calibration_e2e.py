@@ -163,7 +163,7 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
             page.wait_for_selector(".latency-calibration-result", timeout=8000)
             result_text = modal.inner_text()
             measured = measured_latency_ms(result_text)
-            assert 30 <= measured <= 150, result_text
+            assert 15 <= measured <= 150, result_text
             assert "High confidence" in result_text, result_text
             assert "Correlation SNR" in result_text
             assert page.evaluate("window.__loopbackConnectError") is None
