@@ -10,6 +10,7 @@ from pathlib import Path
 
 from openace.core import editing
 from openace.core.audio_editing import (
+    coerce_warp_marker_payloads,
     process_audio_clip,
     reset_clip_warp_markers,
     retarget_warp_markers_for_tempo_change,
@@ -107,7 +108,6 @@ from openace.core.models import (
     RenderMode,
     Track,
     TrackType,
-    WarpMarker,
     effective_note_language,
     new_id,
     set_project_master_volume,
@@ -1968,7 +1968,7 @@ def warp_clip(project_id: str, track_id: str, clip_id: str, enabled: bool | None
     elif slide is not None:
         updated, output = slide_clip_warp(project, clip, slide, DATA / "uploads")
     elif markers is not None:
-        updated, output = update_clip_warp_markers(project, clip, [WarpMarker.model_validate(item) for item in markers], DATA / "uploads")
+        updated, output = update_clip_warp_markers(project, clip, coerce_warp_marker_payloads(markers), DATA / "uploads")
     elif enabled is not None:
         updated, output = set_clip_warp_enabled(project, clip, enabled, DATA / "uploads")
     else:

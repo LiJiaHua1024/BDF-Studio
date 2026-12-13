@@ -3,13 +3,16 @@ from __future__ import annotations
 import math
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import soundfile as sf
 
 from openace.core.audio import read_audio
 from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType, WarpMarker, new_id
+from openace.core.payload_validation import validate_payload_object_fields
 from openace.core.platform_utils import ffmpeg_install_hint
 
 AUDIO_CLIP_OPERATIONS = {"analyze_tempo", "normalize", "reverse", "pitch_shift", "formant_shift", "time_stretch", "align_tempo"}
@@ -42,6 +45,24 @@ def visible_clip_audio(project: Project, clip: AudioClip) -> tuple[np.ndarray, i
     for channel in range(data.shape[1]):
         segment[:, channel] = np.interp(positions, sample_index, data[:, channel], left=0.0, right=0.0)
     return segment, sr, source_offset_seconds, visible_seconds
+
+
+def coerce_warp_marker_payloads(raw_markers: Iterable[dict[str, Any] | WarpMarker]) -> list[WarpMarker]:
+    """Validate one submitted warp-marker array before any expensive rendering occurs."""
+    markers: list[WarpMarker] = []
+    for raw in raw_markers:
+        if isinstance(raw, WarpMarker):
+            marker = raw
+        else:
+            validate_payload_object_fields(raw, WarpMarker, "warp marker")
+            marker = WarpMarker.model_validate(raw)
+        markers.append(marker)
+    seen: set[str] = set()
+    for marker in markers:
+        if marker.id in seen:
+            raise ValueError(f"duplicate warp marker id: {marker.id}")
+        seen.add(marker.id)
+    return markers
 
 
 def _write_pcm24(path: Path, data: np.ndarray, sample_rate: int) -> None:

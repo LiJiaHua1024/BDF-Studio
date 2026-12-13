@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 from openace import __version__
 from openace.core.audio_editing import (
     auto_analyze_long_clip_tempo,
+    coerce_warp_marker_payloads,
     process_audio_clip,
     reset_clip_warp_markers,
     retarget_warp_markers_for_tempo_change,
@@ -152,7 +153,6 @@ from openace.core.models import (
     RenderMode,
     Track,
     TrackType,
-    WarpMarker,
     effective_note_language,
     new_id,
     set_project_master_volume,
@@ -773,7 +773,7 @@ class AudioClipProcessRequest(BaseModel):
 
 class AudioClipWarpRequest(BaseModel):
     enabled: bool | None = None
-    markers: list[WarpMarker] | None = None
+    markers: list[dict[str, Any]] | None = None
     reset: bool = False
     sync_project: bool = False
     mode: str | None = None
@@ -5057,7 +5057,7 @@ def warp_clip(project_id: str, track_id: str, clip_id: str, request: AudioClipWa
         elif request.slide is not None:
             updated, output = slide_clip_warp(project, clip, request.slide, UPLOADS)
         elif request.markers is not None:
-            updated, output = update_clip_warp_markers(project, clip, request.markers, UPLOADS)
+            updated, output = update_clip_warp_markers(project, clip, coerce_warp_marker_payloads(request.markers), UPLOADS)
         elif request.enabled is not None:
             updated, output = set_clip_warp_enabled(project, clip, bool(request.enabled), UPLOADS)
         else:

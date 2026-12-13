@@ -9,6 +9,7 @@ from typing import Any
 
 from openace.core import editing
 from openace.core.audio_editing import (
+    coerce_warp_marker_payloads,
     process_audio_clip,
     reset_clip_warp_markers,
     retarget_warp_markers_for_tempo_change,
@@ -108,7 +109,6 @@ from openace.core.models import (
     RenderMode,
     Track,
     TrackType,
-    WarpMarker,
     effective_note_language,
     new_id,
     set_project_master_volume,
@@ -2011,7 +2011,7 @@ def cmd_warp_clip(args) -> None:
         elif args.slide is not None:
             updated, output = slide_clip_warp(project, clip, args.slide, DATA / "uploads")
         elif args.markers_json:
-            markers = [WarpMarker.model_validate(item) for item in json_payload(args.markers_json)]
+            markers = coerce_warp_marker_payloads(json_payload(args.markers_json))
             updated, output = update_clip_warp_markers(project, clip, markers, DATA / "uploads")
         elif args.enabled is not None or args.disabled:
             updated, output = set_clip_warp_enabled(project, clip, bool(args.enabled) and not args.disabled, DATA / "uploads")
