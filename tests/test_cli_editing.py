@@ -161,11 +161,15 @@ def test_mix_automation_lane_validation_and_ranges():
     track = Track(name="Mix", type="vocal", language="zh")
     project.add_track(track)
 
-    volume = set_automation_lane(project, track.id, "volume", [{"ticks": 480, "value": 0.25}])
+    volume = set_automation_lane(project, track.id, "volume", [{"ticks": 480, "value": 1.2}])
     pan = set_automation_lane(project, track.id, "pan", [{"ticks": 480, "value": -0.75}])
-    assert volume[0].value == pytest.approx(0.25)
+    assert volume[0].value == pytest.approx(1.2)
     assert pan[0].value == pytest.approx(-0.75)
     with pytest.raises(ValueError, match="pan values"):
         set_automation_lane(project, track.id, "pan", [{"ticks": 480, "value": -1.01}])
     with pytest.raises(ValueError, match="volume values"):
-        set_automation_lane(project, track.id, "volume", [{"ticks": 480, "value": 1.01}])
+        set_automation_lane(project, track.id, "volume", [{"ticks": 480, "value": 2.01}])
+    from openace.core.models import VocalAutomation
+    for lane, invalid in (("volume", 2.01), ("volume", float("nan")), ("pan", 1.01), ("pan", float("inf"))):
+        with pytest.raises(ValueError, match=lane):
+            VocalAutomation.model_validate({lane: [{"ticks": 0, "value": invalid, "curve": "linear"}]})

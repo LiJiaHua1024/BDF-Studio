@@ -1042,9 +1042,12 @@ def set_automation_lane(project: Project, track_id: str, lane: str, points: list
         if any(point.absolute_pitch is not None and not 0.0 <= point.absolute_pitch <= 127.0 for point in parsed):
             raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
     elif lane == "pan":
-        if any(point.value < -1 or point.value > 1 for point in parsed):
-            raise ValueError("pan values must be normalized in [-1, 1]")
-    elif any(point.value < 0 or point.value > 1 for point in parsed):
+        if any(not math.isfinite(point.value) or point.value < -1 or point.value > 1 for point in parsed):
+            raise ValueError("pan values must be finite and normalized in [-1, 1]")
+    elif lane == "volume":
+        if any(not math.isfinite(point.value) or point.value < 0 or point.value > 2 for point in parsed):
+            raise ValueError("volume values must be finite linear gain in [0, 2]")
+    elif any(not math.isfinite(point.value) or point.value < 0 or point.value > 1 for point in parsed):
         raise ValueError(f"{lane} values must be normalized in [0, 1]")
     if track.type == TrackType.VOCAL and lane in CLIP_VOCAL_CONTROL_LANES:
         # This atom replaces the whole effective lane, not merely the legacy/orphan

@@ -990,6 +990,20 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This slice aligns static source-track volume only. It does not redesign fader taper, offline whole-project peak normalization, loudness calibration, automation interpolation, panning validation, or perceptual parity with ACE's proprietary mixer. Browser evidence verifies the existing production mixer/routing surface remains functional; it does not measure physical audio-device output.
 
+## M6-010 implementation specification — volume automation disagrees with the 0–2 gain domain (2026-12-13)
+
+**Dimension.** M6 dimension 6: mixer, bus routing, Freeze/Bounce, built-in DSP, and plugin-host precision.
+
+**Observed defect.** Volume automation points are absolute linear gain values: when present they replace the static track volume fallback in both browser playback scheduling and offline export sampling. Browser playback explicitly clamps that automation into `[0, 2]`, matching the source-track fader domain repaired in M6-008. The automation lane UI and atomic `set_automation_lane()` validator nevertheless still treat volume as a generic normalized `0–1` lane. A user cannot draw or persist a truthful boost automation value such as `1.5`; if static volume is already above unity, the lane fallback also lies outside the drawable domain. Pan automation is likewise only validated in the atomic lane writer, not in durable schema validation for whole-project saves.
+
+**Root cause.** Mix automation inherited the vocal expressive-lane normalized `0–1` validator even though volume/pan automation are mixer gain/panner domains. Schema validation for `VocalAutomation.volume` and `.pan` was never aligned with those domains.
+
+**Expected bounded behavior.** Volume automation is finite absolute linear gain in `[0, 2]`; pan automation is finite normalized pan in `[-1, 1]`. These domains are consistent in the automation lane drawing/editing/copy-paste validation, atomic lane mutation, durable project schema/whole-project save, browser playback, offline export, Freeze/Bounce downstream behavior, and CLI/MCP surfaces. Static track volume fallback remains the same unit as automation. This slice does not change fader taper, loudness normalization, expressive vocal lanes, panner math, automation curve interpolation, or automation timing.
+
+**Failing-first evidence plan.** Update focused backend automation validation so `1.2` is accepted and above-`2`/non-finite schema values are rejected; run it before the fix and record the exact legacy failure. Add a production-browser probe that opens the Volume automation lane and draws at the top of the lane; before repair it must persist only the old clamped maximum `1.0` rather than the truthful `2.0` maximum. Then implement the minimal domain alignment.
+
+**Fix / validation / rollback.** Align frontend lane/clipboard ranges, atomic lane validation, and `VocalAutomation` schema validators. Validate focused backend automation/export/mixer tests, frontend Node/TypeScript/build, the new browser probe plus existing automation clipboard/mixer browser regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the small validation/range diff only.
+
 ## M6-009 completion evidence — source-track pan is durably bounded (2026-12-13)
 
 **Failure-first evidence.** Before the fix, the focused track-agent regression failed at direct project schema validation with `Failed: DID NOT RAISE ValueError` for invalid pan. `Track.pan=±1.01`, NaN, or infinity could enter the durable model even though atomic patches, bus pan, browser playback, and offline stereo-panner processing all use finite normalized `[-1, 1]` semantics.
@@ -1000,6 +1014,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This slice covers static source-track pan only. It does not redesign mix automation lane ranges or add a broad schema hardening pass for every expressive automation field; that remains an explicitly bounded audit question rather than claimed parity. Browser evidence does not measure physical audio-device output or ACE proprietary panner taper beyond the already documented WebAudio-style law.
 
+## M6-010 completion evidence — volume automation uses the absolute 0–2 gain domain (2026-12-13)
+
+**Failure-first evidence.** Before the fix, backend `set_automation_lane(..., "volume", value=1.2)` failed with `ValueError: volume values must be normalized in [0, 1]`. The new production-Chromium probe also failed exactly at the lane-domain assertion: drawing at the Volume lane maximum persisted `1.0` rather than the truthful track-gain ceiling `2.0`.
+
+**Implemented fix.** Volume automation is now consistently finite absolute linear gain in `[0, 2]`: the automation lane and clipboard validation use that range, atomic lane mutation accepts above-unity boost while rejecting above-`2`/non-finite values, and `VocalAutomation` schema validation applies the same durable domain. Pan automation schema validation is now finite normalized `[-1, 1]`. Offline stem export coverage now uses a positive above-unity automation gain (`1.5`) so the absolute-gain meaning is numerically guarded. No fader taper, panner law, expressive vocal-lane range, interpolation, automation timing, loudness normalization, or Freeze/Bounce semantics changed.
+
+**Validation.** Focused backend automation/export checks passed **2/2**. Expanded backend regression (`test_cli_editing.py`, `test_track_agent_operations.py`, `test_mixer_effects.py`, `test_bus_routing.py`, `test_freeze_bounce.py`, `test_stem_export.py`, `test_conflict_safe_project_save.py`) passed **75/75**. New production-browser `tests/test_mix_automation_e2e.py` passed **1/1**, and production-browser `tests/test_bus_routing_e2e.py` passed **1/1** in the same serial batch. Frontend Node suite passed **104/104**; TypeScript and production Vite build passed with final bundle `dist/assets/index-S0ElBAiZ.js`. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Regression truth boundary.** The existing `tests/test_vocal_automation_clipboard_e2e.py` did execute the new build but is currently blocked after reload by the non-modal `oa-setup-nudge` overlay intercepting its Paste button click. That is a reproducible independent onboarding/setup overlay defect, not evidence caused by this volume-domain patch and not counted as either green or product red for M6-010. It is ledgered separately as M6-011 rather than silently ignored.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete.

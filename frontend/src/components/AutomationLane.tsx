@@ -34,6 +34,7 @@ type AutomationClipboard = { lane: LaneKey; spanTicks: number; points: { deltaTi
 function automationLaneRange(key: LaneKey): [number, number] {
   if (key === 'pitch_cents') return [-600, 600]
   if (key === 'pan') return [-1, 1]
+  if (key === 'volume') return [0, 2]
   return [0, 1]
 }
 
@@ -137,6 +138,7 @@ function AutomationLane(props: Props) {
   function laneRange(key: LaneKey = lane): [number, number] {
     if (key === 'pitch_cents') return [-600, 600]
     if (key === 'pan') return [-1, 1]
+    if (key === 'volume') return [0, 2]
     return [0, 1]
   }
   const [minValue, maxValue] = laneRange()

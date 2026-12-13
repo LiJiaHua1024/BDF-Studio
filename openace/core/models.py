@@ -151,6 +151,22 @@ class VocalAutomation(BaseModel):
     volume: list[EnvelopePoint] = Field(default_factory=list)
     pan: list[EnvelopePoint] = Field(default_factory=list)
 
+    @field_validator("volume")
+    @classmethod
+    def volume_points_are_track_gain(cls, points: list[EnvelopePoint]) -> list[EnvelopePoint]:
+        for point in points:
+            if not math.isfinite(float(point.value)) or not 0.0 <= float(point.value) <= 2.0:
+                raise ValueError("volume automation values must be finite linear gain in [0, 2]")
+        return points
+
+    @field_validator("pan")
+    @classmethod
+    def pan_points_are_normalized(cls, points: list[EnvelopePoint]) -> list[EnvelopePoint]:
+        for point in points:
+            if not math.isfinite(float(point.value)) or not -1.0 <= float(point.value) <= 1.0:
+                raise ValueError("pan automation values must be finite and normalized in [-1, 1]")
+        return points
+
 
 class EQ3Band(BaseModel):
     frequency_hz: float = Field(gt=0.0)

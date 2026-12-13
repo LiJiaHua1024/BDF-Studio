@@ -105,7 +105,7 @@ def test_volume_and_pan_automation_export_uses_timeline_positions(tmp_path):
     project = Project(title="Mix automation", bpm=120)
     track = project.add_track(Track(name="Automated", type=TrackType.AUDIO, volume=0.1, pan=-1.0))
     # At 120 BPM, 960 ticks is one second. Automation is absolute and overrides static mixer values.
-    track.automation.volume = [EnvelopePoint(ticks=0, value=1.0), EnvelopePoint(ticks=960, value=0.0)]
+    track.automation.volume = [EnvelopePoint(ticks=0, value=1.5), EnvelopePoint(ticks=960, value=0.0)]
     track.automation.pan = [EnvelopePoint(ticks=0, value=-1.0), EnvelopePoint(ticks=960, value=1.0)]
     track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=960))
     output = tmp_path / "mix.zip"
@@ -119,7 +119,7 @@ def test_volume_and_pan_automation_export_uses_timeline_positions(tmp_path):
     assert float(np.mean(data[first, 0])) > float(np.mean(data[first, 1])) * 3
     assert float(np.mean(data[last, 1])) > float(np.mean(data[last, 0])) * 3
     assert float(np.mean(np.abs(data[first]))) > float(np.mean(np.abs(data[last]))) * 3
-    assert float(np.max(np.abs(data))) > 0.15  # automation value 1.0 overrides the quieter static volume 0.1
+    assert float(np.max(np.abs(data))) > 0.25  # absolute automation gain above unity overrides the quieter static volume 0.1
 
 
 def test_master_and_stem_export_musical_range_slices_absolute_timeline(tmp_path, monkeypatch):
