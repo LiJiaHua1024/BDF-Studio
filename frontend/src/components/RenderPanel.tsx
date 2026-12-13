@@ -1,8 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Copy, ExternalLink, FolderOpen, Pin, Plus, X } from 'lucide-react'
+import SoundPool from './SoundPool'
+import SpeechStoryboard, { type SpeechVoiceOption } from './SpeechStoryboard'
+import type { SpeechStoryboardRowPayload } from '../api'
 import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
 import { tStatus, useI18n } from '../i18n'
-import { barForTick, tickDurationSeconds, ticksToSeconds } from '../tempo'
+import { barForTick, bpmAt, secondsToTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import type { ArrangementScoreSelection, BootstrapInstallState, DesktopExportResult, DesktopLocalFile, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
 import { hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalRenderIsStale } from '../renderFingerprint'
 import { classifyRenderFailure, preferredDefaultVoiceForTrack } from '../vocalGuidePreview'
@@ -126,9 +129,14 @@ function RenderPanel(props: Props) {
   const [soundReferenceName, setSoundReferenceName] = useState('')
   const [soundPitch, setSoundPitch] = useState('0')
   const [soundLoudness, setSoundLoudness] = useState('1')
-  const [speechScript, setSpeechScript] = useState('')
+  const [soundLoopReady, setSoundLoopReady] = useState(false)
+  const [soundLoopCrossfade, setSoundLoopCrossfade] = useState('250')
+  const [soundDurationPreset, setSoundDurationPreset] = useState(0)
+  const [soundPoolRefresh, setSoundPoolRefresh] = useState(0)
+  const seenCompletedSoundJobs = useRef<Set<string>>(new Set())
+  const speechRowsRef = useRef<SpeechStoryboardRowPayload[]>([])
+  const [speechRowCount, setSpeechRowCount] = useState(0)
   const [speechVoice, setSpeechVoice] = useState('en_US-lessac-medium')
-  const [speechSpeed, setSpeechSpeed] = useState('1')
   const [speechPitch, setSpeechPitch] = useState('0')
   const [speechLoudness, setSpeechLoudness] = useState('1')
   const [samples, setSamples] = useState<any[]>([])
@@ -139,6 +147,8 @@ function RenderPanel(props: Props) {
   const [sampleTags, setSampleTags] = useState('')
   const [sampleTargetTrackId, setSampleTargetTrackId] = useState('')
   const [sampleMessage, setSampleMessage] = useState('')
+  const [auditionSampleId, setAuditionSampleId] = useState('')
+  const sampleAuditionAudio = useRef<HTMLAudioElement | null>(null)
   const repaintStart = props.repaintRange.start
   const repaintEnd = props.repaintRange.end
   const [busy, setBusy] = useState<string | null>(null)
@@ -257,8 +267,28 @@ function RenderPanel(props: Props) {
   const explicitSourceClip = props.sourceClipId ? props.project.tracks.flatMap(track => track.clips).find(clip => clip.id === props.sourceClipId) || null : null
   const vocal2bgmClip = explicitSourceClip || (sourceAudio ? sourceClipForPath(props.project, sourceAudio, props.playheadTicks) : null)
   const layerTimeSelection = repaintEnd > repaintStart ? { startS: repaintStart, endS: repaintEnd } : undefined
+  const playheadSeconds = ticksToSeconds(props.project, Math.max(0, props.playheadTicks))
+  const soundPositionSeconds = layerTimeSelection ? layerTimeSelection.startS : playheadSeconds
+  const soundPositionTicks = layerTimeSelection ? Math.max(0, Math.round(secondsToTicks(props.project, layerTimeSelection.startS))) : Math.max(0, Math.round(props.playheadTicks))
+  const soundPresetSeconds = soundDurationPreset > 0 ? soundDurationPreset * (60 / bpmAt(props.project, soundPositionTicks)) : 0
+  const soundGenerationSelection = soundDurationPreset > 0
+    ? { startS: soundPositionSeconds, endS: soundPositionSeconds + soundPresetSeconds }
+    : layerTimeSelection
+  const soundDurationSeconds = soundGenerationSelection ? soundGenerationSelection.endS - soundGenerationSelection.startS : 0
   const vocalLayerSelected = instrumentLayerTrack === 'vocals' || instrumentLayerTrack === 'backing_vocals'
   const layerLyricsMissing = vocalLayerSelected && !instrumentLayerLyrics.trim()
+
+  useEffect(() => {
+    let newlyCompleted = false
+    for (const job of props.jobs) {
+      if (job.mode !== 'sound_generate' || job.status !== 'completed') continue
+      if (!seenCompletedSoundJobs.current.has(job.id)) {
+        seenCompletedSoundJobs.current.add(job.id)
+        newlyCompleted = true
+      }
+    }
+    if (newlyCompleted) setSoundPoolRefresh(count => count + 1)
+  }, [props.jobs])
 
   function renderVocalManually() {
     if (!props.track) return
@@ -613,10 +643,13 @@ function RenderPanel(props: Props) {
   const mediaFolders = Array.from(new Set(mediaFiles.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
   const sampleSourceOptions = (() => {
     const track = props.track
-    if (!track) return [] as { id: string; kind: 'midi' | 'vocal'; label: string }[]
-    if (track.type === 'vocal') return (track.vocal_clips || []).map(clip => ({ id: `vocal:${clip.id}`, kind: 'vocal' as const, label: `${clip.name || t('Vocal Clip')} · ${t('vocal')}` }))
-    if (track.type === 'midi' || track.type === 'ai_instrument') return (track.midi_clips || []).map(clip => ({ id: `midi:${clip.id}`, kind: 'midi' as const, label: `${clip.name || t('MIDI Clip')} · ${track.type === 'midi' ? t('General MIDI') : t('AI instrument')}` }))
-    return [] as { id: string; kind: 'midi' | 'vocal'; label: string }[]
+    const videoClip = props.project.video_track?.clip
+    const videoOptions = videoClip ? [{ id: 'video:lane', kind: 'video' as const, label: `${videoClip.label || t('Video clip')} · ${t('video lane')}` }] : []
+    if (!track) return videoOptions as { id: string; kind: 'midi' | 'vocal' | 'audio' | 'video'; label: string }[]
+    if (track.type === 'vocal') return [...(track.vocal_clips || []).map(clip => ({ id: `vocal:${clip.id}`, kind: 'vocal' as const, label: `${clip.name || t('Vocal Clip')} · ${t('vocal')}` })), ...videoOptions]
+    if (track.type === 'midi' || track.type === 'ai_instrument') return [...(track.midi_clips || []).map(clip => ({ id: `midi:${clip.id}`, kind: 'midi' as const, label: `${clip.name || t('MIDI Clip')} · ${track.type === 'midi' ? t('General MIDI') : t('AI instrument')}` })), ...videoOptions]
+    if (track.type === 'audio' || track.type === 'accompaniment') return [...(track.clips || []).map(clip => ({ id: `audio:${clip.id}`, kind: 'audio' as const, label: `${clip.label || t('Audio clip')} · ${t('audio')}` })), ...videoOptions]
+    return videoOptions as { id: string; kind: 'midi' | 'vocal' | 'audio' | 'video'; label: string }[]
   })()
   const activeSampleSource = sampleSourceOptions.find(item => item.id === sampleSource) || sampleSourceOptions[0] || null
   const sampleTargetOptions = props.project.tracks.filter(track => track.type === 'vocal' || track.type === 'midi' || track.type === 'ai_instrument')
@@ -627,8 +660,8 @@ function RenderPanel(props: Props) {
   })
 
   async function saveSelectedSample() {
-    if (!props.track || !activeSampleSource) {
-      setSampleMessage(t('Select a vocal or MIDI/AI-instrument track containing a durable clip'))
+    if (!activeSampleSource || (activeSampleSource.kind !== 'video' && !props.track)) {
+      setSampleMessage(t('Select a vocal, MIDI/AI-instrument, audio, or video-lane source clip'))
       return
     }
     const name = sampleName.trim() || activeSampleSource.label.replace(/ · .*/, '')
@@ -636,9 +669,15 @@ function RenderPanel(props: Props) {
       await api.saveProject(props.project)
       const common = { name, description: sampleDescription, tags: sampleTags.split(',').map(tag => tag.trim()).filter(Boolean) }
       const clipId = activeSampleSource.id.slice(activeSampleSource.id.indexOf(':') + 1)
+      const selection = layerTimeSelection
+      const selectionTicks = selection ? { start_ticks: Math.max(0, Math.round(secondsToTicks(props.project, selection.startS))), end_ticks: Math.max(0, Math.round(secondsToTicks(props.project, selection.endS))) } : {}
       const saved = activeSampleSource.kind === 'vocal'
-        ? await api.saveVocalSample(props.project.id, { ...common, track_id: props.track.id, clip_id: clipId })
-        : await api.saveMidiSample(props.project.id, { ...common, clip_id: clipId })
+        ? await api.saveVocalSample(props.project.id, { ...common, track_id: props.track!.id, clip_id: clipId })
+        : activeSampleSource.kind === 'audio'
+          ? await api.saveAudioSample(props.project.id, { ...common, clip_id: clipId, ...selectionTicks })
+          : activeSampleSource.kind === 'video'
+            ? await api.saveVideoSample(props.project.id, { ...common })
+            : await api.saveMidiSample(props.project.id, { ...common, clip_id: clipId })
       setSamples(await api.listSamples())
       setSampleName(''); setSampleDescription(''); setSampleTags('')
       setSampleMessage(t('Saved local sample “{name}”', { name: saved.name }))
@@ -685,7 +724,58 @@ function RenderPanel(props: Props) {
     }
   }
 
+  async function auditionSample(sample: any) {
+    if (auditionSampleId === sample.id) {
+      sampleAuditionAudio.current?.pause()
+      sampleAuditionAudio.current = null
+      setAuditionSampleId('')
+      return
+    }
+    sampleAuditionAudio.current?.pause()
+    const mediaUrl = api.sampleMediaUrl(sample.id)
+    if (sample.kind === 'video') {
+      setSampleMessage(t('Video samples audition through the arrangement video preview after insertion; the library copy is the identical file'))
+      sampleAuditionAudio.current = null
+      setAuditionSampleId('')
+      return
+    }
+    const audio = new Audio(mediaUrl)
+    sampleAuditionAudio.current = audio
+    setAuditionSampleId(sample.id)
+    audio.onended = () => { if (sampleAuditionAudio.current === audio) { sampleAuditionAudio.current = null; setAuditionSampleId('') } }
+    audio.onerror = () => { if (sampleAuditionAudio.current === audio) { sampleAuditionAudio.current = null; setAuditionSampleId(''); setSampleMessage(t('sample audio could not be decoded by this browser')) } }
+    try {
+      await audio.play()
+    } catch {
+      if (sampleAuditionAudio.current === audio) { sampleAuditionAudio.current = null; setAuditionSampleId('') }
+      setSampleMessage(t('sample audio playback was blocked or failed'))
+    }
+  }
+
+  async function insertMediaSampleAtPlayhead(sample: any) {
+    props.beginTransaction?.()
+    try {
+      await api.saveProject(props.project)
+      const result = sample.kind === 'video'
+        ? await api.insertVideoSample(props.project.id, sample.id, Math.max(0, Math.round(props.playheadTicks)))
+        : await api.insertAudioSample(props.project.id, sample.id, Math.max(0, Math.round(props.playheadTicks)))
+      props.updateProject(project => {
+        for (const key of Object.keys(project)) delete (project as any)[key]
+        Object.assign(project, result.project)
+      }, true)
+      props.endTransaction?.()
+      setSampleMessage(sample.kind === 'video' ? t('Inserted video sample into the lane at the playhead') : t('Inserted audio sample on a fresh track at the playhead'))
+    } catch (insertError: any) {
+      props.endTransaction?.()
+      setSampleMessage(insertError?.message || String(insertError))
+    }
+  }
+
   async function insertSampleAtPlayhead(sample: any) {
+    if (sample.kind === 'audio' || sample.kind === 'video') {
+      await insertMediaSampleAtPlayhead(sample)
+      return
+    }
     if (!activeSampleTarget) {
       setSampleMessage(t('No compatible vocal or MIDI/AI-instrument target track exists'))
       return
@@ -1947,17 +2037,60 @@ function RenderPanel(props: Props) {
               />
             </label>
           </div>
+          <div className="sound-duration-presets" role="group" aria-label={t('Sound duration preset')}>
+            <span className="hint-inline">{t('duration:')}</span>
+            {[{ beats: 0, label: t('Selection') }, { beats: 4, label: t('4 beats') }, { beats: 8, label: t('8 beats') }, { beats: 16, label: t('16 beats') }].map(preset => (
+              <button
+                type="button"
+                key={preset.beats}
+                className={`sound-preset-chip${soundDurationPreset === preset.beats ? ' active' : ''}`}
+                title={preset.beats ? t('generate exactly {beats} beats at the project tempo, positioned at the selection start or playhead', { beats: preset.beats }) : t('use the exact Alt-drag time selection length')}
+                onClick={() => setSoundDurationPreset(preset.beats)}
+              >{preset.label}</button>
+            ))}
+            {soundDurationPreset > 0 && <span className="hint-inline sound-preset-seconds">{soundPresetSeconds.toFixed(2)}s</span>}
+          </div>
+          <div className="sound-loop-row">
+            <label className="sound-loop-toggle" title={t('quantize the duration up to whole beats and crossfade the generated continuation tail over the opening so the loop wrap is continuous; real local DSP, not a proprietary loop-aware model')}>
+              <input type="checkbox" className="sound-loop-checkbox" checked={soundLoopReady} onChange={event => setSoundLoopReady(event.target.checked)} />
+              {t('Loop-ready seamless output')}
+            </label>
+            {soundLoopReady && (
+              <label className="sound-loop-crossfade">{t('crossfade')} <span className="hint-inline">{Number(soundLoopCrossfade) || 250}ms</span>
+                <DawSlider
+                  inputClassName="sound-loop-crossfade-slider"
+                  ariaLabel={t('Loop crossfade milliseconds')}
+                  title={t('real head/tail self-crossfade length; double-click resets')}
+                  min={10}
+                  max={2000}
+                  step={10}
+                  defaultValue={250}
+                  value={Number(soundLoopCrossfade) || 250}
+                  showValue={false}
+                  onChange={value => setSoundLoopCrossfade(String(value))}
+                />
+              </label>
+            )}
+          </div>
+          <div className="hint sound-weight-note">{t('Prompt weighting is not offered because upstream ACE-Step exposes no such input and its turbo model ignores guidance scale; no placebo control is shown.')}</div>
           <button
-            disabled={!layerTimeSelection || !soundPrompt.trim() || (layerTimeSelection.endS - layerTimeSelection.startS) < 1 || (layerTimeSelection.endS - layerTimeSelection.startS) > 120 || busy === 'sound-generate'}
+            disabled={!soundGenerationSelection || !soundPrompt.trim() || soundDurationSeconds < 1 || soundDurationSeconds > 120 || busy === 'sound-generate'}
             className="wide-action secondary sound-generate-button"
-            title={soundReferenceAudio ? t('Generate with one reference through truthful ACE-Step cover conditioning; real generated audio is looped or trimmed to the exact selection duration') : t('Generate a prompt-conditioned instrumental texture with real local ACE-Step text2music at the time-selection duration')}
-            onClick={() => layerTimeSelection && run('sound-generate', () => api.soundGenerate(props.project.id, layerTimeSelection, soundPrompt, { referenceAudio: soundReferenceAudio || undefined, pitch: Math.max(-12, Math.min(12, Number(soundPitch) || 0)), loudness: Math.max(0.5, Math.min(2, Number(soundLoudness) || 1)) }))}
+            title={soundReferenceAudio ? t('Generate with one reference through truthful ACE-Step cover conditioning; real generated audio is looped or trimmed to the exact duration') : t('Generate a prompt-conditioned instrumental texture with real local ACE-Step text2music')}
+            onClick={() => soundGenerationSelection && run('sound-generate', () => api.soundGenerate(props.project.id, soundGenerationSelection, soundPrompt, { referenceAudio: soundReferenceAudio || undefined, pitch: Math.max(-12, Math.min(12, Number(soundPitch) || 0)), loudness: Math.max(0.5, Math.min(2, Number(soundLoudness) || 1)), loopReady: soundLoopReady, loopCrossfadeMs: Math.max(10, Math.min(2000, Number(soundLoopCrossfade) || 250)) }))}
           >{t('Generate sound in selection')}</button>
-          {layerTimeSelection && <div className="hint sound-selection-source">{t('sound selection:')} {layerTimeSelection.startS.toFixed(2)}–{layerTimeSelection.endS.toFixed(2)}s · {(layerTimeSelection.endS - layerTimeSelection.startS).toFixed(2)}s</div>}
+          {soundGenerationSelection && <div className="hint sound-selection-source">{t('sound selection:')} {soundGenerationSelection.startS.toFixed(2)}–{soundGenerationSelection.endS.toFixed(2)}s · {soundDurationSeconds.toFixed(2)}s{soundLoopReady ? ` · ${t('loop-ready')}` : ''}</div>}
         </div>
+        <SoundPool
+          project={props.project}
+          playheadTicks={props.playheadTicks}
+          selectionStartTicks={layerTimeSelection ? soundPositionTicks : null}
+          selectedAudioTrackId={props.track && (props.track.type === 'audio' || props.track.type === 'accompaniment') ? props.track.id : undefined}
+          refreshToken={soundPoolRefresh}
+        />
         <div className="add-layer-panel speech-generator-panel">
           <div className="inspire-me-title">{t('Speech Generator')} <span>{t('bounded local Piper neural TTS')}</span></div>
-          <div className="hint">{t('Inserts real synthesized speech at the current playhead. `@voice-id` switches speakers; up to four curated open Piper voices. Models download without API keys on first use. Not SeedAudio or ElevenLabs parity.')}</div>
+          <div className="hint">{t('Multi-line storyboard: each line gets its own voice, speed, pitch, and pause. `@voice-id` script import fills the table. Models download without API keys on first use. Not SeedAudio or ElevenLabs parity.')}</div>
           <label className="field-label">{t('Default speaker')}
             <DawSelect
               compact
@@ -1968,39 +2101,19 @@ function RenderPanel(props: Props) {
               options={PIPER_SPEECH_VOICES.map(voice => ({ value: voice.id, label: t(voice.label) }))}
             />
           </label>
-          <textarea
-            className="speech-script-input"
-            rows={5}
-            maxLength={3000}
-            placeholder={t('Type a script. Example: @en_US-lessac-medium Hello. @zh_CN-huayan-medium 你好。')}
-            value={speechScript}
-            onChange={event => setSpeechScript(event.target.value)}
+          <SpeechStoryboard
+            projectId={props.project.id}
+            voices={PIPER_SPEECH_VOICES as SpeechVoiceOption[]}
+            defaultVoice={speechVoice}
+            rowsRef={speechRowsRef}
+            onRowsChange={rows => setSpeechRowCount(rows.length)}
           />
-          <div className="sound-examples speech-mention-examples">
-            {PIPER_SPEECH_VOICES.slice(0, 4).map(voice => (
-              <button type="button" key={voice.id} className="speech-mention-button" onClick={() => setSpeechScript(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}@${voice.id} `)}>@{voice.id}</button>
-            ))}
-          </div>
           <div className="repaint-grid sound-settings-grid speech-settings-grid">
-            <label>{t('Speed')} <span className="hint-inline">x{(Number(speechSpeed) || 1).toFixed(2)}</span>
-              <DawSlider
-                inputClassName="speech-speed-slider"
-                ariaLabel={t('Speech speed')}
-                title={t('Real Piper length-scale speech-rate conditioning; double-click resets')}
-                min={0.5}
-                max={2}
-                step={0.05}
-                defaultValue={1}
-                value={Number(speechSpeed) || 1}
-                showValue={false}
-                onChange={value => setSpeechSpeed(String(value))}
-              />
-            </label>
             <label>{t('Pitch')} <span className="hint-inline">{Number(speechPitch) || 0}st</span>
               <DawSlider
                 inputClassName="speech-pitch-slider"
                 ariaLabel={t('Speech pitch')}
-                title={t('Real Rubber Band pitch postprocessing; double-click resets')}
+                title={t('Global Rubber Band pitch postprocessing of the concatenated output; per-row pitch applies per line before concatenation. Double-click resets')}
                 min={-12}
                 max={12}
                 step={1}
@@ -2027,12 +2140,17 @@ function RenderPanel(props: Props) {
             </label>
           </div>
           <button
-            disabled={!speechScript.trim() || busy === 'speech-generate'}
+            disabled={!speechRowCount || speechRowsRef.current.some(row => !row.text.trim()) || busy === 'speech-generate'}
             className="wide-action secondary speech-generate-button"
-            title={t('Generate real local Piper speech and insert it at the current arrangement playhead')}
-            onClick={() => run('speech-generate', () => api.speechGenerate(props.project.id, props.playheadTicks, speechScript, { voice: speechVoice, speed: Math.max(0.5, Math.min(2, Number(speechSpeed) || 1)), pitch: Math.max(-12, Math.min(12, Number(speechPitch) || 0)), loudness: Math.max(0.5, Math.min(2, Number(speechLoudness) || 1)) }))}
+            title={t('Concatenate all storyboard lines with exact pauses and insert aligned at the arrangement playhead as one undoable clip')}
+            onClick={() => {
+              const rows = speechRowsRef.current
+              if (!rows.length) return
+              const caption = rows.map(row => `@${row.voice} ${row.text}`).join('\n')
+              run('speech-generate', () => api.speechGenerate(props.project.id, props.playheadTicks, caption, { voice: speechVoice, speed: 1, pitch: Math.max(-12, Math.min(12, Number(speechPitch) || 0)), loudness: Math.max(0.5, Math.min(2, Number(speechLoudness) || 1)), rows }))
+            }}
           >{t('Generate speech at playhead')}</button>
-          <div className="hint speech-selection-source">{t('playhead tick: {tick} · script {len}/3000', { tick: Math.round(props.playheadTicks), len: speechScript.length })}</div>
+          <div className="hint speech-selection-source">{t('playhead tick: {tick} · {count} lines', { tick: Math.round(props.playheadTicks), count: speechRowCount })}</div>
         </div>
         <button disabled={!sourceAudio || busy === 'separate'} className="wide-action secondary" onClick={() => run('separate', () => api.separate(props.project.id, sourceAudio, vocal2bgmClip?.id))}>{busy === 'separate' ? t('Separating…') : t('Separate vocal/instrumental')}</button>
         <div className="svc-transpose-row">
@@ -2105,13 +2223,28 @@ function RenderPanel(props: Props) {
         </div>
         {sampleMessage && <div className="hint sample-message">{sampleMessage}</div>}
         <div className="sample-list">
-          {visibleSamples.map(sample => (
-            <div className="sample-row" key={sample.id}>
-              <div className="sample-summary"><strong>{sample.name}</strong><span>{t(sample.kind)} · {t('{count} notes', { count: sample.note_count ?? 0 })} · {t('{beats} beats', { beats: Math.round((sample.duration_ticks || 0) / props.project.ppq * 100) / 100 })}{(sample.tags || []).length ? ' · ' + sample.tags.map((tag: string) => `#${tag}`).join(' ') : ''}</span>{sample.description && <span>{sample.description}</span>}</div>
+          {visibleSamples.map(sample => {
+            const mediaSample = sample.kind === 'audio' || sample.kind === 'video'
+            return (
+            <div
+              className="sample-row"
+              key={sample.id}
+              draggable
+              data-testid={`sample-row-${sample.id}`}
+              data-sample-kind={sample.kind}
+              onDragStart={event => {
+                event.dataTransfer.setData('application/x-openace-sample', `${sample.kind}:${sample.id}`)
+                event.dataTransfer.effectAllowed = 'copy'
+              }}
+              title={t('drag into the arrangement to insert at exact ticks')}
+            >
+              <div className="sample-summary"><strong>{sample.name}</strong><span>{t(sample.kind)}{mediaSample ? (sample.duration_seconds ? ` · ${Number(sample.duration_seconds).toFixed(2)}s` : '') : ` · ${t('{count} notes', { count: sample.note_count ?? 0 })} · ${t('{beats} beats', { beats: Math.round((sample.duration_ticks || 0) / props.project.ppq * 100) / 100 })}`}{(sample.tags || []).length ? ' · ' + sample.tags.map((tag: string) => `#${tag}`).join(' ') : ''}</span>{sample.description && <span>{sample.description}</span>}</div>
+              {mediaSample && <button className={`sample-audition-button${auditionSampleId === sample.id ? ' active' : ''}`} onClick={() => void auditionSample(sample)}>{auditionSampleId === sample.id ? t('Stop') : t('Play')}</button>}
               <button className="sample-insert-button" onClick={() => void insertSampleAtPlayhead(sample)}>{t('Insert')}</button>
               <button className="danger sample-delete-button" onClick={() => void deleteSample(sample)}>{t('Delete')}</button>
             </div>
-          ))}
+            )
+          })}
           {!visibleSamples.length && <div className="empty-state">{t('No local sample clips')}</div>}
         </div>
       </section>

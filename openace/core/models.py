@@ -1388,6 +1388,7 @@ class RenderJob(BaseModel):
     sound_loudness: float = 1.0
     speech_voice: str = ""
     speech_voices: list[str] = Field(default_factory=list)
+    speech_rows: list[dict] = Field(default_factory=list)
     speech_speed: float = 1.0
     speech_pitch: float = 0.0
     speech_loudness: float = 1.0
@@ -1405,6 +1406,9 @@ class RenderJob(BaseModel):
     enhance_source_snapshot: dict = Field(default_factory=dict)
     enhance_adopted_clip_id: str | None = None
     enhance_placement: str = ""
+    sound_loop_ready: bool = False
+    sound_loop_crossfade_ms: float = 0.0
+    sound_loop_beats: int = 0
 
 
 def project_master_volume(project: Project) -> float:

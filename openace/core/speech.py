@@ -84,3 +84,78 @@ def parse_speech_script(script: str, default_voice: str, max_characters: int = 3
     if len(voices) > max_speakers:
         raise ValueError(f"speech generation supports at most {max_speakers} distinct speakers in one bounded script")
     return segments
+
+
+MAX_SPEECH_ROWS = 64
+MAX_SPEECH_ROW_CHARACTERS = 1200
+MAX_SPEECH_PAUSE_MS = 5000.0
+
+
+def validate_speech_rate(value: float, label: str = "speech speed") -> float:
+    rate = float(value)
+    if not (0.5 <= rate <= 2.0):
+        raise ValueError(f"{label} must be between 0.5 and 2.0")
+    return rate
+
+
+def validate_speech_pitch(value: float) -> float:
+    pitch = float(value)
+    if not (-12.0 <= pitch <= 12.0):
+        raise ValueError("speech pitch must be between -12 and +12 semitones")
+    return pitch
+
+
+def validate_speech_pause_ms(value: float) -> float:
+    pause = float(value)
+    if not (0.0 <= pause <= MAX_SPEECH_PAUSE_MS):
+        raise ValueError(f"speech row pause must be between 0 and {MAX_SPEECH_PAUSE_MS:.0f} ms")
+    return pause
+
+
+@dataclass(frozen=True)
+class SpeechStoryboardRow:
+    """One editable storyboard row: a speaker turn with its own render conditioning."""
+
+    voice: str
+    text: str
+    speed: float = 1.0
+    pitch: float = 0.0
+    pause_after_ms: float = 160.0
+
+
+def validate_storyboard_rows(rows: list[dict], max_rows: int = MAX_SPEECH_ROWS) -> list[SpeechStoryboardRow]:
+    """Validate storyboard rows strictly; malformed input never produces partial speech."""
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("speech storyboard requires at least one row")
+    if len(rows) > max_rows:
+        raise ValueError(f"speech storyboard supports at most {max_rows} rows")
+    validated: list[SpeechStoryboardRow] = []
+    voices: list[str] = []
+    for index, raw in enumerate(rows):
+        if not isinstance(raw, dict):
+            raise ValueError(f"speech storyboard row {index + 1} is not an object")
+        voice = normalize_speech_voice(str(raw.get("voice") or ""))
+        text = _clean_text(str(raw.get("text") or ""))
+        if not text:
+            raise ValueError(f"speech storyboard row {index + 1} has no spoken text")
+        if len(text) > MAX_SPEECH_ROW_CHARACTERS:
+            raise ValueError(f"speech storyboard row {index + 1} must be at most {MAX_SPEECH_ROW_CHARACTERS} characters")
+        row = SpeechStoryboardRow(
+            voice=voice,
+            text=text,
+            speed=validate_speech_rate(float(raw.get("speed") or 1.0), f"speech storyboard row {index + 1} speed"),
+            pitch=validate_speech_pitch(float(raw.get("pitch") or 0.0)),
+            pause_after_ms=validate_speech_pause_ms(float(raw.get("pause_after_ms") if raw.get("pause_after_ms") is not None else 160.0)),
+        )
+        validated.append(row)
+        if voice not in voices:
+            voices.append(voice)
+    if len(voices) > 4:
+        raise ValueError("speech generation supports at most four curated speakers")
+    return validated
+
+
+def storyboard_rows_from_script(script: str, default_voice: str) -> list[dict]:
+    """Parse script text into default storyboard rows so the table can import @mention scripts."""
+    segments = parse_speech_script(script, default_voice)
+    return [{"voice": segment.voice, "text": segment.text, "speed": 1.0, "pitch": 0.0, "pause_after_ms": 160.0} for segment in segments]

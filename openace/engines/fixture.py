@@ -302,3 +302,30 @@ class FixtureSpeechEngine:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         sf.write(str(output_path), samples, sr, subtype="PCM_24")
         return output_path
+
+    def synthesize_storyboard(self, output_path: Path, rows, cancellation=None, progress=None) -> Path:
+        """Row-fixture mirroring real per-row semantics: speed scales duration, pitch shifts the
+        fundamental, pause inserts exact sample-count silence between rows only."""
+        require_fixture_enabled()
+        sr = 22050
+        pieces = []
+        count = len(rows)
+        for index, row in enumerate(rows):
+            if cancellation is not None and cancellation.cancelled:
+                raise JobCancelled("render job cancelled")
+            speed = max(0.5, float(row.speed))
+            duration = max(0.28, min(3.0, len(row.text) * 0.035 / speed))
+            n = max(1, int(sr * duration))
+            t = np.arange(n) / sr
+            fundamental = (145.0 + index * 55.0) * (2.0 ** (float(row.pitch) / 12.0))
+            envelope = np.minimum(1.0, np.linspace(0.0, 8.0, n)) * np.minimum(1.0, np.linspace(8.0, 0.0, n))
+            pieces.append((0.12 * envelope * (np.sin(2 * np.pi * fundamental * t) + 0.35 * np.sin(2 * np.pi * fundamental * 2.01 * t))).astype(np.float32))
+            if index < count - 1 and float(row.pause_after_ms) > 0:
+                pieces.append(np.zeros(int(round(float(row.pause_after_ms) / 1000.0 * sr)), dtype=np.float32))
+            if progress is not None:
+                progress(0.2 + 0.6 * ((index + 1) / count), f"fixture speech row {index + 1}/{count}")
+        samples = np.concatenate(pieces)
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        sf.write(str(output_path), samples, sr, subtype="PCM_24")
+        return output_path

@@ -14,7 +14,7 @@ from typing import Any
 
 from openace.core.editing import validate_project
 from openace.core.midi_clips import clone_midi_clip_for_insert, find_midi_clip, require_midi_track
-from openace.core.models import MidiClip, Project, TrackType, new_id
+from openace.core.models import AudioClip, MidiClip, Project, Track, TrackType, VideoClip, new_id
 from openace.core.partial_clips import (
     copy_vocal_clip,
     midi_clip_piece,
@@ -40,6 +40,33 @@ def _strict_int(value: Any, label: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"{label} must be an integer")
     return int(value)
+
+
+MAX_MEDIA_SAMPLE_BYTES = 200 * 1024 * 1024
+
+
+def _find_audio_clip(project: Project, clip_id: str):
+    for track in project.tracks:
+        if track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
+            continue
+        for clip in track.clips:
+            if clip.id == clip_id:
+                return track, clip
+    raise KeyError("audio clip not found")
+
+
+def _validate_media_slice(clip_start: int, clip_duration: int, start_ticks: int | None, end_ticks: int | None) -> tuple[int, int]:
+    """Resolve the half-open arrangement tick range of the slice inside the clip's own span."""
+    clip_end = clip_start + clip_duration
+    if start_ticks is None and end_ticks is None:
+        return clip_start, clip_end
+    if start_ticks is None or end_ticks is None or end_ticks <= start_ticks:
+        raise ValueError("media sample slice requires a finite arrangement selection with end after start")
+    intersection_start = max(start_ticks, clip_start)
+    intersection_end = min(end_ticks, clip_end)
+    if intersection_end <= intersection_start:
+        raise ValueError("the arrangement selection does not intersect this clip")
+    return intersection_start, intersection_end
 
 
 def _arrangement_entries(payload: dict[str, Any], kind: str) -> list[dict[str, Any]]:
@@ -126,7 +153,7 @@ class LocalSampleLibrary:
             raise ValueError("sample payload is malformed")
         if payload.get("schema_version") != SAMPLE_SCHEMA_VERSION:
             raise ValueError(f"unsupported sample schema version: {payload.get('schema_version')}")
-        if payload.get("kind") not in {"midi", "vocal", "midi_arrangement", "vocal_arrangement"} or not isinstance(payload.get("payload"), dict):
+        if payload.get("kind") not in {"midi", "vocal", "midi_arrangement", "vocal_arrangement", "audio", "video"} or not isinstance(payload.get("payload"), dict):
             raise ValueError("sample payload is malformed")
         return payload
 
@@ -404,3 +431,177 @@ class LocalSampleLibrary:
         # Delete remains the remediation path even if the payload is corrupt.
         shutil.rmtree(directory)
         return True
+
+    def _write_media(self, kind: str, source_file: Path, clip_payload: dict[str, Any], project: Project, source_clip_id: str, name: str, description: str, tags: list[str] | None, extra: dict[str, Any]) -> dict[str, Any]:
+        sample_name = _clean_text(name, "name", 80)
+        if not sample_name:
+            raise ValueError("sample name must be non-empty")
+        sample_description = _clean_text(description, "description", 500)
+        sample_tags = normalize_project_tags(tags or [])
+        if not source_file.exists() or not source_file.is_file():
+            raise ValueError(f"{kind} sample source media file is missing")
+        size = source_file.stat().st_size
+        if size <= 0:
+            raise ValueError(f"{kind} sample source media file is empty")
+        if size > MAX_MEDIA_SAMPLE_BYTES:
+            raise ValueError(f"{kind} sample media payload exceeds the 200 MB local-library bound")
+        sample_id = new_id("sample")
+        directory = self.root / sample_id
+        temporary = self.root / f".tmp-{sample_id}"
+        temporary.mkdir(parents=True, exist_ok=False)
+        try:
+            stored_name = f"media{source_file.suffix.lower() or '.bin'}"
+            with source_file.open("rb") as reader, (temporary / stored_name).open("wb") as writer:
+                shutil.copyfileobj(reader, writer, length=1024 * 1024)
+            now = time.time()
+            payload = {
+                "schema_version": SAMPLE_SCHEMA_VERSION,
+                "id": sample_id,
+                "kind": kind,
+                "name": sample_name,
+                "description": sample_description,
+                "tags": sample_tags,
+                "source_project_id": project.id,
+                "source_project_title": project.title,
+                "source_clip_id": source_clip_id,
+                "created_at": now,
+                "updated_at": now,
+                "local_only": True,
+                **extra,
+                "payload": {**clip_payload, "stored_file": stored_name},
+            }
+            raw = json.dumps(payload, ensure_ascii=False, indent=2)
+            if len(raw.encode("utf-8")) > MAX_SAMPLE_PAYLOAD_BYTES:
+                raise ValueError("sample clip payload exceeds the 1 MiB local-library bound")
+            (temporary / "sample.json").write_text(raw, encoding="utf-8")
+            atomic_replace(temporary, directory)
+            return {key: value for key, value in payload.items() if key != "payload"}
+        except Exception:
+            shutil.rmtree(temporary, ignore_errors=True)
+            raise
+
+    def save_audio_sample(self, project: Project, clip_id: str, name: str, description: str = "", tags: list[str] | None = None, start_ticks: int | None = None, end_ticks: int | None = None) -> dict[str, Any]:
+        """Save one audio clip (or its arrangement-selection intersection) as a durable local slice.
+
+        The real audio file is copied into the library store; the slice is stored as immutable
+        source-relative tick offsets — the same tick-domain geometry every arrangement audio clip
+        uses, so reuse reproduces the exact source content under this model's tempo semantics.
+        """
+        track, clip = _find_audio_clip(project, clip_id)
+        source_file = Path(clip.path)
+        clip_duration = int(clip.duration_ticks or 0)
+        if clip_duration <= 0:
+            raise ValueError("audio sample source clip has no finite duration")
+        slice_start, slice_end = _validate_media_slice(int(clip.start_ticks), clip_duration, start_ticks, end_ticks)
+        payload = {
+            "slice_offset_ticks": (slice_start - int(clip.start_ticks)) + int(clip.offset_ticks or 0),
+            "slice_duration_ticks": slice_end - slice_start,
+        }
+        if payload["slice_offset_ticks"] < 0 or payload["slice_duration_ticks"] <= 0:
+            raise ValueError("audio sample slice timing is invalid")
+        return self._write_media("audio", source_file, payload, project, clip_id, name or clip.label or source_file.name, description, tags, {
+            "duration_ticks": payload["slice_duration_ticks"],
+            "source_track_type": str(track.type),
+        })
+
+    def save_video_sample(self, project: Project, name: str, description: str = "", tags: list[str] | None = None) -> dict[str, Any]:
+        """Save the single video lane clip as one durable local sample.
+
+        VideoClip has no source-offset semantics in the arrangement model, so the truthful
+        bounded unit is the whole lane clip; partial video sub-slices are loudly out of scope.
+        """
+        clip = project.video_track.clip
+        if clip is None:
+            raise ValueError("the video lane holds no clip to save")
+        source_file = Path(clip.path)
+        payload = {
+            "duration_ticks": int(clip.duration_ticks),
+            "slice_duration_seconds": float(clip.duration_seconds or 0.0),
+            "width": int(clip.width or 0),
+            "height": int(clip.height or 0),
+            "has_audio": bool(clip.has_audio),
+        }
+        if payload["slice_duration_seconds"] <= 0:
+            raise ValueError("video sample source clip has no measured duration")
+        return self._write_media("video", source_file, payload, project, clip.id, name or clip.label or source_file.name, description, tags, {
+            "duration_seconds": payload["slice_duration_seconds"],
+            "source_track_type": "video",
+        })
+
+    def resolve_media_file(self, sample_id: str) -> Path:
+        sample = self._read(sample_id)
+        if sample["kind"] not in {"audio", "video"}:
+            raise ValueError("sample is not a media sample")
+        stored = str(sample["payload"].get("stored_file") or "")
+        if not stored or "/" in stored or "\\" in stored or stored.startswith("."):
+            raise ValueError("media sample payload is malformed")
+        path = self._sample_dir(sample_id) / stored
+        if not path.exists():
+            raise ValueError("media sample file is missing from the library store")
+        return path
+
+    def insert_audio_sample(self, project: Project, sample_id: str, start_ticks: int, target_track_id: str | None = None) -> dict[str, Any]:
+        """Insert one audio sample as a real arrangement clip referencing the immutable library copy."""
+        sample = self._read(sample_id)
+        if sample["kind"] != "audio":
+            raise ValueError("sample is not an audio sample")
+        start_ticks = _strict_int(start_ticks, "sample insertion start")
+        if start_ticks < 0:
+            raise ValueError("sample insertion start must be non-negative")
+        media = self.resolve_media_file(sample_id)
+        offset = _strict_int(sample["payload"].get("slice_offset_ticks"), "audio sample slice offset")
+        duration = _strict_int(sample["payload"].get("slice_duration_ticks"), "audio sample slice duration")
+        if offset < 0 or duration <= 0:
+            raise ValueError("audio sample payload is malformed")
+        inserted = AudioClip(
+            path=str(media),
+            start_ticks=start_ticks,
+            duration_ticks=duration,
+            offset_ticks=offset,
+            label=str(sample.get("name") or "Audio sample"),
+        )
+        target = None
+        if target_track_id:
+            for track in project.tracks:
+                if track.id == target_track_id and track.type in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
+                    target = track
+                    break
+            if target is None:
+                raise ValueError("audio sample target track must be an existing audio or accompaniment track")
+        else:
+            target = Track(name=str(sample.get("name") or "Audio sample"), type=TrackType.AUDIO)
+            project.tracks.append(target)
+        target.clips.append(inserted)
+        target.clips.sort(key=lambda item: (item.start_ticks, item.id))
+        project.touch()
+        return {"kind": "audio", "clip": inserted, "track": target, "project": project}
+
+    def insert_video_sample(self, project: Project, sample_id: str, start_ticks: int) -> dict[str, Any]:
+        """Set the single video lane clip from a video sample; an occupied lane rejects loudly."""
+        sample = self._read(sample_id)
+        if sample["kind"] != "video":
+            raise ValueError("sample is not a video sample")
+        start_ticks = _strict_int(start_ticks, "sample insertion start")
+        if start_ticks < 0:
+            raise ValueError("sample insertion start must be non-negative")
+        if project.video_track.clip is not None:
+            raise ValueError("the video lane already holds a clip; remove it before inserting a video sample")
+        media = self.resolve_media_file(sample_id)
+        payload = sample["payload"]
+        duration = _strict_int(payload.get("duration_ticks"), "video sample duration")
+        if duration <= 0:
+            raise ValueError("video sample payload is malformed")
+        inserted = VideoClip(
+            path=str(media),
+            start_ticks=start_ticks,
+            duration_ticks=duration,
+            duration_seconds=float(payload.get("slice_duration_seconds") or 0.0),
+            width=int(payload.get("width") or 0),
+            height=int(payload.get("height") or 0),
+            has_audio=bool(payload.get("has_audio")),
+            label=str(sample.get("name") or "Video sample"),
+        )
+        project.video_track.clip = inserted
+        project.video_track.visible = True
+        project.touch()
+        return {"kind": "video", "clip": inserted, "project": project}

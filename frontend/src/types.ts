@@ -616,6 +616,22 @@ export interface SmartMediaCollection {
   updated_at?: number
 }
 
+export interface SoundPoolEntry {
+  id: string
+  name: string
+  prompt: string
+  duration_seconds: number
+  loop_ready: boolean
+  loop_crossfade_ms: number
+  loop_beats: number
+  pitch: number
+  loudness: number
+  reference_used: boolean
+  file: string
+  source_job_id: string
+  created_at: number
+}
+
 export interface RenderJob {
   id: string
   project_id: string

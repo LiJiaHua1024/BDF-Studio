@@ -61,7 +61,15 @@ from openace.core.platform_utils import (
 )
 from openace.core.project_store import ProjectStore
 from openace.core.render_fingerprint import instrument_render_input_hash, vocal_render_input_hash
-from openace.core.speech import parse_speech_script
+from openace.core.sound_pool import (
+    record_pool_entry,
+)
+from openace.core.soundloop import (
+    apply_loop_ready_crossfade,
+    beat_quantized_duration_seconds,
+    validate_loop_crossfade_ms,
+)
+from openace.core.speech import SpeechStoryboardRow, parse_speech_script, validate_storyboard_rows
 from openace.core.unison import mix_unison_layers, validate_unison
 from openace.core.vocal_rendering import (
     ClipLocalRenderUnsupported,
@@ -172,6 +180,20 @@ def postprocess_generated_sound(path: Path, pitch_semitones: float, loudness: fl
     if int(processed_info.frames) != int(target_frames):
         temporary.unlink(missing_ok=True)
         raise ValueError("generated-sound postprocessing changed the output duration")
+    atomic_replace(temporary, path)
+
+
+def _fold_loop_ready_crossfade(path: Path, loop_seconds: float, crossfade_ms: float) -> None:
+    """Fold the postprocessed extended tail over the head and cut to the exact loop length."""
+    audio, sample_rate = read_audio(path)
+    loop_frames = int(round(float(loop_seconds) * int(sample_rate)))
+    folded = apply_loop_ready_crossfade(audio, sample_rate, loop_frames, float(crossfade_ms))
+    temporary = path.with_name(f"{path.stem}.loopfold.wav")
+    temporary.unlink(missing_ok=True)
+    sf.write(str(temporary), folded, sample_rate, subtype="PCM_24")
+    if int(sf.info(str(temporary)).frames) != int(loop_frames):
+        temporary.unlink(missing_ok=True)
+        raise ValueError("loop-ready folding changed the output duration")
     atomic_replace(temporary, path)
 
 
@@ -1105,6 +1127,7 @@ class RenderService:
         repaint_strength: float | None = None,
         sound_pitch_shift: float = 0.0,
         sound_loudness: float = 1.0,
+        speech_rows: list[dict] | None = None,
         speech_voice: str = "",
         speech_speed: float = 1.0,
         speech_pitch: float = 0.0,
@@ -1118,6 +1141,8 @@ class RenderService:
         enhance_key_source: str = "",
         enhance_bpm: int = 0,
         enhance_source_snapshot: dict | None = None,
+        sound_loop_ready: bool = False,
+        sound_loop_crossfade_ms: float = 0.0,
     ) -> RenderJob:
         source_start_s = None
         source_end_s = None
@@ -1128,6 +1153,9 @@ class RenderService:
         sound_loudness = float(sound_loudness)
         if mode != RenderMode.SOUND_GENERATE and (sound_pitch_shift != 0.0 or sound_loudness != 1.0):
             raise ValueError("sound_pitch_shift/sound_loudness apply only to sound-generation jobs")
+        sound_loop_beats = 0
+        if mode != RenderMode.SOUND_GENERATE and (sound_loop_ready or sound_loop_crossfade_ms):
+            raise ValueError("loop-ready mode applies only to sound-generation jobs")
         if mode == RenderMode.SOUND_GENERATE:
             if not math.isfinite(sound_pitch_shift) or not -12.0 <= sound_pitch_shift <= 12.0:
                 raise ValueError("sound-generation pitch shift must be between -12 and +12 semitones")
@@ -1349,6 +1377,11 @@ class RenderService:
             duration_seconds = selection_seconds
             lyrics = ""
             clip_id = None
+            if sound_loop_ready:
+                crossfade = validate_loop_crossfade_ms(sound_loop_crossfade_ms or 250.0)
+                quantized, sound_loop_beats = beat_quantized_duration_seconds(selection_seconds, float(project.bpm_at(arrangement_start_ticks)))
+                duration_seconds = quantized
+                sound_loop_crossfade_ms = crossfade
             if source_audio:
                 source_audio, _reference_duration = validate_sound_reference(str(source_audio), self.render_root.parent / "sound_inputs" / project_id)
                 source_start_s = 0.0
@@ -1365,11 +1398,24 @@ class RenderService:
                 raise ValueError("speech generation uses arrangement_start_ticks and synthesized speech duration, not a time-selection duration")
             if requested_arrangement_start_ticks is None or int(requested_arrangement_start_ticks) < 0:
                 raise ValueError("speech generation requires a nonnegative arrangement_start_ticks playhead position")
-            speech_segments = parse_speech_script(caption, speech_voice)
+            if speech_rows is not None:
+                validated_rows = validate_storyboard_rows(speech_rows)
+                if not caption.strip():
+                    caption = "\n".join(f"@{row.voice} {row.text}" for row in validated_rows)
+                materialized_rows = [
+                    {"voice": row.voice, "text": row.text, "speed": row.speed, "pitch": row.pitch, "pause_after_ms": row.pause_after_ms}
+                    for row in validated_rows
+                ]
+            else:
+                speech_segments = parse_speech_script(caption, speech_voice)
+                materialized_rows = [
+                    {"voice": segment.voice, "text": segment.text, "speed": speech_speed, "pitch": 0.0, "pause_after_ms": 0.0}
+                    for segment in speech_segments
+                ]
             speech_voices = []
-            for segment in speech_segments:
-                if segment.voice not in speech_voices:
-                    speech_voices.append(segment.voice)
+            for row in materialized_rows:
+                if row["voice"] not in speech_voices:
+                    speech_voices.append(row["voice"])
             arrangement_start_ticks = int(requested_arrangement_start_ticks)
             lyrics = ""
             clip_id = None
@@ -1423,8 +1469,12 @@ class RenderService:
             repaint_strength=normalized_repaint_strength,
             sound_pitch_shift=sound_pitch_shift if mode == RenderMode.SOUND_GENERATE else 0.0,
             sound_loudness=sound_loudness if mode == RenderMode.SOUND_GENERATE else 1.0,
+            sound_loop_ready=bool(sound_loop_ready) if mode == RenderMode.SOUND_GENERATE else False,
+            sound_loop_crossfade_ms=float(sound_loop_crossfade_ms) if mode == RenderMode.SOUND_GENERATE else 0.0,
+            sound_loop_beats=int(sound_loop_beats) if mode == RenderMode.SOUND_GENERATE else 0,
             speech_voice=speech_voice if mode == RenderMode.SPEECH_GENERATE else "",
             speech_voices=speech_voices if mode == RenderMode.SPEECH_GENERATE else [],
+            speech_rows=materialized_rows if mode == RenderMode.SPEECH_GENERATE else [],
             speech_speed=speech_speed if mode == RenderMode.SPEECH_GENERATE else 1.0,
             speech_pitch=speech_pitch if mode == RenderMode.SPEECH_GENERATE else 0.0,
             speech_loudness=speech_loudness if mode == RenderMode.SPEECH_GENERATE else 1.0,
@@ -2330,15 +2380,34 @@ class RenderService:
                 await asyncio.to_thread(self.music_engine.repaint, Path(source_audio), wav, engine_start_s, engine_end_s, caption, job.lyrics, float(job.repaint_strength if job.repaint_strength is not None else 0.5), cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 self.raise_if_cancelled(job_id)
             elif job.mode == RenderMode.SPEECH_GENERATE:
-                await asyncio.to_thread(
-                    self.speech_engine.synthesize,
-                    wav,
-                    caption,
-                    job.speech_voice,
-                    job.speech_speed,
-                    cancellation=self.cancellation_token(job_id),
-                    progress=self._progress_callback(job_id),
-                )
+                if job.speech_rows:
+                    storyboard_rows = [
+                        SpeechStoryboardRow(
+                            voice=str(row.get("voice") or job.speech_voice),
+                            text=str(row.get("text") or ""),
+                            speed=float(row.get("speed") or 1.0),
+                            pitch=float(row.get("pitch") or 0.0),
+                            pause_after_ms=float(row.get("pause_after_ms") or 0.0),
+                        )
+                        for row in job.speech_rows
+                    ]
+                    await asyncio.to_thread(
+                        self.speech_engine.synthesize_storyboard,
+                        wav,
+                        storyboard_rows,
+                        cancellation=self.cancellation_token(job_id),
+                        progress=self._progress_callback(job_id),
+                    )
+                else:
+                    await asyncio.to_thread(
+                        self.speech_engine.synthesize,
+                        wav,
+                        caption,
+                        job.speech_voice,
+                        job.speech_speed,
+                        cancellation=self.cancellation_token(job_id),
+                        progress=self._progress_callback(job_id),
+                    )
                 self.raise_if_cancelled(job_id)
                 await asyncio.to_thread(postprocess_generated_sound, wav, job.speech_pitch, job.speech_loudness)
             elif job.mode == RenderMode.SOUND_GENERATE:
@@ -2358,9 +2427,16 @@ class RenderService:
                     duration_seconds = float(job.duration_seconds or 0.0)
                     if duration_seconds <= 0:
                         raise ValueError("sound generation requires a positive selection duration")
-                    await asyncio.to_thread(self.music_engine.text_to_music, wav, caption, duration_seconds, project.bpm, "[Instrumental]", cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+                    engine_seconds = duration_seconds + (float(job.sound_loop_crossfade_ms) / 1000.0 if job.sound_loop_ready else 0.0)
+                    await asyncio.to_thread(self.music_engine.text_to_music, wav, caption, engine_seconds, project.bpm, "[Instrumental]", cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 self.raise_if_cancelled(job_id)
-                await asyncio.to_thread(postprocess_generated_sound, wav, job.sound_pitch_shift, job.sound_loudness, float(job.duration_seconds or 0.0))
+                if job.sound_loop_ready:
+                    loop_seconds = float(job.duration_seconds or 0.0)
+                    extended_seconds = loop_seconds + float(job.sound_loop_crossfade_ms) / 1000.0
+                    await asyncio.to_thread(postprocess_generated_sound, wav, job.sound_pitch_shift, job.sound_loudness, extended_seconds)
+                    await asyncio.to_thread(_fold_loop_ready_crossfade, wav, loop_seconds, float(job.sound_loop_crossfade_ms))
+                else:
+                    await asyncio.to_thread(postprocess_generated_sound, wav, job.sound_pitch_shift, job.sound_loudness, float(job.duration_seconds or 0.0))
             elif job.mode == RenderMode.TEXT2MUSIC:
                 duration_seconds = float(job.duration_seconds or 0.0)
                 if duration_seconds <= 0:
@@ -2562,6 +2638,26 @@ class RenderService:
             notes = first_vocal_notes(project)
             self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
             await asyncio.to_thread(write_diagnostic, diagnostic, project, notes, audio, sr)
+            if job.mode == RenderMode.SOUND_GENERATE:
+                try:
+                    await asyncio.to_thread(
+                        record_pool_entry,
+                        self.render_root.parent,
+                        project.id,
+                        wav,
+                        {
+                            "prompt": caption,
+                            "loop_ready": bool(job.sound_loop_ready),
+                            "loop_crossfade_ms": float(job.sound_loop_crossfade_ms),
+                            "loop_beats": int(job.sound_loop_beats),
+                            "pitch": float(job.sound_pitch_shift),
+                            "loudness": float(job.sound_loudness),
+                            "reference_used": bool(job.source_audio),
+                            "source_job_id": job.id,
+                        },
+                    )
+                except ValueError as exc:
+                    raise ValueError(f"generated sound completed but could not be recorded in the history pool: {exc}") from exc
             job.output_path = str(wav)
             job.diagnostic_path = str(diagnostic)
             self.raise_if_cancelled(job_id)

@@ -1,4 +1,4 @@
-import type { AudioClip, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
@@ -43,6 +43,14 @@ function desktopPost<T>(path: string, payload: unknown, token?: string | null): 
     headers: desktopJsonHeaders(token),
     body: JSON.stringify(payload),
   })
+}
+
+export interface SpeechStoryboardRowPayload {
+  voice: string
+  text: string
+  speed: number
+  pitch: number
+  pause_after_ms: number
 }
 
 export const api = {
@@ -95,6 +103,11 @@ export const api = {
   saveVocalSample: (projectId: string, payload: { track_id: string; clip_id: string; name: string; description?: string; tags?: string[] }) => request<any>(`/api/projects/${projectId}/samples/vocal`, json({ method: 'POST', body: JSON.stringify(payload) })),
   saveArrangementSample: (projectId: string, payload: { track_id: string; start_ticks: number; end_ticks: number; name: string; description?: string; tags?: string[] }) => request<any>(`/api/projects/${projectId}/samples/arrangement`, json({ method: 'POST', body: JSON.stringify(payload) })),
   insertSample: (projectId: string, sampleId: string, payload: { target_track_id: string; start_ticks: number }) => request<any>(`/api/projects/${projectId}/samples/${encodeURIComponent(sampleId)}/insert`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  saveAudioSample: (projectId: string, payload: { clip_id: string; name: string; description?: string; tags?: string[]; start_ticks?: number | null; end_ticks?: number | null }) => request<any>(`/api/projects/${projectId}/samples/audio`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  saveVideoSample: (projectId: string, payload: { name: string; description?: string; tags?: string[] }) => request<any>(`/api/projects/${projectId}/samples/video`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  insertAudioSample: (projectId: string, sampleId: string, startTicks: number, targetTrackId?: string) => request<any>(`/api/projects/${projectId}/samples/${encodeURIComponent(sampleId)}/insert-audio`, json({ method: 'POST', body: JSON.stringify({ start_ticks: Math.max(0, Math.round(startTicks)), target_track_id: targetTrackId || null }) })),
+  insertVideoSample: (projectId: string, sampleId: string, startTicks: number) => request<any>(`/api/projects/${projectId}/samples/${encodeURIComponent(sampleId)}/insert-video`, json({ method: 'POST', body: JSON.stringify({ start_ticks: Math.max(0, Math.round(startTicks)) }) })),
+  sampleMediaUrl: (sampleId: string) => `/api/samples/${encodeURIComponent(sampleId)}/media`,
   deleteSample: (sampleId: string) => request<any>(`/api/samples/${encodeURIComponent(sampleId)}`, { method: 'DELETE' }),
   updateProjectOrganization: (projectId: string, patch: { pinned?: boolean; tags?: string[]; folders?: string[] }) => request<Project>(`/api/projects/${projectId}/organization`, json({ method: 'PATCH', body: JSON.stringify(patch) })),
   addTrack: (projectId: string, payload: object) => request<Track>(`/api/projects/${projectId}/tracks`, json({ method: 'POST', body: JSON.stringify(payload) })),
@@ -149,8 +162,24 @@ export const api = {
   analyzeMusicEnhancement: (projectId: string, selection: { startS: number; endS: number }) => request<{ bpm: number; key: string; key_confidence: number; key_source: string }>(`/api/projects/${projectId}/render/music-enhance/analyze`, json({ method: 'POST', body: JSON.stringify({ start_s: selection.startS, end_s: selection.endS }) })),
   musicEnhance: (projectId: string, selection: { startS: number; endS: number }, caption: string, lyrics: string, consistency: number, keyOverride: string) => request<RenderJob>(`/api/projects/${projectId}/render/music-enhance`, json({ method: 'POST', body: JSON.stringify({ start_s: selection.startS, end_s: selection.endS, caption, lyrics, cover_strength: consistency, key_override: keyOverride }) })),
   commitEnhancement: (projectId: string, jobId: string, placement: 'new_track' | 'replace') => request<{ job: RenderJob; track: Track; clip: AudioClip; already_committed: boolean; replacement?: Record<string, number> | null }>(`/api/projects/${projectId}/render/music-enhance/${encodeURIComponent(jobId)}/commit`, json({ method: 'POST', body: JSON.stringify({ placement }) })),
-  soundGenerate: (projectId: string, selection: { startS: number; endS: number }, prompt: string, options?: { referenceAudio?: string; pitch?: number; loudness?: number }) => request<RenderJob>(`/api/projects/${projectId}/render/sound-generate`, json({ method: 'POST', body: JSON.stringify({ start_s: selection.startS, end_s: selection.endS, caption: prompt, source_audio: options?.referenceAudio || null, sound_pitch_shift: options?.pitch ?? 0, sound_loudness: options?.loudness ?? 1 }) })),
-  speechGenerate: (projectId: string, arrangementStartTicks: number, script: string, options?: { voice?: string; speed?: number; pitch?: number; loudness?: number }) => request<RenderJob>(`/api/projects/${projectId}/render/speech-generate`, json({ method: 'POST', body: JSON.stringify({ arrangement_start_ticks: Math.max(0, Math.round(arrangementStartTicks)), caption: script, speech_voice: options?.voice || 'en_US-lessac-medium', speech_speed: options?.speed ?? 1, speech_pitch: options?.pitch ?? 0, speech_loudness: options?.loudness ?? 1 }) })),
+  soundGenerate: (projectId: string, selection: { startS: number; endS: number }, prompt: string, options?: { referenceAudio?: string; pitch?: number; loudness?: number; loopReady?: boolean; loopCrossfadeMs?: number }) => request<RenderJob>(`/api/projects/${projectId}/render/sound-generate`, json({ method: 'POST', body: JSON.stringify({ start_s: selection.startS, end_s: selection.endS, caption: prompt, source_audio: options?.referenceAudio || null, sound_pitch_shift: options?.pitch ?? 0, sound_loudness: options?.loudness ?? 1, sound_loop_ready: options?.loopReady ?? false, sound_loop_crossfade_ms: options?.loopCrossfadeMs ?? 0 }) })),
+  listSoundPool: (projectId: string) => request<{ entries: SoundPoolEntry[] }>(`/api/projects/${projectId}/sound-pool`),
+  renameSoundPoolEntry: (projectId: string, entryId: string, name: string) => request<{ entry: SoundPoolEntry }>(`/api/projects/${projectId}/sound-pool/${encodeURIComponent(entryId)}/rename`, json({ method: 'POST', body: JSON.stringify({ name }) })),
+  deleteSoundPoolEntry: (projectId: string, entryId: string) => request<any>(`/api/projects/${projectId}/sound-pool/${encodeURIComponent(entryId)}`, { method: 'DELETE' }),
+  soundPoolAudioUrl: (projectId: string, entryId: string) => `/api/projects/${projectId}/sound-pool/${encodeURIComponent(entryId)}/audio`,
+  placeSoundPoolEntry: (projectId: string, entryId: string, startTicks: number, trackId?: string) => request<{ project: Project; clips: AudioClip[]; tracks: Track[] }>(`/api/projects/${projectId}/sound-pool/${encodeURIComponent(entryId)}/place`, json({ method: 'POST', body: JSON.stringify({ arrangement_start_ticks: Math.max(0, Math.round(startTicks)), track_id: trackId || null }) })),
+  speechGenerate: (projectId: string, arrangementStartTicks: number, script: string, options?: { voice?: string; speed?: number; pitch?: number; loudness?: number; rows?: SpeechStoryboardRowPayload[] }) => request<RenderJob>(`/api/projects/${projectId}/render/speech-generate`, json({ method: 'POST', body: JSON.stringify({ arrangement_start_ticks: Math.max(0, Math.round(arrangementStartTicks)), caption: script, speech_voice: options?.voice || 'en_US-lessac-medium', speech_speed: options?.speed ?? 1, speech_pitch: options?.pitch ?? 0, speech_loudness: options?.loudness ?? 1, ...(options?.rows ? { speech_rows: options.rows } : {}) }) })),
+  speechParse: (projectId: string, script: string, defaultVoice: string) => request<{ rows: SpeechStoryboardRowPayload[] }>(`/api/projects/${projectId}/speech/parse`, json({ method: 'POST', body: JSON.stringify({ script, default_voice: defaultVoice }) })),
+  speechPreviewLineUrl: async (projectId: string, row: SpeechStoryboardRowPayload): Promise<string> => {
+    const response = await fetch(`/api/projects/${projectId}/speech/preview-line`, json({ method: 'POST', body: JSON.stringify({ voice: row.voice, text: row.text, speed: row.speed, pitch: row.pitch }) }))
+    if (!response.ok) {
+      const detail = await response.json().catch(() => null)
+      throw new Error((detail && detail.detail) || `speech line preview failed (${response.status})`)
+    }
+    return URL.createObjectURL(await response.blob())
+  },
+  speechStoryboardGet: (projectId: string) => request<{ rows: SpeechStoryboardRowPayload[] }>(`/api/projects/${projectId}/speech/storyboard`),
+  speechStoryboardPut: (projectId: string, rows: SpeechStoryboardRowPayload[]) => request<{ rows: SpeechStoryboardRowPayload[] }>(`/api/projects/${projectId}/speech/storyboard`, json({ method: 'PUT', body: JSON.stringify({ rows }) })),
   text2music: (projectId: string, caption: string, durationSeconds: number, arrangementStartTicks: number, lyrics = '') => request<RenderJob>(`/api/projects/${projectId}/render/text2music`, json({ method: 'POST', body: JSON.stringify({ caption, lyrics, duration_seconds: durationSeconds, arrangement_start_ticks: Math.max(0, Math.round(arrangementStartTicks)) }) })),
   separate: (projectId: string, sourceAudio: string, clipId?: string) => request<RenderJob>(`/api/projects/${projectId}/render/separate`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, clip_id: clipId || null }) })),
   svc: (projectId: string, sourceAudio: string, referenceVoice: string, clipId?: string, transpose?: { pitchShift: number; autoShift: boolean }) => request<RenderJob>(`/api/projects/${projectId}/render/svc`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, reference_voice: referenceVoice, clip_id: clipId || null, pitch_shift: transpose?.pitchShift || 0, auto_shift: transpose?.autoShift || false }) })),

@@ -4816,7 +4816,7 @@ export default function ArrangementView(props: Props) {
   }, [])
 
   function onMediaDragOver(event: React.DragEvent) {
-    if (!event.dataTransfer.types.includes('application/x-openace-media') && !event.dataTransfer.types.includes('application/x-openace-voice') && !externalFileDragMayIncludeMidi(event)) return
+    if (!event.dataTransfer.types.includes('application/x-openace-media') && !event.dataTransfer.types.includes('application/x-openace-voice') && !event.dataTransfer.types.includes('application/x-openace-soundpool') && !event.dataTransfer.types.includes('application/x-openace-sample') && !externalFileDragMayIncludeMidi(event)) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
     const pos = mediaDropPosition(event)
@@ -4842,6 +4842,35 @@ export default function ArrangementView(props: Props) {
     }
     if (await handleExternalFileDrop(event)) {
       clearMediaDropIndicator()
+      return
+    }
+    const sampleDrag = event.dataTransfer.getData('application/x-openace-sample')
+    if (sampleDrag) {
+      event.preventDefault()
+      const pos = mediaDropPosition(event)
+      clearMediaDropIndicator()
+      const separator = sampleDrag.indexOf(':')
+      const kind = separator > 0 ? sampleDrag.slice(0, separator) : 'audio'
+      const sampleId = separator > 0 ? sampleDrag.slice(separator + 1) : sampleDrag
+      try {
+        if (kind === 'video') {
+          await api.insertVideoSample(props.project.id, sampleId, pos.ticks)
+        } else {
+          const sampleTarget = pos.track && (pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track : undefined
+          await api.insertAudioSample(props.project.id, sampleId, pos.ticks, sampleTarget?.id)
+        }
+      } catch {}
+      return
+    }
+    const soundPoolEntryId = event.dataTransfer.getData('application/x-openace-soundpool')
+    if (soundPoolEntryId) {
+      event.preventDefault()
+      const pos = mediaDropPosition(event)
+      clearMediaDropIndicator()
+      const soundTarget = pos.track && (pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track : undefined
+      try {
+        await api.placeSoundPoolEntry(props.project.id, soundPoolEntryId, pos.ticks, soundTarget?.id)
+      } catch {}
       return
     }
     const mediaName = event.dataTransfer.getData('application/x-openace-media')

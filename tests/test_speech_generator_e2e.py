@@ -70,76 +70,85 @@ def test_speech_generator_playhead_browser(tmp_path):
         wait_health(base)
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
-            errors = []
-            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
-            page.goto(base + "/?qa=speech-generator", wait_until="networkidle")
-            page.wait_for_timeout(900)
-            box = page.locator(".arrangement-view canvas").bounding_box()
-            assert box
-            page.mouse.click(box["x"] + x_for_tick(960), box["y"] + 10)
-            page.wait_for_timeout(250)
+            try:
+                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                errors = []
+                page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+                page.goto(base + "/?qa=speech-generator", wait_until="networkidle")
+                page.wait_for_timeout(900)
+                box = page.locator(".arrangement-view canvas").bounding_box()
+                assert box
+                page.mouse.click(box["x"] + x_for_tick(960), box["y"] + 10)
+                page.wait_for_timeout(250)
 
-            open_studio_tab(page, "ai")
-            page.locator(".speech-script-input").fill("@en_US-lessac-medium Hello from the browser. @zh_CN-huayan-medium 你好，浏览器。")
-            page.locator(".speech-speed-slider").fill("1.25")
-            page.locator(".speech-pitch-slider").fill("2")
-            page.locator(".speech-loudness-slider").fill("0.75")
-            button = page.locator(".speech-generate-button")
-            button.scroll_into_view_if_needed()
-            assert button.is_enabled()
-            button.click()
-            job = wait_speech_job(base)
-            assert job["arrangement_start_ticks"] == 960
-            assert job["speech_voices"] == ["en_US-lessac-medium", "zh_CN-huayan-medium"]
-            assert job["speech_speed"] == pytest.approx(1.25)
-            assert job["speech_pitch"] == pytest.approx(2.0)
-            assert job["speech_loudness"] == pytest.approx(0.75)
-            audio, sr = read_audio(Path(job["output_path"]))
-            assert len(audio) / sr > 0.5
-            saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
-            clip = next(clip for track in saved["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id") == job["id"])
-            assert clip["start_ticks"] == 960
-            assert clip["label"] == "Generated speech"
-            assert clip["duration_ticks"] > 240
-            results["job"] = {"duration": len(audio) / sr, "clip": clip, "voices": job["speech_voices"]}
-            page.screenshot(path=str(ARTIFACTS / "01_speech_generator.png"), full_page=True)
+                open_studio_tab(page, "ai")
+                # M4.3 storyboard flow: import the @mention script into the table, then generate rows.
+                page.locator(".speech-script-import summary").click()
+                page.locator(".speech-script-input").fill("@en_US-lessac-medium Hello from the browser. @zh_CN-huayan-medium 你好，浏览器。")
+                page.locator(".speech-parse-button").click()
+                page.wait_for_timeout(400)
+                rows = page.locator(".speech-storyboard-row")
+                assert rows.count() == 2, "script must parse into exactly two storyboard rows"
+                rows.nth(0).locator(".speech-row-controls input").nth(0).fill("1.25")
+                page.locator(".speech-pitch-slider").fill("2")
+                page.locator(".speech-loudness-slider").fill("0.75")
+                button = page.locator(".speech-generate-button")
+                button.scroll_into_view_if_needed()
+                assert button.is_enabled()
+                button.click()
+                job = wait_speech_job(base)
+                assert job["arrangement_start_ticks"] == 960
+                assert job["speech_voices"] == ["en_US-lessac-medium", "zh_CN-huayan-medium"]
+                assert len(job["speech_rows"]) == 2
+                assert job["speech_rows"][0]["speed"] == pytest.approx(1.25)
+                assert job["speech_pitch"] == pytest.approx(2.0)
+                assert job["speech_loudness"] == pytest.approx(0.75)
+                audio, sr = read_audio(Path(job["output_path"]))
+                assert len(audio) / sr > 0.5
+                saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                clip = next(clip for track in saved["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id") == job["id"])
+                assert clip["start_ticks"] == 960
+                assert clip["label"] == "Generated speech"
+                assert clip["duration_ticks"] > 240
+                results["job"] = {"duration": len(audio) / sr, "clip": clip, "voices": job["speech_voices"]}
+                page.screenshot(path=str(ARTIFACTS / "01_speech_generator.png"), full_page=True)
 
-            undo = page.locator('button[title="Undo Ctrl+Z"]')
-            assert not undo.is_disabled(), "fast async speech insertion must remain undoable"
-            undo.click()
-            deadline = time.time() + 5
-            while time.time() < deadline:
-                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
-                labels = [item.get("label") for track in current["tracks"] for item in track.get("clips", [])]
-                if "Generated speech" not in labels:
-                    break
-                time.sleep(0.15)
-            else:
-                raise AssertionError("undo did not remove generated speech clip")
-            redo = page.locator('button[title="Redo Ctrl+Y"]')
-            assert not redo.is_disabled()
-            redo.click()
-            deadline = time.time() + 5
-            while time.time() < deadline:
-                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
-                labels = [item.get("label") for track in current["tracks"] for item in track.get("clips", [])]
-                if "Generated speech" in labels:
-                    break
-                time.sleep(0.15)
-            else:
-                raise AssertionError("redo did not restore generated speech clip")
+                undo = page.locator('button[aria-label="Undo"]')
+                assert not undo.is_disabled(), "fast async speech insertion must remain undoable"
+                undo.click()
+                deadline = time.time() + 5
+                while time.time() < deadline:
+                    current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                    labels = [item.get("label") for track in current["tracks"] for item in track.get("clips", [])]
+                    if "Generated speech" not in labels:
+                        break
+                    time.sleep(0.15)
+                else:
+                    raise AssertionError("undo did not remove generated speech clip")
+                redo = page.locator('button[aria-label="Redo"]')
+                assert not redo.is_disabled()
+                redo.click()
+                deadline = time.time() + 5
+                while time.time() < deadline:
+                    current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                    labels = [item.get("label") for track in current["tracks"] for item in track.get("clips", [])]
+                    if "Generated speech" in labels:
+                        break
+                    time.sleep(0.15)
+                else:
+                    raise AssertionError("redo did not restore generated speech clip")
 
-            page.reload(wait_until="networkidle")
-            page.wait_for_timeout(700)
-            open_studio_tab(page, "ai")
-            assert page.locator("text=Speech Generator").count() >= 1
-            persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
-            assert any(clip.get("label") == "Generated speech" for track in persisted["tracks"] for clip in track.get("clips", []))
-            overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-            assert overflow <= 1
-            page.screenshot(path=str(ARTIFACTS / "02_speech_generator_reloaded.png"), full_page=True)
-            browser.close()
+                page.reload(wait_until="networkidle")
+                page.wait_for_timeout(700)
+                open_studio_tab(page, "ai")
+                assert page.locator("text=Speech Generator").count() >= 1
+                persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                assert any(clip.get("label") == "Generated speech" for track in persisted["tracks"] for clip in track.get("clips", []))
+                overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                assert overflow <= 1
+                page.screenshot(path=str(ARTIFACTS / "02_speech_generator_reloaded.png"), full_page=True)
+            finally:
+                browser.close()
         results["console_errors"] = [error for error in errors if "/api/events" not in error and "favicon" not in error]
         assert results["console_errors"] == []
     finally:

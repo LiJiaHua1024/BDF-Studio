@@ -773,6 +773,9 @@ class RenderRequest(BaseModel):
     repaint_strength: float | None = None
     sound_pitch_shift: float = 0.0
     sound_loudness: float = 1.0
+    sound_loop_ready: bool = False
+    sound_loop_crossfade_ms: float = 0.0
+    speech_rows: list[dict] | None = None
     speech_voice: str = "en_US-lessac-medium"
     speech_speed: float = 1.0
     speech_pitch: float = 0.0
@@ -1931,6 +1934,109 @@ def insert_sample_clip(project_id: str, sample_id: str, request: SampleInsertReq
     payload = {key: (value.model_dump(mode="json") if hasattr(value, "model_dump") else value) for key, value in result.items() if key != "project"}
     payload["project"] = project.model_dump(mode="json")
     return payload
+
+
+class AudioSampleSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    clip_id: str
+    name: str = ""
+    description: str = ""
+    tags: list[str] | None = None
+    start_ticks: int | None = None
+    end_ticks: int | None = None
+
+
+class VideoSampleSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = ""
+    description: str = ""
+    tags: list[str] | None = None
+
+
+class AudioSampleInsertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start_ticks: int
+    target_track_id: str | None = None
+
+
+class VideoSampleInsertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start_ticks: int
+
+
+@app.post("/api/projects/{project_id}/samples/audio")
+def save_audio_sample(project_id: str, request: AudioSampleSaveRequest):
+    try:
+        project = store.get(project_id)
+        return sample_library.save_audio_sample(project, request.clip_id, request.name, request.description, request.tags, request.start_ticks, request.end_ticks)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/samples/video")
+def save_video_sample(project_id: str, request: VideoSampleSaveRequest):
+    try:
+        project = store.get(project_id)
+        return sample_library.save_video_sample(project, request.name, request.description, request.tags)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/samples/{sample_id}/insert-audio")
+def insert_audio_sample_clip(project_id: str, sample_id: str, request: AudioSampleInsertRequest):
+    try:
+        project = store.get(project_id)
+        result = sample_library.insert_audio_sample(project, sample_id, request.start_ticks, request.target_track_id)
+        store.save(project)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    publish_project(project)
+    return {"kind": "audio", "clip": result["clip"].model_dump(mode="json"), "track": result["track"].model_dump(mode="json"), "project": project.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/samples/{sample_id}/insert-video")
+def insert_video_sample_clip(project_id: str, sample_id: str, request: VideoSampleInsertRequest):
+    try:
+        project = store.get(project_id)
+        result = sample_library.insert_video_sample(project, sample_id, request.start_ticks)
+        store.save(project)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    publish_project(project)
+    return {"kind": "video", "clip": result["clip"].model_dump(mode="json"), "project": project.model_dump(mode="json")}
+
+
+@app.get("/api/samples/{sample_id}/media")
+def sample_media_file(sample_id: str) -> FileResponse:
+    """Serve the immutable library media copy for real browser audition."""
+    try:
+        path = sample_library.resolve_media_file(sample_id)
+    except KeyError as exc:
+        raise HTTPException(404, "sample not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    media_type = "video/mp4" if path.suffix.lower() in {".mp4", ".m4v"} else "video/webm" if path.suffix.lower() == ".webm" else "application/octet-stream"
+    if path.suffix.lower() in {".wav", ".wave"}:
+        media_type = "audio/wav"
+    elif path.suffix.lower() in {".mp3"}:
+        media_type = "audio/mpeg"
+    elif path.suffix.lower() in {".ogg", ".oga"}:
+        media_type = "audio/ogg"
+    elif path.suffix.lower() in {".flac"}:
+        media_type = "audio/flac"
+    return FileResponse(path, media_type=media_type)
 
 
 @app.delete("/api/samples/{sample_id}")
@@ -3705,6 +3811,8 @@ async def render_sound_generate(project_id: str, request: RenderRequest):
             end_s=float(request.end_s),
             sound_pitch_shift=request.sound_pitch_shift,
             sound_loudness=request.sound_loudness,
+            sound_loop_ready=request.sound_loop_ready,
+            sound_loop_crossfade_ms=request.sound_loop_crossfade_ms,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -3712,10 +3820,106 @@ async def render_sound_generate(project_id: str, request: RenderRequest):
     return job.model_dump(mode="json")
 
 
+@app.get("/api/projects/{project_id}/sound-pool")
+def list_sound_pool(project_id: str) -> dict[str, Any]:
+    get_project(project_id)
+    from openace.core.sound_pool import load_pool_index, pool_root
+    entries = sorted(load_pool_index(pool_root(DATA, project_id)), key=lambda entry: float(entry.get("created_at") or 0.0), reverse=True)
+    return {"entries": entries}
+
+
+class SoundPoolRenameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+
+
+@app.post("/api/projects/{project_id}/sound-pool/{entry_id}/rename")
+def rename_sound_pool_entry(project_id: str, entry_id: str, payload: SoundPoolRenameRequest) -> dict[str, Any]:
+    get_project(project_id)
+    from openace.core.sound_pool import pool_root, rename_pool_entry
+    try:
+        entry = rename_pool_entry(pool_root(DATA, project_id), entry_id, payload.name)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"entry": entry}
+
+
+@app.delete("/api/projects/{project_id}/sound-pool/{entry_id}")
+def delete_sound_pool_entry_endpoint(project_id: str, entry_id: str) -> dict[str, Any]:
+    get_project(project_id)
+    from openace.core.sound_pool import delete_pool_entry, pool_root
+    try:
+        delete_pool_entry(pool_root(DATA, project_id), entry_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {"deleted": True}
+
+
+@app.get("/api/projects/{project_id}/sound-pool/{entry_id}/audio")
+def sound_pool_entry_audio(project_id: str, entry_id: str) -> FileResponse:
+    get_project(project_id)
+    from openace.core.sound_pool import pool_root, resolve_pool_audio
+    try:
+        path = resolve_pool_audio(pool_root(DATA, project_id), entry_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return FileResponse(str(path), media_type="audio/wav", filename=path.name)
+
+
+class SoundPoolPlaceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    arrangement_start_ticks: int
+    track_id: str | None = None
+
+
+@app.post("/api/projects/{project_id}/sound-pool/{entry_id}/place")
+def place_sound_pool_entry(project_id: str, entry_id: str, payload: SoundPoolPlaceRequest) -> dict[str, Any]:
+    """Reuse one pool entry as a real arrangement clip without regeneration.
+
+    The immutable pool audio is copied into the durable media library — exactly like
+    an external audio import — so later pool deletion can never orphan placed clips.
+    """
+    project = get_project(project_id)
+    from openace.core.sound_pool import find_pool_entry, pool_root, resolve_pool_audio
+    if payload.arrangement_start_ticks < 0:
+        raise HTTPException(422, "sound pool placement requires a nonnegative arrangement start")
+    try:
+        entry = find_pool_entry(pool_root(DATA, project_id), entry_id)
+        source = resolve_pool_audio(pool_root(DATA, project_id), entry_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    copied: list[tuple[Path, str]] = []
+    try:
+        copied = copy_audio_imports_to_uploads([(source, f"{entry.get('name') or 'sound'}.wav")], UPLOADS)
+        result = place_imported_audio_file_batch(project, copied, payload.track_id or None, int(payload.arrangement_start_ticks))
+    except KeyError as exc:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise HTTPException(404, str(exc)) from exc
+    except (OSError, TypeError, ValueError) as exc:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    for destination, _ in copied:
+        publish_media_library("created", media_entry(destination))
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "entry": entry,
+    }
+
+
 @app.post("/api/projects/{project_id}/render/speech-generate")
 async def render_speech_generate(project_id: str, request: RenderRequest):
     get_project(project_id)
-    allowed_fields = {"caption", "arrangement_start_ticks", "speech_voice", "speech_speed", "speech_pitch", "speech_loudness"}
+    allowed_fields = {"caption", "arrangement_start_ticks", "speech_voice", "speech_speed", "speech_pitch", "speech_loudness", "speech_rows"}
     wrong_fields = sorted(request.model_fields_set - allowed_fields)
     if wrong_fields:
         raise HTTPException(422, "speech generation does not use render fields: " + ", ".join(wrong_fields))
@@ -3727,6 +3931,7 @@ async def render_speech_generate(project_id: str, request: RenderRequest):
             RenderMode.SPEECH_GENERATE,
             caption=request.caption,
             arrangement_start_ticks=int(request.arrangement_start_ticks),
+            speech_rows=request.speech_rows,
             speech_voice=request.speech_voice,
             speech_speed=request.speech_speed,
             speech_pitch=request.speech_pitch,
@@ -3736,6 +3941,110 @@ async def render_speech_generate(project_id: str, request: RenderRequest):
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
     return job.model_dump(mode="json")
+
+
+class SpeechParseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    script: str = ""
+    default_voice: str = "en_US-lessac-medium"
+
+
+@app.post("/api/projects/{project_id}/speech/parse")
+def speech_parse(project_id: str, payload: SpeechParseRequest) -> dict[str, Any]:
+    """Parse @mention script text into default storyboard rows for table import."""
+    get_project(project_id)
+    from openace.core.speech import storyboard_rows_from_script
+    try:
+        rows = storyboard_rows_from_script(payload.script, payload.default_voice)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"rows": rows}
+
+
+class SpeechPreviewLineRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    voice: str = ""
+    text: str = ""
+    speed: float = 1.0
+    pitch: float = 0.0
+
+
+@app.post("/api/projects/{project_id}/speech/preview-line")
+async def speech_preview_line(project_id: str, payload: SpeechPreviewLineRequest) -> FileResponse:
+    """Single-line re-render: synthesize one storyboard row independently for audition."""
+    get_project(project_id)
+    import tempfile
+
+    from openace.core.speech import SpeechStoryboardRow, validate_storyboard_rows
+    try:
+        row = validate_storyboard_rows([{"voice": payload.voice, "text": payload.text, "speed": payload.speed, "pitch": payload.pitch, "pause_after_ms": 0.0}])[0]
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    assert isinstance(row, SpeechStoryboardRow)
+
+    def render_preview() -> Path:
+        handle, name = tempfile.mkstemp(suffix=".wav", prefix="openace-speech-preview-")
+        os.close(handle)
+        target = Path(name)
+        render_service.speech_engine.synthesize_storyboard(target, [row])
+        return target
+
+    try:
+        preview = await asyncio.to_thread(render_preview)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(500, str(exc)) from exc
+    from starlette.background import BackgroundTask
+    return FileResponse(preview, media_type="audio/wav", filename="speech-line-preview.wav", background=BackgroundTask(preview.unlink, missing_ok=True))
+
+
+class SpeechStoryboardRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rows: list[dict]
+
+
+def _speech_storyboard_path(project_id: str) -> Path:
+    return DATA / "speech_storyboards" / f"{project_id}.json"
+
+
+@app.get("/api/projects/{project_id}/speech/storyboard")
+def speech_storyboard_get(project_id: str) -> dict[str, Any]:
+    get_project(project_id)
+    import json as jsonlib
+
+    from openace.core.platform_utils import read_text_shared
+    path = _speech_storyboard_path(project_id)
+    if not path.exists():
+        return {"rows": []}
+    try:
+        stored = jsonlib.loads(read_text_shared(path))
+    except (ValueError, OSError):
+        return {"rows": []}
+    rows = stored.get("rows") if isinstance(stored, dict) else None
+    return {"rows": rows if isinstance(rows, list) else []}
+
+
+@app.put("/api/projects/{project_id}/speech/storyboard")
+def speech_storyboard_put(project_id: str, payload: SpeechStoryboardRequest) -> dict[str, Any]:
+    """Persist the editable storyboard table per project; validation is loud and non-mutating."""
+    get_project(project_id)
+    import json as jsonlib
+
+    from openace.core.platform_utils import atomic_write_text
+    from openace.core.speech import validate_storyboard_rows
+    try:
+        rows = validate_storyboard_rows(payload.rows)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    path = _speech_storyboard_path(project_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    serializable = [{"voice": row.voice, "text": row.text, "speed": row.speed, "pitch": row.pitch, "pause_after_ms": row.pause_after_ms} for row in rows]
+    atomic_write_text(path, jsonlib.dumps({"rows": serializable}, ensure_ascii=False, indent=2))
+    return {"rows": serializable}
 
 
 @app.post("/api/projects/{project_id}/render/text2music")

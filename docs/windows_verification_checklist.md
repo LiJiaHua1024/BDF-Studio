@@ -626,3 +626,31 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - Windows build, WebView2 Runtime version, GPU model/driver if neural generation is exercised, monitor DPI, browser console output, and `data\logs\openace.log` if media decode, playback synchronization, or rendering behavior differs from Linux Chromium validation.
 - The detected key/confidence shown for known-tonal source material versus the listener's judgment, plus any cases where key detection should have abstained but did not.
 - A clear record that Linux acceptance used the deterministic synthesis fixture and production-Chromium harness, not physical GPU musical-quality or transcription-accuracy evidence.
+
+## M4.3 — Sound Generator loop/pool, Speech Storyboard, and Creative Library audio/video
+
+Status: **Implemented on `feat/v03-desktop-and-parity`; not manually verified on Windows yet.** Linux validation covers the 85-test frontend suite, 11 core/API library/loop/storyboard tests, production-Chromium M4.3/Speech E2E runs with static `ffmpeg` and `OPENACE_CI_SYNTH_FIXTURE=1`, reload persistence, and Chinese copy. It cannot prove physical GPU ACE-Step loop audio quality, real Piper neural TTS voices per row, WebView2 HTML5 drag-and-drop placement, or Windows media decode.
+
+### Sound Generator loop mode, duration presets, and history pool pass
+
+1. Open **AI** tab → **Sound Generator** on Windows with an NVIDIA GPU (or `OPENACE_CI_SYNTH_FIXTURE=1` for UI smoke).
+   - Expected: 4 / 8 / 16 beat duration preset chips work alongside Alt-selection mode; the truthful prompt-weighting disclosure note is legible in English and Chinese.
+2. Enable **Loop-ready**, adjust crossfade ms, and generate a sound clip.
+   - Expected: completed entry appears in the Sound Pool with loop badge, duration/beats, browser **Audition**, **Reuse at selection/playhead**, rename, delete, and HTML5 drag-onto-arrangement placement without re-running generation.
+
+### Speech Generator multi-line storyboard pass
+
+3. Expand `@mention` script import, enter two speakers (`@en_US-lessac-medium ... @zh_CN-huayan-medium ...`), and parse into storyboard rows.
+   - Expected: rows show per-line voice, speed, pitch (`st`), pause (`ms`), single-line **Play** re-render audition, and delete/add controls.
+4. Reload the project/window and reopen **AI** tab.
+   - Expected: storyboard rows restore cleanly and **Generate speech at playhead** stays enabled immediately without re-editing; generated speech places at exact playhead ticks as one undoable clip.
+
+### Creative Library audio/video clip slice pass
+
+5. Save a trimmed slice from an audio track clip into **Creative Library**, filter by search/tags, audition it in the library, and click/drag to insert at a target track/playhead.
+   - Expected: exact source slice inserts with undo/redo support. Save/insert a video sample slice when a Video Track clip is present, and confirm empty/occupied error states fail loudly without mutating the project.
+
+### Diagnostic evidence to collect for M4.3
+
+- Screen recording of Sound loop + pool reuse/drag, Speech storyboard parse/single-line audition/reload/generate, and Creative Library audio/video save/audition/insert at 100% and one high-DPI scale.
+- Windows build, WebView2 Runtime version, real Piper/ACE-Step GPU/CPU timing logs (`data\logs\openace.log`), and confirmation of whether WebView2 HTML5 drag-drop onto the arrangement canvas succeeds reliably.

@@ -151,3 +151,86 @@ class PiperSpeechEngine:
         finally:
             for temporary in temporary_files:
                 temporary.unlink(missing_ok=True)
+
+
+    def synthesize_row_segment(self, row, cancellation: CancellationToken | None = None) -> tuple["np.ndarray", int]:
+        """Synthesize one validated storyboard row to a raw float32 mono array at the voice rate."""
+        from piper_tts import SynthesisConfig
+
+        availability = self.availability_error()
+        if availability:
+            raise RuntimeError(availability)
+        voice = self._load_voice(row.voice, cancellation)
+        config = SynthesisConfig(length_scale=1.0 / float(row.speed), sentence_silence=0.16)
+        chunks = []
+        for chunk in voice.synthesize(row.text, config):
+            if cancellation is not None and cancellation.cancelled:
+                raise JobCancelled("render job cancelled")
+            chunks.append(chunk)
+        arrays = [np.asarray(chunk.audio_float_array, dtype=np.float32) for chunk in chunks if len(chunk.audio_float_array)]
+        if not arrays:
+            raise RuntimeError("Piper produced no audio for this speech row")
+        samples = np.concatenate(arrays)
+        sample_rate = int(chunks[0].sample_rate)
+        if not np.max(np.abs(samples)) > 1e-4:
+            raise RuntimeError("Piper produced silent audio for this speech row")
+        return samples, sample_rate
+
+    def synthesize_storyboard(
+        self,
+        output_path: Path,
+        rows,
+        cancellation: CancellationToken | None = None,
+        progress=None,
+    ) -> Path:
+        """Synthesize validated storyboard rows with per-row speed/pitch and exact pause concatenation.
+
+        Per-row pitch is real Rubber Band post-processing of that row's segment before
+        assembly. Pauses are exact sample-count silence inserted between rows; the final
+        row's pause value never inflates the concatenated duration.
+        """
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_files: list[Path] = []
+        try:
+            for index, row in enumerate(rows):
+                if cancellation is not None and cancellation.cancelled:
+                    raise JobCancelled("render job cancelled")
+                samples, sample_rate = self.synthesize_row_segment(row, cancellation)
+                temporary = output_path.with_name(f".{output_path.stem}.row{index}-{time.time_ns()}.wav")
+                sf.write(str(temporary), samples, sample_rate, subtype="PCM_24")
+                temporary_files.append(temporary)
+                if progress is not None:
+                    progress(0.15 + 0.55 * ((index + 1) / len(rows)), f"synthesized speech row {index + 1}/{len(rows)}")
+
+            command = ["ffmpeg", "-hide_banner", "-v", "error", "-y"]
+            for temporary in temporary_files:
+                command.extend(["-i", str(temporary)])
+            filters = []
+            labels = []
+            for index, row in enumerate(rows):
+                chain = f"[{index}:a]aresample=44100"
+                if abs(float(row.pitch)) > 1e-9:
+                    ratio = 2.0 ** (float(row.pitch) / 12.0)
+                    chain += f",rubberband=pitch={ratio:.9f}:transients=crisp:formant=preserved:pitchq=quality:channels=together"
+                if index < len(rows) - 1 and float(row.pause_after_ms) > 0:
+                    pad_frames = int(round(float(row.pause_after_ms) / 1000.0 * 44100))
+                    chain += f",apad=pad_len={pad_frames}"
+                chain += f"[a{index}]"
+                filters.append(chain)
+                labels.append(f"[a{index}]")
+            filters.append("".join(labels) + f"concat=n={len(rows)}:v=0:a=1[out]")
+            command.extend(["-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "pcm_s24le", str(output_path)])
+            completed = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, check=False)
+            if completed.returncode != 0 or not output_path.exists() or output_path.stat().st_size <= 44:
+                raise RuntimeError((completed.stderr or "speech storyboard concatenation failed").strip())
+            audio, sample_rate = read_audio(output_path)
+            if sample_rate != 44100 or len(audio) == 0 or not np.max(np.abs(audio)) > 1e-4:
+                raise RuntimeError("Piper speech output is missing, silent, or not 44.1kHz PCM")
+            apply_true_peak_ceiling(output_path)
+            if progress is not None:
+                progress(0.9, "assembled speech storyboard")
+            return output_path
+        finally:
+            for temporary in temporary_files:
+                temporary.unlink(missing_ok=True)
