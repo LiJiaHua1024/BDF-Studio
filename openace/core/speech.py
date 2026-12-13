@@ -123,9 +123,9 @@ class SpeechStoryboardRow:
     pause_after_ms: float = 160.0
 
 
-def validate_storyboard_rows(rows: list[dict], max_rows: int = MAX_SPEECH_ROWS) -> list[SpeechStoryboardRow]:
+def validate_storyboard_rows(rows: list[dict], max_rows: int = MAX_SPEECH_ROWS, allow_empty: bool = False) -> list[SpeechStoryboardRow]:
     """Validate storyboard rows strictly; malformed input never produces partial speech."""
-    if not isinstance(rows, list) or not rows:
+    if not isinstance(rows, list) or (not rows and not allow_empty):
         raise ValueError("speech storyboard requires at least one row")
     if len(rows) > max_rows:
         raise ValueError(f"speech storyboard supports at most {max_rows} rows")

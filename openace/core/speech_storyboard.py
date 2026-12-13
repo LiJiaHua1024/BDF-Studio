@@ -14,7 +14,7 @@ def speech_storyboard_path(data_root: Path, project_id: str) -> Path:
 
 
 def serialize_storyboard_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    validated = validate_storyboard_rows(rows)
+    validated = validate_storyboard_rows(rows, allow_empty=True)
     return [
         {"voice": row.voice, "text": row.text, "speed": row.speed, "pitch": row.pitch, "pause_after_ms": row.pause_after_ms}
         for row in validated

@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-033 implementation specification — deleting the final speech-storyboard row is not durable (2026-12-14)
+
+**Dimension.** M6 dimensions 2/10: durable project-adjacent state truthfulness and CLI/MCP/REST/UI contract parity.
+
+**Observed defect.** The storyboard table legitimately starts empty and exposes a Delete button on every row, including the last one. Yet the frontend save path deliberately skips persistence when the row array becomes empty, and strict generation validation also rejects an empty rows array. If a user deletes all rows quickly, the debounced save is cancelled before any mutation reaches disk; after reload the deleted rows resurrect. REST/CLI/MCP likewise cannot represent the valid empty state that the UI itself displays.
+
+**Expected bounded behavior.** Empty is a valid durable storyboard state but remains invalid as a speech-generation input. Persistence validation may accept `[]`; every nonempty row still requires curated voice/text and bounded speed/pitch/pause. Deleting all rows in the browser persists an empty table, survives reload, and publishes the same synchronization event as other replacements. CLI/MCP `set` can clear the table. Generation with no rows still fails loudly and does not create a job.
+
+**Failing-first evidence plan.** Add a production-browser regression that seeds two rows, deletes both through the visible row Delete controls, waits beyond the debounce, reloads, and requires the table to remain empty. Before repair the original rows resurrect after reload, failing on the empty-table assertion. Add focused core/API evidence that empty persistence round-trips while empty generation remains rejected non-mutationally.
+
+**Fix / validation / rollback.** Split persistence validation from generation validation by allowing empty only in the durable storyboard helper, remove the frontend empty-save skip, and cover CLI/MCP clearing. Validate focused browser/core evidence, M4.3 and agent regressions, frontend Node/TypeScript/build gates, Ruff, diff hygiene, and artifact cleanliness. Rollback is the validation/frontend/test/ledger diff.
+
 ## M6-032 implementation specification — speech storyboard rows are not agent-operable or externally synchronized (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1520,6 +1532,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This is bounded local Piper storyboard generation, not SeedAudio/ElevenLabs voice cloning or proprietary speech-control parity. Line audition remains browser/REST-only because it returns ephemeral audio rather than a durable arrangement/project mutation. Browser evidence is Linux Chromium/fake-native desktop scope, not physical Windows WebView2.
 
+## M6-033 completion evidence — empty speech storyboards are durable and synchronizable (2026-12-14)
+
+**Failure-first evidence.** The first production-browser regression deleted both visible rows, waited beyond the debounce, reloaded, and failed exactly on `deleted storyboard rows resurrected after reload`. After empty persistence was repaired, a strengthened synchronization regression exposed the adjacent empty-state invalidation bug: externally replacing the table with `rows: []` was durable but the open nonempty table still failed exactly on `external empty storyboard replacement did not clear the open speech table`.
+
+**Implemented fix.** Storyboard persistence validation now treats `[]` as a valid durable state while speech generation continues to reject empty rows non-mutationally. Nonempty row validation is unchanged. The frontend no longer skips debounced persistence when deletion reaches zero rows, and storyboard fetch/synchronization now applies an empty array instead of preserving stale visible rows. CLI/MCP `set` inherits the same shared durable semantics.
+
+**Validation.** Focused backend evidence passed **2/2**: missing/malformed files fail closed, valid rows round-trip, empty persistence round-trips, and empty generation input creates no job. Backend regression passed **31/31** across storyboard-agent contracts, M4.3 library, CLI editing, and MCP stdio/HTTP. Final production-browser regression passed **3/3**: deleting all rows survives reload, external REST/CLI/empty replacements synchronize without reload, and the existing M4.3 acceptance remains green. Frontend Node suite passed **104/104**, TypeScript/production Vite build passed (`dist/assets/index-e5wj74tl.js`). Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** Empty means “no storyboard lines,” not a valid speech-render request. Local editing versus simultaneous external replacement still uses last-completed durable state rather than a formal collaborative-conflict protocol; no CRDT/OT claim is made.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete.

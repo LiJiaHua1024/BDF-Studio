@@ -38,7 +38,6 @@ export default function SpeechStoryboard(props: Props) {
     props.onRowsChange?.(next)
     if (saveTimer.current) clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(() => {
-      if (!rowsLatest.current.length) return
       api.speechStoryboardPut(props.projectId, rowsLatest.current).catch(() => {})
     }, 600)
   }, [props])
@@ -46,13 +45,13 @@ export default function SpeechStoryboard(props: Props) {
   useEffect(() => {
     let cancelled = false
     api.speechStoryboardGet(props.projectId).then(result => {
-      if (!cancelled && result.rows.length) {
+      if (!cancelled) {
         rowsLatest.current = result.rows
         setRows(result.rows)
         if (props.rowsRef) props.rowsRef.current = result.rows
         props.onRowsChange?.(result.rows)
+        setLoaded(true)
       }
-      if (!cancelled) setLoaded(true)
     }).catch(() => { if (!cancelled) setLoaded(true) })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps

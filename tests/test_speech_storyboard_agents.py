@@ -119,3 +119,24 @@ def test_speech_storyboard_persistence_malformed_file_fails_closed(tmp_path):
     rows = storyboard_rows()
     assert save_speech_storyboard_rows(data, "project-a", rows) == rows
     assert load_speech_storyboard_rows(data, "project-a") == rows
+
+
+def test_empty_storyboard_is_durable_but_not_generatable(tmp_path):
+    from openace.core.models import RenderMode
+    from openace.core.project_store import ProjectStore
+    from openace.core.speech_storyboard import (
+        load_speech_storyboard_rows,
+        save_speech_storyboard_rows,
+    )
+    from openace.server.render_service import RenderService
+
+    data = tmp_path / "data"
+    store = ProjectStore(data / "projects")
+    project = store.create("empty storyboard")
+    assert save_speech_storyboard_rows(data, project.id, []) == []
+    assert load_speech_storyboard_rows(data, project.id) == []
+    service = RenderService(store, data / "renders")
+    before = len(service.jobs)
+    with pytest.raises(ValueError, match="at least one row"):
+        service.create_job(project.id, RenderMode.SPEECH_GENERATE, caption="", arrangement_start_ticks=0, speech_rows=[])
+    assert len(service.jobs) == before, "empty generation input must not create a job"

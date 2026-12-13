@@ -109,6 +109,13 @@ def test_speech_storyboard_external_replacement_invalidate_open_panel_without_re
                     message="external CLI storyboard replacement did not invalidate the open speech table",
                 )
                 assert page.locator('[data-testid="speech-row-0"] .speech-row-text').input_value() == "cli replacement row"
+
+                cleared = httpx.put(f"{base}/api/projects/{project.id}/speech/storyboard", json={"rows": []}, timeout=10)
+                assert cleared.status_code == 200, cleared.text
+                _wait_for(
+                    lambda: page.locator('[data-testid^="speech-row-"]').count() == 0,
+                    message="external empty storyboard replacement did not clear the open speech table",
+                )
                 assert errors == [], "browser console errors: " + repr(errors)
             finally:
                 browser.close()
