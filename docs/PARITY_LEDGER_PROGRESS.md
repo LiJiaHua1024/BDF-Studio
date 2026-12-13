@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-029 implementation specification — CLI/MCP cannot save or insert media samples (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, and truthful error visibility.
+
+**Observed defect.** The M4.3 Creative Library specification added durable audio/video media samples and explicitly required CLI/MCP propagation. REST/UI can save one real audio clip slice, save the video lane clip, insert an audio sample at exact arrangement ticks, and insert a video sample into an empty lane. The core library implements those atoms, but `openace-tool` exposes only MIDI/vocal/arrangement sample commands and `openace-mcp` exposes only the corresponding editable-score tools. There are no agent-facing `save-audio-sample`, `save-video-sample`, `insert-audio-sample`, or `insert-video-sample` atoms. An automation agent therefore cannot operate the media half of the Creative Library even though the milestone contract claimed CLI/MCP propagation.
+
+**Expected bounded behavior.** CLI and MCP expose thin equivalents of the existing REST/core atoms: save an audio clip or validated arrangement-selection intersection, save the whole video lane clip, insert an audio sample onto an explicit compatible target or a fresh audio track at exact ticks, and insert a video sample only into an empty lane. Insertions persist the project and emit normal project-update notifications; responses expose the inserted clip/track/project sufficiently for agents to verify state. Validation remains loud and non-mutating for missing clips, malformed ranges, wrong sample kind, invalid targets, missing media payloads, negative starts, and occupied video lanes. This slice does not add community/cloud samples, partial video slicing, audition playback, drag-and-drop, sound-pool management, or speech-storyboard commands.
+
+**Failing-first evidence plan.** Add CLI and MCP regressions seeded with a real audio file plus a video-lane model fixture. They save an exact audio slice, insert it at exact ticks, save the video clip, insert it into an empty project lane, and reject occupied-lane reinsertion without mutation. Before repair the CLI parser rejects `save-audio-sample` as unknown and the MCP tool list omits the four media-sample tools, proving surface absence before behavioral assertions.
+
+**Fix / validation / rollback.** Reuse `LocalSampleLibrary.save_audio_sample/save_video_sample/insert_audio_sample/insert_video_sample` directly in thin CLI/MCP adapters. Do not duplicate slicing, payload-copy, lane, or validation logic. Validate focused CLI/MCP tests, the existing M4.3 creative-library/API suite, CLI/MCP smoke regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the adapter/parser/tool-registration/test/ledger diff.
+
 ## M6-028 implementation specification — CLI/MCP cannot manage mixer buses (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, and truthful error visibility.
@@ -1432,6 +1444,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This closes bus lifecycle parity only. It does not claim every CLI/MCP command has byte-identical arguments or output shape with REST, does not add routing automation, and does not alter the documented cross-process render-job visibility boundary. Validation is local CLI/MCP process evidence rather than an external third-party automation agent.
 
+## M6-029 completion evidence — CLI/MCP media-sample parity (2026-12-14)
+
+**Failure-first evidence.** Before repair the new CLI regression failed at surface availability because argparse rejected `save-audio-sample` as an unknown command. The new MCP stdio regression likewise failed because the real tool list omitted `save_audio_sample`, `save_video_sample`, `insert_audio_sample`, and `insert_video_sample`.
+
+**Implemented fix.** CLI now exposes `save-audio-sample`, `save-video-sample`, `insert-audio-sample`, and `insert-video-sample`; MCP exposes the corresponding snake_case tools. Both surfaces are thin adapters over the existing `LocalSampleLibrary` media-sample atoms used by REST/UI. Audio insertion returns the inserted clip, target track, and full project; video insertion returns the inserted clip and full project. Insertions persist and publish the project normally, while occupied video lanes and malformed inputs remain loud non-mutating errors. No sample slicing, immutable media copying, arrangement overlap, audition, or video-lane semantics changed.
+
+**Validation.** The focused CLI regression passed: a real WAV-backed clip slice saved with exact source offset/duration, inserted at exact ticks on a fresh audio track, the video lane sample round-tripped into an empty project lane, and occupied-lane reinsertion exited nonzero without moving the existing clip. The focused MCP stdio regression passed the same lifecycle with truthful `isError` occupied-lane visibility. Regression batch `tests/test_m43_generators_library.py tests/test_cli_editing.py tests/test_mcp_stdio.py tests/test_mcp_http.py tests/test_soulx_cli_contract.py` passed **39/39**. Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No frontend product code changed.
+
+**Remaining truth boundary.** This closes media-sample agent parity only. It does not add browser audition or drag-and-drop to CLI/MCP, partial video slicing, community/cloud samples, sound-pool reuse management, or speech-storyboard commands. Validation is local CLI/MCP process evidence rather than an external third-party automation agent.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete.

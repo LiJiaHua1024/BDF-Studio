@@ -6,6 +6,9 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+from openace.core.models import AudioClip, Track, TrackType, VideoClip
+from openace.core.project_store import ProjectStore
+
 
 @pytest.mark.asyncio
 async def test_mcp_stdio_create_project_and_add_note(tmp_path, monkeypatch):
@@ -159,3 +162,85 @@ async def test_mcp_stdio_mixer_bus_lifecycle_and_truthful_cycle_error(tmp_path):
             assert deleted_payload["deleted"] is True
             assert [bus["id"] for bus in deleted_payload["project"]["buses"]] == [bus_b["id"]]
             assert deleted_payload["project"]["tracks"][0]["output_target"] == "master"
+
+
+@pytest.mark.asyncio
+async def test_mcp_stdio_media_sample_save_insert_and_occupied_video_lane_error(tmp_path):
+    pytest.importorskip("mcp")
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    store = ProjectStore(tmp_path / "projects")
+    project_model = store.create("MCP media samples")
+    audio_path = tmp_path / "mcp_sample_source.wav"
+    sf.write(str(audio_path), (np.ones((24000, 1)) * 0.1).astype(np.float32), 24000)
+    video_path = tmp_path / "mcp_sample_source.mp4"
+    video_path.write_bytes(b"\x00" * 4096)
+    audio_track = Track(name="bed", type=TrackType.AUDIO)
+    audio_track.clips.append(AudioClip(path=str(audio_path), start_ticks=960, duration_ticks=1920, offset_ticks=240, label="bed"))
+    project_model.tracks.append(audio_track)
+    project_model.video_track.clip = VideoClip(path=str(video_path), start_ticks=0, duration_ticks=3840, duration_seconds=8.0, width=1920, height=1080, has_audio=True, label="intro")
+    store.save(project_model)
+    source_clip_id = audio_track.clips[0].id
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = await session.list_tools()
+            names = {tool.name for tool in tools.tools}
+            assert {"save_audio_sample", "save_video_sample", "insert_audio_sample", "insert_video_sample"}.issubset(names)
+
+            audio_saved = await session.call_tool(
+                "save_audio_sample",
+                {
+                    "project_id": project_model.id,
+                    "clip_id": source_clip_id,
+                    "name": "percussive slice",
+                    "tags": "drums,loop",
+                    "start_ticks": 1440,
+                    "end_ticks": 1920,
+                },
+            )
+            audio_sample = json.loads(audio_saved.content[0].text)
+            assert audio_sample["kind"] == "audio"
+            assert audio_sample["duration_ticks"] == 480
+
+            inserted_audio = await session.call_tool(
+                "insert_audio_sample",
+                {"project_id": project_model.id, "sample_id": audio_sample["id"], "start_ticks": 4800},
+            )
+            inserted_audio_payload = json.loads(inserted_audio.content[0].text)
+            assert inserted_audio_payload["clip"]["start_ticks"] == 4800
+            assert inserted_audio_payload["clip"]["duration_ticks"] == 480
+            assert inserted_audio_payload["clip"]["offset_ticks"] == 720
+            assert inserted_audio_payload["track"]["type"] == "audio"
+
+            video_saved = await session.call_tool(
+                "save_video_sample",
+                {"project_id": project_model.id, "name": "intro template", "tags": "video"},
+            )
+            video_sample = json.loads(video_saved.content[0].text)
+            assert video_sample["kind"] == "video"
+            target_created = await session.call_tool("create_project", {"title": "MCP video target"})
+            target_project = json.loads(target_created.content[0].text)
+            inserted_video = await session.call_tool(
+                "insert_video_sample",
+                {"project_id": target_project["id"], "sample_id": video_sample["id"], "start_ticks": 960},
+            )
+            inserted_video_payload = json.loads(inserted_video.content[0].text)
+            assert inserted_video_payload["clip"]["start_ticks"] == 960
+            assert inserted_video_payload["clip"]["width"] == 1920
+
+            occupied = await session.call_tool(
+                "insert_video_sample",
+                {"project_id": target_project["id"], "sample_id": video_sample["id"], "start_ticks": 0},
+            )
+            assert occupied.isError is True
+            assert "already holds a clip" in occupied.content[0].text
+            fetched = await session.call_tool("get_project", {"project_id": target_project["id"]})
+            fetched_project = json.loads(fetched.content[0].text)
+            assert fetched_project["video_track"]["clip"]["start_ticks"] == 960

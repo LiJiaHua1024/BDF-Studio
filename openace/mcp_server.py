@@ -368,6 +368,44 @@ def save_arrangement_sample(project_id: str, track_id: str, start_ticks: int, en
     return json.dumps(sample_library.save_arrangement_sample(project, track_id, start_ticks, end_ticks, name, description, [item.strip() for item in tags.split(",") if item.strip()]), ensure_ascii=False)
 
 
+def _sample_tags(tags: str) -> list[str]:
+    return [item.strip() for item in tags.split(",") if item.strip()]
+
+
+def save_audio_sample(project_id: str, clip_id: str, name: str = "", description: str = "", tags: str = "", start_ticks: int | None = None, end_ticks: int | None = None) -> str:
+    """Save one audio clip or validated arrangement-selection intersection as a durable local media sample."""
+    project = store.get(project_id)
+    return json.dumps(sample_library.save_audio_sample(project, clip_id, name, description, _sample_tags(tags), start_ticks, end_ticks), ensure_ascii=False)
+
+
+def save_video_sample(project_id: str, name: str = "", description: str = "", tags: str = "") -> str:
+    """Save the single video lane clip as a durable local media sample; partial video slicing is out of scope."""
+    project = store.get(project_id)
+    return json.dumps(sample_library.save_video_sample(project, name, description, _sample_tags(tags)), ensure_ascii=False)
+
+
+def _media_sample_insert_payload(result: dict) -> dict:
+    return {key: (value.model_dump(mode="json") if hasattr(value, "model_dump") else value) for key, value in result.items()}
+
+
+def insert_audio_sample(project_id: str, sample_id: str, start_ticks: int, target_track_id: str = "") -> str:
+    """Insert a local audio sample at exact arrangement ticks onto a compatible target or a fresh audio track."""
+    project = store.get(project_id)
+    result = sample_library.insert_audio_sample(project, sample_id, start_ticks, target_track_id or None)
+    store.save(project)
+    notify_web(project)
+    return json.dumps(_media_sample_insert_payload(result), ensure_ascii=False)
+
+
+def insert_video_sample(project_id: str, sample_id: str, start_ticks: int) -> str:
+    """Insert a local video sample into an empty video lane at exact arrangement ticks."""
+    project = store.get(project_id)
+    result = sample_library.insert_video_sample(project, sample_id, start_ticks)
+    store.save(project)
+    notify_web(project)
+    return json.dumps(_media_sample_insert_payload(result), ensure_ascii=False)
+
+
 def list_sample_clips(query: str = "") -> str:
     """List/search local editable sample clips. No community catalog or cloud download behavior is implied."""
     return json.dumps(sample_library.list_samples(query), ensure_ascii=False)
@@ -2262,6 +2300,10 @@ def build_mcp_server():
     mcp.tool()(save_midi_sample)
     mcp.tool()(save_vocal_sample)
     mcp.tool()(save_arrangement_sample)
+    mcp.tool()(save_audio_sample)
+    mcp.tool()(save_video_sample)
+    mcp.tool()(insert_audio_sample)
+    mcp.tool()(insert_video_sample)
     mcp.tool()(list_sample_clips)
     mcp.tool()(insert_sample_clip)
     mcp.tool()(delete_sample_clip)

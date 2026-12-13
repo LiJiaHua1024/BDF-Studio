@@ -9,7 +9,7 @@ import soundfile as sf
 
 from openace.cli import json_payload
 from openace.core.editing import set_automation_lane
-from openace.core.models import Project, Track
+from openace.core.models import AudioClip, Project, Track, TrackType, VideoClip
 from openace.core.project_store import ProjectStore
 
 
@@ -84,6 +84,66 @@ def test_long_inline_json_is_not_mistaken_for_a_path():
     assert len(raw) > 4096
     payload = json_payload(raw)
     assert len(payload) == 500 and payload[-1]["ticks"] == 499 * 480
+
+
+def test_cli_media_sample_save_insert_and_occupied_video_lane_error(tmp_path):
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("CLI media samples")
+    audio_path = tmp_path / "sample_source.wav"
+    sf.write(str(audio_path), (np.ones((24000, 1)) * 0.1).astype(np.float32), 24000)
+    video_path = tmp_path / "sample_source.mp4"
+    video_path.write_bytes(b"\x00" * 4096)
+    audio_track = Track(name="bed", type=TrackType.AUDIO)
+    audio_track.clips.append(AudioClip(path=str(audio_path), start_ticks=960, duration_ticks=1920, offset_ticks=240, label="bed"))
+    project.tracks.append(audio_track)
+    project.video_track.clip = VideoClip(path=str(video_path), start_ticks=0, duration_ticks=3840, duration_seconds=8.0, width=1920, height=1080, has_audio=True, label="intro")
+    store.save(project)
+    source_clip = audio_track.clips[0]
+
+    audio_sample = run_cli(
+        tmp_path,
+        "save-audio-sample",
+        project.id,
+        source_clip.id,
+        "--name",
+        "percussive slice",
+        "--tags",
+        "drums,loop",
+        "--start-ticks",
+        "1440",
+        "--end-ticks",
+        "1920",
+    )
+    assert audio_sample["kind"] == "audio"
+    assert audio_sample["duration_ticks"] == 480
+
+    inserted_audio = run_cli(tmp_path, "insert-audio-sample", project.id, audio_sample["id"], "--start-ticks", "4800")
+    assert inserted_audio["kind"] == "audio"
+    assert inserted_audio["clip"]["start_ticks"] == 4800
+    assert inserted_audio["clip"]["duration_ticks"] == 480
+    assert inserted_audio["clip"]["offset_ticks"] == 720
+    assert inserted_audio["track"]["type"] == "audio"
+    stored = ProjectStore(tmp_path / "projects").get(project.id)
+    inserted_track = next(track for track in stored.tracks if track.id == inserted_audio["track"]["id"])
+    assert inserted_track.clips[-1].start_ticks == 4800
+
+    video_sample = run_cli(tmp_path, "save-video-sample", project.id, "--name", "intro template", "--tags", "video")
+    assert video_sample["kind"] == "video"
+    assert video_sample["duration_seconds"] == pytest.approx(8.0)
+    target = run_cli(tmp_path, "create-project", "--title", "video target")
+    inserted_video = run_cli(tmp_path, "insert-video-sample", target["id"], video_sample["id"], "--start-ticks", "960")
+    assert inserted_video["kind"] == "video"
+    assert inserted_video["clip"]["start_ticks"] == 960
+    assert inserted_video["clip"]["width"] == 1920
+
+    occupied = run_cli_raw(tmp_path, "insert-video-sample", target["id"], video_sample["id"], "--start-ticks", "0")
+    assert occupied.returncode == 2
+    error = json.loads(occupied.stdout)
+    assert error["type"] == "ValueError"
+    assert "already holds a clip" in error["error"]
+    stored_target = ProjectStore(tmp_path / "projects").get(target["id"])
+    assert stored_target.video_track.clip is not None
+    assert stored_target.video_track.clip.start_ticks == 960
 
 
 def test_cli_mixer_bus_lifecycle_routing_validation_and_cleanup(tmp_path):

@@ -424,6 +424,38 @@ def cmd_save_arrangement_sample(args) -> None:
     emit(sample_library().save_arrangement_sample(project, args.track, args.start_ticks, args.end_ticks, args.name, args.description or "", args.tags.split(",") if args.tags else []))
 
 
+def cmd_save_audio_sample(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    emit(sample_library().save_audio_sample(project, args.clip, args.name or "", args.description or "", args.tags.split(",") if args.tags else [], args.start_ticks, args.end_ticks))
+
+
+def cmd_save_video_sample(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    emit(sample_library().save_video_sample(project, args.name or "", args.description or "", args.tags.split(",") if args.tags else []))
+
+
+def _media_sample_insert_payload(result: dict) -> dict:
+    return {key: (value.model_dump(mode="json") if hasattr(value, "model_dump") else value) for key, value in result.items()}
+
+
+def cmd_insert_audio_sample(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    result = sample_library().insert_audio_sample(project, args.sample, args.start_ticks, args.target_track or None)
+    save_and_notify(store, project)
+    emit(_media_sample_insert_payload(result))
+
+
+def cmd_insert_video_sample(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    result = sample_library().insert_video_sample(project, args.sample, args.start_ticks)
+    save_and_notify(store, project)
+    emit(_media_sample_insert_payload(result))
+
+
 def cmd_list_samples(args) -> None:
     emit(sample_library().list_samples(args.query or ""))
 
@@ -2246,6 +2278,36 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--description", default="")
     p.add_argument("--tags", default="")
     p.set_defaults(func=cmd_save_arrangement_sample)
+
+    p = sub.add_parser("save-audio-sample")
+    p.add_argument("project")
+    p.add_argument("clip")
+    p.add_argument("--name", default="")
+    p.add_argument("--description", default="")
+    p.add_argument("--tags", default="")
+    p.add_argument("--start-ticks", type=int, default=None)
+    p.add_argument("--end-ticks", type=int, default=None)
+    p.set_defaults(func=cmd_save_audio_sample)
+
+    p = sub.add_parser("save-video-sample")
+    p.add_argument("project")
+    p.add_argument("--name", default="")
+    p.add_argument("--description", default="")
+    p.add_argument("--tags", default="")
+    p.set_defaults(func=cmd_save_video_sample)
+
+    p = sub.add_parser("insert-audio-sample")
+    p.add_argument("project")
+    p.add_argument("sample")
+    p.add_argument("--start-ticks", type=int, required=True)
+    p.add_argument("--target-track", default=None)
+    p.set_defaults(func=cmd_insert_audio_sample)
+
+    p = sub.add_parser("insert-video-sample")
+    p.add_argument("project")
+    p.add_argument("sample")
+    p.add_argument("--start-ticks", type=int, required=True)
+    p.set_defaults(func=cmd_insert_video_sample)
 
     p = sub.add_parser("list-samples")
     p.add_argument("--query", default="")
