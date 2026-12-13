@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 CURATED_PIPER_VOICES: dict[str, dict[str, str]] = {
     "en_US-lessac-medium": {"language": "en", "label": "Lessac (US English)"},
@@ -159,3 +160,32 @@ def storyboard_rows_from_script(script: str, default_voice: str) -> list[dict]:
     """Parse script text into default storyboard rows so the table can import @mention scripts."""
     segments = parse_speech_script(script, default_voice)
     return [{"voice": segment.voice, "text": segment.text, "speed": 1.0, "pitch": 0.0, "pause_after_ms": 160.0} for segment in segments]
+
+
+def synthesize_speech_line_preview(speech_engine, output_path: str | Path, voice: str, text: str, speed: float = 1.0, pitch: float = 0.0) -> dict:
+    """Render one strictly validated storyboard row independently to an explicit WAV path."""
+    import soundfile as sf
+
+    row = validate_storyboard_rows([{"voice": voice, "text": text, "speed": speed, "pitch": pitch, "pause_after_ms": 0.0}])[0]
+    if not str(output_path or "").strip():
+        raise ValueError("speech preview output path is required")
+    target = Path(output_path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    speech_engine.synthesize_storyboard(target, [row])
+    info = sf.info(str(target))
+    return {
+        "output_path": str(target),
+        "sample_rate": int(info.samplerate),
+        "channels": int(info.channels),
+        "frames": int(info.frames),
+        "duration_seconds": float(info.frames) / float(info.samplerate),
+        "bytes": target.stat().st_size,
+        "job_created": False,
+        "row": {
+            "voice": row.voice,
+            "text": row.text,
+            "speed": row.speed,
+            "pitch": row.pitch,
+            "pause_after_ms": row.pause_after_ms,
+        },
+    }

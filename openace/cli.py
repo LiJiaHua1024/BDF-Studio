@@ -162,7 +162,7 @@ from openace.core.sound_pool import (
     pool_root,
     rename_pool_entry,
 )
-from openace.core.speech import storyboard_rows_from_script
+from openace.core.speech import storyboard_rows_from_script, synthesize_speech_line_preview
 from openace.core.speech_storyboard import load_speech_storyboard_rows, save_speech_storyboard_rows
 from openace.core.templates import LocalTemplateLibrary
 from openace.core.timing import validate_absolute_beat_anchor
@@ -1362,6 +1362,12 @@ def cmd_set_speech_storyboard(args) -> None:
     saved = save_speech_storyboard_rows(DATA, project.id, rows)
     notify_speech_storyboard(project.id, saved)
     emit({"rows": saved})
+
+
+def cmd_speech_preview_line(args) -> None:
+    store, service = services()
+    store.get(args.project)
+    emit(synthesize_speech_line_preview(service.speech_engine, args.output, args.voice, args.text, args.speed, args.pitch))
 
 
 def cmd_speech_generate(args) -> None:
@@ -2864,6 +2870,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("project")
     p.add_argument("--rows-json", required=True, help="storyboard row JSON array or path")
     p.set_defaults(func=cmd_set_speech_storyboard)
+
+    p = sub.add_parser("speech-preview-line")
+    p.add_argument("project")
+    p.add_argument("--text", required=True)
+    p.add_argument("--voice", default="en_US-lessac-medium")
+    p.add_argument("--speed", type=float, default=1.0)
+    p.add_argument("--pitch", type=float, default=0.0)
+    p.add_argument("--output", required=True)
+    p.set_defaults(func=cmd_speech_preview_line)
 
     p = sub.add_parser("speech-generate")
     p.add_argument("project")

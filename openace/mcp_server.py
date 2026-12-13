@@ -163,7 +163,7 @@ from openace.core.sound_pool import (
     pool_root,
     rename_pool_entry,
 )
-from openace.core.speech import storyboard_rows_from_script
+from openace.core.speech import storyboard_rows_from_script, synthesize_speech_line_preview
 from openace.core.speech_storyboard import load_speech_storyboard_rows, save_speech_storyboard_rows
 from openace.core.templates import LocalTemplateLibrary
 from openace.core.timing import validate_absolute_beat_anchor
@@ -1467,6 +1467,13 @@ def set_speech_storyboard(project_id: str, rows: list[dict]) -> str:
     return json.dumps({"rows": saved}, ensure_ascii=False)
 
 
+async def preview_speech_line(project_id: str, text: str, output_path: str, voice: str = "en_US-lessac-medium", speed: float = 1.0, pitch: float = 0.0) -> str:
+    """Render one validated Speech Storyboard row independently to an explicit local WAV path without creating a job or arrangement clip."""
+    store.get(project_id)
+    payload = await asyncio.to_thread(synthesize_speech_line_preview, render_service.speech_engine, output_path, voice, text, speed, pitch)
+    return dumps(payload)
+
+
 async def speech_generate(project_id: str, arrangement_start_ticks: int, script: str = "", voice: str = "en_US-lessac-medium", speed: float = 1.0, pitch: float = 0.0, loudness: float = 1.0, speech_rows: list[dict] | None = None) -> str:
     """Generate bounded local speech with real open Piper neural TTS at an arrangement tick.
 
@@ -2561,6 +2568,7 @@ def build_mcp_server():
     mcp.tool()(parse_speech_storyboard)
     mcp.tool()(get_speech_storyboard)
     mcp.tool()(set_speech_storyboard)
+    mcp.tool()(preview_speech_line)
     mcp.tool()(speech_generate)
     mcp.tool()(video_compose_music)
     mcp.tool()(music_enhance)

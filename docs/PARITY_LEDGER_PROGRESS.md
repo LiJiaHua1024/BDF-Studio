@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-042 implementation specification — speech single-line preview is not agent-operable (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** The M4.3 contract makes single-line re-render a first-class Speech Storyboard capability: REST `/speech/preview-line` and the browser row audition synthesize exactly one validated row independently, with that row's voice/speed/pitch and no concatenation or arrangement mutation. CLI/MCP expose full storyboard generation after M6-032 but expose no single-line preview atom, so an automation agent cannot audition or materially inspect one row without spending a full render/placement job.
+
+**Expected bounded behavior.** CLI and MCP expose a speech-line-preview atom taking project id, text, optional curated voice/speed/pitch, and an explicit local output WAV path. It validates through the same strict storyboard-row validation and real speech engine, writes one independent row only, returns truthful output metadata, creates no render job/arrangement clip/project mutation, and fails loudly without output on invalid input. Pause-after remains irrelevant to a one-row preview exactly as in REST.
+
+**Failing-first evidence plan.** Extend the speech-agent contract tests to require CLI `speech-preview-line` and MCP `preview_speech_line`; before repair the CLI parser rejects the command and the MCP tool list lacks the tool.
+
+**Fix / validation / rollback.** Add thin adapters over `validate_storyboard_rows` plus the existing `RenderService.speech_engine.synthesize_storyboard` path. Do not change REST browser audition, row validation, full generation, piper/fixture engines, or arrangement placement. Validate positive speed-dependent WAV evidence, invalid-input non-mutation/no-output behavior, MCP stdio/HTTP and CLI regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the adapter/parser/tool/test/ledger diff.
+
 ## M6-041 implementation specification — MCP-created projects do not invalidate the open project manager (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1718,6 +1730,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This closes creation-notification parity only; project-list ordering/organization remains derived from subsequent full project summaries and is not a separate collaborative transaction protocol.
 
+## M6-042 completion evidence — speech single-line preview agents (2026-12-14)
+
+**Failure-first evidence.** Before repair, CLI `speech-preview-line` was rejected by argparse as an invalid command and the MCP stdio tool list contained no `preview_speech_line`; both focused contract tests failed at surface discovery before any audio assertion.
+
+**Implemented fix.** A shared core helper now validates one storyboard row through the same strict curated-voice/speed/pitch rules, synthesizes exactly that independent row through the existing speech engine, writes an explicit local WAV path, and returns truthful path/sample-rate/frame/duration/byte metadata with `job_created: false`. CLI and MCP expose thin adapters over it. No render job, arrangement clip, project mutation, pause concatenation, or browser audition semantics were added.
+
+**Validation.** Focused contracts passed **2/2**: CLI produced speed-dependent WAV lengths (the 1x line is more than 1.7x the 2x line), invalid voices failed without creating output, and MCP returned the exact independent row metadata. With the required static ffmpeg on PATH, regression passed **39 passed / 1 environment-dependent skip** across speech storyboard agents, M4.3 library, speech generation, CLI editing, and MCP stdio/HTTP. The first regression attempt failed only because the shell lacked the documented static ffmpeg path (`No such file or directory: 'ffmpeg'`); rerunning the identical batch with that environment passed. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** The atom intentionally writes a local file rather than streaming browser audio; it is an agent-accessible preview artifact, not a fake browser playback event. Real Piper quality/pronunciation remains outside automated Linux claims.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete.

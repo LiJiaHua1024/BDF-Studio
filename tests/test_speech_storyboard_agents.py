@@ -103,6 +103,94 @@ async def test_mcp_speech_storyboard_parse_lifecycle_and_exact_rows_generation(t
             assert payload["status"] == "completed"
 
 
+def test_cli_speech_single_line_preview_writes_exact_independent_wav(tmp_path):
+    import soundfile as sf
+
+    project = run_cli(tmp_path, "create-project", "--title", "CLI speech preview")
+    normal = tmp_path / "line-normal.wav"
+    fast = tmp_path / "line-fast.wav"
+    text = "this controlled preview line is long enough to measure speed"
+    first = run_cli(
+        tmp_path,
+        "speech-preview-line",
+        project["id"],
+        "--text", text,
+        "--voice", "en_US-lessac-medium",
+        "--speed", "1.0",
+        "--pitch", "2.0",
+        "--output", str(normal),
+    )
+    second = run_cli(
+        tmp_path,
+        "speech-preview-line",
+        project["id"],
+        "--text", text,
+        "--voice", "en_US-lessac-medium",
+        "--speed", "2.0",
+        "--pitch", "2.0",
+        "--output", str(fast),
+    )
+    assert first["output_path"] == str(normal)
+    assert first["job_created"] is False
+    assert first["row"]["text"] == text
+    normal_audio, normal_sr = sf.read(str(normal))
+    fast_audio, fast_sr = sf.read(str(fast))
+    assert normal_sr == fast_sr
+    assert len(normal_audio) > len(fast_audio) * 1.7
+    assert second["duration_seconds"] < first["duration_seconds"]
+
+    invalid_output = tmp_path / "invalid.wav"
+    invalid = run_cli_raw(
+        tmp_path,
+        "speech-preview-line",
+        project["id"],
+        "--text", text,
+        "--voice", "not-a-voice",
+        "--output", str(invalid_output),
+    )
+    assert invalid.returncode != 0
+    assert "unsupported Piper speech voice" in invalid.stderr + invalid.stdout
+    assert not invalid_output.exists()
+
+
+@pytest.mark.asyncio
+async def test_mcp_speech_single_line_preview_writes_exact_independent_wav(tmp_path):
+    pytest.importorskip("mcp")
+    import soundfile as sf
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = await session.list_tools()
+            assert "preview_speech_line" in {tool.name for tool in tools.tools}
+            created = await session.call_tool("create_project", {"title": "MCP speech preview"})
+            project = json.loads(created.content[0].text)
+            output = tmp_path / "mcp-line.wav"
+            result = await session.call_tool(
+                "preview_speech_line",
+                {
+                    "project_id": project["id"],
+                    "text": "one independent controlled row for preview",
+                    "voice": "en_US-lessac-medium",
+                    "speed": 1.5,
+                    "pitch": -2.0,
+                    "output_path": str(output),
+                },
+            )
+            payload = json.loads(result.content[0].text)
+            assert payload["output_path"] == str(output)
+            assert payload["job_created"] is False
+            assert payload["row"]["pause_after_ms"] == 0.0
+            audio, sample_rate = sf.read(str(output))
+            assert sample_rate > 0 and len(audio) > 1000
+
+
 def test_speech_storyboard_persistence_malformed_file_fails_closed(tmp_path):
     from openace.core.speech_storyboard import (
         load_speech_storyboard_rows,
