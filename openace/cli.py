@@ -428,6 +428,16 @@ def cmd_handoff(args) -> None:
         raise ValueError(f"unsupported handoff action: {action}")
 
 
+def cmd_list_projects(args) -> None:
+    store, _ = services()
+    emit(store.list())
+
+
+def cmd_get_project(args) -> None:
+    store, _ = services()
+    emit(store.get(args.project).model_dump(mode="json"))
+
+
 def cmd_create_project(args) -> None:
     store, _ = services()
     project = store.create(args.title)
@@ -2344,6 +2354,13 @@ def cmd_system_diagnostics(_args) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="openace-tool", description="OpenACE atomic local CLI")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("list-projects")
+    p.set_defaults(func=cmd_list_projects)
+
+    p = sub.add_parser("get-project")
+    p.add_argument("project")
+    p.set_defaults(func=cmd_get_project)
 
     p = sub.add_parser("create-project")
     p.add_argument("--title", default="Untitled OpenACE Project")

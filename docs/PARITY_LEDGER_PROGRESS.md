@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-034 implementation specification — CLI agents cannot discover or read projects (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility.
+
+**Observed defect.** REST exposes `GET /api/projects` and `GET /api/projects/{id}`, and MCP exposes `list_projects`/`get_project`. The first-party CLI has mutation commands that require project ids but offers no `list-projects` or `get-project` read atom. An automation agent starting from an existing data directory cannot discover available projects or inspect full current state through the supported CLI contract without bypassing it and reading private storage files.
+
+**Expected bounded behavior.** `openace-tool list-projects` returns the same summary shape/order as ProjectStore/REST, including id/title/bpm/track count/updated_at/pinned/tags/folders. `openace-tool get-project PROJECT` returns the complete typed project document or fails nonzero for an unknown id. This is read-only: no timestamps, undo state, project mutation, or SSE notification may change.
+
+**Failing-first evidence plan.** Add a CLI contract regression that creates a project, lists it, and reads the full document. Before repair argparse rejects `list-projects` as an invalid command, proving surface absence rather than logic failure.
+
+**Fix / validation / rollback.** Add thin ProjectStore CLI adapters only; do not alter REST/MCP shapes or persistence. Validate focused CLI evidence plus existing CLI/MCP/project regression, Ruff, diff hygiene, and artifact cleanliness. Rollback is the CLI/test/ledger diff.
+
 ## M6-033 implementation specification — deleting the final speech-storyboard row is not durable (2026-12-14)
 
 **Dimension.** M6 dimensions 2/10: durable project-adjacent state truthfulness and CLI/MCP/REST/UI contract parity.
@@ -1542,6 +1554,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** Empty means “no storyboard lines,” not a valid speech-render request. Local editing versus simultaneous external replacement still uses last-completed durable state rather than a formal collaborative-conflict protocol; no CRDT/OT claim is made.
 
+## M6-034 completion evidence — CLI project discovery and inspection (2026-12-14)
+
+**Failure-first evidence.** Before repair, `openace-tool list-projects` failed at argparse exactly with `invalid choice: 'list-projects'`; there was no CLI command surface to reject or mishandle semantically.
+
+**Implemented fix.** Added read-only `openace-tool list-projects` and `openace-tool get-project PROJECT` adapters over the same ProjectStore used by REST/MCP. Listing preserves the existing summary shape/order; getting returns the complete typed project document. Neither operation saves or touches the project, and no SSE notification is emitted.
+
+**Validation.** The focused CLI regression passed **1/1**, including summary discovery, full-document inspection, and unchanged `updated_at`. Backend regression passed **31/31** across the new inspection test, CLI editing, MCP stdio/HTTP, and SoulX CLI contract. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This is local data-dir inspection, not multi-user remote project discovery. Corrupt individual project files remain skipped by ProjectStore list exactly as in REST/MCP.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete.
