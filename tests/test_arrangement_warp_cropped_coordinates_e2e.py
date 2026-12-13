@@ -371,3 +371,99 @@ def test_unwarped_active_warp_end_trim_is_bounded_by_output_graph_browser(tmp_pa
         except subprocess.TimeoutExpired:
             server.kill()
             server.wait(timeout=5)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_warp_insertion_outside_unwarped_input_is_inert_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    data.mkdir(parents=True)
+    sr = 24000
+    t = np.arange(sr * 2) / sr
+    audio = (0.16 * np.sin(2 * np.pi * 300 * t)).astype(np.float32)
+    wav = data / "uploads" / "warp-outside-insert-source.wav"
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(wav, audio, sr)
+
+    project = Project(title="Warp outside insertion QA")
+    track = project.add_track(Track(name="Cropped Audio", type=TrackType.AUDIO, color="#e5a44f"))
+    track.clips.append(AudioClip(path=str(wav), start_ticks=0, offset_ticks=960, duration_ticks=960, label="interior-crop"))
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    port = unused_port()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                errors = []
+                page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+                page.goto(base + "/?qa=warp-outside-insertion", wait_until="networkidle")
+                page.wait_for_selector(".arrangement-view canvas", timeout=8000)
+                page.wait_for_timeout(600)
+
+                arrangement = page.locator(".arrangement-view canvas")
+                box = arrangement.bounding_box()
+                assert box
+                page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 31)
+                page.wait_for_selector(".audio-clip-editor", timeout=6000)
+                warp_card = page.locator(".v2-audio-warp-card")
+                warp_card.locator(".oa-segmented-item").nth(1).click()
+                page.wait_for_timeout(500)
+                enabled_clip = project_clip(base, project.id)
+                assert enabled_clip["warp_active"] is True
+                assert enabled_clip["path"] == str(wav)
+                assert len(enabled_clip.get("warp_markers") or []) == 2
+                page.wait_for_selector(".v2-audio-wave-svg", timeout=6000)
+
+                waveform_box = page.locator(".v2-audio-waveform").bounding_box()
+                assert waveform_box
+                center_y = waveform_box["y"] + waveform_box["height"] * 0.52
+                # Source 0.5s is in the dimmed region before the unwarped input crop
+                # (source 1s..2s). It has no warp target and must not create hidden debris.
+                page.mouse.dblclick(waveform_box["x"] + waveform_box["width"] * 0.25, center_y)
+                page.wait_for_timeout(1100)
+                after_outside = project_clip(base, project.id)
+                assert len(after_outside.get("warp_markers") or []) == 2, (
+                    "double-clicking outside the unwarped input must not persist hidden markers; "
+                    f"got {after_outside.get('warp_markers')}"
+                )
+                assert after_outside["path"] == str(wav), "an inert outside click must not render or rewrite media"
+                assert (after_outside["offset_ticks"], after_outside["duration_ticks"]) == (960, 960)
+
+                page.mouse.click(waveform_box["x"] + waveform_box["width"] * 0.25, center_y, button="right")
+                page.locator(".warp-context-menu button", has_text="Insert warp marker").click()
+                page.wait_for_timeout(700)
+                after_menu = project_clip(base, project.id)
+                assert len(after_menu.get("warp_markers") or []) == 2
+                assert after_menu["path"] == str(wav), "outside context-menu insertion must also stay inert"
+
+                # The highlighted input remains editable: source 1.5s is target/source 0.5s.
+                page.mouse.dblclick(waveform_box["x"] + waveform_box["width"] * 0.75, center_y)
+                page.wait_for_timeout(1100)
+                after_inside = project_clip(base, project.id)
+                interior = [item for item in after_inside.get("warp_markers") or [] if 0.2 < item["source_seconds"] < 0.8]
+                assert interior, f"valid inside-input insertion regressed: {after_inside.get('warp_markers')}"
+                serious = [error for error in errors if "/api/events" not in error and "favicon" not in error]
+                assert serious == []
+            finally:
+                browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)

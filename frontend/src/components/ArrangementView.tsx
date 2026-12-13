@@ -4296,6 +4296,8 @@ export default function ArrangementView(props: Props) {
 
   function insertWarpMarker(targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number, targetAt: number, sourceAt?: number) {
     const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
+    const outputGraphEnd = markers.length ? markers[markers.length - 1].target_seconds : warpInputSeconds(clip, visibleSeconds)
+    if (!Number.isFinite(targetAt) || targetAt < -0.0005 || targetAt > outputGraphEnd + 0.0005) return
     const source = sourceAt ?? inverseWarpTarget(targetAt, markers)
     if (markers.some(item => Math.abs(item.source_seconds - source) < 0.025)) return
     markers.push({ id: (crypto.randomUUID ? crypto.randomUUID() : `warp-${Date.now()}`), source_seconds: source, target_seconds: targetAt })
