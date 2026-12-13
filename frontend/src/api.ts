@@ -280,6 +280,14 @@ export const api = {
   saveFxChain: (name: string, effects: EffectInstance[]) => request<any>('/api/fx-library/chains', json({ method: 'POST', body: JSON.stringify({ name, effects }) })),
   renameFxChain: (chainId: string, name: string) => request<any>(`/api/fx-library/chains/${encodeURIComponent(chainId)}`, json({ method: 'PATCH', body: JSON.stringify({ name }) })),
   deleteFxChain: (chainId: string) => request<any>(`/api/fx-library/chains/${encodeURIComponent(chainId)}`, { method: 'DELETE' }),
+  lyricsCoverFrame: async (projectId: string, karaokeStyle: Record<string, unknown>): Promise<Blob> => {
+    const response = await fetch(`/api/projects/${projectId}/export/lyrics-cover-frame`, json({ method: 'POST', body: JSON.stringify({ karaoke_style: karaokeStyle }) }))
+    if (!response.ok) {
+      const text = await response.text()
+      throw new Error(`${response.status}: ${text}`)
+    }
+    return response.blob()
+  },
   exportUrl: (projectId: string, fmt: string, range?: { start: number; end: number } | null, extraParams?: Record<string, string | number | boolean>) => {
     const params = new URLSearchParams()
     if (range) {

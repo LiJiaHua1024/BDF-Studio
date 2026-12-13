@@ -944,6 +944,8 @@ class ChordTrackState(BaseModel):
 
 
 class VideoClip(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
+
     id: str = Field(default_factory=lambda: new_id("videoclip"))
     path: str
     start_ticks: int = Field(ge=0)
@@ -951,6 +953,11 @@ class VideoClip(BaseModel):
     fade_in_ticks: int = Field(default=0, ge=0)
     fade_out_ticks: int = Field(default=0, ge=0)
     gain_db: float = Field(default=0.0, ge=-60.0, le=12.0)
+    scale: float = Field(default=1.0, ge=0.25, le=4.0)
+    offset_x: float = Field(default=0.0, ge=-1.0, le=1.0)
+    offset_y: float = Field(default=0.0, ge=-1.0, le=1.0)
+    fade_in_ms: int = Field(default=0, ge=0, le=600000)
+    fade_out_ms: int = Field(default=0, ge=0, le=600000)
     audio_detached: bool = False
     detached_clip_id: str | None = None
     duration_seconds: float = Field(default=0.0, ge=0.0)
@@ -958,6 +965,13 @@ class VideoClip(BaseModel):
     height: int = Field(default=0, ge=0)
     has_audio: bool = False
     label: str = ""
+
+    @field_validator("scale", "offset_x", "offset_y")
+    @classmethod
+    def finite_transform_number(cls, value: float) -> float:
+        if not math.isfinite(float(value)):
+            raise ValueError("video transform values must be finite")
+        return float(value)
 
 
 class VideoTrackState(BaseModel):

@@ -625,6 +625,7 @@ export default function SubWindowApp(props: Props) {
             loopRange={transport.loopRange}
             jobs={jobs}
             onJobCreated={job => setJobs(curr => [job, ...curr.filter(item => item.id !== job.id)])}
+            updateProject={mutator => mutateProject(mutator, 'video-picture-transform')}
             onClose={closeCurrentWindow}
             hideCloseButton={framelessDesktopChrome}
           />

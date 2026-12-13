@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Scaling } from 'lucide-react'
 import { useI18n } from '../i18n'
 import type { DesktopLocalFile, Project, TimelineState } from '../types'
 import { barForTick, ticksForBar } from '../tempo'
@@ -7,6 +8,7 @@ import { videoTrack } from '../video'
 import { api } from '../api'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog } from '../desktopBridge'
 import { DawSlider } from './daw'
+import VideoPictureControls from './VideoPictureControls'
 
 const HEIGHT = 58
 const LABEL_WIDTH = 64
@@ -266,6 +268,15 @@ export default function VideoLane(props: Props) {
           showValue={false}
           onChange={value => props.updateProject(project => { videoTrack(project).volume = value }, false, undefined, 'video-volume')}
         />
+        {clip && (
+          <details className="video-picture-mini">
+            <summary aria-label={t('Video picture transform controls')} title={t('Picture transform and visual fades')}><Scaling size={11} aria-hidden="true" /></summary>
+            <div className="video-picture-popover">
+              <div className="video-picture-popover-title"><span>{t('Picture transform')}</span><em>{t('non-destructive')}</em></div>
+              <VideoPictureControls project={props.project} clip={clip} onPatch={patchClip} />
+            </div>
+          </details>
+        )}
       </div>
       <input ref={importInput} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" onChange={event => { const file = event.target.files?.[0]; if (file) importVideo(file); event.target.value = '' }} />
       <input ref={replaceInput} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" onChange={event => { const file = event.target.files?.[0]; if (file) replaceVideo(file); event.target.value = '' }} />

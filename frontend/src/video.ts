@@ -39,3 +39,31 @@ export function videoGainAt(project: Project, timelineSeconds: number): number {
   if (timing.fadeOutSeconds > 0 && beforeEnd < timing.fadeOutSeconds) envelope *= Math.max(0, beforeEnd / timing.fadeOutSeconds)
   return envelope * state.volume * Math.pow(10, (timing.clip.gain_db || 0) / 20)
 }
+
+
+export function videoVisualAlphaAt(project: Project, timelineSeconds: number): number {
+  const timing = videoClipTiming(project)
+  if (!timing) return 0
+  const local = timelineSeconds - timing.startSeconds
+  const sourceDuration = timing.clip.duration_seconds || timing.durationSeconds
+  const visibleDuration = Math.min(timing.durationSeconds, sourceDuration)
+  if (local < 0 || local >= visibleDuration) return 0
+  let alpha = 1
+  const fadeInSeconds = Math.max(0, (timing.clip.fade_in_ms || 0) / 1000)
+  const fadeOutSeconds = Math.max(0, (timing.clip.fade_out_ms || 0) / 1000)
+  if (fadeInSeconds > 0 && local < fadeInSeconds) alpha *= Math.max(0, local / fadeInSeconds)
+  const beforeEnd = timing.durationSeconds - local
+  if (fadeOutSeconds > 0 && beforeEnd < fadeOutSeconds) alpha *= Math.max(0, beforeEnd / fadeOutSeconds)
+  return Math.max(0, Math.min(1, alpha))
+}
+
+export function videoPictureTransform(clip: { scale?: number; offset_x?: number; offset_y?: number }) {
+  const finite = (value: number | undefined, fallback: number) => {
+    const numeric = Number(value ?? fallback)
+    return Number.isFinite(numeric) ? numeric : fallback
+  }
+  const scale = Math.max(0.25, Math.min(4, finite(clip.scale, 1)))
+  const x = Math.max(-1, Math.min(1, finite(clip.offset_x, 0)))
+  const y = Math.max(-1, Math.min(1, finite(clip.offset_y, 0)))
+  return { scale, x, y }
+}

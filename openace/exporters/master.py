@@ -1029,13 +1029,24 @@ def karaoke_style_settings(project: Project) -> dict[str, object]:
         "shadow_depth": _bounded_int(raw.get("shadow_depth", 1), 1, 0, 6),
         "letter_spacing": _bounded_int(raw.get("letter_spacing", 1), 1, 0, 8),
         "lane_font_step": _bounded_int(raw.get("lane_font_step", 5), 5, 0, 12),
-        "background_effect": str(raw.get("background_effect") or "clean") if str(raw.get("background_effect") or "clean") in {"clean", "texture", "grid", "stage", "aurora", "broadcast"} else "clean",
+        "background_effect": str(raw.get("background_effect") or "clean") if str(raw.get("background_effect") or "clean") in {"clean", "texture", "grid", "stage", "aurora", "broadcast", "minimal_card", "vertical_card", "vinyl", "stage_pulse"} else "clean",
+        "aspect_ratio": str(raw.get("aspect_ratio") or "16:9") if str(raw.get("aspect_ratio") or "16:9") in {"16:9", "9:16"} else "16:9",
+        "scene_template": str(raw.get("scene_template") or "custom")[:80],
+        "primary_color": _hex_color(raw.get("primary_color"), "#151a2a"),
+        "primary_color_explicit": "primary_color" in raw,
+        "accent_color": _hex_color(raw.get("accent_color"), _hex_color(raw.get("visualizer_color"), "#58a6ff")),
         "visualizer": str(raw.get("visualizer") or "off") if str(raw.get("visualizer") or "off") in {"off", "waveform", "spectrum"} else "off",
         "visualizer_color": _hex_color(raw.get("visualizer_color"), "#58a6ff"),
         "visualizer_height": _bounded_int(raw.get("visualizer_height", 140), 140, 72, 240),
         "visualizer_opacity": _bounded_float(raw.get("visualizer_opacity", 0.55), 0.55, 0.2, 0.9),
         "visualizer_position": str(raw.get("visualizer_position") or "bottom") if str(raw.get("visualizer_position") or "bottom") in {"bottom", "center", "top"} else "bottom",
     }
+
+
+def karaoke_video_geometry(project: Project) -> tuple[int, int]:
+    """Return the native output geometry for the validated lyric-video aspect."""
+    style = karaoke_style_settings(project)
+    return (1080, 1920) if style["aspect_ratio"] == "9:16" else (1920, 1080)
 
 
 def karaoke_lyric_phrases(project: Project) -> list[tuple[str, list[tuple[float, float, str]]]]:
@@ -1070,7 +1081,7 @@ def karaoke_lyric_phrases(project: Project) -> list[tuple[str, list[tuple[float,
     return phrases
 
 
-def build_karaoke_ass(project: Project, duration: float) -> str:
+def build_karaoke_ass(project: Project, duration: float, time_offset: float = 0.0) -> str:
     """Build the UTF-8 ASS karaoke subtitle script with melisma-folded \\kf sweeps."""
     phrases = karaoke_lyric_phrases(project)
     lane_ends: list[float] = []
@@ -1086,18 +1097,23 @@ def build_karaoke_ass(project: Project, duration: float) -> str:
         laned_phrases.append((lane, track_id, phrase))
     lane_count = max(1, max((lane for lane, _track_id, _phrase in laned_phrases), default=0) + 1)
     style = karaoke_style_settings(project)
+    play_res_x, play_res_y = karaoke_video_geometry(project)
+    vertical = play_res_y > play_res_x
+    horizontal_margin = 86 if vertical else 100
+    base_margin_v = 168 if vertical else 96
+    ui_margin = 58 if vertical else 72
 
     ui_font = default_karaoke_font_family()
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
-        "PlayResX: 1920",
-        "PlayResY: 1080",
+        f"PlayResX: {play_res_x}",
+        f"PlayResY: {play_res_y}",
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Title,{ui_font},{max(20, int(style['font_size'] * 0.46))},&H00E8EFFF,&H00E8EFFF,&HAA07101E,&H66000000,-1,0,0,0,100,100,1,0,1,2,0,7,72,72,44,1",
-        f"Style: Brand,{ui_font},{max(16, int(style['font_size'] * 0.34))},&H00908EC8,&H00908EC8,&HAA07101E,&H66000000,0,0,0,0,100,100,1.5,0,1,1.5,0,9,72,72,42,1",
+        f"Style: Title,{ui_font},{max(20, int(style['font_size'] * 0.46))},&H00E8EFFF,&H00E8EFFF,&HAA07101E,&H66000000,-1,0,0,0,100,100,1,0,1,2,0,7,{ui_margin},{ui_margin},44,1",
+        f"Style: Brand,{ui_font},{max(16, int(style['font_size'] * 0.34))},&H00908EC8,&H00908EC8,&HAA07101E,&H66000000,0,0,0,0,100,100,1.5,0,1,1.5,0,9,{ui_margin},{ui_margin},42,1",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -1107,18 +1123,21 @@ def build_karaoke_ass(project: Project, duration: float) -> str:
         style_name = "Lyrics" if lane == 0 else f"LyricsLane{lane}"
         lyric_style_names.append(style_name)
         font_size = max(30, int(style['font_size']) - lane * int(style['lane_font_step']))
-        margin_v = 96 + lane * int(style['lane_spacing'])
+        margin_v = base_margin_v + lane * int(style['lane_spacing'])
         alignment = {"bottom": 2, "center": 5, "top": 8}[str(style["lyric_position"])]
         bold = -1 if style["lyric_bold"] else 0
-        lines.insert(8 + lane, f"Style: {style_name},{style['font_family']},{font_size},{_ass_color(str(style['sung_color']))},{_ass_color(str(style['unsung_color']))},&HCC07101E,&H66000000,{bold},0,0,0,100,100,{style['letter_spacing']},0,1,{style['outline_width']},{style['shadow_depth']},{alignment},100,100,{margin_v},1")
+        lines.insert(8 + lane, f"Style: {style_name},{style['font_family']},{font_size},{_ass_color(str(style['sung_color']))},{_ass_color(str(style['unsung_color']))},&HCC07101E,&H66000000,{bold},0,0,0,100,100,{style['letter_spacing']},0,1,{style['outline_width']},{style['shadow_depth']},{alignment},{horizontal_margin},{horizontal_margin},{margin_v},1")
     video_end = _ass_timestamp(duration)
     if style["show_title"]:
         lines.append(f"Dialogue: 0,0:00:00.00,{video_end},Title,,0,0,0,,{_ass_escape(project.title)}")
     if style["show_brand"]:
         lines.append(f"Dialogue: 0,0:00:00.00,{video_end},Brand,,0,0,0,,OPENACE")
     for lane, _track_id, phrase in laned_phrases:
-        phrase_start = phrase[0][0]
-        phrase_end = phrase[-1][1]
+        phrase_start = phrase[0][0] - time_offset
+        phrase_end = phrase[-1][1] - time_offset
+        if phrase_end <= 0:
+            continue
+        phrase_start = max(0.0, phrase_start)
         chunks = ["{\\fad(160,140)}"]
         for note_start, note_end, lyric in phrase:
             duration_cs = max(1, int(round((note_end - note_start) * 100)))
@@ -1129,128 +1148,477 @@ def build_karaoke_ass(project: Project, duration: float) -> str:
     return "\n".join(lines) + "\n"
 
 
-def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -> Path:
-    """Render a subtitle-burned karaoke lyric video with timed lyric sweeps."""
+def _png_chunk(kind: bytes, payload: bytes) -> bytes:
+    import struct
+    import zlib
+
+    return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+
+
+def _write_png_rgba(path: Path, width: int, height: int, pixel) -> None:
+    """Write a small generated RGBA/RGB PNG using only the Python standard library."""
+    import struct
+    import zlib
+
+    rows = []
+    for y in range(height):
+        row = bytearray([0])
+        for x in range(width):
+            row.extend(pixel(x, y))
+        rows.append(bytes(row))
+    payload = b"".join(rows)
+    data = (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+        + _png_chunk(b"IDAT", zlib.compress(payload, 6))
+        + _png_chunk(b"IEND", b"")
+    )
+    path.write_bytes(data)
+
+
+def _rgb(hex_color: str) -> tuple[int, int, int]:
+    return int(hex_color[1:3], 16), int(hex_color[3:5], 16), int(hex_color[5:7], 16)
+
+
+def _ffmpeg_hex(hex_color: str) -> str:
+    return "0x" + hex_color[1:].upper()
+
+
+def _write_vinyl_png(path: Path, size: int, accent: str, primary: str) -> None:
+    """Generate OpenACE's original vinyl/disc image locally; no stock or brand artwork."""
+    accent_rgb = _rgb(accent)
+    primary_rgb = _rgb(primary)
+    center = (size - 1) / 2.0
+    radius = size * 0.485
+
+    def pixel(x: int, y: int) -> bytes:
+        dx = x - center
+        dy = y - center
+        r = math.sqrt(dx * dx + dy * dy)
+        if r > radius:
+            return b"\x00\x00\x00\x00"
+        angle = math.atan2(dy, dx)
+        groove = 10 + int(8 * (0.5 + 0.5 * math.sin(r * 0.55)))
+        highlight = 28 if -0.28 < angle < -0.08 and r > radius * 0.38 and x < center else 0
+        red = min(255, groove + highlight)
+        green = min(255, groove + highlight)
+        blue = min(255, groove + 4 + highlight)
+        alpha = 246
+        if r < radius * 0.29:
+            blend = min(1.0, r / (radius * 0.29))
+            red = int(accent_rgb[0] * (1 - blend * 0.22))
+            green = int(accent_rgb[1] * (1 - blend * 0.22))
+            blue = int(accent_rgb[2] * (1 - blend * 0.22))
+            alpha = 252
+        if r < radius * 0.085:
+            red, green, blue = primary_rgb
+            alpha = 255
+        if r < radius * 0.025:
+            red = green = blue = 4
+        if abs(r - radius * 0.68) < max(1.0, size * 0.004):
+            red = min(255, red + 32)
+            green = min(255, green + 32)
+            blue = min(255, blue + 32)
+        return bytes((red, green, blue, alpha))
+
+    _write_png_rgba(path, size, size, pixel)
+
+
+def _write_annulus_mask_png(path: Path, size: int) -> None:
+    center = (size - 1) / 2.0
+    inner = size * 0.415
+    outer = size * 0.49
+    feather = max(1.5, size * 0.008)
+
+    def pixel(x: int, y: int) -> bytes:
+        dx = x - center
+        dy = y - center
+        r = math.sqrt(dx * dx + dy * dy)
+        value = 0
+        if inner - feather <= r <= outer + feather:
+            inner_alpha = min(1.0, max(0.0, (r - (inner - feather)) / (feather * 2)))
+            outer_alpha = min(1.0, max(0.0, ((outer + feather) - r) / (feather * 2)))
+            value = int(round(255 * min(inner_alpha, outer_alpha)))
+        return bytes((value, value, value, 255 if value else 0))
+
+    _write_png_rgba(path, size, size, pixel)
+
+
+def _write_annulus_guide_png(path: Path, size: int, hex_color: str) -> None:
+    red, green, blue = _rgb(hex_color)
+    center = (size - 1) / 2.0
+    inner = size * 0.422
+    outer = size * 0.488
+    feather = max(1.5, size * 0.006)
+
+    def pixel(x: int, y: int) -> bytes:
+        dx = x - center
+        dy = y - center
+        r = math.sqrt(dx * dx + dy * dy)
+        value = 0.0
+        if inner - feather <= r <= outer + feather:
+            inner_alpha = min(1.0, max(0.0, (r - (inner - feather)) / (feather * 2)))
+            outer_alpha = min(1.0, max(0.0, ((outer + feather) - r) / (feather * 2)))
+            value = min(inner_alpha, outer_alpha)
+        return bytes((red, green, blue, int(round(58 * value))))
+
+    _write_png_rgba(path, size, size, pixel)
+
+
+def _write_light_beam_png(path: Path, width: int, height: int, hex_color: str, slant: float) -> None:
+    red, green, blue = _rgb(hex_color)
+
+    def pixel(x: int, y: int) -> bytes:
+        vertical = y / max(1, height - 1)
+        center = width * (0.5 + (vertical - 0.5) * slant)
+        spread = width * (0.11 + 0.24 * vertical)
+        falloff = max(0.0, 1.0 - abs(x - center) / max(1.0, spread))
+        intensity = falloff ** 1.65
+        alpha = int(round(205 * intensity * (0.34 + 0.66 * (1.0 - vertical))))
+        return bytes((red, green, blue, alpha))
+
+    _write_png_rgba(path, width, height, pixel)
+
+
+def _showvolume_color_expression(hex_color: str) -> str:
+    red, green, blue = _rgb(hex_color)
+    return f"{red}+{green}*256+{blue}*65536+255*16777216"
+
+
+def _even_at_least_two(value: float) -> int:
+    return max(2, int(round(value)) - (int(round(value)) % 2))
+
+
+def _render_lyrics_composition(
+    project: Project,
+    master_wav: Path,
+    output_path: Path,
+    *,
+    duration: float,
+    width: int,
+    height: int,
+    time_offset: float = 0.0,
+    audio_seek: float = 0.0,
+    png_frame: bool = False,
+    ass_path: Path | None = None,
+) -> Path:
+    """Shared real ffmpeg lyric-video renderer for MP4 export and cover-frame preview."""
     import subprocess
 
-    from openace.core.audio import read_audio
-
-    audio, sr = read_audio(master_wav)
-    duration = len(audio) / sr
     style = karaoke_style_settings(project)
-
-    ass = output_path.with_suffix(".ass")
-    ass.write_text(build_karaoke_ass(project, duration), encoding="utf-8")
-    filter_path = ffmpeg_filter_path(ass)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    ass = ass_path or output_path.with_suffix(".ass")
+    ass.write_text(build_karaoke_ass(project, duration, time_offset=time_offset), encoding="utf-8")
+    filter_path = ffmpeg_filter_path(ass)
     c0, c1, c2 = KARAOKE_THEMES[str(style["background_theme"])]
-    duration_arg = f"{max(0.05, duration):.3f}"
+    if style.get("primary_color_explicit"):
+        c0 = _ffmpeg_hex(str(style["primary_color"]))
+    duration = max(0.05, float(duration))
+    duration_arg = f"{duration:.3f}"
+    vertical = height > width
+    gradient_width, gradient_height = (360, 640) if vertical else (640, 360)
     gradient = (
-        f"gradients=s=640x360:r=30:d={duration_arg}:c0={c0}:c1={c1}:c2={c2}:"
-        f"nb_colors=3:x0=0:y0=0:x1=640:y1=360:speed={0.025 if style['background_motion'] else 0.00001}"
+        f"gradients=s={gradient_width}x{gradient_height}:r=30:d={duration_arg}:c0={c0}:c1={c1}:c2={c2}:"
+        f"nb_colors=3:x0=0:y0=0:x1={gradient_width}:y1={gradient_height}:speed={0.025 if style['background_motion'] else 0.00001}"
     )
-    background_filters = []
-    if style["background_effect"] == "texture":
+    effect = str(style["background_effect"])
+    motion = bool(style["background_motion"])
+    accent = str(style["accent_color"])
+    primary = str(style["primary_color"])
+    accent_ffmpeg = _ffmpeg_hex(accent)
+
+    background_filters: list[str] = []
+    if effect == "texture":
         background_filters.extend(["noise=alls=5:allf=t+u", "vignette=PI/6"])
-    elif style["background_effect"] == "grid":
-        background_filters.extend(["drawgrid=w=120:h=120:t=1:c=white@0.04", "vignette=PI/6"])
+    elif effect == "grid":
+        background_filters.extend([f"drawgrid=w={max(48, width // 16)}:h={max(48, width // 16)}:t=1:c=white@0.04", "vignette=PI/6"])
+    elif effect in {"minimal_card", "vertical_card"}:
+        card_w = int(width * (0.84 if vertical or effect == "vertical_card" else 0.70))
+        card_h = int(height * (0.14 if vertical or effect == "vertical_card" else 0.18))
+        card_h = max(112, card_h - (card_h % 2))
+        card_x = (width - card_w) // 2
+        if str(style["lyric_position"]) == "center":
+            card_y = (height - card_h) // 2
+        elif str(style["lyric_position"]) == "top":
+            card_y = int(height * 0.13)
+        else:
+            card_y = height - card_h - (168 if vertical else 96) + 18
+        card_y = max(36, min(height - card_h - 36, card_y))
+        background_filters.extend([
+            f"drawbox=x={card_x}:y={card_y}:w={card_w}:h={card_h}:color=0x02050C@0.58:t=fill",
+            f"drawbox=x={card_x}:y={card_y}:w={card_w}:h=2:color={accent_ffmpeg}@0.72:t=fill",
+            f"drawbox=x={card_x}:y={card_y + card_h - 1}:w={card_w}:h=1:color=0xFFFFFF@0.16:t=fill",
+            "noise=alls=2:allf=t+u",
+            "vignette=PI/7",
+        ])
     background_chain = (
-        "[0:v]scale=1920:1080:flags=bilinear,format=rgba"
+        f"[0:v]scale={width}:{height}:flags=bilinear,format=rgba"
         + ("," + ",".join(background_filters) if background_filters else "")
         + "[bg]"
     )
-    filter_chains = [background_chain]
-    composite = "[bg]"
-    extra_inputs: list[str] = []
-    motion = bool(style["background_motion"])
-    effect = str(style["background_effect"])
 
-    def add_scene_layer(width: int, height: int, hex_color: str, opacity: float) -> str:
-        input_index = len(extra_inputs) // 4 + 2
-        extra_inputs.extend(["-f", "lavfi", "-i", f"color=c={hex_color}:s={width}x{height}:r=30:d={duration_arg}"])
-        label = f"scene{input_index}"
-        alpha = max(0.0, min(1.0, float(opacity)))
-        filter_chains.append(f"[{input_index}:v]format=rgba,colorchannelmixer=aa={alpha:.3f}[{label}]")
-        return label
+    with tempfile.TemporaryDirectory(prefix="openace-lyrics-assets-") as asset_temporary:
+        asset_dir = Path(asset_temporary)
+        filter_chains = [background_chain]
+        composite = "[bg]"
+        extra_inputs: list[str] = []
+        extra_input_count = 0
 
-    if effect == "stage":
-        first = add_scene_layer(190, 1080, "0x67D8FF", 0.16)
-        second = add_scene_layer(150, 1080, "0xFFB36B", 0.14)
-        first_x = r"'mod(t*155\,2110)-190'" if motion else "260"
-        second_x = r"'1920-mod(t*112\,2070)+150'" if motion else "1390"
-        filter_chains.extend([
-            f"{composite}[{first}]overlay=x={first_x}:y=0:format=auto[stagea]",
-            f"[stagea][{second}]overlay=x={second_x}:y=0:format=auto[stageb]",
-            "[stageb]noise=alls=3:allf=t+u,vignette=PI/5.5[scenebg]",
-        ])
-        composite = "[scenebg]"
-    elif effect == "aurora":
-        first = add_scene_layer(1920, 126, "0x42FFC8", 0.14)
-        second = add_scene_layer(1920, 96, "0x7AA8FF", 0.12)
-        third = add_scene_layer(1920, 74, "0xD77AFF", 0.10)
-        first_y = "'245+105*sin(t*0.52)'" if motion else "270"
-        second_y = "'430+135*sin(t*0.37+1.8)'" if motion else "450"
-        third_y = "'610+115*sin(t*0.44+3.4)'" if motion else "610"
-        filter_chains.extend([
-            f"{composite}[{first}]overlay=x=0:y={first_y}:format=auto[auroraa]",
-            f"[auroraa][{second}]overlay=x=0:y={second_y}:format=auto[aurorab]",
-            f"[aurorab][{third}]overlay=x=0:y={third_y}:format=auto[aurorac]",
-            "[aurorac]noise=alls=2:allf=t+u,vignette=PI/6[scenebg]",
-        ])
-        composite = "[scenebg]"
-    elif effect == "broadcast":
-        scan = add_scene_layer(1920, 6, "0xFFFFFF", 0.20)
-        scan_y = r"'mod(t*96\,1160)-40'" if motion else "520"
-        filter_chains.extend([
-            f"{composite}drawbox=x=0:y=0:w=1920:h=64:color=black@0.28:t=fill,drawbox=x=0:y=1016:w=1920:h=64:color=black@0.28:t=fill,drawgrid=w=160:h=160:t=1:c=white@0.018[broadcastbase]",
-            f"[broadcastbase][{scan}]overlay=x=0:y={scan_y}:format=auto,noise=alls=2:allf=t+u[scenebg]",
-        ])
-        composite = "[scenebg]"
-    visualizer = str(style["visualizer"])
-    if visualizer != "off":
-        height = int(style["visualizer_height"])
-        color = "0x" + str(style["visualizer_color"])[1:]
-        opacity = float(style["visualizer_opacity"])
-        viz_input_index = len(extra_inputs) // 4 + 2
-        extra_inputs.extend(["-i", str(master_wav)])
-        if visualizer == "waveform":
-            source = f"showwaves=s=1920x{height}:mode=cline:rate=30:colors={color}|{color}:scale=sqrt"
+        def add_input(arguments: list[str]) -> int:
+            nonlocal extra_input_count
+            index = 2 + extra_input_count
+            extra_inputs.extend(arguments)
+            extra_input_count += 1
+            return index
+
+        def add_scene_layer(layer_width: int, layer_height: int, hex_color: str, opacity: float) -> str:
+            input_index = add_input(["-f", "lavfi", "-i", f"color=c={hex_color}:s={layer_width}x{layer_height}:r=30:d={duration_arg}"])
+            label = f"scene{input_index}"
+            alpha = max(0.0, min(1.0, float(opacity)))
+            filter_chains.append(f"[{input_index}:v]format=rgba,colorchannelmixer=aa={alpha:.3f}[{label}]")
+            return label
+
+        visualizer = str(style["visualizer"])
+        audio_use_count = (5 if effect == "stage_pulse" else 0) + (1 if effect == "vinyl" else 0) + (1 if visualizer != "off" else 0)
+        if audio_use_count > 1:
+            labels = "".join(f"[va{index}]" for index in range(audio_use_count))
+            filter_chains.append(f"[1:a]asplit={audio_use_count}{labels}")
+        audio_cursor = 0
+
+        def next_audio_input() -> str:
+            nonlocal audio_cursor
+            if audio_use_count == 1:
+                return "1:a"
+            label = f"va{audio_cursor}"
+            audio_cursor += 1
+            return label
+
+        if effect == "stage":
+            first = add_scene_layer(max(70, int(width * 190 / 1920)), height, "0x67D8FF", 0.16)
+            second = add_scene_layer(max(60, int(width * 150 / 1920)), height, "0xFFB36B", 0.14)
+            first_x = rf"'mod(t*155\,{width + 190})-{int(width * 190 / 1920)}'" if motion else str(int(width * 260 / 1920))
+            second_x = rf"'{width}-mod(t*112\,{width + 150})+{int(width * 150 / 1920)}'" if motion else str(int(width * 1390 / 1920))
+            filter_chains.extend([
+                f"{composite}[{first}]overlay=x={first_x}:y=0:format=auto[stagea]",
+                f"[stagea][{second}]overlay=x={second_x}:y=0:format=auto[stageb]",
+                "[stageb]noise=alls=3:allf=t+u,vignette=PI/5.5[scenebg]",
+            ])
+            composite = "[scenebg]"
+        elif effect == "aurora":
+            sy = height / 1080.0
+            first = add_scene_layer(width, max(40, int(126 * sy)), "0x42FFC8", 0.14)
+            second = add_scene_layer(width, max(34, int(96 * sy)), "0x7AA8FF", 0.12)
+            third = add_scene_layer(width, max(28, int(74 * sy)), "0xD77AFF", 0.10)
+            first_y = f"'{int(245 * sy)}+{int(105 * sy)}*sin(t*0.52)'" if motion else str(int(270 * sy))
+            second_y = f"'{int(430 * sy)}+{int(135 * sy)}*sin(t*0.37+1.8)'" if motion else str(int(450 * sy))
+            third_y = f"'{int(610 * sy)}+{int(115 * sy)}*sin(t*0.44+3.4)'" if motion else str(int(610 * sy))
+            filter_chains.extend([
+                f"{composite}[{first}]overlay=x=0:y={first_y}:format=auto[auroraa]",
+                f"[auroraa][{second}]overlay=x=0:y={second_y}:format=auto[aurorab]",
+                f"[aurorab][{third}]overlay=x=0:y={third_y}:format=auto[aurorac]",
+                "[aurorac]noise=alls=2:allf=t+u,vignette=PI/6[scenebg]",
+            ])
+            composite = "[scenebg]"
+        elif effect == "broadcast":
+            scan = add_scene_layer(width, max(4, int(height * 6 / 1080)), "0xFFFFFF", 0.20)
+            scan_y = rf"'mod(t*96\,{height + 80})-40'" if motion else str(int(height * 520 / 1080))
+            filter_chains.extend([
+                f"{composite}drawbox=x=0:y=0:w={width}:h={int(height * 64 / 1080)}:color=black@0.28:t=fill,drawbox=x=0:y={height - int(height * 64 / 1080)}:w={width}:h={int(height * 64 / 1080)}:color=black@0.28:t=fill,drawgrid=w={max(64, width // 12)}:h={max(64, width // 12)}:t=1:c=white@0.018[broadcastbase]",
+                f"[broadcastbase][{scan}]overlay=x=0:y={scan_y}:format=auto,noise=alls=2:allf=t+u[scenebg]",
+            ])
+            composite = "[scenebg]"
+        elif effect == "vinyl":
+            ring_size = _even_at_least_two(min(660, height * 0.58, width * 0.58))
+            vinyl_size = _even_at_least_two(ring_size * 0.76)
+            ring_x = (width - ring_size) // 2 if vertical else max(72, int(width * 0.07))
+            ring_y = max(70, (height - ring_size) // 2 - (int(height * 0.06) if vertical else 0))
+            vinyl_x = ring_x + (ring_size - vinyl_size) // 2
+            vinyl_y = ring_y + (ring_size - vinyl_size) // 2
+            vinyl_asset = asset_dir / "openace-generated-vinyl.png"
+            mask_asset = asset_dir / "openace-generated-spectrum-ring.png"
+            guide_asset = asset_dir / "openace-generated-spectrum-guide.png"
+            _write_vinyl_png(vinyl_asset, 512, accent, primary)
+            _write_annulus_mask_png(mask_asset, 512)
+            _write_annulus_guide_png(guide_asset, 512, accent)
+            vinyl_input = add_input(["-loop", "1", "-framerate", "30", "-i", str(vinyl_asset)])
+            mask_input = add_input(["-loop", "1", "-framerate", "30", "-i", str(mask_asset)])
+            guide_input = add_input(["-loop", "1", "-framerate", "30", "-i", str(guide_asset)])
+            spectrum_audio = next_audio_input()
+            filter_chains.extend([
+                f"[{spectrum_audio}]showfreqs=s={ring_size}x{ring_size}:mode=line:ascale=sqrt:fscale=log:colors={accent_ffmpeg}|{accent_ffmpeg}:cmode=combined,format=rgb24[vinylspectrum]",
+                f"[{mask_input}:v]scale={ring_size}x{ring_size},format=gray,format=rgb24[vinylmask]",
+                f"[{guide_input}:v]scale={ring_size}x{ring_size},format=rgba[spectrumguide]",
+                "[vinylspectrum][vinylmask]blend=all_mode=multiply,format=rgba,colorkey=0x000000:0.018:0.0,colorchannelmixer=aa=0.92,split=4[spectrumring0][spectrumring90in][spectrumring180in][spectrumring270in]",
+                "[spectrumring90in]transpose=1[spectrumring90]",
+                "[spectrumring180in]hflip,vflip[spectrumring180]",
+                "[spectrumring270in]transpose=2[spectrumring270]",
+                f"[{vinyl_input}:v]format=rgba,scale={vinyl_size}x{vinyl_size},rotate=a=t*0.85:ow={vinyl_size}:oh={vinyl_size}:c=none[vinylspin]",
+                f"{composite}[spectrumguide]overlay=x={ring_x}:y={ring_y}:format=auto:eof_action=pass[vinylguidebase]",
+                f"[vinylguidebase][spectrumring0]overlay=x={ring_x}:y={ring_y}:format=auto:eof_action=pass[vinylring0]",
+                f"[vinylring0][spectrumring90]overlay=x={ring_x}:y={ring_y}:format=auto:eof_action=pass[vinylring90]",
+                f"[vinylring90][spectrumring180]overlay=x={ring_x}:y={ring_y}:format=auto:eof_action=pass[vinylring180]",
+                f"[vinylring180][spectrumring270]overlay=x={ring_x}:y={ring_y}:format=auto:eof_action=pass[vinylbase]",
+                f"[vinylbase][vinylspin]overlay=x={vinyl_x}:y={vinyl_y}:format=auto:eof_action=pass[scenebg]",
+            ])
+            composite = "[scenebg]"
+        elif effect == "stage_pulse":
+            beam_width = max(120, int(width * 0.18))
+            beam_a_asset = asset_dir / "openace-generated-beam-a.png"
+            beam_b_asset = asset_dir / "openace-generated-beam-b.png"
+            _write_light_beam_png(beam_a_asset, 256, 768, accent, 0.34)
+            _write_light_beam_png(beam_b_asset, 256, 768, "#FFFFFF", -0.30)
+            beam_a_input = add_input(["-loop", "1", "-framerate", "30", "-i", str(beam_a_asset)])
+            beam_b_input = add_input(["-loop", "1", "-framerate", "30", "-i", str(beam_b_asset)])
+            first_x = rf"'mod(t*138+170\,{width + beam_width + 80})-{beam_width}'" if motion else str(int(width * 0.15))
+            second_x = rf"'{width}-mod(t*104+330\,{width + beam_width + 70})+{beam_width // 2}'" if motion else str(int(width * 0.67))
+            filter_chains.extend([
+                f"[{beam_a_input}:v]scale={beam_width}x{height},format=rgba,colorchannelmixer=aa=0.68[pulsebeamimg_a]",
+                f"[{beam_b_input}:v]scale={beam_width}x{height},format=rgba,colorchannelmixer=aa=0.44[pulsebeamimg_b]",
+                f"{composite}[pulsebeamimg_a]overlay=x={first_x}:y=0:format=auto[pulsebeam_a]",
+                f"[pulsebeam_a][pulsebeamimg_b]overlay=x={second_x}:y=0:format=auto[pulsebeam_b]",
+                f"[pulsebeam_b]drawbox=x=0:y={height - max(46, int(height * 0.055))}:w={width}:h={max(46, int(height * 0.055))}:color={accent_ffmpeg}@0.10:t=fill,noise=alls=2:allf=t+u,vignette=PI/5.8[pulsestage]",
+            ])
+            composite = "[pulsestage]"
+            pulse_a = next_audio_input()
+            pulse_b = next_audio_input()
+            pulse_c = next_audio_input()
+            pulse_d = next_audio_input()
+            pulse_e = next_audio_input()
+            wave_height = max(96, int(height * 0.19))
+            freq_height = max(102, int(height * 0.21))
+            meter_width = max(240, int(width * 0.48))
+            meter_color = _showvolume_color_expression(accent)
+            energy_width = max(42, int(width * 0.035))
+            energy_height = max(150, int(height * 0.46))
+            white_meter = _showvolume_color_expression("#FFFFFF")
+            filter_chains.extend([
+                f"[{pulse_a}]showwaves=s={width}x{wave_height}:mode=p2p:rate=30:colors={accent_ffmpeg}|{accent_ffmpeg}:scale=sqrt:draw=full,format=rgba,colorkey=0x000000:0.01:0.0,colorchannelmixer=aa=0.58[pulsewave]",
+                f"[{pulse_b}]showfreqs=s={width}x{freq_height}:mode=line:ascale=sqrt:fscale=log:colors={accent_ffmpeg}|{accent_ffmpeg}:cmode=combined,format=rgba,colorkey=0x000000:0.01:0.0,colorchannelmixer=aa=0.62[pulsefreq]",
+                f"[{pulse_c}]showvolume=w={meter_width}:h=24:r=30:b=0:t=0:v=0:m=r:p=0:ds=log:c={meter_color},format=rgba,colorkey=0x000000:0.01:0.0,colorchannelmixer=aa=0.84[pulsemeter]",
+                f"[{pulse_d}]showvolume=w=80:h={energy_height}:r=30:b=0:t=0:v=0:m=r:p=0:ds=log:o=v:c={meter_color},scale={energy_width}x{energy_height},format=rgba,colorkey=0x000000:0.01:0.0,gblur=sigma=7,colorchannelmixer=aa=0.20[pulseenergy_a]",
+                f"[{pulse_e}]showvolume=w=80:h={energy_height}:r=30:b=0:t=0:v=0:m=r:p=0:ds=log:o=v:c={white_meter},scale={energy_width}x{energy_height},format=rgba,colorkey=0x000000:0.01:0.0,gblur=sigma=9,colorchannelmixer=aa=0.13[pulseenergy_b]",
+                f"{composite}[pulseenergy_a]overlay={int(width * 0.10)}:{int(height * 0.28)}:format=auto:eof_action=pass[pulseenergybase_a]",
+                f"[pulseenergybase_a][pulseenergy_b]overlay={width - int(width * 0.10) - energy_width}:{int(height * 0.28)}:format=auto:eof_action=pass[pulseenergybase]",
+                f"[pulseenergybase][pulsewave]overlay=0:{int(height * 0.60)}:format=auto:eof_action=pass[pulselayer_a]",
+                f"[pulselayer_a][pulsefreq]overlay=0:{int(height * 0.25)}:format=auto:eof_action=pass[pulselayer_b]",
+                f"[pulselayer_b][pulsemeter]overlay={(width - meter_width) // 2}:{int(height * 0.075)}:format=auto:eof_action=pass[scenebg]",
+            ])
+            composite = "[scenebg]"
+
+        if visualizer != "off":
+            height_px = int(style["visualizer_height"])
+            color = "0x" + str(style["visualizer_color"])[1:]
+            opacity = float(style["visualizer_opacity"])
+            viz_audio = next_audio_input()
+            if visualizer == "waveform":
+                source = f"showwaves=s={width}x{height_px}:mode=cline:rate=30:colors={color}|{color}:scale=sqrt"
+            else:
+                source = f"showfreqs=s={width}x{height_px}:mode=bar:ascale=sqrt:fscale=log:colors={color}|{color}:cmode=combined"
+            filter_chains.append(
+                f"[{viz_audio}]{source},format=rgba,colorkey=0x000000:0.01:0.0,colorchannelmixer=aa={opacity:.2f}[visualizer]"
+            )
+            if style["visualizer_position"] == "top":
+                overlay_y = int(height * 72 / 1080)
+            elif style["visualizer_position"] == "center":
+                overlay_y = (height - height_px) // 2
+            else:
+                overlay_y = height - height_px - int(height * 72 / 1080)
+            filter_chains.append(
+                f"{composite}[visualizer]overlay=0:{overlay_y}:format=auto:eof_action=pass[scene]"
+            )
+            composite = "[scene]"
+        filter_chains.append(f"{composite}subtitles={filter_path},format=yuv420p[vout]")
+
+        cmd = [
+            "ffmpeg", "-y", "-nostdin",
+            "-t", duration_arg, "-f", "lavfi", "-i", gradient,
+        ]
+        if audio_seek > 0:
+            cmd.extend(["-ss", f"{audio_seek:.3f}", "-t", duration_arg, "-i", str(master_wav)])
         else:
-            source = f"showfreqs=s=1920x{height}:mode=bar:ascale=sqrt:fscale=log:colors={color}|{color}:cmode=combined"
-        filter_chains.append(
-            f"[{viz_input_index}:a]{source},format=rgba,colorkey=0x000000:0.01:0.0,colorchannelmixer=aa={opacity:.2f}[visualizer]"
-        )
-        if style["visualizer_position"] == "top":
-            overlay_y = 72
-        elif style["visualizer_position"] == "center":
-            overlay_y = (1080 - height) // 2
+            cmd.extend(["-i", str(master_wav)])
+        cmd.extend(extra_inputs)
+        cmd.extend([
+            "-t", duration_arg,
+            "-filter_complex", ";".join(filter_chains),
+        ])
+        if png_frame:
+            frame_time = min(0.22, max(0.0, duration * 0.45))
+            cmd.extend([
+                "-ss", f"{frame_time:.3f}",
+                "-map", "[vout]",
+                "-frames:v", "1",
+                "-q:v", "2",
+                str(output_path),
+            ])
         else:
-            overlay_y = 1080 - height - 72
-        filter_chains.append(
-            f"{composite}[visualizer]overlay=0:{overlay_y}:format=auto:eof_action=pass[scene]"
-        )
-        composite = "[scene]"
-    filter_chains.append(f"{composite}subtitles={filter_path},format=yuv420p[vout]")
-    cmd = [
-        "ffmpeg", "-y", "-nostdin",
-        "-t", duration_arg, "-f", "lavfi", "-i", gradient,
-        "-i", str(master_wav),
-        *extra_inputs,
-        "-t", duration_arg,
-        "-filter_complex", ";".join(filter_chains),
-        "-map", "[vout]", "-map", "1:a",
-        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
-        "-metadata", f"title={project.title}",
-        str(output_path),
-    ]
-    try:
-        subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
-        detail = ""
-        if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
-            detail = " ffmpeg stderr tail:\n" + str(exc.stderr)[-2000:]
-        raise RuntimeError(f"ffmpeg MP4 export failed; {ffmpeg_install_hint('libx264/libass')}{detail}") from exc
+            cmd.extend([
+                "-map", "[vout]", "-map", "1:a",
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
+                "-metadata", f"title={project.title}",
+                str(output_path),
+            ])
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+            detail = ""
+            if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+                detail = " ffmpeg stderr tail:\n" + str(exc.stderr)[-2000:]
+            kind = "cover-frame render" if png_frame else "MP4 export"
+            raise RuntimeError(f"ffmpeg lyric-video {kind} failed; {ffmpeg_install_hint('libx264/libass')}{detail}") from exc
     return output_path
+
+
+def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -> Path:
+    """Render a subtitle-burned karaoke lyric video with timed lyric sweeps."""
+    audio, sr = read_audio(master_wav)
+    duration = len(audio) / sr
+    width, height = karaoke_video_geometry(project)
+    return _render_lyrics_composition(project, master_wav, output_path, duration=duration, width=width, height=height)
+
+
+def render_lyrics_cover_frame(project: Project, master_wav: Path, output_path: Path, master_start_seconds: float | None = None) -> Path:
+    """Render one real low-resolution cover PNG through the lyric-video composition path.
+
+    The preview starts at the first sung phrase when one exists so the static frame is
+    representative rather than a blank opening gradient. It remains a bounded preview,
+    not a full-quality export.
+    """
+    audio, sr = read_audio(master_wav)
+    if len(audio) == 0:
+        with tempfile.TemporaryDirectory(prefix="openace-cover-silence-") as temporary:
+            silent = Path(temporary) / "silent-master.wav"
+            write_wav(silent, np.zeros(int(48000 * 0.9), dtype=np.float32), 48000)
+            return render_lyrics_cover_frame(project, silent, output_path, master_start_seconds=master_start_seconds)
+    duration = len(audio) / sr
+    if master_start_seconds is None:
+        phrases = karaoke_lyric_phrases(project)
+        first_lyric_start = min((phrase[0][0] for _track_id, phrase in phrases), default=0.0)
+        audio_seek = max(0.0, min(first_lyric_start, max(0.0, duration - 0.05)))
+        time_offset = audio_seek
+    else:
+        audio_seek = 0.0
+        time_offset = max(0.0, float(master_start_seconds))
+    segment = min(0.68, max(0.28, duration - audio_seek))
+    full_width, full_height = karaoke_video_geometry(project)
+    if full_height > full_width:
+        width, height = 270, 480
+    else:
+        width, height = 480, 270
+    with tempfile.TemporaryDirectory(prefix="openace-cover-ass-") as temporary:
+        ass = Path(temporary) / "cover.ass"
+        return _render_lyrics_composition(
+            project,
+            master_wav,
+            output_path,
+            duration=segment,
+            width=width,
+            height=height,
+            time_offset=time_offset,
+            audio_seek=audio_seek,
+            png_frame=True,
+            ass_path=ass,
+        )
 
 
 def export_lyrics_video_master(project: Project, output_path: Path) -> Path:

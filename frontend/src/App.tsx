@@ -4898,6 +4898,7 @@ export default function App() {
           loopRange={loopRange}
           jobs={jobs}
           onJobCreated={handleJobCreated}
+          updateProject={updateProject}
           onClose={() => setVideoMonitorOpen(false)}
           onPopOut={() => void handlePopOutWindow('video')}
         />

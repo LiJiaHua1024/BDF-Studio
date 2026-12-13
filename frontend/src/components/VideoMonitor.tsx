@@ -4,7 +4,8 @@ import { tStatus, useI18n } from '../i18n'
 import type { Project, RenderJob } from '../types'
 import { tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { api, renderFileUrl } from '../api'
-import { videoClipTiming } from '../video'
+import { videoClipTiming, videoPictureTransform, videoTrack, videoVisualAlphaAt } from '../video'
+import VideoPictureControls from './VideoPictureControls'
 import { DawCheckbox, DawSelect } from './daw'
 
 interface VideoComposerMessage {
@@ -28,6 +29,7 @@ interface Props {
   loopRange?: { start: number; end: number } | null
   jobs: RenderJob[]
   onJobCreated?(job: RenderJob): void
+  updateProject?(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   onClose(): void
   onPopOut?(): void
   isSubWindow?: boolean
@@ -37,6 +39,7 @@ interface Props {
 export default function VideoMonitor(props: Props) {
   const { locale, t } = useI18n()
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const videoTransformRef = useRef<HTMLDivElement | null>(null)
   const messagesRef = useRef<HTMLDivElement | null>(null)
   const [blocked, setBlocked] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
@@ -84,6 +87,9 @@ export default function VideoMonitor(props: Props) {
         const local = timelineSeconds - timing.startSeconds
         const sourceDuration = clip.duration_seconds || timing.durationSeconds
         const inside = local >= 0 && local < Math.min(timing.durationSeconds, sourceDuration)
+        if (videoTransformRef.current) {
+          videoTransformRef.current.style.opacity = String(videoVisualAlphaAt(props.project, timelineSeconds))
+        }
         video.volume = 0
         video.muted = true
         if (inside) {
@@ -137,8 +143,16 @@ export default function VideoMonitor(props: Props) {
     }
   }
 
+  function patchPicture(patch: Record<string, number>) {
+    props.updateProject?.(project => {
+      const target = videoTrack(project).clip
+      if (target) Object.assign(target, patch)
+    }, false, undefined, 'video-picture-transform')
+  }
+
   if (!clip) return null
   const fullSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks)
+  const pictureTransform = videoPictureTransform(clip)
   const loopSeconds = props.loopRange ? tickDurationSeconds(props.project, props.loopRange.start, props.loopRange.end - props.loopRange.start) : 0
   const rangeText = useLoop && props.loopRange
     ? t('Loop range · {seconds}s', { seconds: loopSeconds.toFixed(2) })
@@ -164,13 +178,30 @@ export default function VideoMonitor(props: Props) {
             {!props.hideCloseButton && <button aria-label={t('Close video monitor')} onClick={props.onClose}><X size={13} aria-hidden="true" /></button>}
           </div>
         </div>
-        {src ? <video ref={videoRef} src={src} playsInline preload="auto" controls={false} /> : <div className="inline-error">{t('Video media is outside the served uploads store')}</div>}
+        {src ? (
+          <div className="video-canvas-preview" style={{ aspectRatio: `${clip.width || 16} / ${clip.height || 9}` }}>
+            <div
+              ref={videoTransformRef}
+              className="video-transform-frame"
+              style={{ transform: `translate(${pictureTransform.x * 100}%, ${pictureTransform.y * 100}%)` }}
+            >
+              <div className="video-transform-scale" style={{ transform: `scale(${pictureTransform.scale})` }}>
+                <video ref={videoRef} src={src} playsInline preload="auto" controls={false} />
+              </div>
+            </div>
+          </div>
+        ) : <div className="inline-error">{t('Video media is outside the served uploads store')}</div>}
         {blocked && <button className="video-audio-unblock" onClick={() => videoRef.current?.play().then(() => setBlocked(false)).catch(() => setBlocked(true))}>{t('Enable video playback')}</button>}
         <div className="video-monitor-hint">
           {t('Timeline-synchronized visual preview.')}{' '}
           {clip.audio_detached ? t('Embedded audio is detached; the separated clip owns playback.') : t('Embedded audio is mixed through the transport engine.')}{' '}
           {t('Reattach is intentionally conservative: only an unmodified generated detached clip can be removed and folded back into embedded playback.')}
         </div>
+
+        <details className="video-picture-controls" open>
+          <summary><span>{t('Picture transform')}</span><em>{t('non-destructive · preview matches export')}</em></summary>
+          <VideoPictureControls project={props.project} clip={clip} onPatch={patchPicture} />
+        </details>
 
         <details className="video-composer" open>
           <summary><span>{t('Video Composer')}</span><em>{t('local music scoring')}</em></summary>

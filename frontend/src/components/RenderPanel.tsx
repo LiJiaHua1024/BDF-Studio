@@ -98,22 +98,42 @@ const KARAOKE_SCENE_TEMPLATES = [
   {
     id: 'stage-lights',
     label: 'Stage lights',
-    settings: { scene_template: 'stage-lights', background_theme: 'midnight', background_effect: 'stage', background_motion: true, sung_color: '#ffd166', unsung_color: '#eaf4ff', font_size: 72, lane_spacing: 82, lyric_position: 'bottom', lyric_bold: true, outline_width: 5, shadow_depth: 2, letter_spacing: 1, visualizer: 'waveform', visualizer_color: '#67d8ff', visualizer_height: 170, visualizer_opacity: 0.38, visualizer_position: 'center', show_title: true, show_brand: true },
+    settings: { scene_template: 'stage-lights', aspect_ratio: '16:9', primary_color: '#080c18', accent_color: '#67d8ff', background_theme: 'midnight', background_effect: 'stage', background_motion: true, sung_color: '#ffd166', unsung_color: '#eaf4ff', font_size: 72, lane_spacing: 82, lyric_position: 'bottom', lyric_bold: true, outline_width: 5, shadow_depth: 2, letter_spacing: 1, visualizer: 'waveform', visualizer_color: '#67d8ff', visualizer_height: 170, visualizer_opacity: 0.38, visualizer_position: 'center', show_title: true, show_brand: true },
   },
   {
     id: 'aurora-pop',
     label: 'Aurora pop',
-    settings: { scene_template: 'aurora-pop', background_theme: 'forest', background_effect: 'aurora', background_motion: true, sung_color: '#8cffd6', unsung_color: '#edf7ff', font_size: 64, lane_spacing: 78, lyric_position: 'bottom', lyric_bold: true, outline_width: 4, shadow_depth: 2, letter_spacing: 2, visualizer: 'spectrum', visualizer_color: '#7aa8ff', visualizer_height: 150, visualizer_opacity: 0.44, visualizer_position: 'top', show_title: true, show_brand: true },
+    settings: { scene_template: 'aurora-pop', aspect_ratio: '16:9', primary_color: '#06130d', accent_color: '#7aa8ff', background_theme: 'forest', background_effect: 'aurora', background_motion: true, sung_color: '#8cffd6', unsung_color: '#edf7ff', font_size: 64, lane_spacing: 78, lyric_position: 'bottom', lyric_bold: true, outline_width: 4, shadow_depth: 2, letter_spacing: 2, visualizer: 'spectrum', visualizer_color: '#7aa8ff', visualizer_height: 150, visualizer_opacity: 0.44, visualizer_position: 'top', show_title: true, show_brand: true },
   },
   {
     id: 'broadcast-clean',
     label: 'Broadcast clean',
-    settings: { scene_template: 'broadcast-clean', background_theme: 'monochrome', background_effect: 'broadcast', background_motion: true, sung_color: '#ffffff', unsung_color: '#d5d9e0', font_size: 58, lane_spacing: 64, lyric_position: 'bottom', lyric_bold: false, outline_width: 3, shadow_depth: 1, letter_spacing: 0, visualizer: 'off', visualizer_color: '#58a6ff', visualizer_height: 140, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: true, show_brand: true },
+    settings: { scene_template: 'broadcast-clean', aspect_ratio: '16:9', primary_color: '#080808', accent_color: '#ffffff', background_theme: 'monochrome', background_effect: 'broadcast', background_motion: true, sung_color: '#ffffff', unsung_color: '#d5d9e0', font_size: 58, lane_spacing: 64, lyric_position: 'bottom', lyric_bold: false, outline_width: 3, shadow_depth: 1, letter_spacing: 0, visualizer: 'off', visualizer_color: '#58a6ff', visualizer_height: 140, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: true, show_brand: true },
   },
   {
     id: 'minimal-focus',
     label: 'Minimal focus',
-    settings: { scene_template: 'minimal-focus', background_theme: 'midnight', background_effect: 'clean', background_motion: false, sung_color: '#ffffff', unsung_color: '#aeb8c8', font_size: 64, lane_spacing: 76, lyric_position: 'center', lyric_bold: true, outline_width: 0, shadow_depth: 0, letter_spacing: 1, visualizer: 'off', visualizer_color: '#58a6ff', visualizer_height: 140, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: false, show_brand: false },
+    settings: { scene_template: 'minimal-focus', aspect_ratio: '16:9', primary_color: '#080c18', accent_color: '#58a6ff', background_theme: 'midnight', background_effect: 'clean', background_motion: false, sung_color: '#ffffff', unsung_color: '#aeb8c8', font_size: 64, lane_spacing: 76, lyric_position: 'center', lyric_bold: true, outline_width: 0, shadow_depth: 0, letter_spacing: 1, visualizer: 'off', visualizer_color: '#58a6ff', visualizer_height: 140, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: false, show_brand: false },
+  },
+  {
+    id: 'minimal-lyric-card',
+    label: 'Minimal Lyric Card',
+    settings: { scene_template: 'minimal-lyric-card', aspect_ratio: '16:9', primary_color: '#111722', accent_color: '#7dd3fc', background_theme: 'midnight', background_effect: 'minimal_card', background_motion: true, sung_color: '#ffffff', unsung_color: '#b9c4d4', font_size: 70, lane_spacing: 78, lyric_position: 'center', lyric_bold: true, outline_width: 0, shadow_depth: 1, letter_spacing: 1, visualizer: 'off', visualizer_color: '#7dd3fc', visualizer_height: 140, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: true, show_brand: false },
+  },
+  {
+    id: 'vertical-karaoke',
+    label: 'Vertical Karaoke 9:16',
+    settings: { scene_template: 'vertical-karaoke', aspect_ratio: '9:16', primary_color: '#090d18', accent_color: '#54e6c7', background_theme: 'midnight', background_effect: 'vertical_card', background_motion: true, sung_color: '#54ffd9', unsung_color: '#edf4ff', font_size: 76, lane_spacing: 90, lyric_position: 'bottom', lyric_bold: true, outline_width: 4, shadow_depth: 2, letter_spacing: 1, visualizer: 'waveform', visualizer_color: '#54e6c7', visualizer_height: 150, visualizer_opacity: 0.34, visualizer_position: 'top', show_title: true, show_brand: true },
+  },
+  {
+    id: 'vinyl-spectrum',
+    label: 'Vinyl Spectrum',
+    settings: { scene_template: 'vinyl-spectrum', aspect_ratio: '16:9', primary_color: '#17111f', accent_color: '#e0aa54', background_theme: 'ember', background_effect: 'vinyl', background_motion: true, sung_color: '#ffd98a', unsung_color: '#f0e8dc', font_size: 68, lane_spacing: 78, lyric_position: 'bottom', lyric_bold: true, outline_width: 4, shadow_depth: 2, letter_spacing: 1, visualizer: 'off', visualizer_color: '#e0aa54', visualizer_height: 150, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: true, show_brand: true },
+  },
+  {
+    id: 'live-stage-pulse',
+    label: 'Live Stage Pulse',
+    settings: { scene_template: 'live-stage-pulse', aspect_ratio: '16:9', primary_color: '#101426', accent_color: '#ff5f9e', background_theme: 'midnight', background_effect: 'stage_pulse', background_motion: true, sung_color: '#ffffff', unsung_color: '#cbd5ea', font_size: 76, lane_spacing: 82, lyric_position: 'bottom', lyric_bold: true, outline_width: 5, shadow_depth: 2, letter_spacing: 1, visualizer: 'off', visualizer_color: '#ff5f9e', visualizer_height: 170, visualizer_opacity: 0.5, visualizer_position: 'center', show_title: true, show_brand: true },
   },
 ]
 
@@ -197,6 +217,10 @@ function RenderPanel(props: Props) {
   const [videoBitrate, setVideoBitrate] = useState('8M')
   const [videoAudioBitrate, setVideoAudioBitrate] = useState('320k')
   const [useSourceCodecs, setUseSourceCodecs] = useState(false)
+  const [coverPreviewUrl, setCoverPreviewUrl] = useState('')
+  const [coverPreviewBusy, setCoverPreviewBusy] = useState(false)
+  const [coverPreviewError, setCoverPreviewError] = useState('')
+  const coverPreviewRequestRef = useRef(0)
   const [desktopExportBusy, setDesktopExportBusy] = useState('')
   const [desktopExportResult, setDesktopExportResult] = useState<DesktopExportResult | null>(null)
   const [svcTransposeMode, setSvcTransposeMode] = useState<'preserve' | 'auto' | 'manual'>('preserve')
@@ -1190,6 +1214,9 @@ function RenderPanel(props: Props) {
     lane_spacing: 76,
     sung_color: '#ffb000',
     unsung_color: '#d9d9d9',
+    aspect_ratio: '16:9',
+    primary_color: '#151a2a',
+    accent_color: '#58a6ff',
     background_theme: 'midnight',
     background_motion: true,
     show_title: true,
@@ -1209,6 +1236,9 @@ function RenderPanel(props: Props) {
     visualizer_position: 'bottom',
     ...((props.project.metadata?.karaoke_style && typeof props.project.metadata.karaoke_style === 'object') ? props.project.metadata.karaoke_style : {}),
   }
+
+  const coverPreviewStyle = Object.fromEntries(Object.entries(karaokeStyle).sort(([left], [right]) => left.localeCompare(right)))
+  const coverPreviewSignature = JSON.stringify(coverPreviewStyle)
 
   function updateKaraokeStyle(patch: Record<string, unknown>) {
     const truthfulPatch = 'scene_template' in patch ? patch : { ...patch, scene_template: 'custom' }
@@ -1348,6 +1378,38 @@ function RenderPanel(props: Props) {
 
   const [internalTab, setInternalTab] = useState<StudioDrawerTab>('voice')
   const currentTab = props.activeTab ?? internalTab
+
+  useEffect(() => {
+    if (currentTab !== 'export') return
+    const requestId = ++coverPreviewRequestRef.current
+    const timer = window.setTimeout(() => {
+      setCoverPreviewBusy(true)
+      setCoverPreviewError('')
+      api.lyricsCoverFrame(props.project.id, coverPreviewStyle)
+        .then(blob => {
+          if (coverPreviewRequestRef.current !== requestId) return
+          setCoverPreviewUrl(URL.createObjectURL(blob))
+        })
+        .catch(previewError => {
+          if (coverPreviewRequestRef.current !== requestId) return
+          setCoverPreviewError(readableError(previewError))
+        })
+        .finally(() => {
+          if (coverPreviewRequestRef.current === requestId) setCoverPreviewBusy(false)
+        })
+    }, 520)
+    return () => {
+      window.clearTimeout(timer)
+      coverPreviewRequestRef.current += 1
+    }
+  }, [currentTab, props.project.id, props.project.updated_at, coverPreviewSignature])
+
+  useEffect(() => {
+    return () => {
+      if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl)
+    }
+  }, [coverPreviewUrl])
+
   const setTab = (tab: StudioDrawerTab) => {
     setInternalTab(tab)
     props.onTabChange?.(tab)
@@ -2565,11 +2627,37 @@ function RenderPanel(props: Props) {
             {KARAOKE_SCENE_TEMPLATES.map(template => <button type="button" key={template.id} className={karaokeStyle.scene_template === template.id ? 'active' : ''} onClick={() => updateKaraokeStyle(template.settings)}>{t(template.label)}</button>)}
           </div>
           {karaokeStyle.scene_template === 'custom' && <div className="export-range-hint">{t('Custom scene: template presets remain available below.')}</div>}
+          <div className="karaoke-cover-preview" data-testid="karaoke-cover-preview">
+            <div className={karaokeStyle.aspect_ratio === '9:16' ? 'karaoke-cover-frame vertical' : 'karaoke-cover-frame'}>
+              {coverPreviewUrl
+                ? <img src={coverPreviewUrl} alt={t('Real rendered karaoke cover preview')} />
+                : <div className="karaoke-cover-loading">{coverPreviewBusy ? t('Rendering real cover frame…') : t('Cover frame will render from project audio and lyrics')}</div>}
+            </div>
+            <div className="karaoke-cover-meta">
+              <span>{t('Real ffmpeg-rendered static cover frame; templates and color edits refresh it without placeholders.')}</span>
+              {coverPreviewBusy && coverPreviewUrl && <em>{t('refreshing…')}</em>}
+              {coverPreviewError && <button type="button" onClick={() => setCoverPreviewError('')}>{t('Preview error: {error}', { error: coverPreviewError })}</button>}
+            </div>
+          </div>
           <label>{t('Lyric font')}<input value={karaokeStyle.font_family} onChange={event => updateKaraokeStyle({ font_family: event.target.value })} /></label>
           <label>{t('Font size')}<input type="number" min="36" max="96" value={karaokeStyle.font_size} onChange={event => updateKaraokeStyle({ font_size: Number(event.target.value) })} /></label>
           <label>{t('Lane spacing')}<input type="number" min="52" max="112" value={karaokeStyle.lane_spacing} onChange={event => updateKaraokeStyle({ lane_spacing: Number(event.target.value) })} /></label>
           <label>{t('Sung')}<input type="color" value={karaokeStyle.sung_color} onChange={event => updateKaraokeStyle({ sung_color: event.target.value })} /></label>
           <label>{t('Unsung')}<input type="color" value={karaokeStyle.unsung_color} onChange={event => updateKaraokeStyle({ unsung_color: event.target.value })} /></label>
+          <label>{t('Primary')}<input aria-label={t('Karaoke primary color')} type="color" value={karaokeStyle.primary_color} onChange={event => updateKaraokeStyle({ primary_color: event.target.value })} /></label>
+          <label>{t('Accent')}<input aria-label={t('Karaoke accent color')} type="color" value={karaokeStyle.accent_color} onChange={event => updateKaraokeStyle({ accent_color: event.target.value })} /></label>
+          <label>{t('Aspect')}
+            <DawSelect
+              compact
+              ariaLabel={t('Karaoke aspect ratio')}
+              value={karaokeStyle.aspect_ratio}
+              onChange={value => updateKaraokeStyle({ aspect_ratio: value })}
+              options={[
+                { value: '16:9', label: t('Landscape 16:9') },
+                { value: '9:16', label: t('Vertical 9:16') },
+              ]}
+            />
+          </label>
           <label>{t('Position')}
             <DawSelect
               compact
@@ -2614,6 +2702,10 @@ function RenderPanel(props: Props) {
                 { value: 'stage', label: t('Stage light beams') },
                 { value: 'aurora', label: t('Aurora ribbons') },
                 { value: 'broadcast', label: t('Broadcast scanline') },
+                { value: 'minimal_card', label: t('Minimal lyric card') },
+                { value: 'vertical_card', label: t('Vertical lyric card') },
+                { value: 'vinyl', label: t('Vinyl spectrum') },
+                { value: 'stage_pulse', label: t('Live stage pulse') },
               ]}
             />
           </label>

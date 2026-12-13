@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from openace.core.models import Project
+from openace.core.video import validate_video_track
 from openace.exporters.master import export_master_wav
 
 VIDEO_EXPORT_CONTAINERS = {"mp4", "mov", "webm"}
@@ -143,6 +144,78 @@ def video_export_range_ticks(project: Project, range_mode: str = "video", start_
     return start, end
 
 
+def video_picture_transform_active(clip) -> bool:
+    """Whether non-destructive picture controls require a real video re-encode."""
+    return bool(
+        abs(float(clip.scale) - 1.0) > 1e-9
+        or abs(float(clip.offset_x)) > 1e-9
+        or abs(float(clip.offset_y)) > 1e-9
+        or int(clip.fade_in_ms) > 0
+        or int(clip.fade_out_ms) > 0
+    )
+
+
+def _fit_dimensions(source_width: int, source_height: int, canvas_width: int, canvas_height: int) -> tuple[int, int]:
+    if source_width <= 0 or source_height <= 0:
+        return canvas_width, canvas_height
+    ratio = min(canvas_width / source_width, canvas_height / source_height)
+    return max(2, int(round(source_width * ratio))), max(2, int(round(source_height * ratio)))
+
+
+def _transformed_picture_filter(
+    clip,
+    source_width: int,
+    source_height: int,
+    canvas_width: int,
+    canvas_height: int,
+    frame_rate: float,
+    source_start: float,
+    source_end: float,
+    clip_duration_seconds: float,
+    pre_seconds: float,
+    post_seconds: float,
+    total_seconds: float,
+) -> str:
+    """Build the exact non-destructive picture transform/fade graph.
+
+    OpenACE semantics are shared with the browser monitor: fit the source in the
+    canvas, scale around frame center, translate by normalized canvas fractions,
+    then composite over black. Alpha fades are applied before trimming so their
+    phase remains anchored to the source clip start even for mid-clip exports.
+    """
+    fit_width, fit_height = _fit_dimensions(source_width, source_height, canvas_width, canvas_height)
+    scale = max(0.25, min(4.0, float(clip.scale)))
+    scaled_width = max(2, int(round(fit_width * scale)))
+    scaled_height = max(2, int(round(fit_height * scale)))
+    parts = [
+        "setpts=PTS-STARTPTS",
+        f"scale={fit_width}:{fit_height}:flags=bilinear",
+        f"scale={scaled_width}:{scaled_height}:flags=bilinear",
+        "format=rgba",
+    ]
+    fade_in_seconds = max(0.0, int(clip.fade_in_ms) / 1000.0)
+    fade_out_seconds = max(0.0, int(clip.fade_out_ms) / 1000.0)
+    if fade_in_seconds > 0:
+        parts.append(f"fade=t=in:st=0:d={fade_in_seconds:.6f}:alpha=1")
+    if fade_out_seconds > 0:
+        fade_out_start = max(0.0, clip_duration_seconds - fade_out_seconds)
+        parts.append(f"fade=t=out:st={fade_out_start:.6f}:d={fade_out_seconds:.6f}:alpha=1")
+    parts.extend([
+        f"trim=start={source_start:.6f}:end={source_end:.6f}",
+        "setpts=PTS-STARTPTS",
+        f"tpad=start_duration={pre_seconds:.6f}:stop_duration={post_seconds:.6f}:start_mode=add:stop_mode=add:color=black",
+        f"trim=duration={total_seconds:.6f}",
+        "setpts=PTS-STARTPTS",
+    ])
+    offset_x = max(-1.0, min(1.0, float(clip.offset_x)))
+    offset_y = max(-1.0, min(1.0, float(clip.offset_y)))
+    return ";".join([
+        f"[0:v]{','.join(parts)}[vid]",
+        f"color=c=black:s={canvas_width}x{canvas_height}:r={frame_rate:.6f}:d={total_seconds:.6f}[base]",
+        f"[base][vid]overlay=x=(W-w)/2+({offset_x:.9f})*W:y=(H-h)/2+({offset_y:.9f})*H:eof_action=pass,format=yuv420p[vout]",
+    ])
+
+
 def _encoder_arguments(settings: VideoExportSettings, copy_video: bool) -> list[str]:
     if copy_video:
         video_args = ["-c:v", "copy"]
@@ -184,6 +257,7 @@ def export_project_video(
     frames where a larger export range extends beyond the single video segment.
     """
     settings = validate_video_export_settings(settings or VideoExportSettings())
+    validate_video_track(project)
     clip = project.video_track.clip
     if clip is None:
         raise ValueError("Export Video is available only when the project contains a video")
@@ -217,6 +291,7 @@ def export_project_video(
         and abs((intersection_end - intersection_start) - total_seconds) <= 0.001
         and abs(total_seconds - float(source_info["duration_seconds"])) <= 0.08
         and not settings.width and not settings.height and settings.frame_rate is None
+        and not video_picture_transform_active(clip)
     )
     compatible_copy = SOURCE_COPY_COMPATIBILITY[settings.file_type].get(source_info["codec"]) == settings.video_codec
     copy_video = bool(settings.use_source_codecs and exact_source_span and compatible_copy)
@@ -234,15 +309,32 @@ def export_project_video(
             source_end = max(source_start, intersection_end - clip_start_seconds)
             pre = max(0.0, intersection_start - range_start_seconds)
             post = max(0.0, range_end_seconds - intersection_end)
-            scale_pad = (
-                f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,fps={frame_rate:.6f}"
-            )
-            filter_parts.append(
-                f"[0:v]trim=start={source_start:.6f}:end={source_end:.6f},setpts=PTS-STARTPTS,"
-                f"{scale_pad},tpad=start_duration={pre:.6f}:stop_duration={post:.6f}:start_mode=add:stop_mode=add:color=black,"
-                f"trim=duration={total_seconds:.6f},setpts=PTS-STARTPTS,format=yuv420p[vout]"
-            )
+            if video_picture_transform_active(clip):
+                clip_duration_seconds = project.tick_duration_seconds(clip.start_ticks, clip.duration_ticks)
+                filter_parts.append(_transformed_picture_filter(
+                    clip,
+                    int(source_info["width"]),
+                    int(source_info["height"]),
+                    width,
+                    height,
+                    frame_rate,
+                    source_start,
+                    source_end,
+                    clip_duration_seconds,
+                    pre,
+                    post,
+                    total_seconds,
+                ))
+            else:
+                scale_pad = (
+                    f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                    f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,fps={frame_rate:.6f}"
+                )
+                filter_parts.append(
+                    f"[0:v]trim=start={source_start:.6f}:end={source_end:.6f},setpts=PTS-STARTPTS,"
+                    f"{scale_pad},tpad=start_duration={pre:.6f}:stop_duration={post:.6f}:start_mode=add:stop_mode=add:color=black,"
+                    f"trim=duration={total_seconds:.6f},setpts=PTS-STARTPTS,format=yuv420p[vout]"
+                )
             map_video = "[vout]"
         else:
             cmd.extend(["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}:r={frame_rate:.6f}:d={total_seconds:.6f}"])

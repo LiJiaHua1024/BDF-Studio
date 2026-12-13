@@ -59,6 +59,13 @@ def validate_video_track(project: Project) -> None:
         raise ValueError("video clip path must not be empty")
     if clip.fade_in_ticks < 0 or clip.fade_out_ticks < 0 or clip.fade_in_ticks + clip.fade_out_ticks > clip.duration_ticks:
         raise ValueError("video fades must fit inside the clip duration")
+    if not 0.25 <= float(clip.scale) <= 4.0:
+        raise ValueError("video picture scale must be within 0.25–4.0")
+    if not -1.0 <= float(clip.offset_x) <= 1.0 or not -1.0 <= float(clip.offset_y) <= 1.0:
+        raise ValueError("video picture offsets must be normalized within [-1, 1]")
+    duration_ms = project.tick_duration_seconds(clip.start_ticks, clip.duration_ticks) * 1000.0
+    if clip.fade_in_ms < 0 or clip.fade_out_ms < 0 or clip.fade_in_ms + clip.fade_out_ms > duration_ms + 0.5:
+        raise ValueError("video visual fades must fit inside the clip duration")
     if not 0.0 <= state.volume <= 2.0:
         raise ValueError("video track volume must be normalized in [0, 2]")
 
@@ -142,6 +149,11 @@ def replace_video_clip(project: Project, source: Path, media_root: Path, label: 
     replacement.fade_in_ticks = existing.fade_in_ticks
     replacement.fade_out_ticks = existing.fade_out_ticks
     replacement.gain_db = existing.gain_db
+    replacement.scale = existing.scale
+    replacement.offset_x = existing.offset_x
+    replacement.offset_y = existing.offset_y
+    replacement.fade_in_ms = existing.fade_in_ms
+    replacement.fade_out_ms = existing.fade_out_ms
     project.video_track.clip = replacement
     validate_video_track(project)
     project.touch()
@@ -152,7 +164,7 @@ def update_video_clip(project: Project, patch: dict) -> VideoClip:
     clip = project.video_track.clip
     if clip is None:
         raise KeyError("video clip not found")
-    allowed = {"start_ticks", "fade_in_ticks", "fade_out_ticks", "gain_db", "label"}
+    allowed = {"start_ticks", "fade_in_ticks", "fade_out_ticks", "gain_db", "label", "scale", "offset_x", "offset_y", "fade_in_ms", "fade_out_ms"}
     unknown = sorted(set(patch) - allowed)
     if unknown:
         raise ValueError("unsupported video clip fields: " + ", ".join(unknown))
@@ -171,6 +183,26 @@ def update_video_clip(project: Project, patch: dict) -> VideoClip:
             if not -60.0 <= value <= 12.0:
                 raise ValueError("video clip gain must be within -60..+12 dB")
             clip.gain_db = value
+        if "scale" in patch:
+            value = float(patch["scale"])
+            if not 0.25 <= value <= 4.0:
+                raise ValueError("video picture scale must be within 0.25–4.0")
+            clip.scale = value
+        if "offset_x" in patch or "offset_y" in patch:
+            x = float(patch.get("offset_x", clip.offset_x))
+            y = float(patch.get("offset_y", clip.offset_y))
+            if not -1.0 <= x <= 1.0:
+                raise ValueError("video offset_x must be normalized within [-1, 1]")
+            if not -1.0 <= y <= 1.0:
+                raise ValueError("video offset_y must be normalized within [-1, 1]")
+            clip.offset_x = x
+            clip.offset_y = y
+        for field in ("fade_in_ms", "fade_out_ms"):
+            if field in patch:
+                value = int(round(float(patch[field])))
+                if not 0 <= value <= 600000:
+                    raise ValueError("video visual fade durations must be within 0–600000 ms")
+                setattr(clip, field, value)
         if "label" in patch:
             clip.label = str(patch["label"]).strip()[:120]
         validate_video_track(project)

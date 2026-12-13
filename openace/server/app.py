@@ -18,7 +18,7 @@ from typing import Annotated, Any, Literal
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
@@ -248,6 +248,8 @@ from openace.exporters.master import (
     export_lyrics_video,
     export_master_wav,
     export_stems_zip,
+    karaoke_lyric_phrases,
+    render_lyrics_cover_frame,
 )
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.exporters.svp import export_svp
@@ -619,6 +621,11 @@ class VideoClipPatchRequest(BaseModel):
     fade_out_ticks: float | None = None
     gain_db: float | None = None
     label: str | None = None
+    scale: float | None = None
+    offset_x: float | None = None
+    offset_y: float | None = None
+    fade_in_ms: int | None = None
+    fade_out_ms: int | None = None
 
 
 class VideoComposerSessionRequest(BaseModel):
@@ -1637,6 +1644,11 @@ def merge_atomic_video_state(current: Project, incoming: Project) -> Project:
             "fade_in_ticks": incoming_clip.fade_in_ticks,
             "fade_out_ticks": incoming_clip.fade_out_ticks,
             "gain_db": incoming_clip.gain_db,
+            "scale": incoming_clip.scale,
+            "offset_x": incoming_clip.offset_x,
+            "offset_y": incoming_clip.offset_y,
+            "fade_in_ms": incoming_clip.fade_in_ms,
+            "fade_out_ms": incoming_clip.fade_out_ms,
         }
         incoming.video_track.clip = current_clip.model_copy(deep=True, update=editable)
     elif current_clip.audio_detached and not incoming_clip.audio_detached:
@@ -5103,6 +5115,48 @@ def export_project(
         track_ids=track_ids,
     )
     return FileResponse(str(path), filename=path.name)
+
+
+class LyricsCoverPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    karaoke_style: dict[str, Any] = Field(default_factory=dict)
+
+
+@app.post("/api/projects/{project_id}/export/lyrics-cover-frame")
+def lyrics_cover_frame(project_id: str, request: LyricsCoverPreviewRequest):
+    """Render a bounded real cover-frame preview through the MP4 composition path.
+
+    The request carries the current unsaved Export-panel style draft. It is applied to
+    a deep copy only, so previewing never persists or touches project undo state.
+    """
+    project = get_project(project_id)
+    preview_project = project.model_copy(deep=True)
+    metadata = dict(preview_project.metadata or {})
+    style = dict(metadata.get("karaoke_style") or {})
+    style.update(request.karaoke_style or {})
+    metadata["karaoke_style"] = style
+    preview_project.metadata = metadata
+    try:
+        with tempfile.TemporaryDirectory(prefix="openace-cover-preview-") as temporary:
+            tempdir = Path(temporary)
+            wav = tempdir / "master.wav"
+            png = tempdir / "cover.png"
+            phrases = karaoke_lyric_phrases(preview_project)
+            first_lyric_start = min((phrase[0][0] for _track_id, phrase in phrases), default=0.0)
+            desired_start = max(0.0, first_lyric_start - 0.02)
+            start_tick = preview_project.seconds_to_ticks(desired_start)
+            end_tick = preview_project.seconds_to_ticks(desired_start + 0.9)
+            if end_tick <= start_tick:
+                start_tick = 0
+                end_tick = preview_project.seconds_to_ticks(0.9)
+            actual_start = preview_project.ticks_to_seconds(start_tick)
+            export_master_wav(preview_project, wav, start_ticks=start_tick, end_ticks=end_tick)
+            render_lyrics_cover_frame(preview_project, wav, png, master_start_seconds=actual_start)
+            payload = png.read_bytes()
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Response(content=payload, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 def mount_frontend() -> None:

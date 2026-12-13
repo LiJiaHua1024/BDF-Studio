@@ -862,7 +862,7 @@ def edit_instrument_unison(project_id: str, operation: str, track_id: str, enabl
     return dumps(result if isinstance(result, dict) else result.model_dump(mode="json"))
 
 
-def edit_video_track(project_id: str, operation: str, visible: bool | None = None, mute: bool | None = None, solo: bool | None = None, volume: float | None = None, path: str = "", start_ticks: int = 0, patch_json: str = "{}") -> str:
+def edit_video_track(project_id: str, operation: str, visible: bool | None = None, mute: bool | None = None, solo: bool | None = None, volume: float | None = None, path: str = "", start_ticks: int = 0, patch_json: str = "{}", scale: float | None = None, offset_x: float | None = None, offset_y: float | None = None, fade_in_ms: int | None = None, fade_out_ms: int | None = None) -> str:
     """Atomically configure/import/replace/update/detach/reattach the single documented global Video Track segment."""
     project = store.get(project_id)
     uploads = DATA / "uploads"
@@ -873,7 +873,15 @@ def edit_video_track(project_id: str, operation: str, visible: bool | None = Non
     elif operation == "replace":
         result = replace_video_clip(project, Path(path), uploads).model_dump(mode="json")
     elif operation == "update":
-        result = update_video_clip(project, json.loads(patch_json)).model_dump(mode="json")
+        patch = json.loads(patch_json)
+        patch.update({key: value for key, value in {
+            "scale": scale,
+            "offset_x": offset_x,
+            "offset_y": offset_y,
+            "fade_in_ms": fade_in_ms,
+            "fade_out_ms": fade_out_ms,
+        }.items() if value is not None})
+        result = update_video_clip(project, patch).model_dump(mode="json")
     elif operation == "detach-audio":
         result = detach_video_audio(project, uploads).model_dump(mode="json")
     elif operation == "reattach-audio":

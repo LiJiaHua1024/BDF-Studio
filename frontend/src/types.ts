@@ -430,6 +430,11 @@ export interface VideoClip {
   fade_in_ticks?: number
   fade_out_ticks?: number
   gain_db?: number
+  scale?: number
+  offset_x?: number
+  offset_y?: number
+  fade_in_ms?: number
+  fade_out_ms?: number
   audio_detached?: boolean
   detached_clip_id?: string | null
   duration_seconds?: number

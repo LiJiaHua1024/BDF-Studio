@@ -1777,3 +1777,69 @@
   border-color: #d88cff;
   background: rgba(216, 140, 255, 0.2);
 }
+
+.karaoke-cover-preview {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 5px;
+  margin: 2px 0 4px;
+}
+
+.karaoke-cover-frame {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--oa-border-default);
+  border-radius: 7px;
+  background: #020307;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.karaoke-cover-frame.vertical {
+  width: min(45%, 142px);
+  aspect-ratio: 9 / 16;
+  justify-self: center;
+}
+
+.karaoke-cover-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.karaoke-cover-loading {
+  color: var(--oa-text-muted);
+  font-size: 10px;
+  padding: 12px;
+  text-align: center;
+}
+
+.karaoke-cover-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--oa-text-muted);
+  font-size: 9px;
+}
+
+.karaoke-cover-meta span {
+  flex: 1;
+}
+
+.karaoke-cover-meta em {
+  color: var(--oa-accent);
+  font-style: normal;
+}
+
+.karaoke-cover-meta button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #ff9aa8;
+  font-size: 9px;
+  text-align: left;
+  cursor: pointer;
+}

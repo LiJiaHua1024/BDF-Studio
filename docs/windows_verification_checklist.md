@@ -654,3 +654,46 @@ Status: **Implemented on `feat/v03-desktop-and-parity`; not manually verified on
 
 - Screen recording of Sound loop + pool reuse/drag, Speech storyboard parse/single-line audition/reload/generate, and Creative Library audio/video save/audition/insert at 100% and one high-DPI scale.
 - Windows build, WebView2 Runtime version, real Piper/ACE-Step GPU/CPU timing logs (`data\logs\openace.log`), and confirmation of whether WebView2 HTML5 drag-drop onto the arrangement canvas succeeds reliably.
+
+## M4.4 — Video picture transforms and zero-copyright dynamic lyric-MV templates
+
+Status: **Implemented on `feat/v03-desktop-and-parity`; not manually verified on Windows yet.** Linux validation covers schema/API/CLI/MCP atoms, atomic invalid-patch rollback, replacement/stale-save preservation, exact ffmpeg pixel geometry, visual-fade phase, stream-copy versus re-encode boundaries, all four real ffmpeg template renders, real cover PNG generation, frontend structure/type/build gates, and production-Chromium transform/undo/reload/template/zh-CN narrow acceptance. It cannot prove Windows WebView2 media decode, native high-DPI interaction feel, platform font rasterization, physical GPU/neural audio quality, or perceptual template quality.
+
+### Video transform editing, persistence, and popup pass
+
+1. Import a real H.264/AAC MP4 into the Video Track on Windows. Open the compact picture-transform control in the video lane and change scale, horizontal/vertical offsets, visual fade-in, and visual fade-out.
+   - Expected: values persist after autosave/reload; invalid combined visual fades are clamped by the UI or rejected by the server without partially applying other fields; one or coalesced undo/redo steps restore/redo the edit truthfully.
+2. Open the floating Video Monitor and then pop it out as a native WebView2 `video` subwindow.
+   - Expected: both windows render the same center-scaled/translated picture over a black clipping canvas, positive x moves the picture right and positive y down, alpha follows wall-clock visual fades while transport audio remains controlled by the normal audio engine, and a source that ends before its musical clip duration becomes black rather than freezing its last frame.
+3. Replace the video with a different valid file.
+   - Expected: timing/gain/audio fades and the new picture transform/visual fades are preserved as the documented OpenACE replacement interpretation; detached-audio linkage is not silently falsified.
+
+### Export Video fast-path and filter-pass
+
+4. With default transform/fade values, enable **Use source codecs when possible** and export the exact full-source-compatible Video Range.
+   - Expected: the existing stream-copy fast path remains fast and the video packets are copied when codec/container/range conditions allow it.
+5. Apply a non-default scale or visual fade and export the same range.
+   - Expected: OpenACE really re-encodes rather than pretending transform state is invisible; the output uses even dimensions, scales about frame center, translates in normalized frame fractions, leaves outside-source canvas black, and preserves visual-fade phase for a mid-clip custom range rather than restarting alpha at zero.
+6. Repeat with a source whose aspect ratio differs from the export resolution and with at least one MOV/WebM-compatible combination.
+   - Expected: letter/pillar-boxed black areas remain clean without filter errors or unintended cropping; unsupported codec/container combinations remain honestly unavailable rather than silently falling back.
+
+### Dynamic lyric-MV template and cover-preview pass
+
+7. Open **Export → Karaoke video style** and apply each of Minimal Lyric Card, Vertical Karaoke 9:16, Vinyl Spectrum, and Live Stage Pulse.
+   - Expected: the real cover preview refreshes as a PNG generated from project audio/lyrics (not a stock/placeholder image); template changes are undoable/persisted, and manual edits truthfully mark the scene custom.
+8. Export short real MP4s for all four templates and inspect them in Windows media tooling.
+   - Expected: landscape templates are 1920×1080; Vertical Karaoke is native 1080×1920; AAC audio is present and non-silent when the project master is non-silent; karaoke timing remains synchronized; vinyl/stage visuals move with actual audio content rather than looping independent fake meter imagery.
+9. Change primary/accent colors, font size, and lyric position.
+   - Expected: both cover preview and exported MP4 reflect the saved style draft faithfully. The preview is a bounded low-resolution static frame, not a full-quality export.
+10. Use Chinese lyrics on a system with Microsoft YaHei, then compare with a Linux/CJK Noto environment if available.
+    - Expected: font fallback is honest host-dependent rendering; missing fonts do not produce tofu without explanation. Record exact font substitutions rather than treating Linux rasterization as Windows proof.
+11. Repeat the Export panel in zh-CN, narrow width, and at least one high-DPI scale.
+    - Expected: all template names/cover copy are real Chinese, the eight template buttons and cover preview remain visible without horizontal overflow, and WebView2 video/image decode does not leave a blank preview.
+
+### Diagnostic evidence to collect for M4.4
+
+- Screen recording of lane/monitor/popped-window transform editing, undo/redo/reload, playback fade alpha, source-short-than-clip black behavior, and replacement preservation at 100% and at least one high-DPI scale.
+- ffprobe/encoder evidence or timed file-size/creation evidence distinguishing default stream copy from transformed re-encode, plus one midclip fade-phase export example.
+- Screen recordings or frames from all four lyric-MV templates, including vertical 1080×1920, color/font/position customization, Chinese lyrics, and real cover preview refresh.
+- Windows build, WebView2 Runtime version, monitor DPI, GPU/model if neural audio is exercised, font substitution details, browser console output, and `data\logs\openace.log` if video decode, ffmpeg export, or cover rendering differs from Linux Chromium/static-ffmpeg validation.
+- A clear record that Linux acceptance used validation-only static ffmpeg/ffprobe and production Chromium; it did not physically verify Windows/WebView2 media behavior, native high-DPI feel, platform font rasterization, or perceptual/neural musical quality.

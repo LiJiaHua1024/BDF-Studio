@@ -527,4 +527,26 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Split MIDI clip at playhead': '在播放头拆分 MIDI 片段',
   'Activate or deactivate the edited MIDI clip': '启用或停用正在编辑的 MIDI 片段',
 
+  'scale': '缩放',
+  'Video picture scale': '视频画面缩放',
+  'Non-destructive picture scale': '非破坏性画面缩放',
+  'x': '横向',
+  'Video picture offset X': '视频画面水平偏移',
+  'Normalized horizontal picture offset': '归一化水平画面偏移',
+  'y': '纵向',
+  'Video picture offset Y': '视频画面垂直偏移',
+  'Normalized vertical picture offset': '归一化垂直画面偏移',
+  'v-in': '画淡入',
+  'Video visual fade in milliseconds': '视频画面淡入（毫秒）',
+  'Visual alpha fade in milliseconds': '画面透明度淡入毫秒数',
+  'v-out': '画淡出',
+  'Video visual fade out milliseconds': '视频画面淡出（毫秒）',
+  'Visual alpha fade out milliseconds': '画面透明度淡出毫秒数',
+
+  'Picture transform': '画面变换',
+  'non-destructive · preview matches export': '非破坏性 · 预览与导出一致',
+  'Video picture transform controls': '视频画面变换控制',
+  'Picture transform and visual fades': '画面变换与视觉淡入淡出',
+  'non-destructive': '非破坏性',
+
 }

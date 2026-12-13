@@ -497,7 +497,16 @@ def cmd_video_track(args) -> None:
     elif args.operation == "replace":
         result = replace_video_clip(project, Path(args.path), uploads).model_dump(mode="json")
     elif args.operation == "update":
-        result = update_video_clip(project, json_payload(args.patch_json)).model_dump(mode="json")
+        patch = json_payload(args.patch_json)
+        direct = {
+            "scale": getattr(args, "scale", None),
+            "offset_x": getattr(args, "offset_x", None),
+            "offset_y": getattr(args, "offset_y", None),
+            "fade_in_ms": getattr(args, "fade_in_ms", None),
+            "fade_out_ms": getattr(args, "fade_out_ms", None),
+        }
+        patch.update({key: value for key, value in direct.items() if value is not None})
+        result = update_video_clip(project, patch).model_dump(mode="json")
     elif args.operation == "detach-audio":
         result = detach_video_audio(project, uploads).model_dump(mode="json")
     elif args.operation == "reattach-audio":
@@ -2848,6 +2857,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--solo", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
     p.add_argument("--volume", type=float, default=None)
     p.add_argument("--patch-json", default="{}")
+    p.add_argument("--scale", type=float, default=None, help="non-destructive video picture scale 0.25-4.0")
+    p.add_argument("--offset-x", type=float, default=None, help="normalized horizontal picture translation in [-1,1]")
+    p.add_argument("--offset-y", type=float, default=None, help="normalized vertical picture translation in [-1,1]")
+    p.add_argument("--fade-in-ms", type=int, default=None, help="visual picture fade-in duration in milliseconds")
+    p.add_argument("--fade-out-ms", type=int, default=None, help="visual picture fade-out duration in milliseconds")
     p.set_defaults(func=cmd_video_track)
 
     p = sub.add_parser("unison")
