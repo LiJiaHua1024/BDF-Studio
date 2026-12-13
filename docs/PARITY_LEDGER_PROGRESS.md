@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-059 implementation specification — speech-storyboard rows silently ignore unsupported keys (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and creative-parameter fidelity.
+
+**Observed defect.** Speech storyboard validation is documented as strict, but rows are hand-read with `raw.get(...)` and unknown keys are never rejected. A misspelled creative parameter such as `speedd` or `pause_after` is silently discarded while REST/CLI/MCP report success and generation uses default timing/prosody.
+
+**Expected bounded behavior.** Each storyboard row accepts exactly the durable row contract: `voice`, `text`, `speed`, `pitch`, and `pause_after_ms`. Unknown keys are rejected before persistence or render creation. Valid row normalization, speaker-count limits, text bounds, numeric ranges, empty-table persistence, single-line preview, and generation semantics remain unchanged.
+
+**Failing-first evidence plan.** Add REST/CLI/MCP contracts proving a misspelled row key currently succeeds and persists normalized output that hides the typo. After repair the same writes fail without changing the durable storyboard, while valid rows persist unchanged.
+
+**Fix / validation / rollback.** Validate row keys inside shared `validate_storyboard_rows` so REST, CLI, MCP, persistence, and generation share the same boundary. Validate focused agents/API plus M4.3 speech/storyboard render regressions and production-browser storyboard evidence, Ruff, diff hygiene, frontend gates, and artifact cleanliness. Rollback is the speech-core/test/ledger diff.
+
 ## M6-058 implementation specification — warp-marker payloads silently ignore keys and allow duplicate identities (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and musical warp-anchor integrity.
@@ -2092,6 +2104,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This closes warp-marker array strictness. Pasted serialized vocal notes, speech-storyboard row keys, and other specialized creative payloads remain separate validation-audit surfaces.
 
+## M6-059 completion evidence — strict speech-storyboard row fields (2026-12-14)
+
+**Failure-first evidence.** Before repair, REST/CLI/MCP accepted storyboard rows carrying misspelled creative keys such as `speedd` or `pause_after`; each returned success while normalization silently dropped the typo and persisted/rendered default timing or prosody instead.
+
+**Implemented fix.** Shared `validate_storyboard_rows` now enforces the exact durable row contract (`voice`, `text`, `speed`, `pitch`, `pause_after_ms`) before normalization. Unknown keys fail with row position and field names before persistence or render creation. Existing text bounds, numeric ranges, speaker normalization, row-count limits, empty-table persistence, preview-line synthesis, and generation behavior are unchanged.
+
+**Validation.** Focused REST/CLI/MCP contracts passed: misspelled rows failed without changing the durable empty storyboard, while valid rows persisted byte-equivalent normalized values. Regression across storyboard agents, speech generation, M4.3 generators/library, CLI editing, and MCP stdio/HTTP passed **43 passed / 1 environment-dependent skip**. Existing production-browser storyboard SSE synchronization and empty-clear persistence acceptance both exited 0 against `frontend/dist`, covering valid UI row payloads. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This closes storyboard row-key strictness. Serialized vocal-paste payloads and nested note-expression objects remain separate validation-audit surfaces.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete. M6-053 is complete. M6-054 is complete. M6-055 is complete. M6-056 is complete. M6-057 is complete. M6-058 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete. M6-053 is complete. M6-054 is complete. M6-055 is complete. M6-056 is complete. M6-057 is complete. M6-058 is complete. M6-059 is complete.

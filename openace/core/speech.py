@@ -132,9 +132,13 @@ def validate_storyboard_rows(rows: list[dict], max_rows: int = MAX_SPEECH_ROWS, 
         raise ValueError(f"speech storyboard supports at most {max_rows} rows")
     validated: list[SpeechStoryboardRow] = []
     voices: list[str] = []
+    allowed_fields = {"voice", "text", "speed", "pitch", "pause_after_ms"}
     for index, raw in enumerate(rows):
         if not isinstance(raw, dict):
             raise ValueError(f"speech storyboard row {index + 1} is not an object")
+        unknown = sorted(set(raw) - allowed_fields)
+        if unknown:
+            raise ValueError(f"speech storyboard row {index + 1} has unknown fields: " + ", ".join(unknown))
         voice = normalize_speech_voice(str(raw.get("voice") or ""))
         text = _clean_text(str(raw.get("text") or ""))
         if not text:
