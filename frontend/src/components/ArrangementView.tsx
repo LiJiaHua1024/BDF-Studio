@@ -4121,6 +4121,23 @@ export default function ArrangementView(props: Props) {
     return clip.offset_ticks || 0
   }
 
+  function unwarpedWarpSourceOffsetSeconds(clip: AudioClip): number {
+    const snapshot = clip.warp_source as { path?: string; offset_ticks?: number; source_offset_seconds?: number } | undefined
+    if (!clip.warp_active || !snapshot || clip.path !== snapshot.path) return 0
+    if (typeof snapshot.source_offset_seconds === 'number' && Number.isFinite(snapshot.source_offset_seconds)) return Math.max(0, snapshot.source_offset_seconds)
+    const sourceOffsetTicks = Math.max(0, (snapshot.offset_ticks as number | undefined) || 0)
+    if (!sourceOffsetTicks) return 0
+    return Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - sourceOffsetTicks, clip.start_ticks))
+  }
+
+  function warpEditorTimeToTarget(clip: AudioClip, editorTime: number): number {
+    return editorTime - unwarpedWarpSourceOffsetSeconds(clip)
+  }
+
+  function warpTargetToEditorTime(clip: AudioClip, targetTime: number): number {
+    return targetTime + unwarpedWarpSourceOffsetSeconds(clip)
+  }
+
   function warpInputSeconds(clip: AudioClip, outputSeconds: number): number {
     const frozenVisibleSeconds = clip.warp_source?.visible_seconds as number | undefined
     if (clip.warp_active && frozenVisibleSeconds) return frozenVisibleSeconds
@@ -4267,8 +4284,11 @@ export default function ArrangementView(props: Props) {
   }
 
   function unwarpedBeatSourceTimes(clip: AudioClip, inputSeconds: number): number[] {
+    const frozenSourceOffset = clip.warp_source?.source_offset_seconds as number | undefined
     const sourceOffsetTicks = ((clip.warp_source?.offset_ticks as number | undefined) ?? (clip.offset_ticks || 0))
-    const sourceOffset = Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - sourceOffsetTicks, clip.start_ticks))
+    const sourceOffset = typeof frozenSourceOffset === 'number' && Number.isFinite(frozenSourceOffset)
+      ? Math.max(0, frozenSourceOffset)
+      : Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - sourceOffsetTicks, clip.start_ticks))
     return (((clip.warp_source?.beat_times as number[] | undefined) || clip.beat_times || []) as number[])
       .map(time => time - sourceOffset)
       .filter(time => time >= 0 && time <= inputSeconds)
@@ -4289,7 +4309,7 @@ export default function ArrangementView(props: Props) {
     event.stopPropagation()
     const ratio = elementPositionRatio(event.currentTarget as HTMLElement, event.clientX)
     const editorBounds = clipEditorBounds(clip, totalSeconds)
-    insertWarpMarker(targetItem, clip, visibleSeconds, editorBounds.start + ratio * editorBounds.span)
+    insertWarpMarker(targetItem, clip, visibleSeconds, warpEditorTimeToTarget(clip, editorBounds.start + ratio * editorBounds.span))
   }
 
   function addSuggestedWarpMarker(targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number, sourceAt: number) {
@@ -4310,7 +4330,7 @@ export default function ArrangementView(props: Props) {
       y: event.clientY,
       trackId: targetItem.trackId,
       clipId: targetItem.clipId,
-      targetSeconds: marker?.target_seconds ?? (editorBounds.start + ratio * editorBounds.span),
+      targetSeconds: marker?.target_seconds ?? warpEditorTimeToTarget(clip, editorBounds.start + ratio * editorBounds.span),
       markerId: marker?.id,
     })
   }
@@ -5225,7 +5245,7 @@ export default function ArrangementView(props: Props) {
               const nextBin = Math.min(waveform.peaks.length - 1, center + 1)
               const peakL = Math.max(waveform.leftPeaks[center] || 0, waveform.leftPeaks[prev] || 0, waveform.leftPeaks[nextBin] || 0)
               const peakR = Math.max(waveform.rightPeaks[center] || 0, waveform.rightPeaks[prev] || 0, waveform.rightPeaks[nextBin] || 0)
-              const xPct = xForEditorTime(remapPreviewTime(baseTime))
+              const xPct = xForEditorTime(warpTargetToEditorTime(clip, remapPreviewTime(warpEditorTimeToTarget(clip, baseTime))))
               if (xPct >= -2 && xPct <= 102) waveformSamples.push({ xPct, peakL, peakR })
             }
             waveformSamples.sort((a, b) => a.xPct - b.xPct)
@@ -5565,7 +5585,7 @@ export default function ArrangementView(props: Props) {
                     return x >= 0 && x <= 100 ? <s key={`d${index}`} style={{ left: `${x}%` }} /> : null
                   })}
                   {suggestedWarpBeats.map((beat, index) => {
-                    const x = xForEditorTime(beat.target)
+                    const x = xForEditorTime(warpTargetToEditorTime(clip, beat.target))
                     return x >= 0 && x <= 100 ? <button type="button" key={`suggest-${index}`} className="warp-beat-suggestion" title={t('Insert warp marker at analyzed beat {time}s', { time: beat.source.toFixed(3) })} style={{ left: `${x}%` }} onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); addSuggestedWarpMarker(target, clip, visibleSeconds, beat.source) }} /> : null
                   })}
                   {clip.warp_active && activeWarpMarkers.map(marker => {
@@ -5573,7 +5593,7 @@ export default function ArrangementView(props: Props) {
                     const baseTarget = displayWarpTarget(clip, marker, markerIndexForDisplay, activeWarpMarkers.length)
                     const semanticTarget = warpPreview && !singleSlidePreview ? (previewWarpMarkers.find(item => item.id === marker.id)?.target_seconds ?? baseTarget) : baseTarget
                     const preview = warpDragPreview?.clipId === clip.id && warpDragPreview.markerId === marker.id ? warpDragPreview.targetSeconds : semanticTarget
-                    const rawX = xForEditorTime(preview)
+                    const rawX = xForEditorTime(warpTargetToEditorTime(clip, preview))
                     const x = Math.max(0, Math.min(100, rawX))
                     const index = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds).findIndex(item => item.id === marker.id)
                     const isEnd = index === warpMarkersFor(clip, visibleSeconds).length - 1

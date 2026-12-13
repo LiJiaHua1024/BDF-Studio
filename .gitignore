@@ -32,3 +32,4 @@ artifacts/e2e_screenshots/arrangement_object_snap_qa/
 *.mp4
 .DS_Store
 engines/midi-ddsp-venv/
+artifacts/e2e_screenshots/warp_cropped_coordinates_qa/

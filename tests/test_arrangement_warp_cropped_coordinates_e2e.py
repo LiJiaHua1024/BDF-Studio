@@ -1,0 +1,281 @@
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import numpy as np
+import pytest
+import soundfile as sf
+
+from openace.core.models import AudioClip, Project, Track, TrackType, WarpMarker
+from openace.core.project_store import ProjectStore
+from tests.browser_utils import default_browser_executable
+
+ROOT = Path(__file__).resolve().parent.parent
+ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "warp_cropped_coordinates_qa"
+
+
+def unused_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+def wait_health(base: str):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        try:
+            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+                return
+        except Exception:
+            time.sleep(0.1)
+    raise RuntimeError("server did not start")
+
+
+def project_clip(base: str, project_id: str) -> dict:
+    payload = httpx.get(f"{base}/api/projects/{project_id}", timeout=4).json()
+    return payload["tracks"][0]["clips"][0]
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+@pytest.mark.parametrize("insertion_method", ["doubleclick", "contextmenu"])
+def test_cropped_unwarped_clip_insertion_uses_clicked_warp_position(tmp_path, insertion_method):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    data.mkdir(parents=True)
+    sr = 24000
+    t = np.arange(sr * 2) / sr
+    # Make the two halves visibly and audibly distinct. Only the second half is
+    # exposed by the arrangement clip crop.
+    audio = (0.18 * np.sin(2 * np.pi * (220 + 110 * (t >= 1.0)) * t)).astype(np.float32)
+    wav = tmp_path / "cropped-warp-source.wav"
+    sf.write(wav, audio, sr)
+
+    project = Project(title="Warp cropped coordinate QA")
+    track = project.add_track(Track(name="Cropped Audio", type=TrackType.AUDIO, color="#e5a44f"))
+    # At the default 120 BPM, 960 ticks are exactly one second. The clip exposes
+    # source range 1s..2s while the full 2s media remains visible in the editor.
+    track.clips.append(AudioClip(path=str(wav), start_ticks=0, offset_ticks=960, duration_ticks=960, label="cropped", beat_times=[1.5], downbeat_times=[1.5]))
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    port = unused_port()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(base + "/?qa=warp-cropped-coordinates", wait_until="networkidle")
+            page.wait_for_selector(".arrangement-view canvas", timeout=8000)
+            page.wait_for_timeout(600)
+
+            arrangement = page.locator(".arrangement-view canvas")
+            box = arrangement.bounding_box()
+            assert box
+            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 31)
+            page.wait_for_selector(".audio-clip-editor", timeout=6000)
+
+            warp_card = page.locator(".v2-audio-warp-card")
+            on_button = warp_card.locator(".oa-segmented-item").nth(1)
+            assert (on_button.text_content() or "").strip().upper() == "ON"
+            on_button.click()
+            page.wait_for_timeout(500)
+            enabled_clip = project_clip(base, project.id)
+            assert enabled_clip["warp_active"] is True
+            assert enabled_clip["path"] == str(wav), "identity warp enable should still reference the unwarped source before the first edit"
+            assert enabled_clip["offset_ticks"] == 960
+
+            waveform = page.locator(".v2-audio-waveform")
+            waveform_box = waveform.bounding_box()
+            assert waveform_box
+            marker_lefts = page.locator(".warp-marker").evaluate_all("els => els.map(el => parseFloat(el.style.left))")
+            assert len(marker_lefts) >= 2
+            assert abs(marker_lefts[0] - 50) < 1.5, f"unwarped cropped start marker must be shown at the trim start, got {marker_lefts}"
+            assert abs(marker_lefts[-1] - 100) < 1.5, f"unwarped cropped end marker must be shown at the trim end, got {marker_lefts}"
+            suggestion_lefts = page.locator(".warp-beat-suggestion").evaluate_all("els => els.map(el => parseFloat(el.style.left))")
+            assert len(suggestion_lefts) == 1
+            assert abs(suggestion_lefts[0] - 75) < 1.5, f"analyzed beat suggestion at cropped input 0.5s must be shown at source 1.5s, got {suggestion_lefts}"
+            initial_outside_left = page.locator(".clip-editor-outside-left").evaluate("el => el.style.width")
+            assert initial_outside_left == "50%"
+
+            # Zoom around the visible crop midpoint with the documented Ctrl+wheel
+            # gesture. Because that point is the zoom anchor, the same 75% screen
+            # position still means source time 1.5s after zooming; this makes the
+            # assertion sensitive to coordinate conversion rather than zoom=1 luck.
+            anchor_x = waveform_box["x"] + waveform_box["width"] * 0.75
+            anchor_y = waveform_box["y"] + waveform_box["height"] * 0.55
+            page.mouse.move(anchor_x, anchor_y)
+            page.keyboard.down("Control")
+            page.mouse.wheel(0, -240)
+            page.keyboard.up("Control")
+            page.wait_for_timeout(180)
+            zoomed_outside_left = page.locator(".clip-editor-outside-left").evaluate("el => el.style.width")
+            assert zoomed_outside_left != initial_outside_left, "Ctrl+wheel must zoom the cropped waveform editor before the insertion probe"
+
+            waveform_box = waveform.bounding_box()
+            assert waveform_box
+            click_x = waveform_box["x"] + waveform_box["width"] * 0.75
+            click_y = waveform_box["y"] + waveform_box["height"] * 0.55
+            if insertion_method == "doubleclick":
+                page.mouse.dblclick(click_x, click_y)
+            else:
+                page.mouse.click(click_x, click_y, button="right")
+                page.wait_for_selector(".warp-context-menu", timeout=3000)
+                page.locator(".warp-context-menu button").first.click()
+
+            deadline = time.time() + 7
+            markers = []
+            while time.time() < deadline:
+                clip = project_clip(base, project.id)
+                markers = clip.get("warp_markers") or []
+                if any(0.45 <= float(item.get("source_seconds", -1)) <= 0.55 and 0.45 <= float(item.get("target_seconds", -1)) <= 0.55 for item in markers):
+                    break
+                if clip.get("path") != str(wav) and len(markers) >= 3:
+                    # The render has finished; continuing to wait cannot repair a
+                    # marker inserted in the wrong coordinate domain.
+                    break
+                page.wait_for_timeout(180)
+            assert any(
+                0.45 <= float(item.get("source_seconds", -1)) <= 0.55 and 0.45 <= float(item.get("target_seconds", -1)) <= 0.55
+                for item in markers
+            ), f"double-clicking the visible crop midpoint must create an active interior marker near 0.5s; persisted markers: {markers}"
+
+            clip = project_clip(base, project.id)
+            assert clip["warp_active"] is True
+            assert clip["path"] != str(wav), "a non-identity marker insertion must render a truthful warp proxy"
+            ARTIFACTS.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(ARTIFACTS / "01_cropped_warp_coordinate.png"), full_page=True)
+            serious = [error for error in errors if "/api/events" not in error and "favicon" not in error]
+            assert serious == []
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_cropped_unwarped_identity_marker_drag_and_ctrl_bypass_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    data.mkdir(parents=True)
+    sr = 24000
+    t = np.arange(sr * 2) / sr
+    audio = (0.18 * np.sin(2 * np.pi * 330 * t)).astype(np.float32)
+    wav = tmp_path / "cropped-warp-drag-source.wav"
+    sf.write(wav, audio, sr)
+
+    project = Project(title="Warp cropped drag QA")
+    track = project.add_track(Track(name="Cropped Drag Audio", type=TrackType.AUDIO, color="#e5a44f"))
+    identity_markers = [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=0.5, target_seconds=0.5),
+        WarpMarker(source_seconds=1.0, target_seconds=1.0),
+    ]
+    track.clips.append(AudioClip(path=str(wav), start_ticks=0, offset_ticks=960, duration_ticks=960, label="cropped-drag", warp_markers=identity_markers))
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    port = unused_port()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(base + "/?qa=warp-cropped-drag", wait_until="networkidle")
+            page.wait_for_selector(".arrangement-view canvas", timeout=8000)
+            page.wait_for_timeout(600)
+
+            arrangement = page.locator(".arrangement-view canvas")
+            box = arrangement.bounding_box()
+            assert box
+            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 31)
+            page.wait_for_selector(".audio-clip-editor", timeout=6000)
+            warp_card = page.locator(".v2-audio-warp-card")
+            warp_card.locator(".oa-segmented-item").nth(1).click()
+            page.wait_for_timeout(500)
+            enabled_clip = project_clip(base, project.id)
+            assert enabled_clip["warp_active"] is True
+            assert enabled_clip["path"] == str(wav), "an all-identity marker chain must enable without rendering a proxy"
+
+            waveform = page.locator(".v2-audio-waveform")
+            waveform_box = waveform.bounding_box()
+            assert waveform_box
+            marker_lefts = page.locator(".warp-marker").evaluate_all("els => els.map(el => parseFloat(el.style.left))")
+            assert len(marker_lefts) == 3
+            assert abs(marker_lefts[1] - 75) < 1.5, f"identity interior marker must be visible at the cropped source midpoint, got {marker_lefts}"
+
+            interior = page.locator(".warp-marker").nth(1)
+            marker_box = interior.bounding_box()
+            assert marker_box
+            start_x = marker_box["x"] + marker_box["width"] / 2
+            start_y = marker_box["y"] + marker_box["height"] / 2
+            # Move 10% of the full 2s editor width left: exactly 0.2s under the
+            # Ctrl/⌘ temporary snap bypass, independent of the musical grid.
+            end_x = start_x - waveform_box["width"] * 0.10
+            page.mouse.move(start_x, start_y)
+            page.mouse.down()
+            page.keyboard.down("Control")
+            page.mouse.move(end_x, start_y, steps=6)
+            page.mouse.up()
+            page.keyboard.up("Control")
+
+            deadline = time.time() + 8
+            dragged = None
+            markers = []
+            while time.time() < deadline:
+                clip = project_clip(base, project.id)
+                markers = clip.get("warp_markers") or []
+                dragged = next((item for item in markers if abs(float(item.get("source_seconds", -1)) - 0.5) < 0.001), None)
+                if dragged and abs(float(dragged.get("target_seconds", -1)) - 0.3) < 0.04:
+                    break
+                if clip.get("path") != str(wav) and dragged:
+                    break
+                page.wait_for_timeout(180)
+            assert dragged is not None, f"interior identity marker missing after drag; markers: {markers}"
+            assert abs(float(dragged.get("target_seconds", -1)) - 0.3) < 0.04, (
+                "Ctrl bypass drag from the corrected cropped-editor position must move the interior target "
+                f"from 0.5s to about 0.3s; markers: {markers}"
+            )
+            clip = project_clip(base, project.id)
+            assert clip["path"] != str(wav), "the non-identity drag must render a truthful warp proxy"
+            serious = [error for error in errors if "/api/events" not in error and "favicon" not in error]
+            assert serious == []
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
+
