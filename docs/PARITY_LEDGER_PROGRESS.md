@@ -1064,6 +1064,22 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This is a hit-testing repair, not a redesign of onboarding visual placement or a claim about real Windows/WebView2 pointer feel. The nudge may still visually overlap compact workspace regions until dismissed, but passive areas no longer consume clicks; explicit action buttons remain the only interactive parts.
 
+## M6-013 implementation specification — Jobs panel misreports global FIFO positions (2026-12-13)
+
+**Dimension.** M6 dimension 7: AI render-job workflow, retry/cancel/recovery/state truthfulness.
+
+**Observed defect.** The backend executes render jobs through one global FIFO queue across projects. The Jobs drawer, however, computes each visible `FIFO #n` label from `activeJobs`, which is already filtered to the current project and ordered newest-first for display. With one running job and two queued jobs, the later queued job is shown as `FIFO #1` while the earlier queued job is shown as `FIFO #2`, exactly inverted. If another project's job is ahead in the global queue, it is omitted from the numbering entirely.
+
+**User impact.** During long AI renders the user cannot trust the queue position shown in the Jobs panel; they may cancel or wait on the wrong job. This is state-truthfulness feedback chrome, but it is user-visible operational state rather than a cosmetic label.
+
+**Root cause.** `RenderPanel` derives queue positions after project filtering and display ordering instead of from the global queued-job set ordered by durable creation/enqueue order.
+
+**Expected bounded behavior.** `FIFO #1` is the oldest still-queued job across all projects, `FIFO #2` the next, and so on. Newest-first visual ordering of job cards may remain unchanged. Running/canceled/failed/completed jobs do not occupy queue positions. This fix does not alter backend scheduling, cancellation, retry, or recovery semantics.
+
+**Failing-first evidence plan.** In the production browser with the explicit fixture delay, enqueue one long running vocal render followed by two queued vocal renders. Open the real Jobs drawer and read the job-card timing text. Before repair the older queued job must visibly report `FIFO #2` and the newer queued job `FIFO #1`, contradicting backend FIFO execution order.
+
+**Fix / validation / rollback.** Compute positions from all queued jobs known to the app, sorted by ascending `created_at` with a deterministic tie-breaker; leave card display order untouched. Validate the focused production-browser regression, frontend node/type/build gates, existing job/render browser/backend regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the small frontend/test/ledger diff.
+
 ## M6-012 completion evidence — separation/SVC duration follows insertion-point tempo (2026-12-13)
 
 **Failure-first evidence.** In the explicit fixture regression, a 1s source clip begins at tick 960 in a project that steps from 120 BPM to 60 BPM there. Correct musical duration is 480 ticks. Before the fix, fixture stem separation integrated both output clips at `duration_ticks=960` and fixture SVC integrated its converted clip at `duration_ticks=960`; both assertions failed exactly as `960 != 480`.
@@ -1074,6 +1090,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** Fixture evidence proves orchestration/timeline geometry, not perceptual quality of Demucs or SoulX-SVC. Optional SVC lyric transcription/editable-score extraction remains best-effort as before. This slice does not audit every AI-engine timing decision inside proprietary/neural models; it covers OpenACE's arrangement integration of rendered seconds.
 
+## M6-013 completion evidence — Jobs panel reports global FIFO order (2026-12-13)
+
+**Failure-first evidence.** In the production browser with one fixture-delayed running vocal render and two queued vocal renders, the older queued job visibly reported `queued … FIFO #2` while the later queued job occupied the apparent first position. The failure was exactly `assert "FIFO #1" in "queued 1.8s · FIFO #2"`. Backend queue order itself was already proven FIFO; the defect was the panel's state reporting.
+
+**Implemented fix.** `frontend/src/components/RenderPanel.tsx` now derives queue positions from the global queued-job list ordered by ascending `created_at` (with deterministic tie-break) instead of the current-project, newest-first display slice. Job cards remain newest-first; only their FIFO labels changed. Backend scheduling, cancellation, recovery, and job payloads are unchanged.
+
+**Validation.** The focused production-browser regression passed, strengthened to cover a queued job in another project: the current project's older/newer queued jobs truthfully display global `FIFO #2`/`FIFO #3` rather than local inverted positions. Existing production-browser render/progress regression `tests/test_render_progress_shortcuts_e2e.py` passed **1/1**. Frontend node suite passed **104/104**, TypeScript passed, and the production build succeeded (`dist/assets/index-BcZxQmKJ.js`). Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No backend behavior changed, so no new backend scheduling claim is made.
+
+**Remaining truth boundary.** Queue positions are derived from durable job creation order as observed by the app. They are operational UI feedback, not a new authoritative scheduler API; backend FIFO execution remains separately regression-tested. Extremely concurrent creation/enqueue interleavings are not redefined by this display-only fix.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete.

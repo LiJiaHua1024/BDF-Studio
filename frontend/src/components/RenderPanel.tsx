@@ -265,7 +265,7 @@ function RenderPanel(props: Props) {
   const selectedTrackVocalJob = props.track?.type === 'vocal'
     ? props.jobs.find(j => j.project_id === props.project.id && j.track_id === props.track!.id && j.mode === 'svs_score')
     : undefined
-  const queuedPositions = new Map(activeJobs.filter(job => job.status === 'queued').map((job, index) => [job.id, index + 1]))
+  const queuedPositions = new Map(props.jobs.filter(job => job.status === 'queued').sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id)).map((job, index) => [job.id, index + 1]))
 
   useEffect(() => {
     if (!hasActiveJobs) return
