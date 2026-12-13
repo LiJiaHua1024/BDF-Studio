@@ -315,6 +315,17 @@ def notify_sound_pool(payload: dict) -> None:
         pass
 
 
+def notify_fx_library(action: str, effect_type: str = "", chain: dict | None = None, chain_id: str = "") -> None:
+    try:
+        import urllib.request
+        payload = {"action": action, "effect_type": effect_type, "chain": chain, "chain_id": chain_id or str((chain or {}).get("id") or "")}
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/fx-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
 def notify_sample_library(action: str, sample: dict | None = None, sample_id: str = "") -> None:
     try:
         import urllib.request
@@ -987,6 +998,7 @@ def cmd_list_fx_library(args) -> None:
 
 def cmd_like_fx(args) -> None:
     set_effect_like(library_root(DATA), args.type, not args.unlike)
+    notify_fx_library("like_updated", effect_type=args.type)
     emit(library_payload(library_root(DATA)))
 
 
@@ -998,6 +1010,7 @@ def cmd_save_fx_chain(args) -> None:
         wanted = {item.strip() for item in args.effect_ids.split(",") if item.strip()}
         chain = [effect for effect in chain if effect.id in wanted]
     preset = save_user_chain(library_root(DATA), args.name, [effect.model_dump(mode="json") for effect in chain])
+    notify_fx_library("chain_created", chain=preset)
     emit(preset)
 
 
@@ -1010,11 +1023,14 @@ def cmd_apply_fx_chain(args) -> None:
 
 
 def cmd_rename_fx_chain(args) -> None:
-    emit(rename_user_chain(library_root(DATA), args.chain, args.name))
+    chain = rename_user_chain(library_root(DATA), args.chain, args.name)
+    notify_fx_library("chain_renamed", chain=chain)
+    emit(chain)
 
 
 def cmd_delete_fx_chain(args) -> None:
     delete_user_chain(library_root(DATA), args.chain)
+    notify_fx_library("chain_deleted", chain_id=args.chain)
     emit({"deleted": True, "chain": args.chain})
 
 

@@ -858,12 +858,20 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
     if (!libraryOpen) return
     let cancelled = false
     setLibraryError('')
-    api.fxLibrary().then(library => {
-      if (!cancelled) setFxLibrary(library)
-    }).catch(error => {
-      if (!cancelled) setLibraryError(error?.message || String(error))
-    })
-    return () => { cancelled = true }
+    const loadLibrary = () => {
+      api.fxLibrary().then(library => {
+        if (!cancelled) setFxLibrary(library)
+      }).catch(error => {
+        if (!cancelled) setLibraryError(error?.message || String(error))
+      })
+    }
+    loadLibrary()
+    const events = new EventSource('/api/events')
+    events.addEventListener('fx_library', loadLibrary)
+    return () => {
+      cancelled = true
+      events.close()
+    }
   }, [libraryOpen])
   const blurLibraryFocus = () => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()

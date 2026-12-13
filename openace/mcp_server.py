@@ -324,6 +324,17 @@ def notify_sound_pool(payload: dict) -> None:
         pass
 
 
+def notify_fx_library(action: str, effect_type: str = "", chain: dict | None = None, chain_id: str = "") -> None:
+    try:
+        import urllib.request
+        payload = {"action": action, "effect_type": effect_type, "chain": chain, "chain_id": chain_id or str((chain or {}).get("id") or "")}
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/fx-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
 def notify_sample_library(action: str, sample: dict | None = None, sample_id: str = "") -> None:
     try:
         import urllib.request
@@ -813,6 +824,7 @@ def list_fx_library() -> str:
 def like_fx(effect_type: str, liked: bool = True) -> str:
     """Persistently like or unlike a built-in insert in the local shared FX library."""
     set_effect_like(library_root(DATA), effect_type, liked)
+    notify_fx_library("like_updated", effect_type=effect_type)
     return dumps(library_payload(library_root(DATA)))
 
 
@@ -824,6 +836,7 @@ def save_fx_chain(project_id: str, target: str, name: str, effect_ids: list[str]
         wanted = set(effect_ids)
         chain = [effect for effect in chain if effect.id in wanted]
     preset = save_user_chain(library_root(DATA), name, [effect.model_dump(mode="json") for effect in chain])
+    notify_fx_library("chain_created", chain=preset)
     return dumps(preset)
 
 
@@ -837,12 +850,15 @@ def apply_fx_chain(project_id: str, target: str, chain_id: str) -> str:
 
 def rename_fx_chain(chain_id: str, name: str) -> str:
     """Rename a user-saved FX-chain preset."""
-    return dumps(rename_user_chain(library_root(DATA), chain_id, name))
+    chain = rename_user_chain(library_root(DATA), chain_id, name)
+    notify_fx_library("chain_renamed", chain=chain)
+    return dumps(chain)
 
 
 def delete_fx_chain(chain_id: str) -> str:
     """Delete a user-saved FX-chain preset without touching projects that already applied it."""
     delete_user_chain(library_root(DATA), chain_id)
+    notify_fx_library("chain_deleted", chain_id=chain_id)
     return dumps({"deleted": True, "chain": chain_id})
 
 

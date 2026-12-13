@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-039 implementation specification — FX-library agent mutations do not invalidate open panels (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** The FX Library is a durable user-facing local library: likes/recent usage and user chains can be mutated through REST and through CLI/MCP atoms. An open FX Library modal refreshes only when first opened or after its own local action. External CLI/MCP/REST mutations publish no FX-library event, so a second surface remains visually stale indefinitely even though the mutation is durable.
+
+**Expected bounded behavior.** Successful REST, CLI, and MCP mutations of FX likes/recent usage and user-chain save/rename/delete publish a bounded `fx_library` SSE event. An open production-browser FX Library invalidates/refetches its library payload without reload. Applying a chain to a project remains a project mutation and continues to use project synchronization; native plugin scanning is separate runtime inventory and is not faked as library persistence.
+
+**Failing-first evidence plan.** Add a production-browser regression that opens the FX Library with `eq3` unliked, toggles the like externally through the CLI, requires the visible heart state to become active without reload, then unlikes externally and requires it to clear. Before repair the first external mutation remains invisible.
+
+**Fix / validation / rollback.** Add one internal FX-library notification loopback plus direct REST publishing, thin CLI/MCP best-effort notification helpers, and an open-modal listener reusing the existing library load path. Do not change DSP, preset contents, plugin scanning, project insertion, or effect-chain ordering. Validate focused browser evidence, FX-library backend/browser regressions, CLI/MCP contracts, frontend Node/TypeScript/build gates, Ruff, diff hygiene, and artifact cleanliness. Rollback is the event/publisher/frontend/test/ledger diff.
+
 ## M6-038 implementation specification — sample-library agent mutations do not invalidate open panels (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1652,6 +1664,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** The event is invalidation-oriented rather than a full live database mirror; clients refetch the bounded library payload. No ACE community sample catalog/cloud download behavior is implied.
 
+## M6-039 completion evidence — FX-library synchronization (2026-12-14)
+
+**Failure-first evidence.** The production-browser regression opened the FX Library with `eq3` visibly unliked and then liked it through the external CLI. The durable mutation succeeded, but the already-open heart state never became active, failing exactly at `CLI-liked FX did not become active in the open library` before repair.
+
+**Implemented fix.** REST like/recent and user-chain create/rename/delete endpoints now publish bounded `fx_library` SSE events after successful durable mutation; CLI/MCP forward the same best-effort events through the loopback server. While the FX Library modal is open it listens for `fx_library` and reuses its existing validated `GET /api/fx-library` refresh path. Project effect insertion/application remains synchronized through project updates.
+
+**Validation.** The focused production-browser regression passed: external CLI like became active without reload and external unlike cleared it, with no browser console errors. Backend regression passed **33/33** across FX library, mixer effects, CLI editing, and MCP stdio/HTTP. Serial production browser acceptance passed **2/2** across the existing comprehensive FX-library workflow and the new external-sync regression. Frontend Node structural suites passed and `tsc && vite build` passed. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** Events are invalidation signals rather than a full replicated library database; the client refetches the bounded library payload. Native plugin scan inventory remains runtime capability probing and is not represented as persisted FX-library state.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete.

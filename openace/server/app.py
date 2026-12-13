@@ -1102,6 +1102,15 @@ def publish_sample_library_update(action: str, sample: dict[str, Any] | None = N
     })
 
 
+def publish_fx_library_update(action: str, effect_type: str = "", chain: dict[str, Any] | None = None, chain_id: str = "") -> None:
+    event_bus.publish("fx_library", {
+        "action": action,
+        "effect_type": effect_type,
+        "chain": chain,
+        "chain_id": chain_id or str((chain or {}).get("id") or ""),
+    })
+
+
 @app.post("/api/internal/project-updated")
 def internal_project_updated(payload: dict[str, Any]):
     # Local first-party processes (CLI/MCP) use this loopback notification so external
@@ -1120,6 +1129,18 @@ def internal_sound_pool_updated(payload: dict[str, Any]):
     action = str(payload.get("action") or "updated")
     entry = payload.get("entry") if isinstance(payload.get("entry"), dict) else None
     publish_sound_pool_update(project_id, action, entry, str(payload.get("entry_id") or ""))
+    return {"ok": True}
+
+
+@app.post("/api/internal/fx-library-updated")
+def internal_fx_library_updated(payload: dict[str, Any]):
+    chain = payload.get("chain") if isinstance(payload.get("chain"), dict) else None
+    publish_fx_library_update(
+        str(payload.get("action") or "updated"),
+        str(payload.get("effect_type") or ""),
+        chain,
+        str(payload.get("chain_id") or ""),
+    )
     return {"ok": True}
 
 
@@ -1918,6 +1939,7 @@ def update_fx_like(effect_type: str, request: FxLikeRequest):
         set_effect_like(library_root(DATA), effect_type, request.liked)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    publish_fx_library_update("like_updated", effect_type=effect_type)
     return library_payload(library_root(DATA))
 
 
@@ -1927,25 +1949,30 @@ def update_fx_recent(effect_type: str):
         record_effect_use(library_root(DATA), effect_type)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    publish_fx_library_update("recent_updated", effect_type=effect_type)
     return library_payload(library_root(DATA))
 
 
 @app.post("/api/fx-library/chains")
 def create_fx_chain(request: FxChainSaveRequest):
     try:
-        return save_user_chain(library_root(DATA), request.name, request.effects)
+        chain = save_user_chain(library_root(DATA), request.name, request.effects)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    publish_fx_library_update("chain_created", chain=chain)
+    return chain
 
 
 @app.patch("/api/fx-library/chains/{chain_id}")
 def patch_fx_chain(chain_id: str, request: FxChainRenameRequest):
     try:
-        return rename_user_chain(library_root(DATA), chain_id, request.name)
+        chain = rename_user_chain(library_root(DATA), chain_id, request.name)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    publish_fx_library_update("chain_renamed", chain=chain)
+    return chain
 
 
 @app.delete("/api/fx-library/chains/{chain_id}")
@@ -1956,6 +1983,7 @@ def remove_fx_chain(chain_id: str):
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    publish_fx_library_update("chain_deleted", chain_id=chain_id)
     return {"deleted": True, "chain": chain_id}
 
 
