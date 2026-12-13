@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-035 implementation specification — CLI/MCP cannot inspect render jobs (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility.
+
+**Observed defect.** The workstation Jobs panel and REST expose `GET /api/jobs` and `GET /api/jobs/{id}` so users can inspect queued/running/completed/failed render work. CLI/MCP expose generation and cancellation but no list/get render-job atom. An automation agent cannot truthfully inspect existing server-created or sibling-process-created jobs through the supported contract; a long-running MCP process also cannot rely on its startup-time in-memory job map for external updates.
+
+**Expected bounded behavior.** CLI `list-render-jobs`/`get-render-job` and MCP `list_render_jobs`/`get_render_job` return the same RenderJob payload shapes and newest-first list ordering as REST. Reads use a fresh validated snapshot of the shared durable `jobs.json` ledger rather than mutating jobs or trusting a stale process-local map. Unknown job ids fail loudly. Cancellation remains a separate mutation/loopback operation.
+
+**Failing-first evidence plan.** Add focused CLI/MCP contract evidence that creates a real fixture job through the public agent surface, lists it newest-first, reads it by id, and requires exact durable status/mode/project metadata. Before repair argparse rejects `list-render-jobs` and the MCP tool list lacks both tools.
+
+**Fix / validation / rollback.** Add a read-only RenderService ledger snapshot helper plus thin CLI/MCP adapters. Do not change queueing, cancellation, completion integration, SSE, or REST job semantics. Validate focused contracts, render recovery/cancellation regression, CLI/MCP batches, Ruff, diff hygiene, and artifact cleanliness. Rollback is the helper/adapter/test/ledger diff.
+
 ## M6-034 implementation specification — CLI agents cannot discover or read projects (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility.
@@ -1564,6 +1576,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This is local data-dir inspection, not multi-user remote project discovery. Corrupt individual project files remain skipped by ProjectStore list exactly as in REST/MCP.
 
+## M6-035 completion evidence — CLI/MCP render-job inspection (2026-12-14)
+
+**Failure-first evidence.** Before repair, argparse rejected `list-render-jobs` as an invalid CLI command and the MCP stdio tool list lacked both `list_render_jobs` and `get_render_job`.
+
+**Implemented fix.** RenderService now exposes a read-only `load_jobs_snapshot()` that revalidates the shared durable `jobs.json` ledger on every read instead of trusting a stale process-local map. CLI `list-render-jobs`/`get-render-job` and MCP `list_render_jobs`/`get_render_job` return the same RenderJob payload shapes and newest-first ordering as REST. Unknown ids fail loudly. Queueing, cancellation, completion integration, SSE, and REST semantics are unchanged.
+
+**Validation.** Focused contracts passed **2/2**. CLI created a real fixture text2music job, listed it newest-first, read exact mode/project/tick/output metadata, and rejected a missing id nonzero. In the stronger MCP case, a long-running MCP process observed a job created by a separate sibling CLI process, proving the fresh-ledger behavior rather than startup-memory behavior. Backend regression passed **39/39** across focused agent inspection, render cancellation/completion/queue/progress, CLI editing, and MCP stdio/HTTP. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** Job inspection is a snapshot, not a live subscription; automation agents must poll or use a workstation SSE client if they need continuous progress. Inspecting a job owned by another live process does not imply that process can be terminated except through the existing cancellation path.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete.

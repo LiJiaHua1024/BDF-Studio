@@ -1408,6 +1408,20 @@ def server_cancel_job(job_id: str) -> dict | None:
         return None
 
 
+def cmd_list_render_jobs(args) -> None:
+    _, service = services()
+    jobs = sorted(service.load_jobs_snapshot().values(), key=lambda job: job.created_at, reverse=True)
+    emit([job.model_dump(mode="json") for job in jobs])
+
+
+def cmd_get_render_job(args) -> None:
+    _, service = services()
+    job = service.load_jobs_snapshot().get(args.job)
+    if job is None:
+        raise SystemExit(f"render job not found: {args.job}")
+    emit(job.model_dump(mode="json"))
+
+
 def cmd_cancel_render_job(args) -> None:
     server_result = server_cancel_job(args.job)
     if server_result is not None:
@@ -2845,6 +2859,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pitch-shift", type=int, default=0, help="manual SVC transposition in semitones (-24..24); zero preserves source key")
     p.add_argument("--auto-shift", action="store_true", help="automatically match reference/source median pitch when manual shift is zero")
     p.set_defaults(func=cmd_svc)
+
+    p = sub.add_parser("list-render-jobs")
+    p.set_defaults(func=cmd_list_render_jobs)
+
+    p = sub.add_parser("get-render-job")
+    p.add_argument("job")
+    p.set_defaults(func=cmd_get_render_job)
 
     p = sub.add_parser("cancel-render-job")
     p.add_argument("job")

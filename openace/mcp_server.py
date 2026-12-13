@@ -1487,6 +1487,20 @@ async def svc_convert(project_id: str, source_audio: str, reference_voice: str, 
     return dumps(await render_job_payload(result))
 
 
+def list_render_jobs() -> str:
+    """List newest-first validated render jobs from the shared durable ledger without mutating queue state."""
+    jobs = sorted(render_service.load_jobs_snapshot().values(), key=lambda job: job.created_at, reverse=True)
+    return dumps([job.model_dump(mode="json") for job in jobs])
+
+
+def get_render_job(job_id: str) -> str:
+    """Read one render job from a fresh shared durable ledger snapshot."""
+    job = render_service.load_jobs_snapshot().get(job_id)
+    if job is None:
+        raise ValueError(f"render job not found: {job_id}")
+    return dumps(job.model_dump(mode="json"))
+
+
 def cancel_render_job(job_id: str) -> str:
     """Cancel a queued render job or terminate a running engine subprocess when possible."""
     if job_id in render_service.jobs:
@@ -2477,6 +2491,8 @@ def build_mcp_server():
     mcp.tool()(commit_enhancement)
     mcp.tool()(repaint)
     mcp.tool()(svc_convert)
+    mcp.tool()(list_render_jobs)
+    mcp.tool()(get_render_job)
     mcp.tool()(cancel_render_job)
     mcp.tool()(separate_stems)
     mcp.tool()(export_project)

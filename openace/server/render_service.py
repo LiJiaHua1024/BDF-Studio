@@ -582,6 +582,10 @@ class RenderService:
             jobs[job.id] = job
         return jobs
 
+    def load_jobs_snapshot(self) -> dict[str, RenderJob]:
+        """Return a fresh validated durable job-ledger snapshot without mutating live queue state."""
+        return self._load_jobs()
+
     def _can_recover(self, job: RenderJob) -> bool:
         if job.mode == RenderMode.SVS_SCORE:
             return bool(job.project_id and job.track_id)
