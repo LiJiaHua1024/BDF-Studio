@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-023 implementation specification — rapid subwindow project switches can be overwritten by stale async loads (2026-12-14)
+
+**Dimension.** M6 dimension 9: desktop WebView main/sub-window linkage and multi-window project synchronization.
+
+**Observed defect.** `SubWindowApp.loadProjectById` has no generation/ordering guard. Each BroadcastChannel `project_switch` starts an independent asynchronous `listProjects` + `getProject` chain; whichever chain finishes last wins, not whichever project was requested last. A production-browser probe opened a Mixer on project A, then broadcast B followed immediately by C while delaying B's project read by 0.9s and C's by 0.05s. The UI briefly reached C (`CCCC fast latest`) but the slower B response later overwrote it, ending on `BBBB slow stale`. The same stale outcome would also be reported into native desktop state by the M6-022 sync path, compounding the wrong-project linkage.
+
+**Expected bounded behavior.** Only the most recently requested project load may adopt state or report its desktop project association. Older overlapping chains may still complete HTTP requests in the background, but must become inert before mutating React state, selected-track/undo state, created-project adoption, or native project association. The latest requested project must remain visible after slower earlier responses finish. Normal single-load restoration, explicit browser-popup URLs, desktop state reporting, and error handling must remain unchanged.
+
+**Failing-first evidence plan.** Add a deterministic production-browser regression using a wrapper server that delays `GET /api/projects/<B>` more than `GET /api/projects/<C>`. Open the Mixer on A, broadcast B then C through the real `openace-studio-sync` channel, wait until C appears, allow B's delayed response to finish, and assert C remains. Before repair the final visible track is B, so the test fails exactly on final ownership.
+
+**Fix / validation / rollback.** Introduce a bounded monotonically increasing project-load generation in `SubWindowApp` and check it after asynchronous boundaries before any adoption/reporting side effects. Invalidate in-flight loads on component teardown/effect replacement. Do not serialize or block legitimate rapid switches, alter BroadcastChannel ordering in the main window, or change project data semantics. Validate the focused production-browser regression, M6-022 desktop restoration/sync regressions, desktop shell/browser regressions, frontend node/type/build gates, Ruff, diff hygiene, and artifact cleanliness. Rollback is the small SubWindowApp/test/ledger diff.
+
 ## M6-022 implementation specification — restored desktop subwindows can reattach to a stale project (2026-12-14)
 
 **Dimension.** M6 dimension 9: desktop WebView main/sub-window linkage, state restoration, and error recovery.
@@ -1300,6 +1312,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This is Linux production-browser/fake-pywebview evidence, not a new physical Windows WebView2 restart pass. If the loopback port changes, origin-scoped localStorage may be unavailable and restoration falls back to the persisted project id as designed. The fix synchronizes adopted projects but does not redefine ordering if multiple asynchronous project-switch loads overlap in the same subwindow; that remains a separate audit candidate.
 
+## M6-023 completion evidence — latest subwindow project switch survives slower stale responses (2026-12-14)
+
+**Failure-first evidence.** The deterministic production-browser regression opened a Mixer on project A, then broadcast project B followed immediately by project C through the real `openace-studio-sync` channel while the wrapper server delayed B's project read by 0.9s and C's by 0.05s. The UI first reached C, but before repair the slower stale B response later overwrote it; the final assertion failed because the Mixer displayed `BBBB slow stale` rather than `CCCC fast latest`.
+
+**Implemented fix.** Subwindow project loading now uses a monotonically increasing generation counter. Each `loadProjectById` invocation captures its generation and checks it after asynchronous project-list/project-read/create boundaries before mutating visible project state, resetting selection/undo state, adopting a created project, or reporting the project association to native desktop state. Effect teardown/replacement invalidates outstanding loads. Legitimate rapid switches are not serialized or blocked; stale HTTP responses simply become inert. Main-window BroadcastChannel ordering, desktop restoration priority, explicit browser-popup URL semantics, and the M6-022 state-sync endpoint are unchanged.
+
+**Validation.** The focused race regression passed on the final production build. The complete focused subwindow file plus existing desktop chrome browser regression passed **11/11**; the pre-existing live Mixer subwindow edit regression passed **1/1**. Frontend node tests passed **104/104**, TypeScript passed, and the production build succeeded (`dist/assets/index-C0nc-scn.js`). Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No backend product code changed in this item.
+
+**Remaining truth boundary.** This proves renderer-side adoption ordering in Chromium against a controlled delay server; it does not physically verify Windows WebView2 message ordering. Stale network requests are intentionally allowed to finish rather than being aborted, but they no longer mutate user-visible or persisted state. The fix does not attempt to merge user edits made in a subwindow while a project switch is already in flight.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete.

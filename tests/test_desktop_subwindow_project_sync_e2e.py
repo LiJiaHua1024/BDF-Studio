@@ -271,3 +271,99 @@ def test_mixer_subwindow_reports_followed_project_to_desktop_state(tmp_path):
             server.wait(timeout=5)
         except subprocess.TimeoutExpired:
             server.kill()
+
+
+DELAYED_PROJECT_SERVER = r"""
+import asyncio
+import sys
+
+from openace.server import app as server_app
+
+port, slow_project_id, fast_project_id = sys.argv[1:4]
+
+
+@server_app.app.middleware("http")
+async def delay_selected_project_reads(request, call_next):
+    if request.method == "GET":
+        if request.url.path == f"/api/projects/{slow_project_id}":
+            await asyncio.sleep(0.9)
+        elif request.url.path == f"/api/projects/{fast_project_id}":
+            await asyncio.sleep(0.05)
+    return await call_next(request)
+
+
+server_app.run(["--host", "127.0.0.1", "--port", port])
+"""
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_latest_project_switch_wins_over_slower_stale_subwindow_load(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    store = ProjectStore(tmp_path / "data" / "projects")
+    initial = _save_project(store, "Race Initial", "AAAA race initial")
+    slow = _save_project(store, "Race Slow", "BBBB slow stale")
+    latest = _save_project(store, "Race Latest", "CCCC fast latest")
+    script = tmp_path / "delayed_project_server.py"
+    script.write_text(DELAYED_PROJECT_SERVER, encoding="utf-8")
+
+    port = _free_port()
+    base = f"http://127.0.0.1:{port}"
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen(
+        [sys.executable, str(script), str(port), slow.id, latest.id],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    browser = None
+    try:
+        _wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                executable_path=str(chrome),
+                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
+            )
+            try:
+                page = browser.new_page(viewport={"width": 980, "height": 580})
+                page.goto(f"{base}/?window=mixer&project={initial.id}", wait_until="networkidle")
+                page.wait_for_selector(".oa-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
+                assert "AAAA race initial" in page.locator(".oa-subwindow-mixer").inner_text()
+
+                page.evaluate(
+                    """([slowProject, latestProject]) => {
+                      const channel = new BroadcastChannel('openace-studio-sync')
+                      channel.postMessage({ type: 'project_switch', projectId: slowProject })
+                      channel.postMessage({ type: 'project_switch', projectId: latestProject })
+                      channel.close()
+                    }""",
+                    [slow.id, latest.id],
+                )
+                page.wait_for_function(
+                    """() => (document.querySelector('.oa-subwindow-mixer')?.textContent || '').includes('CCCC fast latest')""",
+                    timeout=5000,
+                )
+                page.wait_for_timeout(1400)
+                mixer_text = page.locator(".oa-subwindow-mixer").inner_text()
+                assert "CCCC fast latest" in mixer_text
+                assert "BBBB slow stale" not in mixer_text
+                page.close()
+            finally:
+                browser.close()
+                browser = None
+    finally:
+        if browser is not None:
+            browser.close()
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()

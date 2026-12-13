@@ -71,6 +71,7 @@ export default function SubWindowApp(props: Props) {
   }>({ playing: false, playheadTicks: 0, loopRange: null })
 
   const projectRef = useRef<Project | null>(null)
+  const projectLoadGenerationRef = useRef(0)
   const saveTimerRef = useRef<number | null>(null)
   const saveChainRef = useRef<Promise<void>>(Promise.resolve())
   const syncChannelRef = useRef<StudioSyncChannel | null>(null)
@@ -124,7 +125,10 @@ export default function SubWindowApp(props: Props) {
   }, [desktopProjectSyncEnabled, props.kind])
 
   const loadProjectById = useCallback(async (preferredId?: string | null) => {
+    const generation = ++projectLoadGenerationRef.current
+    const isCurrentLoad = () => generation === projectLoadGenerationRef.current
     const list = await api.listProjects()
+    if (!isCurrentLoad()) return
     const remembered = window.localStorage.getItem('openace_current_project_id')
     const rememberedValid = remembered && list.some(item => item.id === remembered) ? remembered : null
     const preferredValid = preferredId && list.some(item => item.id === preferredId) ? preferredId : null
@@ -134,6 +138,7 @@ export default function SubWindowApp(props: Props) {
       list[0]?.id
     if (targetId) {
       const loaded = await api.getProject(targetId)
+      if (!isCurrentLoad()) return
       setProjectRef(loaded)
       reportDesktopProject(loaded.id)
       setSelectedTrackId(current =>
@@ -145,6 +150,7 @@ export default function SubWindowApp(props: Props) {
       return
     }
     const created = await api.createProject('Untitled OpenACE Project')
+    if (!isCurrentLoad()) return
     setProjectRef(created)
     reportDesktopProject(created.id)
     setSelectedTrackId(created.tracks[0]?.id)
@@ -170,7 +176,10 @@ export default function SubWindowApp(props: Props) {
         if (!cancelled) setError(err?.message || String(err))
       }
     })()
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      projectLoadGenerationRef.current += 1
+    }
   }, [props.initialProjectId, loadProjectById])
 
   useEffect(() => {
