@@ -115,8 +115,8 @@ def update_track(project: Project, track_id: str, patch: dict[str, Any]) -> Trac
                     raise ValueError(f"unsupported lyric language: {value}")
             elif key == "volume":
                 value = float(value)
-                if not 0.0 <= value <= 1.0:
-                    raise ValueError("track volume must be normalized in [0, 1]")
+                if not math.isfinite(value) or not 0.0 <= value <= 2.0:
+                    raise ValueError("track volume must be finite linear gain in [0, 2]")
             elif key == "pan":
                 value = float(value)
                 if not -1.0 <= value <= 1.0:

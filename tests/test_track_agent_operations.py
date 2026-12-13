@@ -23,10 +23,17 @@ def test_update_duplicate_reorder_delete_track_semantics(tmp_path):
     assert updated.midi_input_mode == "polyphonic"
     assert updated.midi_monitor_enabled is False
 
-    with pytest.raises(ValueError, match="volume"):
-        editing.update_track(project, track.id, {"volume": 1.2, "name": "bad"})
-    assert project.track(track.id).name == "Lead"
-    assert project.track(track.id).volume == 0.65
+    boosted = editing.update_track(project, track.id, {"volume": 1.2, "name": "Boosted Lead"})
+    assert boosted.volume == 1.2
+    assert boosted.name == "Boosted Lead"
+    for invalid_volume in (-0.01, 2.01):
+        with pytest.raises(ValueError, match="volume"):
+            editing.update_track(project, track.id, {"volume": invalid_volume, "name": "bad"})
+        assert project.track(track.id).name == "Boosted Lead"
+        assert project.track(track.id).volume == 1.2
+    for invalid_volume in (-0.01, 2.01, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="volume"):
+            type(track).model_validate({**track.model_dump(mode="json"), "volume": invalid_volume})
     with pytest.raises(ValueError, match="midi_channel"):
         editing.update_track(project, track.id, {"midi_channel": 16})
     with pytest.raises(ValueError, match="midi_input_channel"):
@@ -61,8 +68,9 @@ def test_cli_and_mcp_track_atoms_share_persistent_state(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "services", lambda: (store, None))
     monkeypatch.setattr(mcp, "store", store)
 
-    cli.cmd_update_track(SimpleNamespace(project=project.id, track=track.id, patch_json=json.dumps({"name": "CLI lead", "solo": True, "pan": 0.4, "midi_input_mode": "polyphonic", "midi_monitor_enabled": False})))
+    cli.cmd_update_track(SimpleNamespace(project=project.id, track=track.id, patch_json=json.dumps({"name": "CLI lead", "solo": True, "pan": 0.4, "volume": 1.5, "midi_input_mode": "polyphonic", "midi_monitor_enabled": False})))
     assert store.get(project.id).tracks[0].name == "CLI lead"
+    assert store.get(project.id).tracks[0].volume == 1.5
     assert store.get(project.id).tracks[0].midi_input_mode == "polyphonic"
     assert store.get(project.id).tracks[0].midi_monitor_enabled is False
 

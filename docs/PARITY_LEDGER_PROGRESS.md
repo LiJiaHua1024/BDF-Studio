@@ -942,6 +942,20 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Boundary.** This slice fixes arrangement slip bounds only. It does not implement re-expansion of the unwarped input domain, change the single-marker `warp_slide_seconds` feature, alter body drag/object snapping, split/consolidate warp semantics, reverse/tempo retargeting, rollback, or orphan cleanup.
 
+## M6-008 implementation specification — track fader volume domain is inconsistent across mixer, schema, and atomic mutation surfaces (2026-12-13)
+
+**Dimension.** M6 dimension 6: mixer, bus routing, Freeze/Bounce, built-in DSP, and plugin-host precision.
+
+**Observed defect.** Source-track mixer faders expose a linear volume domain of `0–2` (double-click reset is unity/0 dB) and browser playback explicitly clamps scheduled track gain into `[0, 2]`. Existing fixture coverage also constructs legitimate tracks at volume `2.0`. However `editing.update_track()` — used by the atomic track patch endpoint and therefore by first-class non-UI mutation surfaces — still rejects any value above `1.0` with the legacy message “track volume must be normalized in [0, 1]”. Worse, `Track.volume` itself has no finite/range schema constraint and whole-project PUT validation does not re-run the atomic track-patch domain check, so a client can persist negative or otherwise out-of-domain source-track volume through the workstation save path even though the same value is meaningless to the mixer/browser/export graph.
+
+**Root cause.** The mixer/fader domain was modernized to the same bounded `0–2` gain range used by buses/master/send-level controls, but the older source-track atomic validator and Pydantic schema were not aligned with it. Validation is split across layers rather than owned by the durable model.
+
+**Expected bounded behavior.** Source-track static volume is finite linear gain in `[0, 2]` consistently across schema, whole-project save, atomic track patch, CLI/MCP mutation surfaces, browser playback, offline export, Freeze/Bounce downstream processing, and mixer UI. Values above unity are legitimate gain, not automation or hidden normalization. Negative, non-finite, and above-`2` values are rejected atomically with truthful 422/validation errors and no partial mutation. This slice does not redesign loudness normalization, fader taper, automation ranges, master volume, bus volume, sends, or panning.
+
+**Failing-first evidence plan.** Add focused backend regression proving the contradiction at the durable mutation/schema layer: volume `1.2` must be accepted by the same atomic operation used by track patches, while negative and above-`2` values must be rejected both through that operation and through direct project schema validation. Run it before the fix and record the exact failure. Because the defect is a cross-surface persistence/validation contradiction rather than a pixel/layout issue, backend mutation evidence is the truthful red chain; a production-browser mixer regression is still run after repair to ensure the real fader surface remains intact.
+
+**Fix / validation / rollback.** Align `Track.volume` schema and `editing.update_track()` to finite `[0, 2]`, update stale expectations honestly, and preserve all other mixer semantics. Validate focused mixer/track-agent/freeze/bus/backend tests, frontend Node/TypeScript/build, a production-browser mixer routing regression, Ruff, diff hygiene, and artifact cleanliness. Rollback is the small schema/validator/test diff only.
+
 ## M6-007 completion evidence — arrangement slip stays inside the output graph (2026-12-13)
 
 **Failure-first evidence.** The focused production-Chromium probe used a 5s WAV cropped to source 1–2s with identity Warp active and no proxy render. Because the complete 1s output graph was already visible, truthful Shift-drag slip had nowhere to move. Instead, dragging the arrangement clip body two beats right persisted `offset_ticks=1920` while duration stayed 960, sliding the output-crop window beyond the unwarped input/output-graph end into unmapped source territory.
@@ -952,6 +966,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This slice does not implement re-expansion of the unwarped input domain, redesign single-marker warp slide, or address split/consolidate, reverse/tempo retargeting, rollback, or orphan cleanup. The fixed-sleep `tests/test_arrangement_e2e.py` harness limitation remains unrelated and unclaimed. Dimension-5 inspection found no additional immediately reproducible defect in the reviewed analyze/bake/split/marker paths after this slice, but that is not a claim of exhaustive parity with ACE's proprietary warp internals.
 
+## M6-008 completion evidence — source-track volume uses one finite 0–2 gain domain (2026-12-13)
+
+**Failure-first evidence.** Before the fix, the focused track-agent regression failed exactly at `editing.update_track(project, track.id, {"volume": 1.2, "name": "Boosted Lead"})` with `ValueError: track volume must be normalized in [0, 1]`, even though the production mixer fader/browser playback domain is 0–2 and existing fixtures legitimately use volume 2.0. The same audit showed `Track.volume` had no durable Pydantic range constraint, so whole-project save could carry values the atomic validator would reject.
+
+**Implemented fix.** `openace/core/models.py` now constrains source-track `volume` as finite linear gain in `[0, 2]`; Pydantic rejects negative, above-range, NaN, and infinite values before project persistence. `openace/core/editing.py` uses the same finite `[0, 2]` domain for atomic track patches, so REST/CLI/MCP mutation surfaces agree with the mixer/browser/export semantics. No loudness normalization, fader taper, automation, panning, bus/master volume, send-level, Freeze/Bounce, or offline summing semantics were changed.
+
+**Validation.** Focused track-agent regression passed **2/2**, including atomic acceptance of 1.2/CLI persistence of 1.5 plus no-partial-mutation rejection of negative/above-2 values and schema rejection of negative/above-2/NaN/infinite values. Focused backend mixer/routing regression (`test_track_agent_operations.py`, `test_mixer_effects.py`, `test_bus_routing.py`, `test_freeze_bounce.py`, `test_stem_export.py`, `test_conflict_safe_project_save.py`) passed **67/67**. Production-browser `tests/test_bus_routing_e2e.py` passed **1/1**. Frontend Node suite passed **104/104**; TypeScript and production Vite build passed with unchanged bundle `dist/assets/index-CKRXM0wm.js`. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This slice aligns static source-track volume only. It does not redesign fader taper, offline whole-project peak normalization, loudness calibration, automation interpolation, panning validation, or perceptual parity with ACE's proprietary mixer. Browser evidence verifies the existing production mixer/routing surface remains functional; it does not measure physical audio-device output.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete.
