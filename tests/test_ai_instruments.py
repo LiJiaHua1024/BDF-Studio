@@ -671,3 +671,33 @@ sf.write(str(out/'mix.wav'),(np.sin(2*np.pi*220*t)*0.1).astype(np.float32),16000
     assert payload["parts"][0]["notes"][1]["continuous_pitch"]["kind"] == "glissando"
     assert payload["parts"][0]["notes"][1]["continuous_pitch"]["from_pitch"] == 69
     assert payload["parts"][0]["notes"][1]["continuous_pitch"]["to_pitch"] == 72
+
+
+def test_instrument_render_cancellation_before_integration_save_is_not_adopted(tmp_path, monkeypatch):
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Instrument cancel boundary")
+    service = RenderService(store, tmp_path / "renders")
+    service.instrument_engine = MidiDDSPEngine(str(_fake_midi_ddsp(tmp_path)))
+    stored = store.get(project.id)
+    track = create_ai_instrument_track(stored, "cello", "Cello")
+    clip = create_midi_clip(stored, track.id, 0, 960)
+    replace_midi_clip_notes(stored, clip.id, [{"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "velocity": 100}])
+    store.save(stored)
+    job = service.create_job(project.id, RenderMode.INSTRUMENT_RENDER, track.id)
+
+    import openace.server.render_service as render_service_module
+
+    original_read_audio = render_service_module.read_audio
+
+    def cancel_after_output_decode(*args, **kwargs):
+        result = original_read_audio(*args, **kwargs)
+        service.cancel_job(job.id)
+        return result
+
+    monkeypatch.setattr(render_service_module, "read_audio", cancel_after_output_decode)
+    result = asyncio.run(service.run_instrument_render(job.id))
+
+    adopted = store.get(project.id).track(track.id)
+    assert result.status.value == "canceled"
+    assert not adopted.render_path
+    assert not adopted.render_fingerprint

@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-016 implementation specification — MIDI-DDSP cancellation boundary missing before adoption (2026-12-13)
+
+**Dimension.** M6 dimension 7: AI render-job workflow, retry/cancel/recovery/state truthfulness.
+
+**Observed defect.** MIDI-DDSP instrument rendering checks cancellation after engine rendering, but then decodes/validates the output and mutates/saves the latest project without another cooperative cancellation checkpoint. If cancellation arrives during output decode or validation, the render is still adopted into the track and the job reports `completed`. Unlike the vocal/music/separation/SVC paths after M6-014/M6-015, this path lacks the “cancel before durable integration” half of the boundary entirely.
+
+**Expected bounded behavior.** Cancellation after neural rendering but before the integration save must win: job becomes `canceled`, no `render_path`/`render_fingerprint` is adopted, and the user can retry intentionally. Once the integration save begins/succeeds, adoption is the point of no return and completion remains truthful. Engine subprocess cancellation and recovered-output adoption remain unchanged.
+
+**Failing-first evidence plan.** Use the existing explicit fake MIDI-DDSP executable and monkeypatch the service-level audio decode wrapper so cancellation is requested immediately after the generated WAV is decoded but before adoption. Before repair the job must incorrectly complete and the track must carry a render fingerprint/path. This is deterministic backend evidence of the missing boundary, not a timing guess.
+
+**Fix / validation / rollback.** Insert one cancellation checkpoint immediately before the durable instrument-render project save. Do not alter MIDI-DDSP lane splitting, unison mixing, render fingerprints, recovery adoption, or post-save completion behavior. Validate the focused regression, AI-instrument suite, cancellation/render regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the tiny render-service/test/ledger diff.
+
 ## M6-015 completion evidence — arrangement AI jobs keep commit/cancel state consistent (2026-12-13)
 
 **Failure-first evidence.** The deterministic cross-mode race invoked cancellation inside the post-save diagnostic writer. TEXT2MUSIC reached the first assertion with job-created arrangement media already committed while the job was `RenderJobStatus.CANCELED`/`cancelled` instead of `COMPLETED`. Static inspection confirmed the identical post-adoption checkpoint in the stem-separation and SVC completion paths covered by the same regression.
@@ -1146,6 +1158,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item makes terminal job state consistent with successful arrangement adoption. It does not redefine partial failure semantics if a post-commit diagnostic or sound-history write itself fails; that is a distinct recovery/bookkeeping question. Cancellation is still cooperative and cannot rewind work committed before the cancel request arrives.
 
+## M6-016 completion evidence — MIDI-DDSP cancellation is honored before adoption (2026-12-13)
+
+**Failure-first evidence.** The deterministic fake-MIDI-DDSP regression requested cancellation immediately after output decode but before project integration. Before repair the job incorrectly reached `completed` while the track adopted `render_path`/`render_fingerprint`; the first assertion failed as `'completed' != 'canceled'`.
+
+**Implemented fix.** Instrument rendering now performs a cooperative cancellation checkpoint immediately before the durable project save that adopts `render_path`, increments the render revision, and writes the render fingerprint. There was already no contradictory post-adoption checkpoint on this path, so committed output still completes truthfully. MIDI-DDSP lane partitioning, unison rendering/mixing, fingerprinting, recovery adoption, and subprocess cancellation are unchanged.
+
+**Validation.** The focused cancellation-boundary regression passed. The combined backend suite `tests/test_ai_instruments.py`, `tests/test_render_cancellation.py`, `tests/test_render_completion_merge.py`, `tests/test_render_queue.py`, and `tests/test_render_recovery_e2e.py` passed **33/33**. Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No frontend code changed.
+
+**Remaining truth boundary.** This closes the missing pre-adoption cancellation boundary for MIDI-DDSP. It does not make MIDI-DDSP itself locally installed in production; availability remains truthful and optional. Cancellation during the atomic save still follows the commit-wins boundary rather than attempting impossible rollback.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete.

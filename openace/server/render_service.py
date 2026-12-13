@@ -2229,6 +2229,7 @@ class RenderService:
             latest_track.render_path = str(wav)
             latest_track.render_revision += 1
             latest_track.render_fingerprint = fingerprint
+            self.raise_if_cancelled(job_id)
             self.store.save(latest_project)
             self._publish_project(latest_project)
             job.output_path = str(wav)
