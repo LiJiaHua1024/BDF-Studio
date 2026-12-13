@@ -146,6 +146,7 @@ export default function SubWindowApp(props: Props) {
       if (!isCurrentLoad()) return
       setProjectRef(loaded)
       reportDesktopProject(loaded.id)
+      syncChannelRef.current?.post({ type: 'sync_request', projectId: loaded.id })
       setSelectedTrackId(current =>
         current && loaded.tracks.some(track => track.id === current) ? current : loaded.tracks[0]?.id,
       )
@@ -158,6 +159,7 @@ export default function SubWindowApp(props: Props) {
     if (!isCurrentLoad()) return
     setProjectRef(created)
     reportDesktopProject(created.id)
+    syncChannelRef.current?.post({ type: 'sync_request', projectId: created.id })
     setSelectedTrackId(created.tracks[0]?.id)
     setPastMutations([])
     setFutureMutations([])

@@ -1445,6 +1445,24 @@ export default function App() {
     const channel = createStudioSyncChannel()
     syncChannelRef.current = channel
     const unsubscribe = channel.subscribe(message => {
+      if (message.type === 'sync_request') {
+        const current = projectRef.current
+        if (current && message.projectId === current.id) {
+          channel.post({
+            type: 'selection',
+            projectId: current.id,
+            selectedTrackId: selectedTrackIdRef.current,
+          })
+          channel.post({
+            type: 'transport',
+            projectId: current.id,
+            playing: playingRef.current,
+            playheadTicks: playheadTicksRef.current,
+            loopRange: loopEnabledRef.current ? loopRangeRef.current : null,
+          })
+        }
+        return
+      }
       if (message.type === 'selection' && message.selectedTrackId) {
         const current = projectRef.current
         if (current && message.projectId === current.id && current.tracks.some(track => track.id === message.selectedTrackId)) {

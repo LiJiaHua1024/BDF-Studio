@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-027 implementation specification — newly opened subwindows miss the current paused transport snapshot (2026-12-14)
+
+**Dimension.** M6 dimension 9: desktop WebView main/sub-window transport linkage.
+
+**Observed defect.** Subwindows initialize local transport state to `playing: false, playheadTicks: 0` and then only react to future BroadcastChannel `transport` messages. BroadcastChannel has no memory of messages emitted before the listener attached, and the main window does not rebroadcast a snapshot merely because a subwindow opened. A production-browser probe parked the main transport at measure 1 beat 3 (tick 960 = 1.0s at 120 BPM), then opened a video subwindow for the same project. The real video element remained at `currentTime = 0` instead of following the paused 1.0s timeline position. This affects native and browser subwindows whenever the main transport is already parked/looping and does not change immediately after the subwindow opens.
+
+**Expected bounded behavior.** After a subwindow adopts its project, it must be able to request the main workstation's current idempotent transport/selection snapshot. If the main window is present and on the same project, the subwindow should converge to the current paused/play position and loop/selection state without requiring the user to touch transport again. If no main window is present, standalone subwindow behavior remains unchanged. The request must not cause project reload loops, overwrite newer live transport messages with stale state, or broadcast job/mixer-level payloads unnecessarily.
+
+**Failing-first evidence plan.** Add a production-browser regression with a real tiny WebM clip. Park the main transport at tick 960 while paused, open a video subwindow in the same browser context, wait for metadata/render readiness, and assert the subwindow video element converges near 1.0s. Before repair it remains at 0s, failing exactly on the synchronized timeline assertion.
+
+**Fix / validation / rollback.** Add a bounded `sync_request` BroadcastChannel message. The subwindow emits it only after adopting/creating a project; the main window answers only when the requested project is current, using ref-backed current transport/selection state. Do not persist transport state, alter audio scheduling/loop semantics, or make project switching depend on the response. Validate focused production-browser evidence, video/transport/desktop browser regressions, frontend node/type/build gates, Ruff, diff hygiene, and artifact cleanliness. Rollback is the bounded sync-message/test/ledger diff.
+
 ## M6-026 implementation specification — valid rapid project-association reports can be applied out of order (2026-12-14)
 
 **Dimension.** M6 dimension 9: desktop WebView subwindow project linkage and state restoration.
@@ -1388,6 +1400,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** Ordering is guaranteed for reports emitted by one subwindow instance, which matches the native shell's one-window-per-kind invariant. It is not a multi-writer consensus protocol for manually duplicated desktop-shaped browser tabs. A stuck loopback report can delay later best-effort reports in that instance, but it does not block project loading, playback, or visible UI interaction.
 
+## M6-027 completion evidence — newly opened video subwindows receive the current transport snapshot (2026-12-14)
+
+**Failure-first evidence.** The production-browser regression generated a real two-second WebM clip, parked the main arrangement transport at tick 960 (measure 1 beat 3, 1.0s at 120 BPM) while paused, and then opened a same-project video subwindow. Before repair the subwindow video element reached metadata readiness but remained at `currentTime = 0`, failing the synchronized 1.0s assertion exactly.
+
+**Implemented fix.** The studio BroadcastChannel protocol now includes a bounded `sync_request`. A subwindow emits it only after adopting or creating its project. The main window answers only when the requested project is still current, using ref-backed live state to emit idempotent selection and transport snapshots (playing flag, playhead ticks, and active loop range). No project reload, persistent transport write, audio-scheduling change, mixer-level payload, or job payload is involved. If no main window is present, a standalone subwindow simply keeps its existing default/future-message behavior.
+
+**Validation.** The focused production-browser regression passed with the real video element converging to the paused 1.0s position while remaining paused. The focused file plus `tests/test_transport_semantics_e2e.py`, `tests/test_video_track_e2e.py`, and `tests/test_desktop_subwindow_project_sync_e2e.py` passed **7/7** on the final production build. The existing `tests/test_desktop_chrome_e2e.py` file passed **8/8**. Frontend node tests passed **104/104**, TypeScript passed, and the production build succeeded (`dist/assets/index-CCy5l5NP.js`). Full `ruff check openace scripts tests` passed, `git diff --check` is clean, and rewritten screenshot/log artifacts were restored rather than committed.
+
+**Remaining truth boundary.** Snapshot synchronization is same-origin BroadcastChannel behavior in Chromium/fake-native desktop evidence, not a physical Windows WebView2 multi-window pass. The snapshot is deliberately not persisted; during ongoing playback, subwindows still depend on subsequent live transport broadcasts for continuous motion. It does not synchronize arbitrary main-window undo/history state, which remains local to each editing surface.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete.

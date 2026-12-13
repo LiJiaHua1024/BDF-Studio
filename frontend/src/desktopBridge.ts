@@ -320,6 +320,10 @@ export type StudioSyncMessage =
       projectId: string
     }
   | {
+      type: 'sync_request'
+      projectId: string
+    }
+  | {
       type: 'mixer_levels'
       projectId: string
       levels: Record<string, number>
