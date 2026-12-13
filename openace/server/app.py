@@ -89,6 +89,7 @@ from openace.core.editing import set_clip_color as set_clip_color_operation
 from openace.core.editing import split_note as split_note_operation
 from openace.core.editing import update_bus as update_bus_operation
 from openace.core.editing import update_effect as update_effect_operation
+from openace.core.editing import update_note as editing_update_note
 from openace.core.editing import update_track as update_track_operation
 from openace.core.freeze import FrozenTrackLockError, validate_frozen_tracks
 from openace.core.freeze_ops import freeze_track, unfreeze_track
@@ -3937,16 +3938,13 @@ def create_note(project_id: str, track_id: str, request: NoteRequest):
 def update_note(project_id: str, track_id: str, note_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
-        note = project.track(track_id).note(note_id)
+        project.track(track_id).note(note_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    data = note.model_dump()
-    data.update(payload)
-    updated = Note.model_validate(data)
-    track = project.track(track_id)
-    track.notes = [updated if n.id == note_id else n for n in track.notes]
-    track.notes.sort(key=lambda n: (n.start_ticks, n.pitch))
-    validate_project_editing_invariants(project)
+    try:
+        updated = editing_update_note(project, track_id, note_id, payload)
+    except (PhonemeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
     store.save(project)
     publish_project(project)
     return updated.model_dump(mode="json")

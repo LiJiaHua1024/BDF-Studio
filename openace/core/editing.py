@@ -624,7 +624,24 @@ def add_notes(project: Project, track_id: str, note_payloads: list[dict[str, Any
     return added
 
 
+_NOTE_STRUCTURAL_FIELDS = {"id", "clip_id"}
+
+
+def validate_note_patch_fields(patch: dict[str, Any]) -> None:
+    """Reject silent note-patch typos and structural membership rewrites before mutation."""
+    if not isinstance(patch, dict):
+        raise ValueError("note patch must be an object")
+    keys = set(patch)
+    structural = sorted(keys & _NOTE_STRUCTURAL_FIELDS)
+    if structural:
+        raise ValueError("structural note fields cannot be changed through update-note: " + ", ".join(structural))
+    unknown = sorted(keys - set(Note.model_fields))
+    if unknown:
+        raise ValueError("unknown note fields in update-note: " + ", ".join(unknown))
+
+
 def update_note(project: Project, track_id: str, note_id: str, patch: dict[str, Any]) -> Note:
+    validate_note_patch_fields(patch)
     track = project.track(track_id)
     note = track.note(note_id)
     data = note.model_dump()

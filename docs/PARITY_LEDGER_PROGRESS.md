@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-050 implementation specification — note patches silently ignore unsupported and structural fields (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and atomic behavior.
+
+**Observed defect.** REST/CLI/MCP note patching blindly merges arbitrary keys into the serialized note. A typo such as `lyrics` is silently dropped while the operation reports success, and structural identity/membership fields such as `id`/`clip_id` can be overwritten outside the clip-editing operations that preserve object relationships. This is especially hazardous for agents because a successful-looking response can mean no creative change occurred or durable note identity was corrupted.
+
+**Expected bounded behavior.** Note patch surfaces share one strict allowlist of user-editable musical/expressive fields. Unknown keys fail loudly before mutation; `id` and `clip_id` are rejected as structural fields managed by creation/clip operations rather than generic note patching. Valid patch semantics, note sorting, validation, persistence, SSE, and empty-patch compatibility are unchanged.
+
+**Failing-first evidence plan.** Add CLI/MCP/REST contracts proving typo and structural patches are rejected without durable mutation while a valid lyric/pitch patch succeeds. Before repair the typo patch currently exits/returns successfully and leaves the lyric unchanged; `id` can be changed through the same path.
+
+**Fix / validation / rollback.** Put strict patch-key validation in shared editing core, refactor REST to use the same update operation, and preserve existing Pydantic/invariant validation. Validate focused agent/API contracts, editing/phoneme/CLI/MCP regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the core/adapter/test/ledger diff.
+
 ## M6-049 implementation specification — rendered vocal F0 inspection is not agent-accessible (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1894,6 +1906,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This is measured-output inspection, not a guarantee that a neural render was produced in the current process; freshness still derives from the existing render fingerprint/cache contracts and reports stale/missing states rather than fabricating pitch evidence.
 
+## M6-050 completion evidence — strict note patches (2026-12-14)
+
+**Failure-first evidence.** Before repair, CLI/MCP/REST note patching accepted `{lyrics: "hey"}` as a successful operation while leaving `lyric` unchanged; the same generic merge path could also rewrite structural `id`/`clip_id` membership outside clip-aware operations. All three focused contracts failed before repair.
+
+**Implemented fix.** Note patching now shares one strict field validator: unknown keys fail before mutation, while `id` and `clip_id` are rejected as structural fields managed by creation/clip operations. REST uses the same editing-core update operation as CLI/MCP. Valid musical/expressive patches, Pydantic validation, note sorting, overlap/phoneme invariants, persistence, SSE, and empty-patch compatibility are unchanged.
+
+**Validation.** Focused contracts passed **3/3**: typo and structural patches were rejected without durable mutation, while a valid lyric/pitch patch persisted. Regression across note editing, manual phonemes, pronunciation, acoustic invariants, CLI editing, and MCP stdio/HTTP passed **75 passed / 12 environment-dependent skips**. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This strictness applies to the atomic note-patch endpoint/tool, not arbitrary whole-project replacement import; interchange/whole-project loading remains a separate validation boundary. `clip_id` reassignment must continue through clip-aware operations rather than generic note patching.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete.
