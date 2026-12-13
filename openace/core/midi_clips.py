@@ -15,6 +15,7 @@ from openace.core.models import (
     TrackType,
     new_id,
 )
+from openace.core.payload_validation import validate_payload_object_fields
 
 
 def normalize_controller_key(key: str) -> str:
@@ -102,11 +103,24 @@ def strip_ai_instrument_expression_data(clip: MidiClip) -> None:
     clip.controller_curves.pop("attack", None)
 
 
+def require_unique_payload_ids(items: Iterable[MidiNote | MidiControlPoint], label: str) -> None:
+    seen: set[str] = set()
+    for item in items:
+        if item.id in seen:
+            raise ValueError(f"duplicate {label} id: {item.id}")
+        seen.add(item.id)
+
+
 def coerce_controller_points(raw_points: Iterable[dict[str, Any] | MidiControlPoint]) -> list[MidiControlPoint]:
     points: list[MidiControlPoint] = []
     for raw in raw_points:
-        point = raw if isinstance(raw, MidiControlPoint) else MidiControlPoint(**dict(raw))
+        if isinstance(raw, MidiControlPoint):
+            point = raw
+        else:
+            validate_payload_object_fields(raw, MidiControlPoint, "MIDI controller point")
+            point = MidiControlPoint(**dict(raw))
         points.append(point)
+    require_unique_payload_ids(points, "MIDI controller point")
     return sorted(points, key=lambda item: (item.tick, item.id))
 
 
@@ -149,8 +163,13 @@ def create_midi_clip(project: Project, track_id: str, start_ticks: int, duration
 def _coerce_notes(raw_notes: Iterable[dict[str, Any] | MidiNote]) -> list[MidiNote]:
     notes: list[MidiNote] = []
     for raw in raw_notes:
-        note = raw if isinstance(raw, MidiNote) else MidiNote(**dict(raw))
+        if isinstance(raw, MidiNote):
+            note = raw
+        else:
+            validate_payload_object_fields(raw, MidiNote, "MIDI note")
+            note = MidiNote(**dict(raw))
         notes.append(note)
+    require_unique_payload_ids(notes, "MIDI note")
     return sorted(notes, key=lambda item: (item.start_ticks, item.pitch, item.id))
 
 

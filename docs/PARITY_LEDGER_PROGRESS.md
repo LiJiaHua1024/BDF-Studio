@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-057 implementation specification — MIDI replacement payloads silently ignore keys and allow duplicate identities (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and structural integrity of editor selection identity.
+
+**Observed defect.** MIDI clip note/controller replacement accepts raw dictionaries through Pydantic’s default ignore-extra behavior. A misspelled optional key can be silently discarded while REST/CLI/MCP report success. The whole-list replacement can also contain duplicate `id` values even though the General MIDI editor uses those ids as stable selection and editing identity. Unlike creation-only note ids, replacement payloads may legitimately carry existing ids, so the correct structural rule is uniqueness rather than forbidding id.
+
+**Expected bounded behavior.** Every raw MIDI note/controller object rejects unknown keys before mutation. Within each replacement list, explicit ids must be unique; omitted ids may still be model-generated. Existing valid ids, articulation, velocity, tick/value, sorting, rollback-on-invalid-list behavior, and REST/CLI/MCP shared-core semantics remain unchanged.
+
+**Failing-first evidence plan.** Add REST/CLI/MCP contracts proving a misspelled key currently succeeds and duplicate ids are accepted. After repair the same operations fail without durable mutation while valid replacements persist.
+
+**Fix / validation / rollback.** Reuse the strict payload-object helper for MIDI note/controller coercion and validate list-local id uniqueness before mutation. Move the helper to a small shared core validation module if needed to avoid layer duplication. Validate focused strictness plus MIDI clip/controller, AI-instrument, FluidSynth, CLI/MCP, REST replacement regressions, Ruff, diff hygiene, frontend gates, and artifact cleanliness. Rollback is the core/test/ledger diff.
+
 ## M6-056 implementation specification — CLI MIDI controller atom is declared but unreachable (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, and complete creative-control access.
@@ -2048,6 +2060,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This closes the missing CLI argument surface only. MIDI note/controller replacement payloads still use permissive nested object validation and remain part of the continuing structured-payload audit.
 
+## M6-057 completion evidence — strict MIDI replacement payloads (2026-12-14)
+
+**Failure-first evidence.** Before repair, REST and MCP accepted a MIDI note with misspelled `velocityy` and reported success while silently using the default velocity; CLI controller replacement accepted an unknown `curve` key. Both note and controller whole-list replacements also accepted duplicate explicit ids, even though those ids drive editor selection identity.
+
+**Implemented fix.** Raw MIDI note/controller objects are now strictly validated before coercion or mutation using a shared core payload-validation helper. Unknown fields are rejected with their names. Explicit ids remain legal because whole-list replacement can intentionally preserve stable identity, but duplicate ids within the replacement list are rejected. Omitted ids still use model-generated identity, and existing sorting/rollback semantics remain unchanged. The helper moved into `openace.core.payload_validation` so editing and MIDI clip cores share one implementation without duplication.
+
+**Validation.** Focused REST/CLI/MCP contracts passed: typo and duplicate-id replacements were rejected without durable mutation, while valid stable-id note/controller replacements persisted. Regression across MIDI strictness, M6-055 structured payloads, MIDI clip/controller CLI, MIDI clip core, pitch bend, AI instruments, FluidSynth, vocal-MIDI import, MIDI monitor contracts, CLI editing, and MCP stdio/HTTP passed **71 passed / 6 environment-dependent skips**. Existing production-browser General MIDI multilane-controller acceptance exited 0 against `frontend/dist`, covering valid REST/UI payload shape. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This closes MIDI note/controller replacement object strictness. Warp-marker arrays, pasted serialized vocal notes, speech-storyboard row keys, and other specialized creative payloads remain separate validation-audit surfaces.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete. M6-053 is complete. M6-054 is complete. M6-055 is complete. M6-056 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete. M6-053 is complete. M6-054 is complete. M6-055 is complete. M6-056 is complete. M6-057 is complete.

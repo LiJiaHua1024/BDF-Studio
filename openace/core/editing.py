@@ -33,6 +33,7 @@ from openace.core.models import (
     effective_note_language,
     new_id,
 )
+from openace.core.payload_validation import validate_payload_object_fields
 from openace.core.phonemes import (
     ensure_note_phonemes,
     ensure_ordered_note_phonemes,
@@ -42,20 +43,6 @@ from openace.core.routing import cleanup_bus_references, validate_project_routin
 from openace.core.timing import validate_absolute_beat_anchor
 
 AUTOMATION_KEYS = {"pitch_cents", "dynamic", "air", "falsetto", "tension", "energy", "volume", "pan"}
-
-
-def validate_payload_object_fields(payload: dict[str, Any], model: type, label: str, *, forbidden: set[str] | None = None) -> None:
-    """Reject silent raw-object editing typos before model construction or mutation."""
-    if not isinstance(payload, dict):
-        raise ValueError(f"{label} payload must be an object")
-    keys = set(payload)
-    blocked = sorted(keys & (forbidden or set()))
-    if blocked:
-        details = ", ".join(blocked)
-        raise ValueError(f"server-owned {label} id cannot be supplied through this editing payload: {details}")
-    unknown = sorted(keys - set(model.model_fields))
-    if unknown:
-        raise ValueError(f"unknown {label} fields: " + ", ".join(unknown))
 
 
 def validate_project_summary(project: Project) -> tuple[dict[str, Any], bool]:
