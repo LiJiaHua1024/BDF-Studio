@@ -324,6 +324,17 @@ def notify_sound_pool(payload: dict) -> None:
         pass
 
 
+def notify_sample_library(action: str, sample: dict | None = None, sample_id: str = "") -> None:
+    try:
+        import urllib.request
+        payload = {"action": action, "sample": sample, "sample_id": sample_id or str((sample or {}).get("id") or "")}
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/sample-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
 def notify_generated_sound_pool_entry(project_id: str, job_id: str) -> None:
     try:
         entry = next((item for item in load_pool_index(pool_root(DATA, project_id)) if item.get("source_job_id") == job_id), None)
@@ -392,19 +403,25 @@ def get_project(project_id: str) -> str:
 def save_midi_sample(project_id: str, clip_id: str, name: str, description: str = "", tags: str = "") -> str:
     """Save a General MIDI/AI-instrument clip as a local editable sample; not ACE community sample parity."""
     project = store.get(project_id)
-    return json.dumps(sample_library.save_midi_sample(project, clip_id, name, description, [item.strip() for item in tags.split(",") if item.strip()]), ensure_ascii=False)
+    sample = sample_library.save_midi_sample(project, clip_id, name, description, [item.strip() for item in tags.split(",") if item.strip()])
+    notify_sample_library("created", sample)
+    return json.dumps(sample, ensure_ascii=False)
 
 
 def save_vocal_sample(project_id: str, track_id: str, clip_id: str, name: str, description: str = "", tags: str = "") -> str:
     """Save a durable vocal clip as a local editable sample preserving notes, lyrics/phonemes, clip Vocal Control, and breaths."""
     project = store.get(project_id)
-    return json.dumps(sample_library.save_vocal_sample(project, track_id, clip_id, name, description, [item.strip() for item in tags.split(",") if item.strip()]), ensure_ascii=False)
+    sample = sample_library.save_vocal_sample(project, track_id, clip_id, name, description, [item.strip() for item in tags.split(",") if item.strip()])
+    notify_sample_library("created", sample)
+    return json.dumps(sample, ensure_ascii=False)
 
 
 def save_arrangement_sample(project_id: str, track_id: str, start_ticks: int, end_ticks: int, name: str, description: str = "", tags: str = "") -> str:
     """Save one vocal/MIDI arrangement score range as a local editable sample; multi-lane/audio/community capture is not implied."""
     project = store.get(project_id)
-    return json.dumps(sample_library.save_arrangement_sample(project, track_id, start_ticks, end_ticks, name, description, [item.strip() for item in tags.split(",") if item.strip()]), ensure_ascii=False)
+    sample = sample_library.save_arrangement_sample(project, track_id, start_ticks, end_ticks, name, description, [item.strip() for item in tags.split(",") if item.strip()])
+    notify_sample_library("created", sample)
+    return json.dumps(sample, ensure_ascii=False)
 
 
 def _sample_tags(tags: str) -> list[str]:
@@ -414,13 +431,17 @@ def _sample_tags(tags: str) -> list[str]:
 def save_audio_sample(project_id: str, clip_id: str, name: str = "", description: str = "", tags: str = "", start_ticks: int | None = None, end_ticks: int | None = None) -> str:
     """Save one audio clip or validated arrangement-selection intersection as a durable local media sample."""
     project = store.get(project_id)
-    return json.dumps(sample_library.save_audio_sample(project, clip_id, name, description, _sample_tags(tags), start_ticks, end_ticks), ensure_ascii=False)
+    sample = sample_library.save_audio_sample(project, clip_id, name, description, _sample_tags(tags), start_ticks, end_ticks)
+    notify_sample_library("created", sample)
+    return json.dumps(sample, ensure_ascii=False)
 
 
 def save_video_sample(project_id: str, name: str = "", description: str = "", tags: str = "") -> str:
     """Save the single video lane clip as a durable local media sample; partial video slicing is out of scope."""
     project = store.get(project_id)
-    return json.dumps(sample_library.save_video_sample(project, name, description, _sample_tags(tags)), ensure_ascii=False)
+    sample = sample_library.save_video_sample(project, name, description, _sample_tags(tags))
+    notify_sample_library("created", sample)
+    return json.dumps(sample, ensure_ascii=False)
 
 
 def _media_sample_insert_payload(result: dict) -> dict:
@@ -461,7 +482,10 @@ def insert_sample_clip(project_id: str, sample_id: str, target_track_id: str, st
 
 def delete_sample_clip(sample_id: str) -> str:
     """Delete a local sample clip without affecting clips already inserted into projects."""
-    return json.dumps({"ok": sample_library.delete_sample(sample_id)})
+    deleted = sample_library.delete_sample(sample_id)
+    if deleted:
+        notify_sample_library("deleted", sample_id=sample_id)
+    return json.dumps({"ok": deleted})
 
 
 def save_project_template(project_id: str, name: str, description: str = "", tags: str = "") -> str:

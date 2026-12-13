@@ -78,6 +78,7 @@ test('creative library: audio/video save, insert, audition, drag routing', () =>
   assert.match(arrangement, /application\/x-openace-sample/)
   assert.match(arrangement, /insertVideoSample\(props\.project\.id, sampleId, pos\.ticks/)
   assert.match(arrangement, /insertAudioSample\(props\.project\.id, sampleId, pos\.ticks/)
+  assert.match(renderPanel, /sample_library/)
   assert.ok(zh.includes('视频轨'), 'zh-CN video lane copy')
   assert.ok(css.includes('.sample-audition-button'), 'audition css')
 })

@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-038 implementation specification — sample-library agent mutations do not invalidate open panels (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** M6-029 exposed audio/video sample save/insert atoms, and older atoms already exposed MIDI/vocal/arrangement sample save/delete. The browser Creative Library only refreshes samples on mount or local panel actions. Neither REST nor CLI/MCP publishes a sample-library event when a sample is saved or deleted, so an external agent mutation leaves an already-open library stale indefinitely. Insert operations do not mutate the library itself and remain project/media synchronization concerns.
+
+**Expected bounded behavior.** REST, CLI, and MCP sample save/delete mutations publish a bounded `sample_library` SSE event with action and sample/sample id. An open production browser invalidates/refetches the Creative Library sample list without reload. Saving and deleting remain local-only durable library operations; no community/cloud catalog behavior is implied.
+
+**Failing-first evidence plan.** Add a production-browser regression that opens the AI/Creative Library panel empty, saves a real audio sample through the CLI, requires its row to appear without reload, then deletes it through the CLI and requires the row to disappear. Before repair the initial save remains invisible, failing on the no-reload synchronization assertion.
+
+**Fix / validation / rollback.** Add one internal sample-library notification loopback plus direct REST publishing, thin CLI/MCP best-effort notification helpers, and a RenderPanel event listener reusing the existing refresh path. Do not change sample slicing, insertion, media bytes, or project semantics. Validate focused browser evidence, M4.3 library/CLI/MCP regressions, frontend Node/TypeScript/build gates, Ruff, diff hygiene, and artifact cleanliness. Rollback is the event/publisher/frontend/test/ledger diff.
+
 ## M6-037 implementation specification — MCP cannot create typed tracks (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity and automation-agent usability.
@@ -1630,6 +1642,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** Typed creation does not bypass domain-specific invariants handled by dedicated MIDI/AI-instrument helpers; it only exposes the same generic empty-track atom already present in REST/CLI.
 
+## M6-038 completion evidence — sample-library synchronization (2026-12-14)
+
+**Failure-first evidence.** The production-browser regression opened the Library panel with an empty sample list and saved a real audio sample through the CLI. The save succeeded and returned a durable sample id, but the open list never gained `sample-row-<id>`, failing exactly at `CLI-saved sample did not appear in the open creative library` before any product repair.
+
+**Implemented fix.** REST sample save/delete endpoints now publish bounded `sample_library` SSE events after successful durable mutation; CLI/MCP forward the same best-effort event through the loopback server for MIDI, vocal, arrangement, audio, video, and delete operations. The open RenderPanel listens for `sample_library` and reuses its existing library refresh path. Insert operations remain project mutations only and still synchronize through the project channel.
+
+**Validation.** The focused production-browser test passed: the externally saved row appeared without reload and disappeared after external CLI deletion, with no browser console errors. Backend regression passed **27/27** across M4.3 generators/library plus CLI/MCP stdio/HTTP; frontend Node structural suites passed; `tsc && vite build` passed. Serial production browser acceptance passed **2/2** across existing M4.3 generator/library evidence and the new sync regression. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** The event is invalidation-oriented rather than a full live database mirror; clients refetch the bounded library payload. No ACE community sample catalog/cloud download behavior is implied.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete.

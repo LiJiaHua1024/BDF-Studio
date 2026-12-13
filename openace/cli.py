@@ -315,6 +315,17 @@ def notify_sound_pool(payload: dict) -> None:
         pass
 
 
+def notify_sample_library(action: str, sample: dict | None = None, sample_id: str = "") -> None:
+    try:
+        import urllib.request
+        payload = {"action": action, "sample": sample, "sample_id": sample_id or str((sample or {}).get("id") or "")}
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/sample-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
 def notify_generated_sound_pool_entry(project_id: str, job_id: str) -> None:
     try:
         entry = next((item for item in load_pool_index(pool_root(DATA, project_id)) if item.get("source_job_id") == job_id), None)
@@ -457,31 +468,41 @@ def cmd_create_project(args) -> None:
 def cmd_save_midi_sample(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    emit(sample_library().save_midi_sample(project, args.clip, args.name, args.description or "", args.tags.split(",") if args.tags else []))
+    sample = sample_library().save_midi_sample(project, args.clip, args.name, args.description or "", args.tags.split(",") if args.tags else [])
+    notify_sample_library("created", sample)
+    emit(sample)
 
 
 def cmd_save_vocal_sample(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    emit(sample_library().save_vocal_sample(project, args.track, args.clip, args.name, args.description or "", args.tags.split(",") if args.tags else []))
+    sample = sample_library().save_vocal_sample(project, args.track, args.clip, args.name, args.description or "", args.tags.split(",") if args.tags else [])
+    notify_sample_library("created", sample)
+    emit(sample)
 
 
 def cmd_save_arrangement_sample(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    emit(sample_library().save_arrangement_sample(project, args.track, args.start_ticks, args.end_ticks, args.name, args.description or "", args.tags.split(",") if args.tags else []))
+    sample = sample_library().save_arrangement_sample(project, args.track, args.start_ticks, args.end_ticks, args.name, args.description or "", args.tags.split(",") if args.tags else [])
+    notify_sample_library("created", sample)
+    emit(sample)
 
 
 def cmd_save_audio_sample(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    emit(sample_library().save_audio_sample(project, args.clip, args.name or "", args.description or "", args.tags.split(",") if args.tags else [], args.start_ticks, args.end_ticks))
+    sample = sample_library().save_audio_sample(project, args.clip, args.name or "", args.description or "", args.tags.split(",") if args.tags else [], args.start_ticks, args.end_ticks)
+    notify_sample_library("created", sample)
+    emit(sample)
 
 
 def cmd_save_video_sample(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    emit(sample_library().save_video_sample(project, args.name or "", args.description or "", args.tags.split(",") if args.tags else []))
+    sample = sample_library().save_video_sample(project, args.name or "", args.description or "", args.tags.split(",") if args.tags else [])
+    notify_sample_library("created", sample)
+    emit(sample)
 
 
 def _media_sample_insert_payload(result: dict) -> dict:
@@ -517,7 +538,10 @@ def cmd_insert_sample(args) -> None:
 
 
 def cmd_delete_sample(args) -> None:
-    emit({"ok": sample_library().delete_sample(args.sample)})
+    deleted = sample_library().delete_sample(args.sample)
+    if deleted:
+        notify_sample_library("deleted", sample_id=args.sample)
+    emit({"ok": deleted})
 
 
 def cmd_save_template(args) -> None:

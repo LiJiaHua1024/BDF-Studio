@@ -256,6 +256,7 @@ function RenderPanel(props: Props) {
     events.addEventListener('voice_library', refresh)
     events.addEventListener('instrument_library', refresh)
     events.addEventListener('media_library', refresh)
+    events.addEventListener('sample_library', refresh)
   return () => events.close()
   }, [])
 

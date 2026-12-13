@@ -1094,6 +1094,14 @@ def publish_speech_storyboard_update(project_id: str, rows: list[dict[str, Any]]
     event_bus.publish("speech_storyboard", {"project_id": project_id, "rows": rows})
 
 
+def publish_sample_library_update(action: str, sample: dict[str, Any] | None = None, sample_id: str = "") -> None:
+    event_bus.publish("sample_library", {
+        "action": action,
+        "sample": sample,
+        "sample_id": sample_id or str((sample or {}).get("id") or ""),
+    })
+
+
 @app.post("/api/internal/project-updated")
 def internal_project_updated(payload: dict[str, Any]):
     # Local first-party processes (CLI/MCP) use this loopback notification so external
@@ -1112,6 +1120,14 @@ def internal_sound_pool_updated(payload: dict[str, Any]):
     action = str(payload.get("action") or "updated")
     entry = payload.get("entry") if isinstance(payload.get("entry"), dict) else None
     publish_sound_pool_update(project_id, action, entry, str(payload.get("entry_id") or ""))
+    return {"ok": True}
+
+
+@app.post("/api/internal/sample-library-updated")
+def internal_sample_library_updated(payload: dict[str, Any]):
+    action = str(payload.get("action") or "updated")
+    sample = payload.get("sample") if isinstance(payload.get("sample"), dict) else None
+    publish_sample_library_update(action, sample, str(payload.get("sample_id") or ""))
     return {"ok": True}
 
 
@@ -2276,33 +2292,39 @@ def list_sample_clips(query: str = ""):
 def save_midi_sample(project_id: str, request: MidiSampleSaveRequest):
     try:
         project = store.get(project_id)
-        return sample_library.save_midi_sample(project, request.clip_id, request.name, request.description, request.tags)
+        sample = sample_library.save_midi_sample(project, request.clip_id, request.name, request.description, request.tags)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    publish_sample_library_update("created", sample)
+    return sample
 
 
 @app.post("/api/projects/{project_id}/samples/vocal")
 def save_vocal_sample(project_id: str, request: VocalSampleSaveRequest):
     try:
         project = store.get(project_id)
-        return sample_library.save_vocal_sample(project, request.track_id, request.clip_id, request.name, request.description, request.tags)
+        sample = sample_library.save_vocal_sample(project, request.track_id, request.clip_id, request.name, request.description, request.tags)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    publish_sample_library_update("created", sample)
+    return sample
 
 
 @app.post("/api/projects/{project_id}/samples/arrangement")
 def save_arrangement_sample(project_id: str, request: ArrangementSampleSaveRequest):
     try:
         project = store.get(project_id)
-        return sample_library.save_arrangement_sample(project, request.track_id, request.start_ticks, request.end_ticks, request.name, request.description, request.tags)
+        sample = sample_library.save_arrangement_sample(project, request.track_id, request.start_ticks, request.end_ticks, request.name, request.description, request.tags)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    publish_sample_library_update("created", sample)
+    return sample
 
 
 @app.post("/api/projects/{project_id}/samples/{sample_id}/insert")
@@ -2357,22 +2379,26 @@ class VideoSampleInsertRequest(BaseModel):
 def save_audio_sample(project_id: str, request: AudioSampleSaveRequest):
     try:
         project = store.get(project_id)
-        return sample_library.save_audio_sample(project, request.clip_id, request.name, request.description, request.tags, request.start_ticks, request.end_ticks)
+        sample = sample_library.save_audio_sample(project, request.clip_id, request.name, request.description, request.tags, request.start_ticks, request.end_ticks)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    publish_sample_library_update("created", sample)
+    return sample
 
 
 @app.post("/api/projects/{project_id}/samples/video")
 def save_video_sample(project_id: str, request: VideoSampleSaveRequest):
     try:
         project = store.get(project_id)
-        return sample_library.save_video_sample(project, request.name, request.description, request.tags)
+        sample = sample_library.save_video_sample(project, request.name, request.description, request.tags)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    publish_sample_library_update("created", sample)
+    return sample
 
 
 @app.post("/api/projects/{project_id}/samples/{sample_id}/insert-audio")
@@ -2432,6 +2458,7 @@ def delete_sample_clip(sample_id: str):
         raise HTTPException(404, "sample not found") from exc
     if not deleted:
         raise HTTPException(404, "sample not found")
+    publish_sample_library_update("deleted", sample_id=sample_id)
     return {"ok": True}
 
 
