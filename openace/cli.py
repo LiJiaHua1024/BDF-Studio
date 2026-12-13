@@ -143,6 +143,7 @@ from openace.core.partial_clips import split_clip_time_range as split_clip_time_
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.platform_utils import configure_utf8_stdio
+from openace.core.playback_loop import patch_playback_loop
 from openace.core.project_store import (
     ProjectStore,
     normalize_project_folders,
@@ -654,6 +655,15 @@ def cmd_set_karaoke_style(args) -> None:
     style = patch_project_karaoke_style(project, json_payload(args.style_json))
     save_and_notify(store, project)
     emit({"project": project.id, "karaoke_style": style, "effective_style": karaoke_style_settings(project)})
+
+
+def cmd_set_playback_loop(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    enabled = True if args.enabled else (False if args.disabled else None)
+    loop = patch_playback_loop(project, args.start_ticks, args.end_ticks, enabled, args.clear)
+    save_and_notify(store, project)
+    emit({"project": project.id, "playback_loop": loop})
 
 
 def cmd_delete_project(args) -> None:
@@ -2627,6 +2637,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("project")
     p.add_argument("--style-json", required=True, help="karaoke style patch JSON object or path")
     p.set_defaults(func=cmd_set_karaoke_style)
+
+    p = sub.add_parser("set-playback-loop")
+    p.add_argument("project")
+    p.add_argument("--start-ticks", type=int, default=None)
+    p.add_argument("--end-ticks", type=int, default=None)
+    enabled_group = p.add_mutually_exclusive_group()
+    enabled_group.add_argument("--enabled", action="store_true", default=False, help="enable the stored or newly supplied playback loop")
+    enabled_group.add_argument("--disabled", action="store_true", default=False, help="disable the stored or newly supplied playback loop")
+    p.add_argument("--clear", action="store_true", help="remove the durable playback loop")
+    p.set_defaults(func=cmd_set_playback_loop)
 
     p = sub.add_parser("delete-project")
     p.add_argument("project")

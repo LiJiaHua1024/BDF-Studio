@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-046 implementation specification — playback loop range is not agent-operable (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** The arrangement transport lets users persist a playback loop range and enabled flag in project metadata; the Export panel can use that loop as an export range. CLI/MCP expose tempo/signature and export-range flags but no atom to set, toggle, or clear the durable loop itself. An agent therefore cannot reproduce a user-visible playback/export workflow without unsafe whole-project replacement.
+
+**Expected bounded behavior.** CLI/MCP expose a playback-loop atom that sets an integer tick range, optionally toggles `enabled`, supports enabled-only updates when a valid loop already exists, and explicitly clears the loop. Validation is strict and atomic: endpoints must be nonnegative integers with `end > start`, conflicting clear/range input is rejected, and invalid input leaves metadata untouched. Successful mutation saves and project-notifies once and returns the truthful stored loop or cleared state.
+
+**Failing-first evidence plan.** Add focused CLI/MCP contracts requiring `set-playback-loop`/`set_playback_loop` roundtrips and invalid-input non-mutation. Before repair the CLI parser rejects the command and the MCP tool list lacks the tool.
+
+**Fix / validation / rollback.** Implement one shared metadata patch helper plus thin adapters. Do not change playback transport behavior, loop rendering, export range selection, undo semantics, or project timing arithmetic. Validate positive set/toggle/clear roundtrips, invalid reversed/noninteger/conflicting input non-mutation, CLI/MCP and export regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the helper/adapter/test/ledger diff.
+
 ## M6-045 implementation specification — lyric-video karaoke style is not agent-operable (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1806,6 +1818,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** The atom validates the style contract exposed today. Future newly invented style keys must be added deliberately rather than silently accepted, preventing agent typos from becoming inert metadata.
 
+## M6-046 completion evidence — playback loop agents (2026-12-14)
+
+**Failure-first evidence.** Before repair, CLI rejected `set-playback-loop` as an invalid command and the MCP stdio tool list lacked `set_playback_loop`; both focused contracts failed at surface discovery.
+
+**Implemented fix.** A shared atomic metadata helper now validates nonnegative integer tick endpoints, requires `end > start`, rejects conflicting clear/range input before mutation, preserves an existing valid range for enabled-only toggles, clears explicitly, and is exposed through thin CLI/MCP adapters that save and project-notify once. Playback transport, loop rendering, export-range selection, undo behavior, and timing arithmetic are unchanged.
+
+**Validation.** Focused contracts passed **2/2**: CLI set a disabled 480–1440 loop, toggled it enabled without losing endpoints, rejected reversed and conflicting input without partial mutation, and cleared durable metadata; MCP roundtripped the stored range. Backend/export/agent regression passed **23/23**. Existing production-browser loop-brace acceptance passed **1/1** on a frozen-code serial retry. Its first run failed before any durable loop was written, an existing click-timing flake pattern; the identical rerun passed and the change does not touch frontend or REST loop interaction code. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** The atom controls only durable project loop metadata. It does not claim to transport playback in real time or synthesize user pointer input; transport remains browser-local as before.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete.

@@ -142,6 +142,7 @@ from openace.core.partial_clips import split_clip_time_range as split_clip_time_
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.platform_utils import configure_utf8_stdio
+from openace.core.playback_loop import patch_playback_loop
 from openace.core.project_store import (
     ProjectStore,
     normalize_project_folders,
@@ -605,6 +606,15 @@ def set_karaoke_style(project_id: str, style: dict) -> str:
     store.save(project)
     notify_web(project)
     return dumps({"project": project.id, "karaoke_style": stored_style, "effective_style": karaoke_style_settings(project)})
+
+
+def set_playback_loop(project_id: str, start_ticks: int | None = None, end_ticks: int | None = None, enabled: bool | None = None, clear: bool = False) -> str:
+    """Set, toggle, or clear the durable playback loop used by transport and loop-range export."""
+    project = store.get(project_id)
+    loop = patch_playback_loop(project, start_ticks, end_ticks, enabled, clear)
+    store.save(project)
+    notify_web(project)
+    return dumps({"project": project.id, "playback_loop": loop})
 
 
 def delete_project(project_id: str) -> str:
@@ -2544,6 +2554,7 @@ def build_mcp_server():
     mcp.tool()(duplicate_project)
     mcp.tool()(organize_project)
     mcp.tool()(set_karaoke_style)
+    mcp.tool()(set_playback_loop)
     mcp.tool()(delete_project)
     mcp.tool()(list_media_files)
     mcp.tool()(list_smart_collections)
