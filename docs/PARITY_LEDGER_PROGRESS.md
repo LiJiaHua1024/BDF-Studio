@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-054 implementation specification — note creation silently ignores unsupported payload fields (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and atomic creation semantics.
+
+**Observed defect.** M6-050 fixed note patching, but note creation remains permissive in two agent-visible paths: MCP/CLI batch creation validates each raw dictionary with Pydantic’s default ignore-extra behavior, and REST `NoteRequest` likewise ignores unknown JSON keys. A `lyrics` typo can therefore create a successful blank-lyric note. Batch creation can also supply a caller-chosen `id`, including a duplicate, even though public creation should mint unique note identity.
+
+**Expected bounded behavior.** Public note creation rejects unknown keys before mutation. REST exposes only its documented creation fields with `extra="forbid"`; batch creation accepts the editable `Note` model fields needed for score/expression creation but rejects server-minted `id`. Valid `clip_id`, phoneme, pitch-curve, technique, lyric, and velocity payloads remain supported under existing model/invariant validation. Creation remains all-or-nothing at the durable boundary.
+
+**Failing-first evidence plan.** Add CLI/MCP/REST contracts proving a `lyrics` typo is rejected without durable mutation and batch caller-supplied `id` is rejected, while valid creation still persists. Before repair the typo creation succeeds with an empty lyric.
+
+**Fix / validation / rollback.** Reuse note-field validation helpers in editing core, make REST’s creation schema strict, and do not alter automatic vocal-clip migration, phoneme derivation, pitch validation, sorting, or note identity generation. Validate focused agents/API, editing/phoneme/CLI/MCP regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the core/server/test/ledger diff.
+
 ## M6-053 implementation specification — MCP tools silently ignore unknown arguments (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and API contract strictness.
@@ -1982,6 +1994,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This closes silent unknown top-level MCP tool arguments. It does not claim that nested free-form dictionaries (for example note patch objects or project metadata patches) are schema-complete; those require domain-specific strict validation such as M6-050.
 
+## M6-054 completion evidence — strict note creation payloads (2026-12-14)
+
+**Failure-first evidence.** Before repair, CLI and MCP batch creation accepted a misspelled `lyrics` key and reported a successful note whose lyric remained empty; the same REST create call returned 200 after ignoring the typo. Batch creation also accepted caller-chosen note identity even though public creation must mint unique ids.
+
+**Implemented fix.** Batch note creation now validates the entire payload list before mutating the arrangement: non-object items, unknown `Note` fields, and a supplied server-minted `id` are rejected before any note is appended. REST note creation uses a strict `NoteRequest` schema with extra keys forbidden. Editable creation fields—including lyric, velocity, phonemes, technique, pitch-curve data, and explicit clip membership—remain unchanged, and automatic vocal-clip migration is untouched.
+
+**Validation.** Focused CLI/MCP/REST contracts passed: typo and forged-id creation were rejected without durable mutation, while valid creation persisted the requested lyric and velocity. Backend regression across creation/patch strictness, editing operations, split/merge, manual phonemes, pronunciation harmony, acoustic invariants, CLI editing, and MCP stdio/HTTP passed **98 passed / 12 environment-dependent skips**. Existing production-browser piano-roll marquee/clipboard/velocity acceptance exited 0 against `frontend/dist`, covering valid REST note creation. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This closes unsupported top-level note-creation keys and forged public creation identity. It does not claim every other nested creative payload object is strict yet; breath, audio-clip upsert, expression-point, and similar object payloads remain a separate audit surface.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete. M6-053 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete. M6-053 is complete. M6-054 is complete.

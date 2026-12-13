@@ -615,8 +615,21 @@ def reorder_track(project: Project, track_id: str, index: int) -> Track:
     return track
 
 
+def validate_note_create_fields(payload: dict[str, Any]) -> None:
+    """Reject silent note-creation typos and caller-forged identity before mutation."""
+    if not isinstance(payload, dict):
+        raise ValueError("note creation payload must be an object")
+    if "id" in payload:
+        raise ValueError("server-minted note id cannot be supplied during note creation")
+    unknown = sorted(set(payload) - set(Note.model_fields))
+    if unknown:
+        raise ValueError("unknown note fields in note creation: " + ", ".join(unknown))
+
+
 def add_notes(project: Project, track_id: str, note_payloads: list[dict[str, Any]]) -> list[Note]:
     track = project.track(track_id)
+    for payload in note_payloads:
+        validate_note_create_fields(payload)
     added = []
     for payload in note_payloads:
         added.append(track.add_note(Note.model_validate(payload)))

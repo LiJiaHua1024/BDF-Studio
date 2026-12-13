@@ -924,6 +924,8 @@ class PhonemeTimingRequest(BaseModel):
 
 
 class NoteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     start_ticks: int
     duration_ticks: int
     pitch: int
