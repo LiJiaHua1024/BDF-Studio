@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 import openace.mcp_server as mcp_module
 import openace.server.app as app_module
-from openace.core.models import EnvelopePoint, Note, Project, Track
+from openace.core.models import EnvelopePoint, Note, Project, TempoPoint, Track, TrackType
 from openace.core.pitch import pitch_envelope_state
 from openace.core.project_store import ProjectStore
 from openace.exporters.ufdata import export_ufdata
@@ -106,6 +106,20 @@ def test_ufdata_malformed_nested_shapes_fail_as_controlled_runtime_errors(tmp_pa
         with pytest.raises(RuntimeError, match="Ufdata"):
             import_ufdata(path)
 
+
+def test_ufdata_export_scales_non480_project_ticks_to_fixed_resolution(tmp_path):
+    project = Project(title="Scaled UF", ppq=240)
+    track = project.add_track(Track(name="Voice", type=TrackType.VOCAL))
+    track.notes.append(Note(start_ticks=120, duration_ticks=240, pitch=60, lyric="ah"))
+    track.automation.pitch_cents = [EnvelopePoint(ticks=120, value=100, curve="step")]
+    project.tempo_map = [TempoPoint(ticks=120, bpm=90.0)]
+
+    out = export_ufdata(project, tmp_path / "scaled.ufdata")
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    note = payload["project"]["tracks"][0]["notes"][0]
+    assert (note["tickOn"], note["tickOff"]) == (240, 720)
+    assert payload["project"]["tracks"][0]["pitch"]["ticks"] == [240]
+    assert payload["project"]["tempos"][-1]["tickPosition"] == 240
 
 def test_ufdata_export_roundtrip_options_merge_and_linear_pitch_omission(tmp_path):
     project = import_ufdata(write_sample(tmp_path))

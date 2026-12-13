@@ -6,12 +6,18 @@ from pathlib import Path
 from openace.core.models import Project, Track, TrackType
 from openace.core.timing import stepped_tempo_events
 
+UF_TICKS_PER_QUARTER = 480
+
+
+def _uf_ticks(project: Project, ticks: int | float) -> int:
+    return int(round(float(ticks) * UF_TICKS_PER_QUARTER / project.ppq))
+
 
 def _phoneme_text(note) -> str:
     return " ".join(phoneme.symbol for phoneme in note.phonemes if phoneme.symbol)
 
 
-def _export_pitch(track: Track):
+def _export_pitch(project: Project, track: Track):
     points = sorted(track.active_vocal_automation().pitch_cents, key=lambda point: point.ticks)
     if not points or any(point.curve != "step" for point in points) or any(point.voiced is False for point in points):
         # Ufdata pitch is optional. Continuous linear OpenACE automation and explicit
@@ -21,12 +27,12 @@ def _export_pitch(track: Track):
         if not all(point.absolute_pitch is not None or point.value == 0 for point in points):
             return None
         return {
-            "ticks": [point.ticks for point in points],
+            "ticks": [_uf_ticks(project, point.ticks) for point in points],
             "values": [None if point.absolute_pitch is None else float(point.absolute_pitch) for point in points],
             "isAbsolute": True,
         }
     return {
-        "ticks": [point.ticks for point in points],
+        "ticks": [_uf_ticks(project, point.ticks) for point in points],
         "values": [round(float(point.value) / 100.0, 6) for point in points],
         "isAbsolute": False,
     }
@@ -50,13 +56,13 @@ def export_ufdata(project: Project, output_path: Path, include_lyrics: bool = Tr
             phonemes = _phoneme_text(note)
             notes.append({
                 "key": int(note.pitch),
-                "tickOn": int(note.start_ticks),
-                "tickOff": int(note.end_ticks),
+                "tickOn": _uf_ticks(project, note.start_ticks),
+                "tickOff": _uf_ticks(project, note.end_ticks),
                 "lyric": note.lyric if include_lyrics else "",
                 "phoneme": phonemes if include_phonemes and phonemes else None,
             })
         item = {"name": track.name, "notes": notes}
-        pitch = None if merge_tracks else _export_pitch(track)
+        pitch = None if merge_tracks else _export_pitch(project, track)
         if pitch is not None:
             item["pitch"] = pitch
         exported_tracks.append(item)
@@ -71,7 +77,7 @@ def export_ufdata(project: Project, output_path: Path, include_lyrics: bool = Tr
                 for point in signatures
             ],
             "tempos": [
-                {"tickPosition": max(0, int(round(tick))), "bpm": round(float(bpm), 6)}
+                {"tickPosition": max(0, _uf_ticks(project, tick)), "bpm": round(float(bpm), 6)}
                 for tick, bpm in stepped_tempo_events(project)
             ],
             "measurePrefix": int(project.metadata.get("ufdata_import", {}).get("measurePrefix", 0) or 0),

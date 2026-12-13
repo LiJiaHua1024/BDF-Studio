@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-020 implementation specification — UFDATA export does not convert non-480 project ticks (2026-12-13)
+
+**Dimension.** M6 dimension 8: score export compatibility and musical timing truthfulness.
+
+**Observed defect.** The public UtaFormatix Data convention defines one tick as 1/480 beat and requires conversion when the source project uses another resolution. OpenACE projects can carry non-480 PPQ after Standard MIDI import, and USTX/SVP/VPR already scale their fixed-resolution output correctly. `openace/exporters/ufdata.py`, however, writes raw internal project ticks directly into `tickOn`/`tickOff`, pitch-automation `ticks`, and tempo `tickPosition`. Exporting a 240-PPQ project therefore writes positions/durations at half their required UFDATA length, producing double-time score timing in UtaFormatix/OpenUtau even though the README claims fixed-480 UFDATA interchange.
+
+**Expected bounded behavior.** UFDATA export must convert every musical tick field from `project.ppq` into the public fixed 480 ticks/beat domain with deterministic nearest-integer rounding, while measure-indexed time signatures remain unchanged. Import behavior is already fixed-480 and must not change. Non-480 projects must round-trip through UFDATA with equivalent musical timing in OpenACE rather than preserving numerically raw but externally wrong tick values.
+
+**Failing-first evidence plan.** Add a focused exporter regression using a 240-PPQ project: note start/duration, one step-pitch automation tick, and one nonzero tempo-map tick must all double in exported UFDATA. Before repair they remain unscaled and the test must fail exactly on those values.
+
+**Fix / validation / rollback.** Introduce one shared tick conversion helper in the UFDATA exporter and apply it to notes, pitch, and tempos only. Do not alter lyric/phoneme filtering, merge semantics, pitch omission rules, measure prefix metadata, importers, or any other exporter. Validate focused UFDATA/API/CLI/MCP/range tests, score export regression, Ruff, diff hygiene, and artifact cleanliness. Rollback is the UFDATA exporter/test/ledger diff.
+
 ## M6-019 implementation specification — VPR export writes an incompatible pseudo-schema (2026-12-13)
 
 **Dimension.** M6 dimension 8: video/score/audio export compatibility, specifically VOCALOID `.vpr` interoperability.
@@ -1234,6 +1246,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This is public-schema structural compatibility evidence, not proof that VOCALOID5/6 opens or sings the file; no commercial VOCALOID host exists on this Linux workstation. The fallback compID can resolve to an installed third-party voicebank (publicly associated with Hatsune Miku V3 Original) or appear missing depending on the user's machine; users must choose the intended voicebank in the host. OpenACE vibrato, expression automation, phoneme overrides, and singer identity remain unmapped rather than falsely translated. VOCALOID6-specific fields are intentionally not written by this VOCALOID5-shaped export.
 
+## M6-020 completion evidence — UFDATA export converts project resolution to fixed 480 PPQ (2026-12-13)
+
+**Failure-first evidence.** The focused 240-PPQ regression failed exactly on exported note timing: the note was written as `tickOn/tickOff == (120, 360)` instead of the required fixed-480 `(240, 720)`. The same unscaled path covered pitch-automation ticks and tempo positions.
+
+**Implemented fix.** UFDATA export now uses one shared conversion helper from `project.ppq` to the public 480 ticks/beat convention for note boundaries, relative/absolute step-pitch automation ticks, and stepped tempo positions. Measure-indexed time signatures, lyric/phoneme inclusion switches, merged-track behavior, linear/voiceless pitch omission rules, import behavior, and all other exporters are unchanged.
+
+**Validation.** The focused scaling regression passed. The concentrated backend regression across `test_ufdata.py`, vocal UFDATA arrangement import, score-file batch import, mixed batch import, and score-range export passed **23/23**, covering API/CLI/MCP round trips and malformed-input atomicity. Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No frontend code changed.
+
+**Remaining truth boundary.** This proves fixed-resolution timing compatibility structurally. UtaFormatix/OpenUtau host ingestion of the exact non-480-origin file has not been manually re-run in this slice; prior host evidence remains limited to the formats and cases documented elsewhere in the matrix. Rounding to integer UFDATA ticks can introduce sub-tick error for unusual source PPQ values, but that is inherent to the public integer format and is deterministic.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete.
