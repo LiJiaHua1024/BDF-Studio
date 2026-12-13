@@ -108,6 +108,7 @@ export default function SubWindowApp(props: Props) {
   }, [])
 
   const desktopProjectSyncProbeRef = useRef<Promise<boolean> | null>(null)
+  const desktopProjectReportChainRef = useRef<Promise<void>>(Promise.resolve())
   const desktopProjectSyncEnabled = useCallback(() => {
     if (!isDesktopWebView()) return Promise.resolve(false)
     if (!desktopProjectSyncProbeRef.current) {
@@ -119,9 +120,13 @@ export default function SubWindowApp(props: Props) {
   }, [])
 
   const reportDesktopProject = useCallback((projectId: string) => {
-    void desktopProjectSyncEnabled().then(enabled => (
-      enabled ? api.updateDesktopWindowProject(props.kind, projectId).catch(() => undefined) : undefined
-    ))
+    const runReport = async () => {
+      const enabled = await desktopProjectSyncEnabled()
+      if (!enabled) return
+      await api.updateDesktopWindowProject(props.kind, projectId).catch(() => undefined)
+    }
+    const chained = desktopProjectReportChainRef.current.then(runReport, runReport)
+    desktopProjectReportChainRef.current = chained.then(() => undefined, () => undefined)
   }, [desktopProjectSyncEnabled, props.kind])
 
   const loadProjectById = useCallback(async (preferredId?: string | null) => {

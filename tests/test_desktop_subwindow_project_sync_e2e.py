@@ -367,3 +367,192 @@ def test_latest_project_switch_wins_over_slower_stale_subwindow_load(tmp_path):
             server.wait(timeout=5)
         except subprocess.TimeoutExpired:
             server.kill()
+
+
+ORDERED_REPORT_SERVER = r"""
+from types import SimpleNamespace
+import sys
+import time
+
+from openace.core.desktop_state import DesktopStateStore
+from openace.desktop import DesktopWindowManager
+from openace.server import app as server_app
+
+
+class EventSlot:
+    def __init__(self):
+        self.handlers = []
+
+    def __iadd__(self, handler):
+        self.handlers.append(handler)
+        return self
+
+
+class FakeWindow:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        self.url = kwargs.get("url", "")
+        self.x = kwargs.get("x")
+        self.y = kwargs.get("y")
+        self.width = kwargs.get("width")
+        self.height = kwargs.get("height")
+        self.maximized = bool(kwargs.get("maximized", False))
+        self.minimized = False
+        self.native = None
+        self.events = SimpleNamespace(
+            closing=EventSlot(),
+            closed=EventSlot(),
+            shown=EventSlot(),
+            moved=EventSlot(),
+            resized=EventSlot(),
+            maximized=EventSlot(),
+            restored=EventSlot(),
+            minimized=EventSlot(),
+        )
+
+    def load_url(self, url):
+        self.url = url
+
+    def destroy(self):
+        pass
+
+
+class FakeWebView:
+    def create_window(self, **kwargs):
+        return FakeWindow(**kwargs)
+
+
+class DelayedProjectSyncManager(DesktopWindowManager):
+    def __init__(self, *args, slow_project_id="", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.slow_project_id = slow_project_id
+
+    def record_window_project(self, kind, project_id):
+        if project_id == self.slow_project_id:
+            time.sleep(0.8)
+        return super().record_window_project(kind, project_id)
+
+
+base_url, state_path, project_id, port, slow_project_id = sys.argv[1:6]
+manager = DelayedProjectSyncManager(
+    base_url,
+    server_app.event_bus,
+    webview_module=FakeWebView(),
+    state_store=DesktopStateStore(state_path, debounce_seconds=0),
+    slow_project_id=slow_project_id,
+)
+manager.open_window("mixer", project_id=project_id)
+server_app.set_desktop_window_manager(manager)
+server_app.run(["--host", "127.0.0.1", "--port", port])
+"""
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_latest_project_association_report_wins_over_slower_stale_post(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    store = ProjectStore(tmp_path / "data" / "projects")
+    initial = _save_project(store, "Report Initial", "AAAA report initial")
+    slow = _save_project(store, "Report Slow", "BBBB report slow")
+    latest = _save_project(store, "Report Latest", "CCCC report latest")
+    state_path = tmp_path / "data" / "desktop_state.json"
+    script = tmp_path / "ordered_report_server.py"
+    script.write_text(ORDERED_REPORT_SERVER, encoding="utf-8")
+
+    port = _free_port()
+    base = f"http://127.0.0.1:{port}"
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen(
+        [sys.executable, str(script), base, str(state_path), initial.id, str(port), slow.id],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    browser = None
+    try:
+        _wait_health(base)
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if state_path.exists() and json.loads(state_path.read_text(encoding="utf-8"))["subwindows"]["mixer"].get("project_id") == initial.id:
+                break
+            time.sleep(0.05)
+
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                executable_path=str(chrome),
+                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
+            )
+            try:
+                page = browser.new_page(viewport={"width": 980, "height": 580})
+                reported_projects: list[str] = []
+
+                def capture_project_report(request):
+                    if request.method != "POST" or "/api/desktop/windows/project" not in request.url:
+                        return
+                    try:
+                        payload = request.post_data_json
+                    except Exception:
+                        payload = {}
+                    if payload.get("project_id"):
+                        reported_projects.append(payload["project_id"])
+
+                page.on("request", capture_project_report)
+                page.goto(f"{base}/?desktop=1&window=mixer&project={initial.id}", wait_until="networkidle")
+                page.wait_for_selector(".oa-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
+                assert "AAAA report initial" in page.locator(".oa-subwindow-mixer").inner_text()
+
+                def wait_for_report(project_id: str, timeout_seconds: float = 5) -> None:
+                    deadline = time.time() + timeout_seconds
+                    while time.time() < deadline:
+                        if project_id in reported_projects:
+                            return
+                        page.wait_for_timeout(25)
+                    raise AssertionError(f"project report was not emitted for {project_id}: {reported_projects}")
+
+                page.evaluate(
+                    """(projectId) => {
+                      const channel = new BroadcastChannel('openace-studio-sync')
+                      channel.postMessage({ type: 'project_switch', projectId })
+                      channel.close()
+                    }""",
+                    slow.id,
+                )
+                wait_for_report(slow.id)
+                page.evaluate(
+                    """(projectId) => {
+                      const channel = new BroadcastChannel('openace-studio-sync')
+                      channel.postMessage({ type: 'project_switch', projectId })
+                      channel.close()
+                    }""",
+                    latest.id,
+                )
+                page.wait_for_function(
+                    """() => (document.querySelector('.oa-subwindow-mixer')?.textContent || '').includes('CCCC report latest')""",
+                    timeout=5000,
+                )
+                wait_for_report(latest.id)
+                page.wait_for_timeout(1100)
+
+                persisted = json.loads(state_path.read_text(encoding="utf-8"))
+                assert persisted["subwindows"]["mixer"]["project_id"] == latest.id
+                assert "CCCC report latest" in page.locator(".oa-subwindow-mixer").inner_text()
+                page.close()
+            finally:
+                browser.close()
+                browser = None
+    finally:
+        if browser is not None:
+            browser.close()
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()

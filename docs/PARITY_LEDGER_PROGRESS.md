@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-026 implementation specification — valid rapid project-association reports can be applied out of order (2026-12-14)
+
+**Dimension.** M6 dimension 9: desktop WebView subwindow project linkage and state restoration.
+
+**Observed defect.** M6-023 made stale project *loads* inert, and M6-025 made association writes atomic with close. However each adopted project still triggers an independent fire-and-forget `POST /api/desktop/windows/project`. If project B is validly adopted and then the user quickly switches to project C, B's POST can remain in flight while C's POST completes; when B's slower response path finishes, the desktop manager persists B as the subwindow's project even though the live window ends on C. On the next native-shell launch the restored subwindow can therefore reopen the wrong project. This is distinct from the M6-023 renderer adoption race: both B and C are legitimate adopted states, so load-generation invalidation cannot help.
+
+**Expected bounded behavior.** Project-association reports emitted by one subwindow instance must be applied in emission order, or older reports must become inert once a newer report has been emitted. A delayed B report must not overwrite a later C report. Reporting must remain best-effort and must not block project loading or the UI; failure of one report must not permanently poison later reports. Close/lifecycle ordering from M6-025, browser popup semantics, and restoration fallback behavior must remain unchanged.
+
+**Failing-first evidence plan.** Add a production-browser/fake-native integration regression whose manager delays the B association write but not the C write. Open a Mixer, switch B then C through the real BroadcastChannel, observe both real frontend POSTs, wait beyond the B delay, and assert the state file finally stores C. Before repair the delayed B write is expected to finish last and incorrectly persist B.
+
+**Fix / validation / rollback.** Prefer a small frontend report-ordering chain because exactly one native subwindow instance exists per kind; ensure errors are contained so a failed report does not block subsequent attempts. Do not serialize visible project loads, add user-facing latency, or change backend lifecycle semantics. Validate the focused production-browser regression, existing project-sync and desktop chrome regressions, desktop shell/state regressions, frontend node/type/build gates, Ruff, diff hygiene, and artifact cleanliness. Rollback is the bounded frontend/test/ledger diff.
+
 ## M6-025 implementation specification — project-association sync can resurrect a closing subwindow (2026-12-14)
 
 **Dimension.** M6 dimension 9: desktop WebView subwindow lifecycle, persisted state truthfulness, and error recovery.
@@ -1366,6 +1378,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This proves manager/store ordering with a controlled fake-native thread interleaving, not a physical Windows WebView2 concurrency injection. It does not order two project-association writes against each other when both are legitimately emitted for a still-open window; rapid valid project-switch report ordering remains a separate audit candidate.
 
+## M6-026 completion evidence — latest valid project-association report survives slower older posts (2026-12-14)
+
+**Failure-first evidence.** The production-browser/fake-native regression opened a Mixer on project A, switched to B and then C through the real BroadcastChannel, and delayed only B's manager-side association write by 0.8s. Both real frontend POSTs were observed. Before repair C was written first but the delayed B write finished afterward, leaving `desktop_state.json` with B rather than the visible latest project C; the regression failed on the persisted project-id assertion.
+
+**Implemented fix.** `SubWindowApp` now chains desktop project-association reports per subwindow instance. Each report remains asynchronous and best-effort, but a later report is not sent until the earlier report attempt settles; report failures are contained inside the chain so they do not poison subsequent reports or project loading. Visible project loading remains generation-protected rather than serialized, backend lifecycle atomicity remains unchanged, and no backend product contract changed.
+
+**Validation.** The focused delayed-report regression passed on the final production build. The complete focused subwindow project-sync file plus existing desktop chrome browser regression passed **12/12**. The concentrated desktop backend suite `tests/test_desktop_state.py` plus `tests/test_desktop_shell.py` passed **46/46**. Frontend node tests passed **104/104**, TypeScript passed, and the production build succeeded (`dist/assets/index-DdPfVb96.js`). Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** Ordering is guaranteed for reports emitted by one subwindow instance, which matches the native shell's one-window-per-kind invariant. It is not a multi-writer consensus protocol for manually duplicated desktop-shaped browser tabs. A stuck loopback report can delay later best-effort reports in that instance, but it does not block project loading, playback, or visible UI interaction.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete.
