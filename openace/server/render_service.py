@@ -257,6 +257,38 @@ def clip_timeline_span_seconds(project: Project, clip: AudioClip) -> tuple[float
     return start_s, start_s + duration_s
 
 
+def clip_visible_source_span_seconds(project: Project, clip: AudioClip) -> tuple[float, float]:
+    """Return the source-file seconds currently exposed by one arrangement clip."""
+    clip_start, clip_end = clip_timeline_span_seconds(project, clip)
+    offset = clip_source_offset_seconds(project, clip)
+    return offset, offset + max(0.0, clip_end - clip_start)
+
+
+def job_completion_arrangement_start(project: Project, job: RenderJob) -> int:
+    """Choose truthful output placement after asynchronous project drift.
+
+    A pure arrangement move may be followed only while the clip still exposes the
+    exact source-media span captured when the job was created. Trims/slips change
+    that span, so generated audio must remain at the generation-time arrangement
+    anchor instead of being shifted into misalignment.
+    """
+    original_start = int(job.arrangement_start_ticks or 0)
+    if not job.clip_id:
+        return original_start
+    _, source_clip = find_clip(project, job.clip_id)
+    if source_clip is None:
+        return original_start
+    if job.source_start_s is None or job.source_end_s is None:
+        return int(source_clip.start_ticks)
+    captured_start = float(job.source_start_s)
+    captured_end = float(job.source_end_s)
+    current_start, current_end = clip_visible_source_span_seconds(project, source_clip)
+    tolerance_s = 0.002
+    if abs(current_start - captured_start) <= tolerance_s and abs(current_end - captured_end) <= tolerance_s:
+        return int(source_clip.start_ticks)
+    return original_start
+
+
 def inherit_extracted_stem_timing(project: Project, source_clip: AudioClip | None, generated_clip: AudioClip, source_start_s: float | None, source_end_s: float | None) -> None:
     """Rebase source tempo/beat evidence into an extracted stem without copying warp state."""
     if source_clip is None:
@@ -320,12 +352,10 @@ def resolve_vocal2bgm_source(project: Project, source_audio: str | None, track_i
         return track.render_path, 0, None, None, None
 
     def anchored_clip(clip: AudioClip) -> tuple[str, int, float, float, str]:
-        clip_start, clip_end = clip_timeline_span_seconds(project, clip)
-        offset = clip_source_offset_seconds(project, clip)
-        visible = max(0.0, clip_end - clip_start)
-        if visible <= 0:
+        visible_start, visible_end = clip_visible_source_span_seconds(project, clip)
+        if visible_end <= visible_start:
             raise ValueError("Vocal2BGM source clip has no visible audio duration")
-        return clip.path, clip.start_ticks, offset, offset + visible, clip.id
+        return clip.path, clip.start_ticks, visible_start, visible_end, clip.id
 
     if clip_id:
         _, clip = find_clip(project, clip_id)
@@ -347,12 +377,10 @@ def resolve_vocal2bgm_source(project: Project, source_audio: str | None, track_i
 def resolve_project_audio_source(project: Project, source_audio: str | None, clip_id: str | None, operation: str) -> tuple[str, int, float | None, float | None, str | None]:
     """Resolve a project audio input clip without inventing arrangement context."""
     def anchored_clip(clip: AudioClip) -> tuple[str, int, float, float, str]:
-        clip_start, clip_end = clip_timeline_span_seconds(project, clip)
-        offset = clip_source_offset_seconds(project, clip)
-        visible = max(0.0, clip_end - clip_start)
-        if visible <= 0:
+        visible_start, visible_end = clip_visible_source_span_seconds(project, clip)
+        if visible_end <= visible_start:
             raise ValueError(f"{operation} source clip has no visible audio duration")
-        return clip.path, clip.start_ticks, offset, offset + visible, clip.id
+        return clip.path, clip.start_ticks, visible_start, visible_end, clip.id
 
     if clip_id:
         _, clip = find_clip(project, clip_id)
@@ -2600,12 +2628,11 @@ class RenderService:
                 repaint_parent.render_path = str(wav)
                 repaint_parent.render_revision += 1
             else:
-                arrangement_start_ticks = job.arrangement_start_ticks or 0
                 selection_anchored_layer = job.mode == RenderMode.INSTRUMENT_LAYER and job.end_s is not None and float(job.end_s) != -1.0
-                if job.clip_id and not selection_anchored_layer:
-                    _, source_clip = find_clip(completion_project, job.clip_id)
-                    if source_clip is not None:
-                        arrangement_start_ticks = source_clip.start_ticks
+                if selection_anchored_layer:
+                    arrangement_start_ticks = job.arrangement_start_ticks or 0
+                else:
+                    arrangement_start_ticks = job_completion_arrangement_start(completion_project, job)
                 duration_ticks = completion_project.seconds_to_ticks_from(arrangement_start_ticks, generated_duration_seconds) if sr else None
                 if existing_generated_clip is None:
                     if job.mode == RenderMode.TEXT2MUSIC:
@@ -2730,11 +2757,7 @@ class RenderService:
             self.raise_if_cancelled(job_id)
             source_name = Path(source_audio).stem or "source"
             completion_project = self.store.get(project.id)
-            arrangement_start_ticks = job.arrangement_start_ticks or 0
-            if job.clip_id:
-                _, source_clip = find_clip(completion_project, job.clip_id)
-                if source_clip is not None:
-                    arrangement_start_ticks = source_clip.start_ticks
+            arrangement_start_ticks = job_completion_arrangement_start(completion_project, job)
             integrated = job_created_clips(completion_project, job.id)
             existing_vocal = next(((track, clip) for track, clip in integrated if clip.label == "Separated vocal"), None)
             existing_accompaniment = next(((track, clip) for track, clip in integrated if clip.label == "Separated instrumental"), None)
@@ -2854,11 +2877,7 @@ class RenderService:
                 lyric_error = str(exc)
 
             completion_project = self.store.get(project.id)
-            arrangement_start_ticks = job.arrangement_start_ticks or 0
-            if job.clip_id:
-                _, source_clip = find_clip(completion_project, job.clip_id)
-                if source_clip is not None:
-                    arrangement_start_ticks = source_clip.start_ticks
+            arrangement_start_ticks = job_completion_arrangement_start(completion_project, job)
             editable_track = None
             editable_error = None
             try:

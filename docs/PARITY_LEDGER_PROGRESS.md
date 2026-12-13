@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-017 implementation specification — source-clip edits can misalign completed AI integration (2026-12-13)
+
+**Dimension.** M6 dimension 7: AI generation/render-job workflow and result placement truthfulness.
+
+**Observed defect.** Vocal2BGM/instrument-layer/extract-stem/cover completion, stem separation, and SVC conversion capture the exact visible source-media segment when the job is created. During completion they nevertheless replace the job's original arrangement anchor with the source clip's *current* start whenever the clip still exists. If the user left-trims, right-trims, slips, or otherwise changes which source seconds the clip represents while the job is rendering, the generated output still corresponds to the original immutable segment but is shifted to the edited clip start. The first generated samples therefore land at the wrong musical time. Deleting the clip already falls back to the original job anchor, so the trim behavior is also internally inconsistent.
+
+**Expected bounded behavior.** Completion may follow a pure arrangement move only while the clip still represents the same visible source-media span captured at job creation. If that source span changed, or the clip disappeared, the output must remain at the generation-time arrangement anchor rather than pretending it represents the edited clip segment. This is non-destructive immutable-input semantics; it does not reject the job or roll back user edits, and it does not attempt destructive replacement validation (which belongs to Music Enhancer replacement). Pure moves, redo/undo arrangement editing, recovery idempotence, tempo-aware duration conversion, cancellation boundaries, and transcription behavior remain unchanged.
+
+**Failing-first evidence plan.** Add a deterministic fixture separation regression: create a job anchored to a two-second clip at tick zero, then left-trim the stored clip by half a second before completion. Correct immutable-input placement remains at tick zero because the generated first sample came from the original clip start. Before repair the integrated vocal/instrumental clips must incorrectly start at the post-trim tick. Use the same helper for SVC and the generic music-integration modes; direct static audit establishes they share the defect shape even where one focused regression is sufficient.
+
+**Fix / validation / rollback.** Centralize completion anchoring in render service: re-resolve the current clip source span and follow the current start only when it still matches the job's captured `source_start_s`/`source_end_s` within a small decode/conversion tolerance; otherwise use the generation-time `arrangement_start_ticks`. Validate focused separation evidence, generic music integration where practical, tempo alignment, cancellation/recovery/completion-merge regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the render-service/test/ledger diff.
+
 ## M6-016 implementation specification — MIDI-DDSP cancellation boundary missing before adoption (2026-12-13)
 
 **Dimension.** M6 dimension 7: AI render-job workflow, retry/cancel/recovery/state truthfulness.
@@ -1168,6 +1180,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This closes the missing pre-adoption cancellation boundary for MIDI-DDSP. It does not make MIDI-DDSP itself locally installed in production; availability remains truthful and optional. Cancellation during the atomic save still follows the commit-wins boundary rather than attempting impossible rollback.
 
+## M6-017 completion evidence — AI integration stays aligned when source clips are edited (2026-12-13)
+
+**Failure-first evidence.** The deterministic fixture regression created separation input from a two-second clip at tick zero, then left-trimmed that clip by half a second before completion. Before repair both job-created output clips were integrated at tick `480` instead of the truthful generation-time anchor tick `0`; the assertion failed exactly as `{480} == {0}`.
+
+**Implemented fix.** Render completion now centralizes source-anchor selection. Vocal2BGM/instrument-layer/extract-stem/cover, stem separation, and SVC may follow a pure arrangement move only while the source clip still exposes the same source-file span captured at job creation. If trimming/slipping changes that span, or the clip disappears, output remains at the generation-time arrangement anchor. Source-span resolution itself is unchanged and is now shared by the input resolvers; repaint remains exempt because it preserves target geometry rather than creating a newly placed clip. Music Enhancer replacement's stricter destructive-drift validation is unchanged.
+
+**Validation.** The trimmed-source regression passed, and a positive control proved a pure arrangement move still places both outputs at the moved tick. Focused tempo/alignment regression passed **4/4**. The broader final backend suite across tempo alignment, cancellation, completion merge, progress, queue, sound/speech generation, Add a Layer, enhancer versions, render fingerprints, restart recovery, and AI instruments passed **84 passed, 1 environment-dependent skip, 0 failures** on the final product code. Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No frontend code changed.
+
+**Remaining truth boundary.** Fixture evidence proves orchestration and placement, not neural output quality. A pure move across a tempo-map boundary may conservatively fall back to the original anchor if OpenACE's tick-based source-span conversion no longer proves the source span unchanged; that is preferable to silently misaligning immutable generated audio. This item does not attempt to reinterpret or roll back user edits made while a job is running.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete.

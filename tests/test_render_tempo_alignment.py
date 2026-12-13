@@ -1,9 +1,10 @@
 import asyncio
 
 import numpy as np
+import pytest
 import soundfile as sf
 
-from openace.core.models import AudioClip, RenderMode, TempoPoint, Track, TrackType
+from openace.core.models import AudioClip, RenderJobStatus, RenderMode, TempoPoint, Track, TrackType
 from openace.core.project_store import ProjectStore
 from openace.server.render_service import RenderService
 
@@ -64,3 +65,62 @@ def test_fixture_svc_duration_uses_tempo_at_arrangement_start(tmp_path, monkeypa
     assert len(converted) == 1
     assert converted[0].start_ticks == 960
     assert converted[0].duration_ticks == 480
+
+
+def test_fixture_separation_does_not_follow_trimmed_source_span(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    service = RenderService(store, tmp_path / "renders")
+    project = store.create("separation immutable source span")
+    track = project.add_track(Track(name="Source", type=TrackType.AUDIO))
+    source = tmp_path / "source.wav"
+    sr = 8000
+    t = np.arange(sr * 2, dtype=np.float32) / sr
+    sf.write(source, (np.sin(2 * np.pi * 220 * t) * 0.2).astype(np.float32), sr)
+    track.clips.append(AudioClip(path=str(source), start_ticks=0, offset_ticks=0, duration_ticks=1920))
+    store.save(project)
+
+    job = service.create_job(project.id, RenderMode.SEPARATE, source_audio=str(source), clip_id=track.clips[0].id)
+    assert job.arrangement_start_ticks == 0
+    assert job.source_start_s == pytest.approx(0.0)
+    assert job.source_end_s == pytest.approx(2.0)
+
+    edited = store.get(project.id)
+    edited_clip = edited.track(track.id).clips[0]
+    edited_clip.start_ticks += 480
+    edited_clip.offset_ticks += 480
+    edited_clip.duration_ticks -= 480
+    store.save(edited)
+
+    finished = asyncio.run(service.run_separation(job.id, str(source)))
+    assert finished.status == RenderJobStatus.COMPLETED, finished.error
+    completed_project = store.get(project.id)
+    output_clips = [clip for item in completed_project.tracks for clip in item.clips if clip.created_by_job_id == job.id]
+    assert output_clips
+    assert {clip.start_ticks for clip in output_clips} == {0}
+
+
+def test_fixture_separation_follows_pure_source_clip_move(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    service = RenderService(store, tmp_path / "renders")
+    project = store.create("separation pure move")
+    track = project.add_track(Track(name="Source", type=TrackType.AUDIO))
+    source = tmp_path / "source.wav"
+    sr = 8000
+    t = np.arange(sr * 2, dtype=np.float32) / sr
+    sf.write(source, (np.sin(2 * np.pi * 220 * t) * 0.2).astype(np.float32), sr)
+    track.clips.append(AudioClip(path=str(source), start_ticks=0, offset_ticks=0, duration_ticks=1920))
+    store.save(project)
+
+    job = service.create_job(project.id, RenderMode.SEPARATE, source_audio=str(source), clip_id=track.clips[0].id)
+    edited = store.get(project.id)
+    edited.track(track.id).clips[0].start_ticks = 960
+    store.save(edited)
+
+    finished = asyncio.run(service.run_separation(job.id, str(source)))
+    assert finished.status == RenderJobStatus.COMPLETED, finished.error
+    completed_project = store.get(project.id)
+    output_clips = [clip for item in completed_project.tracks for clip in item.clips if clip.created_by_job_id == job.id]
+    assert output_clips
+    assert {clip.start_ticks for clip in output_clips} == {960}
