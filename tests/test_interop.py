@@ -350,6 +350,21 @@ def test_ustx_scales_non480_project_ticks_to_openutau_resolution(tmp_path):
     assert part["duration"] == 960
 
 
+def test_ustx_part_duration_uses_project_bars_before_fixed480_alignment(tmp_path):
+    from openace.core.editing import set_signature_map
+
+    project = sample_project()
+    project.ppq = 240
+    set_signature_map(project, None, [{"bar": 1, "numerator": 3, "denominator": 4}])
+    track = project.tracks[0]
+    track.notes = [Note(start_ticks=0, duration_ticks=841, pitch=60, lyric="你")]
+
+    data = yaml.safe_load(export_ustx(project, tmp_path / "variable-meter.ustx").read_text(encoding="utf-8"))
+    part = data["voice_parts"][0]
+    assert part["notes"][0]["position"] == 0
+    assert part["notes"][0]["duration"] == 1682
+    assert part["duration"] == 1920
+
 def test_svp_is_json_with_notes_and_render_config(tmp_path):
     path = export_svp(sample_project(), tmp_path / "song.svp")
     data = json.loads(path.read_text(encoding="utf-8"))

@@ -60,15 +60,16 @@ def _track_volume_db(volume: float) -> float:
     return round(max(-24.0, min(12.0, 20.0 * math.log10(volume))), 3)
 
 
-def _part_duration(project: Project, max_end_tick: int) -> int:
+def _part_duration(project: Project, max_end_tick: int, tick_scale: float) -> int:
     """Return the minimum beat-aligned UVoicePart duration in OpenUtau's fixed 480 PPQ."""
-    last_occupied_tick = max(0, max_end_tick - 1)
-    bar = project.bar_at_tick(last_occupied_tick)
+    last_fixed_tick = max(0, max_end_tick - 1)
+    project_tick = max(0, int(math.floor((last_fixed_tick / tick_scale) + 1e-7)))
+    bar = project.bar_at_tick(project_tick)
     signature = project.signature_at_bar(bar)
     ticks_per_beat = 480 * 4 / signature.denominator
-    bar_start = project.ticks_for_bar(bar)
-    beat = int((last_occupied_tick - bar_start) // ticks_per_beat)
-    return int(round(bar_start + ((beat + 1) * ticks_per_beat)))
+    bar_start_fixed = project.ticks_for_bar(bar) * tick_scale
+    beat = int(math.floor(((last_fixed_tick - bar_start_fixed) / ticks_per_beat) + 1e-7))
+    return int(round(bar_start_fixed + ((beat + 1) * ticks_per_beat)))
 
 
 def _pitch_data(note: Note, previous_note: Note | None = None) -> list[dict[str, float | str]]:
@@ -219,14 +220,20 @@ def export_ustx(project: Project, output_path: Path) -> Path:
                 ],
             }
             notes.append(item)
-        max_end = max((int(round(note.end_ticks * tick_scale)) for note in sorted_notes), default=480)
+        max_end = max(
+            (
+                int(round(note.start_ticks * tick_scale)) + max(1, int(round(note.duration_ticks * tick_scale)))
+                for note in sorted_notes
+            ),
+            default=480,
+        )
         voice_parts.append(
             {
                 "name": track.name,
                 "comment": f"OpenACE voice_id: {track.voice_id}",
                 "track_no": index,
                 "position": 0,
-                "duration": _part_duration(project, max_end),
+                "duration": _part_duration(project, max_end, tick_scale),
                 "notes": notes,
                 "curves": _part_curves(track, tick_scale),
                 "masked_curves": [],

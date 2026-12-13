@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-021 implementation specification — USTX voice-part duration mixes fixed and project tick domains (2026-12-13)
+
+**Dimension.** M6 dimension 8: USTX score export compatibility under non-default project resolution and variable meter.
+
+**Observed defect.** `export_ustx` correctly scales note positions/durations, automation curves, and tempo positions into OpenUtau's fixed 480-PPQ domain. `_part_duration`, however, receives an already scaled fixed-domain note end but then passes it directly to `project.bar_at_tick()` and uses unscaled `project.ticks_for_bar()` results as if they were fixed-domain positions. Constant 4/4 projects often hide the mismatch because two scaling errors cancel; with non-480 PPQ and variable measure lengths the exported `UVoicePart.duration` can land on the wrong host beat/measure grid. A concrete 240-PPQ project with 4/4 in measure zero and 3/4 afterward, containing a note ending at project tick 841 (fixed-domain end 1682), currently yields duration 2160 instead of the correct first fixed 4/4 measure boundary 1920.
+
+**Expected bounded behavior.** Voice-part duration calculation must perform measure lookup in the project's native tick domain, then convert measure starts into fixed 480 output ticks before beat alignment. The result must be the minimum host beat-aligned duration that contains the actual exported note end. Correct constant-meter behavior, note positions/durations, wave parts, curves, tempo/signature events, and host-validated ordinary USTX export semantics must remain unchanged.
+
+**Failing-first evidence plan.** Add the concrete 240-PPQ variable-meter regression and assert `duration == 1920`. Before repair the exporter must emit 2160, proving the domain mixture rather than a rounding-only difference.
+
+**Fix / validation / rollback.** Refactor `_part_duration` to accept the unscaled project-domain note end plus tick scale (or equivalently convert domains explicitly in one place). Do not alter note scaling, pitch/vibrato/phoneme serialization, wave-part semantics, importer behavior, or other exporters. Validate focused USTX scaling evidence, interop/tempo/time-signature/score-range regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the small USTX exporter/test/ledger diff.
+
 ## M6-020 implementation specification — UFDATA export does not convert non-480 project ticks (2026-12-13)
 
 **Dimension.** M6 dimension 8: score export compatibility and musical timing truthfulness.
@@ -1256,6 +1268,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This proves fixed-resolution timing compatibility structurally. UtaFormatix/OpenUtau host ingestion of the exact non-480-origin file has not been manually re-run in this slice; prior host evidence remains limited to the formats and cases documented elsewhere in the matrix. Rounding to integer UFDATA ticks can introduce sub-tick error for unusual source PPQ values, but that is inherent to the public integer format and is deterministic.
 
+## M6-021 completion evidence — USTX voice-part durations respect project measures before host alignment (2026-12-13)
+
+**Failure-first evidence.** The focused 240-PPQ variable-meter regression failed exactly as predicted: a note ending at project tick 841 (exported fixed-domain duration end 1682) produced `UVoicePart.duration == 2160` instead of the correct first 4/4 measure boundary `1920` after a 4/4→3/4 signature map was installed.
+
+**Implemented fix.** Voice-part duration calculation now treats the note end as fixed OpenUtau output coordinates, explicitly converts that position back through the tick scale only for project measure lookup, converts the located measure start back into fixed output ticks, and then chooses the minimum containing host beat boundary. The maximum end is derived from the actually exported rounded note position plus duration rather than an independently rounded theoretical end. Note/curve/tempo scaling, wave-part serialization, pitch/vibrato/phoneme output, USTX import, and all other exporters are unchanged.
+
+**Validation.** The focused variable-meter regression and the pre-existing non-480 scaling regression passed. An additional local cross-check compared the implementation against an independent direct scaled-measure-boundary scan across five PPQ/signature combinations and 1,715 fixed end positions per case with zero mismatches and no duration shorter than its note end. The final concentrated score regression across `test_interop.py`, `test_tempo_map.py`, `test_time_signature.py`, `test_score_range_export.py`, and `test_ufdata.py` collected 67 tests and finished with **66 passed, 1 environment-dependent skip, 0 failures** using the validation-only static ffmpeg pair. Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No frontend code changed.
+
+**Remaining truth boundary.** This strengthens structural timing compatibility; it is not a new OpenUtau host-open pass. USTX wave-part representation remains constrained by OpenUtau's lack of a disabled-clip field, and fixed integer host ticks can still require deterministic nearest-tick rounding for unusual source resolutions.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete.
