@@ -104,6 +104,7 @@ from openace.core.models import (
     Note,
     RenderMode,
     Track,
+    TrackType,
     WarpMarker,
     effective_note_language,
     new_id,
@@ -711,9 +712,14 @@ def create_ai_instrument(project_id: str, instrument_name: str, name: str = "") 
     return dumps(track.model_dump(mode="json"))
 
 
-def add_track(project_id: str, name: str, language: str = "zh") -> str:
+def add_track(project_id: str, name: str, language: str = "zh", track_type: str = "vocal") -> str:
     project = store.get(project_id)
-    track = project.add_track(Track(name=name, language=language))
+    try:
+        typed = TrackType(str(track_type or "vocal"))
+    except ValueError as exc:
+        choices = ", ".join(item.value for item in TrackType)
+        raise ValueError(f"unsupported track type '{track_type}'; choose one of: {choices}") from exc
+    track = project.add_track(Track(name=name, type=typed, language=language))
     store.save(project)
     notify_web(project)
     return dumps(track.model_dump(mode="json"))

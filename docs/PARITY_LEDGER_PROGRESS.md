@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-037 implementation specification — MCP cannot create typed tracks (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity and automation-agent usability.
+
+**Observed defect.** REST `POST /tracks` accepts the typed CreateTrack request and CLI `add-track --type` exposes every TrackType. MCP `add_track` accepts only name/language and constructs an untyped default Track, so it always creates a vocal track. An automation agent cannot create an empty audio/accompaniment track through MCP even though this is a basic workstation/REST/CLI capability; dedicated MIDI/AI-instrument helpers do not cover audio tracks.
+
+**Expected bounded behavior.** MCP `add_track` accepts optional `track_type` defaulting to `vocal`, validates it against the real TrackType enum without silent coercion, creates the same typed track as REST/CLI, persists/notifies once, and rejects unsupported types loudly without mutation. Existing callers that omit the parameter remain compatible.
+
+**Failing-first evidence plan.** Add an MCP stdio contract regression that creates audio and MIDI tracks through `add_track`, verifies exact persisted types through `get_project`, and rejects an invalid type non-mutationally. Before repair the `track_type` argument is not in the tool schema and the call errors before product logic, proving surface absence.
+
+**Fix / validation / rollback.** Add the optional enum validation parameter only; do not change REST/CLI track semantics or dedicated MIDI/AI helpers. Validate focused MCP contract plus CLI/MCP/project regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the MCP/test/ledger diff.
+
 ## M6-036 implementation specification — externally generated sounds do not invalidate open pools (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1608,6 +1620,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This closes pool-entry creation invalidation for first-party server/CLI/MCP generation. A third party writing pool files directly outside the supported cores remains outside the synchronization contract. Browser evidence is Linux Chromium/fake-native desktop scope, not physical Windows WebView2.
 
+## M6-037 completion evidence — MCP typed track creation (2026-12-14)
+
+**Failure-first evidence.** Before repair, calling MCP `add_track` with `track_type: "audio"` did not fail schema validation; the argument was silently irrelevant and the returned/persisted track was exactly `vocal` instead of `audio`, proving real semantic drift rather than a documentation-only mismatch.
+
+**Implemented fix.** MCP `add_track` now accepts optional `track_type` defaulting to `vocal`, validates against the real TrackType enum with loud unsupported-type errors, and constructs/persists/notifies the same typed track as REST/CLI. Existing callers that omit the parameter remain compatible.
+
+**Validation.** The focused MCP stdio contract passed **1/1**: audio and MIDI tracks round-tripped exactly through `get_project`, and an invalid type failed without mutating track count. Regression passed **17/17** across the focused contract, MCP stdio/HTTP, and CLI editing. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** Typed creation does not bypass domain-specific invariants handled by dedicated MIDI/AI-instrument helpers; it only exposes the same generic empty-track atom already present in REST/CLI.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete.
