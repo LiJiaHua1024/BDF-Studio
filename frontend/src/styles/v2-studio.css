@@ -3813,6 +3813,11 @@
   flex-direction: column;
   gap: 7px;
   box-sizing: border-box;
+  pointer-events: none;
+}
+
+.oa-setup-nudge button {
+  pointer-events: auto;
 }
 
 .oa-setup-nudge-head {

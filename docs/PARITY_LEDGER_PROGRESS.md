@@ -1014,6 +1014,20 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This slice covers static source-track pan only. It does not redesign mix automation lane ranges or add a broad schema hardening pass for every expressive automation field; that remains an explicitly bounded audit question rather than claimed parity. Browser evidence does not measure physical audio-device output or ACE proprietary panner taper beyond the already documented WebAudio-style law.
 
+## M6-011 implementation specification — setup nudge must not intercept workspace clicks (2026-12-13)
+
+**Dimension.** M6 dimension 1/7 cross-cutting cold-start, onboarding, and AI-workflow usability (discovered while auditing dimension 6 regressions).
+
+**Observed defect.** On a fresh install without the AI vocal engine, OpenACE shows a non-modal `oa-setup-nudge` status card at the lower-right workspace edge. That card is informational and offers actions, but its container intercepts pointer events over underlying studio controls. In the existing production-browser automation clipboard regression, after reload the Paste button remained visible/enabled yet Playwright could not click it because the nudge container intercepted pointer events for more than 30 seconds. A user faces the same obstruction: a passive hint blocks an active editing control instead of yielding or being dismissed.
+
+**Root cause.** The nudge is rendered as a fixed full-pointer-hit-test card even though most of its body is passive text. Its placement overlaps the bottom automation/control region in the V2 workspace.
+
+**Expected bounded behavior.** Passive nudge text/container regions must not intercept clicks meant for the workspace beneath them. The explicit action buttons (`Install AI Vocal`, `Use Preview`) must remain real clickable controls and must still dismiss/route exactly as before. This slice does not redesign onboarding copy, engine installation, modal setup, keyboard focus behavior, or visual placement; it only restores truthful non-modal hit-testing.
+
+**Failing-first evidence plan.** Record the existing automation clipboard browser obstruction and add a focused production-browser hit-test proving that a passive point inside the nudge currently resolves to the nudge rather than the workspace beneath it. Then implement the minimal hit-test fix and verify both the focused probe and the previously blocked automation clipboard regression.
+
+**Fix / validation / rollback.** Use pointer-event semantics that make the passive container click-through while re-enabling hit-testing only on its explicit buttons. Validate production-browser onboarding/automation/mixer regressions, frontend Node/TypeScript/build, Ruff, diff hygiene, and artifact cleanliness. Rollback is the small CSS/test/ledger diff.
+
 ## M6-010 completion evidence — volume automation uses the absolute 0–2 gain domain (2026-12-13)
 
 **Failure-first evidence.** Before the fix, backend `set_automation_lane(..., "volume", value=1.2)` failed with `ValueError: volume values must be normalized in [0, 1]`. The new production-Chromium probe also failed exactly at the lane-domain assertion: drawing at the Volume lane maximum persisted `1.0` rather than the truthful track-gain ceiling `2.0`.
@@ -1024,6 +1038,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Regression truth boundary.** The existing `tests/test_vocal_automation_clipboard_e2e.py` did execute the new build but is currently blocked after reload by the non-modal `oa-setup-nudge` overlay intercepting its Paste button click. That is a reproducible independent onboarding/setup overlay defect, not evidence caused by this volume-domain patch and not counted as either green or product red for M6-010. It is ledgered separately as M6-011 rather than silently ignored.
 
+## M6-011 completion evidence — passive setup nudge no longer captures workspace clicks (2026-12-13)
+
+**Failure-first evidence.** Before the fix, the focused production-Chromium hit-test failed at the passive nudge header: `elementFromPoint` returned a `STRONG` inside `.oa-setup-nudge`, proving that passive text owned the hit. Independently, existing `tests/test_vocal_automation_clipboard_e2e.py` repeatedly timed out for 30 seconds because the visible/enabled Paste button was intercepted by `.oa-setup-nudge` after reload.
+
+**Implemented fix.** `frontend/src/styles/v2-studio.css` now makes the passive setup-nudge container click-through while explicitly restoring pointer hit-testing on its real action buttons. Onboarding copy, visual placement, install routing, dismissal state, keyboard/focus semantics, and all workspace layout are unchanged.
+
+**Validation.** New production-browser `tests/test_setup_nudge_e2e.py` passed **1/1**: passive hit-testing reaches the workspace underneath while `Use Preview` remains clickable and dismisses the nudge. Previously blocked production-browser `tests/test_vocal_automation_clipboard_e2e.py` passed **1/1**. Production-browser first-run/template regression `tests/test_first_run_welcome_e2e.py` passed **1/1**. Frontend Node suite passed **104/104**; TypeScript and production Vite build passed with final bundle `dist/assets/index-Ce7LMuIR.js`. Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No backend product code changed.
+
+**Remaining truth boundary.** This is a hit-testing repair, not a redesign of onboarding visual placement or a claim about real Windows/WebView2 pointer feel. The nudge may still visually overlap compact workspace regions until dismissed, but passive areas no longer consume clicks; explicit action buttons remain the only interactive parts.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete.

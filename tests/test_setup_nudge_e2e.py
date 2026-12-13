@@ -1,0 +1,91 @@
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from tests.browser_utils import default_browser_executable
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def unused_port():
+    import socket
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def wait_health(base):
+    end = time.time() + 10
+    while time.time() < end:
+        try:
+            if httpx.get(base + '/api/health', timeout=0.5).status_code == 200:
+                return
+        except Exception:
+            time.sleep(0.1)
+    raise RuntimeError('server did not start')
+
+
+@pytest.mark.skipif(not (ROOT / 'frontend/dist/index.html').exists(), reason='frontend production build required')
+def test_setup_nudge_passive_body_does_not_capture_workspace_clicks_browser(tmp_path):
+    playwright = pytest.importorskip('playwright.sync_api')
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip('system Chrome not available')
+
+    port = unused_port()
+    env = os.environ.copy()
+    env['OPENACE_DATA_DIR'] = str(tmp_path / 'data')
+    env['OPENACE_PORT'] = str(port)
+    server = subprocess.Popen([sys.executable, '-m', 'openace.server.app'], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f'http://127.0.0.1:{port}'
+    try:
+        wait_health(base)
+        httpx.post(base + '/api/projects', json={'title': 'Setup nudge QA'}).raise_for_status()
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=['--no-sandbox'])
+            try:
+                page = browser.new_page(viewport={'width': 1400, 'height': 900})
+                errors = []
+                page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
+                page.goto(base + '/?qa=setup-nudge-hit-test', wait_until='networkidle')
+                nudge = page.locator('.oa-setup-nudge')
+                nudge.wait_for(state='visible', timeout=10000)
+                box = nudge.bounding_box()
+                assert box
+                # Choose a passive text/header point away from the two action buttons.
+                x = box['x'] + box['width'] * 0.5
+                y = box['y'] + 18
+                hit = page.evaluate(
+                    """([x, y]) => {
+                      const element = document.elementFromPoint(x, y)
+                      return {
+                        tag: element?.tagName || '',
+                        className: String(element?.className || ''),
+                        insideNudge: Boolean(element?.closest('.oa-setup-nudge')),
+                      }
+                    }""",
+                    [x, y],
+                )
+                assert not hit['insideNudge'], (
+                    'passive setup-nudge text must not capture workspace clicks; '
+                    f'elementFromPoint hit {hit["tag"]}.{hit["className"]}'
+                )
+                # Explicit actions remain interactive rather than becoming click-through too.
+                page.locator('.oa-setup-nudge button', has_text='Use Preview').click()
+                page.wait_for_selector('.oa-setup-nudge', state='detached', timeout=3000)
+                serious = [error for error in errors if '/api/events' not in error and 'favicon' not in error]
+                assert serious == []
+            finally:
+                browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
