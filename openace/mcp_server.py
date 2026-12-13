@@ -2561,9 +2561,14 @@ def prepare_handoff_clip(project_id: str, track_id: str, kind: str, clip_id: str
 def build_mcp_server():
     try:
         from mcp.server.fastmcp import FastMCP
+        from mcp.server.fastmcp.utilities.func_metadata import ArgModelBase
+        from pydantic import ConfigDict
     except ImportError as exc:
         raise RuntimeError("install the `mcp` Python package to run openace-mcp") from exc
 
+    argument_model_config = dict(ArgModelBase.model_config)
+    argument_model_config["extra"] = "forbid"
+    ArgModelBase.model_config = ConfigDict(**argument_model_config)
     mcp = FastMCP("OpenACE")
     mcp.tool()(create_project)
     mcp.tool()(list_projects)

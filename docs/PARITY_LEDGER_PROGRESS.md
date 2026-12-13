@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-053 implementation specification — MCP tools silently ignore unknown arguments (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and API contract strictness.
+
+**Observed defect.** FastMCP-generated argument models use permissive object semantics: input schemas omit `additionalProperties: false`, and extra keys are discarded before the Python tool function runs. During M6-052/M6-051 failure-first evidence, a pre-fix `loop_ready` argument was silently ignored and a non-loop generation still reported success. The same hazard applies to every MCP tool: a typo in a project id, placement flag, creative parameter, or JSON payload key can produce a successful-looking but wrong operation.
+
+**Expected bounded behavior.** Every generated MCP input schema declares `additionalProperties: false`; calls containing keys outside the Python signature fail as tool errors before side effects, while valid calls and JSON-string pre-parsing behavior remain unchanged. This is a transport-contract validation fix only, not a tightening of individual creative payload schemas.
+
+**Failing-first evidence plan.** Add a stdio contract requiring the schema flag and proving `list_projects` with an unknown key errors without executing successfully. Before repair the schema lacks the flag and the same call returns a normal project-list result.
+
+**Fix / validation / rollback.** Configure FastMCP’s dynamic argument-model base to forbid extras before registering OpenACE tools, with regression evidence that valid tools still execute. Validate focused stdio/HTTP schema/call contracts, representative mutation/read-only tools, Ruff, diff hygiene, and artifact cleanliness. Rollback is the MCP/test/ledger diff.
+
 ## M6-052 implementation specification — music-enhancement analysis preview is not agent-accessible (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful parameter visibility, and read-only inspection.
@@ -1960,6 +1972,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** The analysis is a truthful preview of the conditioning that would be injected at that moment, not a durable promise after later project edits; generation still re-renders its own immutable input. Low-confidence or failed chroma analysis honestly returns no key rather than fabricating one.
 
+## M6-053 completion evidence — strict MCP arguments (2026-12-14)
+
+**Failure-first evidence.** Before repair, generated MCP input schemas omitted `additionalProperties: false`; `list_projects` with an unknown `projetcs` key was accepted as a normal successful call. The same permissive behavior had already allowed a pre-fix `loop_ready` argument to be silently discarded during M6-051 evidence.
+
+**Implemented fix.** OpenACE configures FastMCP’s dynamic argument-model base to forbid extra keys before registering tools. Top-level unknown arguments now fail during MCP validation before tool side effects, and generated schemas advertise `additionalProperties: false`. Nested creative payload objects remain governed by their own domain validation; valid arguments and JSON-string pre-parsing are unchanged. One M6-052 test’s accidental extra `project_id` argument to no-parameter `list_render_jobs` was corrected after the new strict contract correctly exposed it.
+
+**Validation.** Focused stdio contract passed: schemas for parameterless and parameterized tools declared the strict flag, unknown input produced `Extra inputs are not permitted`, and a valid call still succeeded. Regression across MCP stdio/HTTP, validation agents, rendered-F0 agents, strict note patches, loop-ready sound MCP, enhancement-analysis MCP, and media agent operations passed **25/25**. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This closes silent unknown top-level MCP tool arguments. It does not claim that nested free-form dictionaries (for example note patch objects or project metadata patches) are schema-complete; those require domain-specific strict validation such as M6-050.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete. M6-053 is complete.

@@ -575,5 +575,5 @@ async def test_music_enhancement_analysis_mcp_agent_roundtrip(tmp_path):
             assert payload["key"] == "C major"
             assert payload["key_source"] == "detected"
             assert payload["key_confidence"] >= 0.6
-            jobs = await session.call_tool("list_render_jobs", {"project_id": project.id})
+            jobs = await session.call_tool("list_render_jobs", {})
             assert json.loads(jobs.content[0].text) == []
