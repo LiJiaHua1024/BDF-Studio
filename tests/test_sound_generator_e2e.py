@@ -92,7 +92,7 @@ def test_sound_generator_time_selection_browser(tmp_path):
             deadline = time.time() + 4
             undo_enabled = False
             while time.time() < deadline:
-                if not page.locator('button[title="Undo Ctrl+Z"]').is_disabled():
+                if not page.locator('[data-testid="undo-button"]').is_disabled():
                     undo_enabled = True
                     break
                 time.sleep(0.1)
@@ -156,8 +156,8 @@ def test_sound_generator_time_selection_browser(tmp_path):
 
             page.screenshot(path=str(ARTIFACTS / "01_sound_generator.png"), full_page=True)
 
-            undo_button = page.locator('button[title="Undo Ctrl+Z"]')
-            redo_button = page.locator('button[title="Redo Ctrl+Y"]')
+            undo_button = page.locator('[data-testid="undo-button"]')
+            redo_button = page.locator('button[aria-label="Redo"]')
             assert not undo_button.is_disabled(), "asynchronous sound insertion must preserve undo history"
             undo_button.click()
             deadline = time.time() + 5
