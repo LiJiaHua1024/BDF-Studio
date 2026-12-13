@@ -121,3 +121,65 @@ def test_sound_pool_external_rename_delete_invalidate_open_panel_without_reload(
         except subprocess.TimeoutExpired:
             server.kill()
             server.wait(timeout=5)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_cli_generated_sound_entry_appears_in_open_pool_without_reload(tmp_path):
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    store = ProjectStore(data / "projects")
+    project = store.create("Sound pool generation sync")
+    port = _free_port()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        _wait_health(base)
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 1320, "height": 900})
+                errors = []
+                page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+                page.goto(base + "/?qa=soundpool-generation-sync", wait_until="networkidle")
+                page.wait_for_timeout(700)
+                open_studio_tab(page, "ai")
+                page.wait_for_selector(".sound-pool", timeout=8000)
+                assert page.locator('[data-testid^="sound-pool-row-"]').count() == 0
+
+                cli_env = os.environ.copy()
+                cli_env["OPENACE_DATA_DIR"] = str(data)
+                cli_env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+                generated = subprocess.run(
+                    [sys.executable, "-m", "openace.cli", "sound-generate", project.id, "--start", "0", "--end", "1", "--prompt", "external soft impact"],
+                    cwd=ROOT,
+                    env=cli_env,
+                    encoding="utf-8",
+                    capture_output=True,
+                    timeout=30,
+                )
+                assert generated.returncode == 0, generated.stderr + generated.stdout
+                payload = json.loads(generated.stdout)
+                assert payload["status"] == "completed"
+                rows = page.locator('[data-testid^="sound-pool-row-"]')
+                _wait_for(lambda: rows.count() == 1, message="CLI-generated sound pool entry did not appear in the open panel")
+                assert rows.first.locator("strong").inner_text() == "external soft impact"
+                assert errors == [], "browser console errors: " + repr(errors)
+            finally:
+                browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)

@@ -2696,7 +2696,7 @@ class RenderService:
             await asyncio.to_thread(write_diagnostic, diagnostic, project, notes, audio, sr)
             if job.mode == RenderMode.SOUND_GENERATE:
                 try:
-                    await asyncio.to_thread(
+                    pool_entry = await asyncio.to_thread(
                         record_pool_entry,
                         self.render_root.parent,
                         project.id,
@@ -2712,6 +2712,12 @@ class RenderService:
                             "source_job_id": job.id,
                         },
                     )
+                    event_bus.publish("sound_pool", {
+                        "project_id": project.id,
+                        "action": "created",
+                        "entry": pool_entry,
+                        "entry_id": pool_entry["id"],
+                    })
                 except ValueError as exc:
                     raise ValueError(f"generated sound completed but could not be recorded in the history pool: {exc}") from exc
             job.output_path = str(wav)

@@ -323,6 +323,15 @@ def notify_sound_pool(payload: dict) -> None:
         pass
 
 
+def notify_generated_sound_pool_entry(project_id: str, job_id: str) -> None:
+    try:
+        entry = next((item for item in load_pool_index(pool_root(DATA, project_id)) if item.get("source_job_id") == job_id), None)
+        if entry:
+            notify_sound_pool({"project_id": project_id, "action": "created", "entry": entry, "entry_id": entry["id"]})
+    except Exception:
+        pass
+
+
 def notify_speech_storyboard(project_id: str, rows: list[dict]) -> None:
     try:
         import urllib.request
@@ -1368,6 +1377,8 @@ async def sound_generate(project_id: str, start_s: float, end_s: float, prompt: 
     )
     result = await render_service.run_music_generation(job.id, job.source_audio, prompt, start_s, end_s)
     notify_web(store.get(project_id))
+    if result.status.value == "completed":
+        notify_generated_sound_pool_entry(project_id, job.id)
     return dumps(result.model_dump(mode="json"))
 
 

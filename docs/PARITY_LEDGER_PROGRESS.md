@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-036 implementation specification — externally generated sounds do not invalidate open pools (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** M6-031 synchronized explicit sound-pool rename/delete but explicitly left generation completion as a boundary. Sound generation records the durable pool entry only after the arrangement project has been saved/published, and CLI/MCP generation runs in a sibling RenderService process. An already-open SoundPool therefore does not gain the new row when an external agent completes `sound-generate`, even though the arrangement clip appears through project synchronization. Server-driven generation currently depends on the browser happening to observe the render-job feed rather than a direct pool invalidation contract.
+
+**Expected bounded behavior.** Successful sound generation publishes a bounded `sound_pool` created event only after the immutable pool entry is durably recorded. Server generation publishes directly; CLI/MCP generation forwards the entry through the existing loopback notification. An open production browser inserts/refetches the row without reload. Failed/cancelled generation publishes no created entry. Project/arrangement synchronization semantics remain unchanged.
+
+**Failing-first evidence plan.** Add a production-browser regression that opens the AI panel with an empty pool, completes real fixture `openace-tool sound-generate` in a sibling CLI process against the same data dir, and requires the new pool row to appear without reload. Before repair the row remains absent despite the durable pool entry existing, failing on the no-reload synchronization assertion.
+
+**Fix / validation / rollback.** Capture the entry returned by `record_pool_entry`, publish it after recording, and bridge the same entry from CLI/MCP completion paths. Do not change generation audio, placement, naming, deletion, or job completion semantics. Validate focused production-browser evidence, sound-pool/M4.3 backend and browser regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the event/adapter/test/ledger diff.
+
 ## M6-035 implementation specification — CLI/MCP cannot inspect render jobs (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility.
@@ -1586,6 +1598,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** Job inspection is a snapshot, not a live subscription; automation agents must poll or use a workstation SSE client if they need continuous progress. Inspecting a job owned by another live process does not imply that process can be terminated except through the existing cancellation path.
 
+## M6-036 completion evidence — externally generated sounds invalidate open pools (2026-12-14)
+
+**Failure-first evidence.** The new production-browser regression opened an empty SoundPool, completed real fixture `openace-tool sound-generate` in a sibling CLI process, and initially failed exactly on `CLI-generated sound pool entry did not appear in the open panel` even though generation itself completed.
+
+**Implemented fix.** RenderService now captures the immutable entry returned by `record_pool_entry` and publishes a bounded `sound_pool` created event only after the entry is durable. CLI/MCP completion paths bridge the same entry through the loopback notification when generation completes in a sibling process. Failed or cancelled generation records and publishes no entry. Arrangement/project synchronization is unchanged, and server-driven generation no longer depends solely on the browser happening to observe the render-job feed for pool invalidation.
+
+**Validation.** The focused production-browser regression passed **1/1**: the externally generated `external soft impact` row appeared without reload and the browser console remained clean. Backend regression passed **50/50** across M4.3 library, render cancellation/completion/queue/progress, CLI editing, MCP stdio/HTTP, and job inspection. Final production-browser batch passed **3/3** across both sound-pool synchronization tests and the existing M4.3 acceptance. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This closes pool-entry creation invalidation for first-party server/CLI/MCP generation. A third party writing pool files directly outside the supported cores remains outside the synchronization contract. Browser evidence is Linux Chromium/fake-native desktop scope, not physical Windows WebView2.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete.
