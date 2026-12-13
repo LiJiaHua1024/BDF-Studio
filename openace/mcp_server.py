@@ -139,6 +139,7 @@ from openace.core.partial_clips import (
     set_clip_time_range_disabled as set_clip_time_range_disabled_operation,
 )
 from openace.core.partial_clips import split_clip_time_range as split_clip_time_range_operation
+from openace.core.payload_validation import coerce_vocal_paste_notes
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.platform_utils import configure_utf8_stdio
@@ -2177,9 +2178,8 @@ def move_vocal_ranges_tool(project_id: str, track_ids: str, start_ticks: int, en
 
 def paste_vocal_notes_tool(project_id: str, track_id: str, notes_json: str, start_ticks: int) -> str:
     """Paste serialized relative/zero-based vocal notes into a vocal track, rejecting overlaps rather than destroying lyrics."""
-    from openace.core.models import Note
     project = store.get(project_id)
-    notes = [Note.model_validate(item) for item in json.loads(notes_json)]
+    notes = coerce_vocal_paste_notes(json.loads(notes_json))
     pasted = paste_vocal_notes(project, track_id, notes, start_ticks)
     store.save(project)
     notify_web(project)

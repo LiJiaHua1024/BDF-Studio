@@ -184,6 +184,7 @@ from openace.core.partial_clips import (
     set_clip_time_range_disabled as set_clip_time_range_disabled_operation,
 )
 from openace.core.partial_clips import split_clip_time_range as split_clip_time_range_operation
+from openace.core.payload_validation import coerce_vocal_paste_notes
 from openace.core.phonemes import (
     PhonemeError,
     ensure_ordered_note_phonemes,
@@ -3679,7 +3680,7 @@ def move_vocal_ranges_endpoint(project_id: str, payload: dict[str, Any]):
 def paste_vocal_notes_endpoint(project_id: str, track_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
-        notes = [Note.model_validate(item) for item in payload.get("notes") or []]
+        notes = coerce_vocal_paste_notes(payload.get("notes") or [])
         pasted = paste_vocal_notes(project, track_id, notes, int(payload.get("start_ticks")))
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
@@ -3701,11 +3702,7 @@ def paste_vocal_note_ranges_endpoint(project_id: str, payload: dict[str, Any]):
         for item in raw_operations:
             if not isinstance(item, dict):
                 raise ValueError("each multi-vocal paste operation must be an object")
-            operations.append({
-                "track_id": item.get("track_id"),
-                "notes": [Note.model_validate(note) for note in item.get("notes") or []],
-                "start_ticks": int(item.get("start_ticks")),
-            })
+            operations.append(item)
         result = paste_vocal_note_ranges(project, operations)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc

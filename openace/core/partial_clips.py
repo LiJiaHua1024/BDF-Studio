@@ -27,6 +27,7 @@ from openace.core.models import (
     VocalClip,
     new_id,
 )
+from openace.core.payload_validation import coerce_vocal_paste_notes
 
 
 def audio_clip_duration(project: Project, clip: AudioClip) -> int:
@@ -1122,7 +1123,13 @@ def paste_vocal_note_ranges(project: Project, operations: list[dict[str, Any]]) 
         raise ValueError("multi-vocal paste requires at least one operation")
     normalized: list[tuple[str, list[Note], int]] = []
     seen: set[str] = set()
+    allowed_operation_fields = {"track_id", "notes", "start_ticks"}
     for operation in operations:
+        if not isinstance(operation, dict):
+            raise ValueError("each multi-vocal paste operation must be an object")
+        unknown_operation_fields = sorted(set(operation) - allowed_operation_fields)
+        if unknown_operation_fields:
+            raise ValueError("unknown multi-vocal paste operation fields: " + ", ".join(unknown_operation_fields))
         track_id = str(operation.get("track_id") or "")
         if not track_id:
             raise ValueError("multi-vocal paste operations require track_id")
@@ -1130,7 +1137,7 @@ def paste_vocal_note_ranges(project: Project, operations: list[dict[str, Any]]) 
             raise ValueError("multi-vocal paste track ids must be unique")
         seen.add(track_id)
         raw_notes = operation.get("notes") or []
-        notes = [item if isinstance(item, Note) else Note.model_validate(item) for item in raw_notes]
+        notes = coerce_vocal_paste_notes(raw_notes)
         if not notes:
             raise ValueError("multi-vocal paste operations require at least one note per track")
         _vocal_track(project, track_id)
