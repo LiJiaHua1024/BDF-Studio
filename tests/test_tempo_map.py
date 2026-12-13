@@ -99,7 +99,7 @@ def test_tempo_maps_are_written_to_ustx_svp_and_vpr(tmp_path):
     vpr_path = export_vpr(project, tmp_path / "tempo.vpr")
     with zipfile.ZipFile(vpr_path) as archive:
         sequence = json.loads(archive.read("Project/sequence.json"))
-    assert [(item["posTick"], item["bpm"]) for item in sequence["masterTrack"]["tempo"]["events"]] == [(0, 12000), (960, 6000)]
+    assert [(item["pos"], item["value"]) for item in sequence["masterTrack"]["tempo"]["events"]] == [(0, 12000), (960, 6000)]
 
 def test_expression_automation_interpolates_in_musical_ticks_across_tempo_changes():
     import numpy as np

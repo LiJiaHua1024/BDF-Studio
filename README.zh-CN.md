@@ -211,7 +211,7 @@ openace-mcp --transport streamable-http --host 127.0.0.1 --port 8788
 | OpenUtau `.ustx`（含音频的 `.zip`） | ✅ | ✅ | 双向完整映射 `UNote`、颤音 `in/out`、`dyn`/`pitd` 曲线及 `wave_parts` 音频片 |
 | Synthesizer V `.svp` | — | ✅ | 确定性 UUID、blick 精细时值及 `pitchDelta`/响度/张力/气声包络 |
 | UtaFormatix `.ufdata` | ✅ | ✅ | 多轨人声、歌词、音素、分段曲速、拍号及阶梯音高曲线 |
-| VOCALOID `.vpr` | — | ✅ | 结构化工程轨与片段序列化导出 |
+| VOCALOID `.vpr` | — | ✅ | VOCALOID5 形态的 stored sequence schema；使用兜底 voice compID，不声称歌手/音素映射 |
 | 标准 MIDI + LRC / MusicXML (`.mid`, `.xml`, `.mxl`) | ✅ | ✅ | 支持拖放直接进编排画布，含复音自动分轨与 General MIDI 模式 |
 | 音频母带与卡拉OK视频 (`.wav`/`.mp3`/`.flac`/`.ogg`/`.mp4`，支持 `.ape` 导入) | ✅ | ✅ | 二遍法 `-14.0 LUFS` / `-1.0 dBTP` 母带校准及 ASS `\kf` 逐字高亮 MP4 导出 |
 

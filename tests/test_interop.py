@@ -390,8 +390,8 @@ def test_vpr_is_zip_with_project_sequence(tmp_path):
     path = export_vpr(sample_project(), tmp_path / "song.vpr")
     with zipfile.ZipFile(path) as archive:
         data = json.loads(archive.read("Project/sequence.json"))
-    assert data["tracks"][0]["parts"][0]["notes"][0]["noteNum"] == 60
-    assert data["masterTrack"]["samplingRate"] == 48000
+    assert data["tracks"][0]["parts"][0]["notes"][0]["number"] == 60
+    assert data["masterTrack"]["samplingRate"] == 44100
 
 
 def test_mp4_lyric_video_is_timed_and_matches_audio_duration(tmp_path):

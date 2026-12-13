@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import zipfile
 from pathlib import Path
 
@@ -8,77 +9,126 @@ from openace.core.models import Project, TrackType
 from openace.core.timing import stepped_tempo_events
 
 TICKS_PER_QUARTER_VPR = 480
+FALLBACK_COMP_ID = "BEKDC85ZLWXHZECF"
 
 
 def _vpr_ticks(project: Project, ticks: int) -> int:
     return int(round(ticks * TICKS_PER_QUARTER_VPR / project.ppq))
 
 
+def _clamp_int(value: float, minimum: int, maximum: int) -> int:
+    return max(minimum, min(maximum, int(round(value))))
+
+
+def _mixer_envelope(value: int) -> dict:
+    return {
+        "isFolded": True,
+        "height": 40.0,
+        "events": [{"pos": 0, "value": value}],
+    }
+
+
+def _volume_value(track_volume: float) -> int:
+    if track_volume <= 0:
+        return -898
+    decibels = 20.0 * math.log10(track_volume)
+    return _clamp_int(decibels * 10.0, -898, 60)
+
+
 def export_vpr(project: Project, output_path: Path) -> Path:
-    """Export a VOCALOID5/6-compatible VPR zip with Project/sequence.json."""
+    """Export a VOCALOID5-compatible VPR zip with Project/sequence.json.
+
+    OpenACE voice identities are not commercial VOCALOID compIDs. The score therefore
+    uses the public schema-valid fallback voice identity rather than fabricating a
+    singer mapping; users can choose the intended voicebank after host import.
+    """
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    voices = []
     tracks = []
-    for index, track in enumerate(project.tracks):
+    for track in project.tracks:
         if track.type != TrackType.VOCAL:
             continue
-        voice_id = f"openace_voice_{index}"
-        voices.append({"vVoiceId": voice_id, "name": track.voice_id, "parameter": {"breathiness": 0, "brightness": 0, "clearness": 0, "genderFactor": 0, "opening": 0}})
         notes = []
-        controllers = []
-        for note in track.active_vocal_notes():
+        for note in sorted(track.active_vocal_notes(), key=lambda item: (item.start_ticks, item.pitch, item.id)):
             notes.append(
                 {
-                    "posTick": _vpr_ticks(project, note.start_ticks),
-                    "durTick": _vpr_ticks(project, note.duration_ticks),
-                    "noteNum": note.pitch,
+                    "duration": max(1, _vpr_ticks(project, note.duration_ticks)),
+                    "exp": {"opening": 127},
+                    "isProtected": False,
                     "lyric": note.lyric,
-                    "phoneme": " ".join(p.symbol for p in note.phonemes),
-                    "velocity": note.velocity,
-                    "protected": False,
+                    "number": _clamp_int(note.pitch, 0, 127),
+                    "phoneme": "",
+                    "pos": max(0, _vpr_ticks(project, note.start_ticks)),
+                    "singingSkill": {
+                        "duration": 158,
+                        "weight": {"pre": 64, "post": 64},
+                    },
+                    "velocity": _clamp_int(note.velocity, 0, 127),
+                    "vibrato": {"type": 0, "duration": 0},
                 }
             )
+        part_duration = max(1, _vpr_ticks(project, project.duration_ticks()))
         tracks.append(
             {
+                "busNo": 0,
+                "color": 0,
+                "height": 0.0,
+                "isFolded": False,
+                "isMuted": bool(track.mute),
+                "isSoloMode": bool(track.solo),
                 "name": track.name,
-                "type": "vocal",
-                "vVoiceId": voice_id,
+                "panpot": _mixer_envelope(_clamp_int(float(track.pan) * 64.0, -64, 64)),
+                "volume": _mixer_envelope(_volume_value(float(track.volume))),
                 "parts": [
                     {
+                        "controllers": [],
+                        "duration": part_duration,
                         "name": track.name,
-                        "posTick": 0,
-                        "durTick": _vpr_ticks(project, project.duration_ticks()),
                         "notes": notes,
-                        "controllers": controllers,
-                        "stylePlugin": {},
+                        "pos": 0,
+                        "styleName": "No Effect",
+                        "voice": {"compID": FALLBACK_COMP_ID, "langID": 0},
                     }
                 ],
-                "volume": round(track.volume * 127),
-                "panpot": round((track.pan + 1) * 64),
-                "mute": track.mute,
-                "solo": track.solo,
+                "type": 0,
             }
         )
+    project_end = max(1, _vpr_ticks(project, project.duration_ticks()))
     sequence = {
-        "version": {"major": 5, "minor": 0, "revision": 0},
-        "vender": "Yamaha Corporation",
-        "title": project.title,
         "masterTrack": {
-            "samplingRate": 48000,
-            "loop": {"isEnabled": False, "startTick": 0, "endTick": 0},
-            "tempo": {"events": [
-                {"posTick": _vpr_ticks(project, ticks), "bpm": int(round(bpm * 100))}
-                for ticks, bpm in stepped_tempo_events(project)
-            ]},
-            "timeSig": {"events": [
-                {"posTick": _vpr_ticks(project, project.ticks_for_bar(point.bar)), "numerator": point.numerator, "denominator": point.denominator}
-                for point in project.normalized_signature_map()
-            ]},
-            "volume": {"events": [{"posTick": 0, "value": 100}]},
+            "samplingRate": 44100,
+            "loop": {"isEnabled": False, "begin": 0, "end": project_end},
+            "tempo": {
+                "isFolded": False,
+                "height": 0.0,
+                "global": {"isEnabled": False, "value": 12000},
+                "events": [
+                    {"pos": max(0, _vpr_ticks(project, ticks)), "value": _clamp_int(float(bpm) * 100.0, 2000, 30000)}
+                    for ticks, bpm in stepped_tempo_events(project)
+                ],
+            },
+            "timeSig": {
+                "isFolded": False,
+                "events": [
+                    {
+                        "bar": int(point.bar),
+                        "numer": _clamp_int(point.numerator, 1, 255),
+                        "denom": int(point.denominator) if int(point.denominator) in {1, 2, 4, 8, 16, 32} else 4,
+                    }
+                    for point in project.normalized_signature_map()
+                ],
+            },
+            "volume": {
+                "isFolded": False,
+                "height": 0.0,
+                "events": [{"pos": 0, "value": 0}],
+            },
         },
-        "voices": voices,
+        "title": project.title,
         "tracks": tracks,
+        "vender": "Yamaha Corporation",
+        "version": {"major": 5, "minor": 0, "revision": 0},
+        "voices": [{"compID": FALLBACK_COMP_ID, "name": FALLBACK_COMP_ID}],
     }
-    with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("Project/sequence.json", json.dumps(sequence, ensure_ascii=False, indent=2))
+    with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr("Project/sequence.json", json.dumps(sequence, ensure_ascii=False, separators=(",", ":")))
     return output_path

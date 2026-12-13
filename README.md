@@ -224,7 +224,7 @@ External edits performed through `openace-tool` or `openace-mcp` publish loopbac
 | OpenUtau `.ustx` (`.zip` w/ audio) | ✅ | ✅ | Bidirectional `UNote`, vibrato `in/out`, `dyn`/`pitd` curves, `wave_parts` |
 | Synthesizer V `.svp` | — | ✅ | Deterministic UUIDs, blicks timing, `pitchDelta`/loudness/tension/breathiness |
 | UtaFormatix `.ufdata` | ✅ | ✅ | Tracks, lyrics, phonemes, piecewise tempo, time signatures, step pitch |
-| VOCALOID `.vpr` | — | ✅ | Structural JSON track/part serialization |
+| VOCALOID `.vpr` | — | ✅ | VOCALOID5-shaped stored sequence schema; fallback voice compID, no singer/phoneme mapping claimed |
 | Standard MIDI + LRC / MusicXML (`.mid`, `.xml`, `.mxl`) | ✅ | ✅ | Arrangement drag-drop import & polyphonic split/general MIDI support |
 | Audio Masters & Video (`.wav`, `.mp3`, `.flac`, `.ogg`, `.mp4`, `.ape` import) | ✅ | ✅ | Two-pass `-14.0 LUFS` / `-1.0 dBTP` WAV mastering & ASS `\kf` karaoke MP4 |
 

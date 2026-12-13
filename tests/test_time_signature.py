@@ -39,7 +39,7 @@ def test_time_signature_serializes_to_all_project_formats(tmp_path):
     with zipfile.ZipFile(export_vpr(project, tmp_path / "meter.vpr")) as archive:
         vpr = json.loads(archive.read("Project/sequence.json").decode("utf-8"))
     event = vpr["masterTrack"]["timeSig"]["events"][0]
-    assert event["numerator"] == 6 and event["denominator"] == 8
+    assert event["numer"] == 6 and event["denom"] == 8
 
 
 def test_sectioned_signature_measure_math_validation_and_serialization(tmp_path):
@@ -89,4 +89,4 @@ def test_sectioned_signature_measure_math_validation_and_serialization(tmp_path)
 
     with zipfile.ZipFile(export_vpr(project, tmp_path / "sectioned.vpr")) as archive:
         vpr = json.loads(archive.read("Project/sequence.json").decode("utf-8"))
-    assert [(item["posTick"], item["numerator"], item["denominator"]) for item in vpr["masterTrack"]["timeSig"]["events"]] == [(0, 4, 4), (3840, 3, 4), (6720, 6, 8)]
+    assert [(item["bar"], item["numer"], item["denom"]) for item in vpr["masterTrack"]["timeSig"]["events"]] == [(0, 4, 4), (2, 3, 4), (4, 6, 8)]
