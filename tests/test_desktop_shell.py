@@ -244,6 +244,60 @@ def test_failed_subwindow_close_preserves_manager_and_persisted_state(tmp_path):
         state_store.close()
 
 
+def test_project_association_sync_cannot_resurrect_closing_subwindow(tmp_path):
+    state_path = tmp_path / "desktop_state.json"
+    state_store = DesktopStateStore(state_path, debounce_seconds=0)
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager(
+        "http://127.0.0.1:8787",
+        EventBus(),
+        webview_module=fake_wv,
+        state_store=state_store,
+    )
+    close_reached_destroy = threading.Event()
+    close_results: list[dict] = []
+    close_threads: list[threading.Thread] = []
+    try:
+        assert manager.open_window("mixer", project_id="proj_1")["created"] is True
+        child = fake_wv.created[-1]
+        working_destroy = child.destroy
+
+        def signaling_destroy():
+            close_reached_destroy.set()
+            working_destroy()
+
+        child.destroy = signaling_destroy
+        real_record_open = state_store.record_subwindow_open
+
+        def racing_record_open(kind, open, *, project_id=None):
+            if open is True and project_id == "proj_2" and not close_threads:
+                def close_window():
+                    close_results.append(manager.close_window(kind))
+
+                thread = threading.Thread(target=close_window)
+                close_threads.append(thread)
+                thread.start()
+                close_reached_destroy.wait(0.5)
+                if close_reached_destroy.is_set():
+                    thread.join(timeout=1)
+            return real_record_open(kind, open, project_id=project_id)
+
+        state_store.record_subwindow_open = racing_record_open  # type: ignore[method-assign]
+        synced = manager.record_window_project("mixer", "proj_2")
+        for thread in close_threads:
+            thread.join(timeout=2)
+            assert not thread.is_alive()
+
+        assert synced["ok"] is True
+        assert close_results and close_results[0]["ok"] is True
+        assert close_results[0]["closed"] is True
+        assert manager.open_kinds() == []
+        payload = json.loads(state_path.read_text(encoding="utf-8"))
+        assert payload["subwindows"]["mixer"]["open"] is False
+    finally:
+        state_store.close()
+
+
 def test_frameless_window_manager_chrome_contract_and_current_window_controls():
     fake_wv = _FakeWebViewModule()
     manager = desktop.DesktopWindowManager(

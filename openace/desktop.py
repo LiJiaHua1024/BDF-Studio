@@ -1491,8 +1491,8 @@ class DesktopWindowManager:
                     "open_windows": sorted(self._subwindows.keys()),
                 }
             self._subwindow_urls[normalized] = url
-        if self._state_store is not None:
-            self._state_store.record_subwindow_open(normalized, True, project_id=cleaned_project_id)
+            if self._state_store is not None:
+                self._state_store.record_subwindow_open(normalized, True, project_id=cleaned_project_id)
         return {
             "ok": True,
             "kind": normalized,

@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-025 implementation specification — project-association sync can resurrect a closing subwindow (2026-12-14)
+
+**Dimension.** M6 dimension 9: desktop WebView subwindow lifecycle, persisted state truthfulness, and error recovery.
+
+**Observed defect.** `DesktopWindowManager.record_window_project` checks that a child exists and updates the URL cache under `_lock`, but releases that lock before writing `record_subwindow_open(..., True)`. A concurrent close can therefore complete and persist `open: false` between the existence check and the project-association write; the late association write then persists `open: true` for a window that is already closed. On the next desktop launch this can restore a ghost subwindow even though the user closed it. This is a lifecycle race in the M6-022 synchronization path, not a frontend project-load ordering issue.
+
+**Expected bounded behavior.** Project-association persistence must be atomic with respect to the manager's open/closed lifecycle marker. If the association write is ordered before close removal, close must win by writing `open: false` afterward. If close removal is ordered first, the late association write must become inert and must not recreate or reopen persisted state. Normal project sync, close retry semantics, native closed-event reconciliation, geometry preservation, and shutdown behavior must remain unchanged.
+
+**Failing-first evidence plan.** Add a threaded fake-native regression that intercepts the association write, starts `close_window` before the write is delegated, and lets the close finish first. Before repair the final persisted record is incorrectly `open: true`. After repair close remains the final lifecycle state while the association may still update the URL/project id only for a still-open window.
+
+**Fix / validation / rollback.** Make the child-existence check, URL-cache update, and project-association state write one manager-critical-section outcome, using the already established manager→store lock ordering and keeping native close calls outside the lock. Do not serialize or block unrelated frontend project loading, alter close failure semantics, or persist associations for missing windows. Validate the focused threaded regression, desktop state/shell/API regressions, desktop browser regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the bounded manager/test/ledger diff.
+
 ## M6-024 implementation specification — failed subwindow close is persisted as if it succeeded (2026-12-14)
 
 **Dimension.** M6 dimension 9: desktop WebView error recovery and persisted subwindow state truthfulness.
@@ -1344,6 +1356,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This is fake-pywebview plus Linux Chromium evidence, not a new physical Windows WebView2 close-failure injection. Some native backends can theoretically raise after asynchronous teardown has already begun; in that case the real `closed` event remains the authoritative reconciliation path. `close_all_subwindows(shutdown=True)` intentionally retains the prior best-effort shutdown semantics and is not redefined by this item.
 
+## M6-025 completion evidence — project-association sync can no longer resurrect a closing subwindow (2026-12-14)
+
+**Failure-first evidence.** The threaded fake-native regression intercepted the project-association write, started `close_window` before delegating that write, and allowed the close to finish first. Before repair the final `desktop_state.json` record was `open: true` even though the manager had no open Mixer and the close result was successful; the regression failed exactly on `assert payload["subwindows"]["mixer"]["open"] is False`.
+
+**Implemented fix.** `record_window_project` now performs the child-existence check, manager URL-cache update, and project-association/open-state write inside the same manager critical section. This gives association writes a single lifecycle ordering relative to close removal: if the association is ordered first, close subsequently writes `open: false`; if close removal is ordered first, the late association is inert. Native `destroy()` remains outside the manager lock, M6-024 retry semantics are unchanged, and no association is persisted for a missing window.
+
+**Validation.** The focused threaded regression passed and still verified that the close succeeds, the manager ends empty, and persisted state remains closed. The concentrated desktop backend suite `tests/test_desktop_state.py` plus `tests/test_desktop_shell.py` passed **46/46**. The focused production-browser project-sync file passed **3/3**. Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No frontend product code changed in this item.
+
+**Remaining truth boundary.** This proves manager/store ordering with a controlled fake-native thread interleaving, not a physical Windows WebView2 concurrency injection. It does not order two project-association writes against each other when both are legitimately emitted for a still-open window; rapid valid project-switch report ordering remains a separate audit candidate.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete.
