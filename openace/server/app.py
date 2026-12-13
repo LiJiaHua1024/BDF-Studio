@@ -350,6 +350,69 @@ app.add_middleware(
 app.mount("/renders", StaticFiles(directory=str(RENDERS)), name="renders")
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS)), name="uploads")
 
+_PROJECT_MUTATION_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+project_mutation_lock = threading.Lock()
+
+
+def should_serialize_project_mutation(method: str, path: str) -> bool:
+    """Return whether an HTTP request can mutate an existing project document.
+
+    The lock is deliberately bounded to server-side project writes. Project creation
+    and read-only traffic do not need it; render-job creation is excluded because the
+    neural/render work itself happens asynchronously after enqueue. Commit endpoints
+    under `/render/.../commit` do mutate the arrangement synchronously and therefore
+    remain serialized. Heavy edits/imports are not excluded: they are exactly the
+    load-mutate-save transactions that must not overwrite one another.
+    """
+    if method.upper() not in _PROJECT_MUTATION_METHODS:
+        return False
+    parts = [part for part in path.split("/") if part]
+    if len(parts) < 3 or parts[:2] != ["api", "projects"]:
+        return False
+    # Collection creation creates a new document rather than racing writers of an
+    # existing one. Literal creation subpaths have the same shape as a project id,
+    # so exclude them before interpreting parts[2] as an id.
+    if parts[2] in {"studio-demo", "builtin-templates"}:
+        return False
+    if len(parts) == 3:
+        return True
+    rest = parts[3:]
+    if rest[0] == "duplicate":
+        return False
+    if rest[0] == "render" and (not rest or rest[-1] != "commit"):
+        return False
+    if rest[-1] == "independent-vocal-mix":
+        return False
+    if rest[0] == "export":
+        return False
+    if len(rest) >= 2 and rest[0] == "speech" and rest[1] in {"parse", "preview-line"}:
+        return False
+    return True
+
+
+@app.middleware("http")
+async def serialize_existing_project_mutations(request: Request, call_next):
+    """Serialize existing-project write transactions without blocking the event loop.
+
+    FastAPI executes synchronous endpoints in a threadpool. Atomic replacement makes
+    each individual write byte-safe, but without a transaction boundary two requests
+    can load the same project, mutate independent copies, and silently overwrite one
+    another. A primitive threading lock is held only across the downstream write
+    transaction; waiting writers poll cooperatively so cancellation cannot strand it.
+    """
+    if not should_serialize_project_mutation(request.method, request.url.path):
+        return await call_next(request)
+    # Cooperatively poll the primitive lock instead of awaiting a blocking thread
+    # acquisition. If the request is cancelled while another writer holds the lock,
+    # cancellation can only happen during the sleep before ownership is acquired;
+    # an abandoned to_thread acquisition therefore cannot leak the mutex forever.
+    while not project_mutation_lock.acquire(blocking=False):
+        await asyncio.sleep(0.005)
+    try:
+        return await call_next(request)
+    finally:
+        project_mutation_lock.release()
+
 
 @app.exception_handler(FrozenTrackLockError)
 async def frozen_track_error_as_validation_response(_request: Request, exc: FrozenTrackLockError):
