@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-045 implementation specification — lyric-video karaoke style is not agent-operable (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** The Export panel exposes durable dynamic-lyrics MV styling: scene templates, aspect ratio, typography, lyric placement, colors, background theme/effect, and audio visualizer settings. Those values live in project metadata and directly control `mp4` lyric-video export. CLI/MCP can export `mp4`, but have no bounded atom to patch `metadata.karaoke_style`; agents can neither apply the user-visible templates nor reliably correct one style field without unsafe whole-project replacement.
+
+**Expected bounded behavior.** CLI/MCP expose a karaoke-style patch atom. It accepts a JSON/object patch, rejects unknown or invalid fields loudly before mutation, merges valid fields with existing style metadata, persists and project-notifies exactly once, and returns both the stored raw patch state and the same normalized effective settings consumed by the lyric-video renderer. Omitting the atom leaves existing metadata unchanged.
+
+**Failing-first evidence plan.** Add focused CLI/MCP contracts requiring `set-karaoke-style`/`set_karaoke_style` roundtrips and invalid-input non-mutation. Before repair the CLI parser rejects the command and the MCP tool list lacks the tool.
+
+**Fix / validation / rollback.** Implement one shared validation/merge helper and thin CLI/MCP adapters; do not change lyric timing, ASS rendering, ffmpeg composition, cover preview draft semantics, export range rules, or existing clamping behavior for legacy already-persisted metadata. Validate positive template/custom patches, unknown key/type/range rejection without partial mutation, CLI/MCP/M4.4/export regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the helper/adapter/test/ledger diff.
+
 ## M6-044 implementation specification — media organization metadata is not agent-operable (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1784,6 +1796,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** The CLI expresses optional list omission as absent flags and explicit clearing as `--tags ''`/`--folders ''`; MCP naturally distinguishes omitted/null from empty arrays. Label counts retain the preexisting REST semantics of trimming after validation rather than inventing a new rejection rule.
 
+## M6-045 completion evidence — lyric-video karaoke style agents (2026-12-14)
+
+**Failure-first evidence.** Before repair, CLI rejected `set-karaoke-style` as an invalid command and the MCP stdio tool list lacked `set_karaoke_style`; both focused contracts failed at surface discovery.
+
+**Implemented fix.** A shared strict validator/patch helper now accepts only real karaoke-style fields, validates type/range/enum/color/text bounds before mutation, merges valid patches into durable project metadata, and lets CLI/MCP return both stored raw style and the normalized effective settings consumed by the lyric-video renderer. Successful mutations save and project-notify once. Legacy already-persisted loose metadata still uses the renderer’s existing compatibility clamps; lyric timing, ASS/ffmpeg rendering, cover-preview draft behavior, and export range rules are unchanged.
+
+**Validation.** Focused contracts passed **2/2**: CLI/MCP roundtripped vertical/vinyl template fields, persisted exact metadata, exposed effective renderer settings, and CLI rejected an unknown key plus out-of-range font size without partial mutation. M4.4/export regression passed **22/22**; CLI/MCP stdio/HTTP regression passed **16/16**; frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Existing production-browser M4.4 video/dynamic-lyrics acceptance passed **1/1** in a serial rerun. The first browser attempt timed out only because it was run concurrently with `npm run build`, which rewrote the same `frontend/dist` under test; a manual byte-for-byte browser probe showed the video lane mounted correctly, and the serial rerun passed. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** The atom validates the style contract exposed today. Future newly invented style keys must be added deliberately rather than silently accepted, preventing agent typos from becoming inert metadata.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete.

@@ -75,6 +75,7 @@ from openace.core.instrument_unison import (
     update_instrument_unison_layer,
 )
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
+from openace.core.karaoke_style import patch_project_karaoke_style
 from openace.core.media_library import (
     delete_media_file,
     delete_smart_collection,
@@ -202,6 +203,7 @@ from openace.exporters.master import (
     export_lyrics_video_master,
     export_master_wav,
     export_stems_zip,
+    karaoke_style_settings,
 )
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.exporters.svp import export_svp
@@ -594,6 +596,15 @@ def organize_project(project_id: str, pinned: bool | None = None, tags: list[str
     project.save(store.path_for(project.id))
     notify_web(project)
     return dumps(project.model_dump(mode="json"))
+
+
+def set_karaoke_style(project_id: str, style: dict) -> str:
+    """Validate and merge durable dynamic-lyrics MV style metadata without replacing the project."""
+    project = store.get(project_id)
+    stored_style = patch_project_karaoke_style(project, style)
+    store.save(project)
+    notify_web(project)
+    return dumps({"project": project.id, "karaoke_style": stored_style, "effective_style": karaoke_style_settings(project)})
 
 
 def delete_project(project_id: str) -> str:
@@ -2532,6 +2543,7 @@ def build_mcp_server():
     mcp.tool()(create_builtin_project_template)
     mcp.tool()(duplicate_project)
     mcp.tool()(organize_project)
+    mcp.tool()(set_karaoke_style)
     mcp.tool()(delete_project)
     mcp.tool()(list_media_files)
     mcp.tool()(list_smart_collections)

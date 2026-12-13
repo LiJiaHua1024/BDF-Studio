@@ -74,6 +74,7 @@ from openace.core.instrument_unison import (
     update_instrument_unison_layer,
 )
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
+from openace.core.karaoke_style import patch_project_karaoke_style
 from openace.core.media_library import (
     delete_media_file,
     delete_smart_collection,
@@ -202,6 +203,7 @@ from openace.exporters.master import (
     export_lyrics_video_master,
     export_master_wav,
     export_stems_zip,
+    karaoke_style_settings,
 )
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.exporters.svp import export_svp
@@ -644,6 +646,14 @@ def cmd_organize_project(args) -> None:
     project.save(store.path_for(project.id))
     notify_web(project)
     emit(project.model_dump(mode="json"))
+
+
+def cmd_set_karaoke_style(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    style = patch_project_karaoke_style(project, json_payload(args.style_json))
+    save_and_notify(store, project)
+    emit({"project": project.id, "karaoke_style": style, "effective_style": karaoke_style_settings(project)})
 
 
 def cmd_delete_project(args) -> None:
@@ -2612,6 +2622,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tags", help="comma-separated project tags")
     p.add_argument("--folders", help="comma-separated project folders")
     p.set_defaults(func=cmd_organize_project)
+
+    p = sub.add_parser("set-karaoke-style")
+    p.add_argument("project")
+    p.add_argument("--style-json", required=True, help="karaoke style patch JSON object or path")
+    p.set_defaults(func=cmd_set_karaoke_style)
 
     p = sub.add_parser("delete-project")
     p.add_argument("project")
