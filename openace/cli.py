@@ -150,6 +150,7 @@ from openace.core.project_store import (
     normalize_project_tags,
 )
 from openace.core.pronunciation import (
+    apply_manual_phoneme_override,
     apply_pronunciation_override,
     pronunciation_candidates,
     pronunciation_payload,
@@ -1101,6 +1102,15 @@ def cmd_apply_pronunciation(args) -> None:
     note = apply_pronunciation_override(project, args.track, args.note, args.syllable)
     save_and_notify(store, project)
     emit(pronunciation_payload(note))
+
+
+def cmd_apply_manual_phonemes(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    symbols = [item for item in str(args.symbols or "").split() if item]
+    note = apply_manual_phoneme_override(project, args.track, args.note, symbols)
+    save_and_notify(store, project)
+    emit({"note": note.model_dump(mode="json")})
 
 
 def cmd_reset_pronunciation(args) -> None:
@@ -2763,6 +2773,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("note")
     p.add_argument("syllable")
     p.set_defaults(func=cmd_apply_pronunciation)
+
+    p = sub.add_parser("apply-manual-phonemes")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("note")
+    p.add_argument("--symbols", required=True, help="whitespace-separated manual phoneme symbols")
+    p.set_defaults(func=cmd_apply_manual_phonemes)
 
     p = sub.add_parser("reset-pronunciation")
     p.add_argument("project")

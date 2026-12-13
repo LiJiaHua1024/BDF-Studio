@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-047 implementation specification — manual phoneme overrides are not agent-operable (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** The vocal editor lets users type custom manual phoneme symbols, validates them through the shared phoneme inventory, times them relative to the first vowel using the exact project tempo-map duration, and writes the timed sequence back to the note. CLI/MCP can choose attested dictionary pronunciations or reset overrides, but cannot apply arbitrary manual symbols through that same timing path. Raw note patching is not a truthful substitute because agents would have to duplicate onset/coda timing rules and tempo conversion.
+
+**Expected bounded behavior.** CLI/MCP expose a manual-phoneme atom for one note. It parses whitespace/list symbols, rejects empty input, placeholder `la`, consonant-only sequences, invalid inventory, and invalid timing loudly before mutation, computes timing with the project’s position-aware tick duration, persists and project-notifies once, and returns the exact note phoneme payload. Dictionary pronunciation and reset behavior remain separate.
+
+**Failing-first evidence plan.** Add focused CLI/MCP contracts requiring `apply-manual-phonemes`/`apply_manual_phonemes`. Before repair the CLI parser rejects the command and the MCP tool list lacks the tool.
+
+**Fix / validation / rollback.** Implement one shared helper beside the existing pronunciation override core, then thin CLI/MCP adapters. Do not change phoneme inventory, timing formulas, dictionary candidate evidence, render payload construction, manual boundary dragging, or melisma semantics. Validate positive custom-symbol timing, invalid non-mutation, pronunciation/phoneme/CLI/MCP regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the helper/adapter/test/ledger diff.
+
 ## M6-046 implementation specification — playback loop range is not agent-operable (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1828,6 +1840,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** The atom controls only durable project loop metadata. It does not claim to transport playback in real time or synthesize user pointer input; transport remains browser-local as before.
 
+## M6-047 completion evidence — manual phoneme agents (2026-12-14)
+
+**Failure-first evidence.** Before repair, CLI rejected `apply-manual-phonemes` as an invalid command and the MCP stdio tool list lacked `apply_manual_phonemes`; both focused contracts failed at surface discovery.
+
+**Implemented fix.** The pronunciation core now exposes a shared manual-override helper that validates arbitrary symbols through the same inventory/timing rules as the UI, computes timing from the note’s exact project tempo-map duration, writes the timed sequence, and touches the project. CLI/MCP are thin adapters that save and project-notify once. Dictionary-attested pronunciation selection, reset behavior, boundary dragging, melisma semantics, and render payload construction are unchanged.
+
+**Validation.** Focused contracts passed **2/2**: CLI/MCP wrote exact custom symbols with negative pre-vowel consonant onset and first vowel at zero, persisted readback matched, and consonant-only plus placeholder `la` input failed without mutating prior phonemes. Backend regression across manual/dictionary pronunciation, acoustic invariants, note editing/splitting, CLI editing, and MCP stdio/HTTP passed with exit 0 (82 passed / 11 environment-dependent skips). Existing production-browser pronunciation acceptance passed **1/1**. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This atom covers canonical manual symbol timing. Fine boundary dragging remains representable through the existing strict raw note patch path; the atom does not invent a second timing dialect.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete.

@@ -16,7 +16,12 @@ from typing import Any
 from pypinyin import Style, pinyin
 
 from openace.core.models import Project, effective_note_language
-from openace.core.phonemes import PhonemeToken, soulx_mandarin_tone3, timed_phonemes
+from openace.core.phonemes import (
+    PhonemeToken,
+    soulx_mandarin_tone3,
+    timed_phonemes,
+    tokens_from_symbols,
+)
 
 MAX_CANTONESE_CANDIDATES = 10
 
@@ -220,6 +225,17 @@ def apply_pronunciation_override(project: Project, track_id: str, note_id: str, 
         raise PronunciationError(f"pronunciation '{candidate['syllable']}' is attested but unavailable in the SoulX phoneset; choose a renderable reading or reset")
     duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
     note.phonemes = timed_phonemes([PhonemeToken(symbol=candidate["token"], is_vowel=True)], duration_ms)
+    project.touch()
+    return note
+
+
+def apply_manual_phoneme_override(project: Project, track_id: str, note_id: str, symbols: list[str]):
+    """Apply validated arbitrary manual phoneme symbols using exact project timing."""
+    track = project.track(track_id)
+    note = track.note(note_id)
+    tokens = tokens_from_symbols(list(symbols))
+    duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
+    note.phonemes = timed_phonemes(tokens, duration_ms)
     project.touch()
     return note
 

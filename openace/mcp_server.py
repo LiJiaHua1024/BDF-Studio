@@ -149,6 +149,7 @@ from openace.core.project_store import (
     normalize_project_tags,
 )
 from openace.core.pronunciation import (
+    apply_manual_phoneme_override,
     apply_pronunciation_override,
     pronunciation_candidates,
     pronunciation_payload,
@@ -1279,6 +1280,15 @@ def apply_note_pronunciation(project_id: str, track_id: str, note_id: str, sylla
     note = apply_pronunciation_override(project, track_id, note_id, syllable)
     save_and_notify(project)
     return dumps(pronunciation_payload(note))
+
+
+def apply_manual_phonemes(project_id: str, track_id: str, note_id: str, symbols: list[str]) -> str:
+    """Apply arbitrary validated manual phoneme symbols timed against the exact project note duration."""
+    project = store.get(project_id)
+    note = apply_manual_phoneme_override(project, track_id, note_id, symbols)
+    store.save(project)
+    notify_web(project)
+    return dumps({"note": note.model_dump(mode="json")})
 
 
 def reset_note_pronunciation(project_id: str, track_id: str, note_id: str) -> str:
@@ -2598,6 +2608,7 @@ def build_mcp_server():
     mcp.tool()(create_harmony)
     mcp.tool()(list_pronunciation_candidates)
     mcp.tool()(apply_note_pronunciation)
+    mcp.tool()(apply_manual_phonemes)
     mcp.tool()(reset_note_pronunciation)
     mcp.tool()(duplicate_track)
     mcp.tool()(delete_track)
