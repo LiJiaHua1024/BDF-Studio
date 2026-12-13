@@ -1,0 +1,273 @@
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from openace.core.models import Project, Track, TrackType
+from openace.core.project_store import ProjectStore
+from tests.browser_utils import default_browser_executable
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _wait_health(base: str) -> None:
+    deadline = time.time() + 12
+    while time.time() < deadline:
+        try:
+            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+                return
+        except Exception:
+            time.sleep(0.1)
+    raise RuntimeError("server did not start")
+
+
+def _save_project(store: ProjectStore, title: str, track_name: str) -> Project:
+    project = Project(title=title)
+    project.add_track(Track(name=track_name, type=TrackType.VOCAL))
+    store.save(project)
+    return project
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_restored_mixer_prefers_current_project_over_stale_url_project(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    store = ProjectStore(tmp_path / "data" / "projects")
+    stale = _save_project(store, "Stale Project", "AAAA stale project")
+    current = _save_project(store, "Current Project", "BBBB current project")
+
+    port = _free_port()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen(
+        [sys.executable, "-m", "openace.server.app"],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    base = f"http://127.0.0.1:{port}"
+    browser = None
+    try:
+        _wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                executable_path=str(chrome),
+                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
+            )
+            try:
+                context = browser.new_context(viewport={"width": 980, "height": 580})
+                context.add_init_script(
+                    "window.localStorage.setItem('openace_current_project_id', "
+                    + json.dumps(current.id)
+                    + ")"
+                )
+                page = context.new_page()
+                page.goto(f"{base}/?desktop=1&window=mixer&project={stale.id}", wait_until="networkidle")
+                page.wait_for_selector(".oa-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
+                mixer_text = page.locator(".oa-subwindow-mixer").inner_text()
+                assert "BBBB current project" in mixer_text
+                assert "AAAA stale project" not in mixer_text
+                context.close()
+
+                # The explicit URL project remains a useful fallback when no current
+                # workstation project has been remembered for this origin.
+                fallback_context = browser.new_context(viewport={"width": 980, "height": 580})
+                fallback = fallback_context.new_page()
+                fallback.goto(f"{base}/?desktop=1&window=mixer&project={stale.id}", wait_until="networkidle")
+                fallback.wait_for_selector(".oa-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
+                assert "AAAA stale project" in fallback.locator(".oa-subwindow-mixer").inner_text()
+                fallback_context.close()
+
+                # Browser popups/direct links are not native shell restoration: an
+                # explicit project URL continues to win over the remembered project.
+                popup_context = browser.new_context(viewport={"width": 980, "height": 580})
+                popup_context.add_init_script(
+                    "window.localStorage.setItem('openace_current_project_id', "
+                    + json.dumps(current.id)
+                    + ")"
+                )
+                popup = popup_context.new_page()
+                popup.goto(f"{base}/?window=mixer&project={stale.id}", wait_until="networkidle")
+                popup.wait_for_selector(".oa-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
+                assert "AAAA stale project" in popup.locator(".oa-subwindow-mixer").inner_text()
+                popup_context.close()
+            finally:
+                browser.close()
+                browser = None
+    finally:
+        if browser is not None:
+            browser.close()
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+
+
+FAKE_DESKTOP_SERVER = r"""
+from types import SimpleNamespace
+import sys
+
+from openace.core.desktop_state import DesktopStateStore
+from openace.desktop import DesktopWindowManager
+from openace.server import app as server_app
+
+
+class EventSlot:
+    def __init__(self):
+        self.handlers = []
+
+    def __iadd__(self, handler):
+        self.handlers.append(handler)
+        return self
+
+
+class FakeWindow:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        self.url = kwargs.get("url", "")
+        self.x = kwargs.get("x")
+        self.y = kwargs.get("y")
+        self.width = kwargs.get("width")
+        self.height = kwargs.get("height")
+        self.maximized = bool(kwargs.get("maximized", False))
+        self.minimized = False
+        self.native = None
+        self.events = SimpleNamespace(
+            closing=EventSlot(),
+            closed=EventSlot(),
+            shown=EventSlot(),
+            moved=EventSlot(),
+            resized=EventSlot(),
+            maximized=EventSlot(),
+            restored=EventSlot(),
+            minimized=EventSlot(),
+        )
+        self.loaded_urls = []
+
+    def load_url(self, url):
+        self.url = url
+        self.loaded_urls.append(url)
+
+    def destroy(self):
+        pass
+
+
+class FakeWebView:
+    def create_window(self, **kwargs):
+        return FakeWindow(**kwargs)
+
+
+base_url, state_path, project_id, port = sys.argv[1:5]
+manager = DesktopWindowManager(
+    base_url,
+    server_app.event_bus,
+    webview_module=FakeWebView(),
+    state_store=DesktopStateStore(state_path, debounce_seconds=0),
+)
+manager.open_window("mixer", project_id=project_id)
+server_app.set_desktop_window_manager(manager)
+server_app.run(["--host", "127.0.0.1", "--port", port])
+"""
+
+
+def _write_fake_desktop_server(tmp_path: Path) -> Path:
+    script = tmp_path / "fake_desktop_sync_server.py"
+    script.write_text(FAKE_DESKTOP_SERVER, encoding="utf-8")
+    return script
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_mixer_subwindow_reports_followed_project_to_desktop_state(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    store = ProjectStore(tmp_path / "data" / "projects")
+    stale = _save_project(store, "Restore Stale", "AAAA stale restore")
+    current = _save_project(store, "Restore Current", "BBBB current restore")
+    state_path = tmp_path / "data" / "desktop_state.json"
+    port = _free_port()
+    base = f"http://127.0.0.1:{port}"
+    script = _write_fake_desktop_server(tmp_path)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen(
+        [sys.executable, str(script), base, str(state_path), stale.id, str(port)],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    browser = None
+    try:
+        _wait_health(base)
+        initial_state = json.loads(state_path.read_text(encoding="utf-8"))
+        assert initial_state["subwindows"]["mixer"]["project_id"] == stale.id
+
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                executable_path=str(chrome),
+                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
+            )
+            try:
+                context = browser.new_context(viewport={"width": 980, "height": 580})
+                context.add_init_script(
+                    "window.localStorage.setItem('openace_current_project_id', "
+                    + json.dumps(current.id)
+                    + ")"
+                )
+                page = context.new_page()
+                errors: list[str] = []
+                page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+                page.on("pageerror", lambda err: errors.append(str(err)))
+                page.goto(f"{base}/?desktop=1&window=mixer&project={stale.id}", wait_until="networkidle")
+                page.wait_for_selector(".oa-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
+                assert "BBBB current restore" in page.locator(".oa-subwindow-mixer").inner_text()
+
+                deadline = time.time() + 5
+                persisted = {}
+                while time.time() < deadline:
+                    persisted = json.loads(state_path.read_text(encoding="utf-8"))
+                    if persisted["subwindows"]["mixer"].get("project_id") == current.id:
+                        break
+                    time.sleep(0.1)
+                assert persisted["subwindows"]["mixer"]["project_id"] == current.id
+                assert persisted["subwindows"]["mixer"]["open"] is True
+                assert not errors, json.dumps(errors)
+                context.close()
+            finally:
+                browser.close()
+                browser = None
+    finally:
+        if browser is not None:
+            browser.close()
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()

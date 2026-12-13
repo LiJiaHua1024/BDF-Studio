@@ -1472,6 +1472,35 @@ class DesktopWindowManager:
             "open_windows": self.open_kinds(),
         }
 
+    def record_window_project(self, kind: str, project_id: str) -> dict[str, Any]:
+        """Persist the live subwindow's project association without navigating it."""
+        normalized = str(kind or "").strip().lower()
+        if normalized not in SUBWINDOW_SPECS:
+            raise ValueError(f"unsupported subwindow kind: {kind!r}")
+        cleaned_project_id = str(project_id or "").strip()
+        if not cleaned_project_id:
+            raise ValueError("subwindow project association requires a non-empty project id")
+        url = self.subwindow_url(normalized, project_id=cleaned_project_id)
+        with self._lock:
+            child = self._subwindows.get(normalized)
+            if child is None:
+                return {
+                    "ok": True,
+                    "kind": normalized,
+                    "updated": False,
+                    "open_windows": sorted(self._subwindows.keys()),
+                }
+            self._subwindow_urls[normalized] = url
+        if self._state_store is not None:
+            self._state_store.record_subwindow_open(normalized, True, project_id=cleaned_project_id)
+        return {
+            "ok": True,
+            "kind": normalized,
+            "updated": True,
+            "url": url,
+            "open_windows": self.open_kinds(),
+        }
+
     def close_window(self, kind: str) -> dict[str, Any]:
         normalized = str(kind or "").strip().lower()
         with self._lock:

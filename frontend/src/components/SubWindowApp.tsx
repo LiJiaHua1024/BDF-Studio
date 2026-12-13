@@ -7,6 +7,7 @@ import {
   createStudioSyncChannel,
   isFramelessDesktopChrome,
   isDesktopWebView,
+  parseSubWindowParams,
   shouldSuppressDesktopShortcut,
   type StudioSyncChannel,
 } from '../desktopBridge'
@@ -105,16 +106,36 @@ export default function SubWindowApp(props: Props) {
     }
   }, [])
 
+  const desktopProjectSyncProbeRef = useRef<Promise<boolean> | null>(null)
+  const desktopProjectSyncEnabled = useCallback(() => {
+    if (!isDesktopWebView()) return Promise.resolve(false)
+    if (!desktopProjectSyncProbeRef.current) {
+      desktopProjectSyncProbeRef.current = api.desktopCapabilities()
+        .then(capabilities => Boolean(capabilities.desktop_mode))
+        .catch(() => false)
+    }
+    return desktopProjectSyncProbeRef.current
+  }, [])
+
+  const reportDesktopProject = useCallback((projectId: string) => {
+    void desktopProjectSyncEnabled().then(enabled => (
+      enabled ? api.updateDesktopWindowProject(props.kind, projectId).catch(() => undefined) : undefined
+    ))
+  }, [desktopProjectSyncEnabled, props.kind])
+
   const loadProjectById = useCallback(async (preferredId?: string | null) => {
     const list = await api.listProjects()
     const remembered = window.localStorage.getItem('openace_current_project_id')
+    const rememberedValid = remembered && list.some(item => item.id === remembered) ? remembered : null
+    const preferredValid = preferredId && list.some(item => item.id === preferredId) ? preferredId : null
+    const desktopRestoration = parseSubWindowParams(window.location.search).isDesktop
     const targetId =
-      (preferredId && list.some(item => item.id === preferredId) ? preferredId : null) ||
-      (remembered && list.some(item => item.id === remembered) ? remembered : null) ||
+      (desktopRestoration ? rememberedValid || preferredValid : preferredValid || rememberedValid) ||
       list[0]?.id
     if (targetId) {
       const loaded = await api.getProject(targetId)
       setProjectRef(loaded)
+      reportDesktopProject(loaded.id)
       setSelectedTrackId(current =>
         current && loaded.tracks.some(track => track.id === current) ? current : loaded.tracks[0]?.id,
       )
@@ -125,11 +146,12 @@ export default function SubWindowApp(props: Props) {
     }
     const created = await api.createProject('Untitled OpenACE Project')
     setProjectRef(created)
+    reportDesktopProject(created.id)
     setSelectedTrackId(created.tracks[0]?.id)
     setPastMutations([])
     setFutureMutations([])
     lastUndoableEditRef.current = { key: '', time: 0 }
-  }, [setProjectRef])
+  }, [reportDesktopProject, setProjectRef])
 
   useEffect(() => {
     let cancelled = false

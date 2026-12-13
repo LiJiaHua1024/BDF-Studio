@@ -64,6 +64,7 @@ export const api = {
   openSystemLogDirectory: () => request<{ ok: boolean; path: string }>('/api/system/log/open-directory', json({ method: 'POST', body: JSON.stringify({}) })),
   desktopCapabilities: () => request<DesktopCapabilities>('/api/desktop/capabilities'),
   openDesktopWindow: (kind: SubWindowKind, projectId?: string | null) => request<{ ok: boolean; kind: SubWindowKind; open_windows: SubWindowKind[] }>('/api/desktop/windows/open', json({ method: 'POST', body: JSON.stringify({ kind, project_id: projectId || null }) })),
+  updateDesktopWindowProject: (kind: SubWindowKind, projectId: string) => request<{ ok: boolean; kind: SubWindowKind; updated: boolean; open_windows: SubWindowKind[] }>('/api/desktop/windows/project', json({ method: 'POST', body: JSON.stringify({ kind, project_id: projectId }) })),
   closeDesktopWindow: (kind: SubWindowKind) => request<{ ok: boolean; kind: SubWindowKind; open_windows: SubWindowKind[] }>('/api/desktop/windows/close', json({ method: 'POST', body: JSON.stringify({ kind }) })),
   setDesktopTitle: (title: string) => request<{ ok: boolean; title: string }>('/api/desktop/title', json({ method: 'POST', body: JSON.stringify({ title }) })),
   openDesktopFileDialog: (payload: DesktopFileDialogPayload, token?: string | null) => desktopPost<DesktopFileDialogResult>('/api/desktop/files/open', payload, token),

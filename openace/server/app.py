@@ -464,6 +464,11 @@ class DesktopWindowCloseRequest(BaseModel):
     kind: str
 
 
+class DesktopWindowProjectRequest(BaseModel):
+    kind: str
+    project_id: str
+
+
 class DesktopTitleRequest(BaseModel):
     title: str
 
@@ -1273,6 +1278,16 @@ def desktop_close_window(request: DesktopWindowCloseRequest) -> dict[str, Any]:
     if _desktop_window_manager is None:
         raise HTTPException(503, "desktop WebView mode is not active")
     return _desktop_window_manager.close_window(request.kind)
+
+
+@app.post("/api/desktop/windows/project")
+def desktop_update_window_project(request: DesktopWindowProjectRequest) -> dict[str, Any]:
+    if _desktop_window_manager is None:
+        raise HTTPException(503, "desktop WebView mode is not active")
+    try:
+        return _desktop_window_manager.record_window_project(request.kind, request.project_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/api/desktop/title")

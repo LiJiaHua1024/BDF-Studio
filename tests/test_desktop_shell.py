@@ -811,6 +811,39 @@ def test_desktop_http_api_routes_without_and_with_manager():
         server_app.set_desktop_window_manager(None)
 
 
+def test_desktop_window_project_association_sync_persists_without_navigation(tmp_path):
+    state_path = tmp_path / "desktop_state.json"
+    state_store = DesktopStateStore(state_path, debounce_seconds=0)
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager(
+        "http://127.0.0.1:8787",
+        server_app.event_bus,
+        webview_module=fake_wv,
+        state_store=state_store,
+    )
+    server_app.set_desktop_window_manager(manager)
+    try:
+        with TestClient(server_app.app) as client:
+            opened = client.post("/api/desktop/windows/open", json={"kind": "mixer", "project_id": "proj_1"})
+            assert opened.status_code == 200
+            child = fake_wv.created[-1]
+            assert "project=proj_1" in child.url
+
+            synced = client.post("/api/desktop/windows/project", json={"kind": "mixer", "project_id": "proj_2"})
+            assert synced.status_code == 200
+            assert synced.json()["updated"] is True
+            assert child.loaded_urls == []
+            assert manager._subwindow_urls["mixer"].endswith("project=proj_2")
+            assert state_store.window_state("mixer")["open"] is True
+            assert state_store.window_state("mixer")["project_id"] == "proj_2"
+
+            invalid = client.post("/api/desktop/windows/project", json={"kind": "unknown", "project_id": "proj_2"})
+            assert invalid.status_code == 422
+    finally:
+        server_app.set_desktop_window_manager(None)
+        state_store.close()
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_desktop_subwindow_routes_and_live_mixer_sync_e2e(tmp_path: Path):
     playwright = pytest.importorskip("playwright.sync_api")
