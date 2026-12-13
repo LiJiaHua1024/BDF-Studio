@@ -44,6 +44,19 @@ from openace.core.timing import validate_absolute_beat_anchor
 AUTOMATION_KEYS = {"pitch_cents", "dynamic", "air", "falsetto", "tension", "energy", "volume", "pan"}
 
 
+def validate_project_summary(project: Project) -> tuple[dict[str, Any], bool]:
+    """Validate/prepare note phonemes and report whether durable note state changed."""
+    before = project.model_dump(mode="json")
+    result: dict[str, Any] = {"project": project.id, "tracks": []}
+    for track in project.tracks:
+        for note in track.notes:
+            if note.lyric:
+                ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
+        anchors = validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
+        result["tracks"].append({"track": track.id, "notes": len(track.notes), "anchors": len(anchors)})
+    return result, before != project.model_dump(mode="json")
+
+
 def validate_project(project: Project) -> None:
     validate_project_routing(project)
     validate_frozen_tracks(project)

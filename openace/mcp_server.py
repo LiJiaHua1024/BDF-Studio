@@ -1334,6 +1334,16 @@ def add_note(project_id: str, track_id: str, start_ticks: int, duration_ticks: i
     return dumps(note.model_dump(mode="json"))
 
 
+def validate_project(project_id: str) -> str:
+    """Validate/prepare project note phonemes and return per-track note/absolute-anchor counts."""
+    project = store.get(project_id)
+    result, changed = editing.validate_project_summary(project)
+    if changed:
+        store.save(project)
+        notify_web(project)
+    return dumps(result)
+
+
 def transpose_track(project_id: str, track_id: str, semitones: int) -> str:
     project = store.get(project_id)
     track = project.track(track_id)
@@ -2614,6 +2624,7 @@ def build_mcp_server():
     mcp.tool()(delete_track)
     mcp.tool()(reorder_track)
     mcp.tool()(add_note)
+    mcp.tool()(validate_project)
     mcp.tool()(transpose_track)
     mcp.tool()(render_vocal)
     mcp.tool()(vocal2bgm)

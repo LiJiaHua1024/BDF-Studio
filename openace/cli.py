@@ -1168,14 +1168,9 @@ def cmd_add_note(args) -> None:
 def cmd_validate(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    result = {"project": project.id, "tracks": []}
-    for track in project.tracks:
-        for note in track.notes:
-            if note.lyric:
-                ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
-        anchors = validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
-        result["tracks"].append({"track": track.id, "notes": len(track.notes), "anchors": len(anchors)})
-    store.save(project)
+    result, changed = editing.validate_project_summary(project)
+    if changed:
+        save_and_notify(store, project)
     emit(result)
 
 

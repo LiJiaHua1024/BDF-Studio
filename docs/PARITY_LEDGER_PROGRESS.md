@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-048 implementation specification — validation is unavailable to MCP and external validation mutations do not synchronize (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** CLI `validate` is the agent-facing project validation/phoneme preparation atom, but MCP has no corresponding tool. The same CLI atom can populate missing note phonemes and persists that mutation directly without project notification, so an already-open editor can keep showing the pre-validation empty phoneme state until reload even though durable state changed externally.
+
+**Expected bounded behavior.** CLI and MCP share one validation implementation that returns per-track note/anchor counts while preserving existing phoneme validation semantics. Any durable phoneme mutation is saved and project-notified through the same path as other external edits, so an open browser adopts it without reload. Validation failure remains loud and non-mutating.
+
+**Failing-first evidence plan.** Add MCP surface/roundtrip coverage and a production-browser contract: open a project whose lyric note has no phonemes, run CLI `validate`, then open the note’s manual-phoneme editor without reload. Before repair MCP lacks `validate_project`; the browser editor still opens with an empty value despite durable phonemes now existing.
+
+**Fix / validation / rollback.** Extract the current CLI validation summary logic into a shared core/helper seam without changing phoneme timing or validation rules, use save-and-notify in both adapters, and expose `validate_project` through MCP. Do not change rendering, pronunciation override semantics, note validation strictness, or undo behavior. Validate MCP roundtrip, external CLI browser synchronization, validation failure non-mutation, phoneme/editing/CLI/MCP regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the helper/adapter/test/ledger diff.
+
 ## M6-047 implementation specification — manual phoneme overrides are not agent-operable (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1850,6 +1862,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This atom covers canonical manual symbol timing. Fine boundary dragging remains representable through the existing strict raw note patch path; the atom does not invent a second timing dialect.
 
+## M6-048 completion evidence — validation agents and synchronization (2026-12-14)
+
+**Failure-first evidence.** Before repair, the MCP stdio tool list lacked `validate_project`. In the production-browser contract, CLI `validate` did fill durable `h ə l oʊ` phonemes, but opening the already-open note’s manual-phoneme editor without reload still produced an empty value because the mutation was saved without notification. The first browser attempt also confirmed the fixture had to use an English vocal track: Mandarin validation correctly rejected `hello` as unsupported, and that harness mistake was corrected before product evidence was interpreted.
+
+**Implemented fix.** Validation summary/phoneme preparation is now shared core logic used by CLI and MCP. It reports the same per-track note/anchor counts, detects whether durable note state actually changed, and only then saves/project-notifies. Validation failures still raise loudly before any durable save. Phoneme inventory, timing, rendering, pronunciation override, and undo semantics are unchanged.
+
+**Validation.** Focused contracts passed **2/2**: MCP roundtripped exact counts and persisted phonemes; the open production-browser manual editor adopted CLI-derived `h ə l oʊ` without reload. Regression across validation/manual phonemes, pronunciation, acoustic invariants, editing/splitting, CLI editing, and MCP stdio/HTTP passed **87 passed / 12 environment-dependent skips**. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** `validate` remains a preparation/validation atom, not proof of successful neural rendering; it can persist derived phoneme timing as before, but unchanged valid projects do not generate redundant project notifications.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete.
