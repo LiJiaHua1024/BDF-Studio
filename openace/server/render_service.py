@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import inspect
 import json
+import logging
 import math
 import os
 import shutil
@@ -14,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+from pydantic import ValidationError
 
 from openace.core.audio import read_audio
 from openace.core.audio_editing import auto_analyze_clip_on_placement
@@ -105,6 +107,8 @@ from openace.engines.vram import vram_manager
 from openace.exporters.master import render_master_context_input, render_master_range_input
 
 from .events import event_bus
+
+logger = logging.getLogger(__name__)
 
 
 def first_vocal_notes(project: Project):
@@ -562,9 +566,20 @@ class RenderService:
             return {}
         try:
             raw = json.loads(read_text_shared(self.jobs_path, encoding="utf-8"))
-            jobs = {item["id"]: RenderJob.model_validate(item) for item in raw}
-        except Exception:
+        except (OSError, ValueError) as exc:
+            logger.warning("Ignoring unreadable render job ledger %s: %s", self.jobs_path, exc)
             return {}
+        if not isinstance(raw, list):
+            logger.warning("Ignoring render job ledger %s because its root is not a list", self.jobs_path)
+            return {}
+        jobs: dict[str, RenderJob] = {}
+        for index, item in enumerate(raw):
+            try:
+                job = RenderJob.model_validate(item)
+            except (TypeError, ValidationError) as exc:
+                logger.warning("Skipping invalid render job record %s in %s: %s", index, self.jobs_path, exc)
+                continue
+            jobs[job.id] = job
         return jobs
 
     def _can_recover(self, job: RenderJob) -> bool:

@@ -115,3 +115,28 @@ def test_requeue_recovery_clears_stale_clip_progress(tmp_path, monkeypatch):
     assert job.status == RenderJobStatus.QUEUED
     assert job.progress == 0.0
     assert job.clip_progress == {}
+
+
+def test_one_malformed_job_record_does_not_erase_valid_recovery_history(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("recover valid entries")
+    track = project.tracks[0]
+    service = RenderService(store, tmp_path / "renders")
+    job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    service.jobs[job.id].status = RenderJobStatus.RUNNING
+    service._publish_job(service.jobs[job.id])
+
+    jobs_path = tmp_path / "renders" / "jobs.json"
+    entries = json.loads(jobs_path.read_text(encoding="utf-8"))
+    entries.append({"id": "job_bad", "project_id": project.id, "mode": "not-a-render-mode"})
+    jobs_path.write_text(json.dumps(entries), encoding="utf-8")
+
+    reloaded = RenderService(store, tmp_path / "renders")
+    assert job.id in reloaded.jobs
+    assert "job_bad" not in reloaded.jobs
+    recovered = reloaded.recover_interrupted_jobs()
+    assert [item.id for item in recovered] == [job.id]
+    assert reloaded.jobs[job.id].status == RenderJobStatus.QUEUED

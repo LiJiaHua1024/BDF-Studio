@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-018 implementation specification — one corrupt job record must not erase recoverable history (2026-12-13)
+
+**Dimension.** M6 dimension 7: AI render-job restart/recovery durability and state truthfulness.
+
+**Observed defect.** `RenderService._load_jobs()` validates the entire persisted `jobs.json` list in one all-or-nothing expression. If exactly one record is malformed — for example after a version skew, manual repair attempt, disk-level corruption, or an interrupted nonstandard filesystem write — validation throws and the service silently loads an empty job ledger. Every other valid queued/running/completed job disappears from the Jobs panel, and valid interrupted jobs are never requeued or loudly failed. Atomic writes reduce the probability but do not make schema/version corruption impossible.
+
+**Expected bounded behavior.** A structurally valid jobs JSON list must be decoded entry-by-entry. Valid job records remain available and recoverable; invalid records are skipped with a warning in application logs rather than poisoning the whole ledger. Completely non-JSON/non-list ledger content may still yield an empty ledger because no trustworthy entries exist. Valid interrupted jobs continue through the existing requeue/loud-failure logic unchanged.
+
+**Failing-first evidence plan.** Persist a real running render job, append one malformed record to `jobs.json`, then construct a fresh service. Before repair the valid job must incorrectly vanish and recovery must return empty. After repair the valid job must load, the malformed record must be absent, and the valid interrupted job must requeue exactly as before.
+
+**Fix / validation / rollback.** Perform per-entry `RenderJob` validation and warning logging only. Do not silently rewrite, invent, retry, or delete malformed job entries as part of loading; the original file remains the durable evidence until normal job persistence next occurs. Validate focused recovery evidence, render queue/cancellation/recovery regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the small render-service/test/ledger diff.
+
 ## M6-017 implementation specification — source-clip edits can misalign completed AI integration (2026-12-13)
 
 **Dimension.** M6 dimension 7: AI generation/render-job workflow and result placement truthfulness.
@@ -1190,6 +1202,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** Fixture evidence proves orchestration and placement, not neural output quality. A pure move across a tempo-map boundary may conservatively fall back to the original anchor if OpenACE's tick-based source-span conversion no longer proves the source span unchanged; that is preferable to silently misaligning immutable generated audio. This item does not attempt to reinterpret or roll back user edits made while a job is running.
 
+## M6-018 completion evidence — malformed job entries no longer erase valid recovery history (2026-12-13)
+
+**Failure-first evidence.** The focused regression persisted a real running vocal job, appended one malformed record with an invalid render mode to `jobs.json`, and constructed a fresh service. Before repair the valid job disappeared entirely (`reloaded.jobs == {}`), so restart recovery had nothing to requeue.
+
+**Implemented fix.** Job-ledger loading now validates structurally decoded entries independently. Valid `RenderJob` records remain available; malformed entries are skipped with application-log warnings instead of poisoning the whole ledger. A completely unreadable/non-list ledger still produces no invented jobs. Loading does not rewrite or fabricate malformed entries; normal persistence simply future-writes the valid in-memory ledger as before.
+
+**Validation.** The focused malformed-entry regression passed: the valid interrupted job loaded, the malformed id was absent, and recovery requeued exactly that valid job. Focused persistence/cancellation/queue/recovery regression across `test_render_progress.py`, `test_render_queue.py`, `test_render_cancellation.py`, `test_render_recovery_e2e.py`, selected Add Layer/Music Enhancer restart metadata tests, and selected fixture-pipeline recovery contracts passed **27/27**. Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No frontend code changed.
+
+**Remaining truth boundary.** This isolates per-record schema corruption; it cannot reconstruct job data from a wholly unparseable JSON file or repair filesystem damage. The warning is in runtime logs rather than a new Jobs-panel UX surface. Duplicate valid ids still collapse according to normal dictionary semantics and remain outside this bounded slice.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete.
