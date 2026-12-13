@@ -197,6 +197,7 @@ from openace.core.video_composer import (
     video_composer_sessions,
 )
 from openace.core.vocal_imports import place_imported_vocal_midi_project
+from openace.core.vocal_rendering import rendered_f0_payload
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.engines.midi_ddsp import MidiDDSPEngine
@@ -1236,6 +1237,13 @@ def cmd_render_vocal(args) -> None:
     result = asyncio.run(service.run_vocal_render(job.id))
     notify_web(store.get(args.project))
     emit(render_job_payload(result, service))
+
+
+def cmd_get_rendered_f0(args) -> None:
+    store, service = services()
+    project = store.get(args.project)
+    track = project.track(args.track)
+    emit(rendered_f0_payload(project, track, service.render_root / project.id / "vocal_independent_mixes"))
 
 
 def cmd_vocal2bgm(args) -> None:
@@ -2845,6 +2853,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("project")
     p.add_argument("track")
     p.set_defaults(func=cmd_render_vocal)
+
+    p = sub.add_parser("get-rendered-f0")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.set_defaults(func=cmd_get_rendered_f0)
 
     p = sub.add_parser("vocal2bgm")
     p.add_argument("project")

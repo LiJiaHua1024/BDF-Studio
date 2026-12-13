@@ -14,6 +14,7 @@ acoustic meaning.
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
@@ -24,6 +25,7 @@ import soundfile as sf
 
 from openace.core.audio import read_audio
 from openace.core.breath import apply_breath_events, load_reference_audio
+from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.expression import envelope_value
 from openace.core.models import (
     CLIP_VOCAL_CONTROL_LANES,
@@ -31,6 +33,7 @@ from openace.core.models import (
     Project,
     TempoPoint,
     Track,
+    TrackType,
     VocalAutomation,
     VocalClip,
     effective_note_language,
@@ -44,6 +47,55 @@ class ClipLocalRenderUnsupported(ValueError):
 
 
 CLIP_RENDER_PREROLL_SECONDS = 0.1
+
+
+class RenderedF0NotFound(RuntimeError):
+    """Raised when no usable fresh vocal render/independent mix exists."""
+
+
+class RenderedF0Stale(RuntimeError):
+    """Raised when only stale assembled render output exists."""
+
+
+class RenderedF0CacheError(RuntimeError):
+    """Raised when a derived rendered-F0 cache is unreadable."""
+
+
+def rendered_f0_payload(project: Project, track: Track, independent_cache_dir: Path) -> dict:
+    """Read extracted F0 for a fresh assembled vocal render or independent clip mix."""
+    if track.type != TrackType.VOCAL:
+        raise RenderedF0NotFound("fresh vocal render is not available")
+    assembled_fresh = bool(
+        track.render_path
+        and Path(track.render_path).exists()
+        and track.render_fingerprint
+        and track.render_fingerprint == vocal_render_input_hash(project, track)
+    )
+    if assembled_fresh:
+        wav = Path(track.render_path)
+        f0_path = wav.parent / "f0.json"
+        source = "fresh-rendered-f0"
+    else:
+        independent_mix = build_independent_vocal_mix(project, track, independent_cache_dir)
+        if independent_mix is not None:
+            wav = independent_mix
+            f0_path = wav.parent / f"{wav.stem}.f0.json"
+            source = "fresh-independent-clip-f0"
+        else:
+            if not track.render_path:
+                raise RenderedF0NotFound("fresh vocal render is not available")
+            raise RenderedF0Stale("vocal render is stale; render the current score before inspecting rendered pitch")
+    if not wav.exists():
+        raise RenderedF0NotFound("vocal render file is missing")
+    if not f0_path.exists():
+        times, values = extract_f0(wav)
+        write_f0_json(f0_path, times, values)
+    try:
+        payload = json.loads(read_text_shared(f0_path, encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RenderedF0CacheError("rendered F0 cache is unreadable") from exc
+    payload["source"] = source
+    return payload
 
 
 def vocal_clip_render_preroll_seconds(project: Project, spec: VocalClipRenderSpec) -> float:

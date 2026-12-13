@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-049 implementation specification — rendered vocal F0 inspection is not agent-accessible (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** The vocal editor can inspect extracted F0 from a fresh assembled render or fresh independent clip mix, including truthful stale/missing states. CLI/MCP can render vocals and inspect job status, but cannot read that acoustic verification curve. Agents therefore cannot distinguish a completed render’s measured pitch evidence from mere job success without reimplementing cache/freshness rules.
+
+**Expected bounded behavior.** CLI/MCP expose a read-only rendered-F0 atom using the exact REST freshness selection: prefer a fingerprint-fresh assembled render, otherwise use a fresh independent clip mix when available, reject non-vocal/missing render as unavailable, and reject stale assembled output loudly instead of silently measuring old audio. Cached invalid JSON remains an error; successful payloads include `source`, frame times, frame ms, and nullable unvoiced F0 values. The atom mutates nothing except the existing derived F0 cache creation already performed by REST.
+
+**Failing-first evidence plan.** Add focused CLI/MCP contracts requiring `get-rendered-f0`/`get_rendered_f0` roundtrips and stale rejection. Before repair the CLI parser rejects the command and the MCP tool list lacks the tool.
+
+**Fix / validation / rollback.** Extract the REST freshness/cache logic into a shared core helper used by FastAPI, CLI, and MCP; do not change F0 extraction algorithms, independent-mix cache identity, render fingerprinting, or pitch-editor visualization. Validate positive cached payloads, stale/missing/nonvocal loud failures, rendered-F0/API/CLI/MCP regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the helper/adapter/test/ledger diff.
+
 ## M6-048 implementation specification — validation is unavailable to MCP and external validation mutations do not synchronize (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1872,6 +1884,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** `validate` remains a preparation/validation atom, not proof of successful neural rendering; it can persist derived phoneme timing as before, but unchanged valid projects do not generate redundant project notifications.
 
+## M6-049 completion evidence — rendered vocal F0 agents (2026-12-14)
+
+**Failure-first evidence.** Before repair, `get-rendered-f0` was an invalid CLI command and the MCP stdio tool list lacked `get_rendered_f0`, even though the same fresh cached curve could be inspected through REST/UI.
+
+**Implemented fix.** Rendered-F0 freshness/cache selection is now shared vocal-render core logic used by FastAPI, CLI, and MCP. Agents receive the exact `fresh-rendered-f0` or `fresh-independent-clip-f0` source with frame times/nullable unvoiced values; non-vocal/missing output is unavailable, stale assembled renders are rejected loudly, unreadable derived caches remain errors, and no project state is mutated. Extraction, independent-mix cache identity, fingerprinting, playback materialization, and pitch-editor visualization are unchanged. One existing independent-mix test’s monkeypatch seam was moved from the old server-local import to the shared core extraction function without weakening its assertions.
+
+**Validation.** Focused agent contracts passed **2/2**, including stale rejection without durable mutation. REST freshness, independent-mix fallback/corruption, render-input hashing, CLI editing, and MCP stdio/HTTP regression passed **55/55**. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This is measured-output inspection, not a guarantee that a neural render was produced in the current process; freshness still derives from the existing render fingerprint/cache contracts and reports stale/missing states rather than fabricating pitch evidence.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete.

@@ -198,6 +198,7 @@ from openace.core.video_composer import (
     video_composer_sessions,
 )
 from openace.core.vocal_imports import place_imported_vocal_midi_project
+from openace.core.vocal_rendering import rendered_f0_payload
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.exporters.master import (
@@ -1361,6 +1362,13 @@ async def render_vocal(project_id: str, track_id: str) -> str:
     result = await render_service.run_vocal_render(job.id)
     notify_web(store.get(project_id))
     return dumps(await render_job_payload(result))
+
+
+def get_rendered_f0(project_id: str, track_id: str) -> str:
+    """Read measured F0 for a fresh assembled vocal render or independent clip mix without mutating project state."""
+    project = store.get(project_id)
+    track = project.track(track_id)
+    return dumps(rendered_f0_payload(project, track, render_service.render_root / project_id / "vocal_independent_mixes"))
 
 
 async def vocal2bgm(project_id: str, source_audio: str = "", caption: str = "professional instrumental accompaniment", track_id: str = "", clip_id: str = "", music_track_classes: list[str] | None = None) -> str:
@@ -2627,6 +2635,7 @@ def build_mcp_server():
     mcp.tool()(validate_project)
     mcp.tool()(transpose_track)
     mcp.tool()(render_vocal)
+    mcp.tool()(get_rendered_f0)
     mcp.tool()(vocal2bgm)
     mcp.tool()(instrument_layer)
     mcp.tool()(add_layer_candidates)

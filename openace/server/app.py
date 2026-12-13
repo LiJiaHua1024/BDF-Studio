@@ -75,7 +75,6 @@ from openace.core.desktop_logging import (
     open_directory_in_file_manager,
     read_log_tail,
 )
-from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.editing import add_effect as add_effect_operation
 from openace.core.editing import create_bus as create_bus_operation
 from openace.core.editing import (
@@ -208,7 +207,6 @@ from openace.core.pronunciation import (
     pronunciation_payload,
     reset_pronunciation_override,
 )
-from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.routing import validate_project_routing
 from openace.core.runtime_diagnostics import collect_runtime_diagnostics
 from openace.core.sample_library import LocalSampleLibrary
@@ -250,7 +248,13 @@ from openace.core.video_composer import (
     video_composer_sessions,
 )
 from openace.core.vocal_imports import place_imported_vocal_midi_project
-from openace.core.vocal_rendering import build_independent_vocal_mix
+from openace.core.vocal_rendering import (
+    RenderedF0CacheError,
+    RenderedF0NotFound,
+    RenderedF0Stale,
+    build_independent_vocal_mix,
+    rendered_f0_payload,
+)
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.engines.plugins import PluginHostError, plugin_capabilities, scan_plugin_directories
@@ -4059,45 +4063,16 @@ def rendered_f0(project_id: str, track_id: str):
         track = project.track(track_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    if track.type != TrackType.VOCAL:
-        raise HTTPException(404, "fresh vocal render is not available")
-    assembled_fresh = bool(
-        track.render_path
-        and Path(track.render_path).exists()
-        and track.render_fingerprint
-        and track.render_fingerprint == vocal_render_input_hash(project, track)
-    )
-    if assembled_fresh:
-        wav = Path(track.render_path)
-        f0_path = wav.parent / "f0.json"
-        source = "fresh-rendered-f0"
-    else:
-        try:
-            independent_mix = build_independent_vocal_mix(project, track, render_service.render_root / project_id / "vocal_independent_mixes")
-        except RuntimeError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        if independent_mix is not None:
-            wav = independent_mix
-            f0_path = wav.parent / f"{wav.stem}.f0.json"
-            source = "fresh-independent-clip-f0"
-        else:
-            if not track.render_path:
-                raise HTTPException(404, "fresh vocal render is not available")
-            raise HTTPException(409, "vocal render is stale; render the current score before inspecting rendered pitch")
-    if not wav.exists():
-        raise HTTPException(404, "vocal render file is missing")
-    if not f0_path.exists():
-        try:
-            times, values = extract_f0(wav)
-            write_f0_json(f0_path, times, values)
-        except RuntimeError as exc:
-            raise HTTPException(422, str(exc)) from exc
     try:
-        payload = json.loads(read_text_shared(f0_path, encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise HTTPException(500, "rendered F0 cache is unreadable") from exc
-    payload["source"] = source
-    return payload
+        return rendered_f0_payload(project, track, render_service.render_root / project_id / "vocal_independent_mixes")
+    except RenderedF0NotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RenderedF0Stale as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except RenderedF0CacheError as exc:
+        raise HTTPException(500, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/api/projects/{project_id}/render/vocal")

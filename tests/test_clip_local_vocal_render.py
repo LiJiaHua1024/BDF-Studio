@@ -6,6 +6,7 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
+import openace.core.vocal_rendering as vocal_rendering_module
 import openace.server.app as app_module
 from openace.core.audio import read_audio
 from openace.core.models import (
@@ -421,7 +422,7 @@ def test_rendered_f0_uses_independent_mix_without_assembled_render(monkeypatch, 
         seen.append(str(path))
         return [0.0, 0.01], [220.0, None]
 
-    monkeypatch.setattr(app_module, "extract_f0", fake_extract)
+    monkeypatch.setattr(vocal_rendering_module, "extract_f0", fake_extract)
     client = TestClient(app_module.app)
     response = client.get(f"/api/projects/{project_id}/tracks/{track_id}/rendered-f0")
     assert response.status_code == 200, response.text
