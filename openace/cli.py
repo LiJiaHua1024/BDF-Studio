@@ -155,6 +155,13 @@ from openace.core.sample_library import LocalSampleLibrary
 from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.score_range import slice_project_score_range
 from openace.core.service_discovery import loopback_server_base_url
+from openace.core.sound_pool import (
+    delete_pool_entry,
+    load_pool_index,
+    place_pool_entry_in_project,
+    pool_root,
+    rename_pool_entry,
+)
 from openace.core.templates import LocalTemplateLibrary
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.core.unison import (
@@ -1176,6 +1183,43 @@ def cmd_text2music(args) -> None:
     result = asyncio.run(service.run_music_generation(job.id, None, args.caption))
     notify_web(store.get(args.project))
     emit(result.model_dump(mode="json"))
+
+
+def cmd_list_sound_pool(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    entries = sorted(load_pool_index(pool_root(DATA, project.id)), key=lambda entry: float(entry.get("created_at") or 0.0), reverse=True)
+    emit({"entries": entries})
+
+
+def cmd_rename_sound_pool_entry(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    entry = rename_pool_entry(pool_root(DATA, project.id), args.entry, args.name)
+    emit({"entry": entry})
+
+
+def cmd_delete_sound_pool_entry(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    delete_pool_entry(pool_root(DATA, project.id), args.entry)
+    emit({"deleted": True})
+
+
+def cmd_place_sound_pool_entry(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    placement = place_pool_entry_in_project(project, DATA, DATA / "uploads", args.entry, args.start_ticks, args.target_track or None)
+    save_and_notify(store, project)
+    for destination, _ in placement["copied"]:
+        notify_media(core_media_entry(destination), "created")
+    result = placement["result"]
+    emit({
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "entry": placement["entry"],
+    })
 
 
 def cmd_sound_generate(args) -> None:
@@ -2621,6 +2665,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--start-ticks", type=int, default=0, help="arrangement insertion position")
     p.add_argument("--lyrics", default="", help="optional lyrics for a lyric-guided ACE-Step song; omit or use [Instrumental] for instrumental output")
     p.set_defaults(func=cmd_text2music)
+
+    p = sub.add_parser("list-sound-pool")
+    p.add_argument("project")
+    p.set_defaults(func=cmd_list_sound_pool)
+
+    p = sub.add_parser("rename-sound-pool-entry")
+    p.add_argument("project")
+    p.add_argument("entry")
+    p.add_argument("--name", required=True)
+    p.set_defaults(func=cmd_rename_sound_pool_entry)
+
+    p = sub.add_parser("delete-sound-pool-entry")
+    p.add_argument("project")
+    p.add_argument("entry")
+    p.set_defaults(func=cmd_delete_sound_pool_entry)
+
+    p = sub.add_parser("place-sound-pool-entry")
+    p.add_argument("project")
+    p.add_argument("entry")
+    p.add_argument("--start-ticks", type=int, required=True)
+    p.add_argument("--target-track", default=None)
+    p.set_defaults(func=cmd_place_sound_pool_entry)
 
     p = sub.add_parser("sound-generate")
     p.add_argument("project")

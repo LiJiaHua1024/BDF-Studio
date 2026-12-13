@@ -17,6 +17,11 @@ from typing import Any
 
 import soundfile as sf
 
+from openace.core.audio_file_imports import (
+    copy_audio_imports_to_uploads,
+    place_imported_audio_file_batch,
+)
+
 from .models import new_id
 from .platform_utils import atomic_write_text, read_text_shared, sanitize_filename_component
 
@@ -127,3 +132,25 @@ def delete_pool_entry(root: Path, entry_id: str) -> None:
         (root / str(target.get("file") or "")).unlink(missing_ok=True)
     except OSError:
         pass
+
+
+def place_pool_entry_in_project(project, data_root: Path, uploads: Path, entry_id: str, arrangement_start_ticks: int, target_track_id: str | None = None) -> dict[str, Any]:
+    """Copy one pool entry into durable uploads and place it through the normal measured audio-import pipeline.
+
+    The caller owns project persistence and project/media notifications. This helper owns
+    best-effort cleanup of newly copied uploads when validation or placement fails.
+    """
+    start_ticks = int(arrangement_start_ticks)
+    if start_ticks < 0:
+        raise ValueError("sound pool placement requires a nonnegative arrangement start")
+    entry = find_pool_entry(pool_root(data_root, project.id), entry_id)
+    source = resolve_pool_audio(pool_root(data_root, project.id), entry_id)
+    copied: list[tuple[Path, str]] = []
+    try:
+        copied = copy_audio_imports_to_uploads([(source, f"{entry.get('name') or 'sound'}.wav")], uploads)
+        result = place_imported_audio_file_batch(project, copied, target_track_id or None, start_ticks)
+    except Exception:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise
+    return {"entry": entry, "copied": copied, "result": result}

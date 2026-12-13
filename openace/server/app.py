@@ -4235,26 +4235,16 @@ def place_sound_pool_entry(project_id: str, entry_id: str, payload: SoundPoolPla
     an external audio import — so later pool deletion can never orphan placed clips.
     """
     project = get_project(project_id)
-    from openace.core.sound_pool import find_pool_entry, pool_root, resolve_pool_audio
-    if payload.arrangement_start_ticks < 0:
-        raise HTTPException(422, "sound pool placement requires a nonnegative arrangement start")
+    from openace.core.sound_pool import place_pool_entry_in_project
     try:
-        entry = find_pool_entry(pool_root(DATA, project_id), entry_id)
-        source = resolve_pool_audio(pool_root(DATA, project_id), entry_id)
+        placement = place_pool_entry_in_project(project, DATA, UPLOADS, entry_id, payload.arrangement_start_ticks, payload.track_id or None)
     except KeyError as exc:
-        raise HTTPException(404, str(exc)) from exc
-    copied: list[tuple[Path, str]] = []
-    try:
-        copied = copy_audio_imports_to_uploads([(source, f"{entry.get('name') or 'sound'}.wav")], UPLOADS)
-        result = place_imported_audio_file_batch(project, copied, payload.track_id or None, int(payload.arrangement_start_ticks))
-    except KeyError as exc:
-        for destination, _ in copied:
-            destination.unlink(missing_ok=True)
         raise HTTPException(404, str(exc)) from exc
     except (OSError, TypeError, ValueError) as exc:
-        for destination, _ in copied:
-            destination.unlink(missing_ok=True)
         raise HTTPException(422, str(exc)) from exc
+    entry = placement["entry"]
+    copied = placement["copied"]
+    result = placement["result"]
     store.save(project)
     publish_project(project)
     for destination, _ in copied:

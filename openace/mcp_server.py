@@ -155,6 +155,13 @@ from openace.core.sample_library import LocalSampleLibrary
 from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.score_range import slice_project_score_range
 from openace.core.service_discovery import loopback_server_base_url
+from openace.core.sound_pool import (
+    delete_pool_entry,
+    load_pool_index,
+    place_pool_entry_in_project,
+    pool_root,
+    rename_pool_entry,
+)
 from openace.core.templates import LocalTemplateLibrary
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.core.unison import (
@@ -1280,6 +1287,44 @@ async def text2music(project_id: str, caption: str, duration_seconds: float, arr
     return dumps(result.model_dump(mode="json"))
 
 
+def list_sound_pool(project_id: str) -> str:
+    """List durable per-project Sound Generator history entries; no cloud/community catalog is implied."""
+    project = store.get(project_id)
+    entries = sorted(load_pool_index(pool_root(DATA, project.id)), key=lambda entry: float(entry.get("created_at") or 0.0), reverse=True)
+    return json.dumps({"entries": entries}, ensure_ascii=False)
+
+
+def rename_sound_pool_entry(project_id: str, entry_id: str, name: str) -> str:
+    """Rename one durable Sound Generator history entry with bounded validation."""
+    project = store.get(project_id)
+    entry = rename_pool_entry(pool_root(DATA, project.id), entry_id, name)
+    return json.dumps({"entry": entry}, ensure_ascii=False)
+
+
+def delete_sound_pool_entry(project_id: str, entry_id: str) -> str:
+    """Delete one Sound Generator history entry without affecting arrangement clips already copied into uploads."""
+    project = store.get(project_id)
+    delete_pool_entry(pool_root(DATA, project.id), entry_id)
+    return json.dumps({"deleted": True}, ensure_ascii=False)
+
+
+def place_sound_pool_entry(project_id: str, entry_id: str, arrangement_start_ticks: int, track_id: str = "") -> str:
+    """Reuse one pool entry as measured arrangement audio without regeneration."""
+    project = store.get(project_id)
+    placement = place_pool_entry_in_project(project, DATA, DATA / "uploads", entry_id, arrangement_start_ticks, track_id or None)
+    store.save(project)
+    notify_web(project)
+    for destination, _ in placement["copied"]:
+        notify_media(core_media_entry(destination), "created")
+    result = placement["result"]
+    return json.dumps({
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "entry": placement["entry"],
+    }, ensure_ascii=False)
+
+
 async def sound_generate(project_id: str, start_s: float, end_s: float, prompt: str, reference_audio: str = "", pitch: float = 0.0, loudness: float = 1.0) -> str:
     """Generate a bounded local sound-effect/ambience approximation inside an arrangement time selection.
 
@@ -2373,6 +2418,10 @@ def build_mcp_server():
     mcp.tool()(extract_stem)
     mcp.tool()(cover_generate)
     mcp.tool()(text2music)
+    mcp.tool()(list_sound_pool)
+    mcp.tool()(rename_sound_pool_entry)
+    mcp.tool()(delete_sound_pool_entry)
+    mcp.tool()(place_sound_pool_entry)
     mcp.tool()(sound_generate)
     mcp.tool()(speech_generate)
     mcp.tool()(video_compose_music)

@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-030 implementation specification — CLI/MCP cannot operate the sound history pool (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, and truthful error visibility.
+
+**Observed defect.** The M4.3 Sound Generator specification requires a durable per-project history pool whose entries can be audited, renamed, deleted, and reused without regeneration, and its validation contract explicitly includes CLI/MCP propagation. REST/UI implement those operations, but `openace-tool` and `openace-mcp` expose only `sound-generate`/`sound_generate`. An agent cannot list pool entries, reuse one as arrangement material without spending another generation job, rename it, or delete it. The placement behavior currently exists only inline in the FastAPI endpoint, so adding parity without extraction would duplicate copy/probe/placement semantics.
+
+**Expected bounded behavior.** CLI and MCP expose list/rename/delete/place atoms for the per-project sound pool. Placement copies the immutable pool WAV into the durable uploads/media library exactly like the REST path, measures the real audio through the existing import pipeline, places it at exact nonnegative arrangement ticks on either a compatible explicit target or a fresh audio track, persists the project, and emits project/media notifications. Rename/delete validation remains loud and non-mutating. Missing entries/audio files, negative starts, invalid targets, and unreadable audio are truthful errors. This slice does not add browser audition, waveform preview, drag-and-drop, cloud/community sound libraries, or new generation controls.
+
+**Failing-first evidence plan.** Seed a durable pool entry from a real WAV without invoking generation. CLI and MCP regressions must list it, rename it, place it at exact ticks while proving the placed clip references a copied uploads file rather than the pool file, and delete it. Before repair the CLI parser rejects `list-sound-pool` as unknown and the MCP tool list omits the four pool tools, proving surface absence before behavioral assertions.
+
+**Fix / validation / rollback.** Extract the existing REST placement copy/probe/arrangement logic into a shared core helper and use it from FastAPI, CLI, and MCP; keep list/rename/delete as thin adapters over `openace.core.sound_pool`. Do not change generation, loop metadata, audition, browser pooling, or arrangement import semantics. Validate focused CLI/MCP tests, the existing M4.3 suite and sound-pool API behavior, CLI/MCP smoke regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the shared-helper/adapter/test/ledger diff.
+
 ## M6-029 implementation specification — CLI/MCP cannot save or insert media samples (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, and truthful error visibility.
@@ -1454,6 +1466,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This closes media-sample agent parity only. It does not add browser audition or drag-and-drop to CLI/MCP, partial video slicing, community/cloud samples, sound-pool reuse management, or speech-storyboard commands. Validation is local CLI/MCP process evidence rather than an external third-party automation agent.
 
+## M6-030 completion evidence — CLI/MCP sound-pool lifecycle parity (2026-12-14)
+
+**Failure-first evidence.** Before repair the new CLI regression failed at surface availability because argparse rejected `list-sound-pool` as an unknown command. The new MCP stdio regression likewise failed because the real tool list omitted `list_sound_pool`, `rename_sound_pool_entry`, `delete_sound_pool_entry`, and `place_sound_pool_entry`.
+
+**Implemented fix.** The REST inline sound-pool placement logic is now shared as `openace.core.sound_pool.place_pool_entry_in_project`, preserving the same durable-upload copy, measured audio probe, exact-tick arrangement placement, validation, and failure cleanup semantics. CLI exposes `list-sound-pool`, `rename-sound-pool-entry`, `delete-sound-pool-entry`, and `place-sound-pool-entry`; MCP exposes the corresponding snake_case tools. Placement persists and publishes the project plus created media-library entries. No generation, loop metadata, audition, browser pooling, or arrangement import semantics changed.
+
+**Validation.** The focused CLI regression passed: a real WAV-backed pool entry was listed, renamed, reused at tick 960 without regeneration, measured to 480 ticks at 120 BPM, copied into durable `uploads/` rather than referenced from the pool store, and deleting pool history left the placed copy intact. The focused MCP stdio regression passed the same lifecycle. Regression batch `tests/test_m43_generators_library.py tests/test_cli_editing.py tests/test_mcp_stdio.py tests/test_mcp_http.py tests/test_soulx_cli_contract.py` passed **41/41**. Existing production-browser `tests/test_m43_generators_e2e.py` passed **1/1**, covering the unchanged REST pool placement path after the shared-helper extraction. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This closes sound-pool lifecycle/reuse agent availability. Browser audition and drag-and-drop remain UI-only; cloud/community sound libraries remain absent. Placement emits project/media synchronization, but rename/delete do not yet have a dedicated sound-pool SSE invalidation channel for already-open panels; that is a separate bounded sync question rather than hidden completion. Validation is local CLI/MCP process evidence rather than an external third-party automation agent.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete.

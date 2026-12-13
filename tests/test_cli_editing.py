@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,6 +12,7 @@ from openace.cli import json_payload
 from openace.core.editing import set_automation_lane
 from openace.core.models import AudioClip, Project, Track, TrackType, VideoClip
 from openace.core.project_store import ProjectStore
+from openace.core.sound_pool import pool_root, record_pool_entry, resolve_pool_audio
 
 
 def run_cli_raw(tmp_path, *args):
@@ -144,6 +146,37 @@ def test_cli_media_sample_save_insert_and_occupied_video_lane_error(tmp_path):
     stored_target = ProjectStore(tmp_path / "projects").get(target["id"])
     assert stored_target.video_track.clip is not None
     assert stored_target.video_track.clip.start_ticks == 960
+
+
+def test_cli_sound_pool_list_rename_place_delete_without_regeneration(tmp_path):
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("CLI sound pool")
+    source = tmp_path / "generated_texture.wav"
+    sf.write(str(source), (np.ones((12000, 1)) * 0.1).astype(np.float32), 24000)
+    entry = record_pool_entry(tmp_path, project.id, source, {"prompt": "metal texture", "loop_ready": False})
+    pool_audio = resolve_pool_audio(pool_root(tmp_path, project.id), entry["id"])
+
+    listing = run_cli(tmp_path, "list-sound-pool", project.id)
+    assert [item["id"] for item in listing["entries"]] == [entry["id"]]
+    renamed = run_cli(tmp_path, "rename-sound-pool-entry", project.id, entry["id"], "--name", "renamed texture")
+    assert renamed["entry"]["name"] == "renamed texture"
+
+    placed = run_cli(tmp_path, "place-sound-pool-entry", project.id, entry["id"], "--start-ticks", "960")
+    assert placed["entry"]["id"] == entry["id"]
+    assert placed["clips"][0]["start_ticks"] == 960
+    placed_path = Path(placed["clips"][0]["path"])
+    assert placed_path.exists()
+    assert placed_path != pool_audio
+    assert placed_path.parent == tmp_path / "uploads"
+    assert placed["clips"][0]["duration_ticks"] == 480
+    stored = ProjectStore(tmp_path / "projects").get(project.id)
+    assert stored.tracks[-1].clips[0].start_ticks == 960
+
+    deleted = run_cli(tmp_path, "delete-sound-pool-entry", project.id, entry["id"])
+    assert deleted["deleted"] is True
+    assert run_cli(tmp_path, "list-sound-pool", project.id)["entries"] == []
+    assert not pool_audio.exists()
+    assert placed_path.exists(), "deleting pool history must not orphan the copied arrangement media"
 
 
 def test_cli_mixer_bus_lifecycle_routing_validation_and_cleanup(tmp_path):

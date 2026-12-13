@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -8,6 +9,7 @@ import soundfile as sf
 
 from openace.core.models import AudioClip, Track, TrackType, VideoClip
 from openace.core.project_store import ProjectStore
+from openace.core.sound_pool import pool_root, record_pool_entry, resolve_pool_audio
 
 
 @pytest.mark.asyncio
@@ -244,3 +246,57 @@ async def test_mcp_stdio_media_sample_save_insert_and_occupied_video_lane_error(
             fetched = await session.call_tool("get_project", {"project_id": target_project["id"]})
             fetched_project = json.loads(fetched.content[0].text)
             assert fetched_project["video_track"]["clip"]["start_ticks"] == 960
+
+
+@pytest.mark.asyncio
+async def test_mcp_stdio_sound_pool_list_rename_place_delete_without_regeneration(tmp_path):
+    pytest.importorskip("mcp")
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    store = ProjectStore(tmp_path / "projects")
+    project_model = store.create("MCP sound pool")
+    source = tmp_path / "mcp_generated_texture.wav"
+    sf.write(str(source), (np.ones((12000, 1)) * 0.1).astype(np.float32), 24000)
+    entry = record_pool_entry(tmp_path, project_model.id, source, {"prompt": "metal texture", "loop_ready": False})
+    pool_audio = resolve_pool_audio(pool_root(tmp_path, project_model.id), entry["id"])
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = await session.list_tools()
+            names = {tool.name for tool in tools.tools}
+            assert {"list_sound_pool", "rename_sound_pool_entry", "delete_sound_pool_entry", "place_sound_pool_entry"}.issubset(names)
+
+            listing = await session.call_tool("list_sound_pool", {"project_id": project_model.id})
+            entries = json.loads(listing.content[0].text)["entries"]
+            assert [item["id"] for item in entries] == [entry["id"]]
+            renamed = await session.call_tool(
+                "rename_sound_pool_entry",
+                {"project_id": project_model.id, "entry_id": entry["id"], "name": "renamed texture"},
+            )
+            assert json.loads(renamed.content[0].text)["entry"]["name"] == "renamed texture"
+
+            placed = await session.call_tool(
+                "place_sound_pool_entry",
+                {"project_id": project_model.id, "entry_id": entry["id"], "arrangement_start_ticks": 960},
+            )
+            placed_payload = json.loads(placed.content[0].text)
+            assert placed_payload["entry"]["id"] == entry["id"]
+            assert placed_payload["clips"][0]["start_ticks"] == 960
+            placed_path = Path(placed_payload["clips"][0]["path"])
+            assert placed_path.exists()
+            assert placed_path != pool_audio
+            assert placed_path.parent == tmp_path / "uploads"
+            assert placed_payload["clips"][0]["duration_ticks"] == 480
+
+            deleted = await session.call_tool("delete_sound_pool_entry", {"project_id": project_model.id, "entry_id": entry["id"]})
+            assert json.loads(deleted.content[0].text)["deleted"] is True
+            listing_after = await session.call_tool("list_sound_pool", {"project_id": project_model.id})
+            assert json.loads(listing_after.content[0].text)["entries"] == []
+            assert not pool_audio.exists()
+            assert placed_path.exists(), "deleting pool history must not orphan the copied arrangement media"
