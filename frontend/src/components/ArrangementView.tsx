@@ -13,6 +13,7 @@ import { zoomTimelineAt } from '../timelineZoom'
 import { closeAudioContextRef } from '../audioContextCleanup'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, saveDesktopFileDialog } from '../desktopBridge'
+import { chooseArrangementSnapDelta, type ArrangementSnapEdge } from '../arrangementSnap'
 import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
 import { edgeAxisScrollVelocity, edgeScrollDistancePx } from '../edgeAutoScroll'
@@ -469,7 +470,7 @@ interface DragState {
   pairedOriginalFade?: number
   noteOriginals?: Record<string, number>
   automationOriginals?: Record<string, number[]>
-  clipOriginals?: { trackId: string; trackIndex: number; clipId: string; startTicks: number }[]
+  clipOriginals?: { trackId: string; trackIndex: number; clipId: string; startTicks: number; durationTicks: number }[]
   clipAssignments?: Record<string, string>
   rangeStartTicks?: number
   rangeEndTicks?: number
@@ -512,6 +513,7 @@ export default function ArrangementView(props: Props) {
   const arrangementRef = useRef<HTMLDivElement | null>(null)
   const clipEditorRef = useRef<HTMLDivElement | null>(null)
   const [arrangementScrollTop, setArrangementScrollTop] = useState(0)
+  const [snapGuideTicks, setSnapGuideTicks] = useState<number | null>(null)
   const scrollTicks = props.timeline.scrollTicks
   const pxPerBeat = props.timeline.pxPerBeat
   const dragRef = useRef<DragState | null>(null)
@@ -661,6 +663,55 @@ export default function ArrangementView(props: Props) {
   const musicalSnapStep = gridStepTicks(props.timeline, ppq, true)
   const snapMusicalTicks = (ticks: number) => snapTicksToStep(ticks, musicalSnapStep)
   const snapMusicalDelta = (ticks: number) => musicalSnapStep === null ? Math.round(ticks) : Math.round(ticks / musicalSnapStep) * musicalSnapStep
+
+
+  function movingClipSnapGeometry(drag: DragState): { edges: ArrangementSnapEdge[]; movingClipIds: Set<string> } {
+    const movingClipIds = new Set<string>()
+    const edges: ArrangementSnapEdge[] = []
+    const pushClip = (clipId: string | undefined, startTicks: number | undefined, durationTicks: number | undefined) => {
+      if (!clipId || startTicks === undefined || durationTicks === undefined || !Number.isFinite(startTicks) || !Number.isFinite(durationTicks)) return
+      movingClipIds.add(clipId)
+      edges.push({ ticks: startTicks }, { ticks: startTicks + durationTicks })
+    }
+    if (drag.kind === 'clip') {
+      if (drag.clipOriginals?.length) {
+        for (const original of drag.clipOriginals) pushClip(original.clipId, original.startTicks, original.durationTicks)
+      } else {
+        pushClip(drag.clipId, drag.originalStart, drag.originalDuration)
+      }
+    } else if (drag.kind === 'midi-clip' || drag.kind === 'vocal-clip') {
+      pushClip(drag.clipId, drag.originalStart, drag.originalDuration)
+    }
+    return { edges, movingClipIds }
+  }
+
+  function arrangementReferenceClipEdges(movingClipIds: Set<string>): ArrangementSnapEdge[] {
+    const edges: ArrangementSnapEdge[] = []
+    const push = (clipId: string | undefined, startTicks: number, durationTicks: number) => {
+      if (!clipId || movingClipIds.has(clipId) || !Number.isFinite(startTicks) || !Number.isFinite(durationTicks) || durationTicks <= 0) return
+      edges.push({ ticks: startTicks }, { ticks: startTicks + durationTicks })
+    }
+    for (const track of props.project.tracks) {
+      for (const clip of hitAudioClipList(track)) push(clip.id, clip.start_ticks, clipDuration(clip))
+      for (const clip of track.midi_clips || []) push(clip.id, clip.start_ticks, clip.duration_ticks)
+      for (const clip of track.vocal_clips || []) push(clip.id, clip.start_ticks, clip.duration_ticks)
+    }
+    return edges
+  }
+
+  function arrangementDragSnapDelta(drag: DragState, rawDeltaTicks: number, temporaryBypass: boolean) {
+    const geometry = movingClipSnapGeometry(drag)
+    const result = chooseArrangementSnapDelta({
+      rawDeltaTicks,
+      gridDeltaTicks: snapMusicalDelta(rawDeltaTicks),
+      thresholdTicks: (8 / Math.max(1, pxPerBeat)) * ppq,
+      snappingEnabled: !temporaryBypass && musicalSnapStep !== null && geometry.edges.length > 0,
+      movingEdges: geometry.edges,
+      referenceEdges: arrangementReferenceClipEdges(geometry.movingClipIds),
+    })
+    if (geometry.edges.length) setSnapGuideTicks(result.guideTicks)
+    return result.deltaTicks
+  }
 
   const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
   const tickForX = (x: number) => Math.max(0, Math.round(scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq))
@@ -1480,6 +1531,18 @@ export default function ArrangementView(props: Props) {
           ctx.fillText(t('repaint region'), Math.max(LABEL_WIDTH + 5, sx + 5), RULER_HEIGHT + 13)
         }
       }
+      if (snapGuideTicks !== null) {
+        const guideX = Math.floor(xForTick(snapGuideTicks)) + 0.5
+        if (guideX >= LABEL_WIDTH && guideX <= width) {
+          ctx.strokeStyle = '#67e8f9'
+          ctx.lineWidth = 1.5
+          ctx.beginPath()
+          ctx.moveTo(guideX, RULER_HEIGHT)
+          ctx.lineTo(guideX, height)
+          ctx.stroke()
+          ctx.lineWidth = 1
+        }
+      }
 
       ctx.restore()
     }
@@ -1487,7 +1550,7 @@ export default function ArrangementView(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.selectedTrackId, props.selectedMidiClipId, props.selectedVocalClipId, props.repaintRange, props.loopRange, props.loopEnabled, waveforms, selectedClips, marquee, rangeSelection, vocalRangeDragPreview, arrangementScrollTop, scrollTicks, pxPerBeat, ppq, snapGrid, locale, t])
+  }, [props.project, props.selectedTrackId, props.selectedMidiClipId, props.selectedVocalClipId, props.repaintRange, props.loopRange, props.loopEnabled, waveforms, selectedClips, marquee, rangeSelection, vocalRangeDragPreview, snapGuideTicks, arrangementScrollTop, scrollTicks, pxPerBeat, ppq, snapGrid, locale, t])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -2164,6 +2227,7 @@ export default function ArrangementView(props: Props) {
         trackIndex: props.project.tracks.findIndex(trackItem => trackItem.id === item.trackId),
         clipId: item.clipId,
         startTicks: item.clip.start_ticks,
+        durationTicks: clipDuration(item.clip),
       }))
       props.beginTransaction()
       dragRef.current = {
@@ -2285,7 +2349,12 @@ export default function ArrangementView(props: Props) {
       if (canvasRef.current) canvasRef.current.style.cursor = cursor
       return
     }
-    const deltaTicks = snapMusicalDelta(((pos.x - drag.startX) / pxPerBeat) * ppq)
+    const rawDeltaTicks = ((pos.x - drag.startX) / pxPerBeat) * ppq
+    const objectSnapDrag = drag.kind === 'clip' || drag.kind === 'midi-clip' || drag.kind === 'vocal-clip'
+    const deltaTicks = objectSnapDrag
+      ? arrangementDragSnapDelta(drag, rawDeltaTicks, Boolean(event.ctrlKey || event.metaKey))
+      : snapMusicalDelta(rawDeltaTicks)
+    if (!objectSnapDrag) setSnapGuideTicks(null)
     if (drag.kind === 'vocal-range-move') {
       const floorStart = Math.min(...[...(drag.vocalTrackIds || []), ...(drag.mediaTrackIds || [])].map(trackId => {
         const track = props.project.tracks.find(item => item.id === trackId)
@@ -2592,6 +2661,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    setSnapGuideTicks(null)
     edgePointerRef.current = null
     const pos = pointer(event)
     const loopDrag = loopDragRef.current

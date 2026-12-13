@@ -27,6 +27,7 @@ artifacts/e2e_screenshots/music_enhancer_qa/
 artifacts/e2e_screenshots/m51_plugin_host/
 artifacts/e2e_screenshots/m52_handoff/
 artifacts/e2e_screenshots/m52_midi_clock/
+artifacts/e2e_screenshots/arrangement_object_snap_qa/
 *.wav
 *.mp4
 .DS_Store

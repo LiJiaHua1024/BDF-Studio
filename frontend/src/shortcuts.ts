@@ -34,7 +34,7 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   { id: 'arrangement.delete', category: 'arrangement', scope: 'arrangement', label: 'Delete arrangement, lane, or warp selection', defaultBindings: ['Delete', 'Backspace'], customizable: true },
   { id: 'arrangement.toggle-disabled', category: 'arrangement', scope: 'arrangement', label: 'Activate or deactivate selected clips', defaultBindings: ['0'], customizable: true },
   { id: 'arrangement.paste', category: 'arrangement', scope: 'arrangement', label: 'Paste arrangement clipboard', defaultBindings: ['Mod+V'], customizable: false, referenceNote: 'Paste stays reference-only in v1: system paste is browser-controlled and lane-local paste remains fixed.' },
-  { id: 'arrangement.mouse-editing', category: 'arrangement', scope: 'arrangement', label: 'Arrangement mouse editing gestures', defaultBindings: [], displayBindings: ['Drag clips', 'Drag clip edges', 'Marquee select'], customizable: false, referenceNote: 'Mouse and gesture behavior is fixed.' },
+  { id: 'arrangement.mouse-editing', category: 'arrangement', scope: 'arrangement', label: 'Arrangement mouse editing gestures', defaultBindings: [], displayBindings: ['Drag clips', 'Drag clip edges', 'Marquee select', 'Ctrl/⌘ snap bypass'], customizable: false, referenceNote: 'Mouse and gesture behavior is fixed. Ctrl/⌘ temporarily bypasses clip grid/object snapping after a drag starts.' },
 
   { id: 'piano.merge-notes', category: 'piano-roll', scope: 'piano-roll', label: 'Merge contiguous selected notes', defaultBindings: ['Mod+J'], customizable: true },
   { id: 'piano.quantize', category: 'piano-roll', scope: 'piano-roll', label: 'Quantize selection or all notes', defaultBindings: ['Mod+U', 'Q'], customizable: true },

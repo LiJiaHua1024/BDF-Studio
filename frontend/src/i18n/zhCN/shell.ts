@@ -510,6 +510,7 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Active only while the virtual MIDI keyboard is enabled.': '仅在虚拟 MIDI 键盘启用时生效。',
   'Arrangement mouse editing gestures': '编曲鼠标编辑手势',
   'Mouse and gesture behavior is fixed.': '鼠标与手势行为为固定行为。',
+  'Mouse and gesture behavior is fixed. Ctrl/⌘ temporarily bypasses clip grid/object snapping after a drag starts.': '鼠标与手势行为为固定行为。拖动开始后按住 Ctrl/⌘ 可临时绕过片段网格/对象吸附。',
   'Piano-roll mouse editing gestures': '钢琴卷帘鼠标编辑手势',
   'Nudge selected notes': '微调选中音符',
   'Arrow-key nudging remains fixed.': '方向键微调为固定行为。',
