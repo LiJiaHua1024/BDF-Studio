@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+from openace.core.audio_editing import set_clip_warp_enabled
 from openace.core.models import AudioClip, Project, Track, TrackType, WarpMarker
 from openace.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable
@@ -456,6 +457,167 @@ def test_warp_insertion_outside_unwarped_input_is_inert_browser(tmp_path):
                 after_inside = project_clip(base, project.id)
                 interior = [item for item in after_inside.get("warp_markers") or [] if 0.2 < item["source_seconds"] < 0.8]
                 assert interior, f"valid inside-input insertion regressed: {after_inside.get('warp_markers')}"
+                serious = [error for error in errors if "/api/events" not in error and "favicon" not in error]
+                assert serious == []
+            finally:
+                browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+@pytest.mark.parametrize("edge", ["start", "end"])
+def test_unwarped_active_warp_arrangement_edge_trim_is_bounded_browser(tmp_path, edge):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    data.mkdir(parents=True)
+    sr = 24000
+    t = np.arange(sr * 5) / sr
+    audio = (0.16 * np.sin(2 * np.pi * 260 * t)).astype(np.float32)
+    wav = data / "uploads" / f"warp-arrangement-{edge}-trim-source.wav"
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(wav, audio, sr)
+
+    project = Project(title=f"Warp arrangement {edge} trim QA")
+    track = project.add_track(Track(name="Interior Cropped Audio", type=TrackType.AUDIO, color="#e5a44f"))
+    start_ticks = 960 if edge == "start" else 0
+    track.clips.append(AudioClip(path=str(wav), start_ticks=start_ticks, offset_ticks=960, duration_ticks=960, label="interior-crop"))
+    clip = track.clips[0]
+    _, enable_output = set_clip_warp_enabled(project, clip, True, data / "uploads")
+    assert enable_output is None
+    assert clip.warp_active is True
+    assert clip.path == str(wav)
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    port = unused_port()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                errors = []
+                page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+                page.goto(base + f"/?qa=warp-arrangement-{edge}-trim", wait_until="networkidle")
+                page.wait_for_selector(".arrangement-view canvas", timeout=8000)
+                page.wait_for_timeout(1000)
+
+                arrangement = page.locator(".arrangement-view canvas")
+                box = arrangement.bounding_box()
+                assert box
+                # Default geometry is 64px labels, 112px/beat, 480 ticks/beat,
+                # and one 960-tick clip. Drag two full beats beyond the edge.
+                clip_x = 64 + (start_ticks / 480) * 112
+                clip_width = (960 / 480) * 112
+                edge_x = clip_x if edge == "start" else clip_x + clip_width
+                target_x = edge_x - 224 if edge == "start" else edge_x + 224
+                y = box["y"] + 24 + 34
+                page.mouse.move(box["x"] + edge_x, y)
+                page.mouse.down()
+                page.mouse.move(box["x"] + target_x, y, steps=7)
+                page.mouse.up()
+                page.wait_for_timeout(1000)
+
+                updated = project_clip(base, project.id)
+                assert (updated["start_ticks"], updated["offset_ticks"], updated["duration_ticks"]) == (start_ticks, 960, 960), (
+                    f"unwarped active-warp arrangement {edge} trim must stay at the output-graph boundary; "
+                    f"got start={updated.get('start_ticks')} offset={updated.get('offset_ticks')} duration={updated.get('duration_ticks')}"
+                )
+                assert updated["path"] == str(wav), "a fully clamped arrangement trim must not render or rewrite media"
+                serious = [error for error in errors if "/api/events" not in error and "favicon" not in error]
+                assert serious == []
+            finally:
+                browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_unwarped_inactive_arrangement_edges_keep_full_source_reextension_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    data.mkdir(parents=True)
+    sr = 24000
+    t = np.arange(sr * 5) / sr
+    audio = (0.16 * np.sin(2 * np.pi * 260 * t)).astype(np.float32)
+    wav = data / "uploads" / "unwarped-arrangement-reextension-source.wav"
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(wav, audio, sr)
+
+    project = Project(title="Unwarped arrangement re-extension QA")
+    track = project.add_track(Track(name="Cropped Audio", type=TrackType.AUDIO, color="#e5a44f"))
+    track.clips.append(AudioClip(path=str(wav), start_ticks=960, offset_ticks=960, duration_ticks=960, label="interior-crop"))
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    port = unused_port()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                errors = []
+                page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+                page.goto(base + "/?qa=unwarped-arrangement-reextension", wait_until="networkidle")
+                page.wait_for_selector(".arrangement-view canvas", timeout=8000)
+                page.wait_for_timeout(1000)
+
+                arrangement = page.locator(".arrangement-view canvas")
+                box = arrangement.bounding_box()
+                assert box
+                y = box["y"] + 24 + 34
+                # First re-expand the cropped start left to source/project zero.
+                start_edge_x = 64 + (960 / 480) * 112
+                page.mouse.move(box["x"] + start_edge_x, y)
+                page.mouse.down()
+                page.mouse.move(box["x"] + start_edge_x - 224, y, steps=7)
+                page.mouse.up()
+                page.wait_for_timeout(900)
+                widened = project_clip(base, project.id)
+                assert (widened["start_ticks"], widened["offset_ticks"], widened["duration_ticks"]) == (0, 0, 1920)
+
+                # Then re-expand the end right. Ordinary unwarped clips must still be
+                # bounded by the physical 5s source rather than the warp output graph.
+                end_edge_x = 64 + (1920 / 480) * 112
+                page.mouse.move(box["x"] + end_edge_x, y)
+                page.mouse.down()
+                page.mouse.move(box["x"] + end_edge_x + 224, y, steps=7)
+                page.mouse.up()
+                page.wait_for_timeout(900)
+                updated = project_clip(base, project.id)
+                assert (updated["start_ticks"], updated["offset_ticks"], updated["duration_ticks"]) == (0, 0, 2880)
                 serious = [error for error in errors if "/api/events" not in error and "favicon" not in error]
                 assert serious == []
             finally:
