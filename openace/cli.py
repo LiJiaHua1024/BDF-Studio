@@ -3505,6 +3505,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--duration-ticks", type=int, default=0)
     p.add_argument("--patch-json", default="{}")
     p.add_argument("--notes-json", default="[]")
+    p.add_argument("--controller", default="pitch_bend")
+    p.add_argument("--points-json", default="[]")
     p.add_argument("--path", default="")
     p.set_defaults(func=cmd_midi_clip)
 

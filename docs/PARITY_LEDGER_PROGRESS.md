@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-056 implementation specification — CLI MIDI controller atom is declared but unreachable (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, and complete creative-control access.
+
+**Observed defect.** CLI exposes operation choice `midi-clip controllers`, and the handler reads `args.controller` plus `args.points_json` before delegating to the same validated core used by REST/MCP. The argparse definition, however, never registers `--controller` or `--points-json`. The operation therefore cannot be invoked successfully from CLI even though REST and MCP can replace MIDI controller curves.
+
+**Expected bounded behavior.** `openace-tool midi-clip PROJECT controllers --clip CLIP --controller KEY --points-json JSON` reaches the existing shared controller replacement core. Valid pitch-bend, CC, and AI-instrument expression lanes keep current key/value validation, sorting, durable save, and project notification. No rendering or editor semantics change.
+
+**Failing-first evidence plan.** Add a CLI contract that creates a MIDI track/clip, invokes `controllers`, and expects the curve to persist. Before repair argparse rejects the required options before the operation can run.
+
+**Fix / validation / rollback.** Register only the two missing CLI options already consumed by the handler. Validate focused CLI plus existing MIDI clip/controller backend, MCP edit-midi-clip contracts, REST replacement endpoints, Ruff, diff hygiene, and frontend gates. Rollback is the CLI/test/ledger diff.
+
 ## M6-055 implementation specification — structured editing payloads silently ignore unsupported keys (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and atomic validation before mutation.
@@ -2026,6 +2038,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item covers the named editing payload families only. MIDI replacement notes/controllers, warp-marker arrays, pasted serialized vocal notes, and other specialized nested creative payloads are not yet claimed strict and remain part of the continuing payload-validation audit.
 
+## M6-056 completion evidence — CLI MIDI controller curve access (2026-12-14)
+
+**Failure-first evidence.** Before repair, `openace-tool midi-clip PROJECT controllers --clip … --controller cc11 --points-json …` exited during argparse with `unrecognized arguments`, even though `controllers` was advertised as an operation and the handler already delegated to the shared controller replacement implementation.
+
+**Implemented fix.** The CLI parser now registers the two arguments its `controllers` handler already consumed: `--controller` and `--points-json`. No MIDI model, validation, rendering, REST, MCP, or editor semantics changed.
+
+**Validation.** Focused CLI evidence passed: a MIDI track/clip was created, a CC11 two-point curve was written through the CLI, and the same sorted values persisted after a fresh ProjectStore load. Regression across MIDI clip operations, pitch bend, MIDI monitor contracts, vocal-MIDI import, CLI editing, and MCP stdio/HTTP passed **45/45**. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This closes the missing CLI argument surface only. MIDI note/controller replacement payloads still use permissive nested object validation and remain part of the continuing structured-payload audit.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete. M6-053 is complete. M6-054 is complete. M6-055 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete. M6-053 is complete. M6-054 is complete. M6-055 is complete. M6-056 is complete.
