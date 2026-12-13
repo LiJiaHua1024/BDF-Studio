@@ -186,9 +186,12 @@ from openace.core.video import (
     update_video_clip,
 )
 from openace.core.video_composer import (
-    create_video_composer_session,
+    create_video_composer_session as create_video_composer_session_record,
+)
+from openace.core.video_composer import (
     prepare_video_music_scoring,
     record_video_composer_generation,
+    video_composer_sessions,
 )
 from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.voice_library import VoiceLibrary
@@ -1496,7 +1499,24 @@ async def speech_generate(project_id: str, arrangement_start_ticks: int, script:
     return dumps(result.model_dump(mode="json"))
 
 
-async def video_compose_music(project_id: str, prompt: str, session_id: str = "", use_loop: bool = False) -> str:
+def get_video_composer(project_id: str) -> str:
+    """Read durable local Video Composer sessions and message history without mutating the project."""
+    project = store.get(project_id)
+    return dumps({"sessions": video_composer_sessions(project)})
+
+
+def create_video_composer_session(project_id: str, title: str = "") -> str:
+    """Create one empty durable Video Composer scoring session without creating a render job."""
+    project = store.get(project_id)
+    if project.video_track.clip is None:
+        raise ValueError("Video Composer requires an imported video")
+    session = create_video_composer_session_record(project, title)
+    store.save(project)
+    notify_web(project)
+    return dumps(session)
+
+
+async def video_compose_music(project_id: str, prompt: str, session_id: str = "", use_loop: bool = False, session_title: str = "") -> str:
     """Score the project video with measurable local visual signals plus real ACE-Step text2music.
 
     This is music-only: OpenACE does not fake proprietary semantic frame understanding or
@@ -1504,7 +1524,7 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
     session; omit it to create a new session.
     """
     project = store.get(project_id)
-    actual_session_id = session_id or create_video_composer_session(project)["id"]
+    actual_session_id = session_id or create_video_composer_session_record(project, session_title)["id"]
     existing_session = next((item for item in project.metadata.get("video_composer_sessions", []) if item.get("id") == actual_session_id), None)
     if session_id and existing_session is None:
         raise KeyError("video composer session not found")
@@ -2570,6 +2590,8 @@ def build_mcp_server():
     mcp.tool()(set_speech_storyboard)
     mcp.tool()(preview_speech_line)
     mcp.tool()(speech_generate)
+    mcp.tool()(get_video_composer)
+    mcp.tool()(create_video_composer_session)
     mcp.tool()(video_compose_music)
     mcp.tool()(music_enhance)
     mcp.tool()(commit_enhancement)

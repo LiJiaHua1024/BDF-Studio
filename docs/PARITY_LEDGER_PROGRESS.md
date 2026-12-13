@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-043 implementation specification — Video Composer sessions are not agent-inspectable or independently creatable (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** REST/UI treat Video Composer sessions as durable creative objects: the browser can list/reopen prior sessions, explicitly create a new empty scoring session, and then generate music in that session. CLI/MCP expose only `video-compose`/`video_compose_music`. They cannot read existing sessions, cannot create an empty session without spending a generation job, and MCP cannot even pass the session title supported by CLI when implicit creation occurs. An agent therefore cannot reliably discover or continue the same creative conversation surface available to users.
+
+**Expected bounded behavior.** CLI/MCP expose read-only video-composer state plus standalone session creation with the same imported-video precondition as REST. Creating a session persists and project-notifies without creating a render job. MCP generation accepts optional `session_title` for its existing implicit-creation compatibility path. Generation semantics, measurable-signal analysis, and job placement remain unchanged.
+
+**Failing-first evidence plan.** Add focused CLI/MCP lifecycle contracts. Before repair the CLI parser rejects `get-video-composer`/`create-video-composer-session`, and the MCP tool list lacks `get_video_composer`/`create_video_composer_session` while `video_compose_music` lacks `session_title` in its schema.
+
+**Fix / validation / rollback.** Add thin adapters over `video_composer_sessions` and `create_video_composer_session`, using the same project store save/notify discipline as other project mutations. Do not change scoring analysis, prompt conditioning, text2music jobs, session message schema, browser history UI, or video placement. Validate positive lifecycle roundtrip, no-video rejection without partial mutation, CLI/MCP stdio/HTTP and video-composer regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the adapter/parser/tool/test/ledger diff.
+
 ## M6-042 implementation specification — speech single-line preview is not agent-operable (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
@@ -1740,6 +1752,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** The atom intentionally writes a local file rather than streaming browser audio; it is an agent-accessible preview artifact, not a fake browser playback event. Real Piper quality/pronunciation remains outside automated Linux claims.
 
+## M6-043 completion evidence — Video Composer session agents (2026-12-14)
+
+**Failure-first evidence.** Before repair, CLI rejected `get-video-composer` as an invalid command and the MCP stdio tool list lacked `get_video_composer`/`create_video_composer_session`; both lifecycle contracts failed at surface discovery.
+
+**Implemented fix.** CLI and MCP now expose read-only Video Composer state and standalone session creation over the same core session helpers. Standalone creation enforces the REST imported-video precondition, persists/notifies the project, and creates no render job. MCP `video_compose_music` also accepts optional `session_title` for its existing implicit-creation compatibility path. Scoring analysis, prompt conditioning, generation jobs, browser history, and placement semantics are unchanged.
+
+**Validation.** Focused contracts passed **2/2**: CLI/MCP read an empty session list, independently created titled sessions, reread the same durable ids/messages, CLI rejected a no-video project without creating partial state, and the MCP generation schema exposed `session_title`. Backend regression passed **26/26** across Video Composer core/API/agent contracts, video-track behavior, CLI editing, and MCP stdio/HTTP. Existing production-browser Video Composer acceptance passed **1/1**. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** The read atom exposes current durable session state, not proprietary semantic video understanding or cloud chat history; generation still uses only measurable local visual signals plus ACE-Step text2music.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete.

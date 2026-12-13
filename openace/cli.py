@@ -188,6 +188,7 @@ from openace.core.video_composer import (
     create_video_composer_session,
     prepare_video_music_scoring,
     record_video_composer_generation,
+    video_composer_sessions,
 )
 from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.voice_library import VoiceLibrary
@@ -1391,6 +1392,22 @@ def cmd_speech_generate(args) -> None:
     result = asyncio.run(service.run_music_generation(job.id, None, args.script))
     notify_web(store.get(args.project))
     emit(result.model_dump(mode="json"))
+
+
+def cmd_get_video_composer(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    emit({"sessions": video_composer_sessions(project)})
+
+
+def cmd_create_video_composer_session(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    if project.video_track.clip is None:
+        raise ValueError("Video Composer requires an imported video")
+    session = create_video_composer_session(project, args.title or "")
+    save_and_notify(store, project)
+    emit(session)
 
 
 def cmd_video_compose(args) -> None:
@@ -2890,6 +2907,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pitch", type=float, default=0.0, help="post-generation pitch shift in semitones, -12 to +12")
     p.add_argument("--loudness", type=float, default=1.0, help="post-generation loudness scale, x0.5 to x2")
     p.set_defaults(func=cmd_speech_generate)
+
+    p = sub.add_parser("get-video-composer")
+    p.add_argument("project")
+    p.set_defaults(func=cmd_get_video_composer)
+
+    p = sub.add_parser("create-video-composer-session")
+    p.add_argument("project")
+    p.add_argument("--title", default="")
+    p.set_defaults(func=cmd_create_video_composer_session)
 
     p = sub.add_parser("video-compose")
     p.add_argument("project")
