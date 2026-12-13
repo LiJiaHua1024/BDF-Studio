@@ -1,4 +1,4 @@
-import type { AudioClip, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, PluginHostCapabilities, PluginScanResult, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
@@ -274,6 +274,9 @@ export const api = {
   },
   detachVideoAudio: (projectId: string) => request<{ project: Project; clip: AudioClip }>(`/api/projects/${projectId}/video-track/detach-audio`, json({ method: 'POST', body: JSON.stringify({}) })),
   reattachVideoAudio: (projectId: string) => request<{ project: Project; clip: any }>(`/api/projects/${projectId}/video-track/reattach-audio`, json({ method: 'POST', body: JSON.stringify({}) })),
+  pluginCapabilities: () => request<PluginHostCapabilities>('/api/plugins/capabilities'),
+  scanPlugins: (paths: string[] = []) => request<PluginScanResult>('/api/plugins/scan', json({ method: 'POST', body: JSON.stringify({ paths }) })),
+  addExternalPluginEffect: (projectId: string, payload: { path: string; plugin_name?: string; owner: 'track' | 'bus' | 'master'; owner_id?: string }) => request<EffectInstance>(`/api/projects/${projectId}/external-plugin-effects`, json({ method: 'POST', body: JSON.stringify(payload) })),
   fxLibrary: () => request<FxLibraryState>('/api/fx-library'),
   setFxLike: (effectType: string, liked: boolean) => request<FxLibraryState>(`/api/fx-library/likes/${encodeURIComponent(effectType)}`, json({ method: 'PUT', body: JSON.stringify({ liked }) })),
   recordFxRecent: (effectType: string) => request<FxLibraryState>(`/api/fx-library/recent/${encodeURIComponent(effectType)}`, json({ method: 'POST' })),

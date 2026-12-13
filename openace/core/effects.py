@@ -16,6 +16,7 @@ from openace.core.models import (
     ReverbSettings,
     TrackType,
 )
+from openace.engines import plugins as plugin_host
 
 
 def effect_is_processing(effect: EffectInstance) -> bool:
@@ -517,6 +518,8 @@ def apply_effect_chain(
             processed = apply_vocal_eq(processed, sample_rate, effect)
         elif effect.type == "little_limiter":
             processed = apply_little_limiter(processed, sample_rate, effect)
+        elif effect.type == "external_plugin":
+            processed = plugin_host.process_external_plugin_effect(effect, processed, sample_rate, preserve_tail=preserve_tail)
         else:
-            raise ValueError(f"unsupported built-in effect type: {effect.type}")
+            raise ValueError(f"unsupported effect type: {effect.type}")
     return processed

@@ -1471,10 +1471,46 @@
 .fx-save-dialog span { color: #8793ae; font-size: 11px; line-height: 1.35; }
 .fx-save-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .fx-save-actions .primary { border-color: #5f91dc; background: #204a7d; color: #eef6ff; }
+/* === M5.1 optional native plug-in host UI === */
+.plugin-browser { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; min-width: 0; }
+.plugin-browser-status, .plugin-scan-controls, .plugin-standard-dirs, .plugin-scan-errors, .plugin-scan-warning, .plugin-metadata-note, .plugin-empty { grid-column: 1 / -1; }
+.plugin-browser-status { display: flex; flex-direction: column; gap: 4px; border: 1px solid #34415d; border-radius: 10px; background: #101827; padding: 10px 12px; }
+.plugin-browser-status strong { color: #eef4ff; font-size: 12px; }
+.plugin-browser-status span, .plugin-metadata-note { color: #93a0ba; font-size: 10.5px; line-height: 1.4; }
+.plugin-browser-status code { align-self: flex-start; color: #a9d1ff; font-size: 10px; }
+.plugin-fixture-warning { color: #f4bf65; font-size: 10px; font-style: normal; }
+.plugin-scan-controls { display: grid; grid-template-columns: minmax(170px, 1fr) auto auto; gap: 7px; }
+.plugin-scan-controls input, .external-plugin-param input, .external-plugin-param select { min-width: 0; border: 1px solid #3a4969; border-radius: 7px; background: #0b1220; color: #edf3ff; padding: 6px 8px; font-size: 10.5px; }
+.plugin-scan-controls button, .plugin-insert { border: 1px solid #42649b; border-radius: 7px; background: #182944; color: #e8f2ff; padding: 6px 9px; font-size: 10.5px; font-weight: 700; }
+.plugin-scan-controls button:disabled, .plugin-insert:disabled { opacity: .48; cursor: default; }
+.plugin-standard-dirs { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.plugin-standard-dirs span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid #303d59; border-radius: 999px; padding: 2px 7px; color: #7f8ca8; font-size: 9px; }
+.plugin-standard-dirs span.exists { border-color: #3c6f61; color: #91d8c1; }
+.plugin-scan-warning { border: 1px solid #755d2e; border-radius: 8px; background: #241c10; color: #f0c979; padding: 7px 9px; font-size: 10.5px; }
+.plugin-scan-errors { border: 1px solid #4a3441; border-radius: 8px; background: #1a1119; color: #b7a0ad; padding: 7px 9px; font-size: 10px; }
+.plugin-scan-errors summary { cursor: pointer; color: #dfb6c5; }
+.plugin-scan-errors code { display: block; overflow-wrap: anywhere; margin-top: 5px; }
+.plugin-card { min-height: 96px; }
+.plugin-card-main { cursor: default; padding-right: 72px; }
+.fx-card-icon.plugin { background: radial-gradient(circle at 30% 25%, #2d7c6d, #132d2c 68%); }
+.plugin-insert { position: absolute; right: 8px; top: 8px; min-width: 54px; }
+.plugin-unavailable { position: absolute; right: 8px; top: 10px; border: 1px solid #4c556d; border-radius: 999px; color: #8f9bb5; padding: 3px 7px; font-size: 9px; }
+.external-plugin-realtime-note { flex: 0 0 100%; border: 1px solid #5a4b2a; border-radius: 7px; background: #201a10; color: #e6c98d; padding: 6px 7px; font-size: 10px; line-height: 1.35; }
+.external-plugin-empty-params { flex: 0 0 100%; color: #8f9bb5; font-size: 10px; }
+.external-plugin-param { flex: 0 0 100% !important; display: grid !important; grid-template-columns: 76px minmax(0, 1fr) 64px 44px; align-items: center; gap: 5px; }
+.external-plugin-param > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #cbd5e8; }
+.external-plugin-param input[type="checkbox"] { justify-self: start; width: 15px; height: 15px; }
+.external-plugin-param.string, .external-plugin-param.boolean { grid-template-columns: 76px minmax(0, 1fr) 44px; }
+.external-plugin-param em { color: #dce4f8; font-style: normal; text-align: right; font-size: 9px; }
+.external-plugin-details { flex: 0 0 100%; color: #8f9bb5; font-size: 9.5px; }
+.external-plugin-details summary { cursor: pointer; color: #afbad2; }
+.external-plugin-details code, .external-plugin-details span { display: block; overflow-wrap: anywhere; margin-top: 4px; }
+
 @media (max-width: 680px) {
   .fx-library-body { grid-template-columns: 112px minmax(0, 1fr); }
   .fx-library-results { grid-template-columns: 1fr; }
   .fx-library-toolbar { grid-template-columns: 1fr; }
+  .plugin-scan-controls { grid-template-columns: 1fr; }
 }
 
 .room-toggle {

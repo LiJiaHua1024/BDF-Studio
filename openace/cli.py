@@ -517,6 +517,70 @@ def cmd_video_track(args) -> None:
     emit(result)
 
 
+def _plugin_scalar(raw: str):
+    try:
+        value = json.loads(raw)
+    except Exception:
+        return raw
+    if isinstance(value, (bool, int, float, str)):
+        return value
+    raise ValueError("plugin parameter value must be a boolean, number, or string")
+
+
+def _validate_plugin_owner(project, owner: str, owner_id: str) -> str | None:
+    if owner == "master":
+        return None
+    if not owner_id:
+        raise ValueError(f"--owner-id is required for {owner} plugin inserts")
+    if owner == "track":
+        project.track(owner_id)
+    elif owner == "bus":
+        project.bus(owner_id)
+    else:
+        raise ValueError("plugin owner must be track, bus, or master")
+    return owner_id
+
+
+def cmd_plugins(args) -> None:
+    from openace.core.editing import add_external_plugin_effect, locate_effect, update_effect
+    from openace.engines.plugins import (
+        inspect_plugin_isolated,
+        plugin_capabilities,
+        scan_plugin_directories,
+    )
+
+    if args.operation == "capabilities":
+        emit(plugin_capabilities())
+        return
+    if args.operation == "scan":
+        emit(scan_plugin_directories(args.scan_paths or None))
+        return
+
+    store, _ = services()
+    if args.operation == "add-effect":
+        if len(args.arguments) != 2:
+            raise ValueError("plugins add-effect requires PROJECT and PLUGIN_PATH")
+        project_id, plugin_path = args.arguments
+        project = store.get(project_id)
+        owner_ref = _validate_plugin_owner(project, args.owner, args.owner_id)
+        descriptor = inspect_plugin_isolated(plugin_path, plugin_name=args.plugin_name or None)
+        project = store.get(project_id)
+        owner_ref = _validate_plugin_owner(project, args.owner, args.owner_id)
+        result = add_external_plugin_effect(project, descriptor, owner_ref).model_dump(mode="json")
+    elif args.operation == "set-parameter":
+        if len(args.arguments) != 4:
+            raise ValueError("plugins set-parameter requires PROJECT EFFECT_ID NAME VALUE")
+        project_id, effect_id, name, raw_value = args.arguments
+        project = store.get(project_id)
+        owner_kind, owner_ref, _effect = locate_effect(project, effect_id)
+        del owner_kind
+        result = update_effect(project, effect_id, {"plugin_parameters": {name: _plugin_scalar(raw_value)}}, owner_ref).model_dump(mode="json")
+    else:
+        raise ValueError(f"unsupported plugin operation: {args.operation}")
+    save_and_notify(store, project)
+    emit(result)
+
+
 def cmd_unison(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -2863,6 +2927,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fade-in-ms", type=int, default=None, help="visual picture fade-in duration in milliseconds")
     p.add_argument("--fade-out-ms", type=int, default=None, help="visual picture fade-out duration in milliseconds")
     p.set_defaults(func=cmd_video_track)
+
+    p = sub.add_parser("plugins")
+    p.add_argument("operation", choices=["capabilities", "scan", "add-effect", "set-parameter"])
+    p.add_argument("arguments", nargs="*")
+    p.add_argument("--path", dest="scan_paths", action="append", default=[])
+    p.add_argument("--owner", choices=["track", "bus", "master"], default="master")
+    p.add_argument("--owner-id", default="")
+    p.add_argument("--plugin-name", default="")
+    p.set_defaults(func=cmd_plugins)
 
     p = sub.add_parser("unison")
     p.add_argument("project")

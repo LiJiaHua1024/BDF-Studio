@@ -4465,6 +4465,7 @@ export default function App() {
             inputMonitorError={trackId => inputMonitorStates[trackId]?.error || ''}
             onInputMonitorToggle={toggleInputMonitor}
             onPopOut={() => void handlePopOutWindow('mixer')}
+            onProjectAdopted={adoptServerProject}
           />
         )}
         <main className={`center-workspace ${contextualClipEditorVisible ? '' : 'editor-collapsed'} ${audioEditorOpen ? 'audio-editor-open' : ''}`}>

@@ -284,9 +284,23 @@ def add_effect(project: Project, kind: str, track_id: str | None = None) -> Effe
     return effect
 
 
+def add_external_plugin_effect(project: Project, descriptor: dict[str, Any], track_id: str | None = None) -> EffectInstance:
+    """Append a scanned native effect plug-in to a source track, mixer bus, or master chain."""
+    from openace.engines.plugins import settings_from_descriptor
+
+    if str(descriptor.get("kind") or "") != "effect":
+        raise ValueError("instrument plugins cannot be mounted in audio insert chains; instrument MIDI routing is outside M5.1")
+    settings = settings_from_descriptor(descriptor)
+    chain = list(_effect_chain(project, track_id))
+    effect = EffectInstance(type="external_plugin", external_plugin=settings)
+    chain.append(effect)
+    _replace_effect_chain(project, track_id, chain)
+    return effect
+
+
 def update_effect(project: Project, effect_id: str, patch: dict[str, Any], track_id: str | None = None) -> EffectInstance:
     """Update insert state/bypass/active/order atomically on a source track, bus, or master chain."""
-    allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reverb", "deesser", "vocal_eq", "limiter", "reorder_index"}
+    allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reverb", "deesser", "vocal_eq", "limiter", "plugin_parameters", "reorder_index"}
     unknown = sorted(set(patch) - allowed)
     if unknown:
         raise ValueError("unsupported effect patch fields: " + ", ".join(unknown))
@@ -355,6 +369,15 @@ def update_effect(project: Project, effect_id: str, patch: dict[str, Any], track
         if data.get("type") != "little_limiter" or not isinstance(data.get("little_limiter"), dict):
             raise ValueError("limiter patch requires a little_limiter effect")
         data["little_limiter"].update(patch["limiter"])
+    if "plugin_parameters" in patch:
+        if data.get("type") != "external_plugin" or not isinstance(data.get("external_plugin"), dict):
+            raise ValueError("plugin parameter patch requires an external_plugin effect")
+        from openace.core.models import ExternalPluginSettings
+        from openace.engines.plugins import validate_parameter_updates
+
+        settings = ExternalPluginSettings.model_validate(data["external_plugin"])
+        updates = validate_parameter_updates(settings, patch["plugin_parameters"])
+        data["external_plugin"].setdefault("parameters", {}).update(updates)
     if "active" in patch:
         data["active"] = bool(patch["active"])
     if "bypassed" in patch:
@@ -369,6 +392,22 @@ def update_effect(project: Project, effect_id: str, patch: dict[str, Any], track
         chain.insert(target, updated)
     _replace_effect_chain(project, track_id, chain)
     return updated
+
+
+def locate_effect(project: Project, effect_id: str) -> tuple[str, str | None, EffectInstance]:
+    """Locate an insert across master, source-track, and mixer-bus chains."""
+    for effect in project.master_effects:
+        if effect.id == effect_id:
+            return "master", None, effect
+    for track in project.tracks:
+        for effect in track.effects:
+            if effect.id == effect_id:
+                return "track", track.id, effect
+    for bus in project.buses:
+        for effect in bus.effects:
+            if effect.id == effect_id:
+                return "bus", bus.id, effect
+    raise KeyError(f"effect not found: {effect_id}")
 
 
 def delete_effect(project: Project, effect_id: str, track_id: str | None = None) -> None:

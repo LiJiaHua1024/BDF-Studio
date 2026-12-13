@@ -252,9 +252,81 @@ export interface ReverbSettings {
   wet_percent: number
 }
 
+export type BuiltInEffectType = 'eq3' | 'little_compressor' | 'little_reverb' | 'little_deesser' | 'vocal_eq' | 'little_limiter'
+export type PluginParameterScalar = number | boolean | string
+
+export interface ExternalPluginParameterMetadata {
+  name: string
+  label?: string
+  units?: string
+  minimum?: number | null
+  maximum?: number | null
+  default_value?: PluginParameterScalar | null
+  default_raw_value?: number | null
+  step_size?: number | null
+  discrete?: boolean
+  boolean?: boolean
+  type?: 'number' | 'boolean' | 'string'
+  options?: string[]
+}
+
+export interface ExternalPluginSettings {
+  path: string
+  format: 'vst3' | 'audio_unit'
+  name: string
+  plugin_name?: string
+  kind: 'effect' | 'instrument' | 'unknown'
+  vendor?: string
+  category?: string
+  version?: string
+  parameters: Record<string, PluginParameterScalar>
+  parameter_metadata?: ExternalPluginParameterMetadata[]
+}
+
+export interface PluginDescriptor {
+  id: string
+  path: string
+  format: 'vst3' | 'audio_unit'
+  name: string
+  plugin_name?: string
+  kind: 'effect' | 'instrument' | 'unknown'
+  vendor?: string
+  category?: string
+  version?: string
+  parameters: ExternalPluginParameterMetadata[]
+  parameter_errors?: string[]
+}
+
+export interface PluginHostCapabilities {
+  host: string
+  available: boolean
+  version?: string | null
+  fixture: boolean
+  host_error?: string
+  install_hint: string
+  formats: string[]
+  supports_effects: boolean
+  supports_instruments: boolean
+  instrument_insert_support: boolean
+  scan_environment_variable: string
+  standard_directories: { path: string; exists: boolean; source: string }[]
+  limitations: string[]
+}
+
+export interface PluginScanResult {
+  host: PluginHostCapabilities
+  directories: { path: string; exists: boolean }[]
+  plugins: PluginDescriptor[]
+  errors: { path: string; error: string }[]
+  candidate_count: number
+  truncated: boolean
+  timed_out: boolean
+  elapsed_seconds: number
+}
+
 export interface EffectInstance {
   id: string
-  type: 'eq3' | 'little_compressor' | 'little_reverb' | 'little_deesser' | 'vocal_eq' | 'little_limiter'
+  type: BuiltInEffectType | 'external_plugin'
   active: boolean
   bypassed: boolean
   eq3?: EQ3Settings | null
@@ -263,6 +335,7 @@ export interface EffectInstance {
   little_deesser?: DeEsserSettings | null
   vocal_eq?: VocalEQSettings | null
   little_limiter?: LimiterSettings | null
+  external_plugin?: ExternalPluginSettings | null
 }
 
 export interface SendRoute {
@@ -580,7 +653,7 @@ export interface MediaFile {
 }
 
 export interface FxLibraryEffect {
-  key: EffectInstance['type']
+  key: BuiltInEffectType
   name: string
   vendor: string
   category: string
@@ -600,7 +673,7 @@ export interface FxChainPreset {
 export interface FxLibraryState {
   effects: FxLibraryEffect[]
   likes: string[]
-  recent: { key: EffectInstance['type']; at: number }[]
+  recent: { key: BuiltInEffectType; at: number }[]
   chains: FxChainPreset[]
   truth?: string
   path?: string

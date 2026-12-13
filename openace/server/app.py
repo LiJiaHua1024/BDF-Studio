@@ -242,6 +242,7 @@ from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.vocal_rendering import build_independent_vocal_mix
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
+from openace.engines.plugins import PluginHostError, plugin_capabilities, scan_plugin_directories
 from openace.engines.vram import vram_manager
 from openace.exporters.master import (
     export_compressed_master,
@@ -316,6 +317,13 @@ async def frozen_track_error_as_validation_response(_request: Request, exc: Froz
     # failure into 422; because ProjectStore.get returns a fresh document, the
     # rejected mutation is never committed or left in shared memory.
     return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+@app.exception_handler(PluginHostError)
+async def plugin_host_error_as_validation_response(_request: Request, exc: PluginHostError):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
 @app.on_event("startup")
 async def recover_interrupted_render_jobs():
     for recovered_job in render_service.recover_interrupted_jobs():
@@ -568,6 +576,15 @@ class ConsolidateClipsRequest(BaseModel):
 
 class EffectAddRequest(BaseModel):
     type: str = "eq3"
+
+
+class ExternalPluginEffectAddRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1, max_length=1024)
+    plugin_name: str = Field(default="", max_length=256)
+    owner: Literal["track", "bus", "master"] = "master"
+    owner_id: str = ""
 
 
 class FxLikeRequest(BaseModel):
@@ -1052,6 +1069,27 @@ def system_update_check_start(force: bool = False) -> dict[str, Any]:
     return update_checker.start(force=force)
 
 
+class PluginScanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    paths: list[str] = Field(default_factory=list, max_length=12)
+
+
+@app.get("/api/plugins/capabilities")
+def external_plugin_capabilities() -> dict[str, Any]:
+    """Report optional native plug-in host availability without importing it eagerly."""
+    return plugin_capabilities()
+
+
+@app.post("/api/plugins/scan")
+def scan_external_plugins(request: PluginScanRequest) -> dict[str, Any]:
+    """Scan validated user/default plug-in directories with isolated per-candidate inspection."""
+    try:
+        return scan_plugin_directories(request.paths or None)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.get("/api/desktop/capabilities")
 def desktop_capabilities() -> dict[str, Any]:
     if _desktop_window_manager is not None:
@@ -1444,6 +1482,38 @@ def _effect_error(exc: Exception):
     if isinstance(exc, KeyError):
         return HTTPException(404, str(exc))
     return HTTPException(422, str(exc))
+
+
+@app.post("/api/projects/{project_id}/external-plugin-effects")
+def add_external_plugin_effect_endpoint(project_id: str, request: ExternalPluginEffectAddRequest):
+    """Inspect and atomically mount a native audio-effect plug-in on one mixer owner."""
+    from openace.core.editing import add_external_plugin_effect
+    from openace.engines.plugins import PluginHostError, inspect_plugin_isolated
+
+    try:
+        project = get_project(project_id)
+        if request.owner == "master":
+            owner_ref = None
+        elif request.owner == "track":
+            project.track(request.owner_id)
+            owner_ref = request.owner_id
+        else:
+            project.bus(request.owner_id)
+            owner_ref = request.owner_id
+        descriptor = inspect_plugin_isolated(request.path, plugin_name=request.plugin_name or None)
+        project = get_project(project_id)
+        if request.owner == "track":
+            project.track(request.owner_id)
+        elif request.owner == "bus":
+            project.bus(request.owner_id)
+        effect = add_external_plugin_effect(project, descriptor, owner_ref)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ValueError, PluginHostError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return effect.model_dump(mode="json")
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/effects")

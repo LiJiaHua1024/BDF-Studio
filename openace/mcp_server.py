@@ -892,6 +892,69 @@ def edit_video_track(project_id: str, operation: str, visible: bool | None = Non
     return dumps(result)
 
 
+def external_plugin_capabilities() -> str:
+    """Report optional native VST3/AU host availability and honest limitations."""
+    from openace.engines.plugins import plugin_capabilities
+
+    return dumps(plugin_capabilities())
+
+
+def scan_external_plugins(paths_json: str = "[]") -> str:
+    """Scan validated VST3/AU directories and return typed descriptors plus structured errors."""
+    from openace.engines.plugins import scan_plugin_directories
+
+    paths = json.loads(paths_json or "[]")
+    if not isinstance(paths, list) or len(paths) > 12 or not all(isinstance(item, str) for item in paths):
+        raise ValueError("paths_json must be a JSON array of at most 12 directory strings")
+    return dumps(scan_plugin_directories(paths or None))
+
+
+def _external_plugin_owner_ref(project, owner: str, owner_id: str) -> str | None:
+    if owner == "master":
+        return None
+    if not owner_id:
+        raise ValueError(f"owner_id is required for {owner} plugin inserts")
+    if owner == "track":
+        project.track(owner_id)
+    elif owner == "bus":
+        project.bus(owner_id)
+    else:
+        raise ValueError("owner must be track, bus, or master")
+    return owner_id
+
+
+def add_external_plugin_effect(project_id: str, plugin_path: str, owner: str = "master", owner_id: str = "", plugin_name: str = "") -> str:
+    """Inspect and mount a native audio-effect plugin on a track, bus, or master chain."""
+    from openace.core.editing import add_external_plugin_effect as add_plugin_effect
+    from openace.engines.plugins import inspect_plugin_isolated
+
+    project = store.get(project_id)
+    owner_ref = _external_plugin_owner_ref(project, owner, owner_id)
+    descriptor = inspect_plugin_isolated(plugin_path, plugin_name=plugin_name or None)
+    project = store.get(project_id)
+    owner_ref = _external_plugin_owner_ref(project, owner, owner_id)
+    result = add_plugin_effect(project, descriptor, owner_ref).model_dump(mode="json")
+    save_and_notify(project)
+    return dumps(result)
+
+
+def set_external_plugin_parameter(project_id: str, effect_id: str, name: str, value_json: str) -> str:
+    """Atomically update one persisted native-plugin parameter snapshot value."""
+    from openace.core.editing import locate_effect, update_effect
+
+    try:
+        value = json.loads(value_json)
+    except Exception:
+        value = value_json
+    if not isinstance(value, (bool, int, float, str)):
+        raise ValueError("plugin parameter value must be a boolean, number, or string")
+    project = store.get(project_id)
+    _owner_kind, owner_ref, _effect = locate_effect(project, effect_id)
+    result = update_effect(project, effect_id, {"plugin_parameters": {str(name): value}}, owner_ref).model_dump(mode="json")
+    save_and_notify(project)
+    return dumps(result)
+
+
 def configure_vocal_unison(project_id: str, track_id: str, enabled: bool | None = None, offset_ms: float | None = None, spread: float | None = None) -> str:
     """Configure documented vocal Unison state; Offset/Spread are OpenACE bounded approximations because ACE exact internals are undocumented."""
     project = store.get(project_id)
@@ -2082,6 +2145,10 @@ def build_mcp_server():
     mcp.tool()(import_midi_clips_tool)
     mcp.tool()(edit_instrument_unison)
     mcp.tool()(edit_video_track)
+    mcp.tool()(external_plugin_capabilities)
+    mcp.tool()(scan_external_plugins)
+    mcp.tool()(add_external_plugin_effect)
+    mcp.tool()(set_external_plugin_parameter)
     mcp.tool()(configure_vocal_unison)
     mcp.tool()(edit_vocal_unison)
     mcp.tool()(create_vocal_doubles)

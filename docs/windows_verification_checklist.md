@@ -697,3 +697,54 @@ Status: **Implemented on `feat/v03-desktop-and-parity`; not manually verified on
 - Screen recordings or frames from all four lyric-MV templates, including vertical 1080×1920, color/font/position customization, Chinese lyrics, and real cover preview refresh.
 - Windows build, WebView2 Runtime version, monitor DPI, GPU/model if neural audio is exercised, font substitution details, browser console output, and `data\logs\openace.log` if video decode, ffmpeg export, or cover rendering differs from Linux Chromium/static-ffmpeg validation.
 - A clear record that Linux acceptance used validation-only static ffmpeg/ffprobe and production Chromium; it did not physically verify Windows/WebView2 media behavior, native high-DPI feel, platform font rasterization, or perceptual/neural musical quality.
+
+## M5.1 — optional open-source VST3/AU native effect hosting
+
+Status: **Implemented on `feat/v03-desktop-and-parity`; not manually verified with a real Windows `.vst3` yet.** Linux validation uses an explicitly labeled deterministic CI fixture plus real `pedalboard==0.9.26` import/load-error plumbing. It does **not** prove that any real third-party Windows VST3 loads, scans, renders correctly, or remains stable inside WebView2/desktop deployment. macOS Audio Unit behavior is completely unverified here.
+
+### Missing-optional-host degradation pass
+
+1. On a Windows source checkout, before installing the optional extra, confirm `pedalboard` is absent from the application Python environment.
+2. Start OpenACE normally and open Mixer → track/bus/master FX → FX Library → **Native Plugins**.
+   - Expected: the UI says the native host is unavailable, shows the exact actionable install hint (`pip install -e ".[plugins]"` for a source checkout), does not scan, and does not pretend that built-in effects are plug-ins.
+3. Call `GET /api/plugins/capabilities` or CLI `openace plugins capabilities`.
+   - Expected: `available:false`, `host:"pedalboard"`, truthful install hint/formats/limitations, and no server crash. Scanning/mounting/exporting an external insert must fail with actionable copy rather than silent bypass.
+4. Confirm the base and desktop dependency sets did not install `pedalboard` merely by installing/running OpenACE. The `plugins` extra must remain opt-in.
+
+### Real Windows `.vst3` scan and mount pass
+
+1. Install the optional host in the same environment that runs OpenACE, for example from the source checkout:
+   - `.venv\Scripts\python.exe -m pip install -e ".[plugins]"`
+   - Restart the OpenACE backend/desktop app after installation.
+2. Install or copy at least one real 64-bit Windows `.vst3` **audio effect** into a test folder. Prefer a simple gain/EQ/delay effect whose expected audible/DSP behavior you know. Do not use a cracked/unlicensed plug-in. Also test one multi-plugin `.vst3` bundle if available.
+3. Put one copy in a custom folder and, if permissions permit, one in `%COMMONPROGRAMFILES%\VST3` or the machine's normal VST3 folder. Open **Native Plugins** and scan both the custom folder and default folders.
+   - Expected: standard-folder presence is displayed truthfully; custom scanning accepts only absolute local directories; scan progress/errors are visible; malformed/incompatible plug-ins produce per-item errors without terminating the server or hiding valid plug-ins.
+4. Inspect the scan results.
+   - Expected: effect versus instrument type, name, vendor/category/version when exposed by the host, path/format, parameter names, ranges, defaults, units, discrete/boolean metadata, and multi-plugin bundle identities are shown truthfully. Unknown host fields must remain blank/unknown rather than invented.
+5. Insert one real effect plug-in on a source track, one on a mixer bus, and one on Master.
+   - Expected: insertion is atomic, instrument plug-ins are visible but cannot be inserted into audio insert chains, and reload/project reopen restores every insert with its static parameter snapshot.
+6. Edit representative continuous, boolean, and discrete parameters through the metadata-driven controls; use undo/redo and reload.
+   - Expected: invalid values are not written; undo/redo restores project state; no automation or native editor window is implied. Multi-plugin bundle inserts must reload the exact selected plug-in identity, not merely the first plug-in in the bundle.
+
+### Real Windows offline-rendering and degradation pass
+
+1. With a known non-silent project, render/export a short master WAV before inserting the plug-in and after setting an unmistakable parameter (for example a large gain reduction or obvious filter/delay). Compare the files in an audio editor or with measurements.
+   - Expected: the exported audio really changed according to the plug-in; track, bus, and master positions behave in series. Stem export includes the track insert but remains pre-bus/master as documented.
+2. Freeze a freeze-eligible track whose chain contains the native insert.
+   - Expected: frozen PCM includes the real plug-in processing. Bounce-in-place must preserve OpenACE's source-only bounce architecture: it does not bake the insert, but the copied insert remains editable downstream and later Freeze/master/stem export renders it.
+3. During normal realtime browser/WebView playback, verify the UI disclosure.
+   - Expected: native inserts are honestly bypassed live because WebAudio cannot execute VST3 code; there must be no fake compressor/reverb substitute. Freeze/offline export is the truthful audition path in this milestone.
+4. Rename or remove the `.vst3` file, then export.
+   - Expected: export fails visibly with the missing plug-in path/actionable error; it must not silently bypass the insert or export dry audio.
+5. Uninstall/break the optional host or run without it, then attempt scan/mount/export.
+   - Expected: operations fail closed with the install hint; existing projects still open with insert metadata visible honestly.
+6. If a plug-in crashes or hangs during scanning, repeat with server logs visible.
+   - Expected: per-candidate child-process isolation prevents the main server from hanging/crashing unchecked and produces a per-path error. Record any plug-in that still destabilizes the host; do not treat this as a complete malicious-code sandbox.
+
+### Windows diagnostic evidence to collect for M5.1
+
+- Exact Windows version/build, WebView2 Runtime version, Python version, OpenACE commit/artifact hash, installed `pedalboard` version, CPU architecture, and plug-in names/vendors/versions/architectures used.
+- Screen recording of missing-host guidance, scan default/custom folders, per-error display, effect insertion on track/bus/master, instrument rejection, parameter editing, undo/redo, realtime-bypass disclosure, Freeze/Bounce behavior, reload persistence, and missing-plugin export failure.
+- Exported before/after WAVs plus measurement notes proving real offline DSP for each insert position; include exact plug-in parameter snapshots.
+- `data\logs\openace.log`, browser/WebView console output, and server tracebacks for any failed plug-in. Save scan JSON/capabilities JSON alongside the recording.
+- A clear statement of which plug-ins were proprietary versus open-source and their licenses. Linux CI fixture evidence must not be cited as real Windows `.vst3` evidence; macOS AU requires a separate real-macOS checklist/pass.

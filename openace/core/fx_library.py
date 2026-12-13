@@ -272,7 +272,7 @@ def library_payload(root: Path) -> dict[str, Any]:
         "likes": state["likes"],
         "recent": state["recent"],
         "chains": premade_chain_presets() + list_user_chains(root),
-        "truth": "OpenACE built-in/library metadata and OpenACE-authored starting-point chains; no ACE proprietary presets or third-party plug-in hosting are copied or faked.",
+        "truth": "OpenACE built-in/library metadata and OpenACE-authored starting-point chains; ACE proprietary presets are not copied, optional native effect hosting is truthful rather than approximated, and native realtime/editor-window behavior is not faked.",
         "path": str(Path(root).resolve()),
     }
 

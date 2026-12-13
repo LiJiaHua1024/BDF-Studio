@@ -345,9 +345,181 @@ class SendRoute(BaseModel):
         return level
 
 
+PluginParameterScalar = float | int | bool | str
+
+
+class ExternalPluginParameterMetadata(BaseModel):
+    """Serializable public parameter metadata discovered from a native plugin."""
+
+    name: str
+    label: str = ""
+    units: str = ""
+    minimum: float | None = None
+    maximum: float | None = None
+    default_value: PluginParameterScalar | None = None
+    default_raw_value: float | None = None
+    step_size: float | None = None
+    discrete: bool = False
+    boolean: bool = False
+    type: Literal["number", "boolean", "string"] = "number"
+    options: list[str] = Field(default_factory=list)
+
+    @field_validator("name")
+    @classmethod
+    def parameter_name_is_bounded(cls, value: str) -> str:
+        name = str(value).strip()
+        if not name or len(name) > 128:
+            raise ValueError("plugin parameter names must be 1-128 characters")
+        return name
+
+    @field_validator("label", "units")
+    @classmethod
+    def metadata_strings_are_bounded(cls, value: str) -> str:
+        if len(str(value)) > 128:
+            raise ValueError("plugin parameter metadata strings must be at most 128 characters")
+        return str(value)
+
+    @field_validator("minimum", "maximum", "default_raw_value", "step_size")
+    @classmethod
+    def numeric_metadata_is_finite(cls, value: float | None) -> float | None:
+        if value is not None and not math.isfinite(float(value)):
+            raise ValueError("plugin parameter numeric metadata must be finite")
+        return value
+
+    @field_validator("default_value")
+    @classmethod
+    def default_value_is_finite(cls, value: PluginParameterScalar | None) -> PluginParameterScalar | None:
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and not math.isfinite(float(value)):
+            raise ValueError("plugin parameter defaults must be finite")
+        if isinstance(value, str) and len(value) > 256:
+            raise ValueError("plugin parameter default strings must be at most 256 characters")
+        return value
+
+    @field_validator("options")
+    @classmethod
+    def options_are_bounded(cls, value: list[str]) -> list[str]:
+        if len(value) > 128:
+            raise ValueError("plugin parameter discrete options are limited to 128 entries")
+        if any(len(str(item)) > 256 for item in value):
+            raise ValueError("plugin parameter option strings must be at most 256 characters")
+        return [str(item) for item in value]
+
+    @model_validator(mode="after")
+    def numeric_range_is_coherent(self):
+        if self.minimum is not None and self.maximum is not None and float(self.minimum) > float(self.maximum):
+            raise ValueError("plugin parameter minimum must not exceed maximum")
+        if self.step_size is not None and float(self.step_size) < 0:
+            raise ValueError("plugin parameter step size must be nonnegative")
+        return self
+
+
+class ExternalPluginSettings(BaseModel):
+    """Durable static snapshot for one native effect-plugin insert.
+
+    The path is intentionally persisted even when the plugin is temporarily absent so
+    projects can be opened and inspected honestly; loading/producing audio validates
+    existence at render time rather than silently dropping the insert.
+    """
+
+    path: str
+    format: Literal["vst3", "audio_unit"]
+    name: str
+    plugin_name: str = ""
+    kind: Literal["effect", "instrument", "unknown"] = "effect"
+    vendor: str = ""
+    category: str = ""
+    version: str = ""
+    parameters: dict[str, PluginParameterScalar] = Field(default_factory=dict)
+    parameter_metadata: list[ExternalPluginParameterMetadata] = Field(default_factory=list)
+
+    @field_validator("path")
+    @classmethod
+    def plugin_path_is_filesystem_path(cls, value: str) -> str:
+        path = str(value).strip()
+        if not path or len(path) > 1024 or "\x00" in path or "://" in path:
+            raise ValueError("plugin path must be a bounded local filesystem path")
+        return path
+
+    @field_validator("name")
+    @classmethod
+    def plugin_name_is_present(cls, value: str) -> str:
+        name = str(value).strip()
+        if not name or len(name) > 256:
+            raise ValueError("plugin name must be 1-256 characters")
+        return name
+
+    @field_validator("plugin_name", "vendor", "category", "version")
+    @classmethod
+    def identity_strings_are_bounded(cls, value: str) -> str:
+        if len(str(value)) > 256:
+            raise ValueError("plugin identity strings must be at most 256 characters")
+        return str(value)
+
+    @field_validator("parameters")
+    @classmethod
+    def parameter_snapshot_is_bounded(cls, value: dict[str, PluginParameterScalar]) -> dict[str, PluginParameterScalar]:
+        if len(value) > 512:
+            raise ValueError("plugin parameter snapshots are limited to 512 entries")
+        for key, item in value.items():
+            if not str(key).strip() or len(str(key)) > 128:
+                raise ValueError("plugin parameter snapshot keys must be 1-128 characters")
+            if isinstance(item, (int, float)) and not isinstance(item, bool) and not math.isfinite(float(item)):
+                raise ValueError("plugin parameter snapshot values must be finite")
+            if isinstance(item, str) and len(item) > 256:
+                raise ValueError("plugin parameter snapshot strings must be at most 256 characters")
+        return value
+
+    @field_validator("parameter_metadata")
+    @classmethod
+    def parameter_metadata_is_bounded(cls, value: list[ExternalPluginParameterMetadata]) -> list[ExternalPluginParameterMetadata]:
+        if len(value) > 512:
+            raise ValueError("plugin parameter metadata is limited to 512 entries")
+        names = [item.name for item in value]
+        if len(names) != len(set(names)):
+            raise ValueError("plugin parameter metadata names must be unique")
+        return value
+
+    @model_validator(mode="after")
+    def parameter_snapshot_matches_declared_metadata(self):
+        metadata = {item.name: item for item in self.parameter_metadata}
+        for name, value in self.parameters.items():
+            parameter = metadata.get(name)
+            if parameter is None:
+                continue
+            if parameter.boolean or parameter.type == "boolean":
+                if not isinstance(value, bool):
+                    raise ValueError(f"plugin parameter {name} must be boolean")
+            elif parameter.type == "string" or (parameter.options and isinstance(value, str)):
+                if not isinstance(value, str):
+                    raise ValueError(f"plugin parameter {name} must be a string option")
+                if parameter.options and value not in parameter.options:
+                    raise ValueError(f"plugin parameter {name} must be one of its discrete options")
+            else:
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ValueError(f"plugin parameter {name} must be numeric")
+                if not math.isfinite(float(value)):
+                    raise ValueError(f"plugin parameter {name} must be finite")
+                if parameter.minimum is not None and float(value) < parameter.minimum - 1e-9:
+                    raise ValueError(f"plugin parameter {name} is below its valid range")
+                if parameter.maximum is not None and float(value) > parameter.maximum + 1e-9:
+                    raise ValueError(f"plugin parameter {name} is above its valid range")
+                if parameter.discrete and parameter.options:
+                    numeric_options = []
+                    options_are_numeric = True
+                    for option in parameter.options:
+                        try:
+                            numeric_options.append(float(option))
+                        except (TypeError, ValueError):
+                            options_are_numeric = False
+                            break
+                    if options_are_numeric and numeric_options and not any(abs(float(value) - option) <= 1e-9 for option in numeric_options):
+                        raise ValueError(f"plugin parameter {name} must be one of its discrete numeric options")
+        return self
+
+
 class EffectInstance(BaseModel):
     id: str = Field(default_factory=lambda: new_id("fx"))
-    type: Literal["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"] = "eq3"
+    type: Literal["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter", "external_plugin"] = "eq3"
     active: bool = True
     bypassed: bool = False
     eq3: EQ3Settings | None = None
@@ -356,6 +528,7 @@ class EffectInstance(BaseModel):
     little_deesser: DeEsserSettings | None = None
     vocal_eq: VocalEQSettings | None = None
     little_limiter: LimiterSettings | None = None
+    external_plugin: ExternalPluginSettings | None = None
 
     @model_validator(mode="after")
     def settings_match_type(self):
@@ -371,6 +544,13 @@ class EffectInstance(BaseModel):
             self.vocal_eq = VocalEQSettings()
         if self.type == "little_limiter" and self.little_limiter is None:
             self.little_limiter = LimiterSettings()
+        if self.type == "external_plugin":
+            if self.external_plugin is None:
+                raise ValueError("external_plugin effects require external plugin settings")
+            if self.external_plugin.kind != "effect":
+                raise ValueError("only effect plugins can be mounted in audio insert chains; instrument plugins require separate MIDI routing")
+        elif self.external_plugin is not None:
+            raise ValueError("external plugin settings require the external_plugin effect type")
         return self
 
 

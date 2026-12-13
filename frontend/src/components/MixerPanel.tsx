@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Headphones, Heart, Power, Redo2, Undo2, X } from 'lucide-react'
-import type { BusTrack, EffectInstance, FxChainPreset, FxLibraryState, LoudnessReading, Project, SendRoute, Track } from '../types'
+import type { BuiltInEffectType, BusTrack, EffectInstance, FxChainPreset, FxLibraryState, LoudnessReading, PluginDescriptor, ExternalPluginParameterMetadata, PluginHostCapabilities, PluginScanResult, Project, SendRoute, Track } from '../types'
 import { projectMasterVolume } from '../types'
 import LevelMeter from './LevelMeter'
 import LoudnessMeter from './LoudnessMeter'
@@ -45,6 +45,7 @@ interface Props {
   inputMonitorError?(trackId: string): string
   onInputMonitorToggle?(trackId: string): void
   onPopOut?(): void
+  onProjectAdopted?(project: Project, undoBase?: Project): void
   isSubWindow?: boolean
 }
 
@@ -115,7 +116,7 @@ function defaultLimiter(): EffectInstance {
   }
 }
 
-const effectFactories: Record<EffectInstance['type'], () => EffectInstance> = {
+const effectFactories: Record<BuiltInEffectType, () => EffectInstance> = {
   eq3: defaultEq3,
   little_compressor: defaultCompressor,
   little_reverb: defaultReverb,
@@ -502,14 +503,15 @@ function FxLibraryModal(props: {
   library: FxLibraryState | null
   error: string
   onClose(): void
-  onInsertEffect(kind: EffectInstance['type']): void
+  onInsertEffect(kind: BuiltInEffectType): void
+  onInsertExternalPlugin(plugin: PluginDescriptor): Promise<void>
   onApplyChain(chain: FxChainPreset): void
-  onToggleLike(kind: EffectInstance['type'], liked: boolean): void
+  onToggleLike(kind: BuiltInEffectType, liked: boolean): void
   onRenameChain(chain: FxChainPreset, name: string): void
   onDeleteChain(chain: FxChainPreset): void
 }) {
   const { t } = useI18n()
-  const [tab, setTab] = useState<'all' | 'likes' | 'recent' | 'chains'>('all')
+  const [tab, setTab] = useState<'all' | 'likes' | 'recent' | 'chains' | 'plugins'>('all')
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('all')
   const [vendor, setVendor] = useState('all')
@@ -517,7 +519,41 @@ function FxLibraryModal(props: {
   const [renameValue, setRenameValue] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const modalRef = useRef<HTMLElement | null>(null)
+  const [pluginCapabilities, setPluginCapabilities] = useState<PluginHostCapabilities | null>(null)
+  const [pluginScan, setPluginScan] = useState<PluginScanResult | null>(null)
+  const [pluginScanPath, setPluginScanPath] = useState('')
+  const [pluginScanning, setPluginScanning] = useState(false)
+  const [pluginError, setPluginError] = useState('')
+  const [pluginInsertingId, setPluginInsertingId] = useState('')
   useDismissibleLayer(true, props.onClose, modalRef)
+  useEffect(() => {
+    let cancelled = false
+    api.pluginCapabilities().then(capabilities => {
+      if (!cancelled) setPluginCapabilities(capabilities)
+    }).catch(error => {
+      if (!cancelled) setPluginError(error?.message || String(error))
+    })
+    return () => { cancelled = true }
+  }, [])
+  const scanPlugins = (paths: string[] = []) => {
+    if (pluginScanning) return
+    setPluginScanning(true)
+    setPluginError('')
+    api.scanPlugins(paths).then(result => {
+      setPluginScan(result)
+      if (!result.host.available) setPluginError(result.host.install_hint)
+    }).catch(error => {
+      setPluginError(error?.message || String(error))
+    }).finally(() => setPluginScanning(false))
+  }
+  const insertPlugin = (plugin: PluginDescriptor) => {
+    if (pluginInsertingId) return
+    setPluginInsertingId(plugin.id)
+    setPluginError('')
+    props.onInsertExternalPlugin(plugin).catch(error => {
+      setPluginError(error?.message || String(error))
+    }).finally(() => setPluginInsertingId(''))
+  }
   const effects = props.library?.effects || []
   const chains = props.library?.chains || []
   const likes = new Set(props.library?.likes || [])
@@ -534,7 +570,8 @@ function FxLibraryModal(props: {
   })
   if (tab === 'recent') visibleEffects = [...visibleEffects].sort((a, b) => (recentRank.get(a.key) ?? 999) - (recentRank.get(b.key) ?? 999))
   const visibleChains = chains.filter(chain => !normalized || `${chain.name} ${chain.vendor} ${chain.description || ''}`.toLowerCase().includes(normalized))
-  const showEffects = tab !== 'chains'
+  const visiblePlugins = (pluginScan?.plugins || []).filter(plugin => !normalized || `${plugin.name} ${plugin.vendor || ''} ${plugin.category || ''} ${plugin.path}`.toLowerCase().includes(normalized))
+  const showEffects = tab !== 'chains' && tab !== 'plugins'
   const showChains = tab === 'all' || tab === 'chains'
   return (
     <div className="fx-library-backdrop" role="presentation" onClick={props.onClose}>
@@ -555,7 +592,7 @@ function FxLibraryModal(props: {
             ariaLabel={t('FX type filter')}
             value={category}
             onChange={setCategory}
-            disabled={tab === 'chains'}
+            disabled={tab === 'chains' || tab === 'plugins'}
             options={[
               { value: 'all', label: t('All types') },
               ...categories.map(item => ({ value: item, label: t(item) })),
@@ -563,8 +600,8 @@ function FxLibraryModal(props: {
           />
         </div>
         <div className="fx-library-tabs" role="tablist">
-          {(['all', 'likes', 'recent', 'chains'] as const).map(item => (
-            <button key={item} role="tab" aria-selected={tab === item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'chains' ? t('FX Chain') : t(item[0].toUpperCase() + item.slice(1))}</button>
+          {(['all', 'likes', 'recent', 'chains', 'plugins'] as const).map(item => (
+            <button key={item} role="tab" aria-selected={tab === item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'chains' ? t('FX Chain') : item === 'plugins' ? t('Native Plugins') : t(item[0].toUpperCase() + item.slice(1))}</button>
           ))}
         </div>
         <div className="fx-library-body">
@@ -617,18 +654,184 @@ function FxLibraryModal(props: {
                 )}
               </article>
             ))}
+            {tab === 'plugins' && (
+              <section className="plugin-browser" aria-label={t('Native plugin browser')}>
+                <div className="plugin-browser-status">
+                  <strong>{pluginCapabilities ? (pluginCapabilities.available ? `${pluginCapabilities.host} ${pluginCapabilities.version || ''}`.trim() : t('Native plugin host unavailable')) : t('Checking native plugin host…')}</strong>
+                  <span>{t('Native plugins cannot run inside WebAudio realtime preview; they are bypassed live, rendered by Freeze/offline export, and kept editable downstream by Bounce.')}</span>
+                  {pluginCapabilities?.fixture && <em className="plugin-fixture-warning">{t('CI fixture host — orchestration evidence only, not production plugin proof.')}</em>}
+                  {!pluginCapabilities?.available && pluginCapabilities?.host_error && <code>{pluginCapabilities.host_error}</code>}
+                  {!pluginCapabilities?.available && pluginCapabilities?.install_hint && <code>{pluginCapabilities.install_hint}</code>}
+                </div>
+                <div className="plugin-scan-controls">
+                  <input
+                    aria-label={t('Plugin folder path')}
+                    placeholder={t('Absolute VST3/AU folder path')}
+                    value={pluginScanPath}
+                    onChange={event => setPluginScanPath(event.target.value)}
+                  />
+                  <button type="button" disabled={!pluginCapabilities?.available || pluginScanning} onClick={() => scanPlugins([])}>{pluginScanning ? t('Scanning plugins…') : t('Scan default folders')}</button>
+                  <button type="button" disabled={!pluginCapabilities?.available || pluginScanning || !pluginScanPath.trim()} onClick={() => scanPlugins([pluginScanPath.trim()])}>{t('Scan folder')}</button>
+                </div>
+                {pluginCapabilities && (
+                  <div className="plugin-standard-dirs" aria-label={t('Standard plugin folders')}>
+                    {pluginCapabilities.standard_directories.map(directory => (
+                      <span key={directory.path} className={directory.exists ? 'exists' : 'missing'} title={directory.exists ? t('Folder exists') : t('Folder not present')}>{directory.path}</span>
+                    ))}
+                  </div>
+                )}
+                {pluginError && <div className="fx-library-error plugin-error">{pluginError}</div>}
+                {pluginScan?.truncated && <div className="plugin-scan-warning">{t('Scan stopped at the safety limit; narrow the folder to inspect additional plugins.')}</div>}
+                {pluginScan && pluginScan.errors.length > 0 && (
+                  <details className="plugin-scan-errors">
+                    <summary>{t('Some plugins could not be inspected ({count})', { count: pluginScan.errors.length })}</summary>
+                    {pluginScan.errors.map((item, index) => <code key={`${item.path}-${index}`}>{item.path}: {item.error}</code>)}
+                  </details>
+                )}
+                {!pluginScan && !pluginScanning && <div className="fx-library-empty plugin-empty">{t('Scan a folder to discover VST3/AU plugins. Nothing is mounted automatically.')}</div>}
+                {pluginScan && visiblePlugins.length === 0 && !pluginScanning && <div className="fx-library-empty plugin-empty">{pluginScan.plugins.length ? t('No native plugins match the search.') : t('No native plugins found in the scanned folders.')}</div>}
+                {visiblePlugins.map(plugin => (
+                  <article className="fx-library-card plugin-card" key={plugin.id} data-plugin-path={plugin.path}>
+                    <div className="fx-card-main plugin-card-main">
+                      <span className="fx-card-icon plugin">{plugin.format === 'vst3' ? 'V3' : 'AU'}</span>
+                      <span className="fx-card-copy">
+                        <strong>{plugin.name}</strong>
+                        <em>{plugin.vendor || t('Unknown vendor')} · {plugin.kind === 'effect' ? t('Effect') : plugin.kind === 'instrument' ? t('Instrument') : t('Unknown type')}</em>
+                        <small>{plugin.path}</small>
+                      </span>
+                    </div>
+                    {plugin.kind === 'effect' ? (
+                      <button type="button" className="plugin-insert" aria-label={t('Insert {name}', { name: plugin.name })} disabled={Boolean(pluginInsertingId)} onClick={() => insertPlugin(plugin)}>{pluginInsertingId === plugin.id ? t('Inserting…') : t('Insert')}</button>
+                    ) : (
+                      <span className="plugin-unavailable" title={t('Instrument plugins require MIDI routing and cannot be inserted yet.')}>{t('Instrument')}</span>
+                    )}
+                  </article>
+                ))}
+                <p className="plugin-metadata-note">{t('Parameter names and ranges are reported or inferred by the plugin host; invalid or missing plugins remain visible honestly instead of being silently removed.')}</p>
+              </section>
+            )}
             {props.library && ((showEffects && visibleEffects.length === 0) || (showChains && visibleChains.length === 0 && tab === 'chains') || (tab === 'all' && visibleEffects.length + visibleChains.length === 0)) && (
               <div className="fx-library-empty">{t('No matching effects or chains.')}</div>
             )}
           </div>
         </div>
-        <footer className="fx-library-truth">{t('OpenACE-authored built-ins/starting-point chains. User chains are stored locally in')} <code>{props.library?.path || 'data/fx_library'}</code>. {t('Type filtering of built-ins is an explicit OpenACE extension; ACE proprietary presets and VST3/AU hosting are not copied or faked.')}</footer>
+        <footer className="fx-library-truth">{t('OpenACE-authored built-ins/starting-point chains. User chains are stored locally in')} <code>{props.library?.path || 'data/fx_library'}</code>. {t('Type filtering of built-ins is an explicit OpenACE extension; ACE proprietary presets are not copied, and native plugin realtime/editor-window behavior is not faked.')}</footer>
       </section>
     </div>
   )
 }
 
-function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; roomSection?: ReactNode; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
+function ExternalPluginEffectControls(props: {
+  effect: EffectInstance
+  onPatchParameter(name: string, value: number | boolean | string): void
+}) {
+  const { t } = useI18n()
+  const settings = props.effect.external_plugin
+  if (!settings) return null
+  const discovered = settings.parameter_metadata || []
+  const rows: ExternalPluginParameterMetadata[] = discovered
+  const valueFor = (parameter: ExternalPluginParameterMetadata): number | boolean | string => {
+    const stored = settings.parameters?.[parameter.name]
+    if (stored !== undefined) return stored
+    if (parameter.default_value !== undefined && parameter.default_value !== null) return parameter.default_value
+    if (parameter.boolean || parameter.type === 'boolean') return false
+    if (parameter.type === 'string') return parameter.options?.[0] || ''
+    return parameter.minimum ?? 0
+  }
+  return (
+    <div className="fx-band external-plugin-band" data-external-plugin={settings.path}>
+      <span className="fx-band-name">{settings.vendor ? `${settings.vendor} · ${settings.format.toUpperCase()}` : settings.format.toUpperCase()}</span>
+      <div className="external-plugin-realtime-note" role="note">
+        {t('Realtime preview honestly bypasses this native insert because WebAudio cannot execute VST3/AU code. Freeze and offline export render the real plugin; Bounce keeps it editable downstream.')}
+      </div>
+      {!rows.length && <div className="external-plugin-empty-params">{t('This plugin did not expose public parameters through the host. It can still render with its saved defaults.')}</div>}
+      {rows.map(parameter => {
+        const value = valueFor(parameter)
+        const label = parameter.label || parameter.name
+        if (parameter.boolean || parameter.type === 'boolean') {
+          return (
+            <label className="external-plugin-param boolean" data-plugin-parameter={parameter.name} key={parameter.name}>
+              <span>{label}</span>
+              <input
+                aria-label={label}
+                type="checkbox"
+                checked={Boolean(value)}
+                onChange={event => props.onPatchParameter(parameter.name, event.target.checked)}
+              />
+              {parameter.units && <em>{parameter.units}</em>}
+            </label>
+          )
+        }
+        if (parameter.type === 'string' || (parameter.options?.length && typeof value === 'string')) {
+          return (
+            <label className="external-plugin-param string" data-plugin-parameter={parameter.name} key={parameter.name}>
+              <span>{label}</span>
+              {parameter.options?.length ? (
+                <select aria-label={label} value={String(value)} onChange={event => props.onPatchParameter(parameter.name, event.target.value)}>
+                  {parameter.options.map(option => <option key={option} value={option}>{option}</option>)}
+                </select>
+              ) : (
+                <input aria-label={label} value={String(value)} onChange={event => props.onPatchParameter(parameter.name, event.target.value)} />
+              )}
+            </label>
+          )
+        }
+        const numeric = typeof value === 'number' && Number.isFinite(value) ? value : Number(value) || 0
+        const discreteNumericOptions = parameter.discrete && (parameter.options || []).length && (parameter.options || []).every(option => Number.isFinite(Number(option)))
+          ? parameter.options || []
+          : []
+        if (discreteNumericOptions.length) {
+          return (
+            <label className="external-plugin-param string" data-plugin-parameter={parameter.name} key={parameter.name}>
+              <span>{label}</span>
+              <select aria-label={label} value={String(numeric)} onChange={event => props.onPatchParameter(parameter.name, Number(event.target.value))}>
+                {discreteNumericOptions.map(option => <option key={option} value={String(Number(option))}>{option}{parameter.units || ''}</option>)}
+              </select>
+            </label>
+          )
+        }
+        const minimum = typeof parameter.minimum === 'number' && Number.isFinite(parameter.minimum) ? parameter.minimum : Math.min(0, numeric)
+        const maximum = typeof parameter.maximum === 'number' && Number.isFinite(parameter.maximum) ? parameter.maximum : Math.max(1, numeric, minimum + 1)
+        const upper = maximum > minimum ? maximum : minimum + 1
+        const step = typeof parameter.step_size === 'number' && Number.isFinite(parameter.step_size) && parameter.step_size > 0 ? parameter.step_size : (upper - minimum) / 100
+        return (
+          <label className="external-plugin-param number" data-plugin-parameter={parameter.name} key={parameter.name}>
+            <span>{label}</span>
+            <DawSlider
+              ariaLabel={label}
+              min={minimum}
+              max={upper}
+              step={step}
+              defaultValue={typeof parameter.default_value === 'number' ? parameter.default_value : numeric}
+              value={numeric}
+              onChange={next => props.onPatchParameter(parameter.name, Math.max(minimum, Math.min(upper, Number(next))))}
+            />
+            <input
+              aria-label={`${label} value`}
+              type="number"
+              min={minimum}
+              max={upper}
+              step={step}
+              value={numeric}
+              onChange={event => {
+                const next = Number(event.target.value)
+                if (Number.isFinite(next)) props.onPatchParameter(parameter.name, Math.max(minimum, Math.min(upper, next)))
+              }}
+            />
+            <em>{numeric.toFixed(2)}{parameter.units || ''}</em>
+          </label>
+        )
+      })}
+      <details className="external-plugin-details">
+        <summary>{t('Plugin details')}</summary>
+        <code>{settings.path}</code>
+        <span>{t('Parameter values are static project snapshots in M5.1; automation, native editor windows, and plugin preset blobs are not claimed.')}</span>
+      </details>
+    </div>
+  )
+}
+
+function EffectsEditor(props: { project: Project; title: string; ownerKind: 'track' | 'bus' | 'master'; ownerId?: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; onProjectAdopted?(project: Project, undoBase?: Project): void; roomSection?: ReactNode; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
   const { locale, t } = useI18n()
   const [focusedEqBands, setFocusedEqBands] = useState<Record<string, EqBandKey>>({})
   const [selectedFxIds, setSelectedFxIds] = useState<string[]>([])
@@ -665,11 +868,26 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
   const blurLibraryFocus = () => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   }
-  const insertLibraryEffect = (kind: EffectInstance['type']) => {
+  const insertLibraryEffect = (kind: BuiltInEffectType) => {
     props.onChange([...props.effects, effectFactories[kind]()])
     blurLibraryFocus()
     setLibraryOpen(false)
     api.recordFxRecent(kind).then(setFxLibrary).catch(() => {})
+  }
+  const insertExternalPlugin = async (plugin: PluginDescriptor) => {
+    if (!props.onProjectAdopted) throw new Error(t('Native plugin insertion is available in the main mixer window.'))
+    const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
+    await api.saveProject(props.project)
+    await api.addExternalPluginEffect(props.project.id, {
+      path: plugin.path,
+      plugin_name: plugin.plugin_name || '',
+      owner: props.ownerKind,
+      owner_id: props.ownerId || '',
+    })
+    const fresh = await api.getProject(props.project.id)
+    props.onProjectAdopted(fresh, undoBase)
+    blurLibraryFocus()
+    setLibraryOpen(false)
   }
   const applyLibraryChain = (chain: FxChainPreset) => {
     const additions = chain.effects.map(effect => ({
@@ -680,7 +898,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
     blurLibraryFocus()
     setLibraryOpen(false)
   }
-  const toggleLibraryLike = (kind: EffectInstance['type'], liked: boolean) => {
+  const toggleLibraryLike = (kind: BuiltInEffectType, liked: boolean) => {
     api.setFxLike(kind, liked).then(setFxLibrary).catch(error => setLibraryError(error?.message || String(error)))
   }
   const renameLibraryChain = (chain: FxChainPreset, name: string) => {
@@ -735,6 +953,15 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
   const patchLimiter = (effect: EffectInstance, key: 'gain_db' | 'ceiling_db' | 'attack_ms' | 'release_ms', value: number) => {
     if (!effect.little_limiter) return
     patchEffect(effect.id, { little_limiter: { ...effect.little_limiter, [key]: value } })
+  }
+  const patchPluginParameter = (effect: EffectInstance, name: string, value: number | boolean | string) => {
+    if (!effect.external_plugin) return
+    patchEffect(effect.id, {
+      external_plugin: {
+        ...effect.external_plugin,
+        parameters: { ...(effect.external_plugin.parameters || {}), [name]: value },
+      },
+    })
   }
   const orderedSelectedEffects = () => {
     const selected = new Set(selectedFxIds)
@@ -1029,7 +1256,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
               >
                 {collapsedFx[effect.id] ? <ChevronRight size={11} aria-hidden="true" /> : <ChevronDown size={11} aria-hidden="true" />}
               </button>
-              <span className="fx-name">{t(effect.type === 'little_compressor' ? 'Little Comp' : effect.type === 'little_reverb' ? 'Little Reverb' : effect.type === 'little_deesser' ? 'De-Esser' : effect.type === 'vocal_eq' ? 'Vocal EQ' : effect.type === 'little_limiter' ? 'Limiter' : 'EQ 3')}</span>
+              <span className="fx-name">{effect.type === 'external_plugin' ? (effect.external_plugin?.name || t('Native Plugin')) : t(effect.type === 'little_compressor' ? 'Little Comp' : effect.type === 'little_reverb' ? 'Little Reverb' : effect.type === 'little_deesser' ? 'De-Esser' : effect.type === 'vocal_eq' ? 'Vocal EQ' : effect.type === 'little_limiter' ? 'Limiter' : 'EQ 3')}</span>
               <button type="button" className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} title={t('Bypass — keep settings but skip processing')} onClick={event => { event.stopPropagation(); patchEffect(effect.id, { bypassed: !effect.bypassed }) }}>{t('Byp')}</button>
               <button type="button" className="fx-mini" disabled={index === 0} title={t('Move earlier in series')} onClick={event => { event.stopPropagation(); move(index, -1) }}>
                 <ArrowUp size={10} aria-hidden="true" />
@@ -1210,6 +1437,9 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 </div>
               </div>
             )}
+            {!collapsedFx[effect.id] && effect.type === 'external_plugin' && effect.external_plugin && (
+              <ExternalPluginEffectControls effect={effect} onPatchParameter={(name, value) => patchPluginParameter(effect, name, value)} />
+            )}
           </div>
           </Fragment>
         ))}
@@ -1226,6 +1456,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
           error={libraryError}
           onClose={() => { blurLibraryFocus(); setLibraryOpen(false) }}
           onInsertEffect={insertLibraryEffect}
+          onInsertExternalPlugin={insertExternalPlugin}
           onApplyChain={applyLibraryChain}
           onToggleLike={toggleLibraryLike}
           onRenameChain={renameLibraryChain}
@@ -1277,7 +1508,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
       })()}
       <details className="fx-truth-details">
         <summary>{t('DSP notes')}</summary>
-        <div className="fx-truth-note">{t('Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q and plug-ins are not faked yet. Reverb spaces, Vocal EQ curves, and fixed de-esser ratio/envelope internals are explicit OpenACE approximations, not ACE proprietary DSP. Limiter uses a nominal 5ms lookahead (quantized to whole samples) with exact delay compensation; its meter is live output/reduction history, not certified loudness.')}</div>
+        <div className="fx-truth-note">{t('Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q is not exposed as a fake control. Native plug-ins are honestly bypassed in WebAudio realtime preview and rendered only by the optional offline host; no substitute DSP is faked. Reverb spaces, Vocal EQ curves, and fixed de-esser ratio/envelope internals are explicit OpenACE approximations, not ACE proprietary DSP. Limiter uses a nominal 5ms lookahead (quantized to whole samples) with exact delay compensation; its meter is live output/reduction history, not certified loudness.')}</div>
       </details>
     </div>
   )
@@ -2077,10 +2308,14 @@ export default function MixerPanel(props: Props) {
       )}
       {fxTarget && (fxTarget.kind === 'master' || fxTrack || fxBus) && (
         <EffectsEditor
+          project={props.project}
+          ownerKind={fxTarget.kind}
+          ownerId={fxTarget.kind === 'track' ? fxTarget.trackId : fxTarget.kind === 'bus' ? fxTarget.busId : undefined}
           title={fxTarget.kind === 'master' ? t('Master') : (fxTrack?.name || fxBus?.name || '')}
           effects={fxEffects}
           onChange={changeFxEffects}
           onClose={() => setFxTarget(null)}
+          onProjectAdopted={props.onProjectAdopted}
           roomSection={embeddedRoomNode}
           getCompressorMeter={props.getCompressorMeter}
           getLimiterMeter={props.getLimiterMeter}
