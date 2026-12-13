@@ -1471,6 +1471,11 @@ def cmd_video_compose(args) -> None:
     emit({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})
 
 
+def cmd_analyze_music_enhancement(args) -> None:
+    _store, service = services()
+    emit(service.analyze_music_enhancement_selection(args.project, args.start, args.end))
+
+
 def cmd_music_enhance(args) -> None:
     store, service = services()
     job = service.create_music_enhancement_job(args.project, args.start, args.end, args.caption, args.lyrics, args.consistency, args.key)
@@ -3009,6 +3014,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session-title", default="", help="title when creating a new session")
     p.add_argument("--use-loop", action="store_true", help="score the saved loop/time range instead of the full video")
     p.set_defaults(func=cmd_video_compose)
+
+    p = sub.add_parser("analyze-music-enhancement")
+    p.add_argument("project")
+    p.add_argument("--start", type=float, required=True)
+    p.add_argument("--end", type=float, required=True)
+    p.set_defaults(func=cmd_analyze_music_enhancement)
 
     p = sub.add_parser("music-enhance")
     p.add_argument("project")

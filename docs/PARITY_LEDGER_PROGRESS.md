@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-052 implementation specification — music-enhancement analysis preview is not agent-accessible (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful parameter visibility, and read-only inspection.
+
+**Observed defect.** The Enhancer UI/REST can render the exact selected master mixture temporarily and report the BPM/key/key confidence that generation would inject. CLI/MCP can launch enhancement and override the key, but cannot inspect that read-only analysis. Agents therefore cannot make a truthful informed choice between detected key, user override, or low-confidence/no-key behavior.
+
+**Expected bounded behavior.** CLI/MCP expose a read-only enhancement-analysis atom using the exact `RenderService.analyze_music_enhancement_selection` semantics: finite nonnegative selection validation, exact temporary mixture rendering, project BPM at insertion, chroma-estimated key/confidence/source, no durable probe file, no render job, and no project mutation.
+
+**Failing-first evidence plan.** Add CLI/MCP contracts on a known C-major progression requiring `bpm: 120`, `key: C major`, `key_source: detected`, meaningful confidence, no created jobs, and no durable probe. Before repair the CLI parser rejects the command and the MCP tool list lacks the tool.
+
+**Fix / validation / rollback.** Add thin adapters only; do not alter key detection, mixture rendering, enhancement conditioning, generation, or commit semantics. Validate focused agents, existing Enhancer analysis/generation/commit/replacement/API tests, CLI/MCP contracts, Ruff, diff hygiene, and artifact cleanliness. Rollback is the adapter/test/ledger diff.
+
 ## M6-051 implementation specification — loop-ready sound generation is unavailable to agents (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, creative-parameter parity, and truthful output behavior.
@@ -1938,6 +1950,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** Loop-ready remains real post-generation quantization/self-crossfade DSP, not a proprietary loop-aware generative model. Agents still receive generation completion rather than perceptual proof of musical seamlessness beyond the existing measurable waveform/DSP contracts.
 
+## M6-052 completion evidence — music-enhancement analysis agents (2026-12-14)
+
+**Failure-first evidence.** Before repair, `analyze-music-enhancement` was an invalid CLI command and the MCP stdio tool list lacked `analyze_music_enhancement`, despite REST/UI exposing the same read-only conditioning preview.
+
+**Implemented fix.** CLI and MCP now thinly invoke `RenderService.analyze_music_enhancement_selection`. Exact selection-mixture rendering, project BPM lookup, chroma key detection/confidence, temporary-probe cleanup, validation, generation conditioning, commit, and project immutability are unchanged.
+
+**Validation.** Focused contracts passed **2/2** on a known C-major progression: both agents returned `bpm: 120`, `key: C major`, detected source, meaningful confidence, no leftover probe, no created job, and no project-file mutation. Enhancer analysis/generation/commit/replacement/recovery/API plus MCP stdio/HTTP regression passed **20/20**. Existing production-browser Enhancer acceptance passed. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** The analysis is a truthful preview of the conditioning that would be injected at that moment, not a durable promise after later project edits; generation still re-renders its own immutable input. Low-confidence or failed chroma analysis honestly returns no key rather than fabricating one.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete.

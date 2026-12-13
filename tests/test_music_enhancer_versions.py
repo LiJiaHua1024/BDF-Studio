@@ -524,3 +524,56 @@ def test_enhancement_mcp_atoms(tmp_path, monkeypatch):
     replace_job = json.loads(asyncio.run(mcp_module.music_enhance(project.id, 1.0, 2.0, "mcp replace")))
     replaced = json.loads(asyncio.run(mcp_module.commit_enhancement(replace_job["id"], "replace")))
     assert replaced["replacement"]["audio_clips_cut"] >= 1
+
+
+def test_music_enhancement_analysis_cli_agent_roundtrip(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project, _track, _clip = make_keyed_project(store, tmp_path)
+    before = (tmp_path / "projects" / f"{project.id}.openace.json").read_bytes()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    cli = subprocess.run(
+        [sys.executable, "-m", "openace.cli", "analyze-music-enhancement", project.id, "--start", "3.5", "--end", "5.5"],
+        cwd=Path(__file__).resolve().parent.parent,
+        env=env,
+        encoding="utf-8",
+        capture_output=True,
+    )
+    assert cli.returncode == 0, cli.stderr + cli.stdout
+    payload = json.loads(cli.stdout)
+    assert payload["bpm"] == 120
+    assert payload["key"] == "C major"
+    assert payload["key_source"] == "detected"
+    assert payload["key_confidence"] >= 0.6
+    assert not list((tmp_path / "renders" / project.id / "music_enhance_inputs").glob("probe-*.wav")) if (tmp_path / "renders" / project.id / "music_enhance_inputs").exists() else True
+    assert (tmp_path / "projects" / f"{project.id}.openace.json").read_bytes() == before
+
+
+@pytest.mark.asyncio
+async def test_music_enhancement_analysis_mcp_agent_roundtrip(tmp_path):
+    pytest.importorskip("mcp")
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    store = ProjectStore(tmp_path / "projects")
+    project, _track, _clip = make_keyed_project(store, tmp_path)
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = await session.list_tools()
+            assert "analyze_music_enhancement" in {tool.name for tool in tools.tools}
+            result = await session.call_tool("analyze_music_enhancement", {"project_id": project.id, "start_s": 3.5, "end_s": 5.5})
+            assert not result.isError, result.content[0].text
+            payload = json.loads(result.content[0].text)
+            assert payload["bpm"] == 120
+            assert payload["key"] == "C major"
+            assert payload["key_source"] == "detected"
+            assert payload["key_confidence"] >= 0.6
+            jobs = await session.call_tool("list_render_jobs", {"project_id": project.id})
+            assert json.loads(jobs.content[0].text) == []

@@ -1603,6 +1603,11 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
     return dumps({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})
 
 
+def analyze_music_enhancement(project_id: str, start_s: float, end_s: float) -> str:
+    """Read-only preview of the exact BPM/key conditioning enhancement generation would inject; creates no job and mutates no project."""
+    return dumps(render_service.analyze_music_enhancement_selection(project_id, start_s, end_s))
+
+
 async def music_enhance(project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "") -> str:
     """Enhance the exact audible master inside an arrangement selection with ACE-Step cover conditioning, project BPM and detected/overridden key injected. Completion is non-mutating; use commit_enhancement to place the result."""
     job = await render_service.create_music_enhancement_job_async(project_id, start_s, end_s, caption, lyrics, consistency, key_override)
@@ -2658,6 +2663,7 @@ def build_mcp_server():
     mcp.tool()(get_video_composer)
     mcp.tool()(create_video_composer_session)
     mcp.tool()(video_compose_music)
+    mcp.tool()(analyze_music_enhancement)
     mcp.tool()(music_enhance)
     mcp.tool()(commit_enhancement)
     mcp.tool()(repaint)
