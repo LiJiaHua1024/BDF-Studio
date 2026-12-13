@@ -847,6 +847,27 @@ def render_master_range_input(project: Project, output_path: Path, start_ticks: 
     return output_path
 
 
+def render_master_context_input(project: Project, output_path: Path, minimum_duration_seconds: float | None = None, sample_rate: int = 48000) -> Path:
+    """Write the exact non-normalized master mixture as model context, padding only after truthfully rendering it.
+
+    ACE-Step source-conditioned generation locks output duration to the input file.
+    Full-project context therefore must be a real full-project render, optionally
+    zero-padded past the last project audio so a late time selection remains inside
+    the represented timeline. Silence validation happens before that padding.
+    """
+    mixed = _project_master_mix(project, sample_rate) * project_master_volume(project)
+    if not len(mixed) or not np.isfinite(mixed).all() or float(np.max(np.abs(mixed))) <= 1e-7:
+        raise ValueError("full-project context contains no audible audio")
+    if minimum_duration_seconds is not None:
+        minimum_frames = int(math.ceil(float(minimum_duration_seconds) * sample_rate))
+        if len(mixed) < minimum_frames:
+            padding = np.zeros((minimum_frames - len(mixed), mixed.shape[1]), dtype=mixed.dtype)
+            mixed = np.concatenate([mixed, padding], axis=0)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    write_wav(output_path, mixed, sample_rate, normalize=False)
+    return output_path
+
+
 
 def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48000, start_ticks: int | None = None, end_ticks: int | None = None) -> Path:
     mixed = _project_master_mix(project, sample_rate)

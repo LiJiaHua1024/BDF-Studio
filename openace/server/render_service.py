@@ -45,6 +45,7 @@ from openace.core.models import (
     TimedLyric,
     Track,
     TrackType,
+    new_id,
 )
 from openace.core.platform_utils import (
     atomic_replace,
@@ -70,6 +71,7 @@ from openace.core.voice_library import VoiceProfile, premade_voice_profiles
 from openace.engines.acestep import (
     ACEStepEngine,
     normalize_complete_track_classes,
+    normalize_custom_instrument_text,
     normalize_extract_track_name,
     normalize_instrument_track_name,
 )
@@ -86,7 +88,7 @@ from openace.engines.separation import DemucsStemSeparator
 from openace.engines.soulx import SoulXSingerEngine
 from openace.engines.speech import PiperSpeechEngine
 from openace.engines.vram import vram_manager
-from openace.exporters.master import render_master_range_input
+from openace.exporters.master import render_master_context_input, render_master_range_input
 
 from .events import event_bus
 
@@ -414,6 +416,52 @@ def resolve_repaint_target(project: Project, source_audio: str | None, clip_id: 
     track, clip, source_start, source_end, overlap_start, overlap_end, _ = best
     return track, clip, source_start, source_end, overlap_start, overlap_end
 
+ADD_LAYER_FIXED_TRACKS = {"backing_vocals", "drums", "bass", "guitar", "strings", "synth"}
+ADD_LAYER_MAX_SELECTION_SECONDS = 120.0
+ADD_LAYER_MAX_CONTEXT_SECONDS = 600.0
+
+
+def derive_backing_reference_lyrics(project: Project, start_s: float, end_s: float) -> str:
+    """Derive ordered active vocal-note lyrics overlapping an arrangement time range."""
+    start_ticks = project.seconds_to_ticks(float(start_s))
+    end_ticks = project.seconds_to_ticks(float(end_s))
+    items: list[tuple[int, int, str]] = []
+    order = 0
+    for track in project.vocal_tracks():
+        for note in track.active_vocal_notes():
+            lyric = " ".join(str(note.lyric or "").split())
+            if not lyric:
+                continue
+            if int(note.start_ticks) < end_ticks and int(note.end_ticks) > start_ticks:
+                items.append((int(note.start_ticks), order, lyric))
+            order += 1
+    text = " ".join(lyric for _start, _order, lyric in sorted(items))
+    if len(text) > 4096:
+        raise ValueError("derived backing-vocal reference lyrics exceed the ACE-Step 4096-character lyric limit; enter a shorter reference manually")
+    return text
+
+
+def crop_audio_file_to_range(path: Path, start_s: float, end_s: float) -> None:
+    """Crop/pad one generated audio file in place to an exact time range."""
+    data, sample_rate = sf.read(str(path), always_2d=True)
+    start = float(start_s)
+    end = float(end_s)
+    if not math.isfinite(start) or not math.isfinite(end) or end <= start or start < 0:
+        raise ValueError("crop range must be finite, nonnegative, and nonempty")
+    start_frame = int(round(start * sample_rate))
+    target_frames = int(round((end - start) * sample_rate))
+    if target_frames <= 0:
+        raise ValueError("crop range resolves to an empty audio segment")
+    available = max(0, len(data) - start_frame)
+    source_duration = len(data) / float(sample_rate)
+    if end > source_duration + 0.05:
+        raise ValueError(f"generated full-context layer ended at {source_duration:.3f}s before requested crop end {end:.3f}s")
+    segment = np.zeros((target_frames, data.shape[1]), dtype=data.dtype)
+    copy_frames = min(target_frames, available)
+    if copy_frames > 0:
+        segment[:copy_frames] = data[start_frame:start_frame + copy_frames]
+    sf.write(str(path), segment, sample_rate, subtype="PCM_24")
+
 
 class RenderService:
     def __init__(self, store: ProjectStore, render_root: Path):
@@ -484,6 +532,8 @@ class RenderService:
             return bool(job.caption.strip()) and job.duration_seconds is not None and job.arrangement_start_ticks is not None
         if job.mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM}:
             return bool(job.source_audio) and bool(job.music_track)
+        if job.mode == RenderMode.ADD_LAYER:
+            return bool(job.source_audio) and bool(job.music_track) and job.start_s is not None and job.end_s is not None and job.arrangement_start_ticks is not None
         if job.mode == RenderMode.INSTRUMENT_RENDER:
             return bool(job.project_id and job.track_id)
         return False
@@ -557,7 +607,7 @@ class RenderService:
     def recovery_coro(self, job: RenderJob):
         if job.mode == RenderMode.SVS_SCORE:
             return self.run_vocal_render(job.id)
-        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER, RenderMode.MUSIC_ENHANCE, RenderMode.SOUND_GENERATE, RenderMode.SPEECH_GENERATE}:
+        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER, RenderMode.ADD_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER, RenderMode.MUSIC_ENHANCE, RenderMode.SOUND_GENERATE, RenderMode.SPEECH_GENERATE}:
             self._restore_independent_mix_source(job)
             return self.run_music_generation(
                 job.id,
@@ -780,6 +830,168 @@ class RenderService:
             except asyncio.CancelledError:
                 raise
 
+    def create_add_layer_candidate_jobs(
+        self,
+        project_id: str,
+        layer_type: str,
+        caption: str,
+        start_s: float,
+        end_s: float,
+        use_full_project_context: bool = False,
+        candidate_count: int = 1,
+        lyrics: str = "",
+        custom_instrument: str = "",
+    ) -> list[RenderJob]:
+        """Render one immutable project-context input and create durable unplaced candidate jobs."""
+        project = self.store.get(project_id)
+        layer = str(layer_type or "").strip().lower()
+        if layer == "custom":
+            normalized_custom = normalize_custom_instrument_text(custom_instrument)
+        else:
+            if str(custom_instrument or "").strip():
+                raise ValueError("custom instrument text applies only to the Custom Add a Layer type")
+            normalized_custom = ""
+        if layer != "custom":
+            normalized_layer = normalize_instrument_track_name(layer)
+            if normalized_layer not in ADD_LAYER_FIXED_TRACKS:
+                raise ValueError("Add a Layer supports backing_vocals, drums, bass, guitar, strings, synth, or custom in this workflow")
+            layer = normalized_layer
+        if start_s is None or end_s is None or not math.isfinite(float(start_s)) or not math.isfinite(float(end_s)):
+            raise ValueError("Add a Layer requires a finite arrangement time selection")
+        if float(start_s) < 0:
+            raise ValueError("Add a Layer selection start must be nonnegative")
+        if float(end_s) <= float(start_s):
+            raise ValueError("Add a Layer selection end must be greater than its start")
+        selection_seconds = float(end_s) - float(start_s)
+        if not 1.0 <= selection_seconds <= ADD_LAYER_MAX_SELECTION_SECONDS:
+            raise ValueError("Add a Layer selection length must be between 1 and 120 seconds")
+        if use_full_project_context and float(end_s) > ADD_LAYER_MAX_CONTEXT_SECONDS + 0.000001:
+            raise ValueError("full-project context exceeds the ACE-Step 600-second source limit")
+        candidate_count = int(candidate_count)
+        if not 1 <= candidate_count <= 4:
+            raise ValueError("Add a Layer candidate count must be between 1 and 4")
+        style_caption = str(caption or "").strip()
+        if not style_caption:
+            raise ValueError("Add a Layer requires a non-empty style caption")
+        if len(style_caption) > 512:
+            raise ValueError("Add a Layer style caption must be at most 512 characters")
+        if normalized_custom and len(normalized_custom + ", " + style_caption) > 512:
+            raise ValueError("combined custom-instrument/style caption must be at most 512 characters")
+        reference_lyrics = str(lyrics or "")
+        if len(reference_lyrics) > 4096:
+            raise ValueError("Add a Layer backing reference lyrics must be at most 4096 characters")
+        if layer != "backing_vocals" and reference_lyrics.strip():
+            raise ValueError("backing reference lyrics apply only to the Backing Vocals layer type")
+        if layer == "backing_vocals" and not reference_lyrics.strip():
+            reference_lyrics = derive_backing_reference_lyrics(project, float(start_s), float(end_s))
+            if not reference_lyrics.strip():
+                raise ValueError("backing-vocal layer generation requires reference lyrics; no active vocal lyrics overlap the selection")
+
+        group_id = new_id("layergroup")
+        context_dir = self.render_root / project_id / "add_layer_inputs"
+        context_path = context_dir / f"{group_id}-context.wav"
+        if use_full_project_context:
+            render_master_context_input(project, context_path, minimum_duration_seconds=float(end_s))
+        else:
+            start_ticks = project.seconds_to_ticks(float(start_s))
+            end_ticks = project.seconds_to_ticks(float(end_s))
+            render_master_range_input(project, context_path, start_ticks, end_ticks)
+        info = sf.info(str(context_path))
+        context_duration = info.frames / float(info.samplerate)
+        if use_full_project_context and context_duration > ADD_LAYER_MAX_CONTEXT_SECONDS + 0.000001:
+            try:
+                context_path.unlink()
+            except OSError:
+                pass
+            raise ValueError("full-project context exceeds the ACE-Step 600-second source limit")
+
+        jobs: list[RenderJob] = []
+        for index in range(1, candidate_count + 1):
+            jobs.append(
+                self.create_job(
+                    project_id,
+                    RenderMode.ADD_LAYER,
+                    source_audio=str(context_path),
+                    caption=style_caption,
+                    lyrics=reference_lyrics,
+                    start_s=float(start_s),
+                    end_s=float(end_s),
+                    music_track=layer,
+                    custom_instrument=normalized_custom,
+                    use_full_project_context=bool(use_full_project_context),
+                    candidate_group_id=group_id,
+                    candidate_index=index,
+                )
+            )
+        return jobs
+
+    async def create_add_layer_candidate_jobs_async(self, *args, **kwargs) -> list[RenderJob]:
+        """Create candidate jobs without blocking the FastAPI event loop on master-mix rendering."""
+        return await asyncio.to_thread(self.create_add_layer_candidate_jobs, *args, **kwargs)
+
+    def commit_add_layer_candidate(self, job_id: str) -> dict[str, object]:
+        """Explicitly adopt one completed unplaced Add a Layer candidate into the arrangement."""
+        job = self.jobs.get(job_id)
+        if job is None:
+            raise KeyError(f"render job not found: {job_id}")
+        if job.mode != RenderMode.ADD_LAYER:
+            raise ValueError("only Add a Layer candidate jobs can be committed through this endpoint")
+        if job.status != RenderJobStatus.COMPLETED or not job.output_path:
+            raise ValueError("Add a Layer candidate must complete before it can be committed")
+        output = Path(job.output_path)
+        if not output.exists():
+            raise ValueError("Add a Layer candidate output file is missing")
+        with self._state_lock:
+            project = self.store.get(job.project_id)
+            existing_track = None
+            existing_clip = None
+            for candidate_track in project.tracks:
+                for candidate_clip in candidate_track.clips:
+                    if candidate_clip.created_by_job_id == job.id:
+                        existing_track = candidate_track
+                        existing_clip = candidate_clip
+                        break
+                if existing_track is not None:
+                    break
+            if existing_track is not None and existing_clip is not None:
+                job.add_layer_adopted_clip_id = existing_clip.id
+                job.message = "completed; candidate already committed to arrangement"
+                self._publish_job(job)
+                return {"job": job, "track": existing_track, "clip": existing_clip, "project": project, "already_committed": True}
+
+            try:
+                info = sf.info(str(output))
+            except Exception as exc:
+                raise ValueError(f"Add a Layer candidate output is not a readable audio file: {exc}") from exc
+            if info.frames <= 0 or info.samplerate <= 0:
+                raise ValueError("Add a Layer candidate output is empty or invalid")
+            arrangement_start_ticks = job.arrangement_start_ticks
+            if arrangement_start_ticks is None or int(arrangement_start_ticks) < 0:
+                raise ValueError("Add a Layer candidate is missing its exact arrangement placement")
+            generated_seconds = info.frames / float(info.samplerate)
+            duration_ticks = project.seconds_to_ticks_from(int(arrangement_start_ticks), generated_seconds)
+            layer_name = job.custom_instrument if job.music_track == "custom" else job.music_track.replace("_", " ").title()
+            track = project.add_track(
+                Track(name=f"ACE-Step {layer_name}", type=TrackType.ACCOMPANIMENT, color="#3a9bdc", created_by_job_id=job.id)
+            )
+            clip = AudioClip(
+                path=str(output),
+                start_ticks=int(arrangement_start_ticks),
+                duration_ticks=duration_ticks,
+                label=f"{layer_name} layer",
+                created_by_job_id=job.id,
+            )
+            auto_analyze_clip_on_placement(project, clip)
+            track.clips.append(clip)
+            track.render_path = str(output)
+            track.render_revision += 1
+            self.store.save(project)
+            job.add_layer_adopted_clip_id = clip.id
+            job.message = "completed; candidate committed to arrangement"
+            self._publish_project(project)
+            self._publish_job(job)
+            return {"job": job, "track": track, "clip": clip, "project": project, "already_committed": False}
+
     def create_job(
         self,
         project_id: str,
@@ -806,6 +1018,10 @@ class RenderService:
         speech_speed: float = 1.0,
         speech_pitch: float = 0.0,
         speech_loudness: float = 1.0,
+        custom_instrument: str = "",
+        use_full_project_context: bool = False,
+        candidate_group_id: str = "",
+        candidate_index: int = 0,
     ) -> RenderJob:
         source_start_s = None
         source_end_s = None
@@ -826,6 +1042,8 @@ class RenderService:
         speech_loudness = float(speech_loudness)
         if mode != RenderMode.SPEECH_GENERATE and (speech_voice or speech_speed != 1.0 or speech_pitch != 0.0 or speech_loudness != 1.0):
             raise ValueError("speech voice/speed/pitch/loudness apply only to speech-generation jobs")
+        if mode != RenderMode.ADD_LAYER and (custom_instrument or use_full_project_context or candidate_group_id or candidate_index):
+            raise ValueError("custom instrument/full-context/candidate metadata apply only to Add a Layer jobs")
         if mode == RenderMode.SPEECH_GENERATE:
             if not math.isfinite(speech_speed) or not 0.5 <= speech_speed <= 2.0:
                 raise ValueError("speech-generation speed must be between x0.5 and x2")
@@ -843,7 +1061,7 @@ class RenderService:
             raise ValueError("cover_strength applies only to ACE-Step cover or music-enhancement jobs")
         if repaint_strength is not None and mode != RenderMode.REPAINT:
             raise ValueError("repaint_strength applies only to ACE-Step repaint jobs")
-        if lyrics and mode not in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT, RenderMode.COVER, RenderMode.MUSIC_ENHANCE, RenderMode.INSTRUMENT_LAYER}:
+        if lyrics and mode not in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT, RenderMode.COVER, RenderMode.MUSIC_ENHANCE, RenderMode.INSTRUMENT_LAYER, RenderMode.ADD_LAYER}:
             raise ValueError("lyrics apply only to ACE-Step text2music, cover, music-enhancement, repaint, or vocals/backing-vocals layer jobs")
         normalized_cover_strength = None
         normalized_repaint_strength = None
@@ -864,7 +1082,7 @@ class RenderService:
                 raise ValueError("ACE-Step repaint lyrics must be at most 4096 characters")
         if music_track_classes is not None and mode != RenderMode.VOCAL2BGM:
             raise ValueError("music_track_classes apply only to Vocal2BGM complete jobs")
-        if music_track is not None and mode not in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM}:
+        if music_track is not None and mode not in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM, RenderMode.ADD_LAYER}:
             raise ValueError("music_track applies only to instrument-layer generation or stem-extraction jobs")
         normalized_music_track = ""
         if mode == RenderMode.REPAINT:
@@ -888,6 +1106,64 @@ class RenderService:
                 self.render_root / project_id / "vocal_independent_mixes",
             )
             normalized_music_tracks = normalize_complete_track_classes(music_track_classes)
+        elif mode == RenderMode.ADD_LAYER:
+            project = self.store.get(project_id)
+            requested_track = str(music_track or "").strip().lower()
+            normalized_custom = ""
+            if requested_track == "custom":
+                normalized_custom = normalize_custom_instrument_text(custom_instrument)
+                normalized_music_track = "custom"
+                vocal_layer = False
+            else:
+                if str(custom_instrument or "").strip():
+                    raise ValueError("custom instrument text applies only to the Custom Add a Layer type")
+                normalized_music_track = normalize_instrument_track_name(requested_track)
+                if normalized_music_track not in ADD_LAYER_FIXED_TRACKS:
+                    raise ValueError("Add a Layer supports backing_vocals, drums, bass, guitar, strings, synth, or custom in this workflow")
+                vocal_layer = normalized_music_track == "backing_vocals"
+            if not caption.strip():
+                raise ValueError("Add a Layer requires a non-empty style caption")
+            if len(caption) > 512:
+                raise ValueError("Add a Layer style caption must be at most 512 characters")
+            if normalized_custom and len(normalized_custom + ", " + caption) > 512:
+                raise ValueError("combined custom-instrument/style caption must be at most 512 characters")
+            if len(lyrics or "") > 4096:
+                raise ValueError("Add a Layer backing reference lyrics must be at most 4096 characters")
+            if vocal_layer and not (lyrics or "").strip():
+                raise ValueError("backing-vocal layer generation requires reference lyrics")
+            if not vocal_layer and (lyrics or "").strip():
+                raise ValueError("backing reference lyrics apply only to the Backing Vocals layer type")
+            if track_id or clip_id:
+                raise ValueError("Add a Layer candidates are conditioned on project master context, not a single track/clip target")
+            if start_s is None or end_s is None or not math.isfinite(float(start_s)) or not math.isfinite(float(end_s)):
+                raise ValueError("Add a Layer requires a finite arrangement time selection")
+            if float(start_s) < 0:
+                raise ValueError("Add a Layer selection start must be nonnegative")
+            selection_seconds = float(end_s) - float(start_s)
+            if not 1.0 <= selection_seconds <= ADD_LAYER_MAX_SELECTION_SECONDS:
+                raise ValueError("Add a Layer selection length must be between 1 and 120 seconds")
+            if not source_audio:
+                raise ValueError("Add a Layer requires a prepared project-context audio input")
+            info = sf.info(str(source_audio))
+            source_duration = info.frames / float(info.samplerate)
+            if use_full_project_context:
+                if source_duration + 0.000001 < float(end_s):
+                    raise ValueError("full-project context input ends before the requested selection")
+                if source_duration > ADD_LAYER_MAX_CONTEXT_SECONDS + 0.000001:
+                    raise ValueError("full-project context exceeds the ACE-Step 600-second source limit")
+            elif abs(source_duration - selection_seconds) > 0.02:
+                raise ValueError("local Add a Layer context input duration does not match the requested selection")
+            if not candidate_group_id:
+                raise ValueError("Add a Layer candidate jobs require a durable candidate group id")
+            candidate_index = int(candidate_index)
+            if candidate_index < 1:
+                raise ValueError("Add a Layer candidate index must be positive")
+            arrangement_start_ticks = project.seconds_to_ticks(float(start_s))
+            source_start_s = 0.0
+            source_end_s = source_duration
+            clip_id = None
+            duration_seconds = selection_seconds
+            custom_instrument = normalized_custom
         elif mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER}:
             project = self.store.get(project_id)
             source_audio, arrangement_start_ticks, source_start_s, source_end_s, clip_id = resolve_vocal2bgm_source(
@@ -1035,14 +1311,14 @@ class RenderService:
             source_audio=source_audio,
             reference_voice=reference_voice,
             caption=caption,
-            lyrics=lyrics if mode in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT, RenderMode.COVER, RenderMode.MUSIC_ENHANCE, RenderMode.INSTRUMENT_LAYER} else "",
+            lyrics=lyrics if mode in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT, RenderMode.COVER, RenderMode.MUSIC_ENHANCE, RenderMode.INSTRUMENT_LAYER, RenderMode.ADD_LAYER} else "",
             start_s=start_s,
             end_s=end_s,
             clip_id=clip_id,
             source_start_s=source_start_s,
             source_end_s=source_end_s,
             arrangement_start_ticks=arrangement_start_ticks,
-            duration_seconds=float(duration_seconds) if mode in {RenderMode.TEXT2MUSIC, RenderMode.SOUND_GENERATE} and duration_seconds is not None else None,
+            duration_seconds=float(duration_seconds) if mode in {RenderMode.TEXT2MUSIC, RenderMode.SOUND_GENERATE, RenderMode.ADD_LAYER} and duration_seconds is not None else None,
             music_track_classes=normalized_music_tracks,
             music_track=normalized_music_track,
             cover_strength=normalized_cover_strength,
@@ -1056,6 +1332,10 @@ class RenderService:
             speech_loudness=speech_loudness if mode == RenderMode.SPEECH_GENERATE else 1.0,
             pitch_shift=pitch_shift if mode == RenderMode.SVC else 0,
             auto_shift=bool(auto_shift) if mode == RenderMode.SVC else False,
+            custom_instrument=custom_instrument if mode == RenderMode.ADD_LAYER else "",
+            use_full_project_context=bool(use_full_project_context) if mode == RenderMode.ADD_LAYER else False,
+            candidate_group_id=candidate_group_id if mode == RenderMode.ADD_LAYER else "",
+            candidate_index=int(candidate_index) if mode == RenderMode.ADD_LAYER else 0,
         )
         job.fixture = self.fixture_mode
         if mode == RenderMode.INSTRUMENT_RENDER:
@@ -1937,13 +2217,18 @@ class RenderService:
             else:
                 if not source_audio:
                     raise ValueError("source-conditioned music generation requires source_audio")
-                engine_source, source_duration_s = await asyncio.to_thread(
-                    prepare_source_segment_input,
-                    Path(source_audio),
-                    outdir,
-                    job.source_start_s,
-                    job.source_end_s,
-                )
+                if job.mode == RenderMode.ADD_LAYER:
+                    engine_source = Path(source_audio)
+                    source_info = await asyncio.to_thread(sf.info, str(engine_source))
+                    source_duration_s = source_info.frames / float(source_info.samplerate)
+                else:
+                    engine_source, source_duration_s = await asyncio.to_thread(
+                        prepare_source_segment_input,
+                        Path(source_audio),
+                        outdir,
+                        job.source_start_s,
+                        job.source_end_s,
+                    )
                 if job.mode in {RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
                     strength = float(job.cover_strength if job.cover_strength is not None else 1.0)
                     await asyncio.to_thread(
@@ -1957,14 +2242,51 @@ class RenderService:
                         cancellation=self.cancellation_token(job_id),
                         progress=self._progress_callback(job_id),
                     )
-                elif job.mode == RenderMode.INSTRUMENT_LAYER:
-                    await asyncio.to_thread(self.music_engine.instrument_layer, engine_source, wav, job.music_track, caption, source_duration_s, project.bpm, lyrics=job.lyrics, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+                elif job.mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.ADD_LAYER}:
+                    repaint_start = job.start_s if job.mode == RenderMode.ADD_LAYER and job.use_full_project_context else None
+                    repaint_end = job.end_s if job.mode == RenderMode.ADD_LAYER and job.use_full_project_context else None
+                    await asyncio.to_thread(
+                        self.music_engine.instrument_layer,
+                        engine_source,
+                        wav,
+                        job.music_track,
+                        caption,
+                        source_duration_s,
+                        project.bpm,
+                        lyrics=job.lyrics,
+                        custom_instrument=job.custom_instrument or None,
+                        repaint_start_s=repaint_start,
+                        repaint_end_s=repaint_end,
+                        cancellation=self.cancellation_token(job_id),
+                        progress=self._progress_callback(job_id),
+                    )
                 elif job.mode == RenderMode.EXTRACT_STEM:
                     await asyncio.to_thread(self.music_engine.extract_stem, engine_source, wav, job.music_track, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 else:
                     await asyncio.to_thread(self.music_engine.vocal_to_bgm, engine_source, wav, caption, source_duration_s, project.bpm, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id), track_classes=job.music_track_classes or None)
                 self.raise_if_cancelled(job_id)
+            if job.mode == RenderMode.ADD_LAYER and job.use_full_project_context:
+                self._report_job_progress(job_id, 0.80, "cropping generated layer to the exact selection")
+                await asyncio.to_thread(crop_audio_file_to_range, wav, float(job.start_s or 0.0), float(job.end_s or 0.0))
+                self.raise_if_cancelled(job_id)
             audio, sr = await asyncio.to_thread(read_audio, wav)
+            if job.mode == RenderMode.ADD_LAYER:
+                # Candidates are durable preview artifacts only. Explicit commit is the
+                # sole user-controlled project mutation for this workflow.
+                diagnostic = outdir / "diagnostic.png"
+                notes = first_vocal_notes(project)
+                self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
+                await asyncio.to_thread(write_diagnostic, diagnostic, project, notes, audio, sr)
+                job.output_path = str(wav)
+                job.diagnostic_path = str(diagnostic)
+                self.raise_if_cancelled(job_id)
+                job.status = RenderJobStatus.COMPLETED
+                job.progress = 1.0
+                job.message = "completed; uncommitted candidate"
+                job.finished_at = time.time()
+                self._publish_job(job)
+                event_bus.publish("project_updated", {"project_id": job.project_id})
+                return job
             self._report_job_progress(job_id, 0.84, "integrating accompaniment into arrangement")
             completion_project = self.store.get(project.id)
             generated_duration_seconds = len(audio) / sr if sr else 0.0

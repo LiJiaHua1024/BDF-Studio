@@ -779,6 +779,19 @@ class RenderRequest(BaseModel):
     speech_loudness: float = 1.0
 
 
+class AddLayerCandidatesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    layer_type: str
+    caption: str
+    start_s: float
+    end_s: float
+    use_full_project_context: bool = False
+    candidate_count: int = 1
+    lyrics: str = ""
+    custom_instrument: str = ""
+
+
 def get_project(project_id: str) -> Project:
     try:
         return store.get(project_id)
@@ -3561,6 +3574,49 @@ async def render_instrument_layer(project_id: str, request: RenderRequest):
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
     return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/add-layer/candidates")
+async def render_add_layer_candidates(project_id: str, request: AddLayerCandidatesRequest):
+    get_project(project_id)
+    try:
+        jobs = await render_service.create_add_layer_candidate_jobs_async(
+            project_id,
+            request.layer_type,
+            request.caption,
+            float(request.start_s),
+            float(request.end_s),
+            bool(request.use_full_project_context),
+            int(request.candidate_count),
+            request.lyrics,
+            request.custom_instrument,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    for job in jobs:
+        render_service.enqueue_job(job.id)
+    return {
+        "candidate_group_id": jobs[0].candidate_group_id if jobs else "",
+        "jobs": [job.model_dump(mode="json") for job in jobs],
+    }
+
+
+@app.post("/api/projects/{project_id}/render/add-layer/{job_id}/commit")
+async def commit_add_layer_candidate(project_id: str, job_id: str):
+    get_project(project_id)
+    job = render_service.jobs.get(job_id)
+    if job is None or job.project_id != project_id:
+        raise HTTPException(404, f"render job not found: {job_id}")
+    try:
+        result = await asyncio.to_thread(render_service.commit_add_layer_candidate, job_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {
+        "job": result["job"].model_dump(mode="json"),
+        "track": result["track"].model_dump(mode="json"),
+        "clip": result["clip"].model_dump(mode="json"),
+        "already_committed": bool(result["already_committed"]),
+    }
 
 
 @app.post("/api/projects/{project_id}/render/extract-stem")

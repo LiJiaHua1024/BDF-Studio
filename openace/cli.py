@@ -886,6 +886,40 @@ def cmd_instrument_layer(args) -> None:
     emit(result.model_dump(mode="json"))
 
 
+def cmd_add_layer_candidates(args) -> None:
+    store, service = services()
+    jobs = service.create_add_layer_candidate_jobs(
+        args.project,
+        args.layer_type,
+        args.caption,
+        float(args.start_s),
+        float(args.end_s),
+        bool(args.full_project_context),
+        int(args.candidates),
+        args.lyrics,
+        args.custom_instrument,
+    )
+    results = []
+    for job in jobs:
+        result = asyncio.run(service.run_music_generation(job.id, job.source_audio, job.caption))
+        results.append(result.model_dump(mode="json"))
+    notify_web(store.get(args.project))
+    emit({"candidate_group_id": jobs[0].candidate_group_id if jobs else "", "jobs": results})
+
+
+def cmd_commit_add_layer(args) -> None:
+    _store, service = services()
+    result = service.commit_add_layer_candidate(args.job)
+    project = result["project"]
+    notify_web(project)
+    emit({
+        "job": result["job"].model_dump(mode="json"),
+        "track": result["track"].model_dump(mode="json"),
+        "clip": result["clip"].model_dump(mode="json"),
+        "already_committed": bool(result["already_committed"]),
+    })
+
+
 def cmd_extract_stem(args) -> None:
     store, service = services()
     job = service.create_job(args.project, RenderMode.EXTRACT_STEM, args.track, source_audio=args.source_audio, caption="", clip_id=args.clip_id, music_track=args.music_track)
@@ -2244,6 +2278,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--start-s", type=float, default=None, help="optional arrangement time-selection start in seconds; must lie inside the source clip")
     p.add_argument("--end-s", type=float, default=None, help="optional arrangement time-selection end in seconds; output is placed at the selection start")
     p.set_defaults(func=cmd_instrument_layer)
+
+    p = sub.add_parser("add-layer-candidates")
+    p.add_argument("project")
+    p.add_argument("--layer-type", required=True, help="backing_vocals, drums, bass, guitar, strings, synth, or custom")
+    p.add_argument("--custom-instrument", default="", help="required when --layer-type custom")
+    p.add_argument("--caption", required=True, help="short style caption for the generated layer")
+    p.add_argument("--lyrics", default="", help="optional backing-vocal reference lyrics; blank derives overlapping vocal-note lyrics")
+    p.add_argument("--start-s", type=float, required=True)
+    p.add_argument("--end-s", type=float, required=True)
+    p.add_argument("--full-project-context", action="store_true", help="condition on the full master mixture and generate only the selected region")
+    p.add_argument("--candidates", type=int, default=1, help="number of independent candidate generations (1-4)")
+    p.set_defaults(func=cmd_add_layer_candidates)
+
+    p = sub.add_parser("commit-add-layer")
+    p.add_argument("job", help="completed add_layer candidate job id")
+    p.set_defaults(func=cmd_commit_add_layer)
 
     p = sub.add_parser("extract-stem")
     p.add_argument("project")

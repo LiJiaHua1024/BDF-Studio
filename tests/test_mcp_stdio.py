@@ -22,7 +22,7 @@ async def test_mcp_stdio_create_project_and_add_note(tmp_path, monkeypatch):
             await session.initialize()
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
-            assert {"create_project", "add_note", "export_project", "import_audio_project", "duplicate_project", "delete_project", "cancel_render_job"}.issubset(names)
+            assert {"create_project", "add_note", "export_project", "import_audio_project", "duplicate_project", "delete_project", "cancel_render_job", "add_layer_candidates", "commit_add_layer_candidate"}.issubset(names)
             created = await session.call_tool("create_project", {"title": "MCP Smoke"})
             project = json.loads(created.content[0].text)
             track_id = project["tracks"][0]["id"]

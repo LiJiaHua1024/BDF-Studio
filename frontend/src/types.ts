@@ -638,6 +638,8 @@ export interface RenderJob {
   created_at: number
   finished_at?: number | null
   clip_id?: string | null
+  start_s?: number | null
+  end_s?: number | null
   source_start_s?: number | null
   source_end_s?: number | null
   arrangement_start_ticks?: number | null
@@ -655,6 +657,11 @@ export interface RenderJob {
   speech_loudness?: number
   pitch_shift?: number
   auto_shift?: boolean
+  custom_instrument?: string
+  use_full_project_context?: boolean
+  candidate_group_id?: string
+  candidate_index?: number
+  add_layer_adopted_clip_id?: string | null
 }
 
 export interface LoudnessHistoryPoint {

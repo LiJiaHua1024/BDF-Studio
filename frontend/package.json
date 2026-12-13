@@ -7,7 +7,7 @@
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build": "tsc && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
-    "test": "node scripts/test-gm-controller-lanes.mjs && node scripts/test-arrangement-audio-context-cleanup.mjs && node scripts/test-onboarding-ux.mjs && node scripts/test-desktop-bridge.mjs && node scripts/test-template-welcome.mjs && node scripts/test-harmony-pronunciation.mjs && node scripts/test-shortcut-center.mjs && node scripts/test-vocal-render-progress.mjs && node scripts/test-interaction-layers.mjs && node scripts/test-bus-routing.mjs && node scripts/test-freeze-bounce.mjs && node scripts/test-loudness-monitor.mjs && node scripts/test-latency-calibration.mjs"
+    "test": "node scripts/test-gm-controller-lanes.mjs && node scripts/test-arrangement-audio-context-cleanup.mjs && node scripts/test-onboarding-ux.mjs && node scripts/test-desktop-bridge.mjs && node scripts/test-template-welcome.mjs && node scripts/test-harmony-pronunciation.mjs && node scripts/test-shortcut-center.mjs && node scripts/test-vocal-render-progress.mjs && node scripts/test-interaction-layers.mjs && node scripts/test-bus-routing.mjs && node scripts/test-freeze-bounce.mjs && node scripts/test-loudness-monitor.mjs && node scripts/test-add-layer-panel.mjs && node scripts/test-latency-calibration.mjs"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",

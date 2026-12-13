@@ -1,0 +1,264 @@
+import { useMemo, useState } from 'react'
+import { AlertTriangle, CheckCircle2, Music4, Play, Square } from 'lucide-react'
+import { api, renderFileUrl } from '../api'
+import { tStatus, useI18n } from '../i18n'
+import type { Project, RenderJob } from '../types'
+import { ADD_LAYER_TYPES, addLayerCandidateCommitted, addLayerSelectionValid, groupAddLayerCandidates, formatAddLayerSeconds, layerTypeLabelKey, validateAddLayerForm, type AddLayerType } from '../addLayer'
+import { DawModal } from './daw/DawModal'
+
+interface Props {
+  open: boolean
+  project: Project
+  jobs: RenderJob[]
+  selection: { start: number; end: number }
+  auditionJobId?: string | null
+  onClose(): void
+  onJobCreated(job: RenderJob): void
+  onAudition(job: RenderJob): void
+  onStopAudition(): void
+}
+
+function responseErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error)
+  const match = raw.match(/^\d+:\s*(.*)$/s)
+  if (!match) return raw
+  try {
+    const parsed = JSON.parse(match[1])
+    return String(parsed.detail || raw)
+  } catch {
+    return match[1] || raw
+  }
+}
+
+export default function AddLayerPanel(props: Props) {
+  const { t } = useI18n()
+  const [layerType, setLayerType] = useState<AddLayerType>('backing_vocals')
+  const [customInstrument, setCustomInstrument] = useState('')
+  const [caption, setCaption] = useState('')
+  const [lyrics, setLyrics] = useState('')
+  const [candidateCount, setCandidateCount] = useState(2)
+  const [useFullProjectContext, setUseFullProjectContext] = useState(true)
+  const [generating, setGenerating] = useState(false)
+  const [committingJobId, setCommittingJobId] = useState('')
+  const [cancelingJobId, setCancelingJobId] = useState('')
+  const [formError, setFormError] = useState('')
+
+  const selectionStart = Number(props.selection.start)
+  const selectionEnd = Number(props.selection.end)
+  const selectionSeconds = selectionEnd - selectionStart
+  const selectionValid = addLayerSelectionValid(selectionStart, selectionEnd)
+  const groups = useMemo(() => groupAddLayerCandidates(props.jobs, props.project.id), [props.jobs, props.project.id])
+
+  const validateForm = (): string => {
+    const key = validateAddLayerForm({ layerType, customInstrument, caption, lyrics, selectionStart, selectionEnd })
+    return key ? t(key) : ''
+  }
+
+  const generate = async () => {
+    const validation = validateForm()
+    if (validation) {
+      setFormError(validation)
+      return
+    }
+    setGenerating(true)
+    setFormError('')
+    try {
+      const response = await api.createAddLayerCandidates(props.project.id, {
+        layer_type: layerType,
+        caption: caption.trim(),
+        start_s: selectionStart,
+        end_s: selectionEnd,
+        use_full_project_context: useFullProjectContext,
+        candidate_count: candidateCount,
+        lyrics: layerType === 'backing_vocals' ? lyrics : '',
+        custom_instrument: layerType === 'custom' ? customInstrument.trim() : '',
+      })
+      response.jobs.forEach(job => props.onJobCreated(job))
+    } catch (error) {
+      setFormError(responseErrorMessage(error))
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  const commit = async (job: RenderJob) => {
+    if (committingJobId) return
+    setCommittingJobId(job.id)
+    setFormError('')
+    try {
+      await api.commitAddLayerCandidate(props.project.id, job.id)
+    } catch (error) {
+      setFormError(responseErrorMessage(error))
+    } finally {
+      setCommittingJobId('')
+    }
+  }
+
+  const cancel = async (job: RenderJob) => {
+    if (cancelingJobId) return
+    setCancelingJobId(job.id)
+    setFormError('')
+    try {
+      await api.cancelJob(job.id)
+    } catch (error) {
+      setFormError(responseErrorMessage(error))
+    } finally {
+      setCancelingJobId('')
+    }
+  }
+
+  const auditioning = (job: RenderJob) => props.auditionJobId === job.id
+  const canAudition = (job: RenderJob) => job.status === 'completed' && Boolean(job.output_path) && !addLayerCandidateCommitted(job, props.project)
+
+  return (
+    <DawModal open={props.open} title={t('Add a Layer')} width={720} className="add-layer-modal" onClose={props.onClose}>
+      <section className="add-layer-selection-summary" aria-label={t('Arrangement selection')}>
+        <div>
+          <strong>{t('Arrangement selection')}</strong>
+          <span>{selectionValid ? `${formatAddLayerSeconds(selectionStart)} – ${formatAddLayerSeconds(selectionEnd)} · ${formatAddLayerSeconds(selectionSeconds)}` : t('No valid selection')}</span>
+        </div>
+        {!selectionValid && (
+          <p className="add-layer-warning"><AlertTriangle size={13} aria-hidden="true" />{t('Alt-drag on the arrangement to select 1–120 seconds before generating.')}</p>
+        )}
+      </section>
+
+      <section className="add-layer-form-section" aria-label={t('Layer generation settings')}>
+        <div className="oa-form-grid add-layer-form-grid">
+          <label htmlFor="add-layer-type">{t('Layer type')}</label>
+          <select id="add-layer-type" className="add-layer-type-select" value={layerType} onChange={event => setLayerType(event.target.value as AddLayerType)}>
+            {ADD_LAYER_TYPES.map(type => <option key={type} value={type}>{t(layerTypeLabelKey(type))}</option>)}
+          </select>
+
+          {layerType === 'custom' && (
+            <>
+              <label htmlFor="add-layer-custom-instrument">{t('Custom instrument')}</label>
+              <input
+                id="add-layer-custom-instrument"
+                className="add-layer-custom-input"
+                value={customInstrument}
+                maxLength={120}
+                placeholder={t('e.g. glass harmonica, modular bass, erhu')}
+                onChange={event => setCustomInstrument(event.target.value)}
+              />
+            </>
+          )}
+
+          <label htmlFor="add-layer-caption">{t('Styles')}</label>
+          <textarea
+            id="add-layer-caption"
+            className="add-layer-caption-input"
+            value={caption}
+            maxLength={512}
+            rows={3}
+            placeholder={t('Describe the musical style, texture, register, and playing feel')}
+            onChange={event => setCaption(event.target.value)}
+          />
+
+          {layerType === 'backing_vocals' && (
+            <>
+              <label htmlFor="add-layer-lyrics">{t('Backing reference lyrics')}</label>
+              <textarea
+                id="add-layer-lyrics"
+                className="add-layer-lyrics-input"
+                value={lyrics}
+                maxLength={4096}
+                rows={3}
+                placeholder={t('Optional. Blank uses lyrics from vocal notes overlapping the selection.')}
+                onChange={event => setLyrics(event.target.value)}
+              />
+            </>
+          )}
+
+          <label htmlFor="add-layer-candidate-count">{t('Candidates')}</label>
+          <select id="add-layer-candidate-count" className="add-layer-count-select" value={candidateCount} onChange={event => setCandidateCount(Number(event.target.value))}>
+            {[1, 2, 3, 4].map(count => <option key={count} value={count}>{t('{count} candidates', { count })}</option>)}
+          </select>
+
+          <span>{t('Context')}</span>
+          <label className="add-layer-context-toggle">
+            <input type="checkbox" checked={useFullProjectContext} onChange={event => setUseFullProjectContext(event.target.checked)} />
+            <span>{t('Inject full-song context mix')}</span>
+          </label>
+        </div>
+        <p className="add-layer-context-hint">
+          {useFullProjectContext
+            ? t('Full context hears the whole project and generates only the selected range; it is slower because model duration follows the full context.')
+            : t('Local context hears only the exact selected range.')}
+        </p>
+        {formError && <div className="add-layer-error" role="alert"><AlertTriangle size={13} aria-hidden="true" />{formError}</div>}
+        <button type="button" className="render-button add-layer-generate-button" disabled={generating || !selectionValid} onClick={() => void generate()}>
+          {generating ? t('Creating candidates…') : candidateCount > 1 ? t('Generate {count} candidates', { count: candidateCount }) : t('Generate candidate')}
+        </button>
+      </section>
+
+      <section className="add-layer-candidates-section" aria-label={t('Generated candidates')}>
+        <div className="add-layer-candidates-heading">
+          <Music4 size={14} aria-hidden="true" />
+          <strong>{t('Generated candidates')}</strong>
+          <span>{t('Candidates stay off the arrangement until you commit one.')}</span>
+        </div>
+        {groups.length === 0 && <div className="add-layer-empty">{t('No Add a Layer candidates yet.')}</div>}
+        {groups.map(group => (
+          <div className="add-layer-group" key={group.groupId} data-group-id={group.groupId}>
+            {group.jobs.map(job => {
+              const committed = addLayerCandidateCommitted(job, props.project)
+              const outputUrl = renderFileUrl(job.output_path)
+              const active = auditioning(job)
+              const layerLabel = job.music_track === 'custom' ? (job.custom_instrument || t('Layer type Custom')) : t(layerTypeLabelKey(job.music_track || ''))
+              return (
+                <article className={`add-layer-candidate ${active ? 'auditioning' : ''} ${committed ? 'committed' : ''}`} key={job.id} data-job-id={job.id}>
+                  <header className="add-layer-candidate-header">
+                    <strong>{t('Candidate {index}', { index: job.candidate_index || 1 })}</strong>
+                    <span className="add-layer-candidate-type">{layerLabel}</span>
+                    <span className={`add-layer-status add-layer-status-${job.status}`}>{tStatus(job.status)}</span>
+                    {committed && <span className="add-layer-committed-pill"><CheckCircle2 size={12} aria-hidden="true" />{t('Committed')}</span>}
+                  </header>
+                  <div className="add-layer-candidate-meta">
+                    <span>{job.use_full_project_context ? t('Full-song context') : t('Selection-only context')}</span>
+                    <span>{formatAddLayerSeconds(Number(job.start_s || 0))} – {formatAddLayerSeconds(Number(job.end_s || 0))}</span>
+                  </div>
+                  {(job.status === 'queued' || job.status === 'running') && (
+                    <div className="add-layer-progress-row">
+                      <progress value={Math.max(0, Math.min(1, job.progress || 0))} max={1} />
+                      <span>{Math.round((job.progress || 0) * 100)}%</span>
+                      <button type="button" className="add-layer-small-button" disabled={cancelingJobId === job.id} onClick={() => void cancel(job)}>{cancelingJobId === job.id ? t('Canceling…') : t('Cancel')}</button>
+                    </div>
+                  )}
+                  {job.status === 'failed' && <div className="add-layer-error"><AlertTriangle size={13} aria-hidden="true" />{job.error || job.message || t('Generation failed')}</div>}
+                  {job.status === 'canceled' && <div className="add-layer-muted">{t('Canceled before completion')}</div>}
+                  {job.status === 'completed' && (
+                    <div className="add-layer-candidate-actions">
+                      {outputUrl ? (
+                        <audio className="add-layer-isolated-audio" controls preload="none" src={outputUrl} aria-label={t('Isolated candidate audio')} />
+                      ) : <span className="add-layer-muted">{t('Output audio unavailable')}</span>}
+                      <div className="add-layer-action-buttons">
+                        <button
+                          type="button"
+                          className={`add-layer-audition-button ${active ? 'active' : ''}`}
+                          disabled={!canAudition(job)}
+                          title={committed ? t('Already committed to the arrangement') : t('Audition in place with the project')}
+                          onClick={() => active ? props.onStopAudition() : props.onAudition(job)}
+                        >
+                          {active ? <Square size={12} aria-hidden="true" /> : <Play size={12} aria-hidden="true" />}
+                          {active ? t('Stop audition') : t('Audition in place')}
+                        </button>
+                        <button
+                          type="button"
+                          className="add-layer-commit-button"
+                          disabled={committed || committingJobId === job.id}
+                          onClick={() => void commit(job)}
+                        >
+                          {committed ? t('Committed') : committingJobId === job.id ? t('Committing…') : t('Commit to arrangement')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+        ))}
+      </section>
+    </DawModal>
+  )
+}

@@ -59,7 +59,7 @@ async def test_mcp_streamable_http_lists_tools(tmp_path):
                     async with ClientSession(read, write) as session:
                         await session.initialize()
                         tools = await session.list_tools()
-                        assert "render_vocal" in {tool.name for tool in tools.tools}
+                        assert {"render_vocal", "add_layer_candidates", "commit_add_layer_candidate"}.issubset({tool.name for tool in tools.tools})
                         return
             except Exception as exc:
                 last_error = exc

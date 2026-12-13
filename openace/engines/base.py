@@ -22,7 +22,7 @@ class MusicEngine(Protocol):
     def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation=None, progress=None, track_classes=None) -> Path:
         ...
 
-    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, lyrics: str = "", cancellation=None, progress=None) -> Path:
+    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, lyrics: str = "", custom_instrument: str | None = None, repaint_start_s: float | None = None, repaint_end_s: float | None = None, cancellation=None, progress=None) -> Path:
         raise NotImplementedError
 
     def extract_stem(self, source_audio: Path, output_path: Path, track_name: str, cancellation=None, progress=None) -> Path:

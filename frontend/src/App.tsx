@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import { AlertTriangle, Sparkles, X } from 'lucide-react'
 import { api, importAudio, importMidi, importMusicXML, importUfdata, importUstx, renderFileUrl } from './api'
 import ArrangementView from './components/ArrangementView'
+import AddLayerPanel from './components/AddLayerPanel'
 import AutomationLane from './components/AutomationLane'
 import PianoRoll from './components/PianoRoll'
 import GeneralMidiEditor from './components/GeneralMidiEditor'
@@ -445,9 +446,26 @@ function roomEffectTail(ctx: BaseAudioContext, input: AudioNode, project: Projec
   return spatialPan
 }
 
-function playbackAudioSnapshot(project: Project): string {
+interface AddLayerAuditionPlayback {
+  projectId: string
+  jobId: string
+  path: string
+  startTicks: number
+  durationSeconds: number
+  label: string
+}
+
+function playbackAudioSnapshot(project: Project, addLayerAudition: AddLayerAuditionPlayback | null = null): string {
   return JSON.stringify({
     bpm: project.bpm,
+    add_layer_audition: addLayerAudition
+      ? {
+        job_id: addLayerAudition.jobId,
+        path: addLayerAudition.path,
+        start_ticks: addLayerAudition.startTicks,
+        duration_seconds: addLayerAudition.durationSeconds,
+      }
+      : null,
     time_signature: project.time_signature,
     tempo_map: project.tempo_map,
     master_effects: project.master_effects || [],
@@ -996,6 +1014,13 @@ export default function App() {
   const metronomeSession = useRef(0)
   metronomeEnabledRef.current = metronomeEnabled
   const [jobs, setJobs] = useState<RenderJob[]>([])
+  const [addLayerPanelOpen, setAddLayerPanelOpen] = useState(false)
+  const [addLayerAudition, setAddLayerAuditionState] = useState<AddLayerAuditionPlayback | null>(null)
+  const addLayerAuditionRef = useRef<AddLayerAuditionPlayback | null>(null)
+  const setAddLayerAudition = useCallback((value: AddLayerAuditionPlayback | null) => {
+    addLayerAuditionRef.current = value
+    setAddLayerAuditionState(value)
+  }, [])
   const [projectList, setProjectList] = useState<{ id: string; title: string; bpm?: number; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[] }[]>([])
   const [past, setPast] = useState<Project[]>([])
   const [future, setFuture] = useState<Project[]>([])
@@ -1029,7 +1054,7 @@ export default function App() {
   const transactionBase = useRef<Project | null>(null)
   const undoAncestry = useRef<string[]>([])
   const localRenderJobIds = useRef<Set<string>>(new Set())
-  const undoIntegratedRenderJobs = useRef<Set<string>>(new Set())
+  const undoIntegratedRenderClips = useRef<Set<string>>(new Set())
   const renderJobAwareness = useRef<Record<string, number>>({})
   const lastDirectEdit = useRef<{ key: string; time: number }>({ key: '', time: 0 })
   const locallyDeletingProjectId = useRef<string | null>(null)
@@ -1063,6 +1088,21 @@ export default function App() {
   const playbackAnchorTicksRef = useRef<number | null>(null)
   loopRangeRef.current = loopRange
   loopEnabledRef.current = loopEnabled
+
+  useEffect(() => {
+    setAddLayerAudition(null)
+    setAddLayerPanelOpen(false)
+  }, [project?.id, setAddLayerAudition])
+
+  useEffect(() => {
+    ;(window as any).__openaceAddLayerAudition = addLayerAudition ? { ...addLayerAudition } : null
+  }, [addLayerAudition])
+
+  useEffect(() => {
+    if (!project || !addLayerAudition) return
+    const committed = project.tracks.some(track => (track.clips || []).some(clip => clip.created_by_job_id === addLayerAudition.jobId))
+    if (committed) setAddLayerAudition(null)
+  }, [project, addLayerAudition, setAddLayerAudition])
 
   const setProjectRef = useCallback((value: Project | null) => {
     if (value) {
@@ -1297,17 +1337,17 @@ export default function App() {
         if (incoming && projectRef.current && incoming.id === projectRef.current.id && incoming.updated_at > projectRef.current.updated_at) {
           const signature = undoSemanticSignature(incoming)
           const currentProject = projectRef.current
-          const currentJobClipIds = new Set<string>((currentProject?.tracks || []).flatMap(track => (track.clips || []).map(clip => clip.created_by_job_id).filter((jobId): jobId is string => Boolean(jobId))))
-          const newlyCreatedJobIds = new Set<string>(
-            incoming.tracks.flatMap(track => (track.clips || []).map(clip => clip.created_by_job_id).filter((jobId): jobId is string => Boolean(jobId)))
-              .filter(jobId => !currentJobClipIds.has(jobId) && !undoIntegratedRenderJobs.current.has(jobId))
+          const jobClipKeys = (target: Project) => new Set<string>((target.tracks || []).flatMap(track => (track.clips || []).flatMap(clip => clip.created_by_job_id ? [`${clip.created_by_job_id}:${clip.id}`] : [])))
+          const currentJobClipKeys = jobClipKeys(currentProject)
+          const newlyCreatedJobClipKeys = new Set<string>(
+            Array.from(jobClipKeys(incoming)).filter(key => !currentJobClipKeys.has(key) && !undoIntegratedRenderClips.current.has(key))
           )
           const mutationWindow = api.recentLocalProjectMutation()
           // Job-created clip insertion is additive output rather than a lossy
           // whole-project rewrite. Make it undoable regardless of whether it was
           // initiated by this browser, the API, CLI, MCP, or another client.
-          if (newlyCreatedJobIds.size && currentProject) {
-            for (const jobId of newlyCreatedJobIds) undoIntegratedRenderJobs.current.add(jobId)
+          if (newlyCreatedJobClipKeys.size && currentProject) {
+            for (const key of newlyCreatedJobClipKeys) undoIntegratedRenderClips.current.add(key)
             setPast(items => [...items.slice(-80), clone(currentProject)])
             setFuture([])
           } else if (!undoAncestry.current.includes(signature) && !mutationWindow) {
@@ -2965,6 +3005,41 @@ export default function App() {
         else if (track.render_path && !clipPaths.has(track.render_path)) sources.push({ path: track.render_path, startTicks: 0, offsetTicks: 0, durationTicks: null, fadeInTicks: 0, fadeOutTicks: 0, gainDb: 0, clip: null })
         return { ...track, playbackSources: sources }
       })
+    const activeAddLayerAudition = addLayerAuditionRef.current
+    if (activeAddLayerAudition?.projectId === targetProject.id && activeAddLayerAudition.path && activeAddLayerAudition.durationSeconds > 0) {
+      renderedTracks.push({
+        id: 'openace-add-layer-audition',
+        name: activeAddLayerAudition.label || 'Add a Layer audition',
+        type: 'audio',
+        color: '#63a8ef',
+        voice_id: null,
+        reference_voice_path: null,
+        language: 'en',
+        notes: [],
+        clips: [],
+        vocal_clips: [],
+        midi_clips: [],
+        automation: { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] },
+        breaths: [],
+        mute: false,
+        solo: false,
+        volume: 1,
+        pan: 0,
+        effects: [],
+        room_x: 0,
+        room_distance: 0,
+        playbackSources: [{
+          path: activeAddLayerAudition.path,
+          startTicks: activeAddLayerAudition.startTicks,
+          offsetTicks: 0,
+          durationTicks: null,
+          fadeInTicks: 0,
+          fadeOutTicks: 0,
+          gainDb: 0,
+          clip: null,
+        }],
+      } as any)
+    }
     const videoState = targetProject.video_track
     const videoClip = videoState?.clip
     if (videoClip?.has_audio && !videoClip.audio_detached) {
@@ -2999,7 +3074,7 @@ export default function App() {
     }
     const rendered = renderedTracks.filter(track => !track.mute && (track.playbackSources.length || (track.type === 'midi' && (track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)) || vocalTrackUsesGuidePreview(track, track.playbackSources.length)))
     const anySolo = rendered.some(track => track.solo) || Boolean(targetProject.video_track?.solo)
-    const audible = rendered.filter(track => !anySolo || track.solo)
+    const audible = rendered.filter(track => (!anySolo || track.solo) || track.id === 'openace-add-layer-audition')
     const ctx = playbackContext()
     if (!(await ensurePlaybackContextRunning(ctx))) {
       setError(tr('Audio output could not start. Check the browser/system audio device, then press Play again.'))
@@ -3039,7 +3114,18 @@ export default function App() {
     const decodedTrackIds = new Set(tracksAndBuffers.flatMap(item => item ? [item.track.id] : []))
     const zeroLatencyDirectMasterSourceIds: string[] = []
     if (audible.some(track => track.id === 'openace-video-track') && decodedTrackIds.has('openace-video-track')) zeroLatencyDirectMasterSourceIds.push('openace-video-track')
+    if (audible.some(track => track.id === 'openace-add-layer-audition') && decodedTrackIds.has('openace-add-layer-audition')) zeroLatencyDirectMasterSourceIds.push('openace-add-layer-audition')
     if (chordBuffer) zeroLatencyDirectMasterSourceIds.push('openace-chord-track')
+    const decodedAuditionItem = tracksAndBuffers.find(item => item?.track.id === 'openace-add-layer-audition')
+    ;(window as any).__openaceAddLayerPlayback = {
+      active: Boolean(activeAddLayerAudition && activeAddLayerAudition.projectId === targetProject.id),
+      injected: audible.some(track => track.id === 'openace-add-layer-audition') && decodedTrackIds.has('openace-add-layer-audition'),
+      jobId: activeAddLayerAudition?.jobId || null,
+      path: activeAddLayerAudition?.path || null,
+      startTicks: activeAddLayerAudition?.startTicks ?? null,
+      decodedDurationSeconds: decodedAuditionItem?.buffer.duration ?? null,
+      latencyCompensated: zeroLatencyDirectMasterSourceIds.includes('openace-add-layer-audition'),
+    }
     const audibleSourceTrackIds = audible
       .filter(track => targetProject.tracks.some(sourceTrack => sourceTrack.id === track.id))
       .filter(track => decodedTrackIds.has(track.id)
@@ -3493,6 +3579,7 @@ export default function App() {
     const current = projectRef.current
     if (!current) return
     stopPlaybackAudio()
+    playbackSnapshotRef.current = playbackAudioSnapshot(current, addLayerAuditionRef.current)
     void schedulePlayback(current, target)
   }, [playing, schedulePlayback, stopPlaybackAudio, selectedVocalClipId])
 
@@ -3505,7 +3592,7 @@ export default function App() {
       }
       return
     }
-    const snapshot = playbackAudioSnapshot(project)
+    const snapshot = playbackAudioSnapshot(project, addLayerAuditionRef.current)
     if (!playbackSnapshotRef.current) {
       playbackSnapshotRef.current = snapshot
       return
@@ -3539,7 +3626,7 @@ export default function App() {
       })()
     }
     playbackRebuildTimer.current = window.setTimeout(attemptRebuild, 120)
-  }, [project, playing, schedulePlayback, stopPlaybackAudio, fadeOutPlaybackGraph])
+  }, [project, playing, addLayerAudition, schedulePlayback, stopPlaybackAudio, fadeOutPlaybackGraph])
 
   useEffect(() => {
     if (!playing || !followPlayback || followSuspended || !project) return
@@ -3626,7 +3713,7 @@ export default function App() {
     playback.current.starting = true
     if (!playbackRecoveryInFlight.current) setFollowSuspended(false)
     try {
-      playbackSnapshotRef.current = playbackAudioSnapshot(project)
+      playbackSnapshotRef.current = playbackAudioSnapshot(project, addLayerAuditionRef.current)
       const startTicks = continueFromPause
         ? Math.max(0, Math.round(playheadTicks))
         : Math.max(0, Math.round(playbackAnchorTicksRef.current ?? playheadTicks))
@@ -3760,6 +3847,43 @@ export default function App() {
   }, [project, playing, playheadTicks, schedulePlayback, stopPlaybackAudio, capMetronomeSessionsAt, clearMetronome, commitPendingLoopGraph, discardPendingLoopGraph, invalidatePlaybackOutput, scheduleMetronome, stopActiveSourcesAt])
 
   playToggleRef.current = () => { void playToggle() }
+
+  const startAddLayerAudition = useCallback((job: RenderJob) => {
+    const current = projectRef.current
+    if (!current || job.project_id !== current.id || job.status !== 'completed' || !job.output_path || job.arrangement_start_ticks === null || job.arrangement_start_ticks === undefined) return
+    const fallbackSeconds = Number(job.end_s ?? 0) - Number(job.start_s ?? 0)
+    const durationSeconds = Number(job.duration_seconds ?? fallbackSeconds)
+    if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return
+    const startTicks = Math.max(0, Math.round(job.arrangement_start_ticks))
+    const label = job.music_track === 'custom'
+      ? (job.custom_instrument || 'Custom layer')
+      : `${job.music_track.replace(/_/g, ' ')} layer`
+    setAddLayerAudition({
+      projectId: current.id,
+      jobId: job.id,
+      path: job.output_path,
+      startTicks,
+      durationSeconds,
+      label,
+    })
+    playbackAnchorTicksRef.current = startTicks
+    if (playing) {
+      seekTransport(startTicks)
+    } else {
+      setPlayheadTicks(startTicks)
+      setClipEditorAnchorTicks(startTicks)
+      void playToggle()
+    }
+  }, [playing, seekTransport, playToggle, setAddLayerAudition])
+
+  const stopAddLayerAudition = useCallback(() => {
+    setAddLayerAudition(null)
+  }, [setAddLayerAudition])
+
+  const closeAddLayerPanel = useCallback(() => {
+    setAddLayerPanelOpen(false)
+    stopAddLayerAudition()
+  }, [stopAddLayerAudition])
 
   const continuePlayToggle = useCallback(() => { void playToggle(true) }, [playToggle])
 
@@ -4635,6 +4759,8 @@ export default function App() {
             mixerOpen={mixerOpen}
             videoTrackVisible={project.video_track?.visible === true}
             onAddTrack={addTrackByType}
+            addLayerOpen={addLayerPanelOpen}
+            onOpenAddLayer={() => setAddLayerPanelOpen(true)}
             onToggleStudioTab={toggleStudioTab}
             onToggleClipEditor={handleDockToggleClipEditor}
             onToggleMixer={toggleMixer}
@@ -4677,6 +4803,17 @@ export default function App() {
             />
           </div>
         )}
+        <AddLayerPanel
+          open={addLayerPanelOpen}
+          project={project}
+          jobs={jobs}
+          selection={repaintRange}
+          auditionJobId={addLayerAudition?.jobId || null}
+          onClose={closeAddLayerPanel}
+          onJobCreated={handleJobCreated}
+          onAudition={startAddLayerAudition}
+          onStopAudition={stopAddLayerAudition}
+        />
       </div>
       {diagnostics && !vocalEngineReady && !setupNudgeDismissed && studioDrawerTab === null && installState?.status !== 'running' && (
         <div className="oa-setup-nudge" role="status" aria-live="polite">

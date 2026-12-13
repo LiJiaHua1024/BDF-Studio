@@ -46,6 +46,7 @@ class RenderMode(str, Enum):
     REPAINT = "repaint"
     TEXT2MUSIC = "text2music"
     INSTRUMENT_LAYER = "instrument_layer"
+    ADD_LAYER = "add_layer"
     INSTRUMENT_RENDER = "instrument_render"
     EXTRACT_STEM = "extract_stem"
     COVER = "cover"
@@ -1392,6 +1393,11 @@ class RenderJob(BaseModel):
     speech_loudness: float = 1.0
     pitch_shift: int = 0
     auto_shift: bool = False
+    custom_instrument: str = ""
+    use_full_project_context: bool = False
+    candidate_group_id: str = ""
+    candidate_index: int = 0
+    add_layer_adopted_clip_id: str | None = None
 
 
 def project_master_volume(project: Project) -> float:

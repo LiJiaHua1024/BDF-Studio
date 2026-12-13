@@ -9,6 +9,7 @@ API plumbing, and UI behavior without pretending to be SoulX-Singer or ACE-Step.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import time
 from pathlib import Path
@@ -160,24 +161,27 @@ class FixtureMusicEngine:
             progress(0.82, "writing fixture accompaniment output")
         return write_fixture_wav(output_path, chord * gate, sr)
 
-    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, lyrics: str = "", cancellation=None, progress=None) -> Path:
+    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, lyrics: str = "", custom_instrument: str | None = None, repaint_start_s: float | None = None, repaint_end_s: float | None = None, cancellation=None, progress=None) -> Path:
         require_fixture_enabled()
         sr = 24000
         n = int(max(0.25, duration) * sr)
         t = np.arange(n) / sr
         beat_hz = bpm / 60.0
-        name = track_name.lower()
+        name = (custom_instrument or track_name).lower()
+        # Make separate candidate jobs audibly distinguishable in deterministic CI without
+        # pretending that this sparse synthetic output represents neural ACE-Step quality.
+        candidate_shift = int.from_bytes(hashlib.sha256(f"{output_path.parent.name}/{output_path.stem}".encode()).digest()[:2], "big") / 65535.0 - 0.5
         if name == "drums" or name == "percussion":
             gate = (np.sin(2 * np.pi * beat_hz * t) > 0.35).astype(np.float32)
             audio = 0.11 * np.sign(np.sin(2 * np.pi * 190 * t)) * gate
         elif name == "bass":
-            audio = 0.11 * np.sin(2 * np.pi * 82.5 * t) * (np.sin(2 * np.pi * beat_hz * t) > -0.4)
+            audio = 0.11 * np.sin(2 * np.pi * (82.5 + candidate_shift * 3.0) * t) * (np.sin(2 * np.pi * beat_hz * t) > -0.4)
         elif name in {"vocals", "backing_vocals"}:
             vibrato = 1.0 + 0.006 * np.sin(2 * np.pi * 5.0 * t)
-            audio = 0.09 * np.sin(2 * np.pi * 220.0 * np.cumsum(vibrato) / sr) * (np.sin(2 * np.pi * beat_hz * 0.5 * t) > -0.55)
+            audio = 0.09 * np.sin(2 * np.pi * (220.0 + candidate_shift * 8.0) * np.cumsum(vibrato) / sr) * (np.sin(2 * np.pi * beat_hz * 0.5 * t) > -0.55)
         else:
             semitone = (ACESTEP_INSTRUMENT_TRACK_NAMES.index(name) if name in ACESTEP_INSTRUMENT_TRACK_NAMES else 0) * 2
-            freq = 220.0 * (2 ** (semitone / 12.0))
+            freq = 220.0 * (2 ** ((semitone + candidate_shift) / 12.0))
             audio = 0.08 * np.sin(2 * np.pi * freq * t) * (np.sin(2 * np.pi * beat_hz * 0.5 * t) > -0.55)
         if progress:
             progress(0.82, "writing fixture instrument layer output")

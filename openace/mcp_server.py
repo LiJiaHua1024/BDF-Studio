@@ -1019,6 +1019,39 @@ async def instrument_layer(project_id: str, music_track: str, source_audio: str 
     return dumps(result.model_dump(mode="json"))
 
 
+async def add_layer_candidates(project_id: str, layer_type: str, caption: str, start_s: float, end_s: float, use_full_project_context: bool = False, candidate_count: int = 1, lyrics: str = "", custom_instrument: str = "") -> str:
+    """Generate one or more durable uncommitted Add a Layer candidates from project master context."""
+    jobs = await render_service.create_add_layer_candidate_jobs_async(
+        project_id,
+        layer_type,
+        caption,
+        float(start_s),
+        float(end_s),
+        bool(use_full_project_context),
+        int(candidate_count),
+        lyrics,
+        custom_instrument,
+    )
+    results = []
+    for job in jobs:
+        result = await render_service.run_music_generation(job.id, job.source_audio, job.caption)
+        results.append(result.model_dump(mode="json"))
+    notify_web(store.get(project_id))
+    return dumps({"candidate_group_id": jobs[0].candidate_group_id if jobs else "", "jobs": results})
+
+
+async def commit_add_layer_candidate(job_id: str) -> str:
+    """Explicitly place one completed uncommitted Add a Layer candidate on a new accompaniment track."""
+    result = await asyncio.to_thread(render_service.commit_add_layer_candidate, job_id)
+    notify_web(result["project"])
+    return dumps({
+        "job": result["job"].model_dump(mode="json"),
+        "track": result["track"].model_dump(mode="json"),
+        "clip": result["clip"].model_dump(mode="json"),
+        "already_committed": bool(result["already_committed"]),
+    })
+
+
 async def extract_stem(project_id: str, music_track: str, source_audio: str = "", track_id: str = "", clip_id: str = "") -> str:
     """Extract one isolated ACE-Step stem from project or uploaded source audio."""
     job = render_service.create_job(project_id, RenderMode.EXTRACT_STEM, track_id or None, source_audio=source_audio or None, caption="", clip_id=clip_id or None, music_track=music_track)
@@ -2041,6 +2074,8 @@ def build_mcp_server():
     mcp.tool()(render_vocal)
     mcp.tool()(vocal2bgm)
     mcp.tool()(instrument_layer)
+    mcp.tool()(add_layer_candidates)
+    mcp.tool()(commit_add_layer_candidate)
     mcp.tool()(extract_stem)
     mcp.tool()(cover_generate)
     mcp.tool()(text2music)

@@ -101,6 +101,19 @@ def normalize_instrument_track_name(track_name: str | None) -> str:
     return name
 
 
+def normalize_custom_instrument_text(value: str | None) -> str:
+    """Validate bounded human-readable custom layer instrumentation text."""
+    raw = str(value or "")
+    if any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in raw):
+        raise ValueError("custom instrument text must not contain control characters")
+    text = " ".join(raw.split())
+    if not text:
+        raise ValueError("custom layer type requires a non-empty custom instrument")
+    if len(text) > 120:
+        raise ValueError("custom instrument text must be at most 120 characters")
+    return text
+
+
 def normalize_extract_track_name(track_name: str | None) -> str:
     """Validate one upstream ACE-Step extraction stem name, including vocal stems."""
     name = str(track_name or "").strip().lower()
@@ -350,32 +363,40 @@ class ACEStepEngine:
             progress,
         )
 
-    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, lyrics: str = "", cancellation: CancellationToken | None = None, progress=None) -> Path:
+    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, lyrics: str = "", custom_instrument: str | None = None, repaint_start_s: float | None = None, repaint_end_s: float | None = None, cancellation: CancellationToken | None = None, progress=None) -> Path:
         if not source_audio.exists():
             raise FileNotFoundError(source_audio)
-        track = normalize_instrument_track_name(track_name)
-        vocal_layer = track in {"vocals", "backing_vocals"}
+        custom_text = normalize_custom_instrument_text(custom_instrument) if custom_instrument is not None else ""
+        track = custom_text if custom_text else normalize_instrument_track_name(track_name)
+        vocal_layer = not custom_text and track in {"vocals", "backing_vocals"}
         lyric_text = (lyrics or "").strip()
         if vocal_layer and not lyric_text:
             raise ValueError("vocal layer generation requires lyrics")
         if not vocal_layer and lyric_text:
             raise ValueError("lyrics apply only to vocals/backing_vocals lego layers")
+        base_caption = caption or ("musically coherent " + track.replace("_", " ") + " layer")
+        model_caption = (custom_text + ", " + base_caption) if custom_text else base_caption
+        if len(model_caption) > 512:
+            raise ValueError("combined custom-instrument/style caption must be at most 512 characters")
+        repaint_start = 0.0 if repaint_start_s is None else float(repaint_start_s)
+        repaint_end = -1 if repaint_end_s is None else float(repaint_end_s)
         return self._run_generation(
             {
                 # ACE-Step lego emits only the requested new track, not a full mix.
-                # Upstream direct conditioning passes params.caption/params.lyrics to DiT;
-                # lego_track is only CLI input used to construct the instruction.
+                # Upstream direct conditioning passes params.caption/params.lyrics and the
+                # instruction straight to DiT. Upstream CLI's --lego_track exists only to
+                # format this same instruction template; GenerationParams has no structured
+                # track field, so the track identity is carried by the instruction text here.
                 "task_type": "lego",
                 "src_audio": str(source_audio),
                 "instruction": "Generate the " + track.upper() + " track based on the audio context:",
-                "lego_track": track,
                 "chunk_mask_mode": "explicit",
-                "repainting_start": 0.0,
-                "repainting_end": -1,
-                "caption": caption or ("musically coherent " + track.replace("_", " ") + " layer"),
+                "repainting_start": repaint_start,
+                "repainting_end": repaint_end,
+                "caption": model_caption,
                 "instrumental": not vocal_layer,
                 "lyrics": lyric_text if vocal_layer else "[Instrumental]",
-                "duration": round(duration, 2),
+                "duration": float(duration),
                 "bpm": round(bpm),
             },
             output_path,

@@ -556,3 +556,36 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - The measured/confidence values from repeated runs and the exact before/after compensation values. Include microphone distance and whether echo cancellation or vendor input processing was enabled outside OpenACE.
 - A short recorded audio/MIDI alignment example if investigating perceptual overdub timing. Treat this as practical device-specific evidence, not proof of ACE proprietary calibration internals.
 - A clear record that Linux acceptance used a browser digital loopback plus synthetic DSP fixtures, not physical acoustic loopback evidence.
+
+## M4.1 — independent Add a Layer workflow
+
+Status: **Implemented on the work branch; not manually verified on Windows yet.** Linux validation covers the production-Chromium panel, exact arrangement-selection display, backing-lyric derivation, full-project/selection-only context rendering, repaint-region/crop arguments, durable candidate grouping, non-mutating completion, in-place WebAudio audition injection, exact commit placement with undo/redo/recommit, reload persistence, Chinese copy, narrow layout, CLI/MCP atoms, and restart recovery — all with the deterministic synthesis fixture. It cannot prove physical GPU neural musical quality, arbitrary custom-instrument fidelity, WebView2 media decode/audio-path behavior, native pointer precision, or ACE proprietary cloud/candidate internals.
+
+### Panel and generation pass
+
+1. On Windows, open a project with at least one audible vocal or audio clip. Alt-drag a 1–120 second arrangement time selection and open **Add a Layer** from the Studio floating dock.
+   - Expected: the independent modal truthfully shows selection start/end/duration; layer type, style caption, candidate count, and context toggle are keyboard accessible; Chinese/English copy is complete; no horizontal overflow at the window widths normally used.
+2. Choose Backing Vocals with the lyrics field left blank and generate two candidates.
+   - Expected: if lyric-bearing vocal notes overlap the selection the jobs are created; otherwise the request fails with an actionable error and no jobs/project mutation. Queued/running progress and cancellation are visible per candidate.
+3. Repeat with each fixed instrumental type and with Custom plus free instrument text.
+   - Expected: fixed types reject custom text; instrumental types reject lyrics; control characters and over-length input are rejected before generation. Custom instrument text appears in candidate metadata truthfully.
+4. Compare full-project context on versus off on a short selection.
+   - Expected: full-context generation is visibly slower (model duration follows the full context) and the hint copy says so; both modes produce candidates whose audition starts exactly at the selection start.
+
+### Audition, commit, and undo pass
+
+1. Audition one completed candidate in place, then switch to another candidate while playing.
+   - Expected: the candidate is heard together with normal project audio starting at the exact selection start through the master path; switching re-seeks to the selection start; stopping/closing the panel removes the temporary audition layer without any project edit or hidden persistent audio. This is a truthful local approximation, not seamless commercial crossfade switching.
+2. Commit one candidate explicitly.
+   - Expected: exactly one new `ACE-Step <Layer>` accompaniment track appears with one clip at the exact selection start; undo removes it, redo restores it, and no other track/clip changes. The committed candidate shows its committed state and its in-place audition is removed rather than doubling playback.
+3. Undo the commit, then commit the same candidate again.
+   - Expected: a fresh clip is created and the recommit is independently undoable. Committing two different candidates creates independent lanes.
+4. If a GPU ACE-Step environment is available, listen critically to real neural output for one fixed type and one custom instrument.
+   - Expected: record honestly whether the requested layer identity is audible. Do not treat fixture-based Linux validation as evidence of neural quality or custom-instrument fidelity.
+
+### Diagnostic evidence to collect for M4.1
+
+- Screen recording of selection → panel → generation progress → in-place audition switching → commit → undo/redo/recommit at 100% and at least one high-DPI scale, in both languages if possible.
+- Windows build, WebView2 Runtime version, GPU model/driver if neural generation is exercised, monitor DPI, browser console output, and `data\logs\openace.log` if media decode, audition, or rendering behavior differs from Linux Chromium validation.
+- The exact selection times shown in the panel versus the committed clip position, plus any audible timing offset noticed during in-place audition.
+- A clear record that Linux acceptance used the deterministic synthesis fixture and production-Chromium harness, not physical GPU musical-quality evidence.

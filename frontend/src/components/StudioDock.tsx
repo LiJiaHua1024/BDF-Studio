@@ -3,6 +3,7 @@ import {
   AudioWaveform,
   Film,
   Layers,
+  LayersPlus,
   Library,
   Mic,
   Music2,
@@ -24,6 +25,8 @@ interface Props {
   videoTrackVisible: boolean
   onAddTrack(type: 'vocal' | 'accompaniment' | 'audio' | 'midi' | 'ai_instrument'): void
   onToggleStudioTab(tab: StudioDrawerTab): void
+  addLayerOpen: boolean
+  onOpenAddLayer(): void
   onToggleClipEditor(): void
   onToggleMixer(): void
   onToggleVideo(): void
@@ -73,6 +76,15 @@ function StudioDock(props: Props) {
           onClick={() => props.onToggleStudioTab('ai')}
         >
           <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={`oa-dock-icon-btn add-layer-dock-button ${props.addLayerOpen ? 'active' : ''}`}
+          title={t('Add a Layer')}
+          aria-label={t('Add a Layer')}
+          onClick={props.onOpenAddLayer}
+        >
+          <LayersPlus size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
         <button
           type="button"

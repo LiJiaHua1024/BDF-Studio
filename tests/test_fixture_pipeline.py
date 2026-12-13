@@ -172,7 +172,8 @@ def test_acestep_lego_instrument_layer_contract():
     source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
     layer_fn = source.split("def instrument_layer", 1)[1].split("def repaint", 1)[0]
     assert '"task_type": "lego"' in layer_fn
-    assert '"lego_track": track' in layer_fn
+    assert '"instruction": "Generate the " + track.upper() + " track based on the audio context:"' in layer_fn
+    assert '"lego_track"' not in layer_fn
     assert '"instrumental": not vocal_layer' in layer_fn
     assert '"lyrics": lyric_text if vocal_layer else "[Instrumental]"' in layer_fn
     assert '"task_type": "complete"' not in layer_fn
@@ -830,9 +831,9 @@ class RecordingMusicEngine(FixtureMusicEngine):
         self.vocal_calls.append({"source": Path(vocal_audio), "duration": duration, "bpm": bpm, "track_classes": list(track_classes or [])})
         return super().vocal_to_bgm(vocal_audio, output_path, caption, duration, bpm, cancellation=cancellation, progress=progress, track_classes=track_classes)
 
-    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, lyrics: str = "", cancellation=None, progress=None) -> Path:
-        self.layer_calls.append({"source": Path(source_audio), "track": track_name, "duration": duration, "bpm": bpm, "lyrics": lyrics})
-        return super().instrument_layer(source_audio, output_path, track_name, caption, duration, bpm, lyrics=lyrics, cancellation=cancellation, progress=progress)
+    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, lyrics: str = "", custom_instrument: str | None = None, repaint_start_s: float | None = None, repaint_end_s: float | None = None, cancellation=None, progress=None) -> Path:
+        self.layer_calls.append({"source": Path(source_audio), "track": track_name, "duration": duration, "bpm": bpm, "lyrics": lyrics, "custom_instrument": custom_instrument, "repaint_start_s": repaint_start_s, "repaint_end_s": repaint_end_s})
+        return super().instrument_layer(source_audio, output_path, track_name, caption, duration, bpm, lyrics=lyrics, custom_instrument=custom_instrument, repaint_start_s=repaint_start_s, repaint_end_s=repaint_end_s, cancellation=cancellation, progress=progress)
 
     def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, lyrics: str = "", repaint_strength: float = 0.5, cancellation=None, progress=None) -> Path:
         self.repaint_calls.append({"lyrics": lyrics, "strength": repaint_strength, "start": start_s, "end": end_s})
