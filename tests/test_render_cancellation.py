@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from openace.core.models import Note, RenderJobStatus, RenderMode
+from openace.core.models import AudioClip, Note, RenderJobStatus, RenderMode, Track, TrackType
 from openace.core.project_store import ProjectStore
 from openace.engines.processes import (
     CancellationToken,
@@ -305,3 +305,69 @@ def test_vocal_completion_cancellation_before_integration_save_is_not_adopted(tm
     assert result.message == "cancelled"
     assert not completed_track.render_path
     assert not completed_track.render_fingerprint
+
+
+def _write_test_tone(path, seconds=1.0, sr=24000):
+    import numpy as np
+    import soundfile as sf
+
+    t = np.arange(int(seconds * sr)) / sr
+    sf.write(path, (0.2 * np.sin(2 * np.pi * 440 * t)).astype(np.float32), sr)
+
+
+def test_arrangement_ai_completion_save_commit_wins_over_late_cancellation(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    import openace.server.render_service as render_service_module
+
+    scenarios = []
+    for mode in (RenderMode.TEXT2MUSIC, RenderMode.SEPARATE, RenderMode.SVC):
+        root = tmp_path / mode.value
+        root.mkdir()
+        service = RenderService(ProjectStore(root / "projects"), root / "renders")
+        project = service.store.create(f"cancel commit race {mode.value}")
+        kwargs = {}
+        if mode == RenderMode.TEXT2MUSIC:
+            kwargs = {"caption": "fixture instrumental", "duration_seconds": 1.0, "arrangement_start_ticks": 0}
+        else:
+            source = root / "source.wav"
+            reference = root / "reference.wav"
+            _write_test_tone(source)
+            _write_test_tone(reference)
+            audio_track = next((item for item in project.tracks if item.type == TrackType.AUDIO), None)
+            if audio_track is None:
+                audio_track = project.add_track(Track(name="Source", type=TrackType.AUDIO))
+            clip = AudioClip(path=str(source), start_ticks=0, duration_ticks=project.seconds_to_ticks(1.0))
+            audio_track.clips.append(clip)
+            service.store.save(project)
+            kwargs = {"source_audio": str(source), "clip_id": clip.id}
+            if mode == RenderMode.SVC:
+                kwargs["reference_voice"] = str(reference)
+        job = service.create_job(project.id, mode=mode, **kwargs)
+        scenarios.append((mode, service, project.id, job, reference if mode == RenderMode.SVC else None))
+
+    original_diagnostic = render_service_module.write_diagnostic
+    current_target = []
+
+    def cancel_during_post_commit_diagnostic(*args, **kwargs):
+        original_diagnostic(*args, **kwargs)
+        if current_target:
+            service, job = current_target[0]
+            if service.jobs[job.id].status == RenderJobStatus.RUNNING:
+                service.cancel_job(job.id)
+
+    monkeypatch.setattr(render_service_module, "write_diagnostic", cancel_during_post_commit_diagnostic)
+    for mode, service, project_id, job, reference in scenarios:
+        current_target[:] = [(service, job)]
+        try:
+            if mode == RenderMode.TEXT2MUSIC:
+                result = asyncio.run(service.run_music_generation(job.id, job.source_audio, job.caption))
+            elif mode == RenderMode.SEPARATE:
+                result = asyncio.run(service.run_separation(job.id, job.source_audio or ""))
+            else:
+                result = asyncio.run(service.run_svc(job.id, job.source_audio or "", str(reference)))
+        finally:
+            current_target.clear()
+        completion = service.store.get(project_id)
+        adopted = [clip for track in completion.tracks for clip in track.clips if clip.created_by_job_id == job.id]
+        assert adopted, f"{mode.value} did not commit arrangement media"
+        assert result.status == RenderJobStatus.COMPLETED, f"{mode.value}: {result.status} {result.message}"

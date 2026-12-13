@@ -2669,7 +2669,6 @@ class RenderService:
                     raise ValueError(f"generated sound completed but could not be recorded in the history pool: {exc}") from exc
             job.output_path = str(wav)
             job.diagnostic_path = str(diagnostic)
-            self.raise_if_cancelled(job_id)
             job.status = RenderJobStatus.COMPLETED
             job.progress = 1.0
             job.message = "completed"
@@ -2779,7 +2778,6 @@ class RenderService:
             await asyncio.to_thread(write_diagnostic, diagnostic, project, first_vocal_notes(project), vocal_audio, vocal_sr, None, provenance)
             job.output_path = str(vocals)
             job.diagnostic_path = str(diagnostic)
-            self.raise_if_cancelled(job_id)
             job.status = RenderJobStatus.COMPLETED
             job.progress = 1.0
             job.message = f"completed; added separated vocal/instrumental tracks for {source_name}"
@@ -2955,7 +2953,6 @@ class RenderService:
             await asyncio.to_thread(write_diagnostic, diagnostic, project, notes, audio, sr, None, provenance)
             job.output_path = str(wav)
             job.diagnostic_path = str(diagnostic)
-            self.raise_if_cancelled(job_id)
             job.status = RenderJobStatus.COMPLETED
             job.progress = 1.0
             job.message = f"completed; added to arrangement as {conversion_track.name}"

@@ -1114,6 +1114,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** Queue positions are derived from durable job creation order as observed by the app. They are operational UI feedback, not a new authoritative scheduler API; backend FIFO execution remains separately regression-tested. Extremely concurrent creation/enqueue interleavings are not redefined by this display-only fix.
 
+## M6-015 implementation specification — arrangement-producing AI jobs repeat the adopted/canceled split (2026-12-13)
+
+**Dimension.** M6 dimension 7: AI render-job workflow, retry/cancel/recovery/state truthfulness.
+
+**Observed defect.** M6-014 fixed the vocal-render instance of a completion-boundary contradiction, but the same shape remains in arrangement-producing music generation, stem separation, and SVC conversion. These paths save generated clips/tracks into the project, then write the acoustic diagnostic, then call `raise_if_cancelled` once more before setting the job completed. A cancellation arriving during diagnostic completion therefore leaves arrangement media visibly adopted while the job ledger says `canceled`.
+
+**Expected bounded behavior.** As in M6-014, cancellation before the durable arrangement-integration save wins and no arrangement mutation is committed. Once integration is saved, the job must reach a truthful terminal state consistent with that adoption; a late cancellation during diagnostic/result bookkeeping cannot retroactively make an adopted job “canceled.” Add a Layer and Music Enhancer preview jobs are excluded because they deliberately complete as uncommitted artifacts and do not mutate the arrangement before completion.
+
+**Failing-first evidence plan.** Add a deterministic fixture regression covering TEXT2MUSIC, SEPARATE, and SVC. For each mode, invoke cancellation inside the post-save diagnostic writer, allow the diagnostic to be written, and inspect both job status and job-created arrangement clips. Before repair each mode must expose the same contradiction: job-created arrangement media exists, yet the job is canceled.
+
+**Fix / validation / rollback.** Align these completion paths with the vocal point-of-no-return rule: retain cancellation checks before integration save, remove contradictory post-adoption cancellation checks before completion. Do not change engine cancellation, diagnostic content, recovery idempotence, candidate/enhancement commit rules, or source-segment semantics. Validate the focused cross-mode regression, existing cancellation/recovery/render suites, tempo-alignment regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the bounded render-service/test/ledger diff.
+
 ## M6-014 completion evidence — vocal render adoption and cancellation no longer contradict (2026-12-13)
 
 **Failure-first evidence.** The deterministic race regression invoked `cancel_job` inside the final project-store save. Before repair the saved track already had the job's `render_path` and a nonempty `render_fingerprint`, but the returned job was `canceled` instead of `completed` (`RenderJobStatus.CANCELED != COMPLETED`). That is exactly the split-brain state the audit predicted.
@@ -1124,6 +1136,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-015 completion evidence — arrangement AI jobs keep commit/cancel state consistent (2026-12-13)
+
+**Failure-first evidence.** The deterministic cross-mode race invoked cancellation inside the post-save diagnostic writer. TEXT2MUSIC reached the first assertion with job-created arrangement media already committed while the job was `RenderJobStatus.CANCELED`/`cancelled` instead of `COMPLETED`. Static inspection confirmed the identical post-adoption checkpoint in the stem-separation and SVC completion paths covered by the same regression.
+
+**Implemented fix.** Arrangement-producing music generation, stem separation, and SVC now follow the same point-of-no-return rule as vocal rendering: cooperative cancellation is still checked immediately before the durable arrangement save, but no contradictory cancellation checkpoint remains after the committed output has been written and diagnostic/bookkeeping work is finishing. Add a Layer and Music Enhancer preview jobs intentionally keep their checkpoint because they do not mutate the arrangement before completion; explicit commit remains the only project mutation for those workflows.
+
+**Validation.** The cross-mode fixture regression passed for TEXT2MUSIC, SEPARATE, and SVC, asserting both job-created arrangement media and `COMPLETED` status after the committed-save cancellation race. Broader backend regression across cancellation, completion merge, progress, queue, tempo alignment, sound/speech generation, Add a Layer, enhancer versions, and render fingerprints passed with **65 passed, 1 environment-dependent skip, 0 failures**. Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No frontend code changed.
+
+**Remaining truth boundary.** This item makes terminal job state consistent with successful arrangement adoption. It does not redefine partial failure semantics if a post-commit diagnostic or sound-history write itself fails; that is a distinct recovery/bookkeeping question. Cancellation is still cooperative and cannot rewind work committed before the cancel request arrives.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete.
