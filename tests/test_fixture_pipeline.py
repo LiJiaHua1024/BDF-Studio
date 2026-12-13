@@ -839,9 +839,9 @@ class RecordingMusicEngine(FixtureMusicEngine):
         self.repaint_calls.append({"lyrics": lyrics, "strength": repaint_strength, "start": start_s, "end": end_s})
         return super().repaint(source_audio, output_path, start_s, end_s, caption, lyrics, repaint_strength, cancellation=cancellation, progress=progress)
 
-    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, lyrics: str = "", cover_noise_strength: float = 0.0, cancellation=None, progress=None) -> Path:
-        self.cover_calls.append({"lyrics": lyrics, "strength": cover_strength, "noise_strength": cover_noise_strength, "caption": caption})
-        return super().cover_generate(source_audio, output_path, caption, cover_strength, lyrics, cover_noise_strength, cancellation=cancellation, progress=progress)
+    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, lyrics: str = "", cover_noise_strength: float = 0.0, bpm: int | None = None, keyscale: str = "", cancellation=None, progress=None) -> Path:
+        self.cover_calls.append({"lyrics": lyrics, "strength": cover_strength, "noise_strength": cover_noise_strength, "caption": caption, "bpm": bpm, "keyscale": keyscale})
+        return super().cover_generate(source_audio, output_path, caption, cover_strength, lyrics, cover_noise_strength, bpm=bpm, keyscale=keyscale, cancellation=cancellation, progress=progress)
 
 
 def test_instrument_layer_generates_isolated_project_aligned_track(tmp_path, monkeypatch):
@@ -1103,9 +1103,12 @@ def test_music_enhancement_master_selection_job_and_output(tmp_path, monkeypatch
 
     result = asyncio.run(service.run_music_generation(job.id, job.source_audio, job.caption, 1.0, 2.0))
     assert result.status == "completed"
-    assert recorder.cover_calls == [{"lyrics": "shine through the night", "strength": 1.0, "noise_strength": 0.4, "caption": "orchestral cinematic enhancement"}]
+    assert "uncommitted enhancement" in result.message
+    assert recorder.cover_calls == [{"lyrics": "shine through the night", "strength": 1.0, "noise_strength": 0.4, "caption": "orchestral cinematic enhancement", "bpm": 120, "keyscale": ""}]
     updated = store.get(project.id)
-    enhancer_track = next(track for track in updated.tracks if track.created_by_job_id == job.id)
+    assert not any(track.created_by_job_id == job.id for track in updated.tracks), "enhancement completion must not mutate the arrangement"
+    committed = service.commit_enhancement(job.id, "new_track")
+    enhancer_track = committed["track"]
     assert enhancer_track.name == "Music Enhancer"
     generated = enhancer_track.clips[0]
     assert generated.start_ticks == 960
@@ -1168,6 +1171,16 @@ def test_music_enhancement_master_selection_job_and_output(tmp_path, monkeypatch
     assert cli_job["source_end_s"] == pytest.approx(0.5)
     assert cli_job["cover_strength"] == pytest.approx(0.65)
     assert cli_job["lyrics"] == "tiny enhancement lyric"
+    cli_project = store.get(project.id)
+    assert not any(clip.created_by_job_id == cli_job["id"] for track in cli_project.tracks for clip in track.clips), "CLI enhancement completion must stay uncommitted"
+    commit_cli = subprocess.run(
+        [sys.executable, "-m", "openace.cli", "commit-enhancement", cli_job["id"], "--placement", "new_track"],
+        cwd=Path(__file__).resolve().parent.parent,
+        env=env,
+        encoding="utf-8",
+        capture_output=True,
+    )
+    assert commit_cli.returncode == 0, commit_cli.stderr + commit_cli.stdout
     cli_project = store.get(project.id)
     cli_clip = next(clip for track in cli_project.tracks for clip in track.clips if clip.created_by_job_id == cli_job["id"])
     assert cli_clip.start_ticks == 1920

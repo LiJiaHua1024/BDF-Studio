@@ -1147,12 +1147,27 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
     return dumps({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})
 
 
-async def music_enhance(project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None) -> str:
-    """Enhance the exact audible master inside an arrangement selection with ACE-Step cover conditioning."""
-    job = await render_service.create_music_enhancement_job_async(project_id, start_s, end_s, caption, lyrics, consistency)
+async def music_enhance(project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "") -> str:
+    """Enhance the exact audible master inside an arrangement selection with ACE-Step cover conditioning, project BPM and detected/overridden key injected. Completion is non-mutating; use commit_enhancement to place the result."""
+    job = await render_service.create_music_enhancement_job_async(project_id, start_s, end_s, caption, lyrics, consistency, key_override)
     result = await render_service.run_music_generation(job.id, job.source_audio, caption, start_s, end_s)
     notify_web(store.get(project_id))
     return dumps(result.model_dump(mode="json"))
+
+
+async def commit_enhancement(job_id: str, placement: str = "new_track") -> str:
+    """Explicitly place one completed uncommitted enhancement as a new comparison track or as an atomic replacement of the original selection content."""
+    result = await asyncio.to_thread(render_service.commit_enhancement, job_id, placement)
+    notify_web(result["project"])
+    payload = {
+        "job": result["job"].model_dump(mode="json"),
+        "track": result["track"].model_dump(mode="json"),
+        "clip": result["clip"].model_dump(mode="json"),
+        "already_committed": bool(result["already_committed"]),
+    }
+    if result.get("replacement") is not None:
+        payload["replacement"] = result["replacement"]
+    return dumps(payload)
 
 
 async def repaint(project_id: str, source_audio: str, start_s: float, end_s: float, caption: str = "", clip_id: str = "", lyrics: str = "", repaint_strength: float | None = None) -> str:
@@ -2083,6 +2098,7 @@ def build_mcp_server():
     mcp.tool()(speech_generate)
     mcp.tool()(video_compose_music)
     mcp.tool()(music_enhance)
+    mcp.tool()(commit_enhancement)
     mcp.tool()(repaint)
     mcp.tool()(svc_convert)
     mcp.tool()(cancel_render_job)

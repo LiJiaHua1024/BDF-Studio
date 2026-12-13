@@ -2954,8 +2954,7 @@
 .studio-drawer-overlay .add-layer-panel,
 .studio-drawer-overlay .inspire-me-panel,
 .studio-drawer-overlay .sound-generator-panel,
-.studio-drawer-overlay .speech-generator-panel,
-.studio-drawer-overlay .music-enhancer-panel {
+.studio-drawer-overlay .speech-generator-panel {
   background: #1a1c21;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 8px;

@@ -23,6 +23,7 @@ artifacts/e2e_screenshots/render_progress_shortcuts_qa/
 artifacts/e2e_screenshots/interaction_layers_edge_qa/
 artifacts/e2e_screenshots/bus_routing_qa/
 artifacts/e2e_screenshots/add_layer_panel_qa/
+artifacts/e2e_screenshots/music_enhancer_qa/
 *.wav
 *.mp4
 .DS_Store

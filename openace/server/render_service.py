@@ -26,6 +26,11 @@ from openace.core.diagnostics import (
     write_diagnostic,
     write_f0_json,
 )
+from openace.core.enhance_replace import (
+    apply_enhancement_replacement,
+    snapshot_contributing_sources,
+    validate_replacement_snapshot,
+)
 from openace.core.expression import (
     apply_air_envelope,
     apply_dynamic_envelope,
@@ -36,6 +41,7 @@ from openace.core.expression import (
 )
 from openace.core.instrument_unison import validate_instrument_unison
 from openace.core.instruments import AI_INSTRUMENTS
+from openace.core.keydetect import detect_audio_key, valid_user_keyscale
 from openace.core.models import (
     AudioClip,
     Project,
@@ -992,6 +998,91 @@ class RenderService:
             self._publish_job(job)
             return {"job": job, "track": track, "clip": clip, "project": project, "already_committed": False}
 
+    def commit_enhancement(self, job_id: str, placement: str = "new_track") -> dict[str, object]:
+        """Explicitly place one completed uncommitted enhancement version into the arrangement.
+
+        `new_track` is the non-destructive default: one fresh audio track plus the
+        enhanced clip at the exact selection start. `replace` first re-validates the
+        generation-time contributing-source snapshot against the current arrangement
+        and atomically deletes exactly those in-range contributors before placing the
+        enhanced mixture clip; any drift, video audio, frozen tracks, or looped chord
+        intersections reject loudly without mutation.
+        """
+        job = self.jobs.get(job_id)
+        if job is None:
+            raise KeyError(f"render job not found: {job_id}")
+        if job.mode != RenderMode.MUSIC_ENHANCE:
+            raise ValueError("only music-enhancement jobs can be committed through this endpoint")
+        if placement not in {"new_track", "replace"}:
+            raise ValueError("enhancement placement must be new_track or replace")
+        if job.status != RenderJobStatus.COMPLETED or not job.output_path:
+            raise ValueError("enhancement must complete before it can be placed")
+        output = Path(job.output_path)
+        if not output.exists():
+            raise ValueError("enhancement output file is missing")
+        with self._state_lock:
+            project = self.store.get(job.project_id)
+            existing_track = None
+            existing_clip = None
+            for candidate_track in project.tracks:
+                for candidate_clip in candidate_track.clips:
+                    if candidate_clip.created_by_job_id == job.id:
+                        existing_track = candidate_track
+                        existing_clip = candidate_clip
+                        break
+                if existing_track is not None:
+                    break
+            if existing_track is not None and existing_clip is not None:
+                previous = str(job.enhance_placement or "")
+                if previous and previous != placement:
+                    label = "a comparison track" if previous == "new_track" else "an in-place replacement"
+                    raise ValueError(f"this enhancement is already placed as {label}; undo that placement before placing it differently")
+                job.enhance_adopted_clip_id = existing_clip.id
+                job.message = "completed; enhancement already placed in arrangement"
+                self._publish_job(job)
+                return {"job": job, "track": existing_track, "clip": existing_clip, "project": project, "already_committed": True}
+
+            try:
+                info = sf.info(str(output))
+            except Exception as exc:
+                raise ValueError(f"enhancement output is not a readable audio file: {exc}") from exc
+            if info.frames <= 0 or info.samplerate <= 0:
+                raise ValueError("enhancement output is empty or invalid")
+            arrangement_start_ticks = job.arrangement_start_ticks
+            if arrangement_start_ticks is None or int(arrangement_start_ticks) < 0:
+                raise ValueError("enhancement is missing its exact arrangement placement")
+            replacement_counts = None
+            if placement == "replace":
+                validate_replacement_snapshot(project, dict(job.enhance_source_snapshot or {}))
+            generated_seconds = info.frames / float(info.samplerate)
+            duration_ticks = project.seconds_to_ticks_from(int(arrangement_start_ticks), generated_seconds)
+            if placement == "replace":
+                replacement_counts = apply_enhancement_replacement(project, dict(job.enhance_source_snapshot or {}))
+            track = project.add_track(
+                Track(name="Music Enhancer", type=TrackType.AUDIO, color="#d88cff", created_by_job_id=job.id)
+            )
+            clip = AudioClip(
+                path=str(output),
+                start_ticks=int(arrangement_start_ticks),
+                duration_ticks=duration_ticks,
+                label="Enhanced selection",
+                created_by_job_id=job.id,
+            )
+            auto_analyze_clip_on_placement(project, clip)
+            track.clips.append(clip)
+            track.render_path = str(output)
+            track.render_revision += 1
+            self.store.save(project)
+            job.enhance_adopted_clip_id = clip.id
+            job.enhance_placement = placement
+            job.message = "completed; enhancement replaced selection" if placement == "replace" else "completed; enhancement placed on comparison track"
+            self._publish_project(project)
+            self._publish_job(job)
+            result: dict[str, object] = {"job": job, "track": track, "clip": clip, "project": project, "already_committed": False}
+            if replacement_counts is not None:
+                result["replacement"] = replacement_counts
+            return result
+
     def create_job(
         self,
         project_id: str,
@@ -1022,6 +1113,11 @@ class RenderService:
         use_full_project_context: bool = False,
         candidate_group_id: str = "",
         candidate_index: int = 0,
+        enhance_key: str = "",
+        enhance_key_confidence: float = 0.0,
+        enhance_key_source: str = "",
+        enhance_bpm: int = 0,
+        enhance_source_snapshot: dict | None = None,
     ) -> RenderJob:
         source_start_s = None
         source_end_s = None
@@ -1044,6 +1140,8 @@ class RenderService:
             raise ValueError("speech voice/speed/pitch/loudness apply only to speech-generation jobs")
         if mode != RenderMode.ADD_LAYER and (custom_instrument or use_full_project_context or candidate_group_id or candidate_index):
             raise ValueError("custom instrument/full-context/candidate metadata apply only to Add a Layer jobs")
+        if mode != RenderMode.MUSIC_ENHANCE and (enhance_key or enhance_key_source or enhance_bpm or enhance_source_snapshot):
+            raise ValueError("enhancement key/BPM/snapshot metadata apply only to music-enhancement jobs")
         if mode == RenderMode.SPEECH_GENERATE:
             if not math.isfinite(speech_speed) or not 0.5 <= speech_speed <= 2.0:
                 raise ValueError("speech-generation speed must be between x0.5 and x2")
@@ -1336,6 +1434,11 @@ class RenderService:
             use_full_project_context=bool(use_full_project_context) if mode == RenderMode.ADD_LAYER else False,
             candidate_group_id=candidate_group_id if mode == RenderMode.ADD_LAYER else "",
             candidate_index=int(candidate_index) if mode == RenderMode.ADD_LAYER else 0,
+            enhance_key=str(enhance_key or "") if mode == RenderMode.MUSIC_ENHANCE else "",
+            enhance_key_confidence=float(enhance_key_confidence or 0.0) if mode == RenderMode.MUSIC_ENHANCE else 0.0,
+            enhance_key_source=str(enhance_key_source or "") if mode == RenderMode.MUSIC_ENHANCE else "",
+            enhance_bpm=int(enhance_bpm or 0) if mode == RenderMode.MUSIC_ENHANCE else 0,
+            enhance_source_snapshot=dict(enhance_source_snapshot or {}) if mode == RenderMode.MUSIC_ENHANCE else {},
         )
         job.fixture = self.fixture_mode
         if mode == RenderMode.INSTRUMENT_RENDER:
@@ -2091,6 +2194,8 @@ class RenderService:
             raise ValueError("music enhancement selection start must be nonnegative")
         if end_s <= start_s:
             raise ValueError("music enhancement selection end must be greater than start")
+        if float(end_s) - float(start_s) > ADD_LAYER_MAX_CONTEXT_SECONDS:
+            raise ValueError("music enhancement selection exceeds the ACE-Step 600-second source limit")
         if not caption.strip():
             raise ValueError("music enhancement requires a non-empty target-style caption")
         if consistency is not None and (not math.isfinite(float(consistency)) or not 0.0 <= float(consistency) <= 1.0):
@@ -2098,7 +2203,48 @@ class RenderService:
         if len(lyrics or "") > 4096:
             raise ValueError("music enhancement lyrics must be at most 4096 characters")
 
-    def prepare_music_enhancement_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None) -> tuple[Path, int]:
+    def analyze_music_enhancement_selection(self, project_id: str, start_s: float, end_s: float) -> dict:
+        """Render the exact selection mixture and report the BPM/key that generation would inject.
+
+        This read-only preview powers truthful panel display before spending GPU
+        time. The mixture is written to a temporary file and discarded; generation
+        re-renders its own immutable input so project drift can never make the
+        previewed conditioning silently authoritative.
+        """
+        if not math.isfinite(float(start_s)) or not math.isfinite(float(end_s)) or float(start_s) < 0 or float(end_s) <= float(start_s):
+            raise ValueError("music enhancement analysis requires a finite nonnegative selection")
+        project = self.store.get(project_id)
+        start_ticks = project.seconds_to_ticks(float(start_s))
+        end_ticks = project.seconds_to_ticks(float(end_s))
+        token = hashlib.sha256(f"analyze:{project_id}:{time.time_ns()}".encode()).hexdigest()[:16]
+        mixture = self.render_root / project_id / "music_enhance_inputs" / f"probe-{token}.wav"
+        try:
+            render_master_range_input(project, mixture, start_ticks, end_ticks)
+            return self._enhancement_conditioning(project, mixture, start_ticks, key_override="")
+        finally:
+            mixture.unlink(missing_ok=True)
+
+    def _enhancement_conditioning(self, project, mixture: Path, start_ticks: int, key_override: str) -> dict:
+        """Derive exact project BPM and chroma-estimated key for one rendered mixture."""
+        bpm = int(round(project.bpm_at(start_ticks)))
+        normalized_override = valid_user_keyscale(key_override) if str(key_override or "").strip() else ""
+        if normalized_override:
+            return {"bpm": bpm, "key": normalized_override, "key_confidence": 1.0, "key_source": "user"}
+        try:
+            estimate = detect_audio_key(mixture)
+        except Exception:
+            # Detection failure must never block enhancement: the mixture itself is
+            # already validated audible, so harmonic analysis failure simply means
+            # no key is injected rather than a fabricated one.
+            return {"bpm": bpm, "key": "", "key_confidence": 0.0, "key_source": ""}
+        return {
+            "bpm": bpm,
+            "key": estimate.keyscale,
+            "key_confidence": float(estimate.confidence) if estimate.keyscale else 0.0,
+            "key_source": "detected" if estimate.keyscale else "",
+        }
+
+    def prepare_music_enhancement_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "") -> tuple[Path, int, dict, dict]:
         """Render and validate an exact immutable master-selection mixture."""
         self._validate_music_enhancement_request(start_s, end_s, caption, lyrics, consistency)
         project = self.store.get(project_id)
@@ -2107,9 +2253,11 @@ class RenderService:
         token = hashlib.sha256(f"{project_id}:{time.time_ns()}".encode()).hexdigest()[:16]
         mixture = self.render_root / project_id / "music_enhance_inputs" / f"{token}.wav"
         render_master_range_input(project, mixture, start_ticks, end_ticks)
-        return mixture, start_ticks
+        conditioning = self._enhancement_conditioning(project, mixture, start_ticks, key_override)
+        snapshot = snapshot_contributing_sources(project, start_ticks, end_ticks)
+        return mixture, start_ticks, conditioning, snapshot
 
-    def _create_music_enhancement_job_from_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str, consistency: float | None, mixture: Path, start_ticks: int) -> RenderJob:
+    def _create_music_enhancement_job_from_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str, consistency: float | None, mixture: Path, start_ticks: int, conditioning: dict | None = None, snapshot: dict | None = None) -> RenderJob:
         """Create a durable enhancement job for an already rendered mixture."""
         try:
             return self.create_job(
@@ -2122,20 +2270,25 @@ class RenderService:
                 end_s=float(end_s),
                 arrangement_start_ticks=start_ticks,
                 cover_strength=consistency,
+                enhance_key=(conditioning or {}).get("key", ""),
+                enhance_key_confidence=float((conditioning or {}).get("key_confidence", 0.0) or 0.0),
+                enhance_key_source=(conditioning or {}).get("key_source", ""),
+                enhance_bpm=int((conditioning or {}).get("bpm", 0) or 0),
+                enhance_source_snapshot=snapshot or {},
             )
         except Exception:
             mixture.unlink(missing_ok=True)
             raise
 
-    def create_music_enhancement_job(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None) -> RenderJob:
+    def create_music_enhancement_job(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "") -> RenderJob:
         """Prepare an exact master-selection mixture and create its durable enhancement job."""
-        mixture, start_ticks = self.prepare_music_enhancement_input(project_id, start_s, end_s, caption, lyrics, consistency)
-        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks)
+        mixture, start_ticks, conditioning, snapshot = self.prepare_music_enhancement_input(project_id, start_s, end_s, caption, lyrics, consistency, key_override)
+        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks, conditioning, snapshot)
 
-    async def create_music_enhancement_job_async(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None) -> RenderJob:
+    async def create_music_enhancement_job_async(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "") -> RenderJob:
         """Prepare mixture off the event loop, then create its durable enhancement job."""
-        mixture, start_ticks = await asyncio.to_thread(self.prepare_music_enhancement_input, project_id, start_s, end_s, caption, lyrics, consistency)
-        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks)
+        mixture, start_ticks, conditioning, snapshot = await asyncio.to_thread(self.prepare_music_enhancement_input, project_id, start_s, end_s, caption, lyrics, consistency, key_override)
+        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks, conditioning, snapshot)
 
     async def run_music_generation(self, job_id: str, source_audio: str | None, caption: str, start_s: float = 0.0, end_s: float = -1.0) -> RenderJob:
         job = self.jobs[job_id]
@@ -2239,6 +2392,8 @@ class RenderService:
                         cover_strength=1.0 if job.mode == RenderMode.MUSIC_ENHANCE else strength,
                         lyrics=job.lyrics,
                         cover_noise_strength=strength if job.mode == RenderMode.MUSIC_ENHANCE else 0.0,
+                        bpm=int(job.enhance_bpm) if job.mode == RenderMode.MUSIC_ENHANCE and job.enhance_bpm else None,
+                        keyscale=str(job.enhance_key or "") if job.mode == RenderMode.MUSIC_ENHANCE else "",
                         cancellation=self.cancellation_token(job_id),
                         progress=self._progress_callback(job_id),
                     )
@@ -2270,9 +2425,9 @@ class RenderService:
                 await asyncio.to_thread(crop_audio_file_to_range, wav, float(job.start_s or 0.0), float(job.end_s or 0.0))
                 self.raise_if_cancelled(job_id)
             audio, sr = await asyncio.to_thread(read_audio, wav)
-            if job.mode == RenderMode.ADD_LAYER:
-                # Candidates are durable preview artifacts only. Explicit commit is the
-                # sole user-controlled project mutation for this workflow.
+            if job.mode in {RenderMode.ADD_LAYER, RenderMode.MUSIC_ENHANCE}:
+                # Candidates/enhancement versions are durable preview artifacts only.
+                # Explicit commit is the sole user-controlled project mutation.
                 diagnostic = outdir / "diagnostic.png"
                 notes = first_vocal_notes(project)
                 self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
@@ -2282,7 +2437,7 @@ class RenderService:
                 self.raise_if_cancelled(job_id)
                 job.status = RenderJobStatus.COMPLETED
                 job.progress = 1.0
-                job.message = "completed; uncommitted candidate"
+                job.message = "completed; uncommitted candidate" if job.mode == RenderMode.ADD_LAYER else "completed; uncommitted enhancement"
                 job.finished_at = time.time()
                 self._publish_job(job)
                 event_bus.publish("project_updated", {"project_id": job.project_id})

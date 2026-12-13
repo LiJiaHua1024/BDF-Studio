@@ -3,6 +3,7 @@ import { AlertTriangle, Sparkles, X } from 'lucide-react'
 import { api, importAudio, importMidi, importMusicXML, importUfdata, importUstx, renderFileUrl } from './api'
 import ArrangementView from './components/ArrangementView'
 import AddLayerPanel from './components/AddLayerPanel'
+import MusicEnhancerPanel from './components/MusicEnhancerPanel'
 import AutomationLane from './components/AutomationLane'
 import PianoRoll from './components/PianoRoll'
 import GeneralMidiEditor from './components/GeneralMidiEditor'
@@ -1015,6 +1016,7 @@ export default function App() {
   metronomeEnabledRef.current = metronomeEnabled
   const [jobs, setJobs] = useState<RenderJob[]>([])
   const [addLayerPanelOpen, setAddLayerPanelOpen] = useState(false)
+  const [enhancerPanelOpen, setEnhancerPanelOpen] = useState(false)
   const [addLayerAudition, setAddLayerAuditionState] = useState<AddLayerAuditionPlayback | null>(null)
   const addLayerAuditionRef = useRef<AddLayerAuditionPlayback | null>(null)
   const setAddLayerAudition = useCallback((value: AddLayerAuditionPlayback | null) => {
@@ -1092,6 +1094,7 @@ export default function App() {
   useEffect(() => {
     setAddLayerAudition(null)
     setAddLayerPanelOpen(false)
+    setEnhancerPanelOpen(false)
   }, [project?.id, setAddLayerAudition])
 
   useEffect(() => {
@@ -3884,6 +3887,9 @@ export default function App() {
     setAddLayerPanelOpen(false)
     stopAddLayerAudition()
   }, [stopAddLayerAudition])
+  const closeEnhancerPanel = useCallback(() => {
+    setEnhancerPanelOpen(false)
+  }, [])
 
   const continuePlayToggle = useCallback(() => { void playToggle(true) }, [playToggle])
 
@@ -4761,6 +4767,8 @@ export default function App() {
             onAddTrack={addTrackByType}
             addLayerOpen={addLayerPanelOpen}
             onOpenAddLayer={() => setAddLayerPanelOpen(true)}
+            enhancerOpen={enhancerPanelOpen}
+            onOpenEnhancer={() => setEnhancerPanelOpen(true)}
             onToggleStudioTab={toggleStudioTab}
             onToggleClipEditor={handleDockToggleClipEditor}
             onToggleMixer={toggleMixer}
@@ -4813,6 +4821,14 @@ export default function App() {
           onJobCreated={handleJobCreated}
           onAudition={startAddLayerAudition}
           onStopAudition={stopAddLayerAudition}
+        />
+        <MusicEnhancerPanel
+          open={enhancerPanelOpen}
+          project={project}
+          jobs={jobs}
+          selection={repaintRange}
+          onClose={closeEnhancerPanel}
+          onJobCreated={handleJobCreated}
         />
       </div>
       {diagnostics && !vocalEngineReady && !setupNudgeDismissed && studioDrawerTab === null && installState?.status !== 'running' && (

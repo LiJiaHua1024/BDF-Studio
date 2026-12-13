@@ -589,3 +589,40 @@ Status: **Implemented on the work branch; not manually verified on Windows yet.*
 - Windows build, WebView2 Runtime version, GPU model/driver if neural generation is exercised, monitor DPI, browser console output, and `data\logs\openace.log` if media decode, audition, or rendering behavior differs from Linux Chromium validation.
 - The exact selection times shown in the panel versus the committed clip position, plus any audible timing offset noticed during in-place audition.
 - A clear record that Linux acceptance used the deterministic synthesis fixture and production-Chromium harness, not physical GPU musical-quality evidence.
+
+## M4.2 — Music Enhancer comparison workflow
+
+Status: **Implemented on the work branch; not manually verified on Windows yet.** Linux validation covers the production-Chromium panel, exact arrangement-selection display, read-only BPM/key analysis preview, style presets/consistency control, key-override validation, non-mutating version completion, synchronized A/B source/enhanced audition, exact new-track/replace placement with undo/redo, drift rejection and recovery, reload persistence, Chinese copy, narrow layout, CLI/MCP atoms, and restart durability — all with the deterministic synthesis fixture. It cannot prove physical GPU neural enhancement quality, chroma key-detection accuracy on real mixed music, WebView2 media decode/audio-path behavior, native pointer precision, or ACE cloud/proprietary enhancer internals.
+
+### Panel, conditioning, and generation pass
+
+1. On Windows, open a project whose selection contains clearly tonal audible content. Alt-drag an arrangement time selection and open **Music Enhancer** (wand icon) from the Studio floating dock.
+   - Expected: the independent modal truthfully shows selection start/end/duration; after a short analysis pause the preview line reports the detected key with confidence (or honestly reports no confident key) plus the project tempo-map BPM at the selection start; Chinese/English copy is complete; no horizontal overflow.
+2. Attempt generation with an empty target style.
+   - Expected: an actionable validation error appears and no job is created.
+3. Use a style preset chip, edit the caption freely, move the consistency slider, and generate.
+   - Expected: the completed job becomes a durable uncommitted version row showing exact range, BPM, detected/overridden key, and consistency; the arrangement is completely unchanged (no clips/tracks added or removed).
+4. Type a key override such as `F# minor` and unicode accidentals such as `B♭ major`; also try malformed input.
+   - Expected: valid overrides are accepted and marked as user-sourced in version metadata; malformed input produces an actionable error before generation.
+5. On a project with a tempo map, generate from selections before and after a tempo change.
+   - Expected: each version metadata row shows the exact tempo-map BPM at its own selection start.
+
+### A/B audition and placement pass
+
+6. Open **Compare A/B** on a completed version.
+   - Expected: source mixture and enhanced result play sample-synchronized in a loop; the position readout advances; switching A/B never restarts or shifts the musical position; seeking works; closing the panel always stops the comparison audio.
+7. Choose **Place as new track** on one version.
+   - Expected: a fresh comparison track appears with the enhanced clip exactly at the selection start; the original arrangement is untouched; the version row gains a placed indicator; undo/redo removes/restores the placement exactly.
+8. Choose **Replace selection** on another version generated over the same original content.
+   - Expected: exactly the original contributing content inside the selection is removed (boundary clips split at exact selection edges, muted/disabled content untouched) and the enhanced mixture sits exactly at the selection start, all as one undoable step.
+9. After a successful replacement, attempt **Replace selection** on a stale version whose snapshot no longer matches.
+   - Expected: a loud actionable error explains the arrangement changed; nothing mutates; the same version can still be placed as a new comparison track.
+10. If the selection contains looped chord clips, frozen tracks, or audible embedded video audio, attempt replacement.
+    - Expected: replacement rejects with a specific actionable explanation rather than partially deleting content.
+
+### Diagnostic evidence to collect for M4.2
+
+- Screen recording of selection → analysis preview → generation → A/B switching while playing → both placement atoms → undo/redo → drift rejection at 100% and at least one high-DPI scale, in both languages if possible.
+- Windows build, WebView2 Runtime version, GPU model/driver if neural generation is exercised, monitor DPI, browser console output, and `data\logs\openace.log` if media decode, playback synchronization, or rendering behavior differs from Linux Chromium validation.
+- The detected key/confidence shown for known-tonal source material versus the listener's judgment, plus any cases where key detection should have abstained but did not.
+- A clear record that Linux acceptance used the deterministic synthesis fixture and production-Chromium harness, not physical GPU musical-quality or transcription-accuracy evidence.

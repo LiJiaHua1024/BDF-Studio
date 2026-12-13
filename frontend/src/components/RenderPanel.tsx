@@ -120,9 +120,6 @@ function RenderPanel(props: Props) {
   const [caption, setCaption] = useState('lush modern pop accompaniment, tight drums, warm bass, cinematic polish')
   const [repaintLyrics, setRepaintLyrics] = useState('')
   const [repaintConsistency, setRepaintConsistency] = useState(0.5)
-  const [enhanceCaption, setEnhanceCaption] = useState('orchestral cinematic enhancement preserving the source structure')
-  const [enhanceLyrics, setEnhanceLyrics] = useState('')
-  const [enhanceConsistency, setEnhanceConsistency] = useState(1.0)
   const [soundPrompt, setSoundPrompt] = useState('')
   const [soundExampleOffset, setSoundExampleOffset] = useState(0)
   const [soundReferenceAudio, setSoundReferenceAudio] = useState('')
@@ -2036,37 +2033,6 @@ function RenderPanel(props: Props) {
             onClick={() => run('speech-generate', () => api.speechGenerate(props.project.id, props.playheadTicks, speechScript, { voice: speechVoice, speed: Math.max(0.5, Math.min(2, Number(speechSpeed) || 1)), pitch: Math.max(-12, Math.min(12, Number(speechPitch) || 0)), loudness: Math.max(0.5, Math.min(2, Number(speechLoudness) || 1)) }))}
           >{t('Generate speech at playhead')}</button>
           <div className="hint speech-selection-source">{t('playhead tick: {tick} · script {len}/3000', { tick: Math.round(props.playheadTicks), len: speechScript.length })}</div>
-        </div>
-        <div className="add-layer-panel music-enhancer-panel">
-          <div className="inspire-me-title">{t('Music Enhancer')} <span>{t('bounded local cover slice')}</span></div>
-          <div className="hint">{t('Uses the exact audible project master inside the Alt-drag selection. No automatic analysis or cloud session behavior is claimed.')}</div>
-          <label className="field-label">{t('Style')}
-            <textarea className="enhance-style-input" rows={2} value={enhanceCaption} onChange={event => setEnhanceCaption(event.target.value)} />
-          </label>
-          <label className="field-label">{t('Lyrics (optional)')}
-            <textarea className="enhance-lyrics-input" rows={2} maxLength={4096} value={enhanceLyrics} onChange={event => setEnhanceLyrics(event.target.value)} placeholder={t('blank keeps instrumental enhancement')} />
-          </label>
-          <label className="field-label">{t('Consistency with selection')} <span className="hint-inline">{Math.round(enhanceConsistency * 100)}%</span>
-            <DawSlider
-              inputClassName="enhance-consistency-slider"
-              ariaLabel={t('Enhance consistency')}
-              title={t('Mapped to ACE-Step cover noise/melody retention: 1 is closest to the selection, 0 allows the strongest transformation')}
-              min={0}
-              max={1}
-              step={0.05}
-              defaultValue={0.5}
-              value={enhanceConsistency}
-              showValue={false}
-              onChange={setEnhanceConsistency}
-            />
-          </label>
-          <button
-            disabled={!layerTimeSelection || !enhanceCaption.trim() || busy === 'music-enhance'}
-            className="wide-action secondary music-enhance-button"
-            title={t('Render all audible project audio inside the time selection as model input, transform it with real ACE-Step cover conditioning, and place the enhanced result at the selection start')}
-            onClick={() => layerTimeSelection && run('music-enhance', () => api.musicEnhance(props.project.id, layerTimeSelection, enhanceCaption, enhanceLyrics, enhanceConsistency))}
-          >{t('Enhance time selection')}</button>
-          {layerTimeSelection && <div className="hint enhance-selection-source">{t('enhance selection: {start}–{end}s · all audible audio', { start: layerTimeSelection.startS.toFixed(2), end: layerTimeSelection.endS.toFixed(2) })}</div>}
         </div>
         <button disabled={!sourceAudio || busy === 'separate'} className="wide-action secondary" onClick={() => run('separate', () => api.separate(props.project.id, sourceAudio, vocal2bgmClip?.id))}>{busy === 'separate' ? t('Separating…') : t('Separate vocal/instrumental')}</button>
         <div className="svc-transpose-row">

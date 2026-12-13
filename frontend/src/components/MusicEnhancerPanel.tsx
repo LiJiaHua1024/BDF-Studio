@@ -1,0 +1,427 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, CheckCircle2, GitCompareArrows, Music4, Play, Pause, Square, Wand2 } from 'lucide-react'
+import { api, renderFileUrl } from '../api'
+import { tStatus, useI18n } from '../i18n'
+import type { Project, RenderJob } from '../types'
+import {
+  ENHANCER_STYLE_PRESETS,
+  enhancerSelectionValid,
+  enhancerVersions,
+  formatEnhancerSeconds,
+  validateEnhancerForm,
+} from '../musicEnhancer'
+import { EnhancerABPlayer, type ABSide } from '../enhancerAB'
+import { DawModal } from './daw/DawModal'
+
+interface Props {
+  open: boolean
+  project: Project
+  jobs: RenderJob[]
+  selection: { start: number; end: number }
+  onClose(): void
+  onJobCreated(job: RenderJob): void
+}
+
+function responseErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error)
+  const match = raw.match(/^\d+:\s*(.*)$/s)
+  if (!match) return raw
+  try {
+    const parsed = JSON.parse(match[1])
+    return String(parsed.detail || raw)
+  } catch {
+    return match[1] || raw
+  }
+}
+
+interface ABState {
+  jobId: string
+  player: EnhancerABPlayer
+  loading: boolean
+  error: string
+  playing: boolean
+  side: ABSide
+  position: number
+}
+
+export default function MusicEnhancerPanel(props: Props) {
+  const { t } = useI18n()
+  const [caption, setCaption] = useState('')
+  const [lyrics, setLyrics] = useState('')
+  const [consistency, setConsistency] = useState(0.5)
+  const [keyOverride, setKeyOverride] = useState('')
+  const [generating, setGenerating] = useState(false)
+  const [committingKey, setCommittingKey] = useState('')
+  const [cancelingJobId, setCancelingJobId] = useState('')
+  const [formError, setFormError] = useState('')
+  const [analysis, setAnalysis] = useState<{ bpm: number; key: string; key_confidence: number; key_source: string } | null>(null)
+  const [abState, setAbState] = useState<ABState | null>(null)
+  const audioContextRef = useRef<AudioContext | null>(null)
+  const abPlayerRef = useRef<EnhancerABPlayer | null>(null)
+  const abJobRef = useRef('')
+  const abRequestRef = useRef('')
+
+  const selectionStart = Number(props.selection.start)
+  const selectionEnd = Number(props.selection.end)
+  const selectionSeconds = selectionEnd - selectionStart
+  const selectionValid = enhancerSelectionValid(selectionStart, selectionEnd)
+  const versions = useMemo(() => enhancerVersions(props.jobs, props.project), [props.jobs, props.project])
+
+  // Read-only analysis preview so the panel truthfully shows what generation
+  // would inject before the user spends GPU time. Debounced because the
+  // arrangement selection updates on every pointer move during an Alt-drag,
+  // and each analysis renders the selection mixture offline.
+  useEffect(() => {
+    if (!props.open || !selectionValid) {
+      setAnalysis(null)
+      return
+    }
+    let stale = false
+    setAnalysis(null)
+    const timer = window.setTimeout(() => {
+      api.analyzeMusicEnhancement(props.project.id, { startS: selectionStart, endS: selectionEnd })
+        .then(result => { if (!stale) setAnalysis(result) })
+        .catch(() => { if (!stale) setAnalysis(null) })
+    }, 350)
+    return () => { stale = true; window.clearTimeout(timer) }
+  }, [props.open, props.project.id, selectionStart, selectionEnd, selectionValid])
+
+  // Position ticker for the comparison player.
+  useEffect(() => {
+    if (!abState?.playing) return
+    const timer = window.setInterval(() => {
+      const player = abPlayerRef.current
+      if (!player) return
+      setAbState(current => current ? { ...current, position: player.positionSeconds() } : current)
+    }, 120)
+    return () => window.clearInterval(timer)
+  }, [abState?.playing])
+
+  const disposePlayer = () => {
+    abPlayerRef.current?.dispose()
+    abPlayerRef.current = null
+    abJobRef.current = ''
+    abRequestRef.current = ''
+    setAbState(null)
+  }
+
+  // Closing the panel must never leave a hidden comparison source running.
+  useEffect(() => {
+    if (!props.open) disposePlayer()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.open])
+  useEffect(() => () => disposePlayer(), [])
+
+  const validateForm = (): string => {
+    const key = validateEnhancerForm({ caption, lyrics, consistency, keyOverride, selectionStart, selectionEnd })
+    return key ? t(key) : ''
+  }
+
+  const generate = async () => {
+    const validation = validateForm()
+    if (validation) {
+      setFormError(validation)
+      return
+    }
+    setGenerating(true)
+    setFormError('')
+    try {
+      const job = await api.musicEnhance(props.project.id, { startS: selectionStart, endS: selectionEnd }, caption.trim(), lyrics, consistency, keyOverride.trim())
+      props.onJobCreated(job)
+    } catch (error) {
+      setFormError(responseErrorMessage(error))
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  const commit = async (job: RenderJob, placement: 'new_track' | 'replace') => {
+    if (committingKey) return
+    setCommittingKey(`${job.id}:${placement}`)
+    setFormError('')
+    try {
+      await api.commitEnhancement(props.project.id, job.id, placement)
+    } catch (error) {
+      setFormError(responseErrorMessage(error))
+    } finally {
+      setCommittingKey('')
+    }
+  }
+
+  const cancel = async (job: RenderJob) => {
+    if (cancelingJobId) return
+    setCancelingJobId(job.id)
+    setFormError('')
+    try {
+      await api.cancelJob(job.id)
+    } catch (error) {
+      setFormError(responseErrorMessage(error))
+    } finally {
+      setCancelingJobId('')
+    }
+  }
+
+  const startCompare = async (job: RenderJob) => {
+    setFormError('')
+    if (abJobRef.current === job.id && abPlayerRef.current) {
+      const player = abPlayerRef.current
+      if (player.isPlaying) {
+        player.pause()
+        setAbState(current => current ? { ...current, playing: false } : current)
+      } else {
+        player.play()
+        setAbState(current => current ? { ...current, playing: true } : current)
+      }
+      return
+    }
+    disposePlayer()
+    const sourceUrl = renderFileUrl(job.source_audio)
+    const outputUrl = renderFileUrl(job.output_path)
+    if (!sourceUrl || !outputUrl) {
+      setFormError(t('Enhancement audio is unavailable for comparison'))
+      return
+    }
+    setAbState({ jobId: job.id, player: null as unknown as EnhancerABPlayer, loading: true, error: '', playing: false, side: 'B', position: 0 })
+    abRequestRef.current = job.id
+    try {
+      if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
+        const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+        audioContextRef.current = new AudioContextClass()
+      }
+      const player = await EnhancerABPlayer.load(audioContextRef.current, sourceUrl, outputUrl)
+      if (abRequestRef.current !== job.id) {
+        // A newer comparison request superseded this load.
+        player.dispose()
+        return
+      }
+      abPlayerRef.current = player
+      abJobRef.current = job.id
+      player.play(0)
+      setAbState({ jobId: job.id, player, loading: false, error: '', playing: true, side: 'B', position: 0 })
+    } catch (error) {
+      if (abRequestRef.current === job.id) {
+        setAbState(null)
+        setFormError(responseErrorMessage(error))
+      }
+    }
+  }
+
+  const stopCompare = () => {
+    disposePlayer()
+  }
+
+  const switchSide = (side: ABSide) => {
+    const player = abPlayerRef.current
+    if (!player) return
+    player.setSide(side)
+    setAbState(current => current ? { ...current, side } : current)
+  }
+
+  const seekCompare = (seconds: number) => {
+    const player = abPlayerRef.current
+    if (!player) return
+    player.seek(seconds)
+    setAbState(current => current ? { ...current, position: seconds } : current)
+  }
+
+  const enhancerJobIds = useMemo(() => new Set(versions.map(version => version.job.id)), [versions])
+  // If the auditioned job disappears (project switch), stop comparing.
+  useEffect(() => {
+    if (abJobRef.current && !enhancerJobIds.has(abJobRef.current)) disposePlayer()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enhancerJobIds])
+
+  return (
+    <DawModal open={props.open} title={t('Music Enhancer')} width={740} className="music-enhancer-modal" onClose={props.onClose}>
+      <section className="add-layer-selection-summary" aria-label={t('Arrangement selection')}>
+        <div>
+          <strong>{t('Arrangement selection')}</strong>
+          <span>{selectionValid ? `${formatEnhancerSeconds(selectionStart)} – ${formatEnhancerSeconds(selectionEnd)} · ${formatEnhancerSeconds(selectionSeconds)}` : t('No valid selection')}</span>
+        </div>
+        {!selectionValid && (
+          <p className="add-layer-warning"><AlertTriangle size={13} aria-hidden="true" />{t('Alt-drag on the arrangement to select a range before enhancing.')}</p>
+        )}
+        <p className="hint enhancer-truth-hint">{t('Bounded local ACE-Step cover workflow. The whole audible selection mixture is enhanced as one piece; ACE cloud enhancer internals are not claimed.')}</p>
+      </section>
+
+      <section className="add-layer-form-section" aria-label={t('Enhancement settings')}>
+        <div className="oa-form-grid enhancer-form-grid">
+          <label htmlFor="enhancer-caption">{t('Target style')}</label>
+          <div>
+            <textarea
+              id="enhancer-caption"
+              className="enhancer-caption-input"
+              value={caption}
+              rows={2}
+              placeholder={t('Describe the production style you want the selection enhanced toward')}
+              onChange={event => setCaption(event.target.value)}
+            />
+            <div className="enhancer-preset-row">
+              {ENHANCER_STYLE_PRESETS.map(preset => (
+                <button key={preset.key} type="button" className="enhancer-preset-chip" onClick={() => setCaption(preset.caption)}>{t(preset.key)}</button>
+              ))}
+            </div>
+          </div>
+
+          <label htmlFor="enhancer-consistency">{t('Consistency with original')}</label>
+          <div>
+            <input
+              id="enhancer-consistency"
+              className="enhancer-consistency-slider"
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={consistency}
+              onChange={event => setConsistency(Number(event.target.value))}
+            />
+            <div className="enhancer-consistency-labels">
+              <span>{t('Strongest transformation')}</span>
+              <span className="hint-inline">{Math.round(consistency * 100)}%</span>
+              <span>{t('Closest to original')}</span>
+            </div>
+          </div>
+
+          <label htmlFor="enhancer-key">{t('Key override')}</label>
+          <div>
+            <input
+              id="enhancer-key"
+              className="enhancer-key-input"
+              value={keyOverride}
+              placeholder={analysis?.key ? t('auto: {key}', { key: analysis.key }) : t('auto-detect when confident')}
+              onChange={event => setKeyOverride(event.target.value)}
+            />
+            <div className="hint enhancer-analysis-line" data-testid="enhancer-analysis">
+              {analysis
+                ? analysis.key
+                  ? t('Detected {key} ({confidence}%) · project {bpm} BPM — injected into generation', { key: analysis.key, confidence: Math.round(analysis.key_confidence * 100), bpm: analysis.bpm })
+                  : t('No confident key detected · project {bpm} BPM injected', { bpm: analysis.bpm })
+                : selectionValid ? t('Analyzing selection…') : t('Select a range to analyze')}
+            </div>
+          </div>
+
+          <label htmlFor="enhancer-lyrics">{t('Lyrics (optional)')}</label>
+          <textarea
+            id="enhancer-lyrics"
+            className="enhancer-lyrics-input"
+            value={lyrics}
+            maxLength={4096}
+            rows={2}
+            placeholder={t('blank keeps instrumental enhancement')}
+            onChange={event => setLyrics(event.target.value)}
+          />
+        </div>
+        {formError && <div className="add-layer-error" role="alert"><AlertTriangle size={13} aria-hidden="true" />{formError}</div>}
+        <button type="button" className="render-button enhancer-generate-button" disabled={generating || !selectionValid} onClick={() => void generate()}>
+          {generating ? t('Creating enhancement…') : t('Generate enhancement')}
+        </button>
+      </section>
+
+      <section className="add-layer-candidates-section" aria-label={t('Enhancement versions')}>
+        <div className="add-layer-candidates-heading">
+          <Music4 size={14} aria-hidden="true" />
+          <strong>{t('Enhancement versions')}</strong>
+          <span>{t('Versions stay off the arrangement until you place one.')}</span>
+        </div>
+        {versions.length === 0 && <div className="add-layer-empty">{t('No enhancement versions yet.')}</div>}
+        {versions.map(({ job, committed }) => {
+          const comparing = abState?.jobId === job.id
+          const rangeText = `${formatEnhancerSeconds(Number(job.start_s || 0))} – ${formatEnhancerSeconds(Number(job.end_s || 0))}`
+          return (
+            <article className={`add-layer-candidate enhancer-version ${comparing ? 'auditioning' : ''} ${committed ? 'committed' : ''}`} key={job.id} data-job-id={job.id}>
+              <header className="add-layer-candidate-header">
+                <strong>{t('Version {time}', { time: new Date((job.created_at || 0) * 1000).toLocaleTimeString() })}</strong>
+                <span className={`add-layer-status add-layer-status-${job.status}`}>{tStatus(job.status)}</span>
+                {committed && <span className="add-layer-committed-pill"><CheckCircle2 size={12} aria-hidden="true" />{t('Placed')}</span>}
+              </header>
+              <div className="add-layer-candidate-meta enhancer-version-meta">
+                <span>{rangeText}</span>
+                {job.enhance_bpm ? <span>{t('{bpm} BPM', { bpm: job.enhance_bpm })}</span> : null}
+                {job.enhance_key ? <span>{t('key {key}{source}', { key: job.enhance_key, source: job.enhance_key_source === 'user' ? '*' : '' })}</span> : null}
+                <span className="enhancer-version-caption" title={job.caption}>{job.caption}</span>
+                <span>{t('{percent}% consistency', { percent: Math.round((job.cover_strength ?? 1) * 100) })}</span>
+              </div>
+              {(job.status === 'queued' || job.status === 'running') && (
+                <div className="add-layer-progress-row">
+                  <progress value={Math.max(0, Math.min(1, job.progress || 0))} max={1} />
+                  <span>{Math.round((job.progress || 0) * 100)}%</span>
+                  <button type="button" className="add-layer-small-button" disabled={cancelingJobId === job.id} onClick={() => void cancel(job)}>{cancelingJobId === job.id ? t('Canceling…') : t('Cancel')}</button>
+                </div>
+              )}
+              {job.status === 'failed' && <div className="add-layer-error"><AlertTriangle size={13} aria-hidden="true" />{job.error || job.message || t('Generation failed')}</div>}
+              {job.status === 'canceled' && <div className="add-layer-muted">{t('Canceled before completion')}</div>}
+              {job.status === 'completed' && (
+                <div className="enhancer-version-actions">
+                  <div className="enhancer-compare-row">
+                    {!comparing || !abState || abState.loading ? (
+                      <button
+                        type="button"
+                        className="enhancer-compare-button"
+                        disabled={Boolean(abState?.loading)}
+                        title={t('Load synchronized source/enhanced comparison')}
+                        onClick={() => void startCompare(job)}
+                      >
+                        <GitCompareArrows size={12} aria-hidden="true" />
+                        {abState?.loading && abState.jobId === job.id ? t('Loading comparison…') : t('Compare A/B')}
+                      </button>
+                    ) : (
+                      <div className="enhancer-ab-player" data-testid="enhancer-ab-player">
+                        <button
+                          type="button"
+                          className="enhancer-ab-transport"
+                          aria-label={abState.playing ? t('Pause comparison') : t('Play comparison')}
+                          onClick={() => void startCompare(job)}
+                        >
+                          {abState.playing ? <Pause size={12} aria-hidden="true" /> : <Play size={12} aria-hidden="true" />}
+                        </button>
+                        <div className="enhancer-ab-toggle" role="group" aria-label={t('A/B source toggle')}>
+                          <button type="button" className={`enhancer-ab-side enhancer-ab-a ${abState.side === 'A' ? 'active' : ''}`} onClick={() => switchSide('A')}>{t('A · original')}</button>
+                          <button type="button" className={`enhancer-ab-side enhancer-ab-b ${abState.side === 'B' ? 'active' : ''}`} onClick={() => switchSide('B')}>{t('B · enhanced')}</button>
+                        </div>
+                        <input
+                          type="range"
+                          className="enhancer-ab-seek"
+                          min={0}
+                          max={abState.player?.loopDuration || selectionSeconds || 1}
+                          step={0.01}
+                          value={Math.min(abState.position, abState.player?.loopDuration || 1)}
+                          aria-label={t('Comparison position')}
+                          onChange={event => seekCompare(Number(event.target.value))}
+                        />
+                        <span className="enhancer-ab-position">{abState.position.toFixed(1)}s</span>
+                        <button type="button" className="enhancer-ab-stop" aria-label={t('Stop comparison')} onClick={stopCompare}>
+                          <Square size={12} aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="add-layer-action-buttons enhancer-place-buttons">
+                    <button
+                      type="button"
+                      className="add-layer-commit-button enhancer-place-new-track"
+                      disabled={committed || Boolean(committingKey)}
+                      title={t('Place the enhanced mixture on a fresh comparison track at the selection start; the original arrangement is untouched')}
+                      onClick={() => void commit(job, 'new_track')}
+                    >
+                      {committed ? t('Placed') : committingKey === `${job.id}:new_track` ? t('Placing…') : t('Place as new track')}
+                    </button>
+                    <button
+                      type="button"
+                      className="add-layer-commit-button enhancer-place-replace"
+                      disabled={committed || Boolean(committingKey)}
+                      title={t('Replace the original selection content with the enhanced mixture in one undoable step')}
+                      onClick={() => void commit(job, 'replace')}
+                    >
+                      <Wand2 size={12} aria-hidden="true" />
+                      {committingKey === `${job.id}:replace` ? t('Replacing…') : t('Replace selection')}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </article>
+          )
+        })}
+      </section>
+    </DawModal>
+  )
+}

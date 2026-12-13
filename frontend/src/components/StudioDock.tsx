@@ -27,6 +27,8 @@ interface Props {
   onToggleStudioTab(tab: StudioDrawerTab): void
   addLayerOpen: boolean
   onOpenAddLayer(): void
+  enhancerOpen: boolean
+  onOpenEnhancer(): void
   onToggleClipEditor(): void
   onToggleMixer(): void
   onToggleVideo(): void
@@ -85,6 +87,15 @@ function StudioDock(props: Props) {
           onClick={props.onOpenAddLayer}
         >
           <LayersPlus size={16} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={`oa-dock-icon-btn enhancer-dock-button ${props.enhancerOpen ? 'active' : ''}`}
+          title={t('Music Enhancer')}
+          aria-label={t('Music Enhancer')}
+          onClick={props.onOpenEnhancer}
+        >
+          <Wand2 size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
         <button
           type="button"

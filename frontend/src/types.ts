@@ -645,6 +645,8 @@ export interface RenderJob {
   arrangement_start_ticks?: number | null
   duration_seconds?: number | null
   lyrics?: string
+  caption?: string
+  source_audio?: string | null
   music_track_classes?: string[]
   music_track?: string
   cover_strength?: number | null
@@ -662,6 +664,11 @@ export interface RenderJob {
   candidate_group_id?: string
   candidate_index?: number
   add_layer_adopted_clip_id?: string | null
+  enhance_key?: string
+  enhance_key_confidence?: number
+  enhance_key_source?: string
+  enhance_bpm?: number
+  enhance_adopted_clip_id?: string | null
 }
 
 export interface LoudnessHistoryPoint {

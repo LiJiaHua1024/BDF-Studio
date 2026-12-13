@@ -223,7 +223,7 @@ class FixtureMusicEngine:
         return write_fixture_wav(output_path, np.asarray(audio, dtype=np.float32), sr)
 
 
-    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, lyrics: str = "", cover_noise_strength: float = 0.0, cancellation=None, progress=None) -> Path:
+    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, lyrics: str = "", cover_noise_strength: float = 0.0, bpm: int | None = None, keyscale: str = "", cancellation=None, progress=None) -> Path:
         require_fixture_enabled()
         data, sr = sf.read(str(source_audio), always_2d=True)
         mono = np.mean(data, axis=1).astype(np.float32)

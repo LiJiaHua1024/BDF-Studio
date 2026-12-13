@@ -1003,10 +1003,26 @@ def cmd_video_compose(args) -> None:
 
 def cmd_music_enhance(args) -> None:
     store, service = services()
-    job = service.create_music_enhancement_job(args.project, args.start, args.end, args.caption, args.lyrics, args.consistency)
+    job = service.create_music_enhancement_job(args.project, args.start, args.end, args.caption, args.lyrics, args.consistency, args.key)
     result = asyncio.run(service.run_music_generation(job.id, job.source_audio, args.caption, args.start, args.end))
     notify_web(store.get(args.project))
     emit(result.model_dump(mode="json"))
+
+
+def cmd_commit_enhancement(args) -> None:
+    _store, service = services()
+    result = service.commit_enhancement(args.job, args.placement)
+    project = result["project"]
+    notify_web(project)
+    payload = {
+        "job": result["job"].model_dump(mode="json"),
+        "track": result["track"].model_dump(mode="json"),
+        "clip": result["clip"].model_dump(mode="json"),
+        "already_committed": bool(result["already_committed"]),
+    }
+    if result.get("replacement") is not None:
+        payload["replacement"] = result["replacement"]
+    emit(payload)
 
 
 def cmd_repaint(args) -> None:
@@ -2356,7 +2372,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--caption", required=True, help="editable target style for the enhanced selection")
     p.add_argument("--lyrics", default="", help="optional target lyrics; blank remains instrumental")
     p.add_argument("--consistency", type=float, default=None, help="consistency with selection mapped to ACE-Step cover strength, 0-1")
+    p.add_argument("--key", default="", help="optional key override such as 'C major' or 'F# minor'; blank uses real chroma detection when confident")
     p.set_defaults(func=cmd_music_enhance)
+
+    p = sub.add_parser("commit-enhancement")
+    p.add_argument("job")
+    p.add_argument("--placement", choices=["new_track", "replace"], default="new_track", help="new_track places a non-destructive comparison track; replace atomically replaces the original selection content")
+    p.set_defaults(func=cmd_commit_enhancement)
 
     p = sub.add_parser("repaint")
     p.add_argument("project")

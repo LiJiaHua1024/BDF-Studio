@@ -1398,6 +1398,13 @@ class RenderJob(BaseModel):
     candidate_group_id: str = ""
     candidate_index: int = 0
     add_layer_adopted_clip_id: str | None = None
+    enhance_key: str = ""
+    enhance_key_confidence: float = 0.0
+    enhance_key_source: str = ""
+    enhance_bpm: int = 0
+    enhance_source_snapshot: dict = Field(default_factory=dict)
+    enhance_adopted_clip_id: str | None = None
+    enhance_placement: str = ""
 
 
 def project_master_volume(project: Project) -> float:

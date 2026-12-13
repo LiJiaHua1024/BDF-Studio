@@ -777,6 +777,7 @@ class RenderRequest(BaseModel):
     speech_speed: float = 1.0
     speech_pitch: float = 0.0
     speech_loudness: float = 1.0
+    key_override: str = ""
 
 
 class AddLayerCandidatesRequest(BaseModel):
@@ -3649,11 +3650,44 @@ async def render_music_enhance(project_id: str, request: RenderRequest):
     if request.repaint_strength is not None:
         raise HTTPException(422, "repaint_strength applies only to ACE-Step repaint jobs")
     try:
-        job = await render_service.create_music_enhancement_job_async(project_id, float(request.start_s), float(request.end_s), request.caption, request.lyrics, request.cover_strength)
+        job = await render_service.create_music_enhancement_job_async(project_id, float(request.start_s), float(request.end_s), request.caption, request.lyrics, request.cover_strength, request.key_override)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
     return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/music-enhance/analyze")
+async def analyze_music_enhancement(project_id: str, request: RenderRequest):
+    """Read-only preview of the exact BPM/key conditioning generation would inject."""
+    get_project(project_id)
+    if request.start_s is None or request.end_s is None:
+        raise HTTPException(422, "music enhancement analysis requires start_s and end_s")
+    try:
+        analysis = await asyncio.to_thread(render_service.analyze_music_enhancement_selection, project_id, float(request.start_s), float(request.end_s))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return analysis
+
+
+@app.post("/api/projects/{project_id}/render/music-enhance/{job_id}/commit")
+async def commit_music_enhancement(project_id: str, job_id: str, payload: dict[str, Any] | None = None):
+    get_project(project_id)
+    job = render_service.jobs.get(job_id)
+    if job is None or job.project_id != project_id:
+        raise HTTPException(404, f"render job not found: {job_id}")
+    placement = str((payload or {}).get("placement") or "new_track")
+    try:
+        result = await asyncio.to_thread(render_service.commit_enhancement, job_id, placement)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {
+        "job": result["job"].model_dump(mode="json"),
+        "track": result["track"].model_dump(mode="json"),
+        "clip": result["clip"].model_dump(mode="json"),
+        "already_committed": bool(result["already_committed"]),
+        "replacement": result.get("replacement"),
+    }
 
 
 @app.post("/api/projects/{project_id}/render/sound-generate")

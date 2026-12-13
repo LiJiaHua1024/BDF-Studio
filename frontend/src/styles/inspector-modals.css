@@ -225,8 +225,7 @@
 .add-layer-panel,
 .inspire-me-panel,
 .sound-generator-panel,
-.speech-generator-panel,
-.music-enhancer-panel {
+.speech-generator-panel {
   border: 1px solid var(--oa-border-subtle);
   border-radius: var(--oa-radius-md);
   background: rgba(20, 22, 27, 0.65);
@@ -249,8 +248,6 @@
 .repaint-grid input,
 .sound-prompt-input,
 .speech-script-input,
-.enhance-style-input,
-.enhance-lyrics-input,
 .repaint-lyrics-input,
 .inspire-lyrics-input,
 .batch-lyrics-input,
@@ -1295,5 +1292,224 @@
 
   .add-layer-progress-row .add-layer-small-button {
     grid-column: 1 / -1;
+  }
+}
+
+/* Music Enhancer comparison workflow panel */
+.music-enhancer-modal .oa-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(78vh, 780px);
+  overflow-y: auto;
+}
+
+.enhancer-truth-hint {
+  margin: 6px 0 0;
+  opacity: 0.8;
+}
+
+.enhancer-form-grid {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 8px 10px;
+  align-items: start;
+}
+
+.enhancer-form-grid > label {
+  margin-top: 5px;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.enhancer-caption-input,
+.enhancer-lyrics-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.enhancer-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.enhancer-preset-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--oa-edge, #33414f);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.85;
+}
+
+.enhancer-preset-chip:hover {
+  opacity: 1;
+  border-color: var(--oa-accent, #5274ff);
+}
+
+.enhancer-consistency-slider {
+  width: 100%;
+}
+
+.enhancer-consistency-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  opacity: 0.75;
+  margin-top: 2px;
+}
+
+.enhancer-key-input {
+  width: 180px;
+  box-sizing: border-box;
+}
+
+.enhancer-analysis-line {
+  margin-top: 4px;
+  font-size: 11px;
+}
+
+.enhancer-version-meta {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.enhancer-version-caption {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.enhancer-version-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.enhancer-compare-row {
+  min-height: 26px;
+  display: flex;
+  align-items: center;
+}
+
+.enhancer-compare-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--oa-edge, #33414f);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.enhancer-compare-button:hover {
+  border-color: var(--oa-accent, #5274ff);
+}
+
+.enhancer-ab-player {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.enhancer-ab-transport,
+.enhancer-ab-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid var(--oa-edge, #33414f);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.enhancer-ab-toggle {
+  display: inline-flex;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1px solid var(--oa-edge, #33414f);
+  flex: 0 0 auto;
+}
+
+.enhancer-ab-side {
+  font-size: 11px;
+  padding: 4px 9px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.65;
+}
+
+.enhancer-ab-side.active {
+  opacity: 1;
+  background: var(--oa-accent-soft, rgba(82, 116, 255, 0.22));
+}
+
+.enhancer-ab-a.active {
+  color: #8ec9ff;
+}
+
+.enhancer-ab-b.active {
+  color: #d88cff;
+}
+
+.enhancer-ab-seek {
+  flex: 1 1 auto;
+  min-width: 60px;
+}
+
+.enhancer-ab-position {
+  font-size: 11px;
+  opacity: 0.8;
+  min-width: 38px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.enhancer-place-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.enhancer-place-replace {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+@media (max-width: 560px) {
+  .enhancer-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+
+  .enhancer-form-grid > label {
+    margin-top: 4px;
+  }
+
+  .enhancer-ab-player {
+    flex-wrap: wrap;
+  }
+
+  .enhancer-ab-seek {
+    flex-basis: 100%;
+    order: 5;
   }
 }

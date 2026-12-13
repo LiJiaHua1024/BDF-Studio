@@ -427,7 +427,7 @@ class ACEStepEngine:
         )
 
 
-    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, lyrics: str = "", cover_noise_strength: float = 0.0, cancellation: CancellationToken | None = None, progress=None) -> Path:
+    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, lyrics: str = "", cover_noise_strength: float = 0.0, bpm: int | None = None, keyscale: str = "", cancellation: CancellationToken | None = None, progress=None) -> Path:
         if not source_audio.exists():
             raise FileNotFoundError(source_audio)
         strength = float(cover_strength)
@@ -450,6 +450,11 @@ class ACEStepEngine:
                 "cover_noise_strength": round(noise_strength, 3),
                 "instrumental": not bool(lyric_text),
                 "lyrics": lyric_text or "[Instrumental]",
+                # Project-derived tempo/key conditioning. Empty keyscale means the
+                # detector found no confident tonal centre; upstream treats empty as
+                # unspecified rather than as a fabricated key.
+                **({"bpm": int(bpm)} if bpm else {}),
+                **({"keyscale": str(keyscale)} if str(keyscale or "").strip() else {}),
             },
             output_path,
             cancellation,
