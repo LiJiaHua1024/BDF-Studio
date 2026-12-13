@@ -629,3 +629,234 @@ def test_unwarped_inactive_arrangement_edges_keep_full_source_reextension_browse
         except subprocess.TimeoutExpired:
             server.kill()
             server.wait(timeout=5)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_unwarped_active_warp_arrangement_slip_is_bounded_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    data.mkdir(parents=True)
+    sr = 24000
+    t = np.arange(sr * 5) / sr
+    audio = (0.16 * np.sin(2 * np.pi * 260 * t)).astype(np.float32)
+    wav = data / "uploads" / "warp-arrangement-slip-source.wav"
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(wav, audio, sr)
+
+    project = Project(title="Warp arrangement slip QA")
+    track = project.add_track(Track(name="Interior Cropped Audio", type=TrackType.AUDIO, color="#e5a44f"))
+    track.clips.append(AudioClip(path=str(wav), start_ticks=0, offset_ticks=960, duration_ticks=960, label="interior-crop"))
+    clip = track.clips[0]
+    _, enable_output = set_clip_warp_enabled(project, clip, True, data / "uploads")
+    assert enable_output is None
+    assert clip.warp_active is True
+    assert clip.path == str(wav)
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    port = unused_port()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                errors = []
+                page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+                page.goto(base + "/?qa=warp-arrangement-slip", wait_until="networkidle")
+                page.wait_for_selector(".arrangement-view canvas", timeout=8000)
+                page.wait_for_timeout(1000)
+
+                arrangement = page.locator(".arrangement-view canvas")
+                box = arrangement.bounding_box()
+                assert box
+                # Shift-drag the upper body strip of the 960-tick clip two beats right.
+                # The complete 1s unwarped input/output graph is already visible, so
+                # truthful slip has nowhere to move.
+                start_x = box["x"] + 64 + 112
+                y = box["y"] + 24 + 12
+                page.keyboard.down("Shift")
+                try:
+                    page.mouse.move(start_x, y)
+                    page.mouse.down()
+                    page.mouse.move(start_x + 224, y, steps=7)
+                    page.mouse.up()
+                finally:
+                    page.keyboard.up("Shift")
+                page.wait_for_timeout(1000)
+
+                updated = project_clip(base, project.id)
+                assert (updated["start_ticks"], updated["offset_ticks"], updated["duration_ticks"]) == (0, 960, 960), (
+                    "unwarped active-warp arrangement slip must stay inside the already fully visible output graph; "
+                    f"got start={updated.get('start_ticks')} offset={updated.get('offset_ticks')} duration={updated.get('duration_ticks')}"
+                )
+                assert updated["path"] == str(wav), "a fully clamped slip must not render or rewrite media"
+                serious = [error for error in errors if "/api/events" not in error and "favicon" not in error]
+                assert serious == []
+            finally:
+                browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_unwarped_inactive_arrangement_slip_keeps_physical_source_behavior_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    data.mkdir(parents=True)
+    sr = 24000
+    t = np.arange(sr * 5) / sr
+    audio = (0.16 * np.sin(2 * np.pi * 260 * t)).astype(np.float32)
+    wav = data / "uploads" / "unwarped-arrangement-slip-source.wav"
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(wav, audio, sr)
+
+    project = Project(title="Unwarped arrangement slip QA")
+    track = project.add_track(Track(name="Cropped Audio", type=TrackType.AUDIO, color="#e5a44f"))
+    track.clips.append(AudioClip(path=str(wav), start_ticks=0, offset_ticks=960, duration_ticks=960, label="interior-crop"))
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    port = unused_port()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                errors = []
+                page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+                page.goto(base + "/?qa=unwarped-arrangement-slip", wait_until="networkidle")
+                page.wait_for_selector(".arrangement-view canvas", timeout=8000)
+                page.wait_for_timeout(1000)
+
+                arrangement = page.locator(".arrangement-view canvas")
+                box = arrangement.bounding_box()
+                assert box
+                start_x = box["x"] + 64 + 112
+                y = box["y"] + 24 + 12
+                page.keyboard.down("Shift")
+                try:
+                    page.mouse.move(start_x, y)
+                    page.mouse.down()
+                    page.mouse.move(start_x + 112, y, steps=5)
+                    page.mouse.up()
+                finally:
+                    page.keyboard.up("Shift")
+                page.wait_for_timeout(900)
+                updated = project_clip(base, project.id)
+                assert (updated["start_ticks"], updated["offset_ticks"], updated["duration_ticks"]) == (0, 1440, 960)
+                serious = [error for error in errors if "/api/events" not in error and "favicon" not in error]
+                assert serious == []
+            finally:
+                browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_unwarped_active_warp_arrangement_slip_inside_output_graph_still_moves_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    data.mkdir(parents=True)
+    sr = 24000
+    t = np.arange(sr * 5) / sr
+    audio = (0.16 * np.sin(2 * np.pi * 260 * t)).astype(np.float32)
+    wav = data / "uploads" / "warp-arrangement-positive-slip-source.wav"
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(wav, audio, sr)
+
+    project = Project(title="Warp arrangement positive slip QA")
+    track = project.add_track(Track(name="Interior Cropped Audio", type=TrackType.AUDIO, color="#e5a44f"))
+    track.clips.append(AudioClip(path=str(wav), start_ticks=0, offset_ticks=960, duration_ticks=960, label="interior-crop"))
+    clip = track.clips[0]
+    _, enable_output = set_clip_warp_enabled(project, clip, True, data / "uploads")
+    assert enable_output is None
+    # Enable warp on the 1s unwarped input, then crop the independent output window
+    # to its first half. That leaves exactly half a second of truthful slip room.
+    clip.duration_ticks = 480
+    assert clip.path == str(wav)
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    port = unused_port()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                errors = []
+                page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+                page.goto(base + "/?qa=warp-arrangement-positive-slip", wait_until="networkidle")
+                page.wait_for_selector(".arrangement-view canvas", timeout=8000)
+                page.wait_for_timeout(1000)
+
+                arrangement = page.locator(".arrangement-view canvas")
+                box = arrangement.bounding_box()
+                assert box
+                start_x = box["x"] + 64 + 56
+                y = box["y"] + 24 + 12
+                page.keyboard.down("Shift")
+                try:
+                    page.mouse.move(start_x, y)
+                    page.mouse.down()
+                    page.mouse.move(start_x + 112, y, steps=5)
+                    page.mouse.up()
+                finally:
+                    page.keyboard.up("Shift")
+                page.wait_for_timeout(900)
+                updated = project_clip(base, project.id)
+                assert (updated["start_ticks"], updated["offset_ticks"], updated["duration_ticks"]) == (0, 1440, 480)
+                assert updated["path"] == str(wav), "truthful output-crop slip must not render or rewrite media"
+                serious = [error for error in errors if "/api/events" not in error and "favicon" not in error]
+                assert serious == []
+            finally:
+                browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)

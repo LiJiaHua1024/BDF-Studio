@@ -2183,15 +2183,7 @@ export default function ArrangementView(props: Props) {
     if (edgeHit) {
       props.onSelectClip?.(edgeHit.clip)
       props.beginTransaction()
-      const originalOutputOffset = outputCropOffsetTicks(edgeHit.clip)
-      const originalVisibleSeconds = tickDurationSeconds(props.project, edgeHit.clip.start_ticks, clipDuration(edgeHit.clip))
-      const originalOutputGraphEndTicks = clipUsesUnwarpedWarpSource(edgeHit.clip)
-        ? Math.round(secondsToTicksFrom(
-          props.project,
-          edgeHit.clip.start_ticks - originalOutputOffset,
-          Math.max(0.02, unwarpedWarpOutputGraphEndSeconds(edgeHit.clip, originalVisibleSeconds)),
-        ))
-        : undefined
+      const dragGeometry = arrangementClipDragGeometry(edgeHit.clip)
       dragRef.current = {
         kind: edgeHit.edge === 'left' ? 'trim-left' : (event.shiftKey ? 'stretch-right' : 'trim-right'),
         trackId: track.id,
@@ -2201,8 +2193,8 @@ export default function ArrangementView(props: Props) {
         originalStart: edgeHit.clip.start_ticks,
         originalDuration: clipDuration(edgeHit.clip),
         originalOffset: edgeHit.clip.offset_ticks || 0,
-        originalOutputOffset,
-        originalOutputGraphEndTicks,
+        originalOutputOffset: dragGeometry.outputOffset,
+        originalOutputGraphEndTicks: dragGeometry.outputGraphEndTicks,
       }
       canvasRef.current?.setPointerCapture(event.pointerId)
       return
@@ -2243,6 +2235,7 @@ export default function ArrangementView(props: Props) {
         durationTicks: clipDuration(item.clip),
       }))
       props.beginTransaction()
+      const dragGeometry = arrangementClipDragGeometry(clip)
       dragRef.current = {
         kind: event.shiftKey && nextSelection.length === 1 ? 'slip' : 'clip',
         trackId: track.id,
@@ -2252,6 +2245,8 @@ export default function ArrangementView(props: Props) {
         originalStart: clip.start_ticks,
         originalDuration: clipDuration(clip),
         originalOffset: clip.offset_ticks || 0,
+        originalOutputOffset: dragGeometry.outputOffset,
+        originalOutputGraphEndTicks: dragGeometry.outputGraphEndTicks,
         clipOriginals,
         clipAssignments: Object.fromEntries(clipOriginals.map(item => [item.clipId, item.trackId])),
       }
@@ -2634,9 +2629,12 @@ export default function ArrangementView(props: Props) {
         const clip = track.clips.find(item => item.id === drag.clipId)
         if (!clip || drag.originalDuration === undefined || drag.originalOffset === undefined) return
         const waveform = waveforms[clip.path]
-        const sourceEndTicks = waveform ? Math.round(secondsToTicksFrom(props.project, drag.originalStart - drag.originalOffset, waveform.durationSeconds)) : Infinity
+        const outputOffset = drag.originalOutputOffset ?? drag.originalOffset
+        const sourceEndTicks = drag.originalOutputGraphEndTicks ?? (waveform ? Math.round(secondsToTicksFrom(props.project, drag.originalStart - outputOffset, waveform.durationSeconds)) : Infinity)
         const maxOffset = Math.max(0, sourceEndTicks - drag.originalDuration)
-        clip.offset_ticks = Math.max(0, Math.min(maxOffset, drag.originalOffset + deltaTicks))
+        const nextOutputOffset = Math.max(0, Math.min(maxOffset, outputOffset + deltaTicks))
+        const unwarpedBaseOffset = clipUsesUnwarpedWarpSource(clip) ? (((clip.warp_source as { offset_ticks?: number }).offset_ticks as number | undefined) || 0) : 0
+        clip.offset_ticks = unwarpedBaseOffset + nextOutputOffset
       } else if (drag.kind === 'trim-left' || drag.kind === 'trim-right' || drag.kind === 'stretch-right') {
         const clip = track.clips.find(item => item.id === drag.clipId)
         if (!clip || drag.originalDuration === undefined || drag.originalOffset === undefined) return
@@ -4144,6 +4142,17 @@ export default function ArrangementView(props: Props) {
   function unwarpedWarpOutputGraphEndSeconds(clip: AudioClip, visibleSeconds: number): number {
     const activeChain = (clip.warp_markers || []).length >= 2 ? warpMarkersFor(clip, visibleSeconds) : []
     return activeChain.length ? activeChain[activeChain.length - 1].target_seconds : warpInputSeconds(clip, visibleSeconds)
+  }
+
+  function arrangementClipDragGeometry(clip: AudioClip): { outputOffset: number; outputGraphEndTicks?: number } {
+    const outputOffset = outputCropOffsetTicks(clip)
+    const visibleSeconds = tickDurationSeconds(props.project, clip.start_ticks, clipDuration(clip))
+    return {
+      outputOffset,
+      outputGraphEndTicks: clipUsesUnwarpedWarpSource(clip)
+        ? Math.round(secondsToTicksFrom(props.project, clip.start_ticks - outputOffset, Math.max(0.02, unwarpedWarpOutputGraphEndSeconds(clip, visibleSeconds))))
+        : undefined,
+    }
   }
 
   function unwarpedWarpSourceOffsetSeconds(clip: AudioClip): number {
