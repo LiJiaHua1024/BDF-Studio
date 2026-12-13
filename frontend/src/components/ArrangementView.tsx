@@ -4453,6 +4453,12 @@ export default function ArrangementView(props: Props) {
     const originalVisibleSeconds = Math.max(0.001, tickDurationSeconds(props.project, originalStart, originalDuration))
     const originalEndSeconds = originalOffsetSeconds + originalVisibleSeconds
     const initialEdgeSeconds = edge === 'start' ? originalOffsetSeconds : originalEndSeconds
+    const usesUnwarpedWarpSource = Boolean(clip.warp_active && clip.warp_source && clip.path === (clip.warp_source as { path?: string }).path)
+    const activeWarpOutputChain = usesUnwarpedWarpSource && (clip.warp_markers || []).length >= 2 ? warpMarkersFor(clip, originalVisibleSeconds) : []
+    const unwarpedWarpGraphEndSeconds = activeWarpOutputChain.length
+      ? activeWarpOutputChain[activeWarpOutputChain.length - 1].target_seconds
+      : warpInputSeconds(clip, originalVisibleSeconds)
+    const endTrimLimitSeconds = usesUnwarpedWarpSource ? Math.max(0.02, unwarpedWarpGraphEndSeconds) : waveform.durationSeconds
     const initialClientX = event.clientX
     props.beginTransaction()
     const applyAt = (clientX: number) => {
@@ -4471,9 +4477,9 @@ export default function ArrangementView(props: Props) {
           targetClip.offset_ticks = unwarpedBaseOffset + originalOffset + delta
           targetClip.duration_ticks = originalDuration - delta
         } else {
-          const boundedTime = Math.max(originalOffsetSeconds + 0.02, Math.min(waveform.durationSeconds, editorTime))
+          const boundedTime = Math.max(originalOffsetSeconds + 0.02, Math.min(endTrimLimitSeconds, editorTime))
           const visibleTarget = boundedTime - originalOffsetSeconds
-          const maximumTicks = Math.max(minimumTicks, Math.round(secondsToTicksFrom(project, originalStart, Math.max(0.02, waveform.durationSeconds - originalOffsetSeconds))))
+          const maximumTicks = Math.max(minimumTicks, Math.round(secondsToTicksFrom(project, originalStart, Math.max(0.02, endTrimLimitSeconds - originalOffsetSeconds))))
           targetClip.duration_ticks = Math.max(minimumTicks, Math.min(maximumTicks, Math.round(secondsToTicksFrom(project, originalStart, visibleTarget))))
         }
       }, true, true)

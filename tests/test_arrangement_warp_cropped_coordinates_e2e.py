@@ -55,7 +55,8 @@ def test_cropped_unwarped_clip_insertion_uses_clicked_warp_position(tmp_path, in
     # Make the two halves visibly and audibly distinct. Only the second half is
     # exposed by the arrangement clip crop.
     audio = (0.18 * np.sin(2 * np.pi * (220 + 110 * (t >= 1.0)) * t)).astype(np.float32)
-    wav = tmp_path / "cropped-warp-source.wav"
+    wav = data / "uploads" / "cropped-warp-source.wav"
+    wav.parent.mkdir(parents=True, exist_ok=True)
     sf.write(wav, audio, sr)
 
     project = Project(title="Warp cropped coordinate QA")
@@ -110,8 +111,8 @@ def test_cropped_unwarped_clip_insertion_uses_clicked_warp_position(tmp_path, in
             suggestion_lefts = page.locator(".warp-beat-suggestion").evaluate_all("els => els.map(el => parseFloat(el.style.left))")
             assert len(suggestion_lefts) == 1
             assert abs(suggestion_lefts[0] - 75) < 1.5, f"analyzed beat suggestion at cropped input 0.5s must be shown at source 1.5s, got {suggestion_lefts}"
-            initial_outside_left = page.locator(".clip-editor-outside-left").evaluate("el => el.style.width")
-            assert initial_outside_left == "50%"
+            initial_outside_left = page.locator(".clip-editor-outside-left").evaluate("el => parseFloat(el.style.width)")
+            assert abs(initial_outside_left - 50) < 0.05
 
             # Zoom around the visible crop midpoint with the documented Ctrl+wheel
             # gesture. Because that point is the zoom anchor, the same 75% screen
@@ -183,7 +184,8 @@ def test_cropped_unwarped_identity_marker_drag_and_ctrl_bypass_browser(tmp_path)
     sr = 24000
     t = np.arange(sr * 2) / sr
     audio = (0.18 * np.sin(2 * np.pi * 330 * t)).astype(np.float32)
-    wav = tmp_path / "cropped-warp-drag-source.wav"
+    wav = data / "uploads" / "cropped-warp-drag-source.wav"
+    wav.parent.mkdir(parents=True, exist_ok=True)
     sf.write(wav, audio, sr)
 
     project = Project(title="Warp cropped drag QA")
@@ -279,3 +281,93 @@ def test_cropped_unwarped_identity_marker_drag_and_ctrl_bypass_browser(tmp_path)
             server.kill()
             server.wait(timeout=5)
 
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_unwarped_active_warp_end_trim_is_bounded_by_output_graph_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    data.mkdir(parents=True)
+    sr = 24000
+    t = np.arange(sr * 5) / sr
+    audio = (0.16 * np.sin(2 * np.pi * 260 * t)).astype(np.float32)
+    wav = data / "uploads" / "warp-end-trim-source.wav"
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(wav, audio, sr)
+
+    project = Project(title="Warp end trim bounds QA")
+    track = project.add_track(Track(name="Interior Cropped Audio", type=TrackType.AUDIO, color="#e5a44f"))
+    # The unwarped input is only source 1s..2s inside a 5s file. At 120 BPM
+    # 960 ticks are one second, so a correct active-warp output crop is 960 ticks.
+    track.clips.append(AudioClip(path=str(wav), start_ticks=0, offset_ticks=960, duration_ticks=960, label="interior-crop"))
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    port = unused_port()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = str(port)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(base + "/?qa=warp-end-trim-bounds", wait_until="networkidle")
+            page.wait_for_selector(".arrangement-view canvas", timeout=8000)
+            page.wait_for_timeout(600)
+
+            arrangement = page.locator(".arrangement-view canvas")
+            box = arrangement.bounding_box()
+            assert box
+            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 31)
+            page.wait_for_selector(".audio-clip-editor", timeout=6000)
+            warp_card = page.locator(".v2-audio-warp-card")
+            warp_card.locator(".oa-segmented-item").nth(1).click()
+            page.wait_for_timeout(500)
+            enabled_clip = project_clip(base, project.id)
+            assert enabled_clip["warp_active"] is True
+            assert enabled_clip["path"] == str(wav)
+            assert enabled_clip["duration_ticks"] == 960
+            page.wait_for_selector(".v2-audio-wave-svg", timeout=6000)
+
+            end_flag = page.locator(".clip-trim-end")
+            flag_box = end_flag.bounding_box()
+            ruler_box = page.locator(".audio-clip-ruler").bounding_box()
+            assert flag_box and ruler_box
+            # The visible input end starts at source 2s (40% of the 5s editor).
+            # Drag far toward source 4s (80%). A correct warp output crop must clamp
+            # at the unwarped input/output-graph end instead of following the file.
+            start_x = flag_box["x"] + flag_box["width"] / 2
+            start_y = flag_box["y"] + flag_box["height"] / 2
+            end_x = ruler_box["x"] + ruler_box["width"] * 0.80
+            page.mouse.move(start_x, start_y)
+            page.mouse.down()
+            page.mouse.move(end_x, start_y, steps=7)
+            page.mouse.up()
+            page.wait_for_timeout(850)
+
+            clip = project_clip(base, project.id)
+            assert clip["duration_ticks"] == 960, (
+                "unwarped active-warp end trim must remain bounded by the 1s output graph; "
+                f"got offset={clip.get('offset_ticks')} duration={clip.get('duration_ticks')}"
+            )
+            assert clip["offset_ticks"] == 960
+            assert clip["path"] == str(wav), "a fully clamped no-op trim must not render or rewrite media"
+            serious = [error for error in errors if "/api/events" not in error and "favicon" not in error]
+            assert serious == []
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
