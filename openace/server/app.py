@@ -1081,6 +1081,15 @@ def publish_project(project: Project) -> None:
     event_bus.publish("project_updated", {"project_id": project.id, "project": project.model_dump(mode="json")})
 
 
+def publish_sound_pool_update(project_id: str, action: str, entry: dict[str, Any] | None = None, entry_id: str = "") -> None:
+    event_bus.publish("sound_pool", {
+        "project_id": project_id,
+        "action": action,
+        "entry": entry,
+        "entry_id": entry_id or str((entry or {}).get("id") or ""),
+    })
+
+
 @app.post("/api/internal/project-updated")
 def internal_project_updated(payload: dict[str, Any]):
     # Local first-party processes (CLI/MCP) use this loopback notification so external
@@ -1088,6 +1097,17 @@ def internal_project_updated(payload: dict[str, Any]):
     # loopback by default; exposing it publicly is an operator-level network decision.
     project = Project.model_validate(payload)
     publish_project(project)
+    return {"ok": True}
+
+
+@app.post("/api/internal/sound-pool-updated")
+def internal_sound_pool_updated(payload: dict[str, Any]):
+    project_id = str(payload.get("project_id") or "")
+    if not project_id:
+        raise HTTPException(400, "project_id is required")
+    action = str(payload.get("action") or "updated")
+    entry = payload.get("entry") if isinstance(payload.get("entry"), dict) else None
+    publish_sound_pool_update(project_id, action, entry, str(payload.get("entry_id") or ""))
     return {"ok": True}
 
 
@@ -4195,6 +4215,7 @@ def rename_sound_pool_entry(project_id: str, entry_id: str, payload: SoundPoolRe
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    publish_sound_pool_update(project_id, "renamed", entry)
     return {"entry": entry}
 
 
@@ -4206,6 +4227,7 @@ def delete_sound_pool_entry_endpoint(project_id: str, entry_id: str) -> dict[str
         delete_pool_entry(pool_root(DATA, project_id), entry_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+    publish_sound_pool_update(project_id, "deleted", entry_id=entry_id)
     return {"deleted": True}
 
 

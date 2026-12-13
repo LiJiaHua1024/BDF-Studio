@@ -303,6 +303,16 @@ def notify_project_deleted(project_id: str) -> None:
         pass
 
 
+def notify_sound_pool(payload: dict) -> None:
+    try:
+        import urllib.request
+        body = json.dumps(payload).encode("utf-8")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/sound-pool-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
 def notify_media(media: dict, action: str) -> None:
     try:
         import urllib.request
@@ -1196,6 +1206,7 @@ def cmd_rename_sound_pool_entry(args) -> None:
     store, _ = services()
     project = store.get(args.project)
     entry = rename_pool_entry(pool_root(DATA, project.id), args.entry, args.name)
+    notify_sound_pool({"project_id": project.id, "action": "renamed", "entry": entry, "entry_id": entry["id"]})
     emit({"entry": entry})
 
 
@@ -1203,6 +1214,7 @@ def cmd_delete_sound_pool_entry(args) -> None:
     store, _ = services()
     project = store.get(args.project)
     delete_pool_entry(pool_root(DATA, project.id), args.entry)
+    notify_sound_pool({"project_id": project.id, "action": "deleted", "entry_id": args.entry})
     emit({"deleted": True})
 
 

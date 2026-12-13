@@ -1016,6 +1016,7 @@ export default function App() {
   const metronomeSession = useRef(0)
   metronomeEnabledRef.current = metronomeEnabled
   const [jobs, setJobs] = useState<RenderJob[]>([])
+  const [soundPoolSyncVersion, setSoundPoolSyncVersion] = useState(0)
   const [addLayerPanelOpen, setAddLayerPanelOpen] = useState(false)
   const [enhancerPanelOpen, setEnhancerPanelOpen] = useState(false)
   const [addLayerAudition, setAddLayerAuditionState] = useState<AddLayerAuditionPlayback | null>(null)
@@ -1392,6 +1393,14 @@ export default function App() {
             setSelectedTrackId(next.tracks[0]?.id)
             setPast([]); setFuture([]); setPlayheadTicks(0); setClipEditorAnchorTicks(0)
           })()
+        }
+      } catch {}
+    })
+    source.addEventListener('sound_pool', event => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data)
+        if (data.payload?.project_id && data.payload.project_id === projectRef.current?.id) {
+          setSoundPoolSyncVersion(count => count + 1)
         }
       } catch {}
     })
@@ -4960,6 +4969,7 @@ export default function App() {
               track={selectedTrack}
               playheadTicks={coarsePlayheadTicks}
               jobs={jobs}
+              soundPoolSyncVersion={soundPoolSyncVersion}
               repaintRange={repaintRange}
               onRepaintRange={setRepaintRange}
               sourceAudio={sourceAudio}

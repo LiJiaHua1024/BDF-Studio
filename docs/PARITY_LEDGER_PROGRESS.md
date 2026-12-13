@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-031 implementation specification — sound-pool agent mutations do not invalidate open panels (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and SSE synchronization.
+
+**Observed defect.** After M6-030, CLI/MCP can rename and delete sound-pool entries, and REST already exposed those atoms. Neither surface emits any sound-pool synchronization event, and the browser SoundPool only refreshes after local actions or locally observed completed generation jobs. If an external agent or another client renames/deletes an entry, an already-open panel keeps displaying the stale row/name indefinitely. This violates the M6 requirement that agent-facing core operations synchronize the workstation through SSE rather than only mutating durable state.
+
+**Expected bounded behavior.** REST, CLI, and MCP rename/delete mutations publish a bounded `sound_pool` SSE event carrying the project id, action, and affected entry/entry id. The open production browser listens on the existing `/api/events` channel and invalidates the SoundPool for the current project without reload. Placement continues to synchronize through project/media events because it does not mutate pool metadata. This slice covers explicit rename/delete invalidation only; sound generation completion already has render-job synchronization in server-driven operation, and the broader cross-process job-feed boundary remains documented separately.
+
+**Failing-first evidence plan.** Add a production-browser regression that seeds a real sound-pool entry, opens the AI panel, renames the entry through an external HTTP client rather than the panel, and requires the visible row to update without reload; then deletes the same entry through the real `openace-tool` CLI process and requires the row to disappear without reload. Before repair the row remains stale after external rename, failing on the no-reload synchronization assertion.
+
+**Fix / validation / rollback.** Add one internal sound-pool notification loopback plus direct REST publishing, thin CLI/MCP best-effort notification helpers, and a small App/RenderPanel/SoundPool refresh-token path. Do not change pool persistence, placement, generation, audition, or project/media events. Validate focused production-browser evidence, frontend Node/TypeScript/build gates, CLI/MCP and M4.3 regressions, Ruff, diff hygiene, and artifact cleanliness. Rollback is the event/publisher/frontend/test/ledger diff.
+
 ## M6-030 implementation specification — CLI/MCP cannot operate the sound history pool (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, and truthful error visibility.
@@ -1476,6 +1488,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This closes sound-pool lifecycle/reuse agent availability. Browser audition and drag-and-drop remain UI-only; cloud/community sound libraries remain absent. Placement emits project/media synchronization, but rename/delete do not yet have a dedicated sound-pool SSE invalidation channel for already-open panels; that is a separate bounded sync question rather than hidden completion. Validation is local CLI/MCP process evidence rather than an external third-party automation agent.
 
+## M6-031 completion evidence — sound-pool external mutations invalidate open panels (2026-12-14)
+
+**Failure-first evidence.** The new production-browser regression opened the real AI panel with a seeded pool row, renamed that row through an external HTTP client rather than the panel, and initially timed out exactly on `external REST rename did not invalidate the open sound pool panel` while the visible row remained stale.
+
+**Implemented fix.** FastAPI now publishes a bounded `sound_pool` SSE event after successful REST rename/delete mutations. CLI and MCP rename/delete atoms forward the same action through a loopback `/api/internal/sound-pool-updated` notification when a workstation server is running. The main window listens on `/api/events` and increments a current-project sound-pool sync token, which propagates through RenderPanel into SoundPool's existing refresh path. No pool persistence, placement, generation, audition, project, or media semantics changed.
+
+**Validation.** The focused production-browser `tests/test_sound_pool_sync_e2e.py` passed: external REST rename updated the visible row without reload, then real `openace-tool delete-sound-pool-entry` removed the row without reload and the browser console remained clean. Backend regression `tests/test_m43_generators_library.py tests/test_cli_editing.py tests/test_mcp_stdio.py tests/test_mcp_http.py tests/test_soulx_cli_contract.py` passed **41/41**. Existing production-browser `tests/test_m43_generators_e2e.py` passed **1/1** on the final build. Frontend Node suite passed **104/104**, TypeScript/production Vite build passed (`dist/assets/index-dWoEI1j7.js`). Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This slice covers explicit rename/delete invalidation. Server-driven sound generation already synchronizes through the render-job feed; CLI/MCP-generated sounds remain subject to the documented cross-process job-feed boundary even though arrangement/project state is notified. Browser evidence is Linux Chromium/fake-native desktop scope, not physical Windows WebView2.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete.

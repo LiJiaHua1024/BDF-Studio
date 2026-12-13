@@ -20,6 +20,7 @@ interface Props {
   track?: Track
   playheadTicks: number
   jobs: RenderJob[]
+  soundPoolSyncVersion?: number
   repaintRange: { start: number; end: number }
   onRepaintRange(range: { start: number; end: number }): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
@@ -2149,7 +2150,7 @@ function RenderPanel(props: Props) {
           playheadTicks={props.playheadTicks}
           selectionStartTicks={layerTimeSelection ? soundPositionTicks : null}
           selectedAudioTrackId={props.track && (props.track.type === 'audio' || props.track.type === 'accompaniment') ? props.track.id : undefined}
-          refreshToken={soundPoolRefresh}
+          refreshToken={soundPoolRefresh + (props.soundPoolSyncVersion || 0)}
         />
         <div className="add-layer-panel speech-generator-panel">
           <div className="inspire-me-title">{t('Speech Generator')} <span>{t('bounded local Piper neural TTS')}</span></div>

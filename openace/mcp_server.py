@@ -311,6 +311,16 @@ def notify_project_deleted(project_id: str) -> None:
         pass
 
 
+def notify_sound_pool(payload: dict) -> None:
+    try:
+        import urllib.request
+        body = json.dumps(payload).encode("utf-8")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/sound-pool-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
 def notify_media(media: dict, action: str) -> None:
     try:
         import urllib.request
@@ -1298,6 +1308,7 @@ def rename_sound_pool_entry(project_id: str, entry_id: str, name: str) -> str:
     """Rename one durable Sound Generator history entry with bounded validation."""
     project = store.get(project_id)
     entry = rename_pool_entry(pool_root(DATA, project.id), entry_id, name)
+    notify_sound_pool({"project_id": project.id, "action": "renamed", "entry": entry, "entry_id": entry["id"]})
     return json.dumps({"entry": entry}, ensure_ascii=False)
 
 
@@ -1305,6 +1316,7 @@ def delete_sound_pool_entry(project_id: str, entry_id: str) -> str:
     """Delete one Sound Generator history entry without affecting arrangement clips already copied into uploads."""
     project = store.get(project_id)
     delete_pool_entry(pool_root(DATA, project.id), entry_id)
+    notify_sound_pool({"project_id": project.id, "action": "deleted", "entry_id": entry_id})
     return json.dumps({"deleted": True}, ensure_ascii=False)
 
 
