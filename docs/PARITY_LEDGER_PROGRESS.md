@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-024 implementation specification — failed subwindow close is persisted as if it succeeded (2026-12-14)
+
+**Dimension.** M6 dimension 9: desktop WebView error recovery and persisted subwindow state truthfulness.
+
+**Observed defect.** `DesktopWindowManager.close_window` removes the child from `_subwindows`/`_subwindow_urls` and records `open: false` before calling native `destroy()`. It then swallows every `destroy()` exception and still returns `ok: true`. A transient native close failure therefore leaves the real window visible while the desktop shell forgets it and persisted state says it is closed. On the next launch that still-visible-at-failure window is not restored or managed, and a repeated close/open request can no longer address the original native object. The main-window close path already treats confirmed-close failure as recoverable; subwindows do not have the same truthful boundary.
+
+**Expected bounded behavior.** A subwindow may be removed from the manager and persisted as closed only after its native close call succeeds (or after the real native `closed` event independently confirms teardown). If `destroy()` raises, the manager must retain/re-register the child, keep persisted `open` true, publish the unchanged window set, and return `ok: false` with a bounded error string rather than claiming success. Normal successful close, user-initiated close events, shutdown preservation of open subwindows, geometry persistence, and browser-popup behavior must remain unchanged.
+
+**Failing-first evidence plan.** Add a fake-pywebview regression whose child `destroy()` raises once. Before repair `close_window("mixer")` returns `ok: true`, removes `mixer` from open windows, and persists `open: false`. The regression must fail on those exact truthful-state assertions. After repair it must preserve the manager/persisted open state, expose the failure, then allow a later successful close to remove the window normally.
+
+**Fix / validation / rollback.** Reorder the close transaction so removal/persisted-closed state happens only after a successful close call, while retaining synchronous native `closed`-event handling as an independent confirmation path. Do not change shutdown semantics, main-window dirty-close protection, subwindow project association sync, geometry restoration, or frontend popup fallback behavior. Validate the focused fake-native regression, desktop shell/state/API regressions, focused desktop browser regressions, frontend static gates if frontend code changes, Ruff, diff hygiene, and artifact cleanliness. Rollback is the bounded manager/test/ledger diff.
+
 ## M6-023 implementation specification — rapid subwindow project switches can be overwritten by stale async loads (2026-12-14)
 
 **Dimension.** M6 dimension 9: desktop WebView main/sub-window linkage and multi-window project synchronization.
@@ -1322,6 +1334,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This proves renderer-side adoption ordering in Chromium against a controlled delay server; it does not physically verify Windows WebView2 message ordering. Stale network requests are intentionally allowed to finish rather than being aborted, but they no longer mutate user-visible or persisted state. The fix does not attempt to merge user edits made in a subwindow while a project switch is already in flight.
 
+## M6-024 completion evidence — failed subwindow close no longer poisons persisted window state (2026-12-14)
+
+**Failure-first evidence.** The focused fake-native regression made Mixer child `destroy()` raise `RuntimeError("native destroy unavailable")`. Before repair `DesktopWindowManager.close_window("mixer")` still returned `ok: true`; it had already removed the child from the manager and written `open: false`, so the regression failed immediately on `assert failed["ok"] is False`.
+
+**Implemented fix.** Subwindow close is now a bounded transaction. The manager captures final geometry, invokes native close while the child is still registered, and only after success—or after the real native closed event has independently removed the child—removes the manager/url entries, untracks geometry, and persists `open: false`. If the close call raises while the child remains managed, the child stays registered, persisted state is restored/kept `open: true`, the unchanged window set is published, and the result is `ok: false` with a bounded native error string. A later retry can therefore close the same native object normally. User-initiated close events, successful close semantics, shutdown-time preservation of open windows, geometry restoration, dirty-close protection, project association sync, and browser popup behavior are unchanged.
+
+**Validation.** The focused failure/retry regression passed, including a second successful close that removed Mixer and persisted `open: false`. The concentrated desktop backend suite `tests/test_desktop_state.py` plus `tests/test_desktop_shell.py` passed **45/45**. The existing `tests/test_desktop_chrome_e2e.py` production-browser file passed **8/8**. No frontend product code changed. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** This is fake-pywebview plus Linux Chromium evidence, not a new physical Windows WebView2 close-failure injection. Some native backends can theoretically raise after asynchronous teardown has already begun; in that case the real `closed` event remains the authoritative reconciliation path. `close_all_subwindows(shutdown=True)` intentionally retains the prior best-effort shutdown semantics and is not redefined by this item.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete.

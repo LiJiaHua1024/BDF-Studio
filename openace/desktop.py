@@ -1504,20 +1504,61 @@ class DesktopWindowManager:
     def close_window(self, kind: str) -> dict[str, Any]:
         normalized = str(kind or "").strip().lower()
         with self._lock:
-            child = self._subwindows.pop(normalized, None)
-            self._subwindow_urls.pop(normalized, None)
-        if child is not None:
-            self._record_tracked_window(normalized, child)
+            child = self._subwindows.get(normalized)
+        if child is None:
+            self._publish_windows()
+            return {"ok": True, "kind": normalized, "closed": False, "open_windows": self.open_kinds()}
+
+        self._record_tracked_window(normalized, child)
+        destroy = getattr(child, "destroy", None)
+        if not callable(destroy):
+            self._publish_windows()
+            return {
+                "ok": False,
+                "kind": normalized,
+                "closed": False,
+                "error": "native subwindow does not support close",
+                "open_windows": self.open_kinds(),
+            }
+
+        close_error: Exception | None = None
+        try:
+            destroy()
+        except Exception as exc:
+            close_error = exc
+
+        if close_error is not None:
+            with self._lock:
+                still_managed = self._subwindows.get(normalized) is child
+            if still_managed:
+                if self._state_store is not None:
+                    self._state_store.record_subwindow_open(normalized, True)
+                self._publish_windows()
+                return {
+                    "ok": False,
+                    "kind": normalized,
+                    "closed": False,
+                    "error": str(close_error)[:240] or close_error.__class__.__name__,
+                    "open_windows": self.open_kinds(),
+                }
+
+        with self._lock:
+            current = self._subwindows.get(normalized)
+            if current is child:
+                self._subwindows.pop(normalized, None)
+                self._subwindow_urls.pop(normalized, None)
+                removed = True
+            elif current is None:
+                self._subwindow_urls.pop(normalized, None)
+                removed = True
+            else:
+                removed = False
+        if removed:
             self._untrack_window(child)
             if self._state_store is not None:
                 self._state_store.record_subwindow_open(normalized, False)
-        if child is not None and hasattr(child, "destroy"):
-            try:
-                child.destroy()
-            except Exception:
-                pass
         self._publish_windows()
-        return {"ok": True, "kind": normalized, "closed": child is not None, "open_windows": self.open_kinds()}
+        return {"ok": True, "kind": normalized, "closed": removed, "open_windows": self.open_kinds()}
 
     def close_all_subwindows(self, *, shutdown: bool = False) -> None:
         if shutdown:

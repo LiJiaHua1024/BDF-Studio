@@ -204,6 +204,46 @@ def test_desktop_window_manager_lifecycle_and_single_instance():
     assert any(event_type == "desktop_windows" for event_type, _payload in published)
 
 
+def test_failed_subwindow_close_preserves_manager_and_persisted_state(tmp_path):
+    state_path = tmp_path / "desktop_state.json"
+    state_store = DesktopStateStore(state_path, debounce_seconds=0)
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager(
+        "http://127.0.0.1:8787",
+        EventBus(),
+        webview_module=fake_wv,
+        state_store=state_store,
+    )
+    try:
+        assert manager.open_window("mixer", project_id="proj_1")["created"] is True
+        child = fake_wv.created[-1]
+        working_destroy = child.destroy
+
+        def failing_destroy():
+            raise RuntimeError("native destroy unavailable")
+
+        child.destroy = failing_destroy
+        failed = manager.close_window("mixer")
+        assert failed["ok"] is False
+        assert failed["closed"] is False
+        assert "native destroy unavailable" in failed["error"]
+        assert manager.open_kinds() == ["mixer"]
+        assert child.destroyed == 0
+        payload = json.loads(state_path.read_text(encoding="utf-8"))
+        assert payload["subwindows"]["mixer"]["open"] is True
+
+        child.destroy = working_destroy
+        closed = manager.close_window("mixer")
+        assert closed["ok"] is True
+        assert closed["closed"] is True
+        assert child.destroyed == 1
+        assert manager.open_kinds() == []
+        payload = json.loads(state_path.read_text(encoding="utf-8"))
+        assert payload["subwindows"]["mixer"]["open"] is False
+    finally:
+        state_store.close()
+
+
 def test_frameless_window_manager_chrome_contract_and_current_window_controls():
     fake_wv = _FakeWebViewModule()
     manager = desktop.DesktopWindowManager(
