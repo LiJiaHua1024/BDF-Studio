@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-028 implementation specification — CLI/MCP cannot manage mixer buses (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, and truthful error visibility.
+
+**Observed defect.** The production REST/UI mixer supports mixer-bus creation, validated patching, deletion with reference cleanup, nested bus topology, and bus insert effects. The earlier routing ledger explicitly deferred full CLI/MCP routing command parity. That deferral is now a concrete parity gap: `openace-cli` has no `create-bus`/`update-bus`/`delete-bus` commands and the MCP tool list has no corresponding bus lifecycle tools. An automation agent can route a track only if a bus already exists, but cannot create or safely retire that bus through the advertised agent surfaces. Bus effects are already owner-unified when given a bus id; the missing lifecycle surface is the blocker.
+
+**Expected bounded behavior.** CLI and MCP must expose the same validated bus lifecycle core as REST: create a bus with optional name/color, patch only supported finite routing/mixer fields atomically, delete a bus while cleaning direct-output/send references, and publish normal project-update notifications. Validation failures such as cycles, missing targets, bad colors, out-of-range volume/pan, unknown fields, or missing buses must be truthful nonzero CLI errors/MCP tool errors and must not partially mutate the project. This slice does not redesign sends, add routing-automation lanes, or change audio topology semantics.
+
+**Failing-first evidence plan.** Add CLI and MCP regressions that create two buses, route a track/bus through them, reject a cyclic reverse edge without mutation, and delete a referenced bus while verifying cleanup. Before repair the CLI parser rejects `create-bus` as an unknown command and the MCP tool list omits `create_bus`, so the tests fail on surface availability before any lifecycle assertion.
+
+**Fix / validation / rollback.** Reuse `openace.core.editing.create_bus/update_bus/delete_bus` directly in thin CLI/MCP adapters; do not duplicate validation logic or weaken routing invariants. Validate focused CLI/MCP tests, existing bus routing/API/audio tests, broader CLI/MCP smoke tests, Ruff, diff hygiene, and artifact cleanliness. Rollback is the thin adapter/parser/tool-registration/test/ledger diff.
+
 ## M6-027 implementation specification — newly opened subwindows miss the current paused transport snapshot (2026-12-14)
 
 **Dimension.** M6 dimension 9: desktop WebView main/sub-window transport linkage.
@@ -1410,6 +1422,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** Snapshot synchronization is same-origin BroadcastChannel behavior in Chromium/fake-native desktop evidence, not a physical Windows WebView2 multi-window pass. The snapshot is deliberately not persisted; during ongoing playback, subwindows still depend on subsequent live transport broadcasts for continuous motion. It does not synchronize arbitrary main-window undo/history state, which remains local to each editing surface.
 
+## M6-028 completion evidence — CLI/MCP mixer-bus lifecycle parity (2026-12-14)
+
+**Failure-first evidence.** Before repair the new CLI regression failed at surface availability because argparse rejected `create-bus` as an unknown command. The new MCP stdio regression likewise failed because the real tool list omitted `create_bus`, `update_bus`, and `delete_bus`.
+
+**Implemented fix.** CLI now exposes `create-bus`, `update-bus`, and `delete-bus`; MCP exposes corresponding `create_bus`, `update_bus`, and `delete_bus` tools. Both surfaces are thin adapters over the same `openace.core.editing.create_bus/update_bus/delete_bus` validation core used by REST. Create supports optional name/color; patch remains limited to the validated bus field set; delete returns the updated project so agents can observe direct-output/send cleanup. Existing owner-unified effect commands now truthfully document that their target may be a track/bus id or master. No routing DAG, audio-render, send, bus-effect, or REST semantics changed.
+
+**Validation.** The focused CLI lifecycle regression passed: two buses were created, a track and upstream bus were routed, a cyclic reverse edge exited nonzero with a truthful `ValueError` payload and left the downstream bus unchanged, and deleting the referenced bus cleaned the track output in the returned and durable project. The focused MCP stdio regression passed the same lifecycle plus `isError` cycle visibility. Regression batch `tests/test_bus_routing.py tests/test_cli_editing.py tests/test_mcp_stdio.py tests/test_mcp_http.py tests/test_soulx_cli_contract.py` passed **36/36**. Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No frontend product code changed.
+
+**Remaining truth boundary.** This closes bus lifecycle parity only. It does not claim every CLI/MCP command has byte-identical arguments or output shape with REST, does not add routing automation, and does not alter the documented cross-process render-job visibility boundary. Validation is local CLI/MCP process evidence rather than an external third-party automation agent.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete.

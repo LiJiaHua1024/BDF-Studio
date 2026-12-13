@@ -825,6 +825,30 @@ def cmd_update_track(args) -> None:
     emit(track.model_dump(mode="json"))
 
 
+def cmd_create_bus(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    bus = editing.create_bus(project, args.name or None, args.color or None)
+    save_and_notify(store, project)
+    emit(bus.model_dump(mode="json"))
+
+
+def cmd_update_bus(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    bus = editing.update_bus(project, args.bus, json_payload(args.patch_json))
+    save_and_notify(store, project)
+    emit(bus.model_dump(mode="json"))
+
+
+def cmd_delete_bus(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    editing.delete_bus(project, args.bus)
+    save_and_notify(store, project)
+    emit({"deleted": True, "bus": args.bus, "project": project.model_dump(mode="json")})
+
+
 def _effect_target(args) -> str | None:
     return None if str(args.target).lower() == "master" else args.target
 
@@ -2305,22 +2329,39 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("patch_json")
     p.set_defaults(func=cmd_update_track)
 
+    p = sub.add_parser("create-bus")
+    p.add_argument("project")
+    p.add_argument("--name", default=None)
+    p.add_argument("--color", default=None)
+    p.set_defaults(func=cmd_create_bus)
+
+    p = sub.add_parser("update-bus")
+    p.add_argument("project")
+    p.add_argument("bus")
+    p.add_argument("patch_json")
+    p.set_defaults(func=cmd_update_bus)
+
+    p = sub.add_parser("delete-bus")
+    p.add_argument("project")
+    p.add_argument("bus")
+    p.set_defaults(func=cmd_delete_bus)
+
     p = sub.add_parser("add-effect")
     p.add_argument("project")
-    p.add_argument("target", help="track id or master")
+    p.add_argument("target", help="track/bus id or master")
     p.add_argument("--type", default="eq3", choices=["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"])
     p.set_defaults(func=cmd_add_effect)
 
     p = sub.add_parser("update-effect")
     p.add_argument("project")
-    p.add_argument("target", help="track id or master")
+    p.add_argument("target", help="track/bus id or master")
     p.add_argument("effect")
     p.add_argument("patch_json")
     p.set_defaults(func=cmd_update_effect)
 
     p = sub.add_parser("delete-effect")
     p.add_argument("project")
-    p.add_argument("target", help="track id or master")
+    p.add_argument("target", help="track/bus id or master")
     p.add_argument("effect")
     p.set_defaults(func=cmd_delete_effect)
 
@@ -2334,14 +2375,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("save-fx-chain")
     p.add_argument("project")
-    p.add_argument("target", help="track id or master")
+    p.add_argument("target", help="track/bus id or master")
     p.add_argument("name")
     p.add_argument("--effect-ids", help="comma-separated selected effect ids; defaults to whole chain")
     p.set_defaults(func=cmd_save_fx_chain)
 
     p = sub.add_parser("apply-fx-chain")
     p.add_argument("project")
-    p.add_argument("target", help="track id or master")
+    p.add_argument("target", help="track/bus id or master")
     p.add_argument("chain")
     p.set_defaults(func=cmd_apply_fx_chain)
 

@@ -13,17 +13,21 @@ from openace.core.models import Project, Track
 from openace.core.project_store import ProjectStore
 
 
-def run_cli(tmp_path, *args):
+def run_cli_raw(tmp_path, *args):
     env = os.environ.copy()
     env["OPENACE_DATA_DIR"] = str(tmp_path)
     env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    result = subprocess.run(
+    return subprocess.run(
         [sys.executable, "-m", "openace.cli", *args],
         cwd=os.getcwd(),
         env=env,
         encoding="utf-8",
         capture_output=True,
     )
+
+
+def run_cli(tmp_path, *args):
+    result = run_cli_raw(tmp_path, *args)
     assert result.returncode == 0, result.stderr + result.stdout
     return json.loads(result.stdout)
 
@@ -80,6 +84,45 @@ def test_long_inline_json_is_not_mistaken_for_a_path():
     assert len(raw) > 4096
     payload = json_payload(raw)
     assert len(payload) == 500 and payload[-1]["ticks"] == 499 * 480
+
+
+def test_cli_mixer_bus_lifecycle_routing_validation_and_cleanup(tmp_path):
+    project = run_cli(tmp_path, "create-project", "--title", "CLI buses")
+    track_id = project["tracks"][0]["id"]
+
+    bus_a = run_cli(tmp_path, "create-bus", project["id"], "--name", "Reverb", "--color", "#3aa98f")
+    bus_b = run_cli(tmp_path, "create-bus", project["id"], "--name", "Downstream")
+    assert bus_a["type"] == "bus"
+    assert bus_a["name"] == "Reverb"
+    assert bus_b["id"] != bus_a["id"]
+
+    routed = run_cli(tmp_path, "update-track", project["id"], track_id, json.dumps({"output_target": bus_a["id"], "sends": []}))
+    assert routed["output_target"] == bus_a["id"]
+    nested = run_cli(
+        tmp_path,
+        "update-bus",
+        project["id"],
+        bus_a["id"],
+        json.dumps({"output_target": bus_b["id"], "volume": 0.7, "pan": -0.2}),
+    )
+    assert nested["output_target"] == bus_b["id"]
+    assert nested["volume"] == pytest.approx(0.7)
+
+    cyclic = run_cli_raw(tmp_path, "update-bus", project["id"], bus_b["id"], json.dumps({"output_target": bus_a["id"]}))
+    assert cyclic.returncode == 2
+    error = json.loads(cyclic.stdout)
+    assert error["type"] == "ValueError"
+    assert "cycle" in error["error"]
+    stored = ProjectStore(tmp_path / "projects").get(project["id"])
+    assert stored.bus(bus_b["id"]).output_target == "master"
+
+    deleted = run_cli(tmp_path, "delete-bus", project["id"], bus_a["id"])
+    assert deleted["deleted"] is True
+    assert [bus["id"] for bus in deleted["project"]["buses"]] == [bus_b["id"]]
+    assert deleted["project"]["tracks"][0]["output_target"] == "master"
+    stored = ProjectStore(tmp_path / "projects").get(project["id"])
+    assert [bus.id for bus in stored.buses] == [bus_b["id"]]
+    assert stored.track(track_id).output_target == "master"
 
 
 def test_cli_project_duplicate_and_delete_roundtrip(tmp_path):

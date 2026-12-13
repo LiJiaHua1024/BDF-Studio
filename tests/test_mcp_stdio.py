@@ -102,3 +102,60 @@ async def test_mcp_stdio_create_project_and_add_note(tmp_path, monkeypatch):
             assert duplicate_project["title"] == "MCP Smoke Copy"
             deleted = await session.call_tool("delete_project", {"project_id": duplicate_project["id"]})
             assert json.loads(deleted.content[0].text)["deleted"] is True
+
+
+@pytest.mark.asyncio
+async def test_mcp_stdio_mixer_bus_lifecycle_and_truthful_cycle_error(tmp_path):
+    pytest.importorskip("mcp")
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = await session.list_tools()
+            names = {tool.name for tool in tools.tools}
+            assert {"create_bus", "update_bus", "delete_bus"}.issubset(names)
+
+            created = await session.call_tool("create_project", {"title": "MCP buses"})
+            project = json.loads(created.content[0].text)
+            track_id = project["tracks"][0]["id"]
+            first = await session.call_tool("create_bus", {"project_id": project["id"], "name": "Reverb", "color": "#3aa98f"})
+            bus_a = json.loads(first.content[0].text)
+            second = await session.call_tool("create_bus", {"project_id": project["id"], "name": "Downstream"})
+            bus_b = json.loads(second.content[0].text)
+            assert bus_a["type"] == "bus"
+            assert bus_b["id"] != bus_a["id"]
+
+            routed = await session.call_tool(
+                "update_track",
+                {"project_id": project["id"], "track_id": track_id, "patch": {"output_target": bus_a["id"], "sends": []}},
+            )
+            assert json.loads(routed.content[0].text)["output_target"] == bus_a["id"]
+            nested = await session.call_tool(
+                "update_bus",
+                {"project_id": project["id"], "bus_id": bus_a["id"], "patch": {"output_target": bus_b["id"], "volume": 0.7, "pan": -0.2}},
+            )
+            nested_payload = json.loads(nested.content[0].text)
+            assert nested_payload["output_target"] == bus_b["id"]
+            assert nested_payload["volume"] == pytest.approx(0.7)
+
+            cyclic = await session.call_tool(
+                "update_bus",
+                {"project_id": project["id"], "bus_id": bus_b["id"], "patch": {"output_target": bus_a["id"]}},
+            )
+            assert cyclic.isError is True
+            assert "cycle" in cyclic.content[0].text.lower()
+            fetched = await session.call_tool("get_project", {"project_id": project["id"]})
+            fetched_project = json.loads(fetched.content[0].text)
+            assert next(bus for bus in fetched_project["buses"] if bus["id"] == bus_b["id"])["output_target"] == "master"
+
+            deleted = await session.call_tool("delete_bus", {"project_id": project["id"], "bus_id": bus_a["id"]})
+            deleted_payload = json.loads(deleted.content[0].text)
+            assert deleted_payload["deleted"] is True
+            assert [bus["id"] for bus in deleted_payload["project"]["buses"]] == [bus_b["id"]]
+            assert deleted_payload["project"]["tracks"][0]["output_target"] == "master"

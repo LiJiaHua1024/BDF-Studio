@@ -651,8 +651,32 @@ def update_track(project_id: str, track_id: str, patch: dict) -> str:
     return dumps(track.model_dump(mode="json"))
 
 
+def create_bus(project_id: str, name: str = "", color: str = "") -> str:
+    """Create a validated mixer bus with an optional display name and #RRGGBB color."""
+    project = store.get(project_id)
+    bus = editing.create_bus(project, name or None, color or None)
+    save_and_notify(project)
+    return dumps(bus.model_dump(mode="json"))
+
+
+def update_bus(project_id: str, bus_id: str, patch: dict) -> str:
+    """Atomically patch validated mixer-bus name/color/mute/volume/pan/output/sends fields."""
+    project = store.get(project_id)
+    bus = editing.update_bus(project, bus_id, patch)
+    save_and_notify(project)
+    return dumps(bus.model_dump(mode="json"))
+
+
+def delete_bus(project_id: str, bus_id: str) -> str:
+    """Delete a mixer bus and clean direct-output/send references in the returned project."""
+    project = store.get(project_id)
+    editing.delete_bus(project, bus_id)
+    save_and_notify(project)
+    return dumps({"deleted": True, "bus": bus_id, "project": project.model_dump(mode="json")})
+
+
 def add_effect(project_id: str, target: str = "master", kind: str = "eq3") -> str:
-    """Append a built-in EQ3 insert to a track id or the master bus (target='master')."""
+    """Append a built-in insert to a track/bus id or the master chain (target='master')."""
     project = store.get(project_id)
     effect = editing.add_effect(project, kind, None if target == "master" else target)
     save_and_notify(project)
@@ -660,7 +684,7 @@ def add_effect(project_id: str, target: str = "master", kind: str = "eq3") -> st
 
 
 def update_effect(project_id: str, target: str, effect_id: str, patch: dict) -> str:
-    """Patch EQ band settings, active/bypass state, or reorder_index on a track/master insert."""
+    """Patch insert settings, active/bypass state, or reorder_index on a track/bus/master chain."""
     project = store.get(project_id)
     effect = editing.update_effect(project, effect_id, patch, None if target == "master" else target)
     save_and_notify(project)
@@ -668,7 +692,7 @@ def update_effect(project_id: str, target: str, effect_id: str, patch: dict) -> 
 
 
 def delete_effect(project_id: str, target: str, effect_id: str) -> str:
-    """Delete an insert effect from a track id or the master bus (target='master')."""
+    """Delete an insert effect from a track/bus id or the master chain (target='master')."""
     project = store.get(project_id)
     editing.delete_effect(project, effect_id, None if target == "master" else target)
     save_and_notify(project)
@@ -2262,6 +2286,9 @@ def build_mcp_server():
     mcp.tool()(delete_media)
     mcp.tool()(add_track)
     mcp.tool()(update_track)
+    mcp.tool()(create_bus)
+    mcp.tool()(update_bus)
+    mcp.tool()(delete_bus)
     mcp.tool()(add_effect)
     mcp.tool()(update_effect)
     mcp.tool()(delete_effect)
