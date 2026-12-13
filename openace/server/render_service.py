@@ -2742,7 +2742,7 @@ class RenderService:
                 vocal_track = existing_vocal[0]
             else:
                 vocal_track = completion_project.add_track(Track(name=f"Separated vocal — {source_name}", type=TrackType.AUDIO, color="#ff7b9c", created_by_job_id=job.id))
-                separated_vocal_clip = AudioClip(path=str(vocals), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks(len(vocal_audio) / vocal_sr), label="Separated vocal", created_by_job_id=job.id)
+                separated_vocal_clip = AudioClip(path=str(vocals), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks_from(arrangement_start_ticks, len(vocal_audio) / vocal_sr), label="Separated vocal", created_by_job_id=job.id)
                 await asyncio.to_thread(auto_analyze_clip_on_placement, completion_project, separated_vocal_clip)
                 vocal_track.clips.append(separated_vocal_clip)
             vocal_track.render_path = str(vocals)
@@ -2751,7 +2751,7 @@ class RenderService:
                 accompaniment_track = existing_accompaniment[0]
             else:
                 accompaniment_track = completion_project.add_track(Track(name=f"Separated instrumental — {source_name}", type=TrackType.AUDIO, color="#42c6a8", created_by_job_id=job.id))
-                separated_accompaniment_clip = AudioClip(path=str(accompaniment), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks(len(accompaniment_audio) / accompaniment_sr), label="Separated instrumental", created_by_job_id=job.id)
+                separated_accompaniment_clip = AudioClip(path=str(accompaniment), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks_from(arrangement_start_ticks, len(accompaniment_audio) / accompaniment_sr), label="Separated instrumental", created_by_job_id=job.id)
                 await asyncio.to_thread(auto_analyze_clip_on_placement, completion_project, separated_accompaniment_clip)
                 accompaniment_track.clips.append(separated_accompaniment_clip)
             accompaniment_track.render_path = str(accompaniment)
@@ -2902,7 +2902,7 @@ class RenderService:
                 # The converted audio remains truthful and usable; editable-score extraction
                 # is reported explicitly rather than replaced with fabricated notes/lyrics.
                 editable_error = str(exc)
-            duration_ticks = completion_project.seconds_to_ticks(len(audio) / sr) if sr else None
+            duration_ticks = completion_project.seconds_to_ticks_from(arrangement_start_ticks, len(audio) / sr) if sr else None
             existing_conversion = next((pair for pair in job_created_clips(completion_project, job.id) if pair[1].label.startswith("SVC: ")), None)
             if existing_conversion is not None:
                 conversion_track = existing_conversion[0]

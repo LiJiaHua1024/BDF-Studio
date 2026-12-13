@@ -1038,6 +1038,22 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Regression truth boundary.** The existing `tests/test_vocal_automation_clipboard_e2e.py` did execute the new build but is currently blocked after reload by the non-modal `oa-setup-nudge` overlay intercepting its Paste button click. That is a reproducible independent onboarding/setup overlay defect, not evidence caused by this volume-domain patch and not counted as either green or product red for M6-010. It is ledgered separately as M6-011 rather than silently ignored.
 
+## M6-012 implementation specification — separation/SVC integration mismeasures duration after tempo changes (2026-12-13)
+
+**Dimension.** M6 dimension 7: AI singing/accompaniment/repaint/layering/enhancement/effects/speech workflow continuity.
+
+**Observed defect.** Music-generation integration already converts generated audio duration with `Project.seconds_to_ticks_from(arrangement_start_ticks, seconds)`, correctly respecting the tempo map at the insertion position. Stem separation and SVC integration instead call `Project.seconds_to_ticks(seconds)`, which interprets the duration as if it started at timeline zero. In a project whose tempo changes before the insertion point, the separated/SVC clip is placed at the correct start but receives a duration belonging to the wrong timeline position. The audible media is seconds-based and not tempo-stretched, so its musical tick duration must be measured from its actual arrangement start.
+
+**Concrete example.** At 120 BPM, tick 960 is one second. If tempo changes to 60 BPM there, a one-second separated stem starting at tick 960 should last 480 ticks. The current zero-origin conversion returns 960 ticks, visually doubling the clip duration and causing subsequent trim/split/warp/export geometry to treat nonexistent tail media as part of the clip.
+
+**Root cause.** Two late integration paths (`run_separation` and `run_svc`) missed the position-aware conversion helper used by the main music-generation integration path.
+
+**Expected bounded behavior.** Separated vocal/instrumental clips and SVC audio clips use `seconds_to_ticks_from(actual arrangement start, rendered duration seconds)` under step/linear tempo maps. Their start anchoring, source segment extraction, transcription/editable-score best effort, recovery idempotence, undo/project events, and all other render semantics remain unchanged. Repaint is exempt because it preserves the source clip's existing geometry rather than creating a new duration.
+
+**Failing-first evidence plan.** Add a fixture-backend regression with a 120→60 BPM step tempo project, a one-second source clip beginning at tick 960, and fixture stem separation. Before repair the integrated separated clips must incorrectly persist 960 ticks instead of 480. Extend the same regression to SVC if the explicit fixture can complete without optional ASR/pitch-extraction dependencies; otherwise keep SVC covered by the shared corrected helper and honest boundary. This is backend render-integration evidence rather than a cosmetic browser issue.
+
+**Fix / validation / rollback.** Replace the two zero-origin conversions with position-aware conversion only. Validate focused render/separation/SVC/backend tests, broader render recovery/cancellation/queue regressions, frontend/static gates if untouched, Ruff, diff hygiene, and artifact cleanliness. Rollback is the tiny render-service/test/ledger diff.
+
 ## M6-011 completion evidence — passive setup nudge no longer captures workspace clicks (2026-12-13)
 
 **Failure-first evidence.** Before the fix, the focused production-Chromium hit-test failed at the passive nudge header: `elementFromPoint` returned a `STRONG` inside `.oa-setup-nudge`, proving that passive text owned the hit. Independently, existing `tests/test_vocal_automation_clipboard_e2e.py` repeatedly timed out for 30 seconds because the visible/enabled Paste button was intercepted by `.oa-setup-nudge` after reload.
@@ -1048,6 +1064,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This is a hit-testing repair, not a redesign of onboarding visual placement or a claim about real Windows/WebView2 pointer feel. The nudge may still visually overlap compact workspace regions until dismissed, but passive areas no longer consume clicks; explicit action buttons remain the only interactive parts.
 
+## M6-012 completion evidence — separation/SVC duration follows insertion-point tempo (2026-12-13)
+
+**Failure-first evidence.** In the explicit fixture regression, a 1s source clip begins at tick 960 in a project that steps from 120 BPM to 60 BPM there. Correct musical duration is 480 ticks. Before the fix, fixture stem separation integrated both output clips at `duration_ticks=960` and fixture SVC integrated its converted clip at `duration_ticks=960`; both assertions failed exactly as `960 != 480`.
+
+**Implemented fix.** `openace/server/render_service.py` now uses `Project.seconds_to_ticks_from(arrangement_start_ticks, rendered_seconds)` for separated vocal/instrumental clips and SVC audio clips, matching the existing main music-generation integration path. Start anchoring, source-segment extraction, optional transcription/editable-score behavior, recovery idempotence, project events, cancellation, and repaint geometry are unchanged. No frontend or backend API shape changed.
+
+**Validation.** New focused tempo-alignment regression passed **2/2** for separation and SVC. Broader render/AI workflow backend regression (`test_render_tempo_alignment.py`, `test_render_cancellation.py`, `test_render_completion_merge.py`, `test_render_progress.py`, `test_render_queue.py`, `test_sound_generator.py`, `test_speech_generator.py`, `test_add_layer_candidates.py`, `test_music_enhancer_versions.py`, `test_render_fingerprint.py`) passed with **62 passed, 1 environment-dependent skip, 0 failures**. Backend restart recovery regression `tests/test_render_recovery_e2e.py` passed **1/1**. Full `ruff check openace scripts tests` passed and `git diff --check` is clean. Frontend product code was untouched, so no new browser evidence is claimed for this backend geometry repair.
+
+**Remaining truth boundary.** Fixture evidence proves orchestration/timeline geometry, not perceptual quality of Demucs or SoulX-SVC. Optional SVC lyric transcription/editable-score extraction remains best-effort as before. This slice does not audit every AI-engine timing decision inside proprietary/neural models; it covers OpenACE's arrangement integration of rendered seconds.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete.
