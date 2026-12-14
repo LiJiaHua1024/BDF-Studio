@@ -29,6 +29,8 @@ const {
   resolveEffectiveControlMode,
   validateFlashForm,
   decodeFlashPcmF32Stereo,
+  shouldPollFlashStatus,
+  extractFlashSessionId,
 } = require(join(outDir, 'vocalAssist.js'))
 
 const { vocalRenderInputHash } = require(join(outDir, 'renderFingerprint.js'))
@@ -124,6 +126,17 @@ test('Flash form validation and interleaved stereo f32le decoder handle bounds a
   assert.ok(Math.abs(decoded.right[0] + 0.5) < 1e-6)
   assert.equal(decoded.left[1], 1)
   assert.equal(decoded.right[1], 0)
+
+  assert.equal(shouldPollFlashStatus('queued'), true)
+  assert.equal(shouldPollFlashStatus('running'), true)
+  assert.equal(shouldPollFlashStatus('paused'), true)
+  assert.equal(shouldPollFlashStatus('complete'), false)
+  assert.equal(shouldPollFlashStatus('stopped'), false)
+  assert.equal(shouldPollFlashStatus('failed'), false)
+  assert.equal(extractFlashSessionId({ id: 'retake_123' }, 'old_1'), 'retake_123')
+  assert.equal(extractFlashSessionId({ session: { id: 'sess_abc' } }), 'sess_abc')
+  assert.equal(extractFlashSessionId({ session_id: 'sess_xyz' }), 'sess_xyz')
+  assert.equal(extractFlashSessionId({ ok: true }, 'fallback_1'), 'fallback_1')
 })
 
 test('renderFingerprint matches legacy default hash and invalidates on vocal_pitch_shift or vocal_auto_shift', () => {
@@ -168,6 +181,9 @@ test('v0.4 UI components, PianoRoll opt-in defaults, and zhCN wiring remain inta
   assert.match(flashPanel, /api\.exportProjectAbc/)
   assert.match(flashPanel, /api\.createFlashSession/)
   assert.match(flashPanel, /api\.importFlashSession/)
+  assert.match(flashPanel, /shouldPollFlashStatus/)
+  assert.match(flashPanel, /extractFlashSessionId/)
+  assert.match(flashPanel, /--staged/)
   assert.match(pianoRoll, /openace_auto_fill_lyric/)
   assert.match(pianoRoll, /fillBlankNoteLyrics/)
   assert.match(pianoRoll, /pitchComfortBand/)

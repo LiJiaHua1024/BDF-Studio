@@ -204,3 +204,34 @@ export function decodeFlashPcmF32Stereo(buffer: ArrayBuffer): {
   }
   return { left, right, frames }
 }
+
+export type FlashSessionLifecycleStatus =
+  | 'idle'
+  | 'queued'
+  | 'running'
+  | 'paused'
+  | 'complete'
+  | 'stopped'
+  | 'failed'
+
+export function shouldPollFlashStatus(status: string): boolean {
+  return status === 'queued' || status === 'running' || status === 'paused'
+}
+
+export function extractFlashSessionId(
+  payload: Record<string, any> | null | undefined,
+  fallback = '',
+): string {
+  const candidates = [
+    payload?.id,
+    payload?.session_id,
+    payload?.session?.id,
+    payload?.session?.session_id,
+  ]
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim()
+    }
+  }
+  return fallback
+}

@@ -3,7 +3,14 @@ import { AlertTriangle, CheckCircle2, Download, ExternalLink, Pause, Play, Refre
 import { api } from '../api'
 import { useI18n } from '../i18n'
 import type { FlashAbcExport, FlashStatus, Project, RenderJob } from '../types'
-import { decodeFlashPcmF32Stereo, MAX_FLASH_PROMPT_CHARS, validateFlashForm } from '../vocalAssist'
+import {
+  decodeFlashPcmF32Stereo,
+  extractFlashSessionId,
+  type FlashSessionLifecycleStatus,
+  MAX_FLASH_PROMPT_CHARS,
+  shouldPollFlashStatus,
+  validateFlashForm,
+} from '../vocalAssist'
 import { DawCheckbox, DawModal, DawSelect } from './daw'
 
 interface Props {
@@ -68,7 +75,7 @@ export default function FlashScorePanel(props: Props) {
   const [retakeSeconds, setRetakeSeconds] = useState('4')
 
   const [sessionId, setSessionId] = useState('')
-  const [sessionStatus, setSessionStatus] = useState<'idle' | 'running' | 'paused' | 'complete' | 'stopped' | 'failed'>('idle')
+  const [sessionStatus, setSessionStatus] = useState<FlashSessionLifecycleStatus>('idle')
   const [renderedSeconds, setRenderedSeconds] = useState(0)
   const [totalSeconds, setTotalSeconds] = useState(0)
   const [sessionError, setSessionError] = useState('')
@@ -187,7 +194,7 @@ export default function FlashScorePanel(props: Props) {
   }, [props.open, mode, refreshStatus, refreshAbcFromProject])
 
   useEffect(() => {
-    if (!props.open || !sessionId || (sessionStatus !== 'running' && sessionStatus !== 'paused')) {
+    if (!props.open || !sessionId || !shouldPollFlashStatus(sessionStatus)) {
       return
     }
     let cancelled = false
@@ -273,10 +280,10 @@ export default function FlashScorePanel(props: Props) {
         streaming: true,
         use_abc: true,
       })
-      const sid = String(result.session?.session_id || result.session?.id || '')
+      const sid = extractFlashSessionId(result)
       if (!sid) throw new Error(t('ACE Music Flash did not return a session ID'))
       setSessionId(sid)
-      setSessionStatus('running')
+      setSessionStatus(String(result.session?.status || 'running') === 'queued' ? 'queued' : 'running')
       if (result.abc) setAbcDraft(result.abc)
     } catch (error) {
       setSessionError(responseErrorMessage(error))
@@ -290,10 +297,11 @@ export default function FlashScorePanel(props: Props) {
     setSessionError('')
     if (action === 'pause' || action === 'stop') stopAudioStream()
     try {
-      await api.controlFlashSession(sessionId, action)
+      const result = await api.controlFlashSession(sessionId, action)
       if (action === 'pause') setSessionStatus('paused')
-      else if (action === 'resume') setSessionStatus('running')
-      else setSessionStatus('stopped')
+      else if (action === 'resume') {
+        setSessionStatus(String(result?.status || 'running') === 'queued' ? 'queued' : 'running')
+      } else setSessionStatus('stopped')
     } catch (error) {
       setSessionError(responseErrorMessage(error))
     }
@@ -306,13 +314,17 @@ export default function FlashScorePanel(props: Props) {
     stopAudioStream()
     setSessionError('')
     setImportedSummary('')
-    fetchedFramesRef.current = Math.round(sec * 48000)
     try {
-      await api.retakeFlashSession(sessionId, {
+      const result = await api.retakeFlashSession(sessionId, {
         seconds: sec,
         seed: seedVal !== null && Number.isFinite(seedVal) ? Math.round(seedVal) : null,
       })
-      setSessionStatus('running')
+      const nextSid = extractFlashSessionId(result, sessionId)
+      seenSeqRef.current = 0
+      fetchedFramesRef.current = Math.round(sec * 48000)
+      setRenderedSeconds(sec)
+      setSessionId(nextSid)
+      setSessionStatus(String(result?.status || 'queued') === 'running' ? 'running' : 'queued')
     } catch (error) {
       setSessionError(responseErrorMessage(error))
     }
@@ -392,8 +404,8 @@ export default function FlashScorePanel(props: Props) {
         </div>
         <div className="flash-status-meta">
           {status?.available
-            ? `${status.base_url || ''} · v${status.version || '?'} · ${status.flash_precision || status.lm_backend || 'local'}`
-            : (status?.error || t('Install and start local acemusic on 127.0.0.1:23765–23784 to enable Flash score synthesis.'))}
+            ? `${status.base_url || ''} · v${status.version || '?'} · ${status.flash_precision || status.lm_backend || (status.audio_backend && status.audio_device ? `${status.audio_backend}/${status.audio_device}` : status.audio_backend || 'local')}`
+            : (status?.error || t('Install and start local acemusic on 127.0.0.1:23765–23784 (use `acemusic service start --staged` on 16 GB GPUs for Demucs headroom).'))}
         </div>
         {status?.license_notice && <div className="flash-license-note">{status.license_notice}</div>}
       </section>
@@ -536,11 +548,11 @@ export default function FlashScorePanel(props: Props) {
           <button
             type="button"
             className="add-layer-commit-button"
-            disabled={submitting || sessionStatus === 'running'}
+            disabled={submitting || sessionStatus === 'queued' || sessionStatus === 'running'}
             onClick={() => void startGeneration()}
           >
             <Sparkles size={13} aria-hidden="true" />
-            {submitting ? t('Starting Flash…') : sessionStatus === 'running' ? t('Streaming…') : t('Generate Song')}
+            {submitting ? t('Starting Flash…') : sessionStatus === 'queued' ? t('Queued…') : sessionStatus === 'running' ? t('Streaming…') : t('Generate Song')}
           </button>
           {sessionId && (
             <div className="flash-transport-row">
@@ -555,7 +567,7 @@ export default function FlashScorePanel(props: Props) {
                   {t('Resume')}
                 </button>
               ) : null}
-              {(sessionStatus === 'running' || sessionStatus === 'paused') && (
+              {(sessionStatus === 'queued' || sessionStatus === 'running' || sessionStatus === 'paused') && (
                 <button type="button" className="add-layer-small-button" onClick={() => void handleControl('stop')}>
                   <Square size={12} aria-hidden="true" />
                   {t('Stop')}

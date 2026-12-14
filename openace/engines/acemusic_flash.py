@@ -122,7 +122,7 @@ class AceMusicFlashClient:
         if not base_url:
             raise FlashUnavailableError(
                 "Local ACE Music v1 Flash service was not detected on 127.0.0.1:23765–23784. "
-                f"Start `acemusic service start` or open the ACE Music app ({FLASH_RELEASES_URL})."
+                f"Start `acemusic service start` (add `--staged` on 16 GB GPUs for Demucs headroom) or open the ACE Music app ({FLASH_RELEASES_URL})."
             )
         return base_url
 
@@ -195,7 +195,7 @@ class AceMusicFlashClient:
         }
         base_url = self.discover(force=force)
         if not base_url:
-            base["error"] = "local acemusic service not running on 127.0.0.1:23765–23784"
+            base["error"] = "local acemusic service not running on 127.0.0.1:23765–23784 (use `acemusic service start --staged` on 16 GB GPUs)"
             return base
 
         base["base_url"] = base_url

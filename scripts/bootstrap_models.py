@@ -157,13 +157,16 @@ def _requirements_for_local_hardware(requirements: Path) -> Path:
             print(f"Windows prebuilt wheel adjustment: {note}")
     if sys.version_info >= (3, 13):
         # numpy 1.x never published cp313 wheels on any platform; upstream numpy<2 pins
-        # are unbuildable without a compiler and must relax to numpy 2.x.
+        # are unbuildable without a compiler and must relax to numpy 2.x (<2.6).
         relaxed = []
         for line in filtered:
             stripped = line.strip()
-            if stripped.startswith("numpy<"):
-                relaxed.append("numpy")
-                print("Relaxing numpy<2 pin on Python 3.13+ (numpy 1.x has no cp313 wheels)")
+            match = _REQ_LINE_RE.match(stripped)
+            if match and match.group("pkg").lower() == "numpy" and "<2" in (match.group("spec") or "").replace(" ", ""):
+                marker = match.group("marker") or ""
+                comment = match.group("comment") or ""
+                relaxed.append(f"numpy>=2.0,<2.6{marker}{comment}")
+                print("Relaxing numpy<2 pin on Python 3.13+ to numpy>=2.0,<2.6 (numpy 1.x has no cp313 wheels)")
             elif stripped.startswith("transformers=="):
                 relaxed.append("transformers")
                 print("Relaxing transformers pin on Python 3.13+ (pinned tokenizers chain has no cp313 wheels)")
