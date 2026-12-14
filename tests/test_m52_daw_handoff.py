@@ -5,7 +5,7 @@ import os
 import shutil
 import time
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import mido
 import numpy as np
@@ -14,6 +14,7 @@ import soundfile as sf
 
 from openace.core.handoff import (
     HandoffService,
+    _validate_handoff_root_policy,
     export_handoff_package,
     prepare_clip_handoff,
     prepare_stems_handoff,
@@ -589,3 +590,41 @@ def test_handoff_mcp_status_configure_and_clip_atoms(tmp_path, monkeypatch):
     assert (handoff / "MCP_Handoff_master.wav").read_bytes() == export_target.read_bytes()
     status = json.loads(mcp_server.handoff_status())
     assert status["settings"]["directory"] == str(handoff.resolve())
+
+
+def test_handoff_root_policy_allows_windows_c_subfolders_and_blocks_roots_and_system_dirs():
+    win_home = PureWindowsPath(r"C:\Users\Alice")
+    for allowed in (
+        PureWindowsPath(r"C:\Users\Alice\OpenACE_Handoff"),
+        PureWindowsPath(r"C:\Projects\DAW_Handoff"),
+        PureWindowsPath(r"D:\Handoff"),
+    ):
+        _validate_handoff_root_policy(allowed, win_home, is_windows=True, env={})
+
+    for blocked in (
+        PureWindowsPath("C:/"),
+        PureWindowsPath("D:/"),
+        PureWindowsPath(r"C:\Windows"),
+        PureWindowsPath(r"C:\Windows\System32"),
+        PureWindowsPath(r"C:\Program Files\DAW"),
+        PureWindowsPath(r"C:\Program Files (x86)\DAW"),
+        PureWindowsPath(r"C:\Users\Alice"),
+        PureWindowsPath(r"C:\Users"),
+    ):
+        with pytest.raises(ValueError, match="filesystem root|system-critical|home"):
+            _validate_handoff_root_policy(blocked, win_home, is_windows=True, env={})
+
+    posix_home = PurePosixPath("/home/alice")
+    for blocked in (
+        PurePosixPath("/"),
+        PurePosixPath("/etc/openace"),
+        PurePosixPath("/var/log/openace"),
+    ):
+        with pytest.raises(ValueError, match="filesystem root|system-critical"):
+            _validate_handoff_root_policy(blocked, posix_home, is_windows=False, is_darwin=True)
+
+    for allowed in (
+        PurePosixPath("/private/var/folders/ab/openace-handoff"),
+        PurePosixPath("/var/tmp/openace-handoff"),
+    ):
+        _validate_handoff_root_policy(allowed, posix_home, is_windows=False, is_darwin=True)

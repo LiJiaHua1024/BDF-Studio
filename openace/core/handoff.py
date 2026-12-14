@@ -5,12 +5,13 @@ import hashlib
 import json
 import os
 import re
+import sys
 import tempfile
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
-from pathlib import Path
+from collections.abc import Callable, Mapping
+from pathlib import Path, PurePath
 from typing import Any
 
 import numpy as np
@@ -117,6 +118,72 @@ def _semantic_track_name(project: Project, track: Track | None, fallback: str = 
     return base
 
 
+def _resolve_policy_path(path: PurePath) -> PurePath:
+    if isinstance(path, Path):
+        return path.resolve(strict=False)
+    return path
+
+
+def _validate_handoff_root_policy(
+    resolved: PurePath,
+    home: PurePath,
+    *,
+    is_windows: bool,
+    is_darwin: bool = False,
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Enforce root, system-directory, and home-directory bounds for handoff paths."""
+    if resolved.parent == resolved:
+        raise ValueError("handoff directory must not be the filesystem root")
+
+    path_cls = type(resolved)
+    env_map = os.environ if env is None else env
+    system_roots: list[PurePath] = []
+    if is_windows:
+        raw_roots = [
+            env_map.get("SystemRoot") or r"C:\Windows",
+            env_map.get("ProgramFiles") or r"C:\Program Files",
+            env_map.get("ProgramFiles(x86)") or r"C:\Program Files (x86)",
+        ]
+        for raw_root in raw_roots:
+            text_root = str(raw_root or "").strip()
+            if not text_root:
+                continue
+            candidate = path_cls(text_root)
+            # Never put a bare drive root like C:\ into system_roots; drive roots
+            # are rejected above without blocking legitimate C-drive subfolders.
+            if candidate.parent != candidate:
+                system_roots.append(candidate)
+    else:
+        raw_posix_roots = ["/etc", "/bin", "/sbin", "/usr", "/System", "/opt"]
+        if is_darwin:
+            raw_posix_roots.append("/private/etc")
+        system_roots.extend(path_cls(item) for item in raw_posix_roots)
+
+        # Reject /var and /private/var system subtrees except explicit temp roots
+        # so macOS pytest temp dirs (/private/var/folders/...) and /var/tmp work.
+        allowed_var_temps: list[PurePath] = []
+        for temp_item in ("/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"):
+            try:
+                allowed_var_temps.append(_resolve_policy_path(path_cls(temp_item)))
+            except OSError:
+                continue
+        if not any(resolved == allowed or resolved.is_relative_to(allowed) for allowed in allowed_var_temps):
+            for var_item in ("/var", "/private/var"):
+                system_roots.append(path_cls(var_item))
+
+    for root in system_roots:
+        try:
+            root_resolved = _resolve_policy_path(root)
+        except OSError:
+            continue
+        if resolved == root_resolved or resolved.is_relative_to(root_resolved):
+            raise ValueError("handoff directory is too broad or inside a system-critical location")
+
+    if resolved == home or home.is_relative_to(resolved):
+        raise ValueError("handoff directory must not be the entire home directory or a broader parent of it; choose a bounded subfolder")
+
+
 def validate_handoff_directory(raw: str | os.PathLike[str]) -> Path:
     text = str(raw or "").strip()
     if not text:
@@ -135,21 +202,12 @@ def validate_handoff_directory(raw: str | os.PathLike[str]) -> Path:
     except (OSError, RuntimeError) as exc:
         raise ValueError(f"handoff directory cannot be resolved: {exc}") from exc
 
-    home = Path.home().resolve()
-    system_roots = [Path("/"), Path("/etc"), Path("/bin"), Path("/sbin"), Path("/usr"), Path("/var"), Path("/System"), Path("/opt")]
-    if os.name == "nt":
-        system_roots.extend([Path("C:/"), Path("C:/Windows"), Path("C:/Program Files"), Path("C:/Program Files (x86)")])
-    for root in system_roots:
-        try:
-            root_resolved = root.resolve(strict=False)
-        except OSError:
-            continue
-        if resolved == root_resolved or (root_resolved != Path("/") and resolved.is_relative_to(root_resolved)):
-            raise ValueError("handoff directory is too broad or inside a system-critical location")
-        if root_resolved == Path("/") and resolved == root_resolved:
-            raise ValueError("handoff directory must not be the filesystem root")
-    if resolved == home or home.is_relative_to(resolved):
-        raise ValueError("handoff directory must not be the entire home directory or a broader parent of it; choose a bounded subfolder")
+    _validate_handoff_root_policy(
+        resolved,
+        Path.home().resolve(),
+        is_windows=(os.name == "nt"),
+        is_darwin=(sys.platform == "darwin"),
+    )
     if not resolved.exists():
         raise ValueError(f"handoff directory does not exist: {resolved}")
     if not resolved.is_dir():
