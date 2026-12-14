@@ -96,6 +96,9 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
   }
   const controlMode = (track as any).vocal_control_mode || 'auto'
   if (controlMode !== 'auto') payload.vocal_control_mode = controlMode
+  const pitchShift = Math.trunc(Number((track as any).vocal_pitch_shift || 0))
+  if (pitchShift !== 0) payload.vocal_pitch_shift = pitchShift
+  if (Boolean((track as any).vocal_auto_shift)) payload.vocal_auto_shift = true
   return fnv1a64(canonicalJson(payload))
 }
 

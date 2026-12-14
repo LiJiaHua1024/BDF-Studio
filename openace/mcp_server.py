@@ -7,6 +7,7 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from openace.core import editing
 from openace.core.audio_editing import (
@@ -202,6 +203,13 @@ from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.vocal_rendering import rendered_f0_payload
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
+from openace.engines.acemusic_flash import (
+    AceMusicFlashClient,
+    import_flash_session_to_project,
+    start_flash_project_session,
+)
+from openace.engines.vram import vram_manager
+from openace.exporters.abc_score import export_abc_file, project_to_abc
 from openace.exporters.master import (
     export_compressed_master,
     export_lyrics_video_master,
@@ -223,8 +231,11 @@ from openace.server.render_service import RenderService
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("OPENACE_DATA_DIR", ROOT / "data"))
+UPLOADS = DATA / "uploads"
+UPLOADS.mkdir(parents=True, exist_ok=True)
 store = ProjectStore(DATA / "projects")
 render_service = RenderService(store, DATA / "renders")
+flash_client = AceMusicFlashClient()
 handoff_service = HandoffService(DATA, background_watcher=False)
 template_library = LocalTemplateLibrary(DATA / "templates", DATA / "template_instances")
 sample_library = LocalSampleLibrary(DATA / "samples")
@@ -1712,7 +1723,7 @@ def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int
             raise ValueError("export range must satisfy 0 <= start_ticks < end_ticks")
         if fmt not in {"wav", "mp3", "flac", "ogg", "stems", "mid", "ufdata"}:
             raise ValueError(f"range export is currently supported for audio masters/stems and MIDI/UFDATA score slices, not {fmt}")
-    exporters = {"mid": export_midi, "lrc": export_lrc, "ustx": export_ustx, "ufdata": export_ufdata, "svp": export_svp, "vpr": export_vpr, "wav": export_master_wav, "stems": export_stems_zip}
+    exporters = {"abc": lambda p, out: export_abc_file(p, out)[0], "mid": export_midi, "lrc": export_lrc, "ustx": export_ustx, "ufdata": export_ufdata, "svp": export_svp, "vpr": export_vpr, "wav": export_master_wav, "stems": export_stems_zip}
     if fmt in {"mp3", "flac", "ogg"}:
         export_compressed_master(project, output, fmt, start_ticks=start, end_ticks=end)
         return dumps({"output": str(output), "bytes": output.stat().st_size})
@@ -2563,6 +2574,105 @@ def prepare_handoff_clip(project_id: str, track_id: str, kind: str, clip_id: str
     return json.dumps(prepare_clip_handoff(store.get(project_id), track_id, kind, clip_id, _handoff_root()), ensure_ascii=False)
 
 
+def export_project_abc(project_id: str, output_path: str = "", track_id: str = "", include_chords: bool = True, include_ins: bool = False) -> str:
+    """Export an OpenACE project's vocal/chord score as ABC notation (optionally writing to output_path)."""
+    project = store.get(project_id)
+    if output_path.strip():
+        out, payload = export_abc_file(project, Path(output_path), track_id=track_id or None, include_chords=include_chords, include_ins=include_ins)
+        return dumps({"output": str(out), "bytes": out.stat().st_size, **payload})
+    return dumps(project_to_abc(project, track_id=track_id or None, include_chords=include_chords, include_ins=include_ins))
+
+
+def flash_status() -> str:
+    """Inspect local ACE Music v1 Flash HTTP service readiness and metadata."""
+    return dumps(flash_client.status(force=True))
+
+
+async def flash_generate_from_score(
+    project_id: str,
+    caption: str,
+    mode: str = "score",
+    track_id: str = "",
+    lyrics: str = "",
+    duration: float = 0.0,
+    seed: int = -1,
+    include_chords: bool = True,
+    include_ins: bool = False,
+    output_path: str = "",
+    import_to_project: bool = False,
+    split_stems: bool = False,
+) -> str:
+    """Generate a full 48kHz song with local ACE Music v1 Flash from the project ABC score or prompt."""
+    project = store.get(project_id)
+    started = start_flash_project_session(
+        flash_client,
+        project,
+        caption=caption,
+        mode="prompt" if mode == "prompt" else "score",
+        track_id=track_id or None,
+        include_chords=include_chords,
+        include_ins=include_ins,
+        lyrics=lyrics if lyrics else None,
+        duration=duration if duration > 0 else None,
+        seed=seed if seed >= 0 else None,
+        vram=vram_manager,
+    )
+    session_id = str(started["session"]["id"])
+    target = Path(output_path) if output_path.strip() else (DATA / "exports" / f"flash_{session_id[:12]}.wav")
+    completed = await asyncio.to_thread(flash_client.wait_and_download, session_id, target, fmt="wav")
+    payload: dict[str, Any] = {
+        "session": started["session"],
+        "result": completed,
+        "meta": started.get("meta"),
+    }
+    if import_to_project:
+        imported = import_flash_session_to_project(
+            flash_client,
+            store,
+            render_service,
+            project_id,
+            session_id,
+            UPLOADS,
+            split_stems=split_stems,
+        )
+        notify_web(imported["project"])
+        notify_media(core_media_entry(imported["audio_path"]), "created")
+        payload["track"] = imported["track"].model_dump(mode="json")
+        payload["clip"] = imported["clip"].model_dump(mode="json")
+        if imported["separation_job"] is not None:
+            sep_res = await render_service.run_separation(imported["separation_job"].id, imported["separation_job"].source_audio or "")
+            notify_web(store.get(project_id))
+            payload["separation_job"] = await render_job_payload(sep_res)
+    return dumps(payload)
+
+
+async def flash_import_session(project_id: str, session_id: str, track_name: str = "", start_ticks: int = 0, split_stems: bool = False) -> str:
+    """Import a completed ACE Music Flash session WAV into an OpenACE accompaniment track and optionally split stems."""
+    imported = import_flash_session_to_project(
+        flash_client,
+        store,
+        render_service,
+        project_id,
+        session_id,
+        UPLOADS,
+        track_name=track_name,
+        start_ticks=start_ticks,
+        split_stems=split_stems,
+    )
+    notify_web(imported["project"])
+    notify_media(core_media_entry(imported["audio_path"]), "created")
+    payload: dict[str, Any] = {
+        "track": imported["track"].model_dump(mode="json"),
+        "clip": imported["clip"].model_dump(mode="json"),
+        "audio_path": str(imported["audio_path"]),
+    }
+    if imported["separation_job"] is not None:
+        sep_res = await render_service.run_separation(imported["separation_job"].id, imported["separation_job"].source_audio or "")
+        notify_web(store.get(project_id))
+        payload["separation_job"] = await render_job_payload(sep_res)
+    return dumps(payload)
+
+
 def build_mcp_server():
     try:
         from mcp.server.fastmcp import FastMCP
@@ -2767,6 +2877,10 @@ def build_mcp_server():
     mcp.tool()(prepare_handoff_stems)
     mcp.tool()(prepare_handoff_rendered_vocal)
     mcp.tool()(prepare_handoff_clip)
+    mcp.tool()(export_project_abc)
+    mcp.tool()(flash_status)
+    mcp.tool()(flash_generate_from_score)
+    mcp.tool()(flash_import_session)
     mcp.tool()(system_diagnostics)
     return mcp
 

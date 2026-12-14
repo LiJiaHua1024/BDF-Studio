@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,8 @@ from openace.core.platform_utils import (
     find_nvidia_smi,
     release_file_lock,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _acquire_file_lock(handle) -> None:
@@ -110,6 +113,40 @@ class VRAMManager:
         self._lock = threading.Lock()
         self._active: VRAMReservation | None = None
         self._last_engine: str | None = None
+        self._eviction_hooks: dict[str, Callable[[], None]] = {}
+
+    def register_eviction_hook(self, engine_family: str, callback: Callable[[], None]) -> None:
+        key = str(engine_family or "").strip()
+        if not key:
+            raise ValueError("eviction hook engine family must not be empty")
+        with self._lock:
+            self._eviction_hooks[key] = callback
+
+    def unregister_eviction_hook(self, engine_family: str) -> None:
+        key = str(engine_family or "").strip()
+        with self._lock:
+            self._eviction_hooks.pop(key, None)
+
+    def evict_other_engines(self, keep_family: str | None = None) -> list[str]:
+        """Invoke resident eviction hooks for engine families other than keep_family."""
+        with self._lock:
+            targets = [
+                (name, callback)
+                for name, callback in self._eviction_hooks.items()
+                if keep_family is None or name != keep_family
+            ]
+        evicted: list[str] = []
+        for name, callback in targets:
+            try:
+                callback()
+                evicted.append(name)
+            except Exception as exc:
+                logger.warning("VRAM eviction hook for %s failed: %s", name, exc)
+        return evicted
+
+    def evict_all(self) -> list[str]:
+        """Evict all registered resident GPU workers."""
+        return self.evict_other_engines(keep_family=None)
 
     def available_gb(self) -> float:
         gpu = query_cuda_visible_nvidia_gpu()
@@ -151,6 +188,7 @@ class VRAMManager:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         handle = None
         try:
+            self.evict_other_engines(keep_family=engine)
             # Resolve the availability backend before entering the cross-process lock:
             # importing torch for the first time can take seconds, and doing that while
             # holding the lock needlessly serializes unrelated cooperating processes.
@@ -187,11 +225,14 @@ class VRAMManager:
             pass
 
     def status(self) -> dict[str, object]:
+        with self._lock:
+            hooks = sorted(self._eviction_hooks.keys())
         return {
             "budget_gb": self.budget_gb,
             "available_gb": self.available_gb(),
             "active": self._active.engine if self._active else None,
             "last_engine": self._last_engine,
+            "resident_hooks": hooks,
         }
 
 

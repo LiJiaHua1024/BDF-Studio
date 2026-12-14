@@ -913,6 +913,8 @@ class RenderService:
                     pass
             except asyncio.CancelledError:
                 raise
+        if hasattr(self, "vocal_engine") and hasattr(self.vocal_engine, "shutdown"):
+            self.vocal_engine.shutdown()
 
     def create_add_layer_candidate_jobs(
         self,

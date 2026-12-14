@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -10,10 +11,12 @@ import tempfile
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
+import soundfile as sf
 from pypinyin import Style, lazy_pinyin
+from scipy import signal as scipy_signal
 
 from openace.core.models import Note, Phoneme, Project, Track, effective_note_language
 from openace.core.phonemes import (
@@ -30,7 +33,11 @@ from openace.core.timing import validate_absolute_beat_anchor
 from .base import EngineUnavailable
 from .downloader import external_dir
 from .processes import CancellationToken, run_cancellable
+from .soulx_worker import WORKER_BACKEND_ENV, SoulXWorkerManager, SoulXWorkerProtocolError
 from .vram import VRAMManager
+
+logger = logging.getLogger(__name__)
+_DEFAULT_RUN_CANCELLABLE = run_cancellable
 
 
 def _run_checked(cmd, cancellation, cwd, env, label: str) -> None:
@@ -626,11 +633,114 @@ def resolve_soulx_control_mode(track: Track) -> Literal["score", "melody"]:
     return "score"
 
 
+def prepare_normalized_reference(
+    reference: Path,
+    *,
+    target_rms_db: float = -18.0,
+    low_rms_threshold_db: float = -21.0,
+    cache_root: Path | None = None,
+) -> Path:
+    """Return a non-destructively normalized cached WAV when a reference is too quiet or clipping."""
+    src = Path(reference)
+    try:
+        data, sr = sf.read(str(src), dtype="float32", always_2d=False)
+    except Exception:
+        return src
+
+    arr = np.asarray(data, dtype=np.float32)
+    if arr.size == 0 or not np.all(np.isfinite(arr)) or int(sr) <= 0:
+        return src
+    mono = np.mean(arr, axis=1) if arr.ndim > 1 else arr
+    pre_rms = float(np.sqrt(np.mean(np.square(mono), dtype=np.float64)))
+    if pre_rms <= 1e-8:
+        return src
+    pre_rms_db = 20.0 * float(np.log10(pre_rms))
+    if pre_rms_db <= -65.0:
+        return src
+
+    pre_peak = float(np.max(np.abs(arr)))
+    if not (pre_rms_db < float(low_rms_threshold_db) or pre_peak > 0.99 or pre_rms_db > -12.0):
+        return src
+
+    key_payload = f"{_sha256_file(src)}:norm-v1:{float(target_rms_db):.2f}:{float(low_rms_threshold_db):.2f}"
+    digest = hashlib.sha256(key_payload.encode("utf-8")).hexdigest()
+    root = Path(cache_root) if cache_root is not None else _cache_root()
+    cached = root / "normalized-reference" / f"{digest}.wav"
+    if cached.exists() and cached.stat().st_size > 44:
+        return cached
+
+    filtered = arr
+    if filtered.shape[0] > 24 and int(sr) >= 200:
+        cutoff_norm = min(0.95, 60.0 / (float(sr) / 2.0))
+        if cutoff_norm > 0.0:
+            sos = scipy_signal.butter(2, cutoff_norm, btype="highpass", output="sos")
+            filtered = scipy_signal.sosfiltfilt(sos, filtered, axis=0).astype(np.float32)
+
+    mono_post = np.mean(filtered, axis=1) if filtered.ndim > 1 else filtered
+    post_rms = float(np.sqrt(np.mean(np.square(mono_post), dtype=np.float64)))
+    if not np.isfinite(post_rms) or post_rms <= 1e-8:
+        return src
+    post_peak = float(np.max(np.abs(filtered)))
+    target_rms = 10.0 ** (float(target_rms_db) / 20.0)
+    gain = target_rms / post_rms
+    if post_peak > 0.0:
+        gain = min(gain, 0.891 / post_peak)
+    normalized = np.clip(filtered * np.float32(gain), -0.891, 0.891).astype(np.float32)
+
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    temporary = cached.with_name(f".{cached.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        sf.write(str(temporary), normalized, int(sr), subtype="PCM_24")
+        atomic_replace(temporary, cached)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return cached
+
+
 class SoulXSingerEngine:
-    def __init__(self, repo_path: Path | None = None, device: str = "cuda", vram: VRAMManager | None = None):
+    def __init__(
+        self,
+        repo_path: Path | None = None,
+        device: str = "cuda",
+        vram: VRAMManager | None = None,
+        *,
+        warm_worker: bool | None = None,
+        idle_timeout_s: float | None = None,
+    ):
         self.repo = (repo_path or soulx_repo_path()).resolve()
         self.device = device
         self.vram = vram or VRAMManager()
+        self._warm_worker_override = warm_worker
+        self._worker = SoulXWorkerManager(self.repo, device=self.device, idle_timeout_s=idle_timeout_s)
+        if hasattr(self.vram, "register_eviction_hook"):
+            self.vram.register_eviction_hook("soulx-singer", lambda: self._evict_if_mode("svs"))
+            self.vram.register_eviction_hook("soulx-singer-svc", lambda: self._evict_if_mode("svc"))
+
+    def _evict_if_mode(self, mode: str) -> None:
+        if self._worker.current_mode in {mode, None}:
+            self._worker.unload()
+
+    def _should_use_warm_worker(self) -> bool:
+        raw_env = os.environ.get("OPENACE_SOULX_WARM_WORKER", "").strip().lower()
+        if raw_env in {"0", "false", "off", "no"}:
+            return False
+        if self._warm_worker_override is not None:
+            return bool(self._warm_worker_override)
+        if os.environ.get(WORKER_BACKEND_ENV, "").strip():
+            return True
+        return run_cancellable is _DEFAULT_RUN_CANCELLABLE
+
+    def worker_status(self) -> dict[str, Any]:
+        return {**self._worker.status(), "enabled": self._should_use_warm_worker()}
+
+    def unload_worker(self) -> bool:
+        return self._worker.unload()
+
+    def shutdown(self) -> None:
+        self._worker.unload()
+        if hasattr(self.vram, "unregister_eviction_hook"):
+            self.vram.unregister_eviction_hook("soulx-singer")
+            self.vram.unregister_eviction_hook("soulx-singer-svc")
 
     def _require(self) -> None:
         if not (self.repo / "cli/inference.py").exists():
@@ -703,6 +813,9 @@ class SoulXSingerEngine:
         seed_pair = continuation_seed_pair(continuation_seed, track.language, phoneset) if continuation_seed else None
         metadata = build_soulx_target_metadata(project, track, phoneset_path, continuation_seed=seed_pair)
         output_path.parent.mkdir(parents=True, exist_ok=True)
+        effective_reference = prepare_normalized_reference(reference)
+        pitch_shift = int(getattr(track, "vocal_pitch_shift", 0) or 0)
+        auto_shift = bool(getattr(track, "vocal_auto_shift", False)) and pitch_shift == 0
         with tempfile.TemporaryDirectory(prefix="openace-soulx-") as tmp:
             tmpdir = Path(tmp)
             target_path = tmpdir / "target.json"
@@ -710,7 +823,7 @@ class SoulXSingerEngine:
             if progress:
                 progress(0.08, "waiting for SoulX-Singer VRAM slot")
             with self.vram.acquire("soulx-singer", estimated_gb=5.5):
-                prompt_meta = self.preprocess_reference(reference, tmpdir / "prompt", _metadata_language_for_track(track), cancellation, progress)
+                prompt_meta = self.preprocess_reference(effective_reference, tmpdir / "prompt", _metadata_language_for_track(track), cancellation, progress)
                 if progress:
                     progress(0.28, "preparing SoulX-Singer inference")
                 save_dir = tmpdir / "generated"
@@ -730,7 +843,7 @@ class SoulXSingerEngine:
                     "--config",
                     "soulxsinger/config/soulxsinger.yaml",
                     "--prompt_wav_path",
-                    str(reference),
+                    str(effective_reference),
                     "--prompt_metadata_path",
                     str(prompt_meta),
                     "--target_metadata_path",
@@ -740,13 +853,40 @@ class SoulXSingerEngine:
                     "--save_dir",
                     str(save_dir),
                     "--pitch_shift",
-                    "0",
+                    str(pitch_shift),
                     "--control",
                     control_mode,
                 ]
+                if auto_shift:
+                    cmd.append("--auto_shift")
                 if progress:
                     progress(0.34, "running SoulX-Singer inference")
-                _run_checked(cmd, cancellation, self.repo, env, "SoulX-Singer inference")
+                used_warm = False
+                if self._should_use_warm_worker():
+                    try:
+                        self._worker.request(
+                            {
+                                "op": "render_score",
+                                "repo": str(self.repo),
+                                "device": self.device,
+                                "model_path": str(model),
+                                "config_path": "soulxsinger/config/soulxsinger.yaml",
+                                "prompt_wav_path": str(effective_reference),
+                                "prompt_metadata_path": str(prompt_meta),
+                                "target_metadata_path": str(target_path),
+                                "phoneset_path": "soulxsinger/utils/phoneme/phone_set.json",
+                                "save_dir": str(save_dir),
+                                "pitch_shift": pitch_shift,
+                                "auto_shift": auto_shift,
+                                "control": control_mode,
+                            },
+                            cancellation=cancellation,
+                        )
+                        used_warm = True
+                    except SoulXWorkerProtocolError as exc:
+                        logger.warning("SoulX warm worker failed during SVS; falling back to CLI: %s", exc)
+                if not used_warm:
+                    _run_checked(cmd, cancellation, self.repo, env, "SoulX-Singer inference")
                 if progress:
                     progress(0.78, "collecting SoulX-Singer output")
             generated = save_dir / "generated.wav"
@@ -789,6 +929,8 @@ class SoulXSingerEngine:
         self._require()
         model = self._model_path(svc=True)
         output_path.parent.mkdir(parents=True, exist_ok=True)
+        effective_reference = prepare_normalized_reference(reference_voice)
+        effective_auto_shift = bool(auto_shift and int(pitch_shift) == 0)
         with tempfile.TemporaryDirectory(prefix="openace-svc-") as tmp:
             tmpdir = Path(tmp)
             if progress:
@@ -796,7 +938,7 @@ class SoulXSingerEngine:
             with self.vram.acquire("soulx-singer-svc", estimated_gb=5.5):
                 if progress:
                     progress(0.12, "extracting reference-voice F0")
-                prompt_f0 = self._extract_f0_with_preprocess(reference_voice, tmpdir / "prompt", cancellation)
+                prompt_f0 = self._extract_f0_with_preprocess(effective_reference, tmpdir / "prompt", cancellation)
                 if progress:
                     progress(0.26, "extracting source-voice F0")
                 target_f0 = self._extract_f0_with_preprocess(source_audio, tmpdir / "target", cancellation)
@@ -818,7 +960,7 @@ class SoulXSingerEngine:
                     "--config",
                     "soulxsinger/config/soulxsinger.yaml",
                     "--prompt_wav_path",
-                    str(reference_voice),
+                    str(effective_reference),
                     "--target_wav_path",
                     str(source_audio),
                     "--prompt_f0_path",
@@ -830,11 +972,35 @@ class SoulXSingerEngine:
                     "--pitch_shift",
                     str(int(pitch_shift)),
                 ]
-                if auto_shift and int(pitch_shift) == 0:
+                if effective_auto_shift:
                     cmd.append("--auto_shift")
                 if progress:
                     progress(0.46, "running SoulX-Singer-SVC inference")
-                _run_checked(cmd, cancellation, self.repo, env, "SoulX-Singer-SVC inference")
+                used_warm = False
+                if self._should_use_warm_worker():
+                    try:
+                        self._worker.request(
+                            {
+                                "op": "convert_voice",
+                                "repo": str(self.repo),
+                                "device": self.device,
+                                "model_path": str(model),
+                                "config_path": "soulxsinger/config/soulxsinger.yaml",
+                                "prompt_wav_path": str(effective_reference),
+                                "target_wav_path": str(source_audio),
+                                "prompt_f0_path": str(prompt_f0),
+                                "target_f0_path": str(target_f0),
+                                "save_dir": str(save_dir),
+                                "pitch_shift": int(pitch_shift),
+                                "auto_shift": effective_auto_shift,
+                            },
+                            cancellation=cancellation,
+                        )
+                        used_warm = True
+                    except SoulXWorkerProtocolError as exc:
+                        logger.warning("SoulX warm worker failed during SVC; falling back to CLI: %s", exc)
+                if not used_warm:
+                    _run_checked(cmd, cancellation, self.repo, env, "SoulX-Singer-SVC inference")
                 if progress:
                     progress(0.78, "collecting SoulX-Singer-SVC output")
             generated = save_dir / "generated.wav"

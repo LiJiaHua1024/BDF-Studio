@@ -1,0 +1,567 @@
+"""Optional local HTTP client for ACE Music V1 Flash (acemusic service).
+
+OpenACE communicates only with a user-installed local `acemusic` HTTP daemon
+(default loopback `http://127.0.0.1:23765..23784`). OpenACE never bundles
+ACE Music V1 Flash weights or relies on CC BY-NC SheetSage2 for score export.
+"""
+from __future__ import annotations
+
+import os
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import urlparse
+
+import httpx
+
+from openace.core.audio_editing import auto_analyze_long_clip_tempo
+from openace.core.audio_file_imports import probe_audio_file
+from openace.core.models import AudioClip, Project, RenderMode, Track, TrackType
+from openace.core.platform_utils import atomic_replace, sanitize_filename_component
+from openace.exporters.abc_score import project_to_abc
+
+DEFAULT_FLASH_HOST = "127.0.0.1"
+DEFAULT_FLASH_PORT_START = 23765
+DEFAULT_FLASH_PORT_END = 23784
+FLASH_ENV_URL = "OPENACE_ACEMUSIC_URL"
+FLASH_RELEASES_URL = "https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/latest"
+FLASH_LICENSE_NOTICE = (
+    "ACE Music v1 Flash code is Apache-2.0; model weights use the ACE Music v1 Flash Community License "
+    "(free for personal, open-source, and commercial use under $500,000 annual revenue; no competing hosted API). "
+    "OpenACE connects only to your local acemusic service and never bundles weights."
+)
+MAX_COMBINED_PROMPT_CHARS = 4096
+MAX_PCM_FRAMES_PER_REQUEST = 1_536_000
+
+
+class FlashUnavailableError(RuntimeError):
+    """Raised when the local ACE Music v1 Flash daemon is unreachable or warming/unready."""
+
+
+class FlashRequestError(ValueError):
+    """Raised when a Flash request violates upstream input bounds or is rejected with 4xx."""
+
+
+def _normalize_base_url(raw: str, *, allow_non_loopback: bool = False) -> str:
+    parsed = urlparse(raw.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise FlashRequestError(f"invalid ACE Music Flash URL: {raw!r}")
+    host = (parsed.hostname or "").lower()
+    if not allow_non_loopback and host not in {"127.0.0.1", "localhost", "::1"}:
+        raise FlashRequestError(
+            f"ACE Music Flash client allows local loopback hosts by default unless {FLASH_ENV_URL} is set"
+        )
+    return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+
+
+def _is_acemusic_identity(client: httpx.Client, base_url: str) -> dict[str, Any] | None:
+    try:
+        response = client.get(f"{base_url}/api/identity", timeout=0.35)
+    except httpx.HTTPError:
+        return None
+    if response.status_code != 200:
+        return None
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    if isinstance(payload, dict) and payload.get("service") == "acemusic":
+        return payload
+    return None
+
+
+class AceMusicFlashClient:
+    """Thin stateful HTTP client for the local `acemusic` desktop/CLI service."""
+
+    def __init__(self, base_url: str | None = None, *, timeout: float = 15.0):
+        self._explicit_base_url = _normalize_base_url(base_url, allow_non_loopback=True) if base_url else None
+        self._timeout = float(timeout)
+        self._cached_base_url: str | None = self._explicit_base_url
+        self._cached_at: float = 0.0
+
+    def invalidate_cache(self) -> None:
+        if not self._explicit_base_url:
+            self._cached_base_url = None
+            self._cached_at = 0.0
+
+    def discover(self, force: bool = False) -> str | None:
+        if self._explicit_base_url:
+            with httpx.Client() as client:
+                if _is_acemusic_identity(client, self._explicit_base_url) is not None:
+                    return self._explicit_base_url
+            return None
+
+        env_url = os.environ.get(FLASH_ENV_URL, "").strip()
+        with httpx.Client() as client:
+            if env_url:
+                normalized = _normalize_base_url(env_url, allow_non_loopback=True)
+                if _is_acemusic_identity(client, normalized) is not None:
+                    self._cached_base_url = normalized
+                    self._cached_at = time.monotonic()
+                    return normalized
+                self._cached_base_url = None
+                return None
+
+            if not force and self._cached_base_url and (time.monotonic() - self._cached_at) < 2.0:
+                if _is_acemusic_identity(client, self._cached_base_url) is not None:
+                    return self._cached_base_url
+
+            for port in range(DEFAULT_FLASH_PORT_START, DEFAULT_FLASH_PORT_END + 1):
+                candidate = f"http://{DEFAULT_FLASH_HOST}:{port}"
+                if _is_acemusic_identity(client, candidate) is not None:
+                    self._cached_base_url = candidate
+                    self._cached_at = time.monotonic()
+                    return candidate
+
+        self._cached_base_url = None
+        return None
+
+    def _require_base_url(self) -> str:
+        base_url = self.discover()
+        if not base_url:
+            raise FlashUnavailableError(
+                "Local ACE Music v1 Flash service was not detected on 127.0.0.1:23765–23784. "
+                f"Start `acemusic service start` or open the ACE Music app ({FLASH_RELEASES_URL})."
+            )
+        return base_url
+
+    def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        base_url = self._require_base_url()
+        url = f"{base_url}{path}"
+        req_timeout = self._timeout if timeout is None else float(timeout)
+        try:
+            with httpx.Client(timeout=req_timeout) as client:
+                response = client.request(method, url, json=json_body, params=params)
+        except httpx.ConnectError as exc:
+            self.invalidate_cache()
+            raise FlashUnavailableError(f"ACE Music Flash connection failed: {exc}") from exc
+        except httpx.HTTPError as exc:
+            raise FlashUnavailableError(f"ACE Music Flash HTTP error: {exc}") from exc
+
+        if response.status_code == 503:
+            detail = self._extract_error_message(response) or "ACE Music Flash models are still loading or unready"
+            raise FlashUnavailableError(detail)
+        if 400 <= response.status_code < 500:
+            detail = self._extract_error_message(response) or f"ACE Music Flash rejected request ({response.status_code})"
+            raise FlashRequestError(detail)
+        if response.status_code >= 500:
+            detail = self._extract_error_message(response) or f"ACE Music Flash server error ({response.status_code})"
+            raise FlashUnavailableError(detail)
+
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise FlashUnavailableError(f"ACE Music Flash returned invalid JSON for {path}") from exc
+        if not isinstance(payload, dict):
+            raise FlashUnavailableError(f"ACE Music Flash returned unexpected payload for {path}")
+        return payload
+
+    @staticmethod
+    def _extract_error_message(response: httpx.Response) -> str:
+        try:
+            data = response.json()
+            if isinstance(data, dict):
+                return str(data.get("error") or data.get("detail") or data.get("message") or "").strip()
+        except ValueError:
+            pass
+        return (response.text or "").strip()[:400]
+
+    def status(self, force: bool = False) -> dict[str, Any]:
+        base = {
+            "available": False,
+            "base_url": None,
+            "version": None,
+            "readiness": "offline",
+            "busy": False,
+            "current": None,
+            "queued_count": 0,
+            "lm_backend": None,
+            "flash_precision": None,
+            "audio_backend": None,
+            "audio_device": None,
+            "warmup_seconds": None,
+            "error": "",
+            "install_url": FLASH_RELEASES_URL,
+            "license_notice": FLASH_LICENSE_NOTICE,
+        }
+        base_url = self.discover(force=force)
+        if not base_url:
+            base["error"] = "local acemusic service not running on 127.0.0.1:23765–23784"
+            return base
+
+        base["base_url"] = base_url
+        try:
+            with httpx.Client(timeout=2.5) as client:
+                identity_res = client.get(f"{base_url}/api/identity")
+                identity = identity_res.json() if identity_res.status_code == 200 else {}
+                info_res = client.get(f"{base_url}/api/info")
+                if info_res.status_code != 200:
+                    base["error"] = f"/api/info returned {info_res.status_code}"
+                    return base
+                info = info_res.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            self.invalidate_cache()
+            base["error"] = str(exc)
+            return base
+
+        queued = info.get("queued") if isinstance(info.get("queued"), list) else []
+        base.update(
+            {
+                "available": True,
+                "version": str(identity.get("version") or ""),
+                "readiness": str(info.get("readiness") or "ready"),
+                "busy": bool(info.get("busy")),
+                "current": info.get("current"),
+                "queued_count": len(queued),
+                "lm_backend": info.get("lm_backend"),
+                "flash_precision": info.get("flash_precision"),
+                "audio_backend": info.get("audio_backend"),
+                "audio_device": info.get("audio_device"),
+                "warmup_seconds": info.get("warmup_seconds"),
+            }
+        )
+        return base
+
+    def wake(self, vram=None) -> dict[str, Any]:
+        if vram is not None:
+            vram.evict_all()
+        state = self.status(force=True)
+        if not state["available"]:
+            self._require_base_url()
+        if state["readiness"] == "cold":
+            self._request_json("POST", "/api/model/wake", json_body={})
+            return self.status(force=True)
+        return state
+
+    def create_session(
+        self,
+        *,
+        caption: str,
+        lyrics: str = "",
+        score: str | None = None,
+        abc: bool = True,
+        duration: float | None = None,
+        seed: int | None = None,
+        bpm: float | None = None,
+        keyscale: str | None = None,
+        timesignature: int | None = None,
+        streaming: bool = True,
+    ) -> dict[str, Any]:
+        cleaned_caption = str(caption or "").strip()
+        if not cleaned_caption:
+            raise FlashRequestError("ACE Music Flash caption cannot be empty")
+        normalized_lyrics = str(lyrics or "").strip()
+        if len(cleaned_caption) + len(normalized_lyrics) > MAX_COMBINED_PROMPT_CHARS:
+            raise FlashRequestError(
+                f"caption + lyrics exceed ACE Music Flash's {MAX_COMBINED_PROMPT_CHARS}-character limit"
+            )
+
+        body: dict[str, Any] = {
+            "caption": cleaned_caption,
+            "streaming": bool(streaming),
+        }
+        if normalized_lyrics:
+            body["lyrics"] = normalized_lyrics
+        if score is not None and score.strip():
+            stripped_score = score.strip()
+            if "K:" not in stripped_score and "X:" not in stripped_score:
+                raise FlashRequestError("ABC score must contain a valid X:/K: header")
+            body["score"] = stripped_score
+        else:
+            body["abc"] = bool(abc)
+        if duration is not None:
+            dur_value = float(duration)
+            if dur_value < 0.08 or dur_value > 600.0:
+                raise FlashRequestError("duration must be between 0.08 and 600.0 seconds")
+            body["duration"] = dur_value
+        if seed is not None:
+            body["seed"] = int(seed)
+        if bpm is not None:
+            body["bpm"] = float(bpm)
+        if keyscale:
+            body["keyscale"] = str(keyscale).strip()
+        if timesignature is not None:
+            body["timesignature"] = int(timesignature)
+
+        return self._request_json("POST", "/api/sessions", json_body=body, timeout=30.0)
+
+    def get_session(self, session_id: str) -> dict[str, Any]:
+        return self._request_json("GET", f"/api/sessions/{session_id}")
+
+    def poll_events(self, session_id: str, since: int = 0) -> dict[str, Any]:
+        return self._request_json(
+            "GET",
+            f"/api/sessions/{session_id}/events",
+            params={"since": max(0, int(since))},
+        )
+
+    def fetch_pcm(self, session_id: str, start: int, end: int, mix: str = "preview") -> bytes:
+        s = int(start)
+        e = int(end)
+        if s < 0 or e <= s:
+            raise FlashRequestError("PCM range must satisfy 0 <= start < end")
+        if e - s > MAX_PCM_FRAMES_PER_REQUEST:
+            raise FlashRequestError(f"PCM request exceeds {MAX_PCM_FRAMES_PER_REQUEST}-frame cap")
+        if mix not in {"preview", "track"}:
+            raise FlashRequestError("PCM mix must be 'preview' or 'track'")
+        base_url = self._require_base_url()
+        try:
+            with httpx.Client(timeout=30.0) as client:
+                response = client.get(
+                    f"{base_url}/api/sessions/{session_id}/pcm",
+                    params={"start": s, "end": e, "mix": mix},
+                )
+        except httpx.HTTPError as exc:
+            raise FlashUnavailableError(f"ACE Music Flash PCM stream failed: {exc}") from exc
+        if 400 <= response.status_code < 500:
+            raise FlashRequestError(self._extract_error_message(response) or f"invalid PCM range ({response.status_code})")
+        if response.status_code >= 500:
+            raise FlashUnavailableError(self._extract_error_message(response) or f"PCM server error ({response.status_code})")
+        return bytes(response.content)
+
+    def download_audio(self, session_id: str, output_path: Path, fmt: Literal["wav", "flac", "mp3"] = "wav") -> Path:
+        if fmt not in {"wav", "flac", "mp3"}:
+            raise FlashRequestError(f"unsupported Flash audio format: {fmt}")
+        base_url = self._require_base_url()
+        target = Path(output_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            with httpx.Client(timeout=120.0) as client:
+                with client.stream("GET", f"{base_url}/api/sessions/{session_id}/{fmt}") as response:
+                    if 400 <= response.status_code < 500:
+                        body = response.read().decode("utf-8", errors="replace")
+                        raise FlashRequestError(body or f"audio download rejected ({response.status_code})")
+                    if response.status_code >= 500:
+                        raise FlashUnavailableError(f"audio download failed ({response.status_code})")
+                    with temp.open("wb") as handle:
+                        for chunk in response.iter_bytes():
+                            handle.write(chunk)
+            atomic_replace(temp, target)
+            return target
+        except httpx.HTTPError as exc:
+            raise FlashUnavailableError(f"ACE Music Flash download failed: {exc}") from exc
+        finally:
+            temp.unlink(missing_ok=True)
+
+    def control_session(self, session_id: str, action: Literal["pause", "resume", "stop"]) -> dict[str, Any]:
+        if action not in {"pause", "resume", "stop"}:
+            raise FlashRequestError(f"unsupported session action: {action}")
+        return self._request_json("POST", f"/api/sessions/{session_id}/{action}", json_body={})
+
+    def retake_session(
+        self,
+        session_id: str,
+        *,
+        seconds: float | None = None,
+        abc_prefix: str | None = None,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if seconds is not None:
+            sec = float(seconds)
+            if sec < 0.0 or sec > 600.0:
+                raise FlashRequestError("retake seconds must be within [0, 600]")
+            body["seconds"] = sec
+        elif abc_prefix is not None and abc_prefix.strip():
+            body["abc_prefix"] = abc_prefix.strip()
+        else:
+            raise FlashRequestError("retake requires either `seconds` or a non-empty `abc_prefix`")
+        if seed is not None:
+            body["seed"] = int(seed)
+        return self._request_json("POST", f"/api/sessions/{session_id}/retake", json_body=body, timeout=30.0)
+
+    def wait_and_download(
+        self,
+        session_id: str,
+        output_path: Path,
+        *,
+        fmt: Literal["wav", "flac", "mp3"] = "wav",
+        timeout_s: float = 600.0,
+        poll_interval_s: float = 0.5,
+        cancellation=None,
+        progress=None,
+    ) -> dict[str, Any]:
+        deadline = time.monotonic() + float(timeout_s)
+        seen_seq = 0
+        metadata: dict[str, Any] = {}
+        abc_final: str = ""
+        last_audio_end = 0
+        final_status = "running"
+
+        while time.monotonic() < deadline:
+            if cancellation is not None and cancellation.cancelled:
+                try:
+                    self.control_session(session_id, "stop")
+                except Exception:
+                    pass
+                raise RuntimeError("Flash generation cancelled")
+
+            page = self.poll_events(session_id, since=seen_seq)
+            events = page.get("events") if isinstance(page.get("events"), list) else []
+            for event in events:
+                if not isinstance(event, dict):
+                    continue
+                seen_seq = max(seen_seq, int(event.get("seq") or seen_seq))
+                kind = event.get("event")
+                if kind == "metadata" and isinstance(event.get("metadata"), dict):
+                    metadata = dict(event["metadata"])
+                elif kind == "abc_final":
+                    abc_final = str(event.get("text") or abc_final)
+                elif kind == "audio":
+                    last_audio_end = max(last_audio_end, int(event.get("end") or 0))
+                    if progress is not None:
+                        dur_s = float(metadata.get("duration") or 0.0)
+                        rendered_s = last_audio_end / 48000.0
+                        ratio = min(0.92, rendered_s / dur_s) if dur_s > 0 else 0.5
+                        progress(ratio, f"Flash streaming: {rendered_s:.1f}s")
+                elif kind == "error":
+                    raise FlashUnavailableError(str(event.get("message") or "ACE Music Flash generation failed"))
+
+            final_status = str(page.get("status") or "")
+            if final_status in {"complete", "stopped"}:
+                saved = self.download_audio(session_id, output_path, fmt=fmt)
+                return {
+                    "status": final_status,
+                    "output_path": str(saved),
+                    "metadata": metadata,
+                    "abc_final": abc_final,
+                    "samples": last_audio_end,
+                }
+            if final_status == "failed":
+                raise FlashUnavailableError("ACE Music Flash session failed")
+            time.sleep(poll_interval_s)
+
+        raise FlashUnavailableError(f"ACE Music Flash timed out after {timeout_s:.0f}s waiting for {session_id}")
+
+
+def start_flash_project_session(
+    client: AceMusicFlashClient,
+    project: Project,
+    *,
+    caption: str,
+    mode: Literal["score", "prompt"] = "score",
+    track_id: str | None = None,
+    include_chords: bool = True,
+    include_ins: bool = False,
+    lyrics: str | None = None,
+    score: str | None = None,
+    duration: float | None = None,
+    seed: int | None = None,
+    bpm: float | None = None,
+    keyscale: str | None = None,
+    timesignature: int | None = None,
+    streaming: bool = True,
+    use_abc: bool = True,
+    vram=None,
+) -> dict[str, Any]:
+    """Export project ABC/lyrics if requested and start a local Flash session."""
+    abc_meta: dict[str, Any] | None = None
+    score_text = score.strip() if isinstance(score, str) and score.strip() else None
+    effective_lyrics = lyrics
+    effective_bpm = bpm
+    effective_keyscale = keyscale
+    effective_timesignature = timesignature
+    effective_duration = duration
+
+    if mode == "score" and score_text is None:
+        abc_meta = project_to_abc(
+            project,
+            track_id=track_id,
+            include_chords=include_chords,
+            include_ins=include_ins,
+        )
+        score_text = str(abc_meta["abc"])
+        if effective_lyrics is None:
+            effective_lyrics = str(abc_meta.get("lyrics") or "")
+        if effective_bpm is None:
+            effective_bpm = float(abc_meta["bpm"])
+        if effective_keyscale is None:
+            effective_keyscale = str(abc_meta["keyscale"])
+        if effective_timesignature is None:
+            effective_timesignature = int(abc_meta["timesignature"])
+        if effective_duration is None:
+            effective_duration = min(600.0, max(1.0, float(abc_meta["duration_seconds"])))
+
+    client.wake(vram=vram)
+    session = client.create_session(
+        caption=caption,
+        lyrics=str(effective_lyrics or ""),
+        score=score_text,
+        abc=True if score_text is not None else bool(use_abc),
+        duration=effective_duration,
+        seed=seed,
+        bpm=effective_bpm,
+        keyscale=effective_keyscale,
+        timesignature=effective_timesignature,
+        streaming=streaming,
+    )
+    return {
+        "session": session,
+        "abc": score_text or "",
+        "lyrics": str(effective_lyrics or ""),
+        "meta": abc_meta,
+    }
+
+
+def import_flash_session_to_project(
+    client: AceMusicFlashClient,
+    store,
+    render_service,
+    project_id: str,
+    session_id: str,
+    uploads_dir: Path,
+    *,
+    track_name: str = "",
+    start_ticks: int = 0,
+    split_stems: bool = False,
+) -> dict[str, Any]:
+    """Download a completed Flash session WAV into UPLOADS and place it on a track."""
+    project = store.get(project_id)
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    safe_sid = sanitize_filename_component(session_id[:16], fallback="session", preserve_spaces=False)
+    dest = uploads_dir / f"{uuid.uuid4().hex[:10]}_flash_{safe_sid}.wav"
+    client.download_audio(session_id, dest, fmt="wav")
+    try:
+        info = probe_audio_file(dest, decode_exact=False)
+        duration_seconds = float(info["duration_seconds"])
+        if duration_seconds <= 0.0:
+            raise FlashRequestError("downloaded Flash audio has non-positive duration")
+        safe_start = max(0, int(start_ticks))
+        resolved_name = str(track_name or "").strip() or f"Flash — {project.title[:28]}"
+        track = project.add_track(Track(name=resolved_name, type=TrackType.ACCOMPANIMENT, color="#46b6ff"))
+        duration_ticks = max(1, project.seconds_to_ticks_from(safe_start, duration_seconds))
+        clip = AudioClip(path=str(dest), start_ticks=safe_start, duration_ticks=duration_ticks, label=resolved_name)
+        auto_analyze_long_clip_tempo(project, clip)
+        track.clips.append(clip)
+        track.clips.sort(key=lambda item: item.start_ticks)
+        store.save(project)
+        sep_job = None
+        if split_stems:
+            sep_job = render_service.create_job(
+                project.id,
+                RenderMode.SEPARATE,
+                track.id,
+                source_audio=str(dest),
+                clip_id=clip.id,
+            )
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+
+    return {
+        "project": project,
+        "track": track,
+        "clip": clip,
+        "audio_path": dest,
+        "separation_job": sep_job,
+    }

@@ -840,6 +840,8 @@ class Track(BaseModel):
     render_fingerprint: str | None = None
     vocal_render_mode: Literal["clip_local", "whole_track"] | None = None
     vocal_control_mode: Literal["auto", "score", "melody"] = "auto"
+    vocal_pitch_shift: int = Field(default=0, ge=-12, le=12)
+    vocal_auto_shift: bool = False
     frozen: FrozenTrackState | None = None
 
     @model_validator(mode="after")

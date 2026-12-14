@@ -222,6 +222,8 @@ def create_harmony_track(
         room_distance=source.room_distance,
         vocal_render_mode=source.vocal_render_mode,
         vocal_control_mode=source.vocal_control_mode,
+        vocal_pitch_shift=source.vocal_pitch_shift,
+        vocal_auto_shift=source.vocal_auto_shift,
     )
     for voice in harmony.unison_voices:
         voice.id = new_id("unisonvoice")
