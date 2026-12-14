@@ -2,6 +2,19 @@
 
 All notable changes to OpenACE are documented in this file.
 
+## [0.3.0] - 2026-12-14
+
+Full workstation parity & hardening release (M1–M6): native desktop polish and starter templates, dictionary pronunciation & chord-aware harmonies, pro Aux/Bus mixer and Freeze/Bounce, independent Add-a-Layer & Music Enhancer workflows, non-destructive Video transforms & dynamic lyric MV templates, optional VST3/AU hosting, external DAW handoff with MIDI Clock sync, 60+ schema/concurrency/interchange hardenings, and the updated forward roadmap in [docs/ROADMAP.md](docs/ROADMAP.md).
+
+### Highlights
+- **Desktop Shell & First-Run Onboarding (M1)**: Frameless dark/native desktop chrome (`openace-desktop`), native open/save/folder dialogs, manual GitHub update checker (`openace.core.desktop_files`), OS desktop launcher helpers, and first-run starter welcome card with 4 editable CC0-style templates plus portable `.openace-template.zip` packages.
+- **Writing & Productivity Aids (M2)**: Dictionary-backed Mandarin/Cantonese heteronym pronunciation picker (`Alt+P`), deterministic chord-aware harmony track generation, customizable Shortcut Center with conflict checking, and per-clip vocal render progress/revisioned rendered waveforms.
+- **Pro DAW Mixer & Arrangement Precision (M3)**: Aux/Bus track routing with post-fader sends and pre-fader Solo/PFL, track Freeze & Bounce-in-Place, real-time EBU R128 Momentary/Short-term/Integrated LUFS & True-Peak metering, and cross-track object snapping in Arrangement.
+- **Creative AI Workflows & Video/MV Authoring (M4)**: Dedicated Add-a-Layer (`lego`) and Music Enhancer (`cover` A/B versioned comparison) panels, AudioWorklet loopback latency calibration wizard, Sound Generator loop-ready beat-quantized crossfade DSP + Sound Pool, Speech Storyboard & Creative Library media samples, non-destructive Video picture scale/offset/fade transforms, and 4 zero-copyright dynamic lyric MV templates with live PNG cover frame previews.
+- **Extensibility & External DAW Collaboration (M5)**: Optional `pedalboard` native VST3/AU effect insert hosting with process-isolated scanning and bounded offline tail preservation (`openace/engines/plugins.py`); atomic external DAW handoff packages/stems/clip mirrors, hotfolder watcher, MIDI Clock / SPP transport sync, and cross-platform Windows `C:`-drive handoff path policy fix (`openace/core/handoff.py`).
+- **Reliability & Strict Agent Parity Hardening (M6)**: 60+ targeted fixes including cooperative `project_mutation_lock` request serialization, strict `extra="forbid"` schemas across all 92 REST `*Request` models and FastMCP tools, discoverable harmony/karaoke vocabularies, VOCALOID5-shaped `.vpr` / fixed-PPQ `.ufdata` / meter-aligned `.ustx` interchange fixes, visible recovery entries for corrupt projects, fail-closed media deletion guards, additive multi-clip deletion, and serialized desktop subwindow close/project-sync state.
+- **Forward Product Roadmap ([docs/ROADMAP.md](docs/ROADMAP.md))**: Captured post-v0.3.0 core synthesis architecture prioritizing `ACE Music v1 Flash` local HTTP (`127.0.0.1:23765`) ABC Score-to-Song integration and persistent warm SoulX-Singer worker + default UX overhaul for `v0.4.0`, followed by `DiffSinger` precision SVS in `v0.5.0`.
+
 ## [0.2.1] - 2026-12-11
 
 Out-of-the-box onboarding UX, native desktop WebView window shell, Windows dark DWM titlebar, and Git-free / NumPy-2.x-safe installer fixes.
