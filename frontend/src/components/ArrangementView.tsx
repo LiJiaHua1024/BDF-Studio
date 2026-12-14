@@ -858,6 +858,20 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
+      if (!matchesShortcut(event, 'arrangement.delete')) return
+      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
+      if (!arrangementHoverRef.current || rangeSelection || warpMarkerSelection?.ids.length || !selectedClips.length) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      deleteClip({ trackId: selectedClips[0].trackId, clipId: selectedClips[0].clipId })
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selectedClips, rangeSelection, warpMarkerSelection, props.project])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const targetElement = event.target as HTMLElement | null
       if (matchesShortcut(event, 'arrangement.insert-warp-marker')) {
         if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
         if (!clipEditorTarget) return
@@ -2219,6 +2233,7 @@ export default function ArrangementView(props: Props) {
         setSelectedClips(current => selectionHas(track.id, clip.id)
           ? current.filter(item => !(item.trackId === track.id && item.clipId === clip.id))
           : [...current, { trackId: track.id, clipId: clip.id }])
+        setRangeSelection(null)
         return
       }
       const nextSelection = selectionHas(track.id, clip.id) && selectedClips.length > 1

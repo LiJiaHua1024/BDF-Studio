@@ -1136,6 +1136,28 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-065 completion evidence — Delete now honors additive arrangement clip selection (2026-12-14)
+
+**Failure-first evidence.** The production-browser regression selected one audio clip, Ctrl-added a second audio clip, and pressed Delete. Before repair exactly **1 of 2** clips remained (`final_count 1 != 0`): the shortcut followed the stale whole-clip range created by the first mouseup rather than the visible additive selection.
+
+**Implemented fix.** Ctrl/⌘ additive audio-clip selection now clears any stale range selection, making the explicit selection authoritative. The existing `arrangement.delete` shortcut gained a prioritized selected-audio-clip branch: when the pointer is over arrangement, no deliberate range or warp-marker selection is active, and the target is not editable/dialog/capture UI, Delete/Backspace invokes the same multi-aware `deleteClip` operation used by the context menu. That operation removes all selected clips in one arrangement mutation. Range, warp, lane, clipboard, collision, and MIDI/vocal deletion semantics are unchanged.
+
+**Validation.** Focused production-Chromium evidence passed on the final production bundle: both Ctrl/⌘-selected clips disappeared together, durable clip count reached zero, screenshot evidence showed the empty audio lane, and console errors were empty. Existing production-Chromium arrangement clipboard/shortcut regression passed, covering range copy/paste, whole MIDI/audio clip copy/paste, corrupt clipboard rejection, and durable paste geometry. Frontend Node structural/pure suite passed **104/104**, `npm run build` (including `tsc` and Vite production build) passed, full `ruff check openace scripts tests` passed, and `git diff --check` is clean.
+
+**Remaining truth boundary.** This item covers explicit audio-clip multi-selection only. MIDI/vocal clip keyboard multi-selection does not exist merely because those media types have context-menu deletion; range deletion remains the documented cross-type arrangement keyboard path. Browser evidence is Linux Chromium production scope, not a physical Windows WebView2 keyboard-hook pass.
+
+## M6-065 implementation specification — arrangement multi-selection Delete follows a stale single-clip range (2026-12-14)
+
+**Dimension.** M6 dimension 3: multi-track arrangement interaction, cross-track snapping, and shortcut coherence.
+
+**Observed defect.** Audio arrangement clips support Ctrl/⌘ additive multi-selection, and copy/disable/context operations already honor that selection. However an ordinary first click also ends by creating a whole-clip range selection. Ctrl/⌘ additive selection does not clear that range, and the Delete/Backspace shortcut has no explicit multi-clip branch. Pressing Delete after multi-selecting clips therefore deletes only the stale whole-clip range (typically the first clicked clip) instead of the additive selection the user sees.
+
+**Expected bounded behavior.** Ctrl/⌘ additive clip selection becomes the authoritative arrangement selection and clears any stale whole-clip range. With multiple audio clips selected and the pointer over arrangement, Delete/Backspace deletes exactly those selected clips in one undoable arrangement mutation. A deliberate later range selection, warp-marker selection, editable text input, dialog, and non-arrangement keyboard focus retain their existing precedence. Single-clip delete behavior, range delete, lane delete, collision rules, clipboard semantics, and undo/redo remain unchanged.
+
+**Failing-first evidence plan.** Add a production-browser regression with two audio clips. Select the first normally, Ctrl-add the second, press Delete, and require both clips to be gone. Before repair exactly one remains because the stale range branch consumes the shortcut. Existing arrangement clipboard/shortcut browser regression must remain green.
+
+**Fix / validation / rollback.** Clear range selection when additive clip selection changes and add a prioritized multi-selected-audio-clip branch for the existing arrangement.delete shortcut. Do not change MIDI/vocal/range/warp deletion or general shortcut registry semantics. Validate focused production-browser evidence, existing arrangement clipboard shortcut browser regression, frontend Node/build gates, Ruff, diff hygiene, and artifact cleanliness. Rollback is the ArrangementView/test/ledger diff.
+
 ## M6-064 completion evidence — media deletion now fails closed when project usage is unknowable (2026-12-14)
 
 **Failure-first evidence.** The focused contract failed identically on every supported mutation surface before repair: the shared core deleted the media without error, REST returned **200** instead of the required **409**, MCP raised no error, and CLI exited **0** with a success payload. In each case the only project document was malformed, meaning arrangement usage was unknowable rather than proven absent.
