@@ -28,6 +28,10 @@ from .processes import CancellationToken, JobCancelled, popen_kwargs, terminate_
 
 DEFAULT_SOULX_IDLE_TIMEOUT_S = 300.0
 DEFAULT_SOULX_REQUEST_TIMEOUT_S = 900.0
+# A worker response is not the end of the host render: output adoption/diagnostics can
+# still take seconds. If that host work crashes before the engine marks it complete,
+# use this bounded grace period rather than either premature eviction or no timeout.
+POST_REQUEST_GRACE_S = 30.0
 WORKER_BACKEND_ENV = "OPENACE_SOULX_WORKER_BACKEND"
 MOCK_DELAY_ENV = "OPENACE_SOULX_MOCK_DELAY_S"
 
@@ -324,11 +328,11 @@ class SoulXWorkerManager:
             self._idle_timer.cancel()
             self._idle_timer = None
 
-    def _schedule_idle_timer_locked(self) -> None:
+    def _schedule_idle_timer_locked(self, delay_s: float | None = None) -> None:
         self._cancel_idle_timer_locked()
         if self.idle_timeout_s <= 0:
             return
-        timer = threading.Timer(self.idle_timeout_s, self.unload)
+        timer = threading.Timer(self.idle_timeout_s if delay_s is None else delay_s, self.unload)
         timer.daemon = True
         timer.start()
         self._idle_timer = timer
@@ -486,7 +490,7 @@ class SoulXWorkerManager:
                         str(response.get("error") or "SoulX worker protocol fallback requested")
                     )
                 with self._state_lock:
-                    self._schedule_idle_timer_locked()
+                    self._schedule_idle_timer_locked(delay_s=max(self.idle_timeout_s, POST_REQUEST_GRACE_S))
                 raise EngineUnavailable(str(response.get("error") or "SoulX worker inference failed"))
 
             with self._state_lock:
@@ -496,7 +500,7 @@ class SoulXWorkerManager:
                 self._last_used_at = time.time()
                 if response.get("mode"):
                     self._current_mode = str(response["mode"])
-                self._schedule_idle_timer_locked()
+                self._schedule_idle_timer_locked(delay_s=max(self.idle_timeout_s, POST_REQUEST_GRACE_S))
             return response
 
     def _drain_stderr_tail(self, proc: subprocess.Popen) -> str:
@@ -549,6 +553,14 @@ class SoulXWorkerManager:
         except Exception:
             pass
         return True
+
+    def finish_activity(self) -> None:
+        """Mark host-side output adoption complete and start the normal idle clock."""
+        with self._state_lock:
+            if self._proc is None or self._proc.poll() is not None:
+                return
+            self._last_used_at = time.time()
+            self._schedule_idle_timer_locked()
 
     def status(self) -> dict[str, Any]:
         with self._state_lock:

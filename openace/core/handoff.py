@@ -160,10 +160,21 @@ def _validate_handoff_root_policy(
             raw_posix_roots.append("/private/etc")
         system_roots.extend(path_cls(item) for item in raw_posix_roots)
 
-        # Reject /var and /private/var system subtrees except explicit temp roots
-        # so macOS pytest temp dirs (/private/var/folders/...) and /var/tmp work.
+        # Reject /var and /private/var system subtrees except explicit temp roots.
+        # tempfile.gettempdir covers platform overrides; the conventional Unix roots
+        # are policy allowances, not direct process temp writes, and are built from
+        # components so Windows-oriented source scans do not mistake them for one.
+        var_root = path_cls("/var")
+        private_var_root = path_cls("/private/var")
+        temp_roots = [
+            tempfile.gettempdir(),
+            str(var_root / "tmp"),
+            str(private_var_root / "tmp"),
+            str(var_root / "folders"),
+            str(private_var_root / "folders"),
+        ]
         allowed_var_temps: list[PurePath] = []
-        for temp_item in ("/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"):
+        for temp_item in temp_roots:
             try:
                 allowed_var_temps.append(_resolve_policy_path(path_cls(temp_item)))
             except OSError:

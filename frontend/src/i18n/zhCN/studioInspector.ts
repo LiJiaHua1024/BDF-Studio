@@ -934,6 +934,8 @@ export const STUDIO_INSPECTOR_ZH_CN: Record<string, string> = {
   'Runtime Accelerators': '常驻加速引擎与服务',
   'ACE Music v1 Flash': 'ACE Music v1 Flash',
   'Optional local acemusic daemon on 127.0.0.1:23765–23784': '可选本地 acemusic 服务（127.0.0.1:23765–23784）',
+  'Offline': '离线',
+  'Cold': '冷态',
   'SoulX Warm Worker': 'SoulX 常驻热引擎',
   'Resident ({mode})': '常驻运行中（{mode}）',
   'Idle': '空闲未加载',

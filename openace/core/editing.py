@@ -673,6 +673,11 @@ def update_note(project: Project, track_id: str, note_id: str, patch: dict[str, 
     note = track.note(note_id)
     data = note.model_dump()
     data.update(patch)
+    if ("lyric" in patch or "language" in patch) and "phonemes" not in patch:
+        # Saved automatic phonemes are derived state. Keeping them after a lyric/language
+        # edit makes the renderer mistake the stale derivation for a manual override.
+        # Explicit pronunciation edits in the same patch remain authoritative.
+        data["phonemes"] = []
     updated = Note.model_validate(data)
     track.notes = [updated if item.id == note_id else item for item in track.notes]
     track.notes.sort(key=lambda item: (item.start_ticks, item.pitch))

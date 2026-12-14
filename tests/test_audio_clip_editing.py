@@ -750,6 +750,7 @@ def test_asr_lyrics_reject_low_confidence_non_speech_hypotheses(monkeypatch, tmp
         def transcribe(self, *args, **kwargs):
             return iter([low_segment]), SimpleNamespace(language="en")
 
+    monkeypatch.setenv("OPENACE_WHISPER_SUBPROCESS", "0")
     monkeypatch.setattr(audio_importer, "_whisper_model", lambda *args: LowModel())
     try:
         audio_importer.transcribe_lyric_words(audio_path)
@@ -791,12 +792,65 @@ def test_asr_lyrics_keep_confident_singing_despite_high_non_speech_probability(m
         def transcribe(self, *args, **kwargs):
             return iter([singing_segment]), SimpleNamespace(language="zh")
 
+    monkeypatch.setenv("OPENACE_WHISPER_SUBPROCESS", "0")
     monkeypatch.setattr(audio_importer, "_whisper_model", lambda *args: SingingModel())
     words, language = audio_importer.transcribe_lyric_words(audio_path)
 
     assert language == "zh"
     assert [word["text"] for word in words] == ["夜"]
     assert words[0]["no_speech_probability"] == 0.866
+
+
+def test_asr_cuda_transcription_uses_short_lived_subprocess(monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+
+    import openace.importers.audio as audio_importer
+
+    audio_path = tmp_path / "voice.wav"
+    sf.write(str(audio_path), np.zeros((8000, 1), dtype=np.float32), 8000)
+    monkeypatch.setattr(audio_importer, "_whisper_cuda_would_be_used", lambda device: True)
+    monkeypatch.delenv("OPENACE_WHISPER_SUBPROCESS", raising=False)
+
+    def fail_in_process(*args, **kwargs):
+        raise AssertionError("CUDA transcription must not run in the API process")
+
+    monkeypatch.setattr(audio_importer, "_transcribe_lyric_words_in_process", fail_in_process)
+    run_calls = []
+
+    def fake_run(cmd, **kwargs):
+        run_calls.append((cmd, kwargs))
+        output = Path(cmd[cmd.index("--output") + 1])
+        output.write_text(json.dumps({"words": [{"text": "啦", "start": 0.0, "end": 0.4}], "language": "zh"}), encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(audio_importer.subprocess, "run", fake_run)
+
+    words, language = audio_importer.transcribe_lyric_words(audio_path)
+
+    assert language == "zh"
+    assert words[0]["text"] == "啦"
+    cmd, kwargs = run_calls[0]
+    assert cmd[1:3] == ["-m", "openace.importers.audio"]
+    assert kwargs["env"]["PYTHONIOENCODING"] == "utf-8"
+
+
+def test_asr_subprocess_error_surfaces_worker_detail(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    import openace.importers.audio as audio_importer
+
+    audio_path = tmp_path / "voice.wav"
+    sf.write(str(audio_path), np.zeros((8000, 1), dtype=np.float32), 8000)
+    monkeypatch.setattr(audio_importer, "_whisper_cuda_would_be_used", lambda device: True)
+    monkeypatch.setattr(
+        audio_importer.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=2, stdout="", stderr="worker boom"),
+    )
+
+    with pytest.raises(RuntimeError, match="worker boom"):
+        audio_importer.transcribe_lyric_words(audio_path)
 
 
 def test_manual_clip_bpm_validation_and_clear(tmp_path):

@@ -395,6 +395,8 @@ class AceMusicFlashClient:
         seen_seq = 0
         metadata: dict[str, Any] = {}
         abc_final: str = ""
+        abc_latest: str = ""
+        abc_event_is_final = False
         last_audio_end = 0
         final_status = "running"
 
@@ -417,6 +419,17 @@ class AceMusicFlashClient:
                     metadata = dict(event["metadata"])
                 elif kind == "abc_final":
                     abc_final = str(event.get("text") or abc_final)
+                elif kind == "abc":
+                    # Generated scores can stream partial `abc` events. An `abc` event
+                    # is final only when the matching stage boundary says the score was
+                    # supplied/retained/transcribed rather than still being generated.
+                    abc_latest = str(event.get("text") or abc_latest)
+                elif (
+                    kind == "stage_end"
+                    and event.get("stage") == "abc"
+                    and event.get("reason") in {"given", "retained", "transcribed"}
+                ):
+                    abc_event_is_final = True
                 elif kind == "audio":
                     last_audio_end = max(last_audio_end, int(event.get("end") or 0))
                     if progress is not None:
@@ -434,7 +447,7 @@ class AceMusicFlashClient:
                     "status": final_status,
                     "output_path": str(saved),
                     "metadata": metadata,
-                    "abc_final": abc_final,
+                    "abc_final": abc_final or (abc_latest if abc_event_is_final else ""),
                     "samples": last_audio_end,
                 }
             if final_status == "failed":

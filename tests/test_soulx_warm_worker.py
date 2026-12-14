@@ -15,6 +15,7 @@ from openace.core.fx_library import library_payload
 from openace.core.models import Note, Project, Track, TrackType, VocalClip
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.voice_library import VoiceLibrary, VoiceProfile, analyze_voice_quality
+from openace.engines import soulx as soulx_module
 from openace.engines.processes import CancellationToken, JobCancelled
 from openace.engines.soulx import SoulXSingerEngine, prepare_normalized_reference
 from openace.engines.vram import VRAMManager
@@ -337,6 +338,38 @@ def test_voice_profile_pitch_range_backfill_fx_preset_and_fingerprint_parity(tmp
     assert ts_shifted_hash == shifted_hash
 
 
+def test_warm_worker_idle_clock_starts_after_host_output_adoption(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("OPENACE_SOULX_CACHE", str(tmp_path / "soulx-cache"))
+    monkeypatch.setenv("OPENACE_SOULX_WORKER_BACKEND", "mock")
+    monkeypatch.setenv("OPENACE_VRAM_LOCK_PATH", str(tmp_path / "vram.lock"))
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+
+    repo = _fake_soulx_repo(tmp_path)
+    ref_wav = _write_sine_wav(tmp_path / "ref.wav", 330.0)
+    engine = SoulXSingerEngine(repo_path=repo, device="cpu", vram=VRAMManager(budget_gb=12.0), warm_worker=True, idle_timeout_s=0.2)
+    _stub_preprocess_helpers(monkeypatch, engine, tmp_path)
+    original_trim = soulx_module._trim_score_preroll
+
+    def slow_trim(*args, **kwargs):
+        # Torch import/cache cleanup and output adoption can legitimately exceed a
+        # short idle timeout. The resident worker must not be torn down mid-render.
+        time.sleep(0.35)
+        return original_trim(*args, **kwargs)
+
+    monkeypatch.setattr(soulx_module, "_trim_score_preroll", slow_trim)
+    try:
+        project, track = _sample_vocal_track_project(ref_wav)
+        engine.render_score(project, track, tmp_path / "out.wav")
+        assert engine.worker_status()["alive"] is True
+
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and engine.worker_status()["alive"]:
+            time.sleep(0.05)
+        assert engine.worker_status()["alive"] is False
+    finally:
+        engine._worker.unload()
+
+
 def test_rest_soulx_worker_status_and_unload(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("OPENACE_SOULX_CACHE", str(tmp_path / "soulx-cache"))
     monkeypatch.setenv("OPENACE_SOULX_WORKER_BACKEND", "mock")
@@ -354,6 +387,12 @@ def test_rest_soulx_worker_status_and_unload(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(server_app, "render_service", _FakeService(engine))
     monkeypatch.setattr(server_app, "vram_manager", vram)
+    released_transcription_models = []
+    monkeypatch.setattr(
+        server_app,
+        "release_cached_transcription_models",
+        lambda: released_transcription_models.append(True),
+    )
 
     try:
         project, track = _sample_vocal_track_project(ref_wav)
@@ -369,6 +408,7 @@ def test_rest_soulx_worker_status_and_unload(tmp_path: Path, monkeypatch):
         assert unloaded.status_code == 200
         assert unloaded.json()["unloaded"] is True
         assert unloaded.json()["status"]["alive"] is False
+        assert released_transcription_models == [True]
     finally:
         engine.shutdown()
         # Avoid unused import lint warning on signal while verifying signal exists on POSIX

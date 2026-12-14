@@ -162,6 +162,8 @@ test('v0.4 UI components, PianoRoll opt-in defaults, and zhCN wiring remain inta
   const app = read('../src/App.tsx')
   const zhInspector = read('../src/i18n/zhCN/studioInspector.ts')
   const zhEditors = read('../src/i18n/zhCN/editors.ts')
+  const legacyStyles = read('../src/styles.css')
+  const primitiveStyles = read('../src/styles/primitives.css')
 
   assert.match(flashPanel, /api\.exportProjectAbc/)
   assert.match(flashPanel, /api\.createFlashSession/)
@@ -181,4 +183,7 @@ test('v0.4 UI components, PianoRoll opt-in defaults, and zhCN wiring remain inta
   assert.match(app, /voiceProfile=/)
   assert.match(zhInspector, /ACE Music v1 Flash/)
   assert.match(zhEditors, /Auto-fill lyric on new notes/)
+  assert.match(primitiveStyles, /\.oa-slider-native \{[\s\S]*?width: 100%/)
+  assert.doesNotMatch(legacyStyles, /\.editor-toolbar input\[type="range"\] \{ width:/)
+  assert.match(legacyStyles, /\.editor-toolbar input\[type="range"\]:not\(\.oa-slider-native\) \{ width: 66px/)
 })

@@ -99,6 +99,7 @@ def test_abc_exporter_header_chords_ties_and_lyrics(tmp_path: Path):
     out, file_payload = export_abc_file(project, tmp_path / "song.abc", include_chords=True)
     assert out.exists()
     assert out.read_text(encoding="utf-8") == file_payload["abc"]
+    assert b"\r\n" not in out.read_bytes()
 
 
 def test_abc_key_chord_symbol_and_accidentals():

@@ -314,8 +314,8 @@
   border-bottom: 1px solid #252b3f; color: #8e99ba; font-size: 11px;
 }
 .editor-toolbar label { display: flex; align-items: center; gap: 6px; }
-.editor-toolbar select, .editor-toolbar input[type="range"] { background: #0e111a; color: #dce3f7; border: 1px solid #30384f; border-radius: 5px; }
-.editor-toolbar input[type="range"] { width: 66px; accent-color: #7568ff; }
+.editor-toolbar select, .editor-toolbar input[type="range"]:not(.oa-slider-native) { background: #0e111a; color: #dce3f7; border: 1px solid #30384f; border-radius: 5px; }
+.editor-toolbar input[type="range"]:not(.oa-slider-native) { width: 66px; accent-color: #7568ff; }
 .tool-group { display: flex; gap: 4px; align-items: center; flex: none; }
 .editor-toolbar label, .selection-count, .pitch-readout { flex: none; }
 .tool {
@@ -706,7 +706,7 @@
 @media (max-width: 1400px) {
   .editor-hint { display: none; }
   .editor-toolbar { gap: 4px 5px; padding: 4px 7px; }
-  .editor-toolbar input[type="range"] { width: 42px; }
+  .editor-toolbar input[type="range"]:not(.oa-slider-native) { width: 42px; }
   .edit-actions .tool { min-width: 36px; padding: 0 3px; font-size: 9px; }
   .edit-actions { gap: 3px; }
 }
@@ -717,7 +717,7 @@
   .editor-toolbar select { height: 24px; max-width: 108px; padding: 0 3px; font-size: 10px; }
   .editor-toolbar button { height: 24px; padding: 0 5px; font-size: 10px; }
   .editor-toolbar .tool { height: 24px; min-width: 28px; padding: 0 4px; }
-  .editor-toolbar input[type="range"] { width: 36px; }
+  .editor-toolbar input[type="range"]:not(.oa-slider-native) { width: 36px; }
 }
 
 @media (max-width: 1150px) {

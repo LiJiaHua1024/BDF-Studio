@@ -199,7 +199,7 @@ def atomic_write_text(
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        with temporary.open("w", encoding=encoding) as handle:
+        with temporary.open("w", encoding=encoding, newline="") as handle:
             handle.write(content)
             if fsync:
                 handle.flush()

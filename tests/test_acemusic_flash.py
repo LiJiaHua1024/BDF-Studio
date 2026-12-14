@@ -99,7 +99,18 @@ class _FakeFlashDaemon:
                         events = [
                             {"seq": 1, "event": "metadata", "metadata": {"duration": 0.6}},
                             {"seq": 2, "event": "audio", "start": 0, "end": 4800},
-                            {"seq": 3, "event": "abc_final", "text": sess.get("score") or ""},
+                            {
+                                "seq": 3,
+                                # Real Flash emits `abc` rather than `abc_final` when the
+                                # caller supplied the score to follow.
+                                "event": "abc" if sess.get("score") else "abc_final",
+                                "text": sess.get("score") or "",
+                            },
+                            *(
+                                [{"seq": 4, "event": "stage_end", "stage": "abc", "reason": "given"}]
+                                if sess.get("score")
+                                else []
+                            ),
                         ]
                         self._send_json(
                             200,
@@ -263,6 +274,61 @@ def test_flash_client_discovery_wake_eviction_and_validation(fake_flash):
         client.fetch_pcm("flashsess_1", 0, MAX_PCM_FRAMES_PER_REQUEST + 1)
 
 
+def test_flash_wait_download_uses_supplied_score_abc_event_as_final(fake_flash, tmp_path: Path):
+    daemon, _store, _service, _vram, _tmp = fake_flash
+    client = AceMusicFlashClient(base_url=daemon.base_url)
+    score = "X:1\nK:C\nC4|"
+    session = client.create_session(caption="pop", score=score)
+
+    result = client.wait_and_download(session["id"], tmp_path / "flash.wav", timeout_s=5.0)
+
+    assert result["status"] == "complete"
+    assert result["abc_final"] == score
+
+
+def test_flash_wait_download_does_not_treat_singleton_partial_abc_as_final(tmp_path: Path, monkeypatch):
+    client = AceMusicFlashClient(base_url="http://127.0.0.1:23765")
+    pages = iter(
+        [
+            {
+                "status": "complete",
+                "events": [
+                    {"seq": 1, "event": "abc", "text": "X:1\nK:C\nC4"},
+                    {"seq": 2, "event": "audio", "start": 0, "end": 4800},
+                ],
+            }
+        ]
+    )
+    monkeypatch.setattr(client, "poll_events", lambda _sid, since=0: next(pages))
+    monkeypatch.setattr(client, "download_audio", lambda _sid, path, fmt="wav": path)
+
+    result = client.wait_and_download("session", tmp_path / "flash.wav", timeout_s=1.0)
+
+    assert result["abc_final"] == ""
+
+
+def test_flash_wait_download_does_not_treat_streamed_partial_abc_as_final(tmp_path: Path, monkeypatch):
+    client = AceMusicFlashClient(base_url="http://127.0.0.1:23765")
+    pages = iter(
+        [
+            {
+                "status": "complete",
+                "events": [
+                    {"seq": 1, "event": "abc", "text": "X:1\nK:C\nC"},
+                    {"seq": 2, "event": "abc", "text": "X:1\nK:C\nC4"},
+                    {"seq": 3, "event": "audio", "start": 0, "end": 4800},
+                ],
+            }
+        ]
+    )
+    monkeypatch.setattr(client, "poll_events", lambda _sid, since=0: next(pages))
+    monkeypatch.setattr(client, "download_audio", lambda _sid, path, fmt="wav": path)
+
+    result = client.wait_and_download("session", tmp_path / "flash.wav", timeout_s=1.0)
+
+    assert result["abc_final"] == ""
+
+
 def test_flash_rest_end_to_end_session_pcm_control_retake_and_import(fake_flash):
     daemon, store, _service, _vram, _tmp = fake_flash
     proj = _make_flash_project(store)
@@ -284,7 +350,9 @@ def test_flash_rest_end_to_end_session_pcm_control_retake_and_import(fake_flash)
 
     res_events = rest.get(f"/api/flash/sessions/{sid}/events?since=0")
     assert res_events.status_code == 200
-    assert len(res_events.json()["events"]) == 3
+    events = res_events.json()["events"]
+    assert len(events) == 4
+    assert events[-1] == {"seq": 4, "event": "stage_end", "stage": "abc", "reason": "given"}
 
     res_pcm = rest.get(f"/api/flash/sessions/{sid}/pcm?start=0&end=1000&mix=preview")
     assert res_pcm.status_code == 200

@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import argparse
+import gc
+import json
 import os
+import subprocess
+import sys
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -152,6 +158,12 @@ def _whisper_model(model_name: str, device: str, compute_type: str):
     return WhisperModel(model_name, device=device, compute_type=compute_type)
 
 
+def release_cached_transcription_models() -> None:
+    """Release cached ASR model objects so explicit memory unloading is truthful."""
+    _whisper_model.cache_clear()
+    gc.collect()
+
+
 def whisper_audio_input(audio_path: Path) -> np.ndarray:
     """Decode speech audio to mono 16kHz float32 without faster-whisper's PyAV path."""
     audio, sample_rate = read_audio(audio_path)
@@ -163,8 +175,8 @@ def whisper_audio_input(audio_path: Path) -> np.ndarray:
     return np.ascontiguousarray(mono, dtype=np.float32)
 
 
-def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> tuple[list[dict[str, float | str]], str]:
-    """Transcribe lyrics with local faster-whisper word timestamps.
+def _transcribe_lyric_words_in_process(audio_path: Path, language: str = "auto") -> tuple[list[dict[str, float | str]], str]:
+    """Transcribe lyrics in the current process; callers use the isolated wrapper.
 
     The returned words are evidence from the uploaded vocal itself. No lyric is invented
     or replaced with a placeholder when recognition fails.
@@ -212,6 +224,86 @@ def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> tuple[li
             raise RuntimeError("ASR produced only low-confidence lyric hypotheses; refusing unreliable lyric assignment")
         raise RuntimeError("ASR produced no timestamped lyrics; refusing placeholder substitution")
     return words, str(getattr(info, "language", language) or language)
+
+
+def _whisper_cuda_would_be_used(device: str) -> bool:
+    normalized = device.strip().lower()
+    if normalized.startswith(("cuda", "gpu")):
+        return True
+    if normalized != "auto":
+        return False
+    try:
+        import ctranslate2  # type: ignore
+
+        return bool(ctranslate2.get_cuda_device_count())
+    except Exception:
+        return False
+
+
+def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> tuple[list[dict[str, float | str]], str]:
+    """Transcribe lyrics without keeping a CUDA context captive in the API process.
+
+    CUDA-backed ctranslate2 releases model weights when the object is dropped, but its
+    primary CUDA context remains resident until process exit. Run that mode in a
+    short-lived child so explicit memory unloading can return the server process to its
+    baseline. CPU transcription keeps the cheaper in-process cache.
+    """
+    model_name = os.environ.get("OPENACE_WHISPER_MODEL", "small")
+    device = os.environ.get("OPENACE_WHISPER_DEVICE", "auto")
+    compute_type = os.environ.get("OPENACE_WHISPER_COMPUTE_TYPE", "default")
+    policy = os.environ.get("OPENACE_WHISPER_SUBPROCESS", "auto").strip().lower()
+    if policy in {"0", "false", "no", "off"}:
+        isolated = False
+    elif policy in {"1", "true", "yes", "on"}:
+        isolated = True
+    else:
+        isolated = _whisper_cuda_would_be_used(device)
+    if not isolated:
+        return _transcribe_lyric_words_in_process(audio_path, language)
+
+    with tempfile.TemporaryDirectory(prefix="openace-whisper-") as tmp:
+        payload_path = Path(tmp) / "words.json"
+        env = os.environ.copy()
+        env.update(
+            {
+                "OPENACE_WHISPER_MODEL": model_name,
+                "OPENACE_WHISPER_DEVICE": device,
+                "OPENACE_WHISPER_COMPUTE_TYPE": compute_type,
+                "PYTHONIOENCODING": "utf-8",
+            }
+        )
+        cmd = [
+            sys.executable,
+            "-m",
+            "openace.importers.audio",
+            "--transcribe-words",
+            str(audio_path),
+            "--language",
+            language,
+            "--output",
+            str(payload_path),
+        ]
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        if proc.returncode != 0 or not payload_path.exists():
+            detail = (proc.stderr or proc.stdout or "transcription worker exited without output").strip()[-1000:]
+            raise RuntimeError(f"isolated lyric transcription failed: {detail}")
+        payload = json.loads(payload_path.read_text(encoding="utf-8"))
+        return list(payload["words"]), str(payload["language"])
+
+
+def _transcription_worker_main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--transcribe-words", required=True)
+    parser.add_argument("--language", default="auto")
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args(argv)
+    words, language = _transcribe_lyric_words_in_process(Path(args.transcribe_words), args.language)
+    Path(args.output).write_text(json.dumps({"words": words, "language": language}, ensure_ascii=False), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_transcription_worker_main())
 
 
 def _joined_lyric(tokens: list[str], language: str) -> str:
