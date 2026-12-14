@@ -1136,6 +1136,18 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-062 implementation specification — harmony mode/scale catalog is not agent-discoverable (2026-12-14)
+
+**Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, and truthful discovery before mutation.
+
+**Observed defect.** REST exposes `GET /api/harmony-modes`, but MCP has no corresponding discovery tool and CLI has no read-only catalog command. MCP `create_harmony` accepts free strings for `mode` and `scale_type`; an agent must guess undocumented identifiers or learn only after a failed mutation attempt. The existing REST catalog also omits legal fallback scale types even though `scale_type` directly determines generated harmony pitches.
+
+**Expected bounded behavior.** REST/CLI/MCP expose the same read-only harmony catalog containing supported modes and fallback scale types. Invalid `mode`/`scale_type` errors name legal choices. Actual deterministic harmony generation, chord-context behavior, delay/volume bounds, naming, editable output notes, and existing CLI mode choices remain unchanged.
+
+**Failing-first evidence plan.** Add contracts proving REST lacks scale types, CLI rejects `harmony-modes` as an unknown command, and MCP tool listing/calling has no `list_harmony_modes`. After repair all three return the same catalog, invalid generation input names choices, and a valid harmony generation still succeeds.
+
+**Fix / validation / rollback.** Add a shared core catalog helper including scale types, expose it through REST/CLI/MCP read-only adapters, and make invalid-input errors enumerate choices. Validate focused discovery contracts plus harmony/pronunciation/CLI/MCP regression, Ruff, diff hygiene, frontend gates, and artifact cleanliness. Rollback is the harmony/core adapter/test/ledger diff.
+
 ## M6-061 implementation specification — REST request models silently ignore unknown top-level keys (2026-12-14)
 
 **Dimension.** M6 dimension 10: CLI/MCP parity, automation-agent usability, truthful error visibility, and API contract integrity.
@@ -2158,6 +2170,16 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This closes top-level REST request strictness. Machine-generated whole-vocal-clip and mixed-arrangement composite clipboard envelopes remain separate nested-payload audit surfaces.
 
+## M6-062 completion evidence — agent-discoverable harmony catalog (2026-12-14)
+
+**Failure-first evidence.** Before repair, REST `/api/harmony-modes` omitted fallback scale types, CLI rejected `harmony-modes` as an unknown command, MCP tool listing had no `list_harmony_modes`, and an invalid scale error did not name legal choices. Agents therefore had to guess free-form `mode`/`scale_type` strings or learn only through failed mutation attempts.
+
+**Implemented fix.** One shared harmony catalog now exposes supported modes and the complete fallback scale-type vocabulary through REST, CLI `harmony-modes`, and MCP `list_harmony_modes`. Invalid harmony mode/scale errors now enumerate legal choices. Deterministic chord-context pitch generation, delay/volume bounds, naming, editable output notes, and existing CLI mode choices are unchanged.
+
+**Validation.** Focused REST/CLI/MCP catalog contracts passed, and invalid scale errors named choices. Regression across harmony/pronunciation, M6-061 REST strictness, CLI editing, MCP stdio/HTTP, and strict MCP arguments passed **51/51**. No production-browser evidence was required because the change is a read-only discovery catalog plus error text and does not alter the UI harmony-generation path. Frontend `npm test` passed and `npm run build` completed TypeScript plus production bundling. Full `ruff check openace scripts tests` passed and `git diff --check` is clean.
+
+**Remaining truth boundary.** Dimension-10 surface parity is now high-confidence rather than absolute: machine-generated composite clipboard envelopes remain documented nested-validation boundaries, and future REST/UI features must preserve the strict/catalog parity pattern.
+
 ## M6 find/fix inbox
 
-M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete. M6-053 is complete. M6-054 is complete. M6-055 is complete. M6-056 is complete. M6-057 is complete. M6-058 is complete. M6-059 is complete. M6-060 is complete. M6-061 is complete.
+M6-001 is complete. M6-002 is complete. M6-003 is complete. M6-004 is complete. M6-005 is complete. M6-006 is complete. M6-007 is complete. M6-008 is complete. M6-009 is complete. M6-010 is complete. M6-011 is complete. M6-012 is complete. M6-013 is complete. M6-014 is complete. M6-015 is complete. M6-016 is complete. M6-017 is complete. M6-018 is complete. M6-019 is complete. M6-020 is complete. M6-021 is complete. M6-022 is complete. M6-023 is complete. M6-024 is complete. M6-025 is complete. M6-026 is complete. M6-027 is complete. M6-028 is complete. M6-029 is complete. M6-030 is complete. M6-031 is complete. M6-032 is complete. M6-033 is complete. M6-034 is complete. M6-035 is complete. M6-036 is complete. M6-037 is complete. M6-038 is complete. M6-039 is complete. M6-040 is complete. M6-041 is complete. M6-042 is complete. M6-043 is complete. M6-044 is complete. M6-045 is complete. M6-046 is complete. M6-047 is complete. M6-048 is complete. M6-049 is complete. M6-050 is complete. M6-051 is complete. M6-052 is complete. M6-053 is complete. M6-054 is complete. M6-055 is complete. M6-056 is complete. M6-057 is complete. M6-058 is complete. M6-059 is complete. M6-060 is complete. M6-061 is complete. M6-062 is complete.

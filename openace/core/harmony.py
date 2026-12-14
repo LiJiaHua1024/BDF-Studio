@@ -76,7 +76,8 @@ def shifted_automation(automation: VocalAutomation, delay_ticks: int) -> VocalAu
 def valid_scale_type(scale_type: str) -> str:
     value = str(scale_type or "major")
     if value not in SCALE_INTERVALS:
-        raise ValueError(f"unsupported harmony scale type: {scale_type}")
+        choices = ", ".join(SCALE_INTERVALS)
+        raise ValueError(f"unsupported harmony scale type: {scale_type}; choose one of: {choices}")
     return value
 
 
@@ -136,7 +137,8 @@ def shift_harmony_pitch(
     """
     spec = HARMONY_MODES.get(str(mode or ""))
     if spec is None:
-        raise ValueError(f"unsupported harmony mode: {mode}")
+        choices = ", ".join(HARMONY_MODES)
+        raise ValueError(f"unsupported harmony mode: {mode}; choose one of: {choices}")
     source = int(pitch)
     if not MIN_PITCH <= source <= MAX_PITCH:
         raise ValueError("source harmony pitch must be a valid MIDI pitch 0–127")
@@ -181,7 +183,8 @@ def create_harmony_track(
     """Create one non-destructive editable harmony vocal track after the source."""
     spec = HARMONY_MODES.get(str(mode or ""))
     if spec is None:
-        raise ValueError(f"unsupported harmony mode: {mode}")
+        choices = ", ".join(HARMONY_MODES)
+        raise ValueError(f"unsupported harmony mode: {mode}; choose one of: {choices}")
     source = project.track(track_id)
     if source.type != TrackType.VOCAL:
         raise ValueError("harmony generation requires a vocal track")
@@ -272,3 +275,12 @@ def create_harmony_track(
 
 def harmony_modes() -> list[dict[str, str]]:
     return [{"id": key, "suffix": str(value["suffix"])} for key, value in HARMONY_MODES.items()]
+
+
+def harmony_catalog() -> dict[str, object]:
+    """Return the complete public generation vocabulary agents need before mutating a project."""
+    return {
+        "modes": harmony_modes(),
+        "supported": sorted(HARMONY_MODES),
+        "scale_types": list(SCALE_INTERVALS),
+    }

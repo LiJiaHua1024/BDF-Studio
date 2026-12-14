@@ -63,7 +63,7 @@ from openace.core.handoff import (
     prepare_rendered_vocal_track,
     prepare_stems_handoff,
 )
-from openace.core.harmony import create_harmony_track
+from openace.core.harmony import create_harmony_track, harmony_catalog
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.instrument_unison import (
     add_instrument_unison_layer,
@@ -1261,6 +1261,11 @@ def create_vocal_doubles(project_id: str, track_id: str, count: int = 2, similar
     tracks = editing.create_vocal_doubles(project, track_id, count, similarity, randomize_user_pitch, seed)
     save_and_notify(project)
     return dumps({"tracks": [track.model_dump(mode="json") for track in tracks]})
+
+
+def list_harmony_modes() -> str:
+    """List supported deterministic harmony modes and fallback scale types before creating harmony."""
+    return dumps(harmony_catalog())
 
 
 def create_harmony(project_id: str, track_id: str, mode: str, delay_ticks: int = 0, volume: float = 0.65, scale_root: int = 0, scale_type: str = "major", name: str | None = None) -> str:
@@ -2635,6 +2640,7 @@ def build_mcp_server():
     mcp.tool()(configure_vocal_unison)
     mcp.tool()(edit_vocal_unison)
     mcp.tool()(create_vocal_doubles)
+    mcp.tool()(list_harmony_modes)
     mcp.tool()(create_harmony)
     mcp.tool()(list_pronunciation_candidates)
     mcp.tool()(apply_note_pronunciation)

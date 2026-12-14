@@ -111,7 +111,7 @@ from openace.core.handoff import (
     prepare_rendered_vocal_track,
     prepare_stems_handoff,
 )
-from openace.core.harmony import HARMONY_MODES, create_harmony_track, harmony_modes
+from openace.core.harmony import create_harmony_track, harmony_catalog
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.instrument_unison import (
     add_instrument_unison_layer,
@@ -3906,7 +3906,7 @@ def reset_note_pronunciation(project_id: str, track_id: str, note_id: str):
 
 @app.get("/api/harmony-modes")
 def list_harmony_modes():
-    return {"modes": harmony_modes(), "supported": sorted(HARMONY_MODES)}
+    return harmony_catalog()
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/harmony")

@@ -62,7 +62,7 @@ from openace.core.handoff import (
     prepare_rendered_vocal_track,
     prepare_stems_handoff,
 )
-from openace.core.harmony import create_harmony_track
+from openace.core.harmony import create_harmony_track, harmony_catalog
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.instrument_unison import (
     add_instrument_unison_layer,
@@ -1084,6 +1084,10 @@ def cmd_vocal_doubles(args) -> None:
     tracks = editing.create_vocal_doubles(project, args.track, args.count, args.similarity, args.randomize_user_pitch, args.seed)
     save_and_notify(store, project)
     emit({"tracks": [track.model_dump(mode="json") for track in tracks]})
+
+
+def cmd_harmony_modes(args) -> None:
+    emit(harmony_catalog())
 
 
 def cmd_harmony(args) -> None:
@@ -2760,6 +2764,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--randomize-user-pitch", action="store_true")
     p.add_argument("--seed", type=int)
     p.set_defaults(func=cmd_vocal_doubles)
+
+    p = sub.add_parser("harmony-modes")
+    p.set_defaults(func=cmd_harmony_modes)
 
     p = sub.add_parser("harmony")
     p.add_argument("project")
