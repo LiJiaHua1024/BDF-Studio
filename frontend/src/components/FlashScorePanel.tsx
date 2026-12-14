@@ -71,8 +71,11 @@ export default function FlashScorePanel(props: Props) {
   const [seedInput, setSeedInput] = useState('')
   const [livePreviewAudio, setLivePreviewAudio] = useState(true)
   const [splitStems, setSplitStems] = useState(false)
+  const [extractVocalMidi, setExtractVocalMidi] = useState(false)
   const [importTrackName, setImportTrackName] = useState('')
+  const [retakeMode, setRetakeMode] = useState<'seconds' | 'abc_prefix'>('seconds')
   const [retakeSeconds, setRetakeSeconds] = useState('4')
+  const [retakeAbcPrefix, setRetakeAbcPrefix] = useState('')
 
   const [sessionId, setSessionId] = useState('')
   const [sessionStatus, setSessionStatus] = useState<FlashSessionLifecycleStatus>('idle')
@@ -311,18 +314,28 @@ export default function FlashScorePanel(props: Props) {
     if (!sessionId) return
     const sec = Math.max(0, Number(retakeSeconds) || 0)
     const seedVal = seedInput.trim() ? Number(seedInput) : null
+    if (retakeMode === 'abc_prefix' && !retakeAbcPrefix.trim()) {
+      setSessionError(t('Enter an ABC prefix before rewriting from score'))
+      return
+    }
     stopAudioStream()
     setSessionError('')
     setImportedSummary('')
     try {
-      const result = await api.retakeFlashSession(sessionId, {
-        seconds: sec,
-        seed: seedVal !== null && Number.isFinite(seedVal) ? Math.round(seedVal) : null,
-      })
+      const payload = retakeMode === 'abc_prefix'
+        ? {
+            abc_prefix: retakeAbcPrefix.trim(),
+            seed: seedVal !== null && Number.isFinite(seedVal) ? Math.round(seedVal) : null,
+          }
+        : {
+            seconds: sec,
+            seed: seedVal !== null && Number.isFinite(seedVal) ? Math.round(seedVal) : null,
+          }
+      const result = await api.retakeFlashSession(sessionId, payload)
       const nextSid = extractFlashSessionId(result, sessionId)
       seenSeqRef.current = 0
-      fetchedFramesRef.current = Math.round(sec * 48000)
-      setRenderedSeconds(sec)
+      fetchedFramesRef.current = retakeMode === 'abc_prefix' ? 0 : Math.round(sec * 48000)
+      setRenderedSeconds(retakeMode === 'abc_prefix' ? 0 : sec)
       setSessionId(nextSid)
       setSessionStatus(String(result?.status || 'queued') === 'running' ? 'running' : 'queued')
     } catch (error) {
@@ -338,14 +351,17 @@ export default function FlashScorePanel(props: Props) {
       const result = await api.importFlashSession(props.project.id, sessionId, {
         track_name: importTrackName.trim(),
         start_ticks: Math.max(0, Math.round(props.playheadTicks)),
-        split_stems: splitStems,
+        split_stems: splitStems || extractVocalMidi,
+        extract_vocal_midi: extractVocalMidi,
       })
       if (result.separation_job) {
         props.onJobCreated(result.separation_job)
       }
       setImportedSummary(
         result.separation_job
-          ? t('Imported “{name}” and queued Demucs stem separation', { name: result.track.name })
+          ? extractVocalMidi
+            ? t('Imported “{name}”, queued Demucs separation & vocal-to-MIDI extraction', { name: result.track.name })
+            : t('Imported “{name}” and queued Demucs stem separation', { name: result.track.name })
           : t('Imported “{name}” to arrangement', { name: result.track.name }),
       )
     } catch (error) {
@@ -574,18 +590,52 @@ export default function FlashScorePanel(props: Props) {
                 </button>
               )}
               <div className="flash-retake-group">
-                <input
-                  type="number"
-                  min={0}
-                  max={600}
-                  step={1}
-                  aria-label={t('Retake from seconds')}
-                  value={retakeSeconds}
-                  onChange={event => setRetakeSeconds(event.target.value)}
+                <DawSelect
+                  compact
+                  ariaLabel={t('Retake mode')}
+                  value={retakeMode}
+                  onChange={val => {
+                    const next = val === 'abc_prefix' ? 'abc_prefix' : 'seconds'
+                    setRetakeMode(next)
+                    if (next === 'abc_prefix' && !retakeAbcPrefix.trim() && abcDraft.trim()) {
+                      setRetakeAbcPrefix(abcDraft)
+                    }
+                  }}
+                  options={[
+                    { value: 'seconds', label: t('From seconds') },
+                    { value: 'abc_prefix', label: t('From ABC prefix') },
+                  ]}
                 />
-                <button type="button" className="add-layer-small-button" onClick={() => void handleRetake()}>
-                  {t('Retake from {s}s', { s: retakeSeconds || '0' })}
-                </button>
+                {retakeMode === 'abc_prefix' ? (
+                  <>
+                    <textarea
+                      className="flash-retake-abc-input"
+                      rows={2}
+                      aria-label={t('Retake ABC prefix')}
+                      placeholder={t('Keep ABC header + prefix bars to rewrite continuation…')}
+                      value={retakeAbcPrefix}
+                      onChange={event => setRetakeAbcPrefix(event.target.value)}
+                    />
+                    <button type="button" className="add-layer-small-button" onClick={() => void handleRetake()}>
+                      {t('Retake from ABC')}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <input
+                      type="number"
+                      min={0}
+                      max={600}
+                      step={1}
+                      aria-label={t('Retake from seconds')}
+                      value={retakeSeconds}
+                      onChange={event => setRetakeSeconds(event.target.value)}
+                    />
+                    <button type="button" className="add-layer-small-button" onClick={() => void handleRetake()}>
+                      {t('Retake from {s}s', { s: retakeSeconds || '0' })}
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -608,7 +658,22 @@ export default function FlashScorePanel(props: Props) {
                   placeholder={t('New track name (optional)')}
                   onChange={event => setImportTrackName(event.target.value)}
                 />
-                <DawCheckbox checked={splitStems} onChange={setSplitStems} label={t('Split Stems (Demucs)')} />
+                <DawCheckbox
+                  checked={splitStems}
+                  onChange={next => {
+                    setSplitStems(next)
+                    if (!next) setExtractVocalMidi(false)
+                  }}
+                  label={t('Split Stems (Demucs)')}
+                />
+                <DawCheckbox
+                  checked={extractVocalMidi}
+                  onChange={next => {
+                    setExtractVocalMidi(next)
+                    if (next) setSplitStems(true)
+                  }}
+                  label={t('Extract Vocal → MIDI Track')}
+                />
                 <button type="button" className="add-layer-commit-button" disabled={importing} onClick={() => void handleImport()}>
                   <Scissors size={12} aria-hidden="true" />
                   {importing ? t('Importing…') : t('Import to Arrangement')}

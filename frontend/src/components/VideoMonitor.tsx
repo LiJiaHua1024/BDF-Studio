@@ -47,6 +47,7 @@ export default function VideoMonitor(props: Props) {
   const [localSessions, setLocalSessions] = useState<Record<string, VideoComposerSession>>({})
   const [prompt, setPrompt] = useState('')
   const [useLoop, setUseLoop] = useState(false)
+  const [backend, setBackend] = useState<'auto' | 'acestep' | 'flash'>('auto')
   const [busy, setBusy] = useState(false)
   const [composerError, setComposerError] = useState('')
   const clip = props.project.video_track?.clip
@@ -132,7 +133,7 @@ export default function VideoMonitor(props: Props) {
         sessionId = session.id
         setActiveSessionId(session.id)
       }
-      const result = await api.generateVideoComposerMusic(props.project.id, sessionId, prompt.trim(), useLoop && Boolean(props.loopRange))
+      const result = await api.generateVideoComposerMusic(props.project.id, sessionId, prompt.trim(), useLoop && Boolean(props.loopRange), backend)
       if (result.session) setLocalSessions(current => ({ ...current, [result.session.id]: result.session }))
       if (result.job) props.onJobCreated?.(result.job)
       setPrompt('')
@@ -211,8 +212,20 @@ export default function VideoMonitor(props: Props) {
             <strong>{activeSession?.title || t('New session')}</strong>
             <DawSelect
               compact
+              ariaLabel={t('Video composer backend')}
+              title={t('Choose Auto, local ACE-Step 1.5 (up to 180s), or local ACE Music v1 Flash service (up to 600s)')}
+              value={backend}
+              onChange={next => setBackend((next === 'acestep' || next === 'flash') ? next : 'auto')}
+              options={[
+                { value: 'auto', label: t('Auto (Flash / ACE-Step)') },
+                { value: 'acestep', label: t('ACE-Step 1.5 (≤180s)') },
+                { value: 'flash', label: t('ACE Music v1 Flash (≤600s)') },
+              ]}
+            />
+            <DawSelect
+              compact
               ariaLabel={t('Video composer mode')}
-              title={t('OpenACE currently exposes only real ACE-Step music scoring; third-party sound-effect generation is not faked')}
+              title={t('OpenACE currently exposes only real ACE-Step or Flash music scoring; third-party sound-effect generation is not faked')}
               value="music"
               onChange={() => {}}
               options={[

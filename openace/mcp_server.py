@@ -1592,8 +1592,8 @@ def create_video_composer_session(project_id: str, title: str = "") -> str:
     return dumps(session)
 
 
-async def video_compose_music(project_id: str, prompt: str, session_id: str = "", use_loop: bool = False, session_title: str = "") -> str:
-    """Score the project video with measurable local visual signals plus real ACE-Step text2music.
+async def video_compose_music(project_id: str, prompt: str, session_id: str = "", use_loop: bool = False, session_title: str = "", backend: str = "auto") -> str:
+    """Score the project video with measurable local visual signals plus real ACE-Step or ACE Music v1 Flash text2music.
 
     This is music-only: OpenACE does not fake proprietary semantic frame understanding or
     third-party sound-effect generation. Pass an existing session_id to refine within that
@@ -1605,13 +1605,14 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
     if session_id and existing_session is None:
         raise KeyError("video composer session not found")
     prior_prompts = [message.get("text", "") for message in (existing_session or {}).get("messages", []) if message.get("role") == "user"]
-    prepared = prepare_video_music_scoring(project, prompt, use_loop, prior_prompts)
+    prepared = prepare_video_music_scoring(project, prompt, use_loop, prior_prompts, backend=backend)
     job = render_service.create_job(
         project_id,
         RenderMode.TEXT2MUSIC,
         caption=prepared["caption"],
         duration_seconds=prepared["duration_seconds"],
         arrangement_start_ticks=prepared["start_ticks"],
+        music_backend=backend,
     )
     session = record_video_composer_generation(project, actual_session_id, prompt, prepared, job.id)
     store.save(project)
@@ -1625,9 +1626,9 @@ def analyze_music_enhancement(project_id: str, start_s: float, end_s: float) -> 
     return dumps(render_service.analyze_music_enhancement_selection(project_id, start_s, end_s))
 
 
-async def music_enhance(project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "") -> str:
-    """Enhance the exact audible master inside an arrangement selection with ACE-Step cover conditioning, project BPM and detected/overridden key injected. Completion is non-mutating; use commit_enhancement to place the result."""
-    job = await render_service.create_music_enhancement_job_async(project_id, start_s, end_s, caption, lyrics, consistency, key_override)
+async def music_enhance(project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "", music_backend: str = "auto") -> str:
+    """Enhance the exact audible master inside an arrangement selection with ACE-Step cover conditioning or ACE Music v1 Flash, project BPM and detected/overridden key injected. Completion is non-mutating; use commit_enhancement to place the result."""
+    job = await render_service.create_music_enhancement_job_async(project_id, start_s, end_s, caption, lyrics, consistency, key_override, music_backend=music_backend)
     result = await render_service.run_music_generation(job.id, job.source_audio, caption, start_s, end_s)
     notify_web(store.get(project_id))
     return dumps(result.model_dump(mode="json"))
@@ -2601,6 +2602,7 @@ async def flash_generate_from_score(
     output_path: str = "",
     import_to_project: bool = False,
     split_stems: bool = False,
+    extract_vocal_midi: bool = False,
 ) -> str:
     """Generate a full 48kHz song with local ACE Music v1 Flash from the project ABC score or prompt."""
     project = store.get(project_id)
@@ -2635,6 +2637,7 @@ async def flash_generate_from_score(
             session_id,
             UPLOADS,
             split_stems=split_stems,
+            extract_vocal_midi=extract_vocal_midi,
         )
         notify_web(imported["project"])
         notify_media(core_media_entry(imported["audio_path"]), "created")
@@ -2647,8 +2650,8 @@ async def flash_generate_from_score(
     return dumps(payload)
 
 
-async def flash_import_session(project_id: str, session_id: str, track_name: str = "", start_ticks: int = 0, split_stems: bool = False) -> str:
-    """Import a completed ACE Music Flash session WAV into an OpenACE accompaniment track and optionally split stems."""
+async def flash_import_session(project_id: str, session_id: str, track_name: str = "", start_ticks: int = 0, split_stems: bool = False, extract_vocal_midi: bool = False) -> str:
+    """Import a completed ACE Music Flash session WAV into an OpenACE accompaniment track and optionally split stems & extract vocal MIDI."""
     imported = import_flash_session_to_project(
         flash_client,
         store,
@@ -2659,6 +2662,7 @@ async def flash_import_session(project_id: str, session_id: str, track_name: str
         track_name=track_name,
         start_ticks=start_ticks,
         split_stems=split_stems,
+        extract_vocal_midi=extract_vocal_midi,
     )
     notify_web(imported["project"])
     notify_media(core_media_entry(imported["audio_path"]), "created")

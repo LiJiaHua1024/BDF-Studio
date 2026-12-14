@@ -768,6 +768,8 @@ export interface RenderJob {
   enhance_key_source?: string
   enhance_bpm?: number
   enhance_adopted_clip_id?: string | null
+  music_backend?: 'auto' | 'acestep' | 'flash'
+  auto_extract_vocal_midi?: boolean
 }
 
 export interface LoudnessHistoryPoint {

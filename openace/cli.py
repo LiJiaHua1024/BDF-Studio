@@ -1468,13 +1468,14 @@ def cmd_video_compose(args) -> None:
     if args.session_id and existing_session is None:
         raise KeyError("video composer session not found")
     prior_prompts = [message.get("text", "") for message in (existing_session or {}).get("messages", []) if message.get("role") == "user"]
-    prepared = prepare_video_music_scoring(project, args.prompt, args.use_loop, prior_prompts)
+    prepared = prepare_video_music_scoring(project, args.prompt, args.use_loop, prior_prompts, args.backend)
     job = service.create_job(
         project.id,
         RenderMode.TEXT2MUSIC,
         caption=prepared["caption"],
         duration_seconds=prepared["duration_seconds"],
         arrangement_start_ticks=prepared["start_ticks"],
+        music_backend=args.backend,
     )
     session = record_video_composer_generation(project, session_id, args.prompt, prepared, job.id)
     store.save(project)
@@ -1490,7 +1491,7 @@ def cmd_analyze_music_enhancement(args) -> None:
 
 def cmd_music_enhance(args) -> None:
     store, service = services()
-    job = service.create_music_enhancement_job(args.project, args.start, args.end, args.caption, args.lyrics, args.consistency, args.key)
+    job = service.create_music_enhancement_job(args.project, args.start, args.end, args.caption, args.lyrics, args.consistency, args.key, music_backend=args.music_backend)
     result = asyncio.run(service.run_music_generation(job.id, job.source_audio, args.caption, args.start, args.end))
     notify_web(store.get(args.project))
     emit(result.model_dump(mode="json"))
@@ -2589,6 +2590,7 @@ def cmd_flash(args) -> None:
                 DATA / "uploads",
                 track_name=args.track_name or "",
                 split_stems=bool(args.split_stems),
+                extract_vocal_midi=bool(args.extract_vocal_midi),
             )
             save_and_notify(store, imported["project"])
             notify_media(core_media_entry(imported["audio_path"]), "created")
@@ -3102,6 +3104,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session-id", default="", help="existing Video Composer session to continue; omitted creates a new session")
     p.add_argument("--session-title", default="", help="title when creating a new session")
     p.add_argument("--use-loop", action="store_true", help="score the saved loop/time range instead of the full video")
+    p.add_argument("--backend", choices=["auto", "acestep", "flash"], default="auto", help="scoring backend: auto prefers running local Flash, or choose acestep/flash explicitly")
     p.set_defaults(func=cmd_video_compose)
 
     p = sub.add_parser("analyze-music-enhancement")
@@ -3118,6 +3121,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lyrics", default="", help="optional target lyrics; blank remains instrumental")
     p.add_argument("--consistency", type=float, default=None, help="consistency with selection mapped to ACE-Step cover strength, 0-1")
     p.add_argument("--key", default="", help="optional key override such as 'C major' or 'F# minor'; blank uses real chroma detection when confident")
+    p.add_argument("--music-backend", choices=["auto", "acestep", "flash"], default="auto", help="generation backend (acestep cover or local Flash score/prompt)")
     p.set_defaults(func=cmd_music_enhance)
 
     p = sub.add_parser("commit-enhancement")
@@ -3792,6 +3796,7 @@ def build_parser() -> argparse.ArgumentParser:
     fp.add_argument("--import", dest="import_to_project", action="store_true")
     fp.add_argument("--track-name", default="")
     fp.add_argument("--split-stems", action="store_true")
+    fp.add_argument("--extract-vocal-midi", action="store_true")
     fp.set_defaults(func=cmd_flash)
 
     p = sub.add_parser("system-diagnostics", help="inspect host GPU, memory, FFmpeg, and model readiness")

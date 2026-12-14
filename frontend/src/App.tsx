@@ -1913,6 +1913,20 @@ export default function App() {
     void finishFirstRunAction('demo', () => activateNewProject(() => api.createStudioDemo()))
   }, [activateNewProject, finishFirstRunAction])
 
+  const startFirstRunFlash = useCallback(() => {
+    void (async () => {
+      let ok = false
+      await finishFirstRunAction('flash', async () => {
+        const active = isBlankDefaultProject(projectRef.current)
+          ? projectRef.current
+          : await activateNewProject(() => api.createProject('Untitled OpenACE Project'))
+        if (active) ok = true
+        return active
+      })
+      if (ok) setFlashPanelOpen(true)
+    })()
+  }, [activateNewProject, finishFirstRunAction])
+
   const startFirstRunTemplate = useCallback((templateId: string) => {
     const template = builtinTemplates.find(item => item.id === templateId)
     const title = template ? builtinTemplateName(template, locale) : undefined
@@ -5133,6 +5147,7 @@ export default function App() {
         error={firstRunError}
         onBlank={startFirstRunBlank}
         onDemo={startFirstRunDemo}
+        onFlashScore={startFirstRunFlash}
         onTemplate={startFirstRunTemplate}
         onDismiss={completeFirstRunWelcome}
       />

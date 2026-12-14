@@ -1621,6 +1621,8 @@ class RenderJob(BaseModel):
     sound_loop_ready: bool = False
     sound_loop_crossfade_ms: float = 0.0
     sound_loop_beats: int = 0
+    music_backend: Literal["auto", "acestep", "flash"] = "auto"
+    auto_extract_vocal_midi: bool = False
 
 
 def project_master_volume(project: Project) -> float:

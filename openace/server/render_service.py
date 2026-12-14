@@ -18,7 +18,7 @@ import soundfile as sf
 from pydantic import ValidationError
 
 from openace.core.audio import read_audio
-from openace.core.audio_editing import auto_analyze_clip_on_placement
+from openace.core.audio_editing import auto_analyze_clip_on_placement, vocal_midi_track_from_clip
 from openace.core.audio_file_imports import probe_audio_file
 from openace.core.breath import BreathProcessingResult, apply_breath_events, load_reference_audio
 from openace.core.diagnostics import (
@@ -84,6 +84,13 @@ from openace.core.vocal_rendering import (
     vocal_clip_render_preroll_seconds,
 )
 from openace.core.voice_library import VoiceProfile, premade_voice_profiles
+from openace.engines.acemusic_flash import (
+    AceMusicFlashClient,
+    fit_wav_to_duration,
+)
+from openace.engines.acemusic_flash import (
+    generate_audio_file as generate_flash_audio_file,
+)
 from openace.engines.acestep import (
     ACEStepEngine,
     normalize_complete_track_classes,
@@ -104,6 +111,7 @@ from openace.engines.separation import DemucsStemSeparator
 from openace.engines.soulx import SoulXSingerEngine
 from openace.engines.speech import PiperSpeechEngine
 from openace.engines.vram import vram_manager
+from openace.exporters.abc_score import project_to_abc
 from openace.exporters.master import render_master_context_input, render_master_range_input
 
 from .events import event_bus
@@ -524,7 +532,7 @@ def crop_audio_file_to_range(path: Path, start_s: float, end_s: float) -> None:
 
 
 class RenderService:
-    def __init__(self, store: ProjectStore, render_root: Path):
+    def __init__(self, store: ProjectStore, render_root: Path, flash_client: AceMusicFlashClient | None = None):
         self.store = store
         self.render_root = Path(render_root)
         self.render_root.mkdir(parents=True, exist_ok=True)
@@ -539,6 +547,7 @@ class RenderService:
         self._queue_shutdown_sent = False
         self._enqueued_jobs: set[str] = set()
         self._cancel_tokens: dict[str, CancellationToken] = {}
+        self.flash_client = flash_client if flash_client is not None else AceMusicFlashClient()
         if fixture_enabled():
             self.vocal_engine = FixtureVocalEngine()
             self.music_engine = FixtureMusicEngine()
@@ -1201,7 +1210,15 @@ class RenderService:
         enhance_source_snapshot: dict | None = None,
         sound_loop_ready: bool = False,
         sound_loop_crossfade_ms: float = 0.0,
+        music_backend: str = "auto",
+        auto_extract_vocal_midi: bool = False,
     ) -> RenderJob:
+        if music_backend not in {"auto", "acestep", "flash"}:
+            raise ValueError("music_backend must be auto, acestep, or flash")
+        if music_backend != "auto" and mode not in {RenderMode.TEXT2MUSIC, RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
+            raise ValueError("music_backend applies only to text2music, cover, or music-enhance jobs")
+        if auto_extract_vocal_midi and mode != RenderMode.SEPARATE:
+            raise ValueError("auto_extract_vocal_midi applies only to stem-separation jobs")
         source_start_s = None
         source_end_s = None
         requested_arrangement_start_ticks = arrangement_start_ticks
@@ -1481,8 +1498,9 @@ class RenderService:
             self.store.get(project_id)
             if not caption.strip():
                 raise ValueError("text2music requires a non-empty style caption")
-            if duration_seconds is None or not 1.0 <= float(duration_seconds) <= 180.0:
-                raise ValueError("text2music duration_seconds must be between 1 and 180 seconds")
+            max_text2music_seconds = 600.0 if music_backend == "flash" else 180.0
+            if duration_seconds is None or not 1.0 <= float(duration_seconds) <= max_text2music_seconds:
+                raise ValueError(f"text2music duration_seconds must be between 1 and {int(max_text2music_seconds)} seconds")
             arrangement_start_ticks = max(0, int(requested_arrangement_start_ticks or 0))
             lyrics = str(lyrics or "")
             source_audio = None
@@ -1547,6 +1565,8 @@ class RenderService:
             enhance_key_source=str(enhance_key_source or "") if mode == RenderMode.MUSIC_ENHANCE else "",
             enhance_bpm=int(enhance_bpm or 0) if mode == RenderMode.MUSIC_ENHANCE else 0,
             enhance_source_snapshot=dict(enhance_source_snapshot or {}) if mode == RenderMode.MUSIC_ENHANCE else {},
+            music_backend=music_backend if mode in {RenderMode.TEXT2MUSIC, RenderMode.COVER, RenderMode.MUSIC_ENHANCE} else "auto",
+            auto_extract_vocal_midi=bool(auto_extract_vocal_midi) if mode == RenderMode.SEPARATE else False,
         )
         job.fixture = self.fixture_mode
         if mode == RenderMode.INSTRUMENT_RENDER:
@@ -1557,6 +1577,8 @@ class RenderService:
             job.engine = self.speech_engine_name
         elif mode == RenderMode.SEPARATE and not self.fixture_mode:
             job.engine = "Demucs"
+        elif job.music_backend == "flash" and mode in {RenderMode.TEXT2MUSIC, RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
+            job.engine = "ACE Music v1 Flash"
         else:
             job.engine = self.music_engine_name
         with self._state_lock:
@@ -2366,7 +2388,19 @@ class RenderService:
         snapshot = snapshot_contributing_sources(project, start_ticks, end_ticks)
         return mixture, start_ticks, conditioning, snapshot
 
-    def _create_music_enhancement_job_from_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str, consistency: float | None, mixture: Path, start_ticks: int, conditioning: dict | None = None, snapshot: dict | None = None) -> RenderJob:
+    def _resolve_music_backend(self, mode: RenderMode, requested: str = "auto") -> str:
+        if mode not in {RenderMode.TEXT2MUSIC, RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
+            return "acestep"
+        req = str(requested or "auto").strip().lower()
+        if req == "flash":
+            return "flash"
+        if req == "acestep" or self.fixture_mode:
+            return "acestep"
+        if self.flash_client.discover(force=False):
+            return "flash"
+        return "acestep"
+
+    def _create_music_enhancement_job_from_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str, consistency: float | None, mixture: Path, start_ticks: int, conditioning: dict | None = None, snapshot: dict | None = None, music_backend: str = "auto") -> RenderJob:
         """Create a durable enhancement job for an already rendered mixture."""
         try:
             return self.create_job(
@@ -2384,25 +2418,29 @@ class RenderService:
                 enhance_key_source=(conditioning or {}).get("key_source", ""),
                 enhance_bpm=int((conditioning or {}).get("bpm", 0) or 0),
                 enhance_source_snapshot=snapshot or {},
+                music_backend=music_backend,
             )
         except Exception:
             mixture.unlink(missing_ok=True)
             raise
 
-    def create_music_enhancement_job(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "") -> RenderJob:
+    def create_music_enhancement_job(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "", music_backend: str = "auto") -> RenderJob:
         """Prepare an exact master-selection mixture and create its durable enhancement job."""
         mixture, start_ticks, conditioning, snapshot = self.prepare_music_enhancement_input(project_id, start_s, end_s, caption, lyrics, consistency, key_override)
-        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks, conditioning, snapshot)
+        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks, conditioning, snapshot, music_backend=music_backend)
 
-    async def create_music_enhancement_job_async(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "") -> RenderJob:
+    async def create_music_enhancement_job_async(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "", music_backend: str = "auto") -> RenderJob:
         """Prepare mixture off the event loop, then create its durable enhancement job."""
         mixture, start_ticks, conditioning, snapshot = await asyncio.to_thread(self.prepare_music_enhancement_input, project_id, start_s, end_s, caption, lyrics, consistency, key_override)
-        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks, conditioning, snapshot)
+        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks, conditioning, snapshot, music_backend=music_backend)
 
     async def run_music_generation(self, job_id: str, source_audio: str | None, caption: str, start_s: float = 0.0, end_s: float = -1.0) -> RenderJob:
         job = self.jobs[job_id]
         job.status = RenderJobStatus.RUNNING
-        job.message = f"running {self.speech_engine_name if job.mode == RenderMode.SPEECH_GENERATE else self.music_engine_name}"
+        resolved_backend = self._resolve_music_backend(job.mode, job.music_backend)
+        if resolved_backend == "flash":
+            job.engine = "ACE Music v1 Flash"
+        job.message = f"running {self.speech_engine_name if job.mode == RenderMode.SPEECH_GENERATE else job.engine}"
         job.progress = 0.05
         self._publish_job(job)
         try:
@@ -2500,7 +2538,23 @@ class RenderService:
                 duration_seconds = float(job.duration_seconds or 0.0)
                 if duration_seconds <= 0:
                     raise ValueError("text2music requires a positive duration")
-                await asyncio.to_thread(self.music_engine.text_to_music, wav, caption, duration_seconds, project.bpm, job.lyrics or "[Instrumental]", cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+                if resolved_backend == "flash":
+                    await asyncio.to_thread(
+                        generate_flash_audio_file,
+                        self.flash_client,
+                        wav,
+                        caption=caption,
+                        lyrics=job.lyrics or "[Instrumental]",
+                        duration=duration_seconds,
+                        bpm=project.bpm,
+                        keyscale=None,
+                        vram=vram_manager,
+                        cancellation=self.cancellation_token(job_id),
+                        progress=self._progress_callback(job_id),
+                    )
+                    await asyncio.to_thread(fit_wav_to_duration, wav, duration_seconds)
+                else:
+                    await asyncio.to_thread(self.music_engine.text_to_music, wav, caption, duration_seconds, project.bpm, job.lyrics or "[Instrumental]", cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 self.raise_if_cancelled(job_id)
             else:
                 if not source_audio:
@@ -2519,19 +2573,51 @@ class RenderService:
                     )
                 if job.mode in {RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
                     strength = float(job.cover_strength if job.cover_strength is not None else 1.0)
-                    await asyncio.to_thread(
-                        self.music_engine.cover_generate,
-                        engine_source,
-                        wav,
-                        caption,
-                        cover_strength=1.0 if job.mode == RenderMode.MUSIC_ENHANCE else strength,
-                        lyrics=job.lyrics,
-                        cover_noise_strength=strength if job.mode == RenderMode.MUSIC_ENHANCE else 0.0,
-                        bpm=int(job.enhance_bpm) if job.mode == RenderMode.MUSIC_ENHANCE and job.enhance_bpm else None,
-                        keyscale=str(job.enhance_key or "") if job.mode == RenderMode.MUSIC_ENHANCE else "",
-                        cancellation=self.cancellation_token(job_id),
-                        progress=self._progress_callback(job_id),
-                    )
+                    if resolved_backend == "flash":
+                        score_abc: str | None = None
+                        abc_payload: dict | None = None
+                        if (job.arrangement_start_ticks or 0) == 0:
+                            try:
+                                abc_payload = await asyncio.to_thread(
+                                    project_to_abc,
+                                    project,
+                                    include_chords=True,
+                                    include_ins=False,
+                                )
+                                score_abc = str(abc_payload.get("abc") or "").strip() or None
+                            except ValueError:
+                                score_abc = None
+                        flash_bpm = float(job.enhance_bpm) if job.mode == RenderMode.MUSIC_ENHANCE and job.enhance_bpm else float(project.bpm)
+                        flash_key = str(job.enhance_key or "") if job.mode == RenderMode.MUSIC_ENHANCE else str((abc_payload or {}).get("keyscale") or "")
+                        await asyncio.to_thread(
+                            generate_flash_audio_file,
+                            self.flash_client,
+                            wav,
+                            caption=caption,
+                            lyrics=job.lyrics or "",
+                            score=score_abc,
+                            duration=source_duration_s,
+                            bpm=flash_bpm,
+                            keyscale=flash_key,
+                            vram=vram_manager,
+                            cancellation=self.cancellation_token(job_id),
+                            progress=self._progress_callback(job_id),
+                        )
+                        await asyncio.to_thread(fit_wav_to_duration, wav, source_duration_s)
+                    else:
+                        await asyncio.to_thread(
+                            self.music_engine.cover_generate,
+                            engine_source,
+                            wav,
+                            caption,
+                            cover_strength=1.0 if job.mode == RenderMode.MUSIC_ENHANCE else strength,
+                            lyrics=job.lyrics,
+                            cover_noise_strength=strength if job.mode == RenderMode.MUSIC_ENHANCE else 0.0,
+                            bpm=int(job.enhance_bpm) if job.mode == RenderMode.MUSIC_ENHANCE and job.enhance_bpm else None,
+                            keyscale=str(job.enhance_key or "") if job.mode == RenderMode.MUSIC_ENHANCE else "",
+                            cancellation=self.cancellation_token(job_id),
+                            progress=self._progress_callback(job_id),
+                        )
                 elif job.mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.ADD_LAYER}:
                     repaint_start = job.start_s if job.mode == RenderMode.ADD_LAYER and job.use_full_project_context else None
                     repaint_end = job.end_s if job.mode == RenderMode.ADD_LAYER and job.use_full_project_context else None
@@ -2789,7 +2875,7 @@ class RenderService:
             existing_vocal = next(((track, clip) for track, clip in integrated if clip.label == "Separated vocal"), None)
             existing_accompaniment = next(((track, clip) for track, clip in integrated if clip.label == "Separated instrumental"), None)
             if existing_vocal is not None:
-                vocal_track = existing_vocal[0]
+                vocal_track, separated_vocal_clip = existing_vocal
             else:
                 vocal_track = completion_project.add_track(Track(name=f"Separated vocal — {source_name}", type=TrackType.AUDIO, color="#ff7b9c", created_by_job_id=job.id))
                 separated_vocal_clip = AudioClip(path=str(vocals), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks_from(arrangement_start_ticks, len(vocal_audio) / vocal_sr), label="Separated vocal", created_by_job_id=job.id)
@@ -2820,6 +2906,27 @@ class RenderService:
                 "engine": "explicit CI separation fixture" if self.fixture_mode else "Demucs htdemucs",
             })
             completion_project.metadata["stem_separations"] = separations
+            extracted_midi_track_id = None
+            if job.auto_extract_vocal_midi and separated_vocal_clip is not None:
+                already_extracted = any(
+                    t.type == TrackType.VOCAL and t.created_by_job_id == job.id
+                    for t in completion_project.tracks
+                )
+                if not already_extracted:
+                    self._report_job_progress(job_id, 0.89, "extracting separated vocal to editable MIDI/lyrics")
+                    self.raise_if_cancelled(job_id)
+                    try:
+                        extracted_track, _provenance = await asyncio.to_thread(
+                            vocal_midi_track_from_clip,
+                            completion_project,
+                            separated_vocal_clip,
+                        )
+                        extracted_track.created_by_job_id = job.id
+                        extracted_midi_track_id = extracted_track.id
+                    except ValueError as exc:
+                        logger.info("Skipping auto_extract_vocal_midi for job %s: %s", job.id, exc)
+            if extracted_midi_track_id:
+                separations[-1]["extracted_vocal_track_id"] = extracted_midi_track_id
             self.raise_if_cancelled(job_id)
             self.store.save(completion_project)
             self._publish_project(completion_project)
@@ -2831,7 +2938,11 @@ class RenderService:
             job.diagnostic_path = str(diagnostic)
             job.status = RenderJobStatus.COMPLETED
             job.progress = 1.0
-            job.message = f"completed; added separated vocal/instrumental tracks for {source_name}"
+            job.message = (
+                f"completed; added separated vocal/instrumental tracks and extracted vocal MIDI track for {source_name}"
+                if extracted_midi_track_id
+                else f"completed; added separated vocal/instrumental tracks for {source_name}"
+            )
             job.finished_at = time.time()
         except Exception as exc:
             self._record_job_exception(job, exc)

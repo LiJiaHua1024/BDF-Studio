@@ -311,8 +311,8 @@ for directory in (PROJECTS, RENDERS, UPLOADS, VOICES, INSTRUMENTS, EXPORTS, TEMP
     directory.mkdir(parents=True, exist_ok=True)
 
 store = ProjectStore(PROJECTS)
-render_service = RenderService(store, RENDERS)
 flash_client = AceMusicFlashClient()
+render_service = RenderService(store, RENDERS, flash_client=flash_client)
 
 
 def _publish_handoff_event(event: dict[str, Any]) -> None:
@@ -841,6 +841,7 @@ class VideoComposerSessionRequest(StrictRequestModel):
 class VideoComposerGenerateRequest(StrictRequestModel):
     prompt: str
     use_loop: bool = False
+    backend: Literal["auto", "acestep", "flash"] = "auto"
 
 
 class UnisonConfigureRequest(StrictRequestModel):
@@ -996,6 +997,7 @@ class RenderRequest(StrictRequestModel):
     speech_pitch: float = 0.0
     speech_loudness: float = 1.0
     key_override: str = ""
+    music_backend: Literal["auto", "acestep", "flash"] = "auto"
 
 
 class AddLayerCandidatesRequest(StrictRequestModel):
@@ -1048,6 +1050,7 @@ class FlashImportRequest(StrictRequestModel):
     track_name: str = ""
     start_ticks: int = Field(default=0, ge=0)
     split_stems: bool = False
+    extract_vocal_midi: bool = False
 
 
 def get_project(project_id: str) -> Project:
@@ -2850,13 +2853,14 @@ async def generate_video_composer_music(project_id: str, session_id: str, reques
     try:
         existing_session = get_video_composer_session(project, session_id)
         prior_prompts = [message.get("text", "") for message in existing_session.get("messages", []) if message.get("role") == "user"]
-        prepared = await asyncio.to_thread(prepare_video_music_scoring, project, request.prompt, request.use_loop, prior_prompts)
+        prepared = await asyncio.to_thread(prepare_video_music_scoring, project, request.prompt, request.use_loop, prior_prompts, request.backend)
         job = render_service.create_job(
             project_id,
             RenderMode.TEXT2MUSIC,
             caption=prepared["caption"],
             duration_seconds=prepared["duration_seconds"],
             arrangement_start_ticks=prepared["start_ticks"],
+            music_backend=request.backend,
         )
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
@@ -4330,7 +4334,7 @@ async def render_extract_stem(project_id: str, request: RenderRequest):
 async def render_cover(project_id: str, request: RenderRequest):
     get_project(project_id)
     try:
-        job = render_service.create_job(project_id, RenderMode.COVER, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
+        job = render_service.create_job(project_id, RenderMode.COVER, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength, music_backend=request.music_backend)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
@@ -4345,7 +4349,7 @@ async def render_music_enhance(project_id: str, request: RenderRequest):
     if request.repaint_strength is not None:
         raise HTTPException(422, "repaint_strength applies only to ACE-Step repaint jobs")
     try:
-        job = await render_service.create_music_enhancement_job_async(project_id, float(request.start_s), float(request.end_s), request.caption, request.lyrics, request.cover_strength, request.key_override)
+        job = await render_service.create_music_enhancement_job_async(project_id, float(request.start_s), float(request.end_s), request.caption, request.lyrics, request.cover_strength, request.key_override, music_backend=request.music_backend)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
@@ -4621,6 +4625,7 @@ async def render_text2music(project_id: str, request: RenderRequest):
             arrangement_start_ticks=request.arrangement_start_ticks,
             cover_strength=request.cover_strength,
             repaint_strength=request.repaint_strength,
+            music_backend=request.music_backend,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -5720,6 +5725,7 @@ async def import_flash_session_endpoint(project_id: str, session_id: str, reques
             track_name=request.track_name,
             start_ticks=request.start_ticks,
             split_stems=request.split_stems,
+            extract_vocal_midi=request.extract_vocal_midi,
         )
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
