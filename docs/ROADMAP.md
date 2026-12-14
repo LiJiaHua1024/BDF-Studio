@@ -2,6 +2,7 @@
 
 - **文档日期**：2026-12-14
 - **当前基线**：
+  - `v0.4.0`（Track A `ACE Music v1 Flash` 本地 ABC 曲谱成曲工作流 + Track B `SoulX-Singer` 常驻 GPU 热引擎与默认歌唱体验重构）已通过物理 NVIDIA Tesla T4 实机验证与多模态盲听确认（[docs/gpu_v04_validation/REPORT.md](gpu_v04_validation/REPORT.md)）。
   - `v0.3.0`（`M1–M6` 全量里程碑：原生桌面化、发音/和声/快捷键、Bus/Freeze/响度/对象吸附、Video 变换与 MV 模板、VST3/AU 托管、外部 DAW 交接与 MIDI Clock、以及 60+ 项可靠性与严格 Schema 加固）已完成收尾并合入 `main`。
   - 前置基线 `v0.2.1`（commit `acab38c`）已覆盖 Windows DWM 深色标题栏及 Windows 一键安装器环境/NumPy ABI 修复。
 - **规范状态**：本文档 `docs/ROADMAP.md` 为 OpenACE 仓库内唯一权威战略路线图。
@@ -116,7 +117,7 @@
 
 ---
 
-### Phase 1：`v0.4.0`（P0 · 核心体验质变版 — 双轨并行）
+### Phase 1：`v0.4.0`（已完成物理 GPU 实机核验与发布 — 双轨并行）
 
 #### Track A：`ACE Music v1 Flash` 本地集成（核心爽点优先）
 1. **ABC 乐谱无损导出器（`openace/exporters/abc_score.py`）**
@@ -148,17 +149,15 @@
 - **SoulX 热 Worker 延迟与显存门禁**：对比同硬件同工程冷启渲染基线（T4 参考基线约 `49 s/clip` / `294.93 s`），热 Worker 命中状态（不含首次加载）单句/单片段重渲染耗时应降至 **<= 10 s 级（目标降幅 >= 70%）**，且显存可在互斥任务抢占或闲置超时后清洁回收（Windows/Linux 无残留僵尸进程）。
 - **新手开箱盲听门禁**：用空白工程仅画 8–16 个基本平直音符（不做手工曲线微调）分别在 SoulX（新版默认声源+轻润色）与 Flash（ABC Score-to-Song）下实测生成：要求零报错、音准正确、吐字清晰、无明显刺耳或破音伪影。
 
-#### 当前实现与验证状态（`feat/v04-flash-and-vocal-core`）
-- **Track A（已完成代码实现与离线/Mock 闭环验证）**：
+#### 当前实现与验证状态（`v0.4.0` 已在物理 NVIDIA Tesla T4 验证通过，详见 [docs/gpu_v04_validation/REPORT.md](gpu_v04_validation/REPORT.md)）
+- **Track A（已完成代码实现、UI 协议修正与真实 Tesla T4 实机闭环验证）**：
   - `openace/exporters/abc_score.py`：零 SheetSage2 依赖导出 `L:1/16` ABC 乐谱、Chord Track 和弦符号、跨小节延音、可选 `V: Ins` 轨及分段歌词；
-  - `openace/engines/acemusic_flash.py` 及 `openace/server/app.py` / `openace/cli.py` / `openace/mcp_server.py`、`frontend/src/components/FlashScorePanel.tsx`：打通服务探测、唤醒互斥、`POST /api/sessions`、事件轮询、48 kHz 立体声 `f32le` 流式 PCM 实时试听、Pause/Resume/Stop/Retake 与导入编排/Demucs 分轨串联。
-- **Track B（已完成代码实现与 Mock/单测验证）**：
-  - `openace/engines/soulx_worker.py`、`openace/engines/soulx.py`、`openace/engines/vram.py`：完成 SVS/SVC 常驻子进程热复用、跨引擎 VRAM 抢占驱逐（且避免同模式 SVS 自驱逐）、进程树取消终止、闲置超时卸载、上游入口不兼容自动回退冷 CLI，以及无损 `-18 dB` RMS / `-1.0 dBFS` 峰值缓存规范化；
-  - `openace/core/voice_library.py`、`fx_library.py`、`models.py`/`editing.py`/`render_fingerprint.py`、`frontend/src/renderFingerprint.ts`、`vocalAssist.ts`、`PianoRoll.tsx`、`RenderPanel.tsx`、`SystemDiagnosticsPanel.tsx`：完成自相关舒适音域测算、钢琴卷帘舒适音域引导与可选新手自动填词（默认关闭，不破坏既有空歌词流程）、`vocal_pitch_shift`（`-12..12`）与 `vocal_auto_shift` 前后端指纹对齐、有效控制模式提示、OpenACE `Vocal Polish` 一键效果链与系统诊断页热引擎控制面板。
-- **仍待实机硬件与资产补齐的缺口**：
-  - 尚未在安装真实 ACE Music v1 Flash 权重与本地 `acemusic` 守护进程的 GPU/Mac 环境完成实机流式与音质盲听；
-  - 尚未在物理 NVIDIA GPU 上实测 SoulX 常驻热 Worker 真实模型加载后的二次渲染耗时基准；
-  - `openace/resources/premade_voices/` 尚未替换随仓无损高清人声 WAV 资产（当前主要依赖运行时 `prepare_normalized_reference` 自动响度规范化兜底）。
+  - `openace/engines/acemusic_flash.py`、`openace/server/app.py` / `openace/cli.py` / `openace/mcp_server.py`、`frontend/src/components/FlashScorePanel.tsx`：对接本地 `acemusic 0.1.2`（16 GB 显卡实测推荐 `acemusic service start --staged`，空闲显存 `5963 MiB`、生成峰值 `12684 MiB`），实机打通给定 `abc` + `stage_end(reason="given")` 协议、48 kHz 立体声 `f32le` `/pcm` 流式试听、`queued/running/paused/stopped` 控制、派生新会话 Retake 与导入编排 + `Demucs htdemucs` 人声/伴奏干净分轨（已人工试听原曲与分轨）。
+- **Track B（已完成代码实现与真实 Tesla T4 实机基准、显存回收及人工试听验证）**：
+  - `openace/engines/soulx_worker.py`、`openace/engines/soulx.py`、`openace/engines/vram.py`、`openace/importers/audio.py`：完成 SVS/SVC 常驻热复用（连续 3 次复用同一 PID，`warm_hits=0→1→2`），同机冷启动基线 `59.11s` 降至常驻命中 **`13.35s`** 端到端（纯推理 **`10.18s`**，降幅 **>77%**）；`VRAMManager` 与 `POST /api/system/soulx-worker/unload` + `faster-whisper` CUDA 子进程隔离实测将显存从 `3337 MiB`（SVS）/ `3627 MiB`（SVC）完整归零回基线 **`275 MiB`（+0 MiB）**，空闲自动卸载与中途取消零僵尸进程；
+  - `openace/core/voice_library.py`、`fx_library.py`、`models.py`/`editing.py`/`render_fingerprint.py`、`frontend/src/renderFingerprint.ts`、`vocalAssist.ts`、`PianoRoll.tsx`、`RenderPanel.tsx`、`SystemDiagnosticsPanel.tsx`：`-18 dB` RMS 参考规范化、自相关舒适音域引导带与自动移调（SVS `+2 st` / SVC `+13 st`）、有效控制模式提示、可选自动填词、`openace_vocal_polish` 一键润色链均经实机音频与盲听对比确认有效。
+- **后续版本顺延的资产改善项**：
+  - `openace/resources/premade_voices/` 随仓示例干声仍沿用 Apache-2.0 上游文件，当前通过运行时 `prepare_normalized_reference` 自动 `-18 dB` 规范化补偿响度，后续可按需增补更多本地开源无损人声 WAV 样本。
 
 ---
 

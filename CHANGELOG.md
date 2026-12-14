@@ -2,6 +2,20 @@
 
 All notable changes to OpenACE are documented in this file.
 
+## [0.4.0] - 2026-12-14
+
+Core vocal-experience & `ACE Music v1 Flash` release validated end-to-end on physical NVIDIA Tesla T4 GPU ([docs/gpu_v04_validation/REPORT.md](docs/gpu_v04_validation/REPORT.md)): lossless ABC Score-to-Song integration with live `48 kHz` stereo streaming preview, SoulX-Singer persistent warm GPU worker (77% repeat speedup & clean VRAM zero-retention unloading), and beginner-friendly vocal tuning/polish workflows.
+
+### Highlights
+- **Track A — `ACE Music v1 Flash` Score-to-Song (`openace/exporters/abc_score.py`, `openace/engines/acemusic_flash.py`, `FlashScorePanel`)**:
+  - Losslessly exports OpenACE vocal notes, lyrics, Chord Track harmonies, tempo/meter, and optional MIDI instrument lines to upstream `L:1/16` ABC notation without bundling weights or relying on CC BY-NC `SheetSage2`.
+  - Connects to user-installed local `acemusic` HTTP services (`127.0.0.1:23765–23784`, configurable via `OPENACE_ACEMUSIC_URL`) across Web UI (`FlashScorePanel`), REST, CLI (`openace-tool`), and MCP (`openace-mcp`), supporting `queued`/`running`/`paused`/`stopped` polling, `48 kHz` stereo `f32le` `/pcm` live streaming audition, forked-session Retake, cross-engine VRAM eviction on wake, and one-click arrangement import + optional `Demucs htdemucs` stem separation (`--staged` flag recommended on 16 GB VRAM GPUs).
+- **Track B — SoulX-Singer Persistent Warm GPU Worker & Vocal Assist (`openace/engines/soulx_worker.py`, `openace/importers/audio.py`, `vocalAssist.ts`)**:
+  - Keeps SoulX SVS/SVC models resident in a cancellable, idle-timeout-managed persistent worker subprocess with automatic cold-CLI `protocol_fallback`, cutting Tesla T4 repeat E2E render latency from `59.11 s` cold to **`13.35 s`** (**`10.18 s`** pure inference), and cleanly returns GPU VRAM to exact baseline (`275 MiB -> 3337/3627 MiB -> 275 MiB`) via `POST /api/system/soulx-worker/unload` + `VRAMManager` + short-lived CUDA `faster-whisper` subprocess isolation.
+  - Adds non-destructive `-18 dB` RMS / `-1.0 dBFS` cached reference normalization, autocorrelation comfort pitch-range analysis and Piano Roll comfort band highlighting, manual/automatic semitone shifting (`vocal_pitch_shift` / `vocal_auto_shift` aligned across Python and TypeScript render fingerprints), explicit `Score` vs. `Melody` control-mode indicator, opt-in beginner auto-fill lyrics (`啦` / `la`), one-click `OpenACE Vocal Polish` EQ/Comp/Reverb chain (`openace_vocal_polish`), and a `Runtime Accelerators` diagnostics panel.
+- **Physical T4 & Pre-Release Fixes (PR #16 & Validation Wrap-Up)**:
+  - Fixed real-daemon supplied-score `abc` + `stage_end(reason="given")` handling, `queued` polling lifecycle, forked retake session tracking, worker post-request copy grace window, consecutive Piano Roll note clip grouping & stale phoneme invalidation on lyric/language edits, decoupled karaoke FFmpeg audio input, `PianoRoll` `.oa-slider-native` hitbox width, Linux CUDA PyTorch/TorchAudio preservation in `scripts/bootstrap_models.py`, and Windows/CI portability (`atomic_write_text` LF preservation & `.gitattributes`).
+
 ## [0.3.0] - 2026-12-14
 
 Full workstation parity & hardening release (M1–M6): native desktop polish and starter templates, dictionary pronunciation & chord-aware harmonies, pro Aux/Bus mixer and Freeze/Bounce, independent Add-a-Layer & Music Enhancer workflows, non-destructive Video transforms & dynamic lyric MV templates, optional VST3/AU hosting, external DAW handoff with MIDI Clock sync, 60+ schema/concurrency/interchange hardenings, and the updated forward roadmap in [docs/ROADMAP.md](docs/ROADMAP.md).

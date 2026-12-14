@@ -169,8 +169,8 @@ def test_studio_demo_frontend_wiring_and_release_version_contract():
     pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     package_json = json.loads((root / "frontend/package.json").read_text(encoding="utf-8"))
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert pyproject["project"]["version"] == "0.3.0"
-    assert openace.__version__ == "0.3.0"
-    assert package_json["version"] == "0.3.0"
-    assert app_module.app.version == "0.3.0"
-    assert "## [0.3.0]" in changelog
+    assert pyproject["project"]["version"] == "0.4.0"
+    assert openace.__version__ == "0.4.0"
+    assert package_json["version"] == "0.4.0"
+    assert app_module.app.version == "0.4.0"
+    assert "## [0.4.0]" in changelog
