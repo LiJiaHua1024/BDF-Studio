@@ -285,7 +285,7 @@ from openace.exporters.ufdata import export_ufdata
 from openace.exporters.ustx import export_ustx
 from openace.exporters.video import VideoExportSettings, export_project_video
 from openace.exporters.vpr import export_vpr
-from openace.importers.audio import project_from_audio
+from openace.importers.audio import project_from_audio, release_cached_transcription_models
 from openace.importers.midi import UnsupportedMidiLyricLanguageError, import_midi
 from openace.importers.musicxml import import_musicxml
 from openace.importers.ufdata import import_ufdata
@@ -1346,6 +1346,10 @@ def system_soulx_worker_unload() -> dict[str, Any]:
     if engine is not None and hasattr(engine, "unload_worker"):
         unloaded = bool(engine.unload_worker())
     evicted = vram_manager.evict_all()
+    # SVC post-processing can cache a CUDA-backed faster-whisper model in the
+    # server process. Explicit memory unloading must drop that auxiliary cache
+    # too; otherwise the worker is gone while most of its apparent VRAM remains.
+    release_cached_transcription_models()
     return {
         "unloaded": bool(unloaded or evicted),
         "status": _soulx_worker_status_payload(),
@@ -4029,6 +4033,41 @@ def generate_harmony(project_id: str, track_id: str, request: HarmonyGenerateReq
     return {"project": project.model_dump(mode="json"), "tracks": [harmony.model_dump(mode="json")]}
 
 
+def _assign_created_note_clip(track: Track, note: Note, ppq: int) -> None:
+    """Attach one manually created note to the containing/adjacent durable vocal clip.
+
+    REST note creation is incremental: each POST is saved before the next note exists.
+    Without this editing-time assignment the compatibility migration sees each new note
+    as an isolated legacy orphan and mints one clip per note, turning a normal phrase
+    into many independent neural renders. Manual creation follows the same contiguous/
+    near-contiguous grouping heuristic as migration, while deliberate split/paste clip
+    ownership remains unchanged because those paths pass explicit clip membership.
+    """
+    if track.type != TrackType.VOCAL or note.clip_id:
+        return
+    clips = sorted(track.vocal_clips or [], key=lambda clip: (clip.start_ticks, clip.id))
+    containing = [clip for clip in clips if clip.start_ticks <= note.start_ticks < clip.end_ticks]
+    if containing:
+        note.clip_id = containing[-1].id
+        return
+    max_gap = ppq * 2
+    candidates: list[tuple[int, int, str]] = []
+    for clip in clips:
+        if note.end_ticks <= clip.start_ticks:
+            gap = clip.start_ticks - note.end_ticks
+            direction = 1
+        elif note.start_ticks >= clip.end_ticks:
+            gap = note.start_ticks - clip.end_ticks
+            direction = 0
+        else:
+            continue
+        if 0 <= gap <= max_gap:
+            candidates.append((gap, direction, clip.id))
+    if candidates:
+        candidates.sort()
+        note.clip_id = candidates[0][2]
+
+
 @app.post("/api/projects/{project_id}/tracks/{track_id}/notes")
 def create_note(project_id: str, track_id: str, request: NoteRequest):
     project = get_project(project_id)
@@ -4036,7 +4075,9 @@ def create_note(project_id: str, track_id: str, request: NoteRequest):
         track = project.track(track_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    note = track.add_note(Note(**request.model_dump()))
+    note = Note(**request.model_dump())
+    _assign_created_note_clip(track, note, project.ppq)
+    note = track.add_note(note)
     validate_project_editing_invariants(project)
     store.save(project)
     publish_project(project)
@@ -4052,6 +4093,7 @@ def update_note(project_id: str, track_id: str, note_id: str, payload: dict[str,
         raise HTTPException(404, str(exc)) from exc
     try:
         updated = editing_update_note(project, track_id, note_id, payload)
+        validate_project_editing_invariants(project)
     except (PhonemeError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
     store.save(project)

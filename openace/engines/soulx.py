@@ -893,6 +893,8 @@ class SoulXSingerEngine:
             if not generated.exists():
                 raise EngineUnavailable(f"SoulX-Singer completed without output: {generated}")
             _trim_score_preroll(generated, output_path, keep_preroll_s=max(0.0, min(SCORE_PREROLL_S, float(keep_preroll_s))))
+            if used_warm:
+                self._worker.finish_activity()
         return output_path
 
     def _extract_f0_with_preprocess(self, audio: Path, work_dir: Path, cancellation: CancellationToken | None = None, progress=None) -> Path:
@@ -1007,4 +1009,6 @@ class SoulXSingerEngine:
             if not generated.exists():
                 raise EngineUnavailable(f"SoulX-Singer-SVC completed without output: {generated}")
             shutil.copyfile(generated, output_path)
+            if used_warm:
+                self._worker.finish_activity()
         return output_path
