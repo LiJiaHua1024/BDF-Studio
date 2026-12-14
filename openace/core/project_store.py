@@ -32,6 +32,13 @@ def normalize_project_folders(values) -> list[str]:
     return folders
 
 
+class CorruptProjectError(ValueError):
+    def __init__(self, project_id: str, file_name: str):
+        self.project_id = project_id
+        self.file_name = file_name
+        super().__init__(f"stored project file is unreadable or invalid: {file_name}")
+
+
 class ProjectStore:
     def __init__(self, root: Path):
         self.root = Path(root)
@@ -56,7 +63,32 @@ class ProjectStore:
         path = self.path_for(project_id)
         if not path.exists():
             raise KeyError(f"project not found: {project_id}")
-        return Project.load(path)
+        try:
+            return Project.load(path)
+        except Exception as exc:
+            raise CorruptProjectError(project_id, path.name) from exc
+
+    @staticmethod
+    def corrupt_project_summary(path: Path) -> dict:
+        project_id = path.name[: -len(".openace.json")] if path.name.endswith(".openace.json") else path.stem
+        try:
+            updated_at = path.stat().st_mtime
+        except OSError:
+            updated_at = 0
+        return {
+            "id": project_id,
+            "title": project_id,
+            "bpm": None,
+            "track_count": 0,
+            "updated_at": updated_at,
+            "pinned": False,
+            "tags": [],
+            "folders": [],
+            "corrupt": True,
+            "openable": False,
+            "file_name": path.name,
+            "error": f"stored project file is unreadable or invalid: {path.name}",
+        }
 
     def list(self) -> builtins.list[dict]:
         projects = []
@@ -78,6 +110,7 @@ class ProjectStore:
                     }
                 )
             except Exception:
+                projects.append(self.corrupt_project_summary(path))
                 continue
         projects.sort(key=lambda item: (not item["pinned"], -(item["updated_at"] or 0)))
         return projects

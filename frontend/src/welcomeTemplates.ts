@@ -34,8 +34,9 @@ export function shouldShowFirstRunTemplateWizard(options: {
   projectCount: number
   project: Project | null | undefined
   dismissed: boolean
+  hasCorruptProjects?: boolean
 }): boolean {
-  if (options.dismissed) return false
+  if (options.dismissed || options.hasCorruptProjects) return false
   if (options.workspaceWasEmpty) return true
   return options.projectCount <= 1 && isBlankDefaultProject(options.project)
 }

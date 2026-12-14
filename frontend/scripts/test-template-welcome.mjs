@@ -65,6 +65,7 @@ test('first-run visibility requires fresh/blank workspace and is suppressed afte
   assert.equal(FIRST_RUN_WELCOME_DISMISSED_KEY, 'openace_first_run_template_welcome_dismissed')
   assert.equal(shouldShowFirstRunTemplateWizard({ workspaceWasEmpty: true, projectCount: 0, project: blankProject(), dismissed: false }), true)
   assert.equal(shouldShowFirstRunTemplateWizard({ workspaceWasEmpty: false, projectCount: 1, project: blankProject(), dismissed: false }), true)
+  assert.equal(shouldShowFirstRunTemplateWizard({ workspaceWasEmpty: false, projectCount: 1, project: blankProject(), dismissed: false, hasCorruptProjects: true }), false)
   assert.equal(shouldShowFirstRunTemplateWizard({ workspaceWasEmpty: false, projectCount: 1, project: blankProject(), dismissed: true }), false)
   assert.equal(shouldShowFirstRunTemplateWizard({ workspaceWasEmpty: false, projectCount: 2, project: blankProject(), dismissed: false }), false)
   const nonblank = blankProject()

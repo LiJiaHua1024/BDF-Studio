@@ -1026,7 +1026,7 @@ export default function App() {
     addLayerAuditionRef.current = value
     setAddLayerAuditionState(value)
   }, [])
-  const [projectList, setProjectList] = useState<{ id: string; title: string; bpm?: number; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[] }[]>([])
+  const [projectList, setProjectList] = useState<{ id: string; title: string; bpm?: number | null; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[]; corrupt?: boolean; openable?: boolean; file_name?: string; error?: string }[]>([])
   const [past, setPast] = useState<Project[]>([])
   const [future, setFuture] = useState<Project[]>([])
   const [error, setError] = useState('')
@@ -1278,12 +1278,13 @@ export default function App() {
     async function boot() {
       try {
         const list = await api.listProjects()
+        const loadableProjects = list.filter(item => !item.corrupt && item.openable !== false)
         const workspaceWasEmpty = list.length === 0
         let current: Project
         let projectSummaries = list
         const rememberedId = window.localStorage.getItem('openace_current_project_id')
-        const remembered = rememberedId && list.some(item => item.id === rememberedId) ? rememberedId : null
-        if (list.length) current = await api.getProject(remembered || list[0].id)
+        const remembered = rememberedId && loadableProjects.some(item => item.id === rememberedId) ? rememberedId : null
+        if (loadableProjects.length) current = await api.getProject(remembered || loadableProjects[0].id)
         else {
           current = await api.createProject('Untitled OpenACE Project')
           projectSummaries = await api.listProjects()
@@ -1298,6 +1299,7 @@ export default function App() {
           projectCount: list.length,
           project: current,
           dismissed: window.localStorage.getItem(FIRST_RUN_WELCOME_DISMISSED_KEY) === '1',
+          hasCorruptProjects: list.some(item => item.corrupt),
         })
         if (!cancelled) {
           setProjectList(projectSummaries)
@@ -1387,7 +1389,8 @@ export default function App() {
         if (projectRef.current?.id === deletedId && locallyDeletingProjectId.current !== deletedId) {
           void (async () => {
             const list = await api.listProjects()
-            const next = list.length ? await api.getProject(list[0].id) : await api.createProject('Untitled OpenACE Project')
+            const loadable = list.filter(item => !item.corrupt && item.openable !== false)
+            const next = loadable.length ? await api.getProject(loadable[0].id) : await api.createProject('Untitled OpenACE Project')
             setProjectList(list.length ? list : [{ id: next.id, title: next.title }])
             setProjectRef(next)
             applyLoopFromProject(next)
@@ -1956,7 +1959,8 @@ export default function App() {
         return
       }
       let next: Project
-      if (list.length) next = await api.getProject(list[0].id)
+      const loadable = list.filter(item => !item.corrupt && item.openable !== false)
+      if (loadable.length) next = await api.getProject(loadable[0].id)
       else {
         next = await api.createProject('Untitled OpenACE Project')
         list = await api.listProjects()

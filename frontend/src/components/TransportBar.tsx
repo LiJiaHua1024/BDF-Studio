@@ -48,7 +48,7 @@ import LatencyCalibrationWizard, { qualityLabelKey, type LatencyCalibrationMeasu
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import type { MidiClockStatusSnapshot } from '../midiClock'
 
-interface ProjectSummary { id: string; title: string; bpm?: number; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[] }
+interface ProjectSummary { id: string; title: string; bpm?: number | null; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[]; corrupt?: boolean; openable?: boolean; file_name?: string; error?: string }
 interface Props {
   project: Project
   projects: ProjectSummary[]
@@ -929,6 +929,8 @@ export default function TransportBar(props: Props) {
     event.target.value = ''
   }
 
+  const selectableProjects = props.projects.filter(item => !item.corrupt && item.openable !== false)
+  const projectSelectOptions = selectableProjects.length ? selectableProjects : [{ id: props.project.id, title: props.project.title }]
   const visibleProjects = props.projects.filter(item => {
     const query = search.trim().toLowerCase()
     const matchesFolder = !folderFilter || (item.folders || []).includes(folderFilter)
@@ -1018,7 +1020,7 @@ export default function TransportBar(props: Props) {
           title={t('Open project')}
           value={props.project.id}
           onChange={value => props.onOpenProject(value)}
-          options={props.projects.map(item => ({ value: item.id, label: item.title }))}
+          options={projectSelectOptions.map(item => ({ value: item.id, label: item.title }))}
         />
         <button
           type="button"
@@ -1101,27 +1103,35 @@ export default function TransportBar(props: Props) {
             </div>
             <div className="project-manager-list">
               {visibleProjects.map(item => (
-                <div className={`project-manager-row ${item.id === props.project.id ? 'current' : ''}`} key={item.id}>
-                  <button type="button" className="project-open-button" onClick={() => { props.onOpenProject(item.id); setManagerOpen(false) }}>
+                <div className={`project-manager-row ${item.id === props.project.id ? 'current' : ''} ${item.corrupt ? 'corrupt' : ''}`.trim()} key={item.id}>
+                  <button type="button" className="project-open-button" disabled={Boolean(item.corrupt)} title={item.corrupt ? item.error : undefined} onClick={() => { if (!item.corrupt) { props.onOpenProject(item.id); setManagerOpen(false) } }}>
                     <strong>{item.pinned ? '★ ' : ''}{item.title}</strong>
-                    <span>{item.updated_at ? new Date(item.updated_at * 1000).toLocaleDateString() : t('recent')} · {item.track_count ?? '?'} {t('tracks')} · {item.bpm ?? props.project.bpm} BPM{(item.tags || []).length ? ' · ' + (item.tags || []).map(tag => `#${tag}`).join(' ') : ''}{(item.folders || []).length ? ' · ' + (item.folders || []).map(folder => `▸${folder}`).join(' ') : ''}</span>
+                    <span>{item.corrupt ? `${t('Unreadable or invalid project file')} · ${item.file_name || item.id}` : `${item.updated_at ? new Date(item.updated_at * 1000).toLocaleDateString() : t('recent')} · ${item.track_count ?? '?'} ${t('tracks')} · ${item.bpm ?? props.project.bpm} BPM${(item.tags || []).length ? ' · ' + (item.tags || []).map(tag => `#${tag}`).join(' ') : ''}${(item.folders || []).length ? ' · ' + (item.folders || []).map(folder => `▸${folder}`).join(' ') : ''}`}</span>
                   </button>
+                  {!item.corrupt && (
                   <button type="button" className={item.pinned ? 'pin active' : 'pin'} title={item.pinned ? t('Unpin project') : t('Pin project')} onClick={() => props.onUpdateProjectOrganization(item.id, { pinned: !item.pinned })}>
                     <Star size={11} fill={item.pinned ? 'currentColor' : 'none'} aria-hidden="true" />
                   </button>
+                  )}
+                  {!item.corrupt && (
                   <button type="button" className={tagEditor?.projectId === item.id ? 'active' : ''} title={t('Edit tags')} onClick={() => setTagEditor(tagEditor?.projectId === item.id ? null : { projectId: item.id, value: (item.tags || []).join(', ') })}>
                     <Tag size={10} aria-hidden="true" /><span>{t('Tags')}</span>
                   </button>
+                  )}
+                  {!item.corrupt && (
                   <button type="button" className={folderEditor?.projectId === item.id ? 'active' : ''} title={t('Edit folders')} onClick={() => setFolderEditor(folderEditor?.projectId === item.id ? null : { projectId: item.id, value: (item.folders || []).join(', ') })}>
                     <Folder size={10} aria-hidden="true" /><span>{t('Folders')}</span>
                   </button>
+                  )}
+                  {!item.corrupt && (
                   <button type="button" title={t('Duplicate project')} onClick={() => { props.onDuplicateProject(item.id); setManagerOpen(false) }}>
                     <Copy size={10} aria-hidden="true" /><span>{t('Copy')}</span>
                   </button>
+                  )}
                   <button type="button" className="danger" title={t('Delete project')} onClick={() => props.onDeleteProject(item.id)}>
                     <Trash2 size={10} aria-hidden="true" /><span>{t('Delete')}</span>
                   </button>
-                  {tagEditor?.projectId === item.id && (
+                  {!item.corrupt && tagEditor?.projectId === item.id && (
                     <div className="project-tag-editor">
                       <input
                         autoFocus
@@ -1142,7 +1152,7 @@ export default function TransportBar(props: Props) {
                       }}>{t('Save')}</button>
                     </div>
                   )}
-                  {folderEditor?.projectId === item.id && (
+                  {!item.corrupt && folderEditor?.projectId === item.id && (
                     <div className="project-tag-editor project-folder-editor">
                       <input
                         autoFocus

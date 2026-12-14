@@ -198,6 +198,7 @@ from openace.core.platform_utils import (
     sanitize_filename_component,
 )
 from openace.core.project_store import (
+    CorruptProjectError,
     ProjectStore,
     normalize_project_folders,
     normalize_project_tags,
@@ -421,6 +422,11 @@ async def serialize_existing_project_mutations(request: Request, call_next):
         return await call_next(request)
     finally:
         project_mutation_lock.release()
+
+
+@app.exception_handler(CorruptProjectError)
+async def corrupt_project_error_as_validation_response(_request: Request, exc: CorruptProjectError):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 
 @app.exception_handler(FrozenTrackLockError)
@@ -988,6 +994,8 @@ def get_project(project_id: str) -> Project:
         return store.get(project_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except CorruptProjectError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 def validate_project_editing_invariants(project: Project) -> None:

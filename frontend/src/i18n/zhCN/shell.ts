@@ -38,6 +38,7 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Unable to create the selected project': '无法创建所选工程',
   'Delete project “{title}”? This cannot be undone.': '确定删除工程「{title}」？此操作无法撤销。',
   'Project Library': '工程库',
+  'Unreadable or invalid project file': '工程文件不可读取或已损坏',
   'Close project manager': '关闭工程管理器',
   'Search projects…': '搜索工程…',
   'Filter by folder': '按文件夹筛选',
