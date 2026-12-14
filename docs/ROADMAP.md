@@ -148,6 +148,18 @@
 - **SoulX 热 Worker 延迟与显存门禁**：对比同硬件同工程冷启渲染基线（T4 参考基线约 `49 s/clip` / `294.93 s`），热 Worker 命中状态（不含首次加载）单句/单片段重渲染耗时应降至 **<= 10 s 级（目标降幅 >= 70%）**，且显存可在互斥任务抢占或闲置超时后清洁回收（Windows/Linux 无残留僵尸进程）。
 - **新手开箱盲听门禁**：用空白工程仅画 8–16 个基本平直音符（不做手工曲线微调）分别在 SoulX（新版默认声源+轻润色）与 Flash（ABC Score-to-Song）下实测生成：要求零报错、音准正确、吐字清晰、无明显刺耳或破音伪影。
 
+#### 当前实现与验证状态（`feat/v04-flash-and-vocal-core`）
+- **Track A（已完成代码实现与离线/Mock 闭环验证）**：
+  - `openace/exporters/abc_score.py`：零 SheetSage2 依赖导出 `L:1/16` ABC 乐谱、Chord Track 和弦符号、跨小节延音、可选 `V: Ins` 轨及分段歌词；
+  - `openace/engines/acemusic_flash.py` 及 `openace/server/app.py` / `openace/cli.py` / `openace/mcp_server.py`、`frontend/src/components/FlashScorePanel.tsx`：打通服务探测、唤醒互斥、`POST /api/sessions`、事件轮询、48 kHz 立体声 `f32le` 流式 PCM 实时试听、Pause/Resume/Stop/Retake 与导入编排/Demucs 分轨串联。
+- **Track B（已完成代码实现与 Mock/单测验证）**：
+  - `openace/engines/soulx_worker.py`、`openace/engines/soulx.py`、`openace/engines/vram.py`：完成 SVS/SVC 常驻子进程热复用、跨引擎 VRAM 抢占驱逐（且避免同模式 SVS 自驱逐）、进程树取消终止、闲置超时卸载、上游入口不兼容自动回退冷 CLI，以及无损 `-18 dB` RMS / `-1.0 dBFS` 峰值缓存规范化；
+  - `openace/core/voice_library.py`、`fx_library.py`、`models.py`/`editing.py`/`render_fingerprint.py`、`frontend/src/renderFingerprint.ts`、`vocalAssist.ts`、`PianoRoll.tsx`、`RenderPanel.tsx`、`SystemDiagnosticsPanel.tsx`：完成自相关舒适音域测算、钢琴卷帘舒适音域引导与可选新手自动填词（默认关闭，不破坏既有空歌词流程）、`vocal_pitch_shift`（`-12..12`）与 `vocal_auto_shift` 前后端指纹对齐、有效控制模式提示、OpenACE `Vocal Polish` 一键效果链与系统诊断页热引擎控制面板。
+- **仍待实机硬件与资产补齐的缺口**：
+  - 尚未在安装真实 ACE Music v1 Flash 权重与本地 `acemusic` 守护进程的 GPU/Mac 环境完成实机流式与音质盲听；
+  - 尚未在物理 NVIDIA GPU 上实测 SoulX 常驻热 Worker 真实模型加载后的二次渲染耗时基准；
+  - `openace/resources/premade_voices/` 尚未替换随仓无损高清人声 WAV 资产（当前主要依赖运行时 `prepare_normalized_reference` 自动响度规范化兜底）。
+
 ---
 
 ### Phase 2：`v0.5.0`（P1/P2 · 突破精准 SVS 能力上限）
