@@ -197,7 +197,9 @@ def test_shortcut_install_invokes_encoded_powershell_and_parses_results(tmp_path
     assert str(pythonw) in decoded
 
 
-def test_shortcut_install_fails_loudly_off_windows_without_dry_run(tmp_path: Path):
+def test_shortcut_install_fails_loudly_off_windows_without_dry_run(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(desktop_shortcut, "is_windows", lambda: False)
+
     def runner(*_args, **_kwargs):
         raise AssertionError("runner must not be called off Windows")
 
