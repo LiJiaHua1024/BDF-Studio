@@ -6,7 +6,7 @@ import type { SpeechStoryboardRowPayload } from '../api'
 import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
 import { tStatus, useI18n } from '../i18n'
 import { barForTick, bpmAt, secondsToTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
-import type { ArrangementScoreSelection, BootstrapInstallState, DesktopExportResult, DesktopLocalFile, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
+import type { ArrangementScoreSelection, BootstrapInstallState, DesktopExportResult, DesktopLocalFile, DiffSingerVoicebank, DiffSingerVocoder, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
 import { hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalRenderIsStale } from '../renderFingerprint'
 import { analyzeTrackPitchFit, midiToNoteLabel, pitchComfortBand, resolveEffectiveControlMode } from '../vocalAssist'
 import { classifyRenderFailure, preferredDefaultVoiceForTrack } from '../vocalGuidePreview'
@@ -179,6 +179,10 @@ function RenderPanel(props: Props) {
   const [polishNotice, setPolishNotice] = useState('')
   const [error, setError] = useState('')
   const [voices, setVoices] = useState<VoiceProfile[]>([])
+  const [dsVoicebanks, setDsVoicebanks] = useState<DiffSingerVoicebank[]>([])
+  const [dsVocoders, setDsVocoders] = useState<DiffSingerVocoder[]>([])
+  const [dsNotice, setDsNotice] = useState('')
+  const [dsBusy, setDsBusy] = useState<'import' | 'predict' | null>(null)
   const [unisonPresets, setUnisonPresets] = useState<UnisonPreset[]>([])
   const [instrumentUnisonPresets, setInstrumentUnisonPresets] = useState<InstrumentUnisonPreset[]>([])
   const [presetName, setPresetName] = useState('')
@@ -239,6 +243,7 @@ function RenderPanel(props: Props) {
   const [extractTrack, setExtractTrack] = useState('vocals')
   const [coverStrength, setCoverStrength] = useState('1.0')
   const referenceInput = useRef<HTMLInputElement | null>(null)
+  const dsArchiveInput = useRef<HTMLInputElement | null>(null)
   const lyricListRef = useRef<HTMLDivElement | null>(null)
   const audioInput = useRef<HTMLInputElement | null>(null)
   const clipInput = useRef<HTMLInputElement | null>(null)
@@ -246,6 +251,8 @@ function RenderPanel(props: Props) {
   useEffect(() => {
     const refresh = () => {
       api.listVoices().then(setVoices).catch(() => {})
+      api.listDiffSingerVoicebanks?.().then(setDsVoicebanks).catch(() => {})
+      api.listDiffSingerVocoders?.().then(setDsVocoders).catch(() => {})
       api.instruments().then(setInstrumentCatalog).catch(() => setInstrumentCatalog(null))
       api.listUnisonPresets().then(setUnisonPresets).catch(() => {})
       api.listInstrumentUnisonPresets().then(setInstrumentUnisonPresets).catch(() => {})
@@ -256,6 +263,7 @@ function RenderPanel(props: Props) {
     refresh()
     const events = new EventSource('/api/events')
     events.addEventListener('voice_library', refresh)
+    events.addEventListener('diffsinger_library', refresh)
     events.addEventListener('instrument_library', refresh)
     events.addEventListener('media_library', refresh)
     events.addEventListener('sample_library', refresh)
@@ -381,6 +389,55 @@ function RenderPanel(props: Props) {
       api.recordVoiceUse(voice.id).catch(() => {})
       props.onPatchTrack(props.track.id, { reference_voice_path: voice.path, voice_id: voice.id })
     } catch (e: any) { setError(readableError(e)) }
+  }
+
+  async function importDiffSingerPackage(file: File) {
+    setError('')
+    setDsNotice('')
+    setDsBusy('import')
+    try {
+      const result = await api.importDiffSingerArchive(file)
+      const [vbs, vocs] = await Promise.all([
+        api.listDiffSingerVoicebanks?.().catch(() => dsVoicebanks) ?? Promise.resolve(dsVoicebanks),
+        api.listDiffSingerVocoders?.().catch(() => dsVocoders) ?? Promise.resolve(dsVocoders),
+      ])
+      setDsVoicebanks(vbs)
+      setDsVocoders(vocs)
+      const firstVb = result.voicebanks?.[0]
+      if (props.track && firstVb?.id) {
+        props.onPatchTrack(props.track.id, {
+          vocal_engine: 'diffsinger',
+          diffsinger_voicebank_id: firstVb.id,
+        })
+      }
+      const importedName = firstVb?.name || result.vocoders?.[0]?.name || file.name
+      setDsNotice(t('Imported DiffSinger package: {name}', { name: importedName }))
+    } catch (e: any) {
+      setError(readableError(e))
+    } finally {
+      setDsBusy(null)
+    }
+  }
+
+  async function predictDiffSingerAiPitch() {
+    if (!props.track) return
+    setError('')
+    setDsNotice('')
+    setDsBusy('predict')
+    try {
+      const payload = await api.predictDiffSingerPitch(props.project.id, props.track.id, {
+        voicebank_id: props.track.diffsinger_voicebank_id || '',
+        steps: Math.max(1, Math.min(50, Math.round(props.track.diffsinger_steps ?? 12))),
+      })
+      window.dispatchEvent(new CustomEvent('openace:predicted-f0-updated', {
+        detail: { projectId: props.project.id, trackId: props.track.id, payload },
+      }))
+      setDsNotice(t('AI pitch predicted ({count} frames)', { count: payload.times.length }))
+    } catch (e: any) {
+      setError(readableError(e))
+    } finally {
+      setDsBusy(null)
+    }
   }
 
   function assignVoice(voiceId: string) {
@@ -1730,6 +1787,7 @@ function RenderPanel(props: Props) {
                           { value: 'mixed', label: t('Mixed Mandarin/English') },
                           { value: 'mixed-yue', label: t('Mixed Cantonese/English') },
                           { value: 'yue', label: t('Cantonese') },
+                          { value: 'ja', label: t('Japanese (DiffSinger)') },
                         ]}
                       />
                       <button type="button" className="unison-preset-save" disabled={!presetName.trim()} onClick={() => void saveCurrentUnisonPreset()}>{t('Save preset')}</button>
@@ -1752,6 +1810,158 @@ function RenderPanel(props: Props) {
                     </div>
               </div>
             </section>
+            <label className="field-label">{t('Vocal engine')}
+              <DawSelect
+                compact
+                ariaLabel={t('Vocal synthesis engine')}
+                value={props.track.vocal_engine || 'auto'}
+                onChange={value => props.onPatchTrack(props.track!.id, { vocal_engine: value as 'auto' | 'soulx' | 'diffsinger' })}
+                options={[
+                  { value: 'auto', label: t('Auto (DiffSinger when configured, else SoulX)') },
+                  { value: 'diffsinger', label: t('DiffSinger (ONNX)') },
+                  { value: 'soulx', label: t('SoulX-Singer (Zero-shot)') },
+                ]}
+              />
+            </label>
+            {(() => {
+              const configuredEngine = props.track!.vocal_engine || 'auto'
+              const effectiveLang = (props.track!.diffsinger_language || props.track!.language || 'zh').toLowerCase()
+              const readyVbs = dsVoicebanks.filter(vb => vb.ready)
+              const effectiveEngine = configuredEngine === 'diffsinger'
+                ? 'diffsinger'
+                : configuredEngine === 'soulx'
+                  ? 'soulx'
+                  : (props.track!.diffsinger_voicebank_id || (['ja', 'jp', 'japanese'].includes(effectiveLang) && readyVbs.length > 0))
+                    ? 'diffsinger'
+                    : 'soulx'
+              const selectedVb = dsVoicebanks.find(vb => vb.id === (props.track!.diffsinger_voicebank_id || ''))
+                || readyVbs.find(vb => vb.languages.some(l => l === effectiveLang || l.startsWith(effectiveLang.split('-')[0])))
+                || readyVbs[0]
+              const caps = (selectedVb?.variance_capabilities || {}) as Record<string, any>
+              const supportedChannels = [
+                caps.use_breathiness_embed ? 'Air' : null,
+                caps.use_tension_embed ? 'Tension' : null,
+                caps.use_energy_embed ? 'Energy' : null,
+                caps.use_voicing_embed ? 'Falsetto' : null,
+              ].filter(Boolean) as string[]
+              const maxDepth = Math.max(0.05, Math.min(1, Number(caps.use_variable_depth ? (caps.max_depth || 1) : 1)))
+              const currentSteps = Math.max(1, Math.min(100, Math.round(props.track!.diffsinger_steps ?? 20)))
+              const currentDepth = Math.max(0.01, Math.min(maxDepth, Number(props.track!.diffsinger_depth ?? maxDepth)))
+              const showDsControls = effectiveEngine === 'diffsinger' || configuredEngine === 'diffsinger'
+              return (
+                <div className="vocal-assist-box">
+                  <div className="vocal-assist-mode-row">
+                    <span className="vocal-assist-pill">
+                      {t('Expression mode: {mode}', {
+                        mode: effectiveEngine === 'diffsinger'
+                          ? t('Neural Variance (DiffSinger)')
+                          : t('Post-render DSP (SoulX)'),
+                      })}
+                    </span>
+                  </div>
+                  {effectiveEngine === 'diffsinger' && (
+                    <div className="unison-hint">
+                      {supportedChannels.length
+                        ? t('Neural: {channels}', { channels: supportedChannels.join(' / ') })
+                        : t('No neural variance channels detected in voicebank; using post-render DSP.')}
+                    </div>
+                  )}
+                  <input
+                    ref={dsArchiveInput}
+                    hidden
+                    type="file"
+                    accept=".zip,.ouvb,.oudep"
+                    onChange={event => {
+                      const file = event.target.files?.[0]
+                      if (file) void importDiffSingerPackage(file)
+                      event.target.value = ''
+                    }}
+                  />
+                  {showDsControls && (
+                    <>
+                      <label className="field-label">{t('Voicebank')}
+                        <DawSelect
+                          compact
+                          ariaLabel={t('DiffSinger voicebank')}
+                          value={props.track!.diffsinger_voicebank_id || ''}
+                          onChange={value => props.onPatchTrack(props.track!.id, { diffsinger_voicebank_id: value })}
+                          options={[
+                            {
+                              value: '',
+                              label: selectedVb
+                                ? t('Auto ({name})', { name: selectedVb.name })
+                                : t('No DiffSinger voicebank installed'),
+                            },
+                            ...dsVoicebanks.map(vb => ({
+                              value: vb.id,
+                              label: `${vb.name} (${vb.languages.join(', ')})`,
+                            })),
+                          ]}
+                        />
+                      </label>
+                      <label className="field-label">{t('Vocoder')}
+                        <DawSelect
+                          compact
+                          ariaLabel={t('DiffSinger vocoder')}
+                          value={props.track!.diffsinger_vocoder_id || ''}
+                          onChange={value => props.onPatchTrack(props.track!.id, { diffsinger_vocoder_id: value })}
+                          options={[
+                            { value: '', label: t('Auto (Bundled or compatible)') },
+                            ...dsVocoders.map(voc => ({
+                              value: voc.id,
+                              label: `${voc.name} (${Math.round(voc.mel_spec.sample_rate / 1000)}kHz)`,
+                            })),
+                          ]}
+                        />
+                      </label>
+                      <label className="unison-slider">{t('Diffusion steps')} {currentSteps}
+                        <DawSlider
+                          ariaLabel={t('DiffSinger steps')}
+                          min={2}
+                          max={60}
+                          step={1}
+                          defaultValue={20}
+                          value={currentSteps}
+                          showValue={false}
+                          onChange={value => props.onPatchTrack(props.track!.id, { diffsinger_steps: Math.round(value) })}
+                        />
+                      </label>
+                      <label className="unison-slider">{t('Depth')} {currentDepth.toFixed(2)}
+                        <DawSlider
+                          ariaLabel={t('DiffSinger depth')}
+                          min={0.05}
+                          max={maxDepth}
+                          step={0.05}
+                          defaultValue={Math.min(1, maxDepth)}
+                          value={currentDepth}
+                          showValue={false}
+                          onChange={value => props.onPatchTrack(props.track!.id, { diffsinger_depth: Number(value.toFixed(2)) })}
+                        />
+                      </label>
+                    </>
+                  )}
+                  <div className="voice-actions">
+                    <button
+                      type="button"
+                      disabled={dsBusy === 'import'}
+                      onClick={() => dsArchiveInput.current?.click()}
+                    >
+                      {t('Import .zip / .ouvb / .oudep')}
+                    </button>
+                    {showDsControls && (
+                      <button
+                        type="button"
+                        disabled={!props.track!.notes.length || dsBusy === 'predict'}
+                        onClick={() => void predictDiffSingerAiPitch()}
+                      >
+                        {dsBusy === 'predict' ? t('Predicting…') : t('Predict AI Pitch')}
+                      </button>
+                    )}
+                  </div>
+                  {dsNotice && <div className="batch-lyric-warning">{dsNotice}</div>}
+                </div>
+              )
+            })()}
             <label className="field-label">{t('Language')}
               <DawSelect
                 compact
@@ -1764,6 +1974,7 @@ function RenderPanel(props: Props) {
                   { value: 'mixed', label: t('Mixed Mandarin/English') },
                   { value: 'mixed-yue', label: t('Mixed Cantonese/English') },
                   { value: 'yue', label: t('Cantonese') },
+                  { value: 'ja', label: t('Japanese (DiffSinger)') },
                 ]}
               />
             </label>

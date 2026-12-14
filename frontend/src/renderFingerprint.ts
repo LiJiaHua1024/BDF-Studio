@@ -99,6 +99,24 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
   const pitchShift = Math.trunc(Number((track as any).vocal_pitch_shift || 0))
   if (pitchShift !== 0) payload.vocal_pitch_shift = pitchShift
   if (Boolean((track as any).vocal_auto_shift)) payload.vocal_auto_shift = true
+  const vocalEngine = (track as any).vocal_engine || 'auto'
+  if (vocalEngine !== 'auto') payload.vocal_engine = vocalEngine
+  const dsVb = String((track as any).diffsinger_voicebank_id || '')
+  if (dsVb) payload.diffsinger_voicebank_id = dsVb
+  const dsVoc = String((track as any).diffsinger_vocoder_id || '')
+  if (dsVoc) payload.diffsinger_vocoder_id = dsVoc
+  const dsMix = (track as any).diffsinger_speaker_mix
+  if (dsMix && typeof dsMix === 'object' && Object.keys(dsMix).length > 0) {
+    const cleanMix: Record<string, number> = {}
+    for (const key of Object.keys(dsMix).sort()) cleanMix[key] = Number(dsMix[key])
+    payload.diffsinger_speaker_mix = cleanMix
+  }
+  const dsSteps = Math.trunc(Number((track as any).diffsinger_steps ?? 20))
+  if (dsSteps !== 20) payload.diffsinger_steps = dsSteps
+  const dsDepth = Number((track as any).diffsinger_depth ?? 1)
+  if (Math.abs(dsDepth - 1) > 1e-9) payload.diffsinger_depth = dsDepth
+  const dsLang = String((track as any).diffsinger_language || '')
+  if (dsLang) payload.diffsinger_language = dsLang
   return fnv1a64(canonicalJson(payload))
 }
 

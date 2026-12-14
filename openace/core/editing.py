@@ -83,11 +83,12 @@ def validate_project(project: Project) -> None:
 
 _TRACK_PATCH_FIELDS = {
     "name", "color", "language", "mute", "solo", "volume", "pan",
-    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer", "instrument_name", "instrument_backend", "voice_id", "reference_voice_path", "vocal_control_mode", "vocal_pitch_shift", "vocal_auto_shift", "output_target", "sends",
+    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer", "instrument_name", "instrument_backend", "voice_id", "reference_voice_path", "vocal_control_mode", "vocal_pitch_shift", "vocal_auto_shift", "vocal_engine", "diffsinger_voicebank_id", "diffsinger_vocoder_id", "diffsinger_speaker_mix", "diffsinger_steps", "diffsinger_depth", "diffsinger_language", "output_target", "sends",
 }
 _SUPPORTED_LANGUAGES = {
     "zh", "zh-cn", "mandarin", "cmn",
     "en", "en-us", "en-gb", "english",
+    "ja", "jp", "japanese",
     "yue", "cantonese", "zh-hk",
     "mixed", "multilingual", "zh-en", "en-zh",
     "mixed-yue", "yue-en", "en-yue", "cantonese-english",
@@ -193,6 +194,33 @@ def update_track(project: Project, track_id: str, patch: dict[str, Any]) -> Trac
             elif key == "vocal_auto_shift":
                 if not isinstance(value, bool):
                     raise ValueError("vocal_auto_shift must be a boolean")
+            elif key == "vocal_engine":
+                value = str(value).strip().lower()
+                if value not in {"auto", "soulx", "diffsinger"}:
+                    raise ValueError("vocal_engine must be auto, soulx, or diffsinger")
+            elif key in {"diffsinger_voicebank_id", "diffsinger_vocoder_id", "diffsinger_language"}:
+                value = str(value or "").strip()
+            elif key == "diffsinger_speaker_mix":
+                if not isinstance(value, dict):
+                    raise ValueError("diffsinger_speaker_mix must be a mapping of speaker names to weights")
+                cleaned_mix: dict[str, float] = {}
+                for spk_name, weight in value.items():
+                    w = float(weight)
+                    if not math.isfinite(w) or w < 0.0:
+                        raise ValueError("diffsinger_speaker_mix weights must be finite and non-negative")
+                    if str(spk_name).strip():
+                        cleaned_mix[str(spk_name).strip()] = w
+                value = cleaned_mix
+            elif key == "diffsinger_steps":
+                if isinstance(value, bool):
+                    raise ValueError("diffsinger_steps must be an integer between 1 and 200")
+                value = int(value)
+                if not 1 <= value <= 200:
+                    raise ValueError("diffsinger_steps must be between 1 and 200")
+            elif key == "diffsinger_depth":
+                value = float(value)
+                if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+                    raise ValueError("diffsinger_depth must be between 0.0 and 1.0")
             setattr(track, key, value)
         validate_project(project)
     except Exception:

@@ -104,6 +104,27 @@ def vocal_render_input_hash(project: Project, track: Track) -> str:
         payload["vocal_pitch_shift"] = pitch_shift
     if bool(getattr(track, "vocal_auto_shift", False)):
         payload["vocal_auto_shift"] = True
+    vocal_engine = getattr(track, "vocal_engine", "auto") or "auto"
+    if vocal_engine != "auto":
+        payload["vocal_engine"] = vocal_engine
+    ds_vb = getattr(track, "diffsinger_voicebank_id", "") or ""
+    if ds_vb:
+        payload["diffsinger_voicebank_id"] = ds_vb
+    ds_voc = getattr(track, "diffsinger_vocoder_id", "") or ""
+    if ds_voc:
+        payload["diffsinger_vocoder_id"] = ds_voc
+    ds_mix = getattr(track, "diffsinger_speaker_mix", None) or {}
+    if ds_mix:
+        payload["diffsinger_speaker_mix"] = {str(k): float(v) for k, v in sorted(ds_mix.items())}
+    ds_steps = int(getattr(track, "diffsinger_steps", 20) if getattr(track, "diffsinger_steps", 20) is not None else 20)
+    if ds_steps != 20:
+        payload["diffsinger_steps"] = ds_steps
+    ds_depth = float(getattr(track, "diffsinger_depth", 1.0) if getattr(track, "diffsinger_depth", 1.0) is not None else 1.0)
+    if abs(ds_depth - 1.0) > 1e-9:
+        payload["diffsinger_depth"] = ds_depth
+    ds_lang = getattr(track, "diffsinger_language", "") or ""
+    if ds_lang:
+        payload["diffsinger_language"] = ds_lang
     return fnv1a64(canonical_json(payload))
 
 

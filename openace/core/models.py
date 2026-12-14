@@ -842,6 +842,13 @@ class Track(BaseModel):
     vocal_control_mode: Literal["auto", "score", "melody"] = "auto"
     vocal_pitch_shift: int = Field(default=0, ge=-12, le=12)
     vocal_auto_shift: bool = False
+    vocal_engine: Literal["auto", "soulx", "diffsinger"] = "auto"
+    diffsinger_voicebank_id: str = ""
+    diffsinger_vocoder_id: str = ""
+    diffsinger_speaker_mix: dict[str, float] = Field(default_factory=dict)
+    diffsinger_steps: int = Field(default=20, ge=1, le=200)
+    diffsinger_depth: float = Field(default=1.0, ge=0.0, le=1.0)
+    diffsinger_language: str = ""
     frozen: FrozenTrackState | None = None
 
     @model_validator(mode="after")
@@ -1623,6 +1630,8 @@ class RenderJob(BaseModel):
     sound_loop_beats: int = 0
     music_backend: Literal["auto", "acestep", "flash"] = "auto"
     auto_extract_vocal_midi: bool = False
+    expression_mode: str = ""
+    predicted_f0_path: str | None = None
 
 
 def project_master_volume(project: Project) -> float:

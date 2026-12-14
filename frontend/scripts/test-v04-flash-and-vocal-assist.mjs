@@ -226,3 +226,67 @@ test('v0.5 Stage 1 Flash expansion UI and zhCN translations are wired', () => {
   assert.match(zhShell, /Flash Score/)
   assert.match(zhShell, /Video composer backend/)
 })
+
+test('v0.5 Stage 2 DiffSinger UI, Japanese support, AI pitch overlay, and fingerprint parity', () => {
+  const renderPanel = read('../src/components/RenderPanel.tsx')
+  const pianoRoll = read('../src/components/PianoRoll.tsx')
+  const zhInspector = read('../src/i18n/zhCN/studioInspector.ts')
+  const zhEditors = read('../src/i18n/zhCN/editors.ts')
+
+  assert.equal(defaultBeginnerLyric('ja'), 'ら')
+  assert.match(renderPanel, /api\.importDiffSingerArchive/)
+  assert.match(renderPanel, /api\.predictDiffSingerPitch/)
+  assert.match(renderPanel, /Neural Variance \(DiffSinger\)/)
+  assert.match(renderPanel, /Post-render DSP \(SoulX\)/)
+  assert.match(renderPanel, /Japanese \(DiffSinger\)/)
+  assert.match(pianoRoll, /api\.predictedF0/)
+  assert.match(pianoRoll, /openace:predicted-f0-updated/)
+  assert.match(pianoRoll, /Japanese lyrics contain unsupported character/)
+  assert.match(zhInspector, /Vocal engine/)
+  assert.match(zhInspector, /Predict AI Pitch/)
+  assert.match(zhEditors, /Japanese lyrics contain unsupported character/)
+
+  const baseTrack = {
+    id: 't1',
+    name: 'Lead',
+    type: 'vocal',
+    color: '#7c5cff',
+    voice_id: '',
+    reference_voice_path: null,
+    unison_enabled: false,
+    unison_offset_ms: 12,
+    unison_spread: 0.5,
+    unison_voices: [],
+    language: 'zh',
+    notes: [{ id: 'n1', start_ticks: 0, duration_ticks: 480, pitch: 60, lyric: '你', velocity: 90, phonemes: [], pitch_curve: [], techniques: [] }],
+    clips: [],
+    automation: { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] },
+    breaths: [],
+    mute: false,
+    solo: false,
+    volume: 1,
+    pan: 0,
+    render_revision: 0,
+  }
+  const project = { id: 'p1', title: 'Test', bpm: 120, ppq: 480, tempo_map: [], tracks: [baseTrack] }
+  const legacyHash = vocalRenderInputHash(project, baseTrack)
+  const defaultDsHash = vocalRenderInputHash(project, {
+    ...baseTrack,
+    vocal_engine: 'auto',
+    diffsinger_steps: 20,
+    diffsinger_depth: 1.0,
+    diffsinger_language: '',
+  })
+  assert.equal(defaultDsHash, legacyHash)
+
+  const dsHash = vocalRenderInputHash(project, {
+    ...baseTrack,
+    vocal_engine: 'diffsinger',
+    diffsinger_voicebank_id: 'chiaki',
+    diffsinger_steps: 30,
+    diffsinger_depth: 0.3,
+    diffsinger_speaker_mix: { b: 0.3, a: 0.7 },
+    diffsinger_language: 'ja',
+  })
+  assert.notEqual(dsHash, legacyHash)
+})

@@ -268,6 +268,7 @@ from openace.engines.acemusic_flash import (
     import_flash_session_to_project,
     start_flash_project_session,
 )
+from openace.engines.base import EngineUnavailable
 from openace.engines.plugins import PluginHostError, plugin_capabilities, scan_plugin_directories
 from openace.engines.vram import vram_manager
 from openace.exporters.abc_score import export_abc_file, project_to_abc
@@ -401,7 +402,7 @@ def should_serialize_project_mutation(method: str, path: str) -> bool:
         return False
     if rest[0] == "render" and (not rest or rest[-1] != "commit"):
         return False
-    if rest[-1] == "independent-vocal-mix":
+    if rest[-1] in {"independent-vocal-mix", "predict-pitch"}:
         return False
     if rest[0] == "export":
         return False
@@ -722,6 +723,23 @@ class CreateTrackRequest(StrictRequestModel):
     type: TrackType = TrackType.VOCAL
     language: str = "zh"
     color: str = "#7c5cff"
+    vocal_engine: Literal["auto", "soulx", "diffsinger"] = "auto"
+    diffsinger_voicebank_id: str = ""
+    diffsinger_vocoder_id: str = ""
+    diffsinger_speaker_mix: dict[str, float] = Field(default_factory=dict)
+    diffsinger_steps: int = Field(default=20, ge=1, le=200)
+    diffsinger_depth: float = Field(default=1.0, ge=0.0, le=1.0)
+    diffsinger_language: str = ""
+
+
+class DiffSingerImportPathRequest(StrictRequestModel):
+    path: str = Field(min_length=1, max_length=2048)
+    kind: Literal["auto", "voicebank", "vocoder"] = "auto"
+
+
+class DiffSingerPredictPitchRequest(StrictRequestModel):
+    voicebank_id: str = ""
+    steps: int = Field(default=12, ge=1, le=50)
 
 
 class CreateBusRequest(StrictRequestModel):
@@ -2669,7 +2687,25 @@ def delete_project(project_id: str):
 @app.post("/api/projects/{project_id}/tracks")
 def create_track(project_id: str, request: CreateTrackRequest):
     project = get_project(project_id)
-    track = project.add_track(Track(name=request.name, type=request.type, language=request.language, color=request.color))
+    try:
+        track = project.add_track(
+            Track(
+                name=request.name,
+                type=request.type,
+                language=request.language,
+                color=request.color,
+                vocal_engine=request.vocal_engine,
+                diffsinger_voicebank_id=request.diffsinger_voicebank_id,
+                diffsinger_vocoder_id=request.diffsinger_vocoder_id,
+                diffsinger_speaker_mix=dict(request.diffsinger_speaker_mix),
+                diffsinger_steps=request.diffsinger_steps,
+                diffsinger_depth=request.diffsinger_depth,
+                diffsinger_language=request.diffsinger_language,
+            )
+        )
+        validate_project_editing_invariants(project)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     store.save(project)
     publish_project(project)
     return track.model_dump(mode="json")
@@ -4228,6 +4264,38 @@ def rendered_f0(project_id: str, track_id: str):
         raise HTTPException(422, str(exc)) from exc
 
 
+@app.post("/api/projects/{project_id}/tracks/{track_id}/predict-pitch")
+async def predict_vocal_pitch(project_id: str, track_id: str, request: DiffSingerPredictPitchRequest):
+    """Run DiffSinger linguistic + dur + pitch ONNX predictors without full acoustic rendering."""
+    project = get_project(project_id)
+    try:
+        project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    try:
+        return await asyncio.to_thread(
+            render_service.predict_vocal_ai_pitch,
+            project_id,
+            track_id,
+            voicebank_id=request.voicebank_id,
+            steps=request.steps,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ValueError, PhonemeError, EngineUnavailable) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/projects/{project_id}/tracks/{track_id}/predicted-f0")
+def get_predicted_f0(project_id: str, track_id: str):
+    """Return the latest DiffSinger AI predicted pitch curve and phoneme durations for a track."""
+    get_project(project_id)
+    try:
+        return render_service.predicted_f0_payload(project_id, track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @app.post("/api/projects/{project_id}/render/vocal")
 async def render_vocal(project_id: str, request: RenderRequest):
     if not request.track_id:
@@ -4803,6 +4871,87 @@ def delete_voice(voice_id: str, unassign: bool = False):
         raise HTTPException(422, str(exc)) from exc
     event_bus.publish("voice_library", {"action": "deleted", "voice_id": voice_id, "unassigned": result["unassigned"]})
     return {"ok": True, **result}
+
+
+@app.get("/api/diffsinger/status")
+def diffsinger_status():
+    return render_service.diffsinger_engine.status()
+
+
+@app.get("/api/diffsinger/voicebanks")
+def list_diffsinger_voicebanks():
+    return [vb.to_dict() for vb in render_service.diffsinger_library.list_voicebanks()]
+
+
+@app.get("/api/diffsinger/vocoders")
+def list_diffsinger_vocoders():
+    return [voc.to_dict() for voc in render_service.diffsinger_library.list_vocoders()]
+
+
+@app.post("/api/diffsinger/import")
+def import_diffsinger_path(request: DiffSingerImportPathRequest):
+    try:
+        result = render_service.diffsinger_library.import_path(request.path, kind_hint=request.kind)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    event_bus.publish("diffsinger_library", {"action": "imported", **result})
+    return result
+
+
+@app.post("/api/diffsinger/import-archive")
+async def import_diffsinger_archive(
+    file: Annotated[UploadFile, File(...)],
+    kind: Annotated[str, Form()] = "auto",
+):
+    if kind not in {"auto", "voicebank", "vocoder"}:
+        raise HTTPException(422, "kind must be auto, voicebank, or vocoder")
+    max_bytes = 2 * 1024 * 1024 * 1024
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(422, "DiffSinger archive upload exceeds 2 GiB limit")
+        chunks.append(chunk)
+    try:
+        result = render_service.diffsinger_library.import_archive_bytes(
+            file.filename or "package.zip",
+            b"".join(chunks),
+            kind_hint=kind,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    event_bus.publish("diffsinger_library", {"action": "imported", **result})
+    return result
+
+
+@app.delete("/api/diffsinger/voicebanks/{voicebank_id:path}")
+def delete_diffsinger_voicebank(voicebank_id: str):
+    try:
+        render_service.diffsinger_library.delete_voicebank(voicebank_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    event_bus.publish("diffsinger_library", {"action": "deleted_voicebank", "voicebank_id": voicebank_id})
+    return {"ok": True, "voicebank_id": voicebank_id}
+
+
+@app.delete("/api/diffsinger/vocoders/{vocoder_id:path}")
+def delete_diffsinger_vocoder(vocoder_id: str):
+    try:
+        render_service.diffsinger_library.delete_vocoder(vocoder_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    event_bus.publish("diffsinger_library", {"action": "deleted_vocoder", "vocoder_id": vocoder_id})
+    return {"ok": True, "vocoder_id": vocoder_id}
 
 
 @app.get("/api/uploads/{media_name}/decoded-audio")

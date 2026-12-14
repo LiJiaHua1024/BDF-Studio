@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Eraser, Lock, MoreHorizontal, MousePointer2, Paintbrush, Pencil, Scissors, SlidersVertical, X } from 'lucide-react'
 import { api } from '../api'
-import type { Note, Project, PronunciationCandidate, TimelineState, Track, VoiceProfile } from '../types'
+import type { DiffSingerPredictedF0, Note, Project, PronunciationCandidate, TimelineState, Track, VoiceProfile } from '../types'
 import { effectiveGridDivision, snapTicksToStep, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, secondsToTicks, tickDurationSeconds, ticksForBar, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
@@ -141,7 +141,44 @@ function canonicalConsonant(symbol: string) {
 function batchLyricTokens(text: string, language: string): string[] {
   const source = text.replace(/\r/g, ' ').trim()
   if (!source) return []
-  if (language.toLowerCase().startsWith('en')) return source.split(/\s+/).filter(Boolean)
+  const lower = language.toLowerCase()
+  if (lower.startsWith('en')) return source.split(/\s+/).filter(Boolean)
+  if (['ja', 'jp', 'japanese'].includes(lower)) {
+    const SMALL_KANA = new Set(Array.from('ゃゅょぁぃぅぇぉゎャュョァィゥェォヮ'))
+    const tokens: string[] = []
+    let latin = ''
+    const flushLatin = () => {
+      if (latin) tokens.push(latin)
+      latin = ''
+    }
+    for (const char of Array.from(source)) {
+      if (/\s/u.test(char)) {
+        flushLatin()
+        continue
+      }
+      if (char === '-' || char === '_' || char === 'ー') {
+        flushLatin()
+        tokens.push(char === 'ー' ? '-' : char)
+        continue
+      }
+      if (SMALL_KANA.has(char) && tokens.length && /[\u3040-\u30ff]/u.test(tokens[tokens.length - 1])) {
+        tokens[tokens.length - 1] += char
+        continue
+      }
+      if (/[\u3040-\u30ff]/u.test(char)) {
+        flushLatin()
+        tokens.push(char)
+        continue
+      }
+      if (/[\p{Script=Latin}\p{Number}']/u.test(char)) {
+        latin += char
+        continue
+      }
+      flushLatin()
+    }
+    flushLatin()
+    return tokens
+  }
   const tokens: string[] = []
   let latin = ''
   const flushLatin = () => {
@@ -314,6 +351,7 @@ function lyricLanguageMismatch(lyric: string, language: string): boolean {
   if (['mixed', 'multilingual', 'zh-en', 'en-zh'].includes(mode)) return hasKana
   if (['mixed-yue', 'yue-en', 'en-yue', 'cantonese-english'].includes(mode)) return hasKana
   if (['en', 'en-us', 'en-gb', 'english'].includes(mode)) return hasHan || hasKana
+  if (['ja', 'jp', 'japanese'].includes(mode)) return hasHan
   if (['yue', 'cantonese', 'zh-hk'].includes(mode)) return hasKana
   if (['zh', 'zh-cn', 'mandarin', 'cmn'].includes(mode)) return hasKana || hasLatin
   return false
@@ -340,6 +378,10 @@ function lyricLanguageProblem(text: string, language: string): string {
     if (/[\u3040-\u30ff]/u.test(value)) return tr('Japanese script is not supported in mixed Mandarin/English mode')
     const invalid = firstInvalid(char => cjk(char) || latin(char))
     if (invalid) return tr("mixed-language lyrics contain unsupported character '{char}'", { char: invalid })
+  } else if (['ja', 'jp', 'japanese'].includes(lower)) {
+    const kanaOrLatin = (char: string) => /[\u3040-\u30ff]/u.test(char) || latin(char)
+    const invalid = firstInvalid(kanaOrLatin)
+    if (invalid) return tr("Japanese lyrics contain unsupported character '{char}'", { char: invalid })
   } else if (['en', 'en-us', 'en-gb', 'english'].includes(lower) && value !== '-' && value !== '_' && !/[A-Za-z]/u.test(value)) {
     return tr("no English words found in '{value}'", { value })
   }
@@ -444,6 +486,7 @@ export default function PianoRoll(props: Props) {
   const [selectedVibratoNoteIds, setSelectedVibratoNoteIds] = useState<string[]>([])
   const modulationDragRef = useRef<{ noteId: string; startY: number; original: number; moved: boolean } | null>(null)
   const [renderedF0, setRenderedF0] = useState<RenderedF0Curve | null>(null)
+  const [predictedF0, setPredictedF0] = useState<DiffSingerPredictedF0 | null>(null)
   const clipboardRef = useRef<Note[]>([])
 
   useEffect(() => {
@@ -608,6 +651,28 @@ export default function PianoRoll(props: Props) {
   }, [props.project.id, trackId, trackRenderPath, trackRenderRevision, trackRenderFingerprint, trackInputFingerprint, renderedF0Available])
 
   const freshRenderedF0 = renderedF0 && renderedF0Available ? renderedF0 : null
+
+  useEffect(() => {
+    let cancelled = false
+    if (!props.track || props.track.type !== 'vocal') {
+      setPredictedF0(null)
+      return
+    }
+    api.predictedF0?.(props.project.id, props.track.id)
+      .then(curve => { if (!cancelled) setPredictedF0(curve) })
+      .catch(() => { if (!cancelled) setPredictedF0(null) })
+    const onPredictedUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId?: string; trackId?: string; payload?: DiffSingerPredictedF0 }>).detail
+      if (detail?.projectId === props.project.id && detail?.trackId === props.track?.id && detail?.payload) {
+        setPredictedF0(detail.payload)
+      }
+    }
+    window.addEventListener('openace:predicted-f0-updated', onPredictedUpdated)
+    return () => {
+      cancelled = true
+      window.removeEventListener('openace:predicted-f0-updated', onPredictedUpdated)
+    }
+  }, [props.project.id, trackId, props.track?.type, trackRenderPath, trackRenderRevision])
 
   useEffect(() => {
     const wrap = wrapRef.current
@@ -1121,6 +1186,43 @@ export default function PianoRoll(props: Props) {
         ctx.setLineDash([])
       }
 
+      if ((tool === 'pitch' || tool === 'pitchBrush' || tool === 'fixedBrush' || tool === 'pitchEraser') && predictedF0 && predictedF0.times.length) {
+        ctx.strokeStyle = '#ffb84dcc'
+        ctx.lineWidth = 1.8
+        ctx.setLineDash([4, 3])
+        ctx.beginPath()
+        let predOpen = false
+        const maxGapSeconds = Math.max(0.05, ((predictedF0.frame_ms || 12) / 1000) * 2.5)
+        for (let index = 0; index < predictedF0.times.length; index++) {
+          const hz = predictedF0.f0_hz[index]
+          const seconds = predictedF0.times[index]
+          if (hz == null || hz <= 0 || (index > 0 && seconds - predictedF0.times[index - 1] > maxGapSeconds)) {
+            predOpen = false
+            continue
+          }
+          const ticks = secondsToTicks(props.project, seconds)
+          const sx = xForTick(ticks)
+          if (sx < KEY_WIDTH - 2 || sx > width + 2) {
+            predOpen = false
+            continue
+          }
+          const midi = 69 + 12 * Math.log2(hz / 440)
+          if (!pitchVisibleWhenFolded(Math.round(midi))) {
+            predOpen = false
+            continue
+          }
+          const sy = yForPitch(midi) + view.rowHeight / 2
+          if (!predOpen) {
+            ctx.moveTo(sx, sy)
+            predOpen = true
+          } else {
+            ctx.lineTo(sx, sy)
+          }
+        }
+        ctx.stroke()
+        ctx.setLineDash([])
+      }
+
       const activeMarquee = marquee || anchorMarquee || vibratoMarquee
       if (activeMarquee) {
         const x = Math.min(activeMarquee.x1, activeMarquee.x2)
@@ -1138,7 +1240,7 @@ export default function PianoRoll(props: Props) {
       ctx.restore()
     }
     draw()
-  }, [props.project, props.track, props.voiceProfile, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, editorNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, wrapResizeVersion, locale, t])
+  }, [props.project, props.track, props.voiceProfile, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, predictedF0, editorNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, wrapResizeVersion, locale, t])
 
   function pitchAutomationCentsAt(points: { ticks: number; value: number; absolute_pitch?: number | null }[], ticks: number, referencePitch?: number): number {
     if (!points.length) return 0
@@ -2989,6 +3091,7 @@ export default function PianoRoll(props: Props) {
                 { value: 'zh', label: t('Mandarin') },
                 { value: 'en', label: t('English') },
                 { value: 'yue', label: t('Cantonese') },
+                { value: 'ja', label: t('Japanese') },
               ]}
             />
           </label>
@@ -3148,7 +3251,7 @@ export default function PianoRoll(props: Props) {
               <textarea
                 autoFocus
                 value={batchLyricEditor.value}
-                placeholder={props.track.language.toLowerCase().startsWith('en') ? t('Type words separated by spaces; use - for melisma continuations and _ for an empty lyric') : '输入整句歌词；每个汉字分配到下一个音符，- 表示延音，_ 表示空歌词'}
+                placeholder={props.track.language.toLowerCase().startsWith('en') ? t('Type words separated by spaces; use - for melisma continuations and _ for an empty lyric') : ['ja', 'jp', 'japanese'].includes(props.track.language.toLowerCase()) ? t('Enter Hiragana, Katakana, or space-separated Romaji; use - for melisma and _ for empty lyric') : '输入整句歌词；每个汉字分配到下一个音符，- 表示延音，_ 表示空歌词'}
                 onChange={event => setBatchLyricEditor({ ...batchLyricEditor, value: event.target.value })}
                 onKeyDown={event => {
                   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') applyBatchLyrics()

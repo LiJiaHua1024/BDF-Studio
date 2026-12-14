@@ -2589,6 +2589,66 @@ def flash_status() -> str:
     return dumps(flash_client.status(force=True))
 
 
+def list_diffsinger_voicebanks() -> str:
+    """List installed OpenUtau DiffSinger ONNX voicebanks, vocoders, and warm session status."""
+    return dumps({
+        "voicebanks": [vb.to_dict() for vb in render_service.diffsinger_library.list_voicebanks()],
+        "vocoders": [voc.to_dict() for voc in render_service.diffsinger_library.list_vocoders()],
+        "status": render_service.diffsinger_engine.status(),
+    })
+
+
+def import_diffsinger_voicebank(path: str, kind: str = "auto") -> str:
+    """Safely import a local OpenUtau DiffSinger voicebank/vocoder folder or .zip/.ouvb/.oudep archive."""
+    if kind not in {"auto", "voicebank", "vocoder"}:
+        raise ValueError("kind must be auto, voicebank, or vocoder")
+    return dumps(render_service.diffsinger_library.import_path(path, kind_hint=kind))
+
+
+def set_track_vocal_engine(
+    project_id: str,
+    track_id: str,
+    vocal_engine: str = "auto",
+    diffsinger_voicebank_id: str = "",
+    diffsinger_vocoder_id: str = "",
+    diffsinger_language: str = "",
+    diffsinger_steps: int | None = None,
+    diffsinger_depth: float | None = None,
+) -> str:
+    """Configure a vocal track's synthesis engine routing (auto/soulx/diffsinger) and DiffSinger parameters."""
+    project = store.get(project_id)
+    patch: dict[str, Any] = {
+        "vocal_engine": vocal_engine,
+        "diffsinger_voicebank_id": diffsinger_voicebank_id,
+        "diffsinger_vocoder_id": diffsinger_vocoder_id,
+        "diffsinger_language": diffsinger_language,
+    }
+    if diffsinger_steps is not None:
+        patch["diffsinger_steps"] = diffsinger_steps
+    if diffsinger_depth is not None:
+        patch["diffsinger_depth"] = diffsinger_depth
+    track = editing.update_track(project, track_id, patch)
+    save_and_notify(project)
+    return dumps(track.model_dump(mode="json"))
+
+
+async def predict_diffsinger_pitch(
+    project_id: str,
+    track_id: str,
+    voicebank_id: str = "",
+    steps: int = 12,
+) -> str:
+    """Run DiffSinger linguistic + duration + pitch ONNX predictors for an AI pitch preview curve."""
+    result = await asyncio.to_thread(
+        render_service.predict_vocal_ai_pitch,
+        project_id,
+        track_id,
+        voicebank_id=voicebank_id,
+        steps=steps,
+    )
+    return dumps(result)
+
+
 async def flash_generate_from_score(
     project_id: str,
     caption: str,
@@ -2886,6 +2946,10 @@ def build_mcp_server():
     mcp.tool()(flash_status)
     mcp.tool()(flash_generate_from_score)
     mcp.tool()(flash_import_session)
+    mcp.tool()(list_diffsinger_voicebanks)
+    mcp.tool()(import_diffsinger_voicebank)
+    mcp.tool()(set_track_vocal_engine)
+    mcp.tool()(predict_diffsinger_pitch)
     mcp.tool()(system_diagnostics)
     return mcp
 

@@ -978,7 +978,19 @@ def cmd_import_audio(args) -> None:
 def cmd_add_track(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    track = project.add_track(Track(name=args.name, type=TrackType(args.type), language=args.language))
+    track = project.add_track(
+        Track(
+            name=args.name,
+            type=TrackType(args.type),
+            language=args.language,
+            vocal_engine=getattr(args, "vocal_engine", "auto"),
+            diffsinger_voicebank_id=getattr(args, "diffsinger_voicebank_id", ""),
+            diffsinger_vocoder_id=getattr(args, "diffsinger_vocoder_id", ""),
+            diffsinger_language=getattr(args, "diffsinger_language", ""),
+            diffsinger_steps=getattr(args, "diffsinger_steps", 20),
+            diffsinger_depth=getattr(args, "diffsinger_depth", 1.0),
+        )
+    )
     save_and_notify(store, project)
     emit(track.model_dump(mode="json"))
 
@@ -986,7 +998,19 @@ def cmd_add_track(args) -> None:
 def cmd_update_track(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    track = editing.update_track(project, args.track, json_payload(args.patch_json))
+    patch = json_payload(args.patch_json) if getattr(args, "patch_json", None) else {}
+    for flag, field in (
+        ("vocal_engine", "vocal_engine"),
+        ("diffsinger_voicebank_id", "diffsinger_voicebank_id"),
+        ("diffsinger_vocoder_id", "diffsinger_vocoder_id"),
+        ("diffsinger_language", "diffsinger_language"),
+        ("diffsinger_steps", "diffsinger_steps"),
+        ("diffsinger_depth", "diffsinger_depth"),
+    ):
+        val = getattr(args, flag, None)
+        if val is not None:
+            patch[field] = val
+    track = editing.update_track(project, args.track, patch)
     save_and_notify(store, project)
     emit(track.model_dump(mode="json"))
 
@@ -2531,6 +2555,32 @@ def cmd_system_diagnostics(_args) -> None:
     emit(collect_runtime_diagnostics(data_dir=DATA))
 
 
+def cmd_diffsinger(args) -> None:
+    _store, service = services()
+    action = args.diffsinger_action
+    if action == "list":
+        emit({
+            "voicebanks": [vb.to_dict() for vb in service.diffsinger_library.list_voicebanks()],
+            "vocoders": [voc.to_dict() for voc in service.diffsinger_library.list_vocoders()],
+            "status": service.diffsinger_engine.status(),
+        })
+        return
+    if action == "import":
+        emit(service.diffsinger_library.import_path(args.path, kind_hint=args.kind))
+        return
+    if action == "predict-pitch":
+        emit(
+            service.predict_vocal_ai_pitch(
+                args.project,
+                args.track,
+                voicebank_id=args.voicebank_id,
+                steps=args.steps,
+            )
+        )
+        return
+    raise ValueError(f"unsupported diffsinger action: {action}")
+
+
 def cmd_export_abc(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -2765,13 +2815,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--name", required=True)
     p.add_argument("--language", default="zh")
     p.add_argument("--type", choices=[item.value for item in TrackType], default=TrackType.VOCAL.value)
+    p.add_argument("--vocal-engine", choices=["auto", "soulx", "diffsinger"], default="auto")
+    p.add_argument("--diffsinger-voicebank-id", default="")
+    p.add_argument("--diffsinger-vocoder-id", default="")
+    p.add_argument("--diffsinger-language", default="")
+    p.add_argument("--diffsinger-steps", type=int, default=20)
+    p.add_argument("--diffsinger-depth", type=float, default=1.0)
     p.set_defaults(func=cmd_add_track)
-
 
     p = sub.add_parser("update-track")
     p.add_argument("project")
     p.add_argument("track")
-    p.add_argument("patch_json")
+    p.add_argument("patch_json", nargs="?", default="{}")
+    p.add_argument("--vocal-engine", choices=["auto", "soulx", "diffsinger"], default=None)
+    p.add_argument("--diffsinger-voicebank-id", default=None)
+    p.add_argument("--diffsinger-vocoder-id", default=None)
+    p.add_argument("--diffsinger-language", default=None)
+    p.add_argument("--diffsinger-steps", type=int, default=None)
+    p.add_argument("--diffsinger-depth", type=float, default=None)
     p.set_defaults(func=cmd_update_track)
 
     p = sub.add_parser("create-bus")
@@ -3801,6 +3862,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("system-diagnostics", help="inspect host GPU, memory, FFmpeg, and model readiness")
     p.set_defaults(func=cmd_system_diagnostics)
+
+    p = sub.add_parser("diffsinger", help="manage OpenUtau DiffSinger ONNX voicebanks, vocoders, and AI pitch prediction")
+    ds_sub = p.add_subparsers(dest="diffsinger_action", required=True)
+    dp = ds_sub.add_parser("list")
+    dp.set_defaults(func=cmd_diffsinger)
+    dp = ds_sub.add_parser("import")
+    dp.add_argument("path")
+    dp.add_argument("--kind", choices=["auto", "voicebank", "vocoder"], default="auto")
+    dp.set_defaults(func=cmd_diffsinger)
+    dp = ds_sub.add_parser("predict-pitch")
+    dp.add_argument("project")
+    dp.add_argument("track")
+    dp.add_argument("--voicebank-id", default="")
+    dp.add_argument("--steps", type=int, default=12)
+    dp.set_defaults(func=cmd_diffsinger)
+
     return parser
 
 

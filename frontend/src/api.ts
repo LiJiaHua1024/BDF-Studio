@@ -1,4 +1,4 @@
-import type { AudioClip, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, FlashAbcExport, FlashSessionEvent, FlashStatus, HandoffArtifact, HandoffSettings, HandoffStatus, PluginHostCapabilities, PluginScanResult, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SoulxWorkerStatus, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, DiffSingerPredictedF0, DiffSingerVocoder, DiffSingerVoicebank, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, FlashAbcExport, FlashSessionEvent, FlashStatus, HandoffArtifact, HandoffSettings, HandoffStatus, PluginHostCapabilities, PluginScanResult, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SoulxWorkerStatus, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
@@ -244,6 +244,22 @@ export const api = {
   trimVoice: (voiceId: string, startSeconds: number, endSeconds: number) => request<VoiceProfile>(`/api/voices/${voiceId}/trim`, json({ method: 'POST', body: JSON.stringify({ start_seconds: startSeconds, end_seconds: endSeconds }) })),
   updateMediaOrganization: (mediaName: string, patch: { tags?: string[]; folders?: string[]; display_name?: string }) => request<MediaFile>(`/api/media/${encodeURIComponent(mediaName)}/organization`, json({ method: 'PATCH', body: JSON.stringify(patch) })),
   deleteVoice: (voiceId: string, unassign = false) => request<any>(`/api/voices/${voiceId}${unassign ? '?unassign=true' : ''}`, { method: 'DELETE' }),
+  diffsingerStatus: () => request<{ loaded_count: number; loaded_models: string[]; session_hits: number; renders_completed: number; providers: string[]; voicebanks: number; vocoders: number }>('/api/diffsinger/status'),
+  listDiffSingerVoicebanks: () => request<DiffSingerVoicebank[]>('/api/diffsinger/voicebanks'),
+  listDiffSingerVocoders: () => request<DiffSingerVocoder[]>('/api/diffsinger/vocoders'),
+  importDiffSingerPath: (path: string, kind: 'auto' | 'voicebank' | 'vocoder' = 'auto') => request<{ kind: string; install_dir: string; voicebanks: DiffSingerVoicebank[]; vocoders: DiffSingerVocoder[] }>('/api/diffsinger/import', json({ method: 'POST', body: JSON.stringify({ path, kind }) })),
+  importDiffSingerArchive: async (file: File, kind: 'auto' | 'voicebank' | 'vocoder' = 'auto'): Promise<{ kind: string; install_dir: string; voicebanks: DiffSingerVoicebank[]; vocoders: DiffSingerVocoder[] }> => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('kind', kind)
+    const response = await fetch('/api/diffsinger/import-archive', { method: 'POST', body })
+    if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`)
+    return response.json()
+  },
+  deleteDiffSingerVoicebank: (voicebankId: string) => request<{ ok: boolean; voicebank_id: string }>(`/api/diffsinger/voicebanks/${encodeURIComponent(voicebankId)}`, { method: 'DELETE' }),
+  deleteDiffSingerVocoder: (vocoderId: string) => request<{ ok: boolean; vocoder_id: string }>(`/api/diffsinger/vocoders/${encodeURIComponent(vocoderId)}`, { method: 'DELETE' }),
+  predictDiffSingerPitch: (projectId: string, trackId: string, payload?: { voicebank_id?: string; steps?: number }) => request<DiffSingerPredictedF0>(`/api/projects/${projectId}/tracks/${trackId}/predict-pitch`, json({ method: 'POST', body: JSON.stringify(payload || {}) })),
+  predictedF0: (projectId: string, trackId: string) => request<DiffSingerPredictedF0>(`/api/projects/${projectId}/tracks/${trackId}/predicted-f0`),
   listUnisonPresets: () => request<UnisonPreset[]>('/api/unison-presets'),
   saveUnisonPreset: (projectId: string, trackId: string, payload: { name: string; tags: string[]; language: string }) => request<UnisonPreset>(`/api/projects/${projectId}/tracks/${trackId}/unison/presets`, json({ method: 'POST', body: JSON.stringify(payload) })),
   applyUnisonPreset: (projectId: string, trackId: string, presetId: string) => request<{ track: Track; preset: UnisonPreset }>(`/api/projects/${projectId}/tracks/${trackId}/unison/apply-preset`, json({ method: 'POST', body: JSON.stringify({ preset_id: presetId }) })),

@@ -432,6 +432,13 @@ export interface Track {
   vocal_control_mode?: 'auto' | 'score' | 'melody'
   vocal_pitch_shift?: number
   vocal_auto_shift?: boolean
+  vocal_engine?: 'auto' | 'soulx' | 'diffsinger'
+  diffsinger_voicebank_id?: string
+  diffsinger_vocoder_id?: string
+  diffsinger_speaker_mix?: Record<string, number>
+  diffsinger_steps?: number
+  diffsinger_depth?: number
+  diffsinger_language?: string
   frozen?: FrozenTrackState | null
 }
 
@@ -770,6 +777,8 @@ export interface RenderJob {
   enhance_adopted_clip_id?: string | null
   music_backend?: 'auto' | 'acestep' | 'flash'
   auto_extract_vocal_midi?: boolean
+  expression_mode?: string
+  predicted_f0_path?: string | null
 }
 
 export interface LoudnessHistoryPoint {
@@ -1052,5 +1061,67 @@ export interface SoulxWorkerStatus {
   idle_timeout_s: number
   last_used_at: number | null
   device: string
+}
+
+export interface DiffSingerMelSpec {
+  sample_rate: number
+  hop_size: number
+  win_size: number
+  fft_size: number
+  num_mel_bins: number
+  mel_fmin: number
+  mel_fmax: number
+  mel_base: string
+  mel_scale: string
+}
+
+export interface DiffSingerVoicebank {
+  id: string
+  name: string
+  author: string
+  root_dir: string
+  config_dir: string
+  config_path: string
+  languages: string[]
+  speakers: string[]
+  bundled_vocoder_id?: string | null
+  has_dur: boolean
+  has_linguistic: boolean
+  has_pitch: boolean
+  has_variance: boolean
+  mel_spec: DiffSingerMelSpec
+  variance_capabilities: Record<string, unknown>
+  ready: boolean
+  warnings: string[]
+}
+
+export interface DiffSingerVocoder {
+  id: string
+  name: string
+  root_dir: string
+  config_path: string
+  model_path: string
+  mel_spec: DiffSingerMelSpec
+  pitch_controllable: boolean
+  ready: boolean
+  source: string
+}
+
+export interface DiffSingerPredictedF0 {
+  voicebank_id: string
+  voicebank_name: string
+  frame_ms: number
+  times: number[]
+  f0_hz: (number | null)[]
+  pitch_midi: number[]
+  phoneme_timings: {
+    note_id: string
+    symbol: string
+    start_ms: number
+    duration_ms: number
+    duration_frames: number
+    is_vowel: boolean
+  }[]
+  path?: string
 }
 

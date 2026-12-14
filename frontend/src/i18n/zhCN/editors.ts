@@ -403,4 +403,7 @@ export const EDITORS_ZH_CN: Record<string, string> = {
   'Fill blank note lyrics with a singable starter syllable': '用可演唱的起始音节一键填充所有空白音符歌词',
   'Fill lyrics ({count})': '补全空歌词 ({count})',
   'Auto-fill lyric on new notes': '新建音符自动填充默认歌词',
+  "Japanese lyrics contain unsupported character '{char}'": '日语歌词包含不支持的字符「{char}」',
+  'Japanese': '日语',
+  'Enter Hiragana, Katakana, or space-separated Romaji; use - for melisma and _ for empty lyric': '输入平假名/片假名或空格分隔罗马音；- 表示延音，_ 表示空歌词',
 }
