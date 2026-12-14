@@ -120,6 +120,27 @@ def test_torch_pins_stripped_and_numpy_relaxed_on_windows_py313(tmp_path: Path):
     assert "librosa==0.11.0" in text
 
 
+def test_torch_pins_stripped_on_linux_when_numpy2_abi_is_present(tmp_path: Path):
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(
+        "torch==2.2.0\ntorchaudio==2.2.0\ntorchcodec==0.10.0\ntorchvision==0.17.0\nnumpy<2.0.0\n",
+        encoding="utf-8",
+    )
+
+    with patch.object(bootstrap, "is_windows", return_value=False), patch.object(
+        bootstrap, "_cuda_compute_capability", return_value=(7, 5)
+    ), patch.object(bootstrap, "_installed_numpy_major", return_value=2):
+        filtered = bootstrap._requirements_for_local_hardware(requirements)
+
+    text = filtered.read_text(encoding="utf-8")
+    assert "torch==2.2.0" not in text
+    assert "torchaudio==2.2.0" not in text
+    assert "torchcodec==0.10.0" not in text
+    assert "torchcodec\n" in text
+    assert "torchvision==0.17.0" in text
+    assert "numpy>=2.0,<2.6" in text
+
+
 def test_windows_msvc_env_sets_distutils_use_sdk_when_toolchain_present():
     env = bootstrap._windows_msvc_env()
     if bootstrap.is_windows():

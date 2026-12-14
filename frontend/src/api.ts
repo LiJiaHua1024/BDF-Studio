@@ -1,4 +1,4 @@
-import type { AudioClip, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, HandoffArtifact, HandoffSettings, HandoffStatus, PluginHostCapabilities, PluginScanResult, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, FlashAbcExport, FlashSessionEvent, FlashStatus, HandoffArtifact, HandoffSettings, HandoffStatus, PluginHostCapabilities, PluginScanResult, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SoulxWorkerStatus, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
@@ -57,6 +57,49 @@ export const api = {
   recentLocalProjectMutation,
   health: () => request<any>('/api/health'),
   systemDiagnostics: () => request<RuntimeDiagnostics>('/api/system/diagnostics'),
+  soulxWorkerStatus: () => request<SoulxWorkerStatus>('/api/system/soulx-worker'),
+  unloadSoulxWorker: () => request<{ unloaded: boolean; status: SoulxWorkerStatus }>('/api/system/soulx-worker/unload', { method: 'POST' }),
+  flashStatus: () => request<FlashStatus>('/api/flash/status'),
+  flashWake: () => request<FlashStatus>('/api/flash/wake', { method: 'POST' }),
+  exportProjectAbc: (projectId: string, body: { track_id?: string | null; include_chords?: boolean; include_ins?: boolean } = {}) =>
+    request<FlashAbcExport>(`/api/projects/${projectId}/export/abc`, json({ method: 'POST', body: JSON.stringify(body) })),
+  createFlashSession: (
+    projectId: string,
+    body: {
+      caption: string
+      mode?: 'score' | 'prompt'
+      track_id?: string | null
+      include_chords?: boolean
+      include_ins?: boolean
+      lyrics?: string | null
+      score?: string | null
+      duration?: number | null
+      seed?: number | null
+      bpm?: number | null
+      keyscale?: string | null
+      timesignature?: number | null
+      streaming?: boolean
+      use_abc?: boolean
+    },
+  ) => request<{ session: Record<string, any>; abc: string; lyrics: string; meta: FlashAbcExport | null }>(`/api/projects/${projectId}/flash/sessions`, json({ method: 'POST', body: JSON.stringify(body) })),
+  flashSessionEvents: (sessionId: string, since = 0) =>
+    request<{ events: FlashSessionEvent[]; status: string }>(`/api/flash/sessions/${encodeURIComponent(sessionId)}/events?since=${Math.max(0, Math.round(since))}`),
+  flashSessionPcm: async (sessionId: string, start: number, end: number, mix: 'preview' | 'track' = 'preview'): Promise<ArrayBuffer> => {
+    const response = await fetch(`/api/flash/sessions/${encodeURIComponent(sessionId)}/pcm?start=${Math.max(0, Math.round(start))}&end=${Math.max(1, Math.round(end))}&mix=${mix}`)
+    if (!response.ok) {
+      const text = await response.text()
+      throw new Error(`${response.status}: ${text}`)
+    }
+    return response.arrayBuffer()
+  },
+  controlFlashSession: (sessionId: string, action: 'pause' | 'resume' | 'stop') =>
+    request<Record<string, any>>(`/api/flash/sessions/${encodeURIComponent(sessionId)}/control`, json({ method: 'POST', body: JSON.stringify({ action }) })),
+  retakeFlashSession: (sessionId: string, body: { seconds?: number | null; abc_prefix?: string | null; seed?: number | null }) =>
+    request<Record<string, any>>(`/api/flash/sessions/${encodeURIComponent(sessionId)}/retake`, json({ method: 'POST', body: JSON.stringify(body) })),
+  importFlashSession: (projectId: string, sessionId: string, body: { track_name?: string; start_ticks?: number; split_stems?: boolean }) =>
+    request<{ project: Project; track: Track; clip: AudioClip; media: MediaFile; separation_job: RenderJob | null }>(`/api/projects/${projectId}/flash/sessions/${encodeURIComponent(sessionId)}/import`, json({ method: 'POST', body: JSON.stringify(body) })),
+  applyFxChain: (projectId: string, chainId: string, target: string) =>
+    request<{ project: Project; effects: EffectInstance[] }>(`/api/projects/${projectId}/apply-fx-chain/${encodeURIComponent(chainId)}`, json({ method: 'POST', body: JSON.stringify({ target }) })),
   systemInstallStatus: () => request<BootstrapInstallState>('/api/system/install/status'),
   startSystemInstall: (payload: { profile?: 'vocal' | 'full'; use_china_mirror?: boolean; install_deps?: boolean; hf_endpoint?: string; pypi_mirror?: string }) => request<BootstrapInstallState>('/api/system/install/start', json({ method: 'POST', body: JSON.stringify(payload) })),
   cancelSystemInstall: () => request<BootstrapInstallState>('/api/system/install/cancel', json({ method: 'POST', body: JSON.stringify({}) })),

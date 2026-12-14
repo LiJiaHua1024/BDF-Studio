@@ -1379,7 +1379,7 @@ def _render_lyrics_composition(
             return label
 
         visualizer = str(style["visualizer"])
-        audio_use_count = (5 if effect == "stage_pulse" else 0) + (1 if effect == "vinyl" else 0) + (1 if visualizer != "off" else 0)
+        audio_use_count = (5 if effect == "stage_pulse" else 0) + (1 if effect == "vinyl" else 0)
         if audio_use_count > 1:
             labels = "".join(f"[va{index}]" for index in range(audio_use_count))
             filter_chains.append(f"[1:a]asplit={audio_use_count}{labels}")
@@ -1509,7 +1509,15 @@ def _render_lyrics_composition(
             height_px = int(style["visualizer_height"])
             color = "0x" + str(style["visualizer_color"])[1:]
             opacity = float(style["visualizer_opacity"])
-            viz_audio = next_audio_input()
+            # Decode a second copy of the master for the visual filter. Sharing the
+            # output-audio input couples the visualization stream to the mapped audio
+            # path and was an FFmpeg resource/EOF failure mode on large lyric videos.
+            visualizer_input_args: list[str] = []
+            if audio_seek > 0:
+                visualizer_input_args.extend(["-ss", f"{audio_seek:.3f}"])
+            visualizer_input_args.extend(["-t", duration_arg, "-i", str(master_wav)])
+            visualizer_input_index = add_input(visualizer_input_args)
+            viz_audio = f"{visualizer_input_index}:a"
             if visualizer == "waveform":
                 source = f"showwaves=s={width}x{height_px}:mode=cline:rate=30:colors={color}|{color}:scale=sqrt"
             else:

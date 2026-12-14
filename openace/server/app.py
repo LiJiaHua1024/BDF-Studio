@@ -261,8 +261,16 @@ from openace.core.vocal_rendering import (
 )
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
+from openace.engines.acemusic_flash import (
+    AceMusicFlashClient,
+    FlashRequestError,
+    FlashUnavailableError,
+    import_flash_session_to_project,
+    start_flash_project_session,
+)
 from openace.engines.plugins import PluginHostError, plugin_capabilities, scan_plugin_directories
 from openace.engines.vram import vram_manager
+from openace.exporters.abc_score import export_abc_file, project_to_abc
 from openace.exporters.master import (
     export_compressed_master,
     export_lyrics_video,
@@ -277,7 +285,7 @@ from openace.exporters.ufdata import export_ufdata
 from openace.exporters.ustx import export_ustx
 from openace.exporters.video import VideoExportSettings, export_project_video
 from openace.exporters.vpr import export_vpr
-from openace.importers.audio import project_from_audio
+from openace.importers.audio import project_from_audio, release_cached_transcription_models
 from openace.importers.midi import UnsupportedMidiLyricLanguageError, import_midi
 from openace.importers.musicxml import import_musicxml
 from openace.importers.ufdata import import_ufdata
@@ -304,6 +312,7 @@ for directory in (PROJECTS, RENDERS, UPLOADS, VOICES, INSTRUMENTS, EXPORTS, TEMP
 
 store = ProjectStore(PROJECTS)
 render_service = RenderService(store, RENDERS)
+flash_client = AceMusicFlashClient()
 
 
 def _publish_handoff_event(event: dict[str, Any]) -> None:
@@ -396,6 +405,8 @@ def should_serialize_project_mutation(method: str, path: str) -> bool:
         return False
     if rest[0] == "export":
         return False
+    if rest[0] == "flash" and rest[-1] != "import":
+        return False
     if len(rest) >= 2 and rest[0] == "speech" and rest[1] in {"parse", "preview-line"}:
         return False
     return True
@@ -441,6 +452,16 @@ async def frozen_track_error_as_validation_response(_request: Request, exc: Froz
 
 @app.exception_handler(PluginHostError)
 async def plugin_host_error_as_validation_response(_request: Request, exc: PluginHostError):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+@app.exception_handler(FlashUnavailableError)
+async def flash_unavailable_error_response(_request: Request, exc: FlashUnavailableError):
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+@app.exception_handler(FlashRequestError)
+async def flash_request_error_response(_request: Request, exc: FlashRequestError):
     return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 
@@ -990,6 +1011,45 @@ class AddLayerCandidatesRequest(StrictRequestModel):
     custom_instrument: str = ""
 
 
+class FlashAbcExportRequest(StrictRequestModel):
+    track_id: str | None = None
+    include_chords: bool = True
+    include_ins: bool = False
+
+
+class FlashGenerateRequest(StrictRequestModel):
+    caption: str
+    mode: Literal["score", "prompt"] = "score"
+    track_id: str | None = None
+    include_chords: bool = True
+    include_ins: bool = False
+    lyrics: str | None = None
+    score: str | None = None
+    duration: float | None = Field(default=None, gt=0.08, le=600.0)
+    seed: int | None = None
+    bpm: float | None = Field(default=None, ge=20.0, le=360.0)
+    keyscale: str | None = None
+    timesignature: int | None = Field(default=None, ge=1, le=16)
+    streaming: bool = True
+    use_abc: bool = True
+
+
+class FlashSessionControlRequest(StrictRequestModel):
+    action: Literal["pause", "resume", "stop"]
+
+
+class FlashRetakeRequest(StrictRequestModel):
+    seconds: float | None = Field(default=None, ge=0.0, le=600.0)
+    abc_prefix: str | None = None
+    seed: int | None = None
+
+
+class FlashImportRequest(StrictRequestModel):
+    track_name: str = ""
+    start_ticks: int = Field(default=0, ge=0)
+    split_stems: bool = False
+
+
 def get_project(project_id: str) -> Project:
     try:
         return store.get(project_id)
@@ -1256,6 +1316,46 @@ def system_diagnostics() -> dict[str, Any]:
     return collect_runtime_diagnostics(data_dir=DATA)
 
 
+def _soulx_worker_status_payload() -> dict[str, Any]:
+    engine = getattr(render_service, "vocal_engine", None)
+    if engine is not None and hasattr(engine, "worker_status"):
+        return dict(engine.worker_status())
+    return {
+        "alive": False,
+        "enabled": False,
+        "pid": None,
+        "mode": None,
+        "model_path": None,
+        "renders_completed": 0,
+        "warm_hits": 0,
+        "idle_timeout_s": 0.0,
+        "last_used_at": None,
+        "device": "fixture",
+    }
+
+
+@app.get("/api/system/soulx-worker")
+def system_soulx_worker_status() -> dict[str, Any]:
+    return _soulx_worker_status_payload()
+
+
+@app.post("/api/system/soulx-worker/unload")
+def system_soulx_worker_unload() -> dict[str, Any]:
+    engine = getattr(render_service, "vocal_engine", None)
+    unloaded = False
+    if engine is not None and hasattr(engine, "unload_worker"):
+        unloaded = bool(engine.unload_worker())
+    evicted = vram_manager.evict_all()
+    # SVC post-processing can cache a CUDA-backed faster-whisper model in the
+    # server process. Explicit memory unloading must drop that auxiliary cache
+    # too; otherwise the worker is gone while most of its apparent VRAM remains.
+    release_cached_transcription_models()
+    return {
+        "unloaded": bool(unloaded or evicted),
+        "status": _soulx_worker_status_payload(),
+    }
+
+
 @app.get("/api/system/install/status")
 def system_install_status() -> dict[str, Any]:
     return bootstrap_manager.status_dict()
@@ -1309,6 +1409,7 @@ DESKTOP_EXPORT_SUFFIXES = {
     "video": {".mp4", ".mov", ".webm"},
     "mid": {".mid"},
     "lrc": {".lrc"},
+    "abc": {".abc"},
     "ustx": {".ustx"},
     "ufdata": {".ufdata"},
     "svp": {".svp"},
@@ -3932,6 +4033,41 @@ def generate_harmony(project_id: str, track_id: str, request: HarmonyGenerateReq
     return {"project": project.model_dump(mode="json"), "tracks": [harmony.model_dump(mode="json")]}
 
 
+def _assign_created_note_clip(track: Track, note: Note, ppq: int) -> None:
+    """Attach one manually created note to the containing/adjacent durable vocal clip.
+
+    REST note creation is incremental: each POST is saved before the next note exists.
+    Without this editing-time assignment the compatibility migration sees each new note
+    as an isolated legacy orphan and mints one clip per note, turning a normal phrase
+    into many independent neural renders. Manual creation follows the same contiguous/
+    near-contiguous grouping heuristic as migration, while deliberate split/paste clip
+    ownership remains unchanged because those paths pass explicit clip membership.
+    """
+    if track.type != TrackType.VOCAL or note.clip_id:
+        return
+    clips = sorted(track.vocal_clips or [], key=lambda clip: (clip.start_ticks, clip.id))
+    containing = [clip for clip in clips if clip.start_ticks <= note.start_ticks < clip.end_ticks]
+    if containing:
+        note.clip_id = containing[-1].id
+        return
+    max_gap = ppq * 2
+    candidates: list[tuple[int, int, str]] = []
+    for clip in clips:
+        if note.end_ticks <= clip.start_ticks:
+            gap = clip.start_ticks - note.end_ticks
+            direction = 1
+        elif note.start_ticks >= clip.end_ticks:
+            gap = note.start_ticks - clip.end_ticks
+            direction = 0
+        else:
+            continue
+        if 0 <= gap <= max_gap:
+            candidates.append((gap, direction, clip.id))
+    if candidates:
+        candidates.sort()
+        note.clip_id = candidates[0][2]
+
+
 @app.post("/api/projects/{project_id}/tracks/{track_id}/notes")
 def create_note(project_id: str, track_id: str, request: NoteRequest):
     project = get_project(project_id)
@@ -3939,7 +4075,9 @@ def create_note(project_id: str, track_id: str, request: NoteRequest):
         track = project.track(track_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    note = track.add_note(Note(**request.model_dump()))
+    note = Note(**request.model_dump())
+    _assign_created_note_clip(track, note, project.ppq)
+    note = track.add_note(note)
     validate_project_editing_invariants(project)
     store.save(project)
     publish_project(project)
@@ -3955,6 +4093,7 @@ def update_note(project_id: str, track_id: str, note_id: str, payload: dict[str,
         raise HTTPException(404, str(exc)) from exc
     try:
         updated = editing_update_note(project, track_id, note_id, payload)
+        validate_project_editing_invariants(project)
     except (PhonemeError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
     store.save(project)
@@ -5366,6 +5505,7 @@ def _write_project_export(
     raw_title = "".join(ch if ch.isalnum() or ch in " _-" else "_" for ch in project.title).strip() or "openace"
     safe_title = sanitize_filename_component(raw_title, fallback="openace", preserve_spaces=True)
     mapping = {
+        "abc": (lambda p, out: export_abc_file(p, out)[0], EXPORTS / f"{safe_title}.abc"),
         "mid": (export_midi, EXPORTS / f"{safe_title}.mid"),
         "lrc": (export_lrc, EXPORTS / f"{safe_title}.lrc"),
         "ustx": (export_ustx, EXPORTS / f"{safe_title}.ustx"),
@@ -5377,7 +5517,7 @@ def _write_project_export(
         raise HTTPException(422, "export range requires both start_ticks and end_ticks")
     if start_ticks is not None and (start_ticks < 0 or end_ticks <= start_ticks):
         raise HTTPException(422, "export range must satisfy 0 <= start_ticks < end_ticks")
-    if start_ticks is not None and fmt in {"mp4", "lrc", "ustx", "svp", "vpr"}:
+    if start_ticks is not None and fmt in {"mp4", "lrc", "ustx", "svp", "vpr", "abc"}:
         raise HTTPException(422, f"range export is currently supported for audio masters/stems plus MIDI/UFDATA score slices, not {fmt}")
     if track_ids and start_ticks is None:
         raise HTTPException(422, "track_ids requires a MIDI/UFDATA score export range")
@@ -5432,6 +5572,11 @@ def _write_project_export(
             export_project_value = slice_project_score_range(project, start_ticks, end_ticks, track_ids=selected_track_ids)
         if fmt == "ufdata":
             func(export_project_value, path, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
+        elif fmt == "abc":
+            try:
+                func(export_project_value, path)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
         else:
             func(export_project_value, path)
     else:
@@ -5481,7 +5626,117 @@ def export_project(
         track_ids=track_ids,
     )
     _mirror_export_to_handoff(project_id, fmt, path)
-    return FileResponse(str(path), filename=path.name)
+    return FileResponse(str(path), filename=path.name, media_type="text/plain; charset=utf-8" if fmt == "abc" else None)
+
+
+@app.get("/api/flash/status")
+def get_flash_status():
+    return flash_client.status(force=True)
+
+
+@app.post("/api/flash/wake")
+def wake_flash_service():
+    return flash_client.wake(vram=vram_manager)
+
+
+@app.post("/api/projects/{project_id}/export/abc")
+def export_project_abc_endpoint(project_id: str, request: FlashAbcExportRequest):
+    project = get_project(project_id)
+    try:
+        return project_to_abc(
+            project,
+            track_id=request.track_id,
+            include_chords=request.include_chords,
+            include_ins=request.include_ins,
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/flash/sessions")
+def create_flash_project_session(project_id: str, request: FlashGenerateRequest):
+    project = get_project(project_id)
+    try:
+        return start_flash_project_session(
+            flash_client,
+            project,
+            caption=request.caption,
+            mode=request.mode,
+            track_id=request.track_id,
+            include_chords=request.include_chords,
+            include_ins=request.include_ins,
+            lyrics=request.lyrics,
+            score=request.score,
+            duration=request.duration,
+            seed=request.seed,
+            bpm=request.bpm,
+            keyscale=request.keyscale,
+            timesignature=request.timesignature,
+            streaming=request.streaming,
+            use_abc=request.use_abc,
+            vram=vram_manager,
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/flash/sessions/{session_id}/events")
+def get_flash_session_events(session_id: str, since: int = 0):
+    return flash_client.poll_events(session_id, since=since)
+
+
+@app.get("/api/flash/sessions/{session_id}/pcm")
+def get_flash_session_pcm(session_id: str, start: int, end: int, mix: str = "preview"):
+    pcm = flash_client.fetch_pcm(session_id, start=start, end=end, mix=mix)
+    return Response(content=pcm, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/flash/sessions/{session_id}/control")
+def control_flash_session_endpoint(session_id: str, request: FlashSessionControlRequest):
+    return flash_client.control_session(session_id, request.action)
+
+
+@app.post("/api/flash/sessions/{session_id}/retake")
+def retake_flash_session_endpoint(session_id: str, request: FlashRetakeRequest):
+    return flash_client.retake_session(
+        session_id,
+        seconds=request.seconds,
+        abc_prefix=request.abc_prefix,
+        seed=request.seed,
+    )
+
+
+@app.post("/api/projects/{project_id}/flash/sessions/{session_id}/import")
+async def import_flash_session_endpoint(project_id: str, session_id: str, request: FlashImportRequest):
+    try:
+        result = await asyncio.to_thread(
+            import_flash_session_to_project,
+            flash_client,
+            store,
+            render_service,
+            project_id,
+            session_id,
+            UPLOADS,
+            track_name=request.track_name,
+            start_ticks=request.start_ticks,
+            split_stems=request.split_stems,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    publish_project(result["project"])
+    media = media_entry(result["audio_path"])
+    publish_media_library("created", media)
+    if result["separation_job"] is not None:
+        render_service.enqueue_job(result["separation_job"].id)
+    return {
+        "project": result["project"].model_dump(mode="json"),
+        "track": result["track"].model_dump(mode="json"),
+        "clip": result["clip"].model_dump(mode="json"),
+        "media": media,
+        "separation_job": result["separation_job"].model_dump(mode="json") if result["separation_job"] else None,
+    }
 
 
 class LyricsCoverPreviewRequest(StrictRequestModel):

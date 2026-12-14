@@ -619,7 +619,7 @@ def test_bootstrap_py313_relaxes_pins_even_on_linux_ampere(tmp_path: Path, monke
     assert "flash-attn>=2.5" in text
     assert "numpy<2.0" not in text
     assert "transformers==4.41.2" not in text
-    assert "numpy\n" in text
+    assert "numpy>=2.0,<2.6\n" in text
     assert "transformers\n" in text
 
 

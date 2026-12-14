@@ -430,6 +430,8 @@ export interface Track {
   render_fingerprint?: string | null
   vocal_render_mode?: 'clip_local' | 'whole_track' | null
   vocal_control_mode?: 'auto' | 'score' | 'melody'
+  vocal_pitch_shift?: number
+  vocal_auto_shift?: boolean
   frozen?: FrozenTrackState | null
 }
 
@@ -620,6 +622,9 @@ export interface VoiceProfile {
   native_language?: string | null
   tags?: string[]
   license_label?: string | null
+  pitch_range_low_midi?: number | null
+  pitch_range_high_midi?: number | null
+  pitch_median_midi?: number | null
 }
 
 export interface VoiceRecentEntry {
@@ -988,5 +993,62 @@ export interface DesktopCapabilities {
   dirty_close_guard?: boolean
   open_windows: SubWindowKind[]
   available_kinds: SubWindowKind[]
+}
+
+export interface FlashStatus {
+  available: boolean
+  base_url: string | null
+  version: string | null
+  readiness: string
+  busy: boolean
+  current: unknown
+  queued_count: number
+  lm_backend?: string | null
+  flash_precision?: string | null
+  audio_backend?: string | null
+  audio_device?: string | null
+  warmup_seconds?: number | null
+  error: string
+  install_url: string
+  license_notice: string
+}
+
+export interface FlashAbcExport {
+  abc: string
+  lyrics: string
+  bpm: number
+  keyscale: string
+  abc_key: string
+  timesignature: number
+  meter: string
+  duration_seconds: number
+  bar_count: number
+  note_count: number
+  chord_count: number
+  track_id: string | null
+  warnings: string[]
+}
+
+export interface FlashSessionEvent {
+  seq: number
+  event: string
+  metadata?: Record<string, unknown>
+  text?: string
+  start?: number
+  end?: number
+  message?: string
+}
+
+export interface SoulxWorkerStatus {
+  alive: boolean
+  enabled?: boolean
+  pid: number | null
+  mode: string | null
+  model_path: string | null
+  renders_completed: number
+  warm_hits: number
+  idle_timeout_s: number
+  last_used_at: number | null
+  device: string
 }
 

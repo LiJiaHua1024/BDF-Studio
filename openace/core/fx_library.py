@@ -91,6 +91,19 @@ def premade_chain_presets() -> list[dict[str, Any]]:
             "description": "OpenACE starting point: transparent hard-ceiling protection for a master bus.",
             "effects": [_premade_effect("little_limiter", {"little_limiter": {"gain_db": 0.0, "ceiling_db": -0.3}})],
         },
+        {
+            "id": "openace_vocal_polish",
+            "name": "Vocal Polish",
+            "vendor": "OpenACE",
+            "source": "openace",
+            "description": "OpenACE starting point: gentle vocal presence, de-essing, compression, and subtle room ambiance.",
+            "effects": [
+                _premade_effect("vocal_eq", {"vocal_eq": {"preset": "lead"}}),
+                _premade_effect("little_deesser", {"little_deesser": {"threshold_db": -30.0, "frequency_hz": 6500.0}}),
+                _premade_effect("little_compressor", {"little_compressor": {"threshold_db": -20.0, "ratio": 2.8, "makeup_db": 2.0}}),
+                _premade_effect("little_reverb", {"little_reverb": {"preset": "room", "wet_percent": 14.0}}),
+            ],
+        },
     ]
 
 

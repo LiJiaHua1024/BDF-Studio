@@ -1,0 +1,2 @@
+# Keep byte-exact resource snapshots stable on Windows checkouts.
+openace/resources/soulx_phone_set.json text eol=lf

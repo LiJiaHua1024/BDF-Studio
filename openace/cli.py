@@ -201,7 +201,14 @@ from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.vocal_rendering import rendered_f0_payload
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
+from openace.engines.acemusic_flash import (
+    AceMusicFlashClient,
+    import_flash_session_to_project,
+    start_flash_project_session,
+)
 from openace.engines.midi_ddsp import MidiDDSPEngine
+from openace.engines.vram import vram_manager
+from openace.exporters.abc_score import export_abc_file
 from openace.exporters.master import (
     export_compressed_master,
     export_lyrics_video_master,
@@ -1608,6 +1615,8 @@ def cmd_export(args) -> None:
             raise SystemExit(f"range export is currently supported for audio masters/stems, Export Video, and MIDI/UFDATA score slices, not {args.format}")
     if args.format == "mid":
         export_midi(slice_project_score_range(project, args.start_ticks, args.end_ticks, track_ids=requested_track_ids) if args.start_ticks is not None else project, output)
+    elif args.format == "abc":
+        export_abc_file(project, output)
     elif args.format == "lrc":
         export_lrc(project, output)
     elif args.format == "ustx":
@@ -2519,6 +2528,79 @@ def cmd_import_ufdata(args) -> None:
 
 def cmd_system_diagnostics(_args) -> None:
     emit(collect_runtime_diagnostics(data_dir=DATA))
+
+
+def cmd_export_abc(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    output, payload = export_abc_file(
+        project,
+        Path(args.output),
+        track_id=args.track or None,
+        include_chords=not args.no_chords,
+        include_ins=bool(args.include_ins),
+    )
+    summary = {k: v for k, v in payload.items() if k != "abc"}
+    summary.update({"output": str(output), "bytes": output.stat().st_size})
+    emit(summary)
+
+
+def cmd_flash(args) -> None:
+    client = AceMusicFlashClient()
+    action = args.flash_action
+    if action == "status":
+        emit(client.status(force=True))
+        return
+    if action == "wake":
+        emit(client.wake(vram=vram_manager))
+        return
+    if action == "generate":
+        store, service = services()
+        project = store.get(args.project)
+        started = start_flash_project_session(
+            client,
+            project,
+            caption=args.caption,
+            mode=args.mode,
+            track_id=args.track or None,
+            include_chords=not args.no_chords,
+            include_ins=bool(args.include_ins),
+            lyrics=args.lyrics,
+            duration=args.duration,
+            seed=args.seed,
+            vram=vram_manager,
+        )
+        session = started["session"]
+        session_id = str(session.get("session_id") or session.get("id") or "")
+        out_path = Path(args.output) if args.output else (DATA / "exports" / f"flash_{session_id[:12]}.wav")
+        completed = client.wait_and_download(session_id, out_path, fmt="wav")
+        result_payload: dict[str, Any] = {
+            "session": session,
+            "result": completed,
+            "meta": started.get("meta"),
+        }
+        if args.import_to_project:
+            imported = import_flash_session_to_project(
+                client,
+                store,
+                service,
+                project.id,
+                session_id,
+                DATA / "uploads",
+                track_name=args.track_name or "",
+                split_stems=bool(args.split_stems),
+            )
+            save_and_notify(store, imported["project"])
+            notify_media(core_media_entry(imported["audio_path"]), "created")
+            result_payload["track"] = imported["track"].model_dump(mode="json")
+            result_payload["clip"] = imported["clip"].model_dump(mode="json")
+            if imported["separation_job"] is not None:
+                sep_res = asyncio.run(service.run_separation(imported["separation_job"].id, imported["separation_job"].source_audio or ""))
+                notify_web(store.get(project.id))
+                result_payload["separation_job"] = render_job_payload(sep_res, service)
+        emit(result_payload)
+        return
+    raise SystemExit(f"unsupported flash command: {action}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -3662,7 +3744,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("export")
     p.add_argument("project")
-    p.add_argument("format", choices=["mid", "lrc", "ustx", "ufdata", "svp", "vpr", "wav", "stems", "mp3", "flac", "ogg", "mp4", "video"])
+    p.add_argument("format", choices=["abc", "mid", "lrc", "ustx", "ufdata", "svp", "vpr", "wav", "stems", "mp3", "flac", "ogg", "mp4", "video"])
     p.add_argument("output")
     p.add_argument("--start-ticks", type=int, default=None, help="optional export range start in project ticks for audio masters/stems/Export Video/MIDI/UFDATA")
     p.add_argument("--end-ticks", type=int, default=None, help="optional export range end in project ticks for audio masters/stems/Export Video/MIDI/UFDATA")
@@ -3681,6 +3763,36 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ufdata-exclude-phonemes", action="store_true")
     p.add_argument("--ufdata-merge-tracks", action="store_true")
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("export-abc", help="export a project's vocal/chord score as ABC notation for ACE Music Flash")
+    p.add_argument("project")
+    p.add_argument("output")
+    p.add_argument("--track", default="")
+    p.add_argument("--no-chords", action="store_true")
+    p.add_argument("--include-ins", action="store_true")
+    p.set_defaults(func=cmd_export_abc)
+
+    p = sub.add_parser("flash", help="control or generate with local ACE Music v1 Flash HTTP daemon")
+    flash_sub = p.add_subparsers(dest="flash_action", required=True)
+    fp = flash_sub.add_parser("status")
+    fp.set_defaults(func=cmd_flash)
+    fp = flash_sub.add_parser("wake")
+    fp.set_defaults(func=cmd_flash)
+    fp = flash_sub.add_parser("generate")
+    fp.add_argument("project")
+    fp.add_argument("--caption", required=True)
+    fp.add_argument("--mode", choices=["score", "prompt"], default="score")
+    fp.add_argument("--track", default="")
+    fp.add_argument("--lyrics", default=None)
+    fp.add_argument("--duration", type=float, default=None)
+    fp.add_argument("--seed", type=int, default=None)
+    fp.add_argument("--no-chords", action="store_true")
+    fp.add_argument("--include-ins", action="store_true")
+    fp.add_argument("--output", default="")
+    fp.add_argument("--import", dest="import_to_project", action="store_true")
+    fp.add_argument("--track-name", default="")
+    fp.add_argument("--split-stems", action="store_true")
+    fp.set_defaults(func=cmd_flash)
 
     p = sub.add_parser("system-diagnostics", help="inspect host GPU, memory, FFmpeg, and model readiness")
     p.set_defaults(func=cmd_system_diagnostics)

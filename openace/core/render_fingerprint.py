@@ -99,6 +99,11 @@ def vocal_render_input_hash(project: Project, track: Track) -> str:
     control_mode = getattr(track, "vocal_control_mode", "auto") or "auto"
     if control_mode != "auto":
         payload["vocal_control_mode"] = control_mode
+    pitch_shift = int(getattr(track, "vocal_pitch_shift", 0) or 0)
+    if pitch_shift != 0:
+        payload["vocal_pitch_shift"] = pitch_shift
+    if bool(getattr(track, "vocal_auto_shift", False)):
+        payload["vocal_auto_shift"] = True
     return fnv1a64(canonical_json(payload))
 
 

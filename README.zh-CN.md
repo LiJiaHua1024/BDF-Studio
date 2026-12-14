@@ -29,6 +29,11 @@
 | ![FX Panel and Mixer](docs/screenshots/04_fx_room.png) | ![Studio Inspector Drawer](docs/screenshots/05_studio_drawer.png) |
 | 左侧 `296px` 推开式 `FX Panel`（`EQ3`、`VERB`、`EQV`、`COMP`、`DES`、`LIM` + 透视梯形 `Room Effect` 声场舞台）配合 `1:1` 行高同步混音条。 | 按需展开右侧抽屉（`Voice`、`Lyrics`、`AI`、`Library`、`Jobs`、`Export`），日常编曲让主画布保持全屏呼吸感。 |
 
+### v0.4.0 真机 GPU 核心歌唱体验与 Flash 曲谱成歌
+
+- **ACE Music v1 Flash 曲谱成歌（`Flash 曲谱成歌`）：** 零 `SheetSage2` 依赖将 OpenACE 人声旋律、歌词、和弦轨、速度/拍号与可选 MIDI 无损导出为 ABC 乐谱，对接用户本地安装的 `acemusic` HTTP 服务（`127.0.0.1:23765–23784`，OpenACE 不夹带模型权重），支持 `48 kHz` 立体声边生成边流式试听、分段重绘（Retake）以及一键导入编排 + `Demucs` 人声/伴奏分轨。16 GB 显存显卡（如 Tesla T4）建议使用 `acemusic service start --staged` 启动以留出分轨余量。
+- **SoulX-Singer 常驻 GPU 热引擎与新手调音辅助：** 消除每次渲染反复冷加载模型，在 Tesla T4 实测将重复渲染从冷启 `59.11 s` 降至端到端 **`13.35 s`**（纯推理 **`10.18 s`**），显式卸载并隔离 `faster-whisper` CUDA 子进程后显存完整退回基线；新增 `-18 dB` RMS 无损参考响度规范化、钢琴卷帘舒适音域引导带与一键适配移调（`vocal_pitch_shift` / `vocal_auto_shift`）、`Score / Melody` 真实模式提示、新手自动填词开关以及一键 `OpenACE Vocal Polish` 人声润色效果链。物理 Tesla T4 实测报告见 [docs/gpu_v04_validation/REPORT.md](docs/gpu_v04_validation/REPORT.md)。
+
 ### v0.2.0 真机 GPU 试听演示与内置示例工程
 
 - **自然乐谱控制演唱（`--control score` 默认，ASR 清晰度 `0.973`）**：点击顶栏 `工程管理器` → **打开示例工程**（对接 `POST /api/projects/studio-demo`）即可一键加载 F 大调内置示例曲《`OpenACE Studio Demo：晚风与星海`》，也可在渲染面板按轨切换 **音高控制**（`自动 / 乐谱 / 旋律`）。真实 Tesla T4 成品试听见 [docs/gpu_studio_demo/REPORT.md](docs/gpu_studio_demo/REPORT.md)（[成品母带 MP3](docs/gpu_studio_demo/studio_demo_master_192k.mp3) / [自然人声干声 MP3](docs/gpu_studio_demo/studio_demo_vocal_dry_192k.mp3)）。
@@ -62,7 +67,8 @@ OpenACE 将 **DAW 界面编辑 / DSP 混音 / 工程互导**（纯 CPU 可用）
 | 和弦轨、视频轨、General MIDI 片段、麦克风与 Web MIDI 录音 | ✅ 支持 | — | 和弦轨/MIDI 使用本地建模钢琴实时试听并参与母带导出 |
 | 跨 DAW 格式互导（`.ustx`、`.svp`、`.vpr`、`.ufdata`、`.mid`/`.lrc`、MusicXML） | ✅ 支持 | — | 可在 CPU 端完成调声，再导出至 OpenUtau / SynthV 或有显卡机器渲染 |
 | 语音合成（Piper ONNX）、音频扒谱（pYIN）、本地 ASR 扒词（`faster-whisper`） | ✅ 支持 | ⚡ 可选 | Piper 默认固定 CPU（`use_cuda=False`）直接可用；`faster-whisper` 兼容 CPU/GPU |
-| AI 歌声合成（`SoulX-Singer` SVS）与 AI 翻唱转换（`SoulX-Singer-SVC`） | — | ✅ 必需 | 基于扩散模型的零样本歌声合成，通过 `VRAMManager` 串行防爆显存 |
+| AI 歌声合成（`SoulX-Singer` SVS）与 AI 翻唱转换（`SoulX-Singer-SVC`） | — | ✅ 必需 | 常驻热推理 Worker（T4 复用纯推理约 `10.2 s`）配合 `VRAMManager` 互斥防爆显存 |
+| 曲谱一键生成完整歌曲（`ACE Music v1 Flash` 本地服务） | — | ⚡ 可选 (8–16GB+) | 对接本地 `acemusic` HTTP 守护进程（16 GB 显卡搭配 Demucs 建议加 `--staged`） |
 | AI 伴奏 / Vocal2BGM / 局部重绘（`ACE-Step 1.5`）与人声伴奏分轨（`Demucs`） | — | ✅ 必需 | 支持 `ACE-Step` `complete`/`repaint`/`text2music` 与 `htdemucs` 分轨 |
 
 > **严格反假音频原则：** 生产渲染绝不会用正弦波或噪声冒充真实 AI 歌声。仅当显式设置 `OPENACE_CI_SYNTH_FIXTURE=1` 时，才启用带有明确标识的电子测试占位音，专门用于在无 GPU 的 CPU 环境调试前端界面与编排流程。

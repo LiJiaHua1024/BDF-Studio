@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Eraser, Lock, MoreHorizontal, MousePointer2, Paintbrush, Pencil, Scissors, SlidersVertical, X } from 'lucide-react'
 import { api } from '../api'
-import type { Note, Project, PronunciationCandidate, TimelineState, Track } from '../types'
+import type { Note, Project, PronunciationCandidate, TimelineState, Track, VoiceProfile } from '../types'
 import { effectiveGridDivision, snapTicksToStep, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, secondsToTicks, tickDurationSeconds, ticksForBar, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { hasFreshIndependentVocalRender, vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
+import { countBlankLyrics, defaultBeginnerLyric, fillBlankNoteLyrics, pitchComfortBand } from '../vocalAssist'
 import { vocalAutomationTarget } from '../vocalAutomation'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses, validScaleType } from '../scales'
@@ -95,6 +96,7 @@ interface Props {
   project: Project
   track: Track | undefined
   clipId?: string
+  voiceProfile?: VoiceProfile | null
   playheadTicks: number
   onSeek(ticks: number): void
   beginTransaction(): void
@@ -368,6 +370,7 @@ export default function PianoRoll(props: Props) {
   const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('openace_scale_root') || 0))))
   const [scaleType, setScaleType] = useState(() => validScaleType(window.localStorage.getItem('openace_scale_type')))
   const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('openace_scale_fold') === 'on')
+  const [autoFillLyric, setAutoFillLyric] = useState(() => window.localStorage.getItem('openace_auto_fill_lyric') === 'on')
   const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
   const newlyCreatedNoteIdRef = useRef<string | null>(null)
   const emptyGridClickRef = useRef<{ at: number; x: number; y: number } | null>(null)
@@ -649,6 +652,7 @@ export default function PianoRoll(props: Props) {
 
       const foldedRows = foldedScalePitches()
       const rowPitches = foldedRows || Array.from({ length: MAX_PITCH - MIN_PITCH + 1 }, (_, index) => MIN_PITCH + index)
+      const comfortBand = props.track?.type === 'vocal' ? pitchComfortBand(props.voiceProfile) : null
       const cRowYs: number[] = []
       const otherRowYs: number[] = []
       const whiteKeyYs: number[] = []
@@ -662,6 +666,14 @@ export default function PianoRoll(props: Props) {
         else otherRowYs.push(rowY)
         ctx.fillStyle = '#15161a'
         ctx.fillRect(0, y, 32, view.rowHeight)
+        if (comfortBand && pitch >= Math.floor(comfortBand.lowMidi) && pitch <= Math.ceil(comfortBand.highMidi)) {
+          ctx.fillStyle = 'rgba(56, 211, 153, 0.72)'
+          ctx.fillRect(0, y, 3, view.rowHeight)
+          if (Math.abs(pitch - comfortBand.medianMidi) <= 0.5) {
+            ctx.fillStyle = '#8ef5cb'
+            ctx.fillRect(0, y + view.rowHeight * 0.32, 4, Math.max(2, view.rowHeight * 0.36))
+          }
+        }
         ctx.fillStyle = pitch % 12 === 0 ? '#9ba1ae' : '#565b68'
         ctx.font = '500 9.5px Inter, system-ui, sans-serif'
         ctx.fillText(noteName(pitch), 8, y + view.rowHeight * 0.72)
@@ -1126,7 +1138,7 @@ export default function PianoRoll(props: Props) {
       ctx.restore()
     }
     draw()
-  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, editorNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, wrapResizeVersion, locale, t])
+  }, [props.project, props.track, props.voiceProfile, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, editorNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, wrapResizeVersion, locale, t])
 
   function pitchAutomationCentsAt(points: { ticks: number; value: number; absolute_pitch?: number | null }[], ticks: number, referencePitch?: number): number {
     if (!points.length) return 0
@@ -1862,7 +1874,7 @@ export default function PianoRoll(props: Props) {
           start_ticks: start,
           duration_ticks: duration,
           pitch,
-          lyric: '',
+          lyric: autoFillLyric && track.type === 'vocal' ? defaultBeginnerLyric(track.language) : '',
           velocity: 90,
           phonemes: [],
           pitch_curve: [],
@@ -1934,7 +1946,7 @@ export default function PianoRoll(props: Props) {
             start_ticks: start,
             duration_ticks: duration,
             pitch,
-            lyric: '',
+            lyric: autoFillLyric && track.type === 'vocal' ? defaultBeginnerLyric(track.language) : '',
             velocity: 90,
             phonemes: [],
             pitch_curve: [],
@@ -2550,6 +2562,21 @@ export default function PianoRoll(props: Props) {
     props.endTransaction()
   }
 
+  const blankLyricCount = useMemo(
+    () => (props.track?.type === 'vocal' ? countBlankLyrics(editorNotes) : 0),
+    [props.track?.type, editorNotes],
+  )
+
+  function fillBlankLyrics() {
+    if (!props.track || props.track.type !== 'vocal' || !blankLyricCount) return
+    props.beginTransaction()
+    mutateTrack(track => {
+      const target = props.clipId ? track.notes.filter(item => item.clip_id === props.clipId) : track.notes
+      fillBlankNoteLyrics(target, track.language)
+    }, true)
+    props.endTransaction()
+  }
+
   function quantizeSelection() {
     if (!props.track) return
     const ids = selectedNoteIds.length ? selectedNoteIds : editorNotes.map(note => note.id)
@@ -2983,6 +3010,16 @@ export default function PianoRoll(props: Props) {
         <div className="v2-toolbar-right">
           {selectedNoteIds.length ? <div className="selection-count">{t('{count} selected', { count: selectedNoteIds.length })}</div> : <div className="selection-count" />}
           {pitchReadout ? <div className="pitch-readout">{pitchReadout}</div> : null}
+          {props.track?.type === 'vocal' && blankLyricCount > 0 && (
+            <button
+              type="button"
+              className="tool v2-ghost-text-btn"
+              onClick={fillBlankLyrics}
+              title={t('Fill blank note lyrics with a singable starter syllable')}
+            >
+              {t('Fill lyrics ({count})', { count: blankLyricCount })}
+            </button>
+          )}
           <button className="tool v2-ghost-text-btn" onClick={openLyricsPanel} disabled={!editorNotes.length} title={`${t('Lyrics…')} — ${bindingHint('piano.lyrics-panel')}`}>{t('Lyrics…')}</button>
           <div ref={actionsWrapRef} className="v2-editor-actions-wrap">
             <button
@@ -3009,6 +3046,16 @@ export default function PianoRoll(props: Props) {
                 <div className="v2-actions-sliders">
                   <label><span>{t('Zoom')}</span><DawSlider min={32} max={360} step={1} value={props.timeline.pxPerBeat} showValue={false} onChange={value => props.onTimelineChange({ ...props.timeline, pxPerBeat: value })} /></label>
                   <label><span>{t('Row')}</span><DawSlider min={8} max={28} step={1} value={view.rowHeight} showValue={false} onChange={value => setView(v => ({ ...v, rowHeight: value }))} /></label>
+                  {props.track?.type === 'vocal' && (
+                    <DawCheckbox
+                      checked={autoFillLyric}
+                      onChange={checked => {
+                        setAutoFillLyric(checked)
+                        window.localStorage.setItem('openace_auto_fill_lyric', checked ? 'on' : 'off')
+                      }}
+                      label={t('Auto-fill lyric on new notes')}
+                    />
+                  )}
                 </div>
               </div>
             )}

@@ -29,6 +29,11 @@
 | ![FX Panel and Mixer](docs/screenshots/04_fx_room.png) | ![Studio Inspector Drawer](docs/screenshots/05_studio_drawer.png) |
 | Left-docked `FX Panel` (`Basic Effects`: `EQ3`, `VERB`, `EQV`, `COMP`, `DES`, `LIM` + perspective `Room Effect`) paired with `1:1` scroll-synced stereo faders. | On-demand inspector drawer (`Voice`, `Lyrics`, `AI`, `Library`, `Jobs`, `Export`) leaving the full arrangement canvas uncluttered at rest. |
 
+### v0.4.0 Real-GPU Core Singing & Flash Score-to-Song
+
+- **ACE Music v1 Flash Score-to-Song (`Flash Score`):** Exports OpenACE vocal notes, lyrics, Chord Track symbols, tempo/meter, and optional MIDI directly into lossless ABC notation (zero `SheetSage2` dependency) and drives a user-installed local `acemusic` HTTP daemon (`127.0.0.1:23765–23784`, weights never bundled) with real-time `48 kHz` stereo streaming preview, forked-session retake, and one-click arrangement import + optional `Demucs htdemucs` stem split. On 16 GB VRAM GPUs (e.g., Tesla T4), launch Flash with `acemusic service start --staged` for Demucs headroom.
+- **SoulX-Singer Persistent Warm Worker & Vocal Assist:** Eliminates per-render model cold reloads on GPU (cutting Tesla T4 repeat SVS renders from `59.11 s` cold to **`13.35 s`** end-to-end / **`10.18 s`** pure inference, while explicit unload + CUDA `faster-whisper` subprocess isolation returns VRAM cleanly to baseline), adds `-18 dB` RMS non-destructive reference normalization, Piano Roll comfort pitch-range guides, auto/suggested semitone shifting (`vocal_pitch_shift` / `vocal_auto_shift`), explicit `Score / Melody` effective mode visibility, opt-in beginner auto-fill lyrics, and one-click `OpenACE Vocal Polish` EQ/Comp/Reverb polish. Verified on physical NVIDIA Tesla T4 in [docs/gpu_v04_validation/REPORT.md](docs/gpu_v04_validation/REPORT.md).
+
 ### v0.2.0 Real-GPU Listening Showcase & Studio Demo
 
 - **Natural `--control score` Singing (`0.973` ASR clarity)** — Open `Project Library` → **Open Studio Demo** (`POST /api/projects/studio-demo`) for the built-in F-major ballad `OpenACE Studio Demo：晚风与星海`, or switch per-track **Pitch control** (`Auto / Score / Melody`). Listen directly to physical Tesla T4 outputs in [docs/gpu_studio_demo/REPORT.md](docs/gpu_studio_demo/REPORT.md) ([studio_demo_master_192k.mp3](docs/gpu_studio_demo/studio_demo_master_192k.mp3), [studio_demo_vocal_dry_192k.mp3](docs/gpu_studio_demo/studio_demo_vocal_dry_192k.mp3)).
@@ -62,7 +67,8 @@ OpenACE cleanly separates **DAW authoring, DSP mixing, and score interoperabilit
 | Chord Track, Video Track, General MIDI Clips, Recording (Mic & Web MIDI) | ✅ Yes | — | FluidSynth GM SF2 export when installed (documented fallback otherwise); Video monitor & audio detach |
 | Format Interop (`.ustx`, `.svp`, `.vpr`, `.ufdata`, `.mid`/`.lrc`, `.musicxml`) | ✅ Yes | — | Author & tune vocals in OpenACE on CPU, export to OpenUtau / SynthV / GPU host |
 | Speech Generator (Piper TTS), Audio-to-MIDI (pYIN), ASR Lyrics (`faster-whisper`) | ✅ Yes | ⚡ Optional | Piper runs `use_cuda=False` cleanly on CPU; `faster-whisper` runs on CPU or GPU |
-| Neural Singing (`SoulX-Singer` SVS) & Voice Conversion (`SoulX-Singer-SVC`) | — | ✅ Required | Diffusion singing synthesis; serialized via `VRAMManager` |
+| Neural Singing (`SoulX-Singer` SVS) & Voice Conversion (`SoulX-Singer-SVC`) | — | ✅ Required | Persistent warm GPU worker (`~10.2 s` T4 inference repeat hit) + `VRAMManager` eviction |
+| Score-to-Song Full Song (`ACE Music v1 Flash` local daemon) | — | ✅ Optional (8–16 GB+) | Optional local `acemusic` HTTP service (`--staged` recommended on 16 GB GPUs with Demucs) |
 | Accompaniment / Vocal2BGM / Repaint (`ACE-Step 1.5`) & Stem Split (`Demucs`) | — | ✅ Required | `ACE-Step` `complete` / `repaint` / `text2music` and `htdemucs` separation |
 
 > **Anti-Fake-Audio Policy:** Production builds never fake AI singing with sine waves or noise generators. `OPENACE_CI_SYNTH_FIXTURE=1` enables a clearly labeled electronic test fixture strictly for CI/UI orchestration on CPU-only machines.

@@ -99,9 +99,19 @@ def _rewrite_windows_prebuilt_wheels(lines: list[str]) -> tuple[list[str], list[
     return rewritten, notes
 
 
+def _is_torch_pin(line: str) -> bool:
+    stripped = line.strip()
+    return any(
+        stripped.startswith(f"{pkg}==") or stripped.startswith(f"{pkg} ==")
+        # torchvision stays upstream-pinned; torch/torchaudio/torchcodec are centrally managed
+        for pkg in ("torch", "torchaudio", "torchcodec")
+    )
+
+
 def _requirements_for_local_hardware(requirements: Path) -> Path:
     """Drop optional FlashAttention on Windows or pre-Ampere GPUs and relax py3.13/Windows pins."""
     capability = _cuda_compute_capability()
+    installed_numpy_major = _installed_numpy_major()
     drop_flash_attn = is_windows() or capability is None or capability[0] < 8
     lines = requirements.read_text(encoding="utf-8").splitlines()
     if drop_flash_attn:
@@ -110,31 +120,53 @@ def _requirements_for_local_hardware(requirements: Path) -> Path:
     else:
         filtered = list(lines)
         dropped_flash_attn = False
-    if is_windows():
-        def _is_torch_pin(line: str) -> bool:
-            stripped = line.strip()
-            return any(
-                stripped.startswith(f"{pkg}==") or stripped.startswith(f"{pkg} ==")
-                # torchvision stays upstream-pinned; only torch/torchaudio are centrally managed
-                for pkg in ("torch", "torchaudio")
-            )
 
-        before = len(filtered)
-        filtered = [line for line in filtered if not _is_torch_pin(line)]
-        if len(filtered) != before:
-            print("Skipping upstream torch pins on Windows; CUDA torch is provisioned centrally")
+    # torch 1.x/2.2-era Linux wheels are compiled against the NumPy 1.x ABI. OpenACE
+    # provisions a current CUDA torch through its own [gpu] extra before installing
+    # upstream requirements; downgrading it underneath a NumPy 2.x environment makes
+    # every tensor/NumPy roundtrip emit _ARRAY_API errors and can leave cu12/cu13
+    # runtime libraries shadowing one another. Keep the centrally provisioned torch
+    # whenever NumPy 2 is present, just as Windows already does.
+    drop_torch_pins = is_windows() or (installed_numpy_major or 0) >= 2
+    if drop_torch_pins:
+        rewritten_torch_lines: list[str] = []
+        changed_torch_pins = False
+        for line in filtered:
+            stripped = line.strip()
+            match = _REQ_LINE_RE.match(stripped)
+            if match and _is_torch_pin(stripped):
+                pkg = match.group("pkg")
+                marker = match.group("marker") or ""
+                comment = match.group("comment") or ""
+                changed_torch_pins = True
+                if pkg.lower().replace("_", "-") == "torchcodec":
+                    # TorchCodec must track the centrally provisioned torch ABI; keeping the
+                    # unversioned requirement lets pip select the compatible current wheel
+                    # instead of upstream's torch-2.2-era exact pin.
+                    rewritten_torch_lines.append(f"{pkg}{marker}{comment}")
+                continue
+            rewritten_torch_lines.append(line)
+        filtered = rewritten_torch_lines
+        if changed_torch_pins:
+            reason = "on Windows" if is_windows() else "because NumPy 2.x is installed"
+            print(f"Relaxing upstream torch pins {reason}; CUDA torch is provisioned centrally")
+
+    if is_windows():
         filtered, wheel_notes = _rewrite_windows_prebuilt_wheels(filtered)
         for note in wheel_notes:
             print(f"Windows prebuilt wheel adjustment: {note}")
     if sys.version_info >= (3, 13):
         # numpy 1.x never published cp313 wheels on any platform; upstream numpy<2 pins
-        # are unbuildable without a compiler and must relax to numpy 2.x.
+        # are unbuildable without a compiler and must relax to numpy 2.x (<2.6).
         relaxed = []
         for line in filtered:
             stripped = line.strip()
-            if stripped.startswith("numpy<"):
-                relaxed.append("numpy")
-                print("Relaxing numpy<2 pin on Python 3.13+ (numpy 1.x has no cp313 wheels)")
+            match = _REQ_LINE_RE.match(stripped)
+            if match and match.group("pkg").lower() == "numpy" and "<2" in (match.group("spec") or "").replace(" ", ""):
+                marker = match.group("marker") or ""
+                comment = match.group("comment") or ""
+                relaxed.append(f"numpy>=2.0,<2.6{marker}{comment}")
+                print("Relaxing numpy<2 pin on Python 3.13+ to numpy>=2.0,<2.6 (numpy 1.x has no cp313 wheels)")
             elif stripped.startswith("transformers=="):
                 relaxed.append("transformers")
                 print("Relaxing transformers pin on Python 3.13+ (pinned tokenizers chain has no cp313 wheels)")

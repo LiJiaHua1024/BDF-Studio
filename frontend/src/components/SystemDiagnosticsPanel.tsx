@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Check, Copy, Cpu, Download, FileText, Film, FolderOpen, HardDrive, RefreshCw, Square, Terminal } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Cpu, Download, FileText, Film, FolderOpen, HardDrive, RefreshCw, Square, Terminal, Zap } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
-import type { BootstrapInstallState, RuntimeDiagnostics, RuntimeLogTail, RuntimeModelStatus, SystemUpdateCheckState } from '../types'
+import type { BootstrapInstallState, FlashStatus, RuntimeDiagnostics, RuntimeLogTail, RuntimeModelStatus, SoulxWorkerStatus, SystemUpdateCheckState } from '../types'
 
 interface Props {
   installState?: BootstrapInstallState | null
@@ -59,6 +59,10 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [runtimeLogLoading, setRuntimeLogLoading] = useState(false)
   const [runtimeLogError, setRuntimeLogError] = useState('')
   const [updateState, setUpdateState] = useState<SystemUpdateCheckState | null>(null)
+  const [flashStatus, setFlashStatus] = useState<FlashStatus | null>(null)
+  const [flashBusy, setFlashBusy] = useState(false)
+  const [soulxWorker, setSoulxWorker] = useState<SoulxWorkerStatus | null>(null)
+  const [workerBusy, setWorkerBusy] = useState(false)
   const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => {
     const saved = window.localStorage.getItem('openace.chinaMirror')
     if (saved === '1') return true
@@ -79,12 +83,37 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       const next = await api.systemDiagnostics()
       setData(next)
       props.onDiagnosticsUpdated?.(next)
+      void api.flashStatus().then(setFlashStatus).catch(() => {})
+      void api.soulxWorkerStatus().then(setSoulxWorker).catch(() => {})
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setLoading(false)
     }
   }, [props.onDiagnosticsUpdated])
+
+  const handleWakeFlash = async () => {
+    setFlashBusy(true)
+    try {
+      setFlashStatus(await api.flashWake())
+    } catch {
+      void api.flashStatus().then(setFlashStatus).catch(() => {})
+    } finally {
+      setFlashBusy(false)
+    }
+  }
+
+  const handleUnloadSoulxWorker = async () => {
+    setWorkerBusy(true)
+    try {
+      const res = await api.unloadSoulxWorker()
+      setSoulxWorker(res.status)
+    } catch {
+      void api.soulxWorkerStatus().then(setSoulxWorker).catch(() => {})
+    } finally {
+      setWorkerBusy(false)
+    }
+  }
 
   useEffect(() => {
     void refresh()
@@ -534,6 +563,81 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                   )}
                 </div>
               ))}
+            </div>
+          </div>
+
+          <div className="sys-diag-section">
+            <div className="sys-diag-section-title">
+              <Zap size={12} aria-hidden="true" />
+              <span>{t('Runtime Accelerators')}</span>
+            </div>
+            <div className="sys-diag-model-list">
+              <div className="sys-diag-model-row">
+                <div className="sys-diag-model-top">
+                  <span className="sys-diag-model-name">
+                    <span
+                      className={`sys-diag-dot ${flashStatus?.available ? (flashStatus.readiness === 'ready' ? 'is-ok' : 'is-warn') : 'is-muted'}`}
+                      aria-hidden="true"
+                    />
+                    {t('ACE Music v1 Flash')}
+                  </span>
+                  <div className="sys-diag-inline-actions">
+                    <span className={`sys-diag-status-chip ${flashStatus?.available ? (flashStatus.readiness === 'ready' ? 'is-ok' : 'is-warn') : 'is-muted'}`}>
+                      {!flashStatus?.available ? t('Offline') : flashStatus.readiness === 'ready' ? t('Ready') : t(flashStatus.readiness || 'Cold')}
+                    </span>
+                    <button
+                      type="button"
+                      className="sys-diag-copy-btn"
+                      disabled={flashBusy || !flashStatus?.available}
+                      onClick={() => void handleWakeFlash()}
+                    >
+                      {flashBusy ? t('Waking…') : t('Wake')}
+                    </button>
+                  </div>
+                </div>
+                <div className="sys-diag-sub">
+                  {flashStatus?.available
+                    ? `${flashStatus.base_url || ''} · ${flashStatus.flash_precision || flashStatus.lm_backend || 'local'}`
+                    : t('Optional local acemusic daemon on 127.0.0.1:23765–23784')}
+                </div>
+              </div>
+
+              <div className="sys-diag-model-row">
+                <div className="sys-diag-model-top">
+                  <span className="sys-diag-model-name">
+                    <span
+                      className={`sys-diag-dot ${soulxWorker?.alive ? 'is-ok' : soulxWorker?.enabled ? 'is-warn' : 'is-muted'}`}
+                      aria-hidden="true"
+                    />
+                    {t('SoulX Warm Worker')}
+                  </span>
+                  <div className="sys-diag-inline-actions">
+                    <span className={`sys-diag-status-chip ${soulxWorker?.alive ? 'is-ok' : 'is-muted'}`}>
+                      {soulxWorker?.alive
+                        ? t('Resident ({mode})', { mode: (soulxWorker.mode || 'svs').toUpperCase() })
+                        : t('Idle')}
+                    </span>
+                    <button
+                      type="button"
+                      className="sys-diag-copy-btn"
+                      disabled={workerBusy || !soulxWorker?.alive}
+                      onClick={() => void handleUnloadSoulxWorker()}
+                    >
+                      {workerBusy ? t('Unloading…') : t('Unload')}
+                    </button>
+                  </div>
+                </div>
+                <div className="sys-diag-sub">
+                  {soulxWorker
+                    ? t('PID {pid} · {hits}/{renders} warm hits · idle {timeout}s', {
+                        pid: soulxWorker.pid ?? '—',
+                        hits: soulxWorker.warm_hits,
+                        renders: soulxWorker.renders_completed,
+                        timeout: Math.round(soulxWorker.idle_timeout_s || 0),
+                      })
+                    : t('Checking worker status…')}
+                </div>
+              </div>
             </div>
           </div>
 

@@ -46,6 +46,9 @@ class VoiceProfile(BaseModel):
     native_language: str | None = None
     tags: list[str] = []
     license_label: str | None = None
+    pitch_range_low_midi: float | None = None
+    pitch_range_high_midi: float | None = None
+    pitch_median_midi: float | None = None
 
 
 
@@ -171,6 +174,77 @@ def premade_voice_paths() -> set[Path]:
     return {Path(voice.path).resolve() for voice in premade_voice_profiles()}
 
 
+def _estimate_vocal_pitch_range(mono: np.ndarray, sample_rate: int) -> dict[str, float | None]:
+    """Estimate conservative comfort MIDI range (p10/p90/p50) via normalized autocorrelation."""
+    empty: dict[str, float | None] = {
+        "pitch_range_low_midi": None,
+        "pitch_range_high_midi": None,
+        "pitch_median_midi": None,
+    }
+    sr = int(sample_rate)
+    if sr < 4000 or mono.size == 0:
+        return empty
+    frame_len = max(64, int(round(sr * 0.04)))
+    hop = max(16, int(round(sr * 0.02)))
+    if mono.size < frame_len:
+        return empty
+    min_lag = max(2, int(sr / 950.0))
+    max_lag = min(frame_len - 2, int(sr / 75.0))
+    if max_lag <= min_lag:
+        return empty
+
+    midi_values: list[float] = []
+    for start in range(0, mono.size - frame_len + 1, hop):
+        seg = mono[start:start + frame_len]
+        seg_rms = float(np.sqrt(np.mean(seg ** 2)))
+        if seg_rms <= 0.015:
+            continue
+        x = seg - float(np.mean(seg))
+        sq = np.cumsum(x * x)
+        total_sq = float(sq[-1])
+        if total_sq <= 1e-9:
+            continue
+        ac = np.correlate(x, x, mode="full")[frame_len - 1:]
+        ks = np.arange(min_lag, max_lag + 1)
+        e_left = sq[frame_len - 1 - ks]
+        e_right = total_sq - sq[ks - 1]
+        denom = np.sqrt(np.maximum(e_left * e_right, 1e-12))
+        lags = ac[min_lag:max_lag + 1] / denom
+        if lags.size == 0:
+            continue
+        peak_val = float(np.max(lags))
+        if peak_val < 0.45:
+            continue
+        # Pick the first major correlation peak rather than a subharmonic at 2*T0.
+        threshold = max(0.45, 0.90 * peak_val)
+        above = np.flatnonzero(lags >= threshold)
+        if above.size == 0:
+            continue
+        first_idx = int(above[0])
+        end_idx = first_idx + 1
+        while end_idx < lags.size and lags[end_idx] >= threshold:
+            end_idx += 1
+        best_idx = first_idx + int(np.argmax(lags[first_idx:end_idx]))
+        lag = float(min_lag + best_idx)
+        if 0 < best_idx < lags.size - 1:
+            y0, y1, y2 = float(lags[best_idx - 1]), float(lags[best_idx]), float(lags[best_idx + 1])
+            denom_q = 2.0 * (y0 - 2.0 * y1 + y2)
+            if abs(denom_q) > 1e-9:
+                lag += max(-0.5, min(0.5, (y0 - y2) / denom_q))
+        f0 = sr / lag
+        if 70.0 <= f0 <= 1000.0:
+            midi_values.append(69.0 + 12.0 * float(np.log2(f0 / 440.0)))
+
+    if len(midi_values) < 5:
+        return empty
+    arr = np.asarray(midi_values, dtype=np.float64)
+    return {
+        "pitch_range_low_midi": round(float(np.percentile(arr, 10)), 1),
+        "pitch_range_high_midi": round(float(np.percentile(arr, 90)), 1),
+        "pitch_median_midi": round(float(np.percentile(arr, 50)), 1),
+    }
+
+
 def analyze_voice_quality(path: Path, duration: float, sample_rate: int) -> dict:
     """Measure conservative reference-audio quality signals without judging model output."""
     try:
@@ -183,6 +257,9 @@ def analyze_voice_quality(path: Path, duration: float, sample_rate: int) -> dict
             "rms_dbfs": -120.0,
             "silence_ratio": 1.0,
             "voiced_seconds": 0.0,
+            "pitch_range_low_midi": None,
+            "pitch_range_high_midi": None,
+            "pitch_median_midi": None,
             "quality_warnings": ["audio quality analysis failed; verify the file manually before rendering"],
         }
     if mono.size == 0:
@@ -214,6 +291,7 @@ def analyze_voice_quality(path: Path, duration: float, sample_rate: int) -> dict
         warnings.append("reference level is very low; increase input gain without clipping")
     if sample_rate < 16000:
         warnings.append("sample rate is below 16kHz; use a cleaner vocal recording")
+    pitch_range = _estimate_vocal_pitch_range(mono, sr)
     return {
         "peak_level": round(peak, 5),
         "clipping_ratio": round(clipping_ratio, 6),
@@ -221,6 +299,7 @@ def analyze_voice_quality(path: Path, duration: float, sample_rate: int) -> dict
         "silence_ratio": round(silence_ratio, 4),
         "voiced_seconds": round(voiced_seconds, 3),
         "quality_warnings": warnings,
+        **pitch_range,
     }
 
 class VoiceLibrary:
@@ -242,17 +321,46 @@ class VoiceLibrary:
         payload = json.dumps([voice.model_dump(mode="json") for voice in voices], ensure_ascii=False, indent=2)
         atomic_write_text(self.metadata_path, payload)
 
+    def _backfill_missing_pitch_ranges(self, voices: builtins.list[VoiceProfile]) -> builtins.list[VoiceProfile]:
+        changed = False
+        updated: builtins.list[VoiceProfile] = []
+        for voice in voices:
+            if voice.pitch_median_midi is None and voice.voiced_seconds >= 0.25 and Path(voice.path).exists():
+                try:
+                    data, sr = sf.read(str(voice.path), always_2d=True)
+                    mono = np.asarray(data, dtype=np.float64).mean(axis=1)
+                    pitch_info = _estimate_vocal_pitch_range(mono, int(sr))
+                    if pitch_info["pitch_median_midi"] is not None:
+                        voice = voice.model_copy(update=pitch_info)
+                        changed = True
+                except Exception:
+                    pass
+            updated.append(voice)
+        if changed:
+            try:
+                self._save(updated)
+            except Exception:
+                pass
+        return updated
+
     def list(self) -> builtins.list[VoiceProfile]:
+        loaded = self._backfill_missing_pitch_ranges(self._load())
         customs = sorted(
-            [voice for voice in self._load() if Path(voice.path).exists()],
+            [voice for voice in loaded if Path(voice.path).exists()],
             key=lambda voice: voice.created_at,
             reverse=True,
         )
         return customs + list(premade_voice_profiles())
 
     def get(self, voice_id: str) -> VoiceProfile:
-        for voice in self._load():
+        loaded = self._load()
+        for voice in loaded:
             if voice.id == voice_id:
+                if voice.pitch_median_midi is None and voice.voiced_seconds >= 0.25 and Path(voice.path).exists():
+                    refreshed = self._backfill_missing_pitch_ranges(loaded)
+                    for item in refreshed:
+                        if item.id == voice_id:
+                            return item
                 return voice
         for voice in premade_voice_profiles():
             if voice.id == voice_id:

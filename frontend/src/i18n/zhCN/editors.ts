@@ -400,4 +400,7 @@ export const EDITORS_ZH_CN: Record<string, string> = {
   'backing vocals': '和声',
   'vocals': '人声',
   'Draw notes on the grid (B or double-click), click notes to type lyrics, then press Space to preview right away': '在网格上画音符（B 画笔 / 双击格子），点击音符可输入歌词，按空格即可立即试听旋律',
+  'Fill blank note lyrics with a singable starter syllable': '用可演唱的起始音节一键填充所有空白音符歌词',
+  'Fill lyrics ({count})': '补全空歌词 ({count})',
+  'Auto-fill lyric on new notes': '新建音符自动填充默认歌词',
 }

@@ -1843,3 +1843,218 @@
   text-align: left;
   cursor: pointer;
 }
+
+/* === v0.4 ACE Music Flash & Vocal Assist === */
+.flash-score-modal .flash-status-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-md);
+  background: var(--oa-bg-elevated);
+  margin-bottom: 10px;
+}
+
+.flash-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.flash-status-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flash-status-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flash-install-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--oa-accent);
+  text-decoration: none;
+}
+
+.flash-install-link:hover {
+  text-decoration: underline;
+}
+
+.flash-status-meta,
+.flash-abc-meta {
+  font-size: 11px;
+  color: var(--oa-text-secondary);
+}
+
+.flash-license-note {
+  font-size: 10px;
+  color: var(--oa-text-muted);
+  line-height: 1.4;
+}
+
+.flash-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.flash-char-count {
+  font-size: 11px;
+  color: var(--oa-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.flash-char-count.is-over {
+  color: #ff9aa8;
+}
+
+.flash-score-options,
+.flash-advanced-row,
+.flash-primary-actions,
+.flash-transport-row,
+.flash-retake-group,
+.flash-import-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.flash-abc-preview {
+  width: 100%;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 8px;
+  border-radius: var(--oa-radius-sm);
+  border: 1px solid var(--oa-border-default);
+  background: var(--oa-bg-void);
+  color: var(--oa-text-primary);
+}
+
+.flash-inline-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--oa-text-secondary);
+}
+
+.flash-inline-input input,
+.flash-retake-group input,
+.flash-import-row input {
+  background: var(--oa-bg-void);
+  color: var(--oa-text-primary);
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-sm);
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
+.flash-inline-input input,
+.flash-retake-group input {
+  width: 72px;
+}
+
+.flash-primary-actions {
+  margin-top: 10px;
+}
+
+.flash-session-bar {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--oa-border-subtle);
+  border-radius: var(--oa-radius-sm);
+  background: var(--oa-bg-elevated);
+  display: grid;
+  gap: 8px;
+}
+
+.flash-session-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--oa-text-secondary);
+}
+
+.flash-import-success {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #7ee7b7;
+}
+
+.vocal-assist-box {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--oa-border-subtle);
+  border-radius: var(--oa-radius-sm);
+  background: var(--oa-bg-elevated);
+}
+
+.vocal-assist-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.vocal-assist-pill {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--oa-accent);
+}
+
+.vocal-assist-note {
+  font-size: 10px;
+  color: var(--oa-text-muted);
+}
+
+.vocal-pitch-fit-banner {
+  display: grid;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: var(--oa-radius-sm);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.vocal-pitch-fit-banner.is-ok {
+  border: 1px solid rgba(56, 211, 153, 0.3);
+  background: rgba(56, 211, 153, 0.08);
+  color: #a7f3d0;
+}
+
+.vocal-pitch-fit-banner.is-warn {
+  border: 1px solid rgba(255, 198, 92, 0.35);
+  background: rgba(255, 198, 92, 0.08);
+  color: #ffe09a;
+}
+
+.vocal-polish-row {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.sys-diag-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

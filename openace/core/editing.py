@@ -83,7 +83,7 @@ def validate_project(project: Project) -> None:
 
 _TRACK_PATCH_FIELDS = {
     "name", "color", "language", "mute", "solo", "volume", "pan",
-    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer", "instrument_name", "instrument_backend", "voice_id", "reference_voice_path", "vocal_control_mode", "output_target", "sends",
+    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer", "instrument_name", "instrument_backend", "voice_id", "reference_voice_path", "vocal_control_mode", "vocal_pitch_shift", "vocal_auto_shift", "output_target", "sends",
 }
 _SUPPORTED_LANGUAGES = {
     "zh", "zh-cn", "mandarin", "cmn",
@@ -180,6 +180,19 @@ def update_track(project: Project, track_id: str, patch: dict[str, Any]) -> Trac
                 value = str(value).strip().lower()
                 if value not in {"auto", "score", "melody"}:
                     raise ValueError("vocal_control_mode must be auto, score, or melody")
+            elif key == "vocal_pitch_shift":
+                if isinstance(value, bool) or not isinstance(value, int):
+                    try:
+                        if isinstance(value, bool):
+                            raise ValueError("vocal_pitch_shift must be an integer between -12 and 12")
+                        value = int(value)
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError("vocal_pitch_shift must be an integer between -12 and 12") from exc
+                if not -12 <= value <= 12:
+                    raise ValueError("vocal_pitch_shift must be between -12 and 12")
+            elif key == "vocal_auto_shift":
+                if not isinstance(value, bool):
+                    raise ValueError("vocal_auto_shift must be a boolean")
             setattr(track, key, value)
         validate_project(project)
     except Exception:
@@ -660,6 +673,11 @@ def update_note(project: Project, track_id: str, note_id: str, patch: dict[str, 
     note = track.note(note_id)
     data = note.model_dump()
     data.update(patch)
+    if ("lyric" in patch or "language" in patch) and "phonemes" not in patch:
+        # Saved automatic phonemes are derived state. Keeping them after a lyric/language
+        # edit makes the renderer mistake the stale derivation for a manual override.
+        # Explicit pronunciation edits in the same patch remain authoritative.
+        data["phonemes"] = []
     updated = Note.model_validate(data)
     track.notes = [updated if item.id == note_id else item for item in track.notes]
     track.notes.sort(key=lambda item: (item.start_ticks, item.pitch))

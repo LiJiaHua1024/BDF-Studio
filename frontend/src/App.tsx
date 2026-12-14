@@ -3,6 +3,7 @@ import { AlertTriangle, Sparkles, X } from 'lucide-react'
 import { api, importAudio, importMidi, importMusicXML, importUfdata, importUstx, renderFileUrl } from './api'
 import ArrangementView from './components/ArrangementView'
 import AddLayerPanel from './components/AddLayerPanel'
+import FlashScorePanel from './components/FlashScorePanel'
 import MusicEnhancerPanel from './components/MusicEnhancerPanel'
 import AutomationLane from './components/AutomationLane'
 import PianoRoll from './components/PianoRoll'
@@ -1020,6 +1021,7 @@ export default function App() {
   const [speechStoryboardSyncVersion, setSpeechStoryboardSyncVersion] = useState(0)
   const [addLayerPanelOpen, setAddLayerPanelOpen] = useState(false)
   const [enhancerPanelOpen, setEnhancerPanelOpen] = useState(false)
+  const [flashPanelOpen, setFlashPanelOpen] = useState(false)
   const [addLayerAudition, setAddLayerAuditionState] = useState<AddLayerAuditionPlayback | null>(null)
   const addLayerAuditionRef = useRef<AddLayerAuditionPlayback | null>(null)
   const setAddLayerAudition = useCallback((value: AddLayerAuditionPlayback | null) => {
@@ -3964,6 +3966,9 @@ export default function App() {
   const closeEnhancerPanel = useCallback(() => {
     setEnhancerPanelOpen(false)
   }, [])
+  const closeFlashPanel = useCallback(() => {
+    setFlashPanelOpen(false)
+  }, [])
 
   const continuePlayToggle = useCallback(() => { void playToggle(true) }, [playToggle])
 
@@ -4834,6 +4839,13 @@ export default function App() {
                       project={project}
                       track={clipEditorTrack}
                       clipId={activeVocalClip?.id}
+                      voiceProfile={
+                        clipEditorTrack.type === 'vocal'
+                          ? (defaultVoices.find(v => v.id === clipEditorTrack.voice_id)
+                            || defaultVoices.find(v => v.path === clipEditorTrack.reference_voice_path)
+                            || preferredDefaultVoiceForTrack(clipEditorTrack, defaultVoices))
+                          : null
+                      }
                       playheadTicks={playheadTicks}
                       onSeek={seekTransport}
                       beginTransaction={beginTransaction}
@@ -4969,6 +4981,8 @@ export default function App() {
             onOpenAddLayer={() => setAddLayerPanelOpen(true)}
             enhancerOpen={enhancerPanelOpen}
             onOpenEnhancer={() => setEnhancerPanelOpen(true)}
+            flashOpen={flashPanelOpen}
+            onOpenFlash={() => setFlashPanelOpen(true)}
             onToggleStudioTab={toggleStudioTab}
             onToggleClipEditor={handleDockToggleClipEditor}
             onToggleMixer={toggleMixer}
@@ -5030,6 +5044,13 @@ export default function App() {
           jobs={jobs}
           selection={repaintRange}
           onClose={closeEnhancerPanel}
+          onJobCreated={handleJobCreated}
+        />
+        <FlashScorePanel
+          open={flashPanelOpen}
+          project={project}
+          playheadTicks={coarsePlayheadTicks}
+          onClose={closeFlashPanel}
           onJobCreated={handleJobCreated}
         />
       </div>

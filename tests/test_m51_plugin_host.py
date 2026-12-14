@@ -154,7 +154,7 @@ def test_configured_environment_scan_path_is_validated_and_scanned(tmp_path, mon
     assert str(scan_dir.resolve()) in {item["path"] for item in result["directories"]}
     assert any(item["kind"] == "effect" for item in result["plugins"])
 
-    monkeypatch.setenv(plugin_host.PLUGIN_PATHS_ENV, "/")
+    monkeypatch.setenv(plugin_host.PLUGIN_PATHS_ENV, str(Path.cwd().resolve().anchor))
     invalid = plugin_host.scan_plugin_directories(None)
     assert invalid["plugins"] == []
     assert any("overly broad" in item["error"] or "refusing" in item["error"] for item in invalid["errors"])
