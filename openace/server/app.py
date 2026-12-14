@@ -456,7 +456,11 @@ async def shutdown_render_queue():
     await asyncio.to_thread(bootstrap_manager.cancel)
 
 
-class SystemInstallStartRequest(BaseModel):
+class StrictRequestModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SystemInstallStartRequest(StrictRequestModel):
     profile: str = "vocal"
     use_china_mirror: bool = False
     install_deps: bool = True
@@ -464,25 +468,25 @@ class SystemInstallStartRequest(BaseModel):
     pypi_mirror: str = ""
 
 
-class DesktopWindowOpenRequest(BaseModel):
+class DesktopWindowOpenRequest(StrictRequestModel):
     kind: str
     project_id: str | None = None
 
 
-class DesktopWindowCloseRequest(BaseModel):
+class DesktopWindowCloseRequest(StrictRequestModel):
     kind: str
 
 
-class DesktopWindowProjectRequest(BaseModel):
+class DesktopWindowProjectRequest(StrictRequestModel):
     kind: str
     project_id: str
 
 
-class DesktopTitleRequest(BaseModel):
+class DesktopTitleRequest(StrictRequestModel):
     title: str
 
 
-class DesktopFileDialogRequest(BaseModel):
+class DesktopFileDialogRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     directory: str = ""
@@ -491,19 +495,19 @@ class DesktopFileDialogRequest(BaseModel):
     file_types: list[str] = Field(default_factory=list)
 
 
-class DesktopRevealRequest(BaseModel):
+class DesktopRevealRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     path: str
 
 
-class DesktopCloseResolveRequest(BaseModel):
+class DesktopCloseResolveRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     action: str
 
 
-class DesktopProjectImportRequest(BaseModel):
+class DesktopProjectImportRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: str
@@ -513,7 +517,7 @@ class DesktopProjectImportRequest(BaseModel):
     lyric_verse: str = ""
 
 
-class DesktopAudioClipImportRequest(BaseModel):
+class DesktopAudioClipImportRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: str
@@ -522,7 +526,7 @@ class DesktopAudioClipImportRequest(BaseModel):
     track_id: str | None = None
 
 
-class DesktopAudioFilesImportRequest(BaseModel):
+class DesktopAudioFilesImportRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: str
@@ -531,7 +535,7 @@ class DesktopAudioFilesImportRequest(BaseModel):
     track_id: str = ""
 
 
-class DesktopMidiClipImportRequest(BaseModel):
+class DesktopMidiClipImportRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: str
@@ -540,7 +544,7 @@ class DesktopMidiClipImportRequest(BaseModel):
     track_id: str = ""
 
 
-class DesktopVideoImportRequest(BaseModel):
+class DesktopVideoImportRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: str
@@ -549,7 +553,7 @@ class DesktopVideoImportRequest(BaseModel):
     replace: bool = False
 
 
-class DesktopExportRequest(BaseModel):
+class DesktopExportRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: str
@@ -573,7 +577,7 @@ class DesktopExportRequest(BaseModel):
     track_ids: str | None = None
 
 
-class HandoffSettingsRequest(BaseModel):
+class HandoffSettingsRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool | None = None
@@ -583,20 +587,20 @@ class HandoffSettingsRequest(BaseModel):
     watch_enabled: bool | None = None
 
 
-class HandoffProjectRequest(BaseModel):
+class HandoffProjectRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: str
 
 
-class HandoffRenderedVocalRequest(BaseModel):
+class HandoffRenderedVocalRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: str
     track_id: str
 
 
-class HandoffClipRequest(BaseModel):
+class HandoffClipRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: str
@@ -605,30 +609,30 @@ class HandoffClipRequest(BaseModel):
     clip_id: str
 
 
-class DesktopTemplateImportRequest(BaseModel):
+class DesktopTemplateImportRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     path: str
 
 
-class DesktopTemplateExportRequest(BaseModel):
+class DesktopTemplateExportRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     template_id: str
     target_path: str
 
 
-class BuiltinTemplateProjectCreateRequest(BaseModel):
+class BuiltinTemplateProjectCreateRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = None
 
 
-class CreateProjectRequest(BaseModel):
+class CreateProjectRequest(StrictRequestModel):
     title: str = "Untitled OpenACE Project"
 
 
-class TemplateSaveRequest(BaseModel):
+class TemplateSaveRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
@@ -636,13 +640,13 @@ class TemplateSaveRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
-class TemplateInstantiateRequest(BaseModel):
+class TemplateInstantiateRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = None
 
 
-class MidiSampleSaveRequest(BaseModel):
+class MidiSampleSaveRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     clip_id: str
@@ -651,7 +655,7 @@ class MidiSampleSaveRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
-class VocalSampleSaveRequest(BaseModel):
+class VocalSampleSaveRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     track_id: str
@@ -661,14 +665,14 @@ class VocalSampleSaveRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
-class SampleInsertRequest(BaseModel):
+class SampleInsertRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     target_track_id: str
     start_ticks: StrictInt = Field(ge=0)
 
 
-class ArrangementSampleSaveRequest(BaseModel):
+class ArrangementSampleSaveRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     track_id: str
@@ -679,63 +683,63 @@ class ArrangementSampleSaveRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
-class ProjectOrganizationRequest(BaseModel):
+class ProjectOrganizationRequest(StrictRequestModel):
     pinned: bool | None = None
     tags: list[str] | None = None
     folders: list[str] | str | None = None
 
 
-class CreateTrackRequest(BaseModel):
+class CreateTrackRequest(StrictRequestModel):
     name: str
     type: TrackType = TrackType.VOCAL
     language: str = "zh"
     color: str = "#7c5cff"
 
 
-class CreateBusRequest(BaseModel):
+class CreateBusRequest(StrictRequestModel):
     name: str = ""
     color: str = ""
 
 
-class SplitNoteRequest(BaseModel):
+class SplitNoteRequest(StrictRequestModel):
     split_ticks: int
 
 
-class MergeNotesRequest(BaseModel):
+class MergeNotesRequest(StrictRequestModel):
     note_ids: list[str]
 
 
-class MelismaticNoteRequest(BaseModel):
+class MelismaticNoteRequest(StrictRequestModel):
     start_ticks: int
     duration_ticks: int
     pitch: int
 
 
-class RippleDeleteRangeRequest(BaseModel):
+class RippleDeleteRangeRequest(StrictRequestModel):
     start_ticks: int
     end_ticks: int
 
 
-class PlaceMediaClipRequest(BaseModel):
+class PlaceMediaClipRequest(StrictRequestModel):
     media_name: str
     start_ticks: int = 0
     track_id: str | None = None
 
 
-class BounceInPlaceRequest(BaseModel):
+class BounceInPlaceRequest(StrictRequestModel):
     clip_id: str | None = None
     destination: Literal["replace", "new_track"] = "replace"
 
 
-class ConsolidateClipsRequest(BaseModel):
+class ConsolidateClipsRequest(StrictRequestModel):
     clip_ids: list[str]
 
 
-class EffectAddRequest(BaseModel):
+class EffectAddRequest(StrictRequestModel):
     type: str = "eq3"
 
 
-class ExternalPluginEffectAddRequest(BaseModel):
+class ExternalPluginEffectAddRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     path: str = Field(min_length=1, max_length=1024)
@@ -744,35 +748,35 @@ class ExternalPluginEffectAddRequest(BaseModel):
     owner_id: str = ""
 
 
-class FxLikeRequest(BaseModel):
+class FxLikeRequest(StrictRequestModel):
     liked: bool
 
 
-class FxChainSaveRequest(BaseModel):
+class FxChainSaveRequest(StrictRequestModel):
     name: str
     effects: list[dict[str, Any]]
 
 
-class FxChainRenameRequest(BaseModel):
+class FxChainRenameRequest(StrictRequestModel):
     name: str
 
 
-class ApplyFxChainRequest(BaseModel):
+class ApplyFxChainRequest(StrictRequestModel):
     target: str = "master"
 
 
-class MasterVolumeRequest(BaseModel):
+class MasterVolumeRequest(StrictRequestModel):
     volume: float
 
 
-class AudioClipProcessRequest(BaseModel):
+class AudioClipProcessRequest(StrictRequestModel):
     operation: str
     pitch_semitones: float = 0.0
     formant_semitones: float = 0.0
     tempo_factor: float | None = None
 
 
-class AudioClipWarpRequest(BaseModel):
+class AudioClipWarpRequest(StrictRequestModel):
     enabled: bool | None = None
     markers: list[dict[str, Any]] | None = None
     reset: bool = False
@@ -782,14 +786,14 @@ class AudioClipWarpRequest(BaseModel):
     slide: float | None = None
 
 
-class VideoTrackConfigRequest(BaseModel):
+class VideoTrackConfigRequest(StrictRequestModel):
     visible: bool | None = None
     mute: bool | None = None
     solo: bool | None = None
     volume: float | None = None
 
 
-class VideoClipPatchRequest(BaseModel):
+class VideoClipPatchRequest(StrictRequestModel):
     start_ticks: float | None = None
     fade_in_ticks: float | None = None
     fade_out_ticks: float | None = None
@@ -802,75 +806,75 @@ class VideoClipPatchRequest(BaseModel):
     fade_out_ms: int | None = None
 
 
-class VideoComposerSessionRequest(BaseModel):
+class VideoComposerSessionRequest(StrictRequestModel):
     title: str = ""
 
 
-class VideoComposerGenerateRequest(BaseModel):
+class VideoComposerGenerateRequest(StrictRequestModel):
     prompt: str
     use_loop: bool = False
 
 
-class UnisonConfigureRequest(BaseModel):
+class UnisonConfigureRequest(StrictRequestModel):
     enabled: bool | None = None
     offset_ms: float | None = None
     spread: float | None = None
 
 
-class UnisonVoiceAddRequest(BaseModel):
+class UnisonVoiceAddRequest(StrictRequestModel):
     voice_id: str
     reference_voice_path: str | None = None
     gain: float = 1.0
 
 
-class UnisonVoicePatchRequest(BaseModel):
+class UnisonVoicePatchRequest(StrictRequestModel):
     voice_id: str | None = None
     reference_voice_path: str | None = None
     gain: float | None = None
 
 
-class UnisonReorderRequest(BaseModel):
+class UnisonReorderRequest(StrictRequestModel):
     direction: int
 
 
-class UnisonPresetSaveRequest(BaseModel):
+class UnisonPresetSaveRequest(StrictRequestModel):
     name: str
     tags: list[str] = []
     language: str = "zh"
 
 
-class UnisonPresetPatchRequest(BaseModel):
+class UnisonPresetPatchRequest(StrictRequestModel):
     name: str | None = None
     tags: list[str] | None = None
     language: str | None = None
 
 
-class UnisonPresetApplyRequest(BaseModel):
+class UnisonPresetApplyRequest(StrictRequestModel):
     preset_id: str
 
 
-class InstrumentUnisonPresetSaveRequest(BaseModel):
+class InstrumentUnisonPresetSaveRequest(StrictRequestModel):
     name: str
     tags: list[str] = []
 
 
-class InstrumentUnisonPresetPatchRequest(BaseModel):
+class InstrumentUnisonPresetPatchRequest(StrictRequestModel):
     name: str | None = None
     tags: list[str] | None = None
 
 
-class InstrumentUnisonPresetApplyRequest(BaseModel):
+class InstrumentUnisonPresetApplyRequest(StrictRequestModel):
     preset_id: str
 
 
-class VocalDoublesRequest(BaseModel):
+class VocalDoublesRequest(StrictRequestModel):
     count: int = 2
     similarity: float = 87.5
     randomize_user_pitch: bool = False
     seed: int | None = None
 
 
-class HarmonyGenerateRequest(BaseModel):
+class HarmonyGenerateRequest(StrictRequestModel):
     mode: str
     delay_ticks: int = 0
     volume: float = 0.65
@@ -879,52 +883,52 @@ class HarmonyGenerateRequest(BaseModel):
     name: str | None = None
 
 
-class PronunciationApplyRequest(BaseModel):
+class PronunciationApplyRequest(StrictRequestModel):
     syllable: str
 
 
-class MidiClipCreateRequest(BaseModel):
+class MidiClipCreateRequest(StrictRequestModel):
     track_id: str
     start_ticks: int = 0
     duration_ticks: int = 0
     name: str = "MIDI Clip"
 
 
-class MidiClipNotesRequest(BaseModel):
+class MidiClipNotesRequest(StrictRequestModel):
     notes: list[dict[str, Any]] = Field(default_factory=list)
 
 
-class ChordTrackConfigRequest(BaseModel):
+class ChordTrackConfigRequest(StrictRequestModel):
     visible: bool | None = None
     mute: bool | None = None
     volume: float | None = None
 
 
-class ChordClipCreateRequest(BaseModel):
+class ChordClipCreateRequest(StrictRequestModel):
     start_ticks: int = 0
 
 
-class ChordEventUpdateRequest(BaseModel):
+class ChordEventUpdateRequest(StrictRequestModel):
     root: int | None = None
     quality: str | None = None
     bass_pc: int | None = None
 
 
-class ChordResizeRequest(BaseModel):
+class ChordResizeRequest(StrictRequestModel):
     duration_ticks: int
 
 
-class ChordLoopRequest(BaseModel):
+class ChordLoopRequest(StrictRequestModel):
     loop_count: int
 
 
-class PhonemeTimingRequest(BaseModel):
+class PhonemeTimingRequest(StrictRequestModel):
     symbols: list[str]
     duration_ms: float
 
 
 
-class NoteRequest(BaseModel):
+class NoteRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     start_ticks: int
@@ -935,7 +939,7 @@ class NoteRequest(BaseModel):
     clip_id: str | None = None
 
 
-class RenderRequest(BaseModel):
+class RenderRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     track_id: str | None = None
@@ -966,7 +970,7 @@ class RenderRequest(BaseModel):
     key_override: str = ""
 
 
-class AddLayerCandidatesRequest(BaseModel):
+class AddLayerCandidatesRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     layer_type: str
@@ -1324,7 +1328,7 @@ def system_update_check_start(force: bool = False) -> dict[str, Any]:
     return update_checker.start(force=force)
 
 
-class PluginScanRequest(BaseModel):
+class PluginScanRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     paths: list[str] = Field(default_factory=list, max_length=12)
@@ -1815,7 +1819,7 @@ def read_project(project_id: str):
     return get_project(project_id).model_dump(mode="json")
 
 
-class RoomSizeRequest(BaseModel):
+class RoomSizeRequest(StrictRequestModel):
     room_size: str
 
 
@@ -2404,7 +2408,7 @@ def insert_sample_clip(project_id: str, sample_id: str, request: SampleInsertReq
     return payload
 
 
-class AudioSampleSaveRequest(BaseModel):
+class AudioSampleSaveRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     clip_id: str
@@ -2415,7 +2419,7 @@ class AudioSampleSaveRequest(BaseModel):
     end_ticks: int | None = None
 
 
-class VideoSampleSaveRequest(BaseModel):
+class VideoSampleSaveRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = ""
@@ -2423,14 +2427,14 @@ class VideoSampleSaveRequest(BaseModel):
     tags: list[str] | None = None
 
 
-class AudioSampleInsertRequest(BaseModel):
+class AudioSampleInsertRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     start_ticks: int
     target_track_id: str | None = None
 
 
-class VideoSampleInsertRequest(BaseModel):
+class VideoSampleInsertRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     start_ticks: int
@@ -4265,7 +4269,7 @@ def list_sound_pool(project_id: str) -> dict[str, Any]:
     return {"entries": entries}
 
 
-class SoundPoolRenameRequest(BaseModel):
+class SoundPoolRenameRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
@@ -4308,7 +4312,7 @@ def sound_pool_entry_audio(project_id: str, entry_id: str) -> FileResponse:
     return FileResponse(str(path), media_type="audio/wav", filename=path.name)
 
 
-class SoundPoolPlaceRequest(BaseModel):
+class SoundPoolPlaceRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     arrangement_start_ticks: int
@@ -4372,7 +4376,7 @@ async def render_speech_generate(project_id: str, request: RenderRequest):
     return job.model_dump(mode="json")
 
 
-class SpeechParseRequest(BaseModel):
+class SpeechParseRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     script: str = ""
@@ -4391,7 +4395,7 @@ def speech_parse(project_id: str, payload: SpeechParseRequest) -> dict[str, Any]
     return {"rows": rows}
 
 
-class SpeechPreviewLineRequest(BaseModel):
+class SpeechPreviewLineRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     voice: str = ""
@@ -4430,7 +4434,7 @@ async def speech_preview_line(project_id: str, payload: SpeechPreviewLineRequest
     return FileResponse(preview, media_type="audio/wav", filename="speech-line-preview.wav", background=BackgroundTask(preview.unlink, missing_ok=True))
 
 
-class SpeechStoryboardRequest(BaseModel):
+class SpeechStoryboardRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     rows: list[dict]
@@ -4531,26 +4535,26 @@ def list_jobs():
     return [job.model_dump(mode="json") for job in sorted(render_service.jobs.values(), key=lambda j: j.created_at, reverse=True)]
 
 
-class VoiceRenameRequest(BaseModel):
+class VoiceRenameRequest(StrictRequestModel):
     name: str
 
 
-class VoiceTrimRequest(BaseModel):
+class VoiceTrimRequest(StrictRequestModel):
     start_seconds: float
     end_seconds: float
 
 
-class VoiceLikeRequest(BaseModel):
+class VoiceLikeRequest(StrictRequestModel):
     liked: bool
 
 
-class MediaOrganizationRequest(BaseModel):
+class MediaOrganizationRequest(StrictRequestModel):
     tags: list[str] | None = None
     folders: list[str] | None = None
     display_name: str | None = None
 
 
-class SmartCollectionRequest(BaseModel):
+class SmartCollectionRequest(StrictRequestModel):
     name: str
     match: str = "all"
     rules: list[dict[str, str]]
@@ -5481,7 +5485,7 @@ def export_project(
     return FileResponse(str(path), filename=path.name)
 
 
-class LyricsCoverPreviewRequest(BaseModel):
+class LyricsCoverPreviewRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     karaoke_style: dict[str, Any] = Field(default_factory=dict)

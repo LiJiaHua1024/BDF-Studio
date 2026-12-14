@@ -113,7 +113,7 @@ def test_unison_api_cli_mcp(tmp_path, monkeypatch):
     # API uses the process-global store; point it at this test's temporary root.
     monkeypatch.setattr(app_store, 'root', tmp_path / 'api-projects')
     client = TestClient(app)
-    created = client.post('/api/projects', json={'name': 'api-unison'}).json()
+    created = client.post('/api/projects', json={'title': 'api-unison'}).json()
     project_id = created['id']
     track = client.post(f'/api/projects/{project_id}/tracks', json={'name': 'Lead', 'type': 'vocal', 'language': 'zh'}).json()
     response = client.post(f"/api/projects/{project_id}/tracks/{track['id']}/unison/configure", json={'enabled': True, 'offset_ms': 18, 'spread': 0.8})
@@ -216,7 +216,7 @@ def test_unison_preset_api_cli_mcp(tmp_path, monkeypatch):
     api_library = VoiceLibrary(tmp_path / 'api-voices')
     monkeypatch.setattr(app_module, 'voice_library', api_library)
     client = TestClient(app)
-    created = client.post('/api/projects', json={'name': 'api-unison-presets'}).json()
+    created = client.post('/api/projects', json={'title': 'api-unison-presets'}).json()
     project_id = created['id']
     track = client.post(f'/api/projects/{project_id}/tracks', json={'name': 'Lead', 'type': 'vocal', 'language': 'zh'}).json()
     assert client.post(f"/api/projects/{project_id}/tracks/{track['id']}/unison/configure", json={'enabled': True, 'offset_ms': 19, 'spread': 0.8}).status_code == 200
