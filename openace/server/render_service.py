@@ -29,6 +29,7 @@ from openace.core.diagnostics import (
     write_f0_json,
 )
 from openace.core.diffsinger_library import DiffSingerLibrary
+from openace.core.editing import update_track as update_track_operation
 from openace.core.enhance_replace import (
     apply_enhancement_replacement,
     snapshot_contributing_sources,
@@ -47,6 +48,8 @@ from openace.core.instruments import AI_INSTRUMENTS
 from openace.core.keydetect import detect_audio_key, valid_user_keyscale
 from openace.core.models import (
     AudioClip,
+    Note,
+    Phoneme,
     Project,
     RenderJob,
     RenderJobStatus,
@@ -99,7 +102,7 @@ from openace.engines.acestep import (
     normalize_extract_track_name,
     normalize_instrument_track_name,
 )
-from openace.engines.diffsinger import DiffSingerEngine
+from openace.engines.diffsinger import DiffSingerEngine, validate_speaker_mix
 from openace.engines.fixture import (
     FixtureMusicEngine,
     FixtureSpeechEngine,
@@ -1660,6 +1663,121 @@ class RenderService:
                 if p.is_file():
                     return json.loads(read_text_shared(p, encoding="utf-8"))
         raise KeyError("no predicted AI pitch available for this track yet")
+
+    def set_diffsinger_voice_mix(
+        self,
+        project_id: str,
+        track_id: str,
+        speaker_mix: dict[str, float],
+    ) -> Track:
+        project = self.store.get(project_id)
+        track = project.track(track_id)
+        if track.type != TrackType.VOCAL:
+            raise ValueError("VoiceMix is only supported on vocal tracks")
+        engine_kind, vb_id = self._resolve_track_vocal_engine(track)
+        if engine_kind != "diffsinger":
+            raise ValueError("VoiceMix is only supported on DiffSinger vocal tracks; SoulX zero-shot voices cannot mix speaker embeddings")
+        lang_hint = getattr(track, "diffsinger_language", "") or track.language
+        vb = self.diffsinger_library.select_voicebank(
+            voicebank_id=vb_id or getattr(track, "diffsinger_voicebank_id", ""),
+            language=lang_hint,
+        )
+        normalized = validate_speaker_mix(vb, speaker_mix)
+        updated = update_track_operation(project, track_id, {"diffsinger_speaker_mix": normalized})
+        self.store.save(project)
+        self._publish_project(project)
+        return updated
+
+    def apply_predicted_phonemes(
+        self,
+        project_id: str,
+        track_id: str,
+        *,
+        voicebank_id: str = "",
+        steps: int = 12,
+        overwrite_locked: bool = False,
+    ) -> dict:
+        pred = self.predict_vocal_ai_pitch(
+            project_id,
+            track_id,
+            voicebank_id=voicebank_id,
+            steps=steps,
+        )
+        by_note: dict[str, list[dict]] = {}
+        for item in pred.get("phoneme_timings") or []:
+            nid = str(item.get("note_id") or "")
+            if nid:
+                by_note.setdefault(nid, []).append(item)
+
+        project = self.store.get(project_id)
+        track = project.track(track_id)
+        updated_notes = 0
+        for note in track.notes:
+            items = by_note.get(note.id)
+            if not items:
+                continue
+            if not overwrite_locked and any(getattr(p, "locked", False) for p in note.phonemes):
+                continue
+            note.phonemes = [
+                Phoneme(
+                    symbol=str(item["symbol"]),
+                    start_ms=float(item.get("relative_start_ms", 0.0)),
+                    duration_ms=max(5.0, float(item.get("duration_ms", 40.0))),
+                    is_vowel=bool(item.get("is_vowel", False)),
+                    locked=False,
+                )
+                for item in items
+            ]
+            updated_notes += 1
+        self.store.save(project)
+        self._publish_project(project)
+        return {
+            "project": project.model_dump(mode="json"),
+            "track": track.model_dump(mode="json"),
+            "updated_notes": updated_notes,
+            "predicted": pred,
+        }
+
+    def update_note_phoneme_timings(
+        self,
+        project_id: str,
+        track_id: str,
+        note_id: str,
+        timings: list[dict],
+        *,
+        lock: bool = True,
+    ) -> Note:
+        project = self.store.get(project_id)
+        track = project.track(track_id)
+        if track.type != TrackType.VOCAL:
+            raise ValueError("Phoneme timings only apply to vocal tracks")
+        note = next((n for n in track.notes if n.id == note_id), None)
+        if note is None:
+            raise KeyError(f"note not found: {note_id}")
+        if not timings:
+            raise ValueError("timings cannot be empty")
+        cleaned: list[Phoneme] = []
+        for item in timings:
+            sym = str(item.get("symbol") or "").strip()
+            if not sym:
+                raise ValueError("phoneme symbol cannot be empty")
+            start_ms = float(item.get("start_ms", 0.0))
+            duration_ms = float(item.get("duration_ms", 0.0))
+            if not math.isfinite(start_ms) or not math.isfinite(duration_ms) or duration_ms < 5.0:
+                raise ValueError("phoneme duration_ms must be finite and >= 5.0 ms")
+            cleaned.append(
+                Phoneme(
+                    symbol=sym,
+                    start_ms=round(start_ms, 3),
+                    duration_ms=round(duration_ms, 3),
+                    is_vowel=bool(item.get("is_vowel", False)),
+                    locked=bool(lock if item.get("locked") is None else item.get("locked")),
+                )
+            )
+        note.phonemes = cleaned
+        self.store.save(project)
+        self._publish_project(project)
+        return note
 
     async def _render_vocal_source(
         self,

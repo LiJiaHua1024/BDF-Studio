@@ -226,6 +226,7 @@ from openace.exporters.vpr import export_vpr
 from openace.importers.audio import project_from_audio
 from openace.importers.midi import import_midi
 from openace.importers.musicxml import import_musicxml
+from openace.importers.svp import import_svp
 from openace.importers.ufdata import import_ufdata
 from openace.server.render_service import RenderService
 
@@ -2649,6 +2650,45 @@ async def predict_diffsinger_pitch(
     return dumps(result)
 
 
+def set_diffsinger_voice_mix(
+    project_id: str,
+    track_id: str,
+    speaker_mix: dict[str, float],
+) -> str:
+    """Configure weighted spk_embed VoiceMix weights on a multi-speaker DiffSinger vocal track."""
+    track = render_service.set_diffsinger_voice_mix(project_id, track_id, speaker_mix)
+    notify_web(store.get(project_id))
+    return dumps(track.model_dump(mode="json"))
+
+
+async def apply_diffsinger_predicted_phonemes(
+    project_id: str,
+    track_id: str,
+    voicebank_id: str = "",
+    steps: int = 12,
+    overwrite_locked: bool = False,
+) -> str:
+    """Populate note phonemes from DiffSinger dur.onnx predictions for visual boundary editing."""
+    result = await asyncio.to_thread(
+        render_service.apply_predicted_phonemes,
+        project_id,
+        track_id,
+        voicebank_id=voicebank_id,
+        steps=steps,
+        overwrite_locked=overwrite_locked,
+    )
+    notify_web(store.get(project_id))
+    return dumps(result)
+
+
+def import_svp_project(path: str, title: str | None = None) -> str:
+    """Import a Synthesizer V Studio .svp project with notes, phonemes, vibrato, and expression curves."""
+    project = import_svp(Path(path), title=title)
+    store.save(project)
+    notify_web(project)
+    return dumps(project.model_dump(mode="json"))
+
+
 async def flash_generate_from_score(
     project_id: str,
     caption: str,
@@ -2950,6 +2990,9 @@ def build_mcp_server():
     mcp.tool()(import_diffsinger_voicebank)
     mcp.tool()(set_track_vocal_engine)
     mcp.tool()(predict_diffsinger_pitch)
+    mcp.tool()(set_diffsinger_voice_mix)
+    mcp.tool()(apply_diffsinger_predicted_phonemes)
+    mcp.tool()(import_svp_project)
     mcp.tool()(system_diagnostics)
     return mcp
 

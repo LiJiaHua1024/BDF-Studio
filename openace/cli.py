@@ -225,6 +225,7 @@ from openace.exporters.vpr import export_vpr
 from openace.importers.audio import project_from_audio
 from openace.importers.midi import import_midi
 from openace.importers.musicxml import import_musicxml
+from openace.importers.svp import import_svp
 from openace.importers.ufdata import import_ufdata
 from openace.server.render_service import RenderService
 
@@ -2551,6 +2552,13 @@ def cmd_import_ufdata(args) -> None:
     emit(project.model_dump(mode="json"))
 
 
+def cmd_import_svp(args) -> None:
+    store, _ = services()
+    project = import_svp(Path(args.path), title=args.title)
+    save_and_notify(store, project)
+    emit(project.model_dump(mode="json"))
+
+
 def cmd_system_diagnostics(_args) -> None:
     emit(collect_runtime_diagnostics(data_dir=DATA))
 
@@ -2577,6 +2585,25 @@ def cmd_diffsinger(args) -> None:
                 steps=args.steps,
             )
         )
+        return
+    if action == "apply-phonemes":
+        result = service.apply_predicted_phonemes(
+            args.project,
+            args.track,
+            voicebank_id=args.voicebank_id,
+            steps=args.steps,
+        )
+        notify_web(_store.get(args.project))
+        emit(result)
+        return
+    if action == "voice-mix":
+        track = service.set_diffsinger_voice_mix(
+            args.project,
+            args.track,
+            json_payload(args.mix_json),
+        )
+        notify_web(_store.get(args.project))
+        emit(track.model_dump(mode="json"))
         return
     raise ValueError(f"unsupported diffsinger action: {action}")
 
@@ -3777,6 +3804,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--title")
     p.set_defaults(func=cmd_import_ufdata)
 
+    p = sub.add_parser("import-svp")
+    p.add_argument("path")
+    p.add_argument("--title")
+    p.set_defaults(func=cmd_import_svp)
+
     p = sub.add_parser("handoff", help="configure and use the external DAW handoff directory")
     handoff_sub = p.add_subparsers(dest="handoff_action", required=True)
     hp = handoff_sub.add_parser("status")
@@ -3876,6 +3908,17 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("track")
     dp.add_argument("--voicebank-id", default="")
     dp.add_argument("--steps", type=int, default=12)
+    dp.set_defaults(func=cmd_diffsinger)
+    dp = ds_sub.add_parser("apply-phonemes")
+    dp.add_argument("project")
+    dp.add_argument("track")
+    dp.add_argument("--voicebank-id", default="")
+    dp.add_argument("--steps", type=int, default=12)
+    dp.set_defaults(func=cmd_diffsinger)
+    dp = ds_sub.add_parser("voice-mix")
+    dp.add_argument("project")
+    dp.add_argument("track")
+    dp.add_argument("--mix-json", required=True)
     dp.set_defaults(func=cmd_diffsinger)
 
     return parser

@@ -38,6 +38,7 @@ from openace.core.phonemes import (
     ensure_note_phonemes,
     ensure_ordered_note_phonemes,
     phonemes_for_text,
+    track_allows_flexible_phoneme_timing,
 )
 from openace.core.routing import cleanup_bus_references, validate_project_routing
 from openace.core.timing import validate_absolute_beat_anchor
@@ -50,10 +51,20 @@ def validate_project_summary(project: Project) -> tuple[dict[str, Any], bool]:
     before = project.model_dump(mode="json")
     result: dict[str, Any] = {"project": project.id, "tracks": []}
     for track in project.tracks:
+        flexible = track_allows_flexible_phoneme_timing(track)
         for note in track.notes:
             if note.lyric:
-                ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
-        anchors = validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
+                ensure_note_phonemes(
+                    note,
+                    effective_note_language(note, track),
+                    project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0,
+                    require_beat_anchor=not flexible,
+                )
+        anchors = (
+            []
+            if flexible
+            else validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
+        )
         result["tracks"].append({"track": track.id, "notes": len(track.notes), "anchors": len(anchors)})
     return result, before != project.model_dump(mode="json")
 
@@ -69,6 +80,7 @@ def validate_project(project: Project) -> None:
                 if point.absolute_pitch is not None and not 0.0 <= point.absolute_pitch <= 127.0:
                     raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
     for track in project.vocal_tracks():
+        flexible = track_allows_flexible_phoneme_timing(track)
         ordered = sorted(track.notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
         for previous, following in zip(ordered, ordered[1:], strict=False):
             if following.start_ticks < previous.start_ticks + previous.duration_ticks:
@@ -77,8 +89,10 @@ def validate_project(project: Project) -> None:
             track.notes,
             lambda note, track=track: effective_note_language(note, track),
             lambda note: project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0,
+            require_beat_anchor=not flexible,
         )
-        validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
+        if not flexible:
+            validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
 
 
 _TRACK_PATCH_FIELDS = {

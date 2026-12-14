@@ -132,6 +132,7 @@ function AutomationLane(props: Props) {
   const snapGrid = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
   const musicalSnapStep = gridStepTicks(props.timeline, ppq, true)
   const snapMusicalTicks = (ticks: number) => snapTicksToStep(ticks, musicalSnapStep)
+  const isDiffSingerTrack = Boolean(props.track && (props.track.vocal_engine === 'diffsinger' || (props.track.vocal_engine !== 'soulx' && Boolean(props.track.diffsinger_voicebank_id))))
 
   const xForTick = useCallback((ticks: number) => KEY_WIDTH + ((ticks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat, [props.timeline, ppq])
   const tickForX = useCallback((x: number) => Math.max(0, Math.round(props.timeline.scrollTicks + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq)), [props.timeline, ppq])
@@ -241,9 +242,11 @@ function AutomationLane(props: Props) {
       candidates.push({ edge: 'end', index: note.phonemes.length - 1, boundaryMs: last.start_ms + last.duration_ms })
       for (const candidate of candidates) {
         const next = note.phonemes[candidate.index + 1]
-        const anchoredVowelBoundary = candidate.edge === 'start'
-          ? first.is_vowel && Math.abs(first.start_ms) < 0.75
-          : candidate.edge === 'between' && next?.is_vowel && Math.abs(next.start_ms) < 0.75
+        const anchoredVowelBoundary = !isDiffSingerTrack && (
+          candidate.edge === 'start'
+            ? first.is_vowel && Math.abs(first.start_ms) < 0.75
+            : candidate.edge === 'between' && next?.is_vowel && Math.abs(next.start_ms) < 0.75
+        )
         if (anchoredVowelBoundary) continue
         const bx = layout.x + candidate.boundaryMs * layout.pxPerMs
         const distance = Math.abs(bx - x)
@@ -382,7 +385,7 @@ function AutomationLane(props: Props) {
             const first = note.phonemes[0]
             const last = note.phonemes[note.phonemes.length - 1]
             const outer = [
-              { ms: first.start_ms, locked: first.is_vowel && Math.abs(first.start_ms) < 0.75 },
+              { ms: first.start_ms, locked: !isDiffSingerTrack && first.is_vowel && Math.abs(first.start_ms) < 0.75 },
               { ms: last.start_ms + last.duration_ms, locked: false },
             ]
             for (const edge of outer) {
@@ -400,7 +403,7 @@ function AutomationLane(props: Props) {
               const right = note.phonemes[index + 1]
               const boundaryMs = left.start_ms + left.duration_ms
               const bx = x + boundaryMs * layout.pxPerMs
-              const locked = right.is_vowel && Math.abs(right.start_ms) < 0.75
+              const locked = !isDiffSingerTrack && right.is_vowel && Math.abs(right.start_ms) < 0.75
               ctx.strokeStyle = locked ? '#ffffffdd' : '#d8e7ff99'
               ctx.lineWidth = locked ? 1.5 : 1
               ctx.beginPath(); ctx.moveTo(bx, y); ctx.lineTo(bx, y + 30); ctx.stroke()
@@ -639,8 +642,8 @@ function AutomationLane(props: Props) {
           const first = phonemes[0]
           if (!first) return
           const fixedEnd = first.start_ms + first.duration_ms
-          const lower = first.is_vowel ? 0 : -90
-          const upper = first.is_vowel ? 0 : Math.min(-40, fixedEnd - minimum)
+          const lower = first.is_vowel && !isDiffSingerTrack ? 0 : -120
+          const upper = isDiffSingerTrack ? fixedEnd - minimum : first.is_vowel ? 0 : Math.min(-40, fixedEnd - minimum)
           const start = Math.max(lower, Math.min(upper, phonemeDrag.originalBoundary + deltaMs))
           first.start_ms = start
           first.duration_ms = fixedEnd - start
@@ -652,6 +655,7 @@ function AutomationLane(props: Props) {
           last.duration_ms = end - last.start_ms
           setPhonemeReadout(t('{symbol} end · {ms} ms', { symbol: last.symbol, ms: Math.round(end) }))
         }
+        for (const p of phonemes) p.locked = true
         note.phonemes = phonemes
       }, true)
       return

@@ -556,5 +556,6 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Video picture transform controls': '视频画面变换控制',
   'Picture transform and visual fades': '画面变换与视觉淡入淡出',
   'non-destructive': '非破坏性',
+  'OpenUtau, UtaFormatix, or Synthesizer V vocal project': '导入 OpenUtau、UtaFormatix 或 Synthesizer V 人声工程',
 
 }

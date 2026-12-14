@@ -470,7 +470,7 @@ export const STUDIO_INSPECTOR_ZH_CN: Record<string, string> = {
   // Export tab
   'STEMS': '分轨包',
   'UtaFormatix export options': 'UtaFormatix (UFDATA) 导出选项',
-  'Phonemes': '包含音素',
+  'Phonemes': '音素',
   'Merge tracks': '合并为单轨',
   'Range': '导出范围',
   'Export range': '导出时间范围',
@@ -993,4 +993,9 @@ export const STUDIO_INSPECTOR_ZH_CN: Record<string, string> = {
   'AI pitch predicted ({count} frames)': '已完成 AI 音高预测（共 {count} 帧）',
   'Japanese (DiffSinger)': '日语 (DiffSinger)',
   'ja': '日语',
+  'VoiceMix (spk_embed)': '音色融合 VoiceMix (spk_embed)',
+  'Equal': '均分',
+  'Reset': '重置',
+  'Solo': '独奏',
+  'VoiceMix requires a multi-speaker DiffSinger voicebank (current voicebank has {count} speaker).': 'VoiceMix 仅适用于多说话人 DiffSinger 声库（当前声库含 {count} 个音色）。',
 }

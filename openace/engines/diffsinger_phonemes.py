@@ -120,6 +120,7 @@ class ResolvedNotePhonemes:
     is_rest: bool = False
     manual_durations_ms: list[float] | None = None
     manual_first_onset_ms: float | None = None
+    manual_locked: bool = False
 
 
 @dataclass
@@ -552,9 +553,11 @@ def build_diffsinger_note_sequence(
                     last_vowel = p
         manual_durs: list[float] | None = None
         manual_first_onset: float | None = None
-        if note.phonemes and len(note.phonemes) == len(phones):
+        manual_locked = False
+        if note.phonemes and len(note.phonemes) == len(phones) and all(float(p.duration_ms) > 0.0 for p in note.phonemes):
             manual_durs = [max(5.0, float(p.duration_ms)) for p in note.phonemes]
             manual_first_onset = float(note.phonemes[0].start_ms)
+            manual_locked = any(bool(getattr(p, "locked", False)) for p in note.phonemes)
         result.append(
             ResolvedNotePhonemes(
                 note_index=idx,
@@ -569,6 +572,7 @@ def build_diffsinger_note_sequence(
                 is_rest=is_rest,
                 manual_durations_ms=manual_durs,
                 manual_first_onset_ms=manual_first_onset,
+                manual_locked=manual_locked,
             )
         )
     return result

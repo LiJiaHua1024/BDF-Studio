@@ -191,6 +191,7 @@ from openace.core.phonemes import (
     ensure_ordered_note_phonemes,
     timed_phonemes,
     tokens_from_symbols,
+    track_allows_flexible_phoneme_timing,
 )
 from openace.core.platform_utils import (
     atomic_write_text,
@@ -289,6 +290,7 @@ from openace.exporters.vpr import export_vpr
 from openace.importers.audio import project_from_audio, release_cached_transcription_models
 from openace.importers.midi import UnsupportedMidiLyricLanguageError, import_midi
 from openace.importers.musicxml import import_musicxml
+from openace.importers.svp import import_svp
 from openace.importers.ufdata import import_ufdata
 from openace.importers.ustx import import_ustx
 
@@ -742,6 +744,23 @@ class DiffSingerPredictPitchRequest(StrictRequestModel):
     steps: int = Field(default=12, ge=1, le=50)
 
 
+class DiffSingerVoiceMixRequest(StrictRequestModel):
+    speaker_mix: dict[str, float] = Field(default_factory=dict)
+
+
+class DiffSingerPhonemeTimingItem(StrictRequestModel):
+    symbol: str = Field(min_length=1)
+    start_ms: float = 0.0
+    duration_ms: float = Field(ge=5.0)
+    is_vowel: bool = False
+    locked: bool | None = None
+
+
+class NotePhonemeTimingsRequest(StrictRequestModel):
+    timings: list[DiffSingerPhonemeTimingItem] = Field(min_length=1)
+    lock: bool = True
+
+
 class CreateBusRequest(StrictRequestModel):
     name: str = ""
     color: str = ""
@@ -1093,6 +1112,7 @@ def validate_project_editing_invariants(project: Project) -> None:
                     if point.absolute_pitch is not None and not 0.0 <= point.absolute_pitch <= 127.0:
                         raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
         for track in project.vocal_tracks():
+            flexible = track_allows_flexible_phoneme_timing(track)
             ordered = sorted(track.notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
             for previous, following in zip(ordered, ordered[1:], strict=False):
                 if following.start_ticks < previous.start_ticks + previous.duration_ticks:
@@ -1101,8 +1121,10 @@ def validate_project_editing_invariants(project: Project) -> None:
                 track.notes,
                 lambda note, track=track: effective_note_language(note, track),
                 lambda note: project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0,
+                require_beat_anchor=not flexible,
             )
-            validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
+            if not flexible:
+                validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
     except (PhonemeError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -1631,6 +1653,9 @@ async def desktop_import_project(payload: DesktopProjectImportRequest, request: 
         elif kind in {"ustx", "project"} or suffix in {".ustx", ".zip"}:
             source = validate_readable_file(payload.path, {".ustx", ".zip"}, label="USTX import")
             project = _import_ustx_project_from_source(source)
+        elif kind == "svp" or suffix == ".svp":
+            source = validate_readable_file(payload.path, {".svp"}, label="SVP import")
+            project = import_svp(source, title=source.stem)
         else:
             raise HTTPException(422, f"unsupported desktop project import kind: {payload.kind}")
     except HTTPException:
@@ -4296,6 +4321,63 @@ def get_predicted_f0(project_id: str, track_id: str):
         raise HTTPException(404, str(exc)) from exc
 
 
+@app.post("/api/projects/{project_id}/tracks/{track_id}/diffsinger/voice-mix")
+def set_track_diffsinger_voice_mix(project_id: str, track_id: str, request: DiffSingerVoiceMixRequest):
+    """Configure weighted spk_embed VoiceMix for a multi-speaker DiffSinger vocal track."""
+    try:
+        track = render_service.set_diffsinger_voice_mix(project_id, track_id, request.speaker_mix)
+        return track.model_dump(mode="json")
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ValueError, EngineUnavailable) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/apply-predicted-phonemes")
+async def apply_track_predicted_phonemes(project_id: str, track_id: str, request: DiffSingerPredictPitchRequest):
+    """Populate Note.phonemes with predicted DiffSinger phoneme onsets & durations for boundary editing."""
+    project = get_project(project_id)
+    try:
+        project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    try:
+        return await asyncio.to_thread(
+            render_service.apply_predicted_phonemes,
+            project_id,
+            track_id,
+            voicebank_id=request.voicebank_id,
+            steps=request.steps,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ValueError, PhonemeError, EngineUnavailable) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/notes/{note_id}/phoneme-timings")
+def update_note_phoneme_timings_endpoint(
+    project_id: str,
+    track_id: str,
+    note_id: str,
+    request: NotePhonemeTimingsRequest,
+):
+    """Update per-phoneme start/duration boundaries on a vocal note and lock them for DiffSinger."""
+    try:
+        note = render_service.update_note_phoneme_timings(
+            project_id,
+            track_id,
+            note_id,
+            [item.model_dump(mode="python") for item in request.timings],
+            lock=request.lock,
+        )
+        return note.model_dump(mode="json")
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.post("/api/projects/{project_id}/render/vocal")
 async def render_vocal(project_id: str, request: RenderRequest):
     if not request.track_id:
@@ -5614,6 +5696,25 @@ async def import_ufdata_file(file: Annotated[UploadFile, File(...)]):
         publish_project(project)
         return project.model_dump(mode="json")
     except RuntimeError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+@app.post("/api/import/svp")
+async def import_svp_file(file: Annotated[UploadFile, File(...)]):
+    suffix = Path(file.filename or "input.svp").suffix.lower() or ".svp"
+    if suffix != ".svp":
+        raise HTTPException(400, detail="SVP import requires .svp")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        project = import_svp(tmp_path, title=Path(file.filename or "input.svp").stem)
+        store.save(project)
+        publish_project(project)
+        return project.model_dump(mode="json")
+    except (RuntimeError, ValueError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:
         tmp_path.unlink(missing_ok=True)

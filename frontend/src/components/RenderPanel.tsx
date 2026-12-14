@@ -77,6 +77,27 @@ function overlappingRepaintClip(project: Project, startS: number, endS: number, 
   return best?.clip || null
 }
 
+function normalizeSpeakerMix(speakers: string[], raw: Record<string, number>): Record<string, number> {
+  const positive: [string, number][] = []
+  let total = 0
+  for (const speaker of speakers) {
+    const val = Number(raw[speaker] ?? 0)
+    if (Number.isFinite(val) && val > 0) {
+      positive.push([speaker, val])
+      total += val
+    }
+  }
+  if (!positive.length || total <= 1e-9) {
+    return speakers.length ? { [speakers[0]]: 1 } : {}
+  }
+  const normalized: Record<string, number> = {}
+  for (const [speaker, val] of positive) {
+    const rounded = Number((val / total).toFixed(4))
+    if (rounded > 0) normalized[speaker] = rounded
+  }
+  return Object.keys(normalized).length ? normalized : { [speakers[0]]: 1 }
+}
+
 const ACESTEP_TRACK_NAMES = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
 const DEFAULT_BGM_TRACKS = ['drums', 'bass', 'keyboard', 'guitar']
 const ACESTEP_LAYER_TRACKS = ACESTEP_TRACK_NAMES
@@ -1848,6 +1869,13 @@ function RenderPanel(props: Props) {
               const currentSteps = Math.max(1, Math.min(100, Math.round(props.track!.diffsinger_steps ?? 20)))
               const currentDepth = Math.max(0.01, Math.min(maxDepth, Number(props.track!.diffsinger_depth ?? maxDepth)))
               const showDsControls = effectiveEngine === 'diffsinger' || configuredEngine === 'diffsinger'
+              const speakers = selectedVb?.speakers || []
+              const rawSpeakerMix = props.track!.diffsinger_speaker_mix || {}
+              const displaySpeakerMix = speakers.length >= 2 ? normalizeSpeakerMix(speakers, rawSpeakerMix) : {}
+              const patchSpeakerMix = (raw: Record<string, number>) => {
+                if (speakers.length < 2) return
+                props.onPatchTrack(props.track!.id, { diffsinger_speaker_mix: normalizeSpeakerMix(speakers, raw) })
+              }
               return (
                 <div className="vocal-assist-box">
                   <div className="vocal-assist-mode-row">
@@ -1884,7 +1912,7 @@ function RenderPanel(props: Props) {
                           compact
                           ariaLabel={t('DiffSinger voicebank')}
                           value={props.track!.diffsinger_voicebank_id || ''}
-                          onChange={value => props.onPatchTrack(props.track!.id, { diffsinger_voicebank_id: value })}
+                          onChange={value => props.onPatchTrack(props.track!.id, { diffsinger_voicebank_id: value, diffsinger_speaker_mix: {} })}
                           options={[
                             {
                               value: '',
@@ -1938,6 +1966,73 @@ function RenderPanel(props: Props) {
                           onChange={value => props.onPatchTrack(props.track!.id, { diffsinger_depth: Number(value.toFixed(2)) })}
                         />
                       </label>
+                      {effectiveEngine === 'diffsinger' && (
+                        speakers.length >= 2 ? (
+                          <div className="ds-voicemix-box">
+                            <div className="ds-voicemix-header">
+                              <span className="field-label">{t('VoiceMix (spk_embed)')}</span>
+                              <div className="ds-voicemix-actions">
+                                <button
+                                  type="button"
+                                  className="tiny-button"
+                                  onClick={() => {
+                                    const eq: Record<string, number> = {}
+                                    for (const spk of speakers) eq[spk] = 1 / speakers.length
+                                    patchSpeakerMix(eq)
+                                  }}
+                                >
+                                  {t('Equal')}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="tiny-button"
+                                  onClick={() => props.onPatchTrack(props.track!.id, { diffsinger_speaker_mix: {} })}
+                                >
+                                  {t('Reset')}
+                                </button>
+                              </div>
+                            </div>
+                            {speakers.map(speaker => {
+                              const weight = displaySpeakerMix[speaker] ?? 0
+                              const pct = Math.round(weight * 100)
+                              return (
+                                <div key={speaker} className="ds-voicemix-row">
+                                  <div className="ds-voicemix-meta">
+                                    <span>{speaker}</span>
+                                    <span>{pct}%</span>
+                                    <button
+                                      type="button"
+                                      className="tiny-button"
+                                      onClick={() => props.onPatchTrack(props.track!.id, { diffsinger_speaker_mix: { [speaker]: 1 } })}
+                                    >
+                                      {t('Solo')}
+                                    </button>
+                                  </div>
+                                  <DawSlider
+                                    ariaLabel={`${t('VoiceMix (spk_embed)')} · ${speaker}`}
+                                    min={0}
+                                    max={100}
+                                    step={1}
+                                    value={pct}
+                                    showValue={false}
+                                    onChange={value => {
+                                      const next = { ...displaySpeakerMix, [speaker]: Math.max(0, Math.round(value)) / 100 }
+                                      const sum = speakers.reduce((acc, s) => acc + Math.max(0, Number(next[s] || 0)), 0)
+                                      patchSpeakerMix(sum > 1e-6 ? next : { [speaker]: 1 })
+                                    }}
+                                  />
+                                </div>
+                              )
+                            })}
+                          </div>
+                        ) : selectedVb ? (
+                          <div className="unison-hint">
+                            {t('VoiceMix requires a multi-speaker DiffSinger voicebank (current voicebank has {count} speaker).', {
+                              count: Math.max(1, speakers.length),
+                            })}
+                          </div>
+                        ) : null
+                      )}
                     </>
                   )}
                   <div className="voice-actions">

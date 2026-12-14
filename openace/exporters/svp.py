@@ -38,6 +38,20 @@ def export_svp(project: Project, output_path: Path) -> Path:
         for note in track.active_vocal_notes():
             phonemes = " ".join(p.symbol for p in note.phonemes)
             note_seconds = project.tick_duration_seconds(note.start_ticks, note.duration_ticks)
+            attributes: dict[str, object] = {
+                "evenSyllableDuration": False,
+                "tF0Left": 0.04,
+                "tF0Right": 0.04,
+                "dF0Left": 0.0,
+                "dF0Right": 0.0,
+                "dF0Vbr": (note.vibrato.depth_cents / 100.0) if note.vibrato else 0.0,
+                "fF0Vbr": note.vibrato.frequency_hz if note.vibrato else 5.5,
+                "tF0VbrStart": (note.vibrato.start_ratio * note_seconds) if note.vibrato else 0.25,
+            }
+            if note.phonemes and any(p.locked and p.duration_ms > 0 for p in note.phonemes):
+                positive = [max(5.0, float(p.duration_ms)) for p in note.phonemes]
+                avg_dur = sum(positive) / len(positive)
+                attributes["dur"] = [round(d / avg_dur, 4) for d in positive]
             notes.append(
                 {
                     "musicalType": "singing",
@@ -49,16 +63,7 @@ def export_svp(project: Project, output_path: Path) -> Path:
                     "pitch": note.pitch,
                     "detune": 0,
                     "instantMode": True,
-                    "attributes": {
-                        "evenSyllableDuration": False,
-                        "tF0Left": 0.04,
-                        "tF0Right": 0.04,
-                        "dF0Left": 0.0,
-                        "dF0Right": 0.0,
-                        "dF0Vbr": (note.vibrato.depth_cents / 100.0) if note.vibrato else 0.0,
-                        "fF0Vbr": note.vibrato.frequency_hz if note.vibrato else 5.5,
-                        "tF0VbrStart": (note.vibrato.start_ratio * note_seconds) if note.vibrato else 0.25,
-                    },
+                    "attributes": attributes,
                     "systemAttributes": {},
                     "pitchTakes": {"activeTakeId": 0, "takes": []},
                     "timbreTakes": {"activeTakeId": 0, "takes": []},
@@ -76,7 +81,11 @@ def export_svp(project: Project, output_path: Path) -> Path:
                 "loudness": _svp_curve(project, track.active_vocal_automation().dynamic, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 12.0),
                 "tension": _svp_curve(project, track.active_vocal_automation().tension, _centered_unit),
                 "breathiness": _svp_curve(project, track.active_vocal_automation().air, _centered_unit),
-                "voicing": {"mode": "linear", "points": []},
+                "voicing": _svp_curve(
+                    project,
+                    track.active_vocal_automation().falsetto,
+                    lambda value: 1.0 - max(0.0, (max(0.0, min(1.0, value)) - 0.5) * 2.0),
+                ),
                 "gender": {"mode": "linear", "points": []},
                 "toneShift": {"mode": "linear", "points": []},
             },
@@ -86,7 +95,7 @@ def export_svp(project: Project, output_path: Path) -> Path:
             "blickOffset": 0,
             "blickAbsoluteBegin": 0,
             "pitchOffset": 0,
-            "database": {"name": ""},
+            "database": {"name": track.diffsinger_voicebank_id or track.openutau_singer or ""},
             "voice": {
                 "vocalModeParams": {},
                 "tension": 0.0,

@@ -153,6 +153,37 @@ def _discrete_speedup_and_depth(steps: int, depth: float, *, use_variable_depth:
     return int(speedup), None
 
 
+def validate_speaker_mix(
+    voicebank: DiffSingerVoicebank,
+    speaker_mix: dict[str, float] | None,
+) -> dict[str, float]:
+    """Validate and normalize weighted spk_embed VoiceMix weights for multi-speaker voicebanks."""
+    if not speaker_mix:
+        return {}
+    speakers = list(voicebank.speakers or [])
+    if len(speakers) < 2:
+        raise ValueError(
+            "VoiceMix requires a multi-speaker DiffSinger voicebank (>=2 speakers); "
+            "single-speaker voicebanks and SoulX cannot mix speaker embeddings"
+        )
+    known = set(speakers)
+    cleaned: dict[str, float] = {}
+    for raw_name, raw_weight in speaker_mix.items():
+        name = str(raw_name or "").strip()
+        if not name or name not in known:
+            raise ValueError(f"Unknown DiffSinger speaker {raw_name!r} for voicebank {voicebank.name} ({speakers})")
+        if isinstance(raw_weight, bool):
+            raise ValueError(f"Speaker weight for {name!r} must be numeric")
+        w = float(raw_weight)
+        if not math.isfinite(w) or w < 0.0:
+            raise ValueError(f"Speaker weight for {name!r} must be finite and non-negative")
+        cleaned[name] = w
+    total = sum(cleaned.values())
+    if total <= 1e-9:
+        raise ValueError("diffsinger_speaker_mix must assign a positive weight to at least one speaker")
+    return {name: round(w / total, 6) for name, w in cleaned.items()}
+
+
 @dataclass
 class DiffSingerSynthesisResult:
     audio: np.ndarray
@@ -325,10 +356,12 @@ class DiffSingerEngine:
             dur_ms = max(40.0, rn.end_ms - rn.start_ms)
             if rn.manual_durations_ms is not None and rn.manual_first_onset_ms is not None:
                 cursor = rn.start_ms + rn.manual_first_onset_ms
+                if prev_occupied_end_ms > -float("inf") and cursor < prev_occupied_end_ms:
+                    cursor = prev_occupied_end_ms
                 items = []
                 for idx, sym in enumerate(phones):
                     d = max(frame_ms, float(rn.manual_durations_ms[idx]))
-                    items.append((sym, cursor, cursor + d, rn.is_vowel[idx], rn.is_glide[idx], True))
+                    items.append((sym, cursor, cursor + d, rn.is_vowel[idx], rn.is_glide[idx], bool(rn.manual_locked)))
                     cursor += d
                 prev_occupied_end_ms = max(prev_occupied_end_ms, cursor)
                 per_note_spans.append((rn, items))
@@ -868,7 +901,8 @@ class DiffSingerEngine:
         )
         resources = load_voicebank_phoneme_resources(vb)
         frame_ms = 1000.0 * float(vb.mel_spec.hop_size) / float(vb.mel_spec.sample_rate)
-        speaker_mix = dict(getattr(track, "diffsinger_speaker_mix", {}) or {})
+        raw_mix = dict(getattr(track, "diffsinger_speaker_mix", {}) or {})
+        speaker_mix = validate_speaker_mix(vb, raw_mix) if raw_mix else {}
 
         resolved_notes = build_diffsinger_note_sequence(
             notes,
@@ -895,14 +929,17 @@ class DiffSingerEngine:
             midi_out.append(round(m, 3))
             f0_hz.append(round(midi_to_hz(m), 3))
 
+        note_start_ms_by_id = {rn.note_id: rn.start_ms for rn in resolved_notes if rn.note_id}
         # Summarize per-note predicted phoneme spans cleanly
         phoneme_timings: list[dict[str, Any]] = []
         for seg in segments:
             if seg.note_index >= 0 and seg.phoneme not in {"SP", "AP"}:
+                note_start = note_start_ms_by_id.get(seg.note_id, seg.start_ms)
                 phoneme_timings.append({
                     "note_id": seg.note_id,
                     "symbol": seg.phoneme,
                     "start_ms": round(seg.start_ms, 2),
+                    "relative_start_ms": round(seg.start_ms - note_start, 2),
                     "duration_ms": round(seg.duration_ms, 2),
                     "duration_frames": int(seg.duration_frames),
                     "is_vowel": bool(seg.is_vowel),
@@ -949,7 +986,8 @@ class DiffSingerEngine:
         )
         resources = load_voicebank_phoneme_resources(vb)
         frame_ms = 1000.0 * float(vb.mel_spec.hop_size) / float(vb.mel_spec.sample_rate)
-        speaker_mix = dict(getattr(track, "diffsinger_speaker_mix", {}) or {})
+        raw_mix = dict(getattr(track, "diffsinger_speaker_mix", {}) or {})
+        speaker_mix = validate_speaker_mix(vb, raw_mix) if raw_mix else {}
         req_steps = int(steps if steps is not None else getattr(track, "diffsinger_steps", 20) or 20)
         req_depth = float(depth if depth is not None else getattr(track, "diffsinger_depth", 1.0) if getattr(track, "diffsinger_depth", None) is not None else 1.0)
         if vb.variance_capabilities.get("use_variable_depth"):
@@ -1157,11 +1195,13 @@ class DiffSingerEngine:
         else:
             expr_mode = "post_render_dsp"
 
+        note_start_ms_by_id = {rn.note_id: rn.start_ms for rn in resolved_notes if rn.note_id}
         phoneme_timings = [
             {
                 "note_id": seg.note_id,
                 "symbol": seg.phoneme,
                 "start_ms": round(seg.start_ms, 2),
+                "relative_start_ms": round(seg.start_ms - note_start_ms_by_id.get(seg.note_id, seg.start_ms), 2),
                 "duration_ms": round(seg.duration_ms, 2),
                 "duration_frames": int(seg.duration_frames),
                 "is_vowel": bool(seg.is_vowel),

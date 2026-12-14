@@ -260,6 +260,9 @@ export const api = {
   deleteDiffSingerVocoder: (vocoderId: string) => request<{ ok: boolean; vocoder_id: string }>(`/api/diffsinger/vocoders/${encodeURIComponent(vocoderId)}`, { method: 'DELETE' }),
   predictDiffSingerPitch: (projectId: string, trackId: string, payload?: { voicebank_id?: string; steps?: number }) => request<DiffSingerPredictedF0>(`/api/projects/${projectId}/tracks/${trackId}/predict-pitch`, json({ method: 'POST', body: JSON.stringify(payload || {}) })),
   predictedF0: (projectId: string, trackId: string) => request<DiffSingerPredictedF0>(`/api/projects/${projectId}/tracks/${trackId}/predicted-f0`),
+  setDiffSingerVoiceMix: (projectId: string, trackId: string, speakerMix: Record<string, number>) => request<Track>(`/api/projects/${projectId}/tracks/${trackId}/diffsinger/voice-mix`, json({ method: 'POST', body: JSON.stringify({ speaker_mix: speakerMix }) })),
+  applyPredictedPhonemes: (projectId: string, trackId: string, payload?: { voicebank_id?: string; steps?: number }) => request<{ project: Project; track: Track; updated_notes: number; predicted: DiffSingerPredictedF0 }>(`/api/projects/${projectId}/tracks/${trackId}/apply-predicted-phonemes`, json({ method: 'POST', body: JSON.stringify(payload || {}) })),
+  updateNotePhonemeTimings: (projectId: string, trackId: string, noteId: string, timings: { symbol: string; start_ms: number; duration_ms: number; is_vowel?: boolean; locked?: boolean | null }[], lock = true) => request<Note>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}/phoneme-timings`, json({ method: 'POST', body: JSON.stringify({ timings, lock }) })),
   listUnisonPresets: () => request<UnisonPreset[]>('/api/unison-presets'),
   saveUnisonPreset: (projectId: string, trackId: string, payload: { name: string; tags: string[]; language: string }) => request<UnisonPreset>(`/api/projects/${projectId}/tracks/${trackId}/unison/presets`, json({ method: 'POST', body: JSON.stringify(payload) })),
   applyUnisonPreset: (projectId: string, trackId: string, presetId: string) => request<{ track: Track; preset: UnisonPreset }>(`/api/projects/${projectId}/tracks/${trackId}/unison/apply-preset`, json({ method: 'POST', body: JSON.stringify({ preset_id: presetId }) })),
@@ -435,6 +438,14 @@ export async function importUstx(file: File): Promise<Project> {
   const body = new FormData()
   body.append('file', file)
   const response = await fetch('/api/import/ustx', { method: 'POST', body })
+  if (!response.ok) throw new Error(await response.text())
+  return response.json()
+}
+
+export async function importSvp(file: File): Promise<Project> {
+  const body = new FormData()
+  body.append('file', file)
+  const response = await fetch('/api/import/svp', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }

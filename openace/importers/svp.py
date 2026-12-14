@@ -1,0 +1,272 @@
+"""Synthesizer V Studio (.svp) JSON importer for OpenACE."""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+from openace.core.models import (
+    EnvelopePoint,
+    Note,
+    Phoneme,
+    Project,
+    TempoPoint,
+    TimeSignature,
+    TimeSignaturePoint,
+    Track,
+    TrackType,
+    Vibrato,
+)
+from openace.core.phonemes import _is_vowel
+from openace.exporters.svp import UNITS_PER_TICK_AT_PPQ480
+
+
+def _svp_error(label: str) -> RuntimeError:
+    return RuntimeError(f"invalid SVP project: {label}")
+
+
+def _mapping(value: Any, label: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise _svp_error(f"{label} must be an object")
+    return value
+
+
+def _array(value: Any, label: str) -> list[Any]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise _svp_error(f"{label} must be an array")
+    return value
+
+
+def _float(value: Any, label: str) -> float:
+    try:
+        out = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise _svp_error(f"{label} must be numeric") from exc
+    if not math.isfinite(out):
+        raise _svp_error(f"{label} must be finite")
+    return out
+
+
+def _int(value: Any, label: str) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise _svp_error(f"{label} must be an integer") from exc
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+def _ticks_from_blicks(blicks: float) -> int:
+    return int(round(float(blicks) / float(UNITS_PER_TICK_AT_PPQ480)))
+
+
+def _hex_color(raw: Any) -> str:
+    s = str(raw or "").strip().lstrip("#")
+    if len(s) == 6 and all(ch in "0123456789abcdefABCDEF" for ch in s):
+        return f"#{s.lower()}"
+    return "#7c5cff"
+
+
+def _parse_svp_curve(raw_curve: Any, mapper, *, offset_ticks: int = 0) -> list[EnvelopePoint]:
+    if not isinstance(raw_curve, dict):
+        return []
+    raw_points = _array(raw_curve.get("points"), "curve points")
+    out: list[EnvelopePoint] = []
+    for idx in range(0, len(raw_points) - 1, 2):
+        ticks = max(0, offset_ticks + _ticks_from_blicks(_float(raw_points[idx], "curve point blick")))
+        val = _float(raw_points[idx + 1], "curve point value")
+        out.append(EnvelopePoint(ticks=ticks, value=float(mapper(val))))
+    out.sort(key=lambda p: p.ticks)
+    return out
+
+
+def _detect_track_language(notes: list[Note]) -> str:
+    joined = "".join(n.lyric or "" for n in notes)
+    has_kana = any("\u3040" <= ch <= "\u30ff" for ch in joined)
+    has_han = any("\u3400" <= ch <= "\u9fff" for ch in joined)
+    has_latin = any("a" <= ch.lower() <= "z" for ch in joined)
+    if has_kana and not has_han:
+        return "ja"
+    if has_latin and not has_han and not has_kana:
+        return "en"
+    if has_han and has_latin:
+        return "mixed"
+    return "zh"
+
+
+def import_svp(path: Path, title: str | None = None) -> Project:
+    """Import a Synthesizer V Studio JSON project (.svp) into an OpenACE Project."""
+    path = Path(path)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise _svp_error(str(exc)) from exc
+    if not isinstance(raw, dict) or "tracks" not in raw:
+        raise _svp_error("missing tracks")
+
+    project = Project(title=title or path.stem, ppq=480)
+    time_obj = _mapping(raw.get("time") or {}, "time")
+
+    meters = _array(time_obj.get("meter"), "time.meter")
+    if meters:
+        first_m = _mapping(meters[0], "meter[0]")
+        project.time_signature = TimeSignature(
+            numerator=max(1, _int(first_m.get("numerator", 4), "meter numerator")),
+            denominator=max(1, _int(first_m.get("denominator", 4), "meter denominator")),
+        )
+        sig_pts: list[TimeSignaturePoint] = []
+        for item in meters[1:]:
+            m = _mapping(item, "meter")
+            bar = _int(m.get("index", 0), "meter index")
+            if bar > 0:
+                sig_pts.append(
+                    TimeSignaturePoint(
+                        bar=bar,
+                        numerator=max(1, _int(m.get("numerator", 4), "meter numerator")),
+                        denominator=max(1, _int(m.get("denominator", 4), "meter denominator")),
+                    )
+                )
+        project.signature_map = sig_pts
+
+    tempos = _array(time_obj.get("tempo"), "time.tempo")
+    if tempos:
+        tempo_pts: list[TempoPoint] = []
+        for item in tempos:
+            t_item = _mapping(item, "tempo")
+            tempo_pts.append(
+                TempoPoint(
+                    ticks=max(0, _ticks_from_blicks(_float(t_item.get("position", 0), "tempo position"))),
+                    bpm=_clamp(_float(t_item.get("bpm", 120.0), "tempo bpm"), 1.0, 360.0),
+                    curve="step",
+                )
+            )
+        tempo_pts.sort(key=lambda pt: pt.ticks)
+        project.tempo_map = tempo_pts
+        project.bpm = tempo_pts[0].bpm
+
+    library_groups: dict[str, dict[str, Any]] = {}
+    for g in _array(raw.get("library"), "library"):
+        if isinstance(g, dict) and g.get("uuid"):
+            library_groups[str(g["uuid"])] = g
+
+    for idx, raw_track in enumerate(_array(raw.get("tracks"), "tracks")):
+        rt = _mapping(raw_track, f"tracks[{idx}]")
+        main_ref = _mapping(rt.get("mainRef") or {}, "mainRef")
+        main_group = _mapping(rt.get("mainGroup") or {}, "mainGroup")
+        mixer = _mapping(rt.get("mixer") or {}, "mixer")
+
+        # Collect notes & parameters from mainGroup (+ linked library group if empty)
+        note_groups: list[tuple[dict[str, Any], int]] = [(main_group, _ticks_from_blicks(_float(main_ref.get("blickOffset", 0), "blickOffset")))]
+        for ref in _array(rt.get("groups"), "track groups"):
+            if isinstance(ref, dict):
+                gid = str(ref.get("groupID") or "")
+                if gid in library_groups:
+                    note_groups.append((library_groups[gid], _ticks_from_blicks(_float(ref.get("blickOffset", 0), "group blickOffset"))))
+
+        notes: list[Note] = []
+        pitch_auto: list[EnvelopePoint] = []
+        dyn_auto: list[EnvelopePoint] = []
+        tension_auto: list[EnvelopePoint] = []
+        air_auto: list[EnvelopePoint] = []
+        falsetto_auto: list[EnvelopePoint] = []
+
+        pitch_offset = _int(main_ref.get("pitchOffset", 0), "pitchOffset")
+        for grp, offset_ticks in note_groups:
+            for raw_n in _array(grp.get("notes"), "group notes"):
+                rn = _mapping(raw_n, "note")
+                start_ticks = max(0, offset_ticks + _ticks_from_blicks(_float(rn.get("onset", 0), "note onset")))
+                dur_ticks = max(1, _ticks_from_blicks(_float(rn.get("duration", UNITS_PER_TICK_AT_PPQ480), "note duration")))
+                pitch = max(0, min(127, _int(rn.get("pitch", 60), "note pitch") + pitch_offset))
+                lyric = str(rn.get("lyrics", "") or "")
+                attrs = rn.get("attributes") if isinstance(rn.get("attributes"), dict) else {}
+
+                vibrato: Vibrato | None = None
+                d_vbr = _float(attrs.get("dF0Vbr", 0.0), "dF0Vbr") if attrs.get("dF0Vbr") is not None else 0.0
+                if d_vbr > 0.0:
+                    note_s = max(1e-3, project.tick_duration_seconds(start_ticks, dur_ticks))
+                    f_vbr = max(0.1, _float(attrs.get("fF0Vbr", 5.5), "fF0Vbr")) if attrs.get("fF0Vbr") is not None else 5.5
+                    t_start = max(0.0, _float(attrs.get("tF0VbrStart", 0.0), "tF0VbrStart")) if attrs.get("tF0VbrStart") is not None else 0.0
+                    vibrato = Vibrato(
+                        start_ratio=_clamp(t_start / note_s, 0.0, 1.0),
+                        depth_cents=_clamp(d_vbr * 100.0, 5.0, 200.0),
+                        frequency_hz=_clamp(f_vbr, 0.1, 20.0),
+                    )
+
+                note_obj = Note(
+                    start_ticks=start_ticks,
+                    duration_ticks=dur_ticks,
+                    pitch=pitch,
+                    lyric=lyric,
+                    vibrato=vibrato,
+                )
+                ph_str = str(rn.get("phonemes") or "").strip()
+                if ph_str:
+                    symbols = [s for s in ph_str.split() if s]
+                    dur_ratios = attrs.get("dur") if isinstance(attrs.get("dur"), list) else []
+                    note_ms = max(20.0, project.tick_duration_seconds(start_ticks, dur_ticks) * 1000.0)
+                    if len(dur_ratios) == len(symbols) and all(isinstance(v, int | float) and float(v) > 0 for v in dur_ratios):
+                        ratio_sum = sum(float(v) for v in dur_ratios)
+                        cursor_ms = 0.0
+                        built: list[Phoneme] = []
+                        for sym, ratio in zip(symbols, dur_ratios, strict=False):
+                            d_ms = max(5.0, note_ms * (float(ratio) / ratio_sum))
+                            built.append(
+                                Phoneme(
+                                    symbol=sym,
+                                    start_ms=round(cursor_ms, 2),
+                                    duration_ms=round(d_ms, 2),
+                                    is_vowel=_is_vowel(sym),
+                                    locked=True,
+                                )
+                            )
+                            cursor_ms += d_ms
+                        first_vowel = next((p for p in built if p.is_vowel), None)
+                        if first_vowel is not None and 0.0 < first_vowel.start_ms <= 90.0:
+                            shift = first_vowel.start_ms
+                            for p in built:
+                                p.start_ms = round(p.start_ms - shift, 2)
+                        note_obj.phonemes = built
+                    else:
+                        note_obj.phonemes = [Phoneme(symbol=sym, is_vowel=_is_vowel(sym)) for sym in symbols]
+                notes.append(note_obj)
+
+            params = _mapping(grp.get("parameters") or {}, "parameters")
+            pitch_auto.extend(_parse_svp_curve(params.get("pitchDelta"), lambda v: _clamp(v, -1200.0, 1200.0), offset_ticks=offset_ticks))
+            dyn_auto.extend(_parse_svp_curve(params.get("loudness"), lambda v: _clamp(0.5 + v / 12.0, 0.0, 1.0), offset_ticks=offset_ticks))
+            tension_auto.extend(_parse_svp_curve(params.get("tension"), lambda v: _clamp(0.5 + v / 2.0, 0.0, 1.0), offset_ticks=offset_ticks))
+            air_auto.extend(_parse_svp_curve(params.get("breathiness"), lambda v: _clamp(0.5 + v / 2.0, 0.0, 1.0), offset_ticks=offset_ticks))
+            falsetto_auto.extend(_parse_svp_curve(params.get("voicing"), lambda v: _clamp(0.5 + (1.0 - _clamp(v, 0.0, 1.0)) / 2.0, 0.0, 1.0), offset_ticks=offset_ticks))
+
+        is_inst = bool(main_ref.get("isInstrumental", False)) and len(notes) == 0
+        db_obj = main_ref.get("database") if isinstance(main_ref.get("database"), dict) else {}
+        db_name = str(db_obj.get("name") or "")
+        gain_db = _float(mixer.get("gainDecibel", 0.0), "mixer.gainDecibel") if mixer.get("gainDecibel") is not None else 0.0
+        vol = round(_clamp(10.0 ** (gain_db / 20.0), 0.0, 2.0), 6)
+        pan = _clamp(_float(mixer.get("pan", 0.0), "mixer.pan") if mixer.get("pan") is not None else 0.0, -1.0, 1.0)
+
+        track = Track(
+            name=str(rt.get("name") or f"Track {idx + 1}"),
+            type=TrackType.AUDIO if is_inst else TrackType.VOCAL,
+            color=_hex_color(rt.get("dispColor")),
+            voice_id="zero-shot-reference",
+            openutau_singer=db_name,
+            language=_detect_track_language(notes) if notes else "zh",
+            mute=bool(mixer.get("mute", False)),
+            solo=bool(mixer.get("solo", False)),
+            volume=vol,
+            pan=pan,
+            notes=sorted(notes, key=lambda n: (n.start_ticks, n.pitch)),
+        )
+        track.automation.pitch_cents = sorted(pitch_auto, key=lambda p: p.ticks)
+        track.automation.dynamic = sorted(dyn_auto, key=lambda p: p.ticks)
+        track.automation.tension = sorted(tension_auto, key=lambda p: p.ticks)
+        track.automation.air = sorted(air_auto, key=lambda p: p.ticks)
+        track.automation.falsetto = sorted(falsetto_auto, key=lambda p: p.ticks)
+        project.add_track(track)
+
+    return project

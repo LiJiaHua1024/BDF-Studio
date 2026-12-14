@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -99,7 +100,21 @@ VOWEL_CHARS = set("aeiouyɯɤəɛʊɔɑʌɪɝɒɐœɵ")
 
 
 def _is_vowel(symbol: str) -> bool:
-    return symbol in {"ʂɻ̩", "sɿ", "m̩", "ŋ̩"} or any(ch in VOWEL_CHARS for ch in symbol)
+    core = symbol.rsplit("/", 1)[-1]
+    return core in {"ʂɻ̩", "sɿ", "m̩", "ŋ̩"} or any(ch in VOWEL_CHARS for ch in core)
+
+
+def track_allows_flexible_phoneme_timing(track) -> bool:
+    """Return whether a vocal track targets DiffSinger flexible phoneme boundaries."""
+    engine = str(getattr(track, "vocal_engine", "auto") or "auto").strip().lower()
+    if engine == "diffsinger":
+        return True
+    if engine == "soulx":
+        return False
+    if str(getattr(track, "diffsinger_voicebank_id", "") or "").strip():
+        return True
+    lang = str(getattr(track, "diffsinger_language", "") or getattr(track, "language", "") or "").strip().lower()
+    return lang in {"ja", "jp", "japanese"}
 
 
 def _is_cjk(char: str) -> bool:
@@ -636,7 +651,13 @@ def timed_phonemes(tokens: list[PhonemeToken], duration_ms: float) -> list[Phone
     return phonemes
 
 
-def ensure_note_phonemes(note: Note, language: str, duration_ms: float | None = None) -> list[Phoneme]:
+def ensure_note_phonemes(
+    note: Note,
+    language: str,
+    duration_ms: float | None = None,
+    *,
+    require_beat_anchor: bool = True,
+) -> list[Phoneme]:
     """Populate or validate strict phonemes for a note.
 
     Note onset is defined as the first vowel onset. Pre-vowel consonants receive
@@ -651,10 +672,10 @@ def ensure_note_phonemes(note: Note, language: str, duration_ms: float | None = 
             for phoneme in note.phonemes:
                 if _is_vowel(phoneme.symbol):
                     phoneme.is_vowel = True
-        if not any(p.is_vowel for p in note.phonemes):
+        if require_beat_anchor and not any(p.is_vowel for p in note.phonemes):
             raise PhonemeError(f"note '{note.lyric}' has no vowel phoneme")
         validate_phoneme_inventory(note.phonemes)
-        validate_phoneme_timing(note.phonemes)
+        validate_phoneme_timing(note.phonemes, require_beat_anchor=require_beat_anchor)
         return note.phonemes
     tokens = phonemes_for_text(note.lyric, language)
     if duration_ms is None:
@@ -665,7 +686,13 @@ def ensure_note_phonemes(note: Note, language: str, duration_ms: float | None = 
     return note.phonemes
 
 
-def ensure_ordered_note_phonemes(notes: list[Note], language, duration_ms_for_note) -> None:
+def ensure_ordered_note_phonemes(
+    notes: list[Note],
+    language,
+    duration_ms_for_note,
+    *,
+    require_beat_anchor: bool = True,
+) -> None:
     """Validate a monophonic note sequence, deriving melisma continuations truthfully.
 
     A '-' continuation has no new onset or coda. It sustains the final vowel of the
@@ -681,15 +708,34 @@ def ensure_ordered_note_phonemes(notes: list[Note], language, duration_ms_for_no
                 raise PhonemeError("melisma continuation '-' cannot appear before a sung lyric note")
             note.phonemes = timed_phonemes([PhonemeToken(symbol=sustained_vowel, is_vowel=True)], duration_ms_for_note(note))
         elif lyric:
-            ensure_note_phonemes(note, language_for_note(note), duration_ms_for_note(note))
+            ensure_note_phonemes(
+                note,
+                language_for_note(note),
+                duration_ms_for_note(note),
+                require_beat_anchor=require_beat_anchor,
+            )
         vowels = [phoneme for phoneme in note.phonemes if phoneme.is_vowel]
         if vowels:
             sustained_vowel = vowels[-1].symbol
 
 
-def validate_phoneme_timing(phonemes) -> None:
-    """Require contiguous, positive, beat-anchored manual timing."""
+def validate_phoneme_timing(phonemes, *, require_beat_anchor: bool = True) -> None:
+    """Require contiguous, positive, beat-anchored manual timing (or flexible DiffSinger timing)."""
     if not phonemes:
+        return
+    if not require_beat_anchor:
+        if all(float(p.duration_ms) == 0.0 for p in phonemes):
+            return
+        for p in phonemes:
+            if (
+                not math.isfinite(float(p.start_ms))
+                or not math.isfinite(float(p.duration_ms))
+                or float(p.duration_ms) <= 0.0
+            ):
+                raise PhonemeError("phoneme durations must be finite and positive")
+        for left, right in zip(phonemes, phonemes[1:], strict=False):
+            if float(right.start_ms) < float(left.start_ms) - 1.0:
+                raise PhonemeError("phoneme start times must be monotonically non-decreasing")
         return
     first_vowel = next((p for p in phonemes if p.is_vowel), None)
     if first_vowel is None:

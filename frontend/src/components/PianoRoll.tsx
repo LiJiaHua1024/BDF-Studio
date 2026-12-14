@@ -487,6 +487,18 @@ export default function PianoRoll(props: Props) {
   const modulationDragRef = useRef<{ noteId: string; startY: number; original: number; moved: boolean } | null>(null)
   const [renderedF0, setRenderedF0] = useState<RenderedF0Curve | null>(null)
   const [predictedF0, setPredictedF0] = useState<DiffSingerPredictedF0 | null>(null)
+  const [showPhonemeStrip, setShowPhonemeStrip] = useState(() => window.localStorage.getItem('openace_show_phoneme_strip') !== 'off')
+  const [syncingPhonemes, setSyncingPhonemes] = useState(false)
+  const pianoPhonemeDragRef = useRef<{
+    noteId: string
+    edge: 'start' | 'between' | 'end'
+    index: number
+    startX: number
+    originalBoundary: number
+    originals: Note['phonemes']
+    pxPerMs: number
+    durationMs: number
+  } | null>(null)
   const clipboardRef = useRef<Note[]>([])
 
   useEffect(() => {
@@ -1138,6 +1150,42 @@ export default function PianoRoll(props: Props) {
             ctx.font = '8px Inter, sans-serif'
             ctx.fillText(String(note.velocity), bx + 2, laneBottom - barHeight - 2)
           }
+          const strip = phonemeStripForNote(note)
+          if (strip) {
+            for (const ph of note.phonemes) {
+              const px = strip.x + ph.start_ms * strip.pxPerMs
+              const pw = Math.max(4, ph.duration_ms * strip.pxPerMs)
+              ctx.fillStyle = ph.is_vowel
+                ? (ph.locked ? '#38c499dd' : '#2f9e7acc')
+                : (ph.locked ? '#68a8f0dd' : '#4d8bd8cc')
+              ctx.fillRect(px, strip.y, pw, strip.h)
+              ctx.strokeStyle = ph.locked ? '#ffd76d99' : 'rgba(15, 22, 34, 0.55)'
+              ctx.lineWidth = 1
+              ctx.strokeRect(px + 0.5, strip.y + 0.5, Math.max(1, pw - 1), strip.h - 1)
+              if (pw >= 12) {
+                ctx.save()
+                ctx.beginPath()
+                ctx.rect(px + 1, strip.y, pw - 2, strip.h)
+                ctx.clip()
+                ctx.fillStyle = '#f2f7ff'
+                ctx.font = '600 9px Inter, system-ui, sans-serif'
+                ctx.fillText(ph.symbol, px + 2, strip.y + strip.h - 3)
+                ctx.restore()
+              }
+            }
+            const first = note.phonemes[0]
+            const last = note.phonemes[note.phonemes.length - 1]
+            const edges = [first.start_ms]
+            for (let index = 0; index < note.phonemes.length - 1; index++) {
+              edges.push(note.phonemes[index].start_ms + note.phonemes[index].duration_ms)
+            }
+            edges.push(last.start_ms + last.duration_ms)
+            for (const boundaryMs of edges) {
+              const ex = strip.x + boundaryMs * strip.pxPerMs
+              ctx.fillStyle = '#eaf2ffee'
+              ctx.fillRect(ex - 1, strip.y, 2, strip.h)
+            }
+          }
         }
       }
 
@@ -1240,7 +1288,7 @@ export default function PianoRoll(props: Props) {
       ctx.restore()
     }
     draw()
-  }, [props.project, props.track, props.voiceProfile, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, predictedF0, editorNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, wrapResizeVersion, locale, t])
+  }, [props.project, props.track, props.voiceProfile, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, predictedF0, showPhonemeStrip, editorNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, wrapResizeVersion, locale, t])
 
   function pitchAutomationCentsAt(points: { ticks: number; value: number; absolute_pitch?: number | null }[], ticks: number, referencePitch?: number): number {
     if (!points.length) return 0
@@ -1534,6 +1582,61 @@ export default function PianoRoll(props: Props) {
     return tickDurationSeconds(props.project, note.start_ticks, note.duration_ticks) * 1000
   }
 
+  function phonemeStripForNote(note: Note) {
+    if (props.track?.type !== 'vocal' || !showPhonemeStrip || !note.phonemes?.length) return null
+    const rect = noteRect(note)
+    if (Number.isNaN(rect.y)) return null
+    const stripY = rect.y + rect.h + 1
+    const stripH = 13
+    if (rect.w < 24 || stripY + stripH >= laneTop()) return null
+    const durationMs = Math.max(1, noteDurationMs(note))
+    return {
+      x: rect.x,
+      y: stripY,
+      w: rect.w,
+      h: stripH,
+      durationMs,
+      pxPerMs: rect.w / durationMs,
+    }
+  }
+
+  function hitPianoRollPhonemeBoundary(x: number, y: number) {
+    if (props.track?.type !== 'vocal' || !showPhonemeStrip || (tool !== 'select' && tool !== 'pencil')) return null
+    let best: {
+      note: Note
+      edge: 'start' | 'between' | 'end'
+      index: number
+      boundaryMs: number
+      strip: NonNullable<ReturnType<typeof phonemeStripForNote>>
+      distance: number
+    } | null = null
+    for (const note of editorNotes) {
+      const strip = phonemeStripForNote(note)
+      if (!strip || y < strip.y - 2 || y > strip.y + strip.h + 2) continue
+      const first = note.phonemes[0]
+      const last = note.phonemes[note.phonemes.length - 1]
+      const candidates: { edge: 'start' | 'between' | 'end'; index: number; boundaryMs: number }[] = [
+        { edge: 'start', index: 0, boundaryMs: first.start_ms },
+      ]
+      for (let index = 0; index < note.phonemes.length - 1; index++) {
+        candidates.push({
+          edge: 'between',
+          index,
+          boundaryMs: note.phonemes[index].start_ms + note.phonemes[index].duration_ms,
+        })
+      }
+      candidates.push({ edge: 'end', index: note.phonemes.length - 1, boundaryMs: last.start_ms + last.duration_ms })
+      for (const candidate of candidates) {
+        const bx = strip.x + candidate.boundaryMs * strip.pxPerMs
+        const distance = Math.abs(bx - x)
+        if (distance <= 6 && (!best || distance < best.distance)) {
+          best = { note, edge: candidate.edge, index: candidate.index, boundaryMs: candidate.boundaryMs, strip, distance }
+        }
+      }
+    }
+    return best
+  }
+
   function vibratoHandlePositions(note: Note) {
     const rect = noteRect(note)
     const startX = rect.x + Math.max(0, Math.min(0.95, note.vibrato?.start_ratio ?? 0.55)) * rect.w
@@ -1804,6 +1907,23 @@ export default function PianoRoll(props: Props) {
           const note = track.notes.find(n => n.id === hit.id)
           if (note) note.velocity = velocityFromY(y)
         }, true)
+      }
+      return
+    }
+
+    const phonemeBoundary = event.button === 0 ? hitPianoRollPhonemeBoundary(x, y) : null
+    if (phonemeBoundary) {
+      props.beginTransaction()
+      selectOnly(phonemeBoundary.note.id)
+      pianoPhonemeDragRef.current = {
+        noteId: phonemeBoundary.note.id,
+        edge: phonemeBoundary.edge,
+        index: phonemeBoundary.index,
+        startX: x,
+        originalBoundary: phonemeBoundary.boundaryMs,
+        originals: JSON.parse(JSON.stringify(phonemeBoundary.note.phonemes)),
+        pxPerMs: phonemeBoundary.strip.pxPerMs,
+        durationMs: phonemeBoundary.strip.durationMs,
       }
       return
     }
@@ -2167,7 +2287,51 @@ export default function PianoRoll(props: Props) {
       return
     }
 
-    if (!drag) return
+    const pianoPhonemeDrag = pianoPhonemeDragRef.current
+    if (pianoPhonemeDrag) {
+      const deltaMs = (x - pianoPhonemeDrag.startX) / pianoPhonemeDrag.pxPerMs
+      const minimum = 15
+      mutateTrack(track => {
+        const note = track.notes.find(item => item.id === pianoPhonemeDrag.noteId)
+        if (!note) return
+        const phonemes: Note['phonemes'] = JSON.parse(JSON.stringify(pianoPhonemeDrag.originals))
+        if (pianoPhonemeDrag.edge === 'between') {
+          const left = phonemes[pianoPhonemeDrag.index]
+          const right = phonemes[pianoPhonemeDrag.index + 1]
+          if (!left || !right) return
+          const rightEnd = right.start_ms + right.duration_ms
+          const boundary = Math.max(left.start_ms + minimum, Math.min(rightEnd - minimum, pianoPhonemeDrag.originalBoundary + deltaMs))
+          left.duration_ms = boundary - left.start_ms
+          right.start_ms = boundary
+          right.duration_ms = rightEnd - boundary
+          setPitchReadout(t('{left}/{right} · {ms} ms (locked)', { left: left.symbol, right: right.symbol, ms: Math.round(boundary) }))
+        } else if (pianoPhonemeDrag.edge === 'start') {
+          const first = phonemes[0]
+          if (!first) return
+          const fixedEnd = first.start_ms + first.duration_ms
+          const start = Math.max(-120, Math.min(fixedEnd - minimum, pianoPhonemeDrag.originalBoundary + deltaMs))
+          first.start_ms = start
+          first.duration_ms = fixedEnd - start
+          setPitchReadout(t('{symbol} start · {ms} ms (locked)', { symbol: first.symbol, ms: Math.round(start) }))
+        } else {
+          const last = phonemes[pianoPhonemeDrag.index]
+          if (!last) return
+          const end = Math.max(last.start_ms + minimum, Math.min(pianoPhonemeDrag.durationMs + 80, pianoPhonemeDrag.originalBoundary + deltaMs))
+          last.duration_ms = end - last.start_ms
+          setPitchReadout(t('{symbol} end · {ms} ms (locked)', { symbol: last.symbol, ms: Math.round(end) }))
+        }
+        for (const ph of phonemes) ph.locked = true
+        note.phonemes = phonemes
+      }, true)
+      return
+    }
+
+    if (!drag) {
+      if (canvasRef.current) {
+        canvasRef.current.style.cursor = hitPianoRollPhonemeBoundary(x, y) ? 'col-resize' : ''
+      }
+      return
+    }
     if (drag.mode === 'marquee') {
       setMarquee(current => current ? { ...current, x2: x, y2: y } : current)
       const x1 = Math.min(drag.startX, x), x2 = Math.max(drag.startX, x)
@@ -2256,6 +2420,13 @@ export default function PianoRoll(props: Props) {
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    if (pianoPhonemeDragRef.current) {
+      pianoPhonemeDragRef.current = null
+      if (canvasRef.current) canvasRef.current.style.cursor = ''
+      props.endTransaction()
+      window.setTimeout(() => setPitchReadout(null), 1600)
+      return
+    }
     if (melismaGestureRef.current) {
       void finalizeMelismaGesture()
       return
@@ -2856,6 +3027,33 @@ export default function PianoRoll(props: Props) {
     }
   }
 
+  async function syncAiPhonemes() {
+    if (!props.track || props.track.type !== 'vocal' || !editorNotes.length || syncingPhonemes) return
+    const track = props.track
+    setSyncingPhonemes(true)
+    setSplitError(null)
+    try {
+      await api.saveProject(props.project)
+      const result = await api.applyPredictedPhonemes(props.project.id, track.id, {
+        voicebank_id: track.diffsinger_voicebank_id || '',
+        steps: Math.max(1, Math.min(50, Math.round(track.diffsinger_steps ?? 12))),
+      })
+      props.updateProject(project => adoptServerNoteMutation(project, result.project, track.id), false, true, `sync-ai-phonemes:${track.id}`)
+      setPredictedF0(result.predicted)
+      window.dispatchEvent(new CustomEvent('openace:predicted-f0-updated', {
+        detail: { projectId: props.project.id, trackId: track.id, payload: result.predicted },
+      }))
+      setShowPhonemeStrip(true)
+      window.localStorage.setItem('openace_show_phoneme_strip', 'on')
+      setPitchReadout(t('Synced AI phoneme boundaries ({count} notes)', { count: result.updated_notes }))
+      window.setTimeout(() => setPitchReadout(null), 2200)
+    } catch (error) {
+      setSplitError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSyncingPhonemes(false)
+    }
+  }
+
   function nudgeSelection(direction: 'left' | 'right' | 'up' | 'down', octave = false) {
     if (!props.track || !selectedNoteIds.length) return
     const notes = editorNotes.filter(note => selectedSet.has(note.id))
@@ -3122,6 +3320,31 @@ export default function PianoRoll(props: Props) {
             >
               {t('Fill lyrics ({count})', { count: blankLyricCount })}
             </button>
+          )}
+          {props.track?.type === 'vocal' && (
+            <>
+              <button
+                type="button"
+                className={`tool v2-ghost-text-btn ${showPhonemeStrip ? 'active' : ''}`}
+                onClick={() => {
+                  const next = !showPhonemeStrip
+                  setShowPhonemeStrip(next)
+                  window.localStorage.setItem('openace_show_phoneme_strip', next ? 'on' : 'off')
+                }}
+                title={t('Toggle inline phoneme timing strip below vocal notes')}
+              >
+                {t('Phonemes')}
+              </button>
+              <button
+                type="button"
+                className="tool v2-ghost-text-btn"
+                disabled={!editorNotes.length || syncingPhonemes}
+                onClick={() => void syncAiPhonemes()}
+                title={t('Populate per-phoneme boundaries from DiffSinger duration predictor')}
+              >
+                {syncingPhonemes ? t('Syncing…') : t('Sync AI Phonemes')}
+              </button>
+            </>
           )}
           <button className="tool v2-ghost-text-btn" onClick={openLyricsPanel} disabled={!editorNotes.length} title={`${t('Lyrics…')} — ${bindingHint('piano.lyrics-panel')}`}>{t('Lyrics…')}</button>
           <div ref={actionsWrapRef} className="v2-editor-actions-wrap">
