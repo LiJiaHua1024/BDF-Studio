@@ -29,6 +29,11 @@
 | ![FX Panel and Mixer](docs/screenshots/04_fx_room.png) | ![Studio Inspector Drawer](docs/screenshots/05_studio_drawer.png) |
 | Left-docked `FX Panel` (`Basic Effects`: `EQ3`, `VERB`, `EQV`, `COMP`, `DES`, `LIM` + perspective `Room Effect`) paired with `1:1` scroll-synced stereo faders. | On-demand inspector drawer (`Voice`, `Lyrics`, `AI`, `Library`, `Jobs`, `Export`) leaving the full arrangement canvas uncluttered at rest. |
 
+### v0.5.0 DiffSinger ONNX SVS, Japanese, VoiceMix, Phoneme Drag & Flash v2
+
+- **OpenUtau DiffSinger ONNX Core (`auto` / `diffsinger` / `soulx` routing):** Import any OpenUtau-compatible DiffSinger voicebank (directory, `.zip`, `.ouvb`) and `nsf_hifigan` vocoder (`.oudep`), inspect true `linguistic` / `dur` / `pitch` / `variance` / `acoustic` ONNX signatures dynamically, run warm cached `onnxruntime` sessions (`0.533 s` warm AI Pitch overlay, `~1.3x RTF` on CPU for 2 bars), drive true neural `Air` / `Tension` / `Energy` / `Falsetto` variance embeddings where supported, and audition real Mandarin/Japanese/English CHiAKi v1.8.1 validation metrics in [docs/diffsinger_v05_validation/REPORT.md](docs/diffsinger_v05_validation/REPORT.md).
+- **Japanese (`ja`) & Expressive Control:** Pure-Python Hiragana/Katakana/Romaji G2P + lazy `yaml.BaseLoader` `dsdict-*.yaml` caching unlocks native Japanese singing; multi-speaker DiffSinger voicebanks expose true convex `spk_embed` **VoiceMix**; Piano Roll adds an inline visual per-phoneme timing drag strip (`Phonemes` + `Sync AI Phonemes`) feeding edited `durations` directly into `acoustic.onnx`; `.ustx` (DiffSinger curves & offsets) and new `.svp` project imports round-trip cleanly alongside `ACE Music v1 Flash` in Video Composer (`≤600 s`), Music Enhancer, `abc_prefix` retake, and `Flash → Demucs → Vocal-to-MIDI`.
+
 ### v0.4.0 Real-GPU Core Singing & Flash Score-to-Song
 
 - **ACE Music v1 Flash Score-to-Song (`Flash Score`):** Exports OpenACE vocal notes, lyrics, Chord Track symbols, tempo/meter, and optional MIDI directly into lossless ABC notation (zero `SheetSage2` dependency) and drives a user-installed local `acemusic` HTTP daemon (`127.0.0.1:23765–23784`, weights never bundled) with real-time `48 kHz` stereo streaming preview, forked-session retake, and one-click arrangement import + optional `Demucs htdemucs` stem split. On 16 GB VRAM GPUs (e.g., Tesla T4), launch Flash with `acemusic service start --staged` for Demucs headroom.
@@ -65,7 +70,8 @@ OpenACE cleanly separates **DAW authoring, DSP mixing, and score interoperabilit
 | Arrangement, Piano Roll, Lyrics, Phonemes, Pitch/Vibrato/Automation | ✅ Yes | — | Full multi-track timeline, WebAudio playback, Undo/Redo, and 60FPS UI |
 | Mixer (`EQ3`, Compressor, Limiter, De-Esser, Vocal EQ, Room), Audio Warp, Master WAV / MP4 Export | ✅ Yes | — | Local DSP, Rubber Band proxy warp, EBU R128 `-14.0 LUFS` export, ffmpeg MP4 karaoke |
 | Chord Track, Video Track, General MIDI Clips, Recording (Mic & Web MIDI) | ✅ Yes | — | FluidSynth GM SF2 export when installed (documented fallback otherwise); Video monitor & audio detach |
-| Format Interop (`.ustx`, `.svp`, `.vpr`, `.ufdata`, `.mid`/`.lrc`, `.musicxml`) | ✅ Yes | — | Author & tune vocals in OpenACE on CPU, export to OpenUtau / SynthV / GPU host |
+| Format Interop (`.ustx`, `.svp`, `.vpr`, `.ufdata`, `.mid`/`.lrc`, `.musicxml`) | ✅ Yes | — | Author & tune in OpenACE on CPU with full `.ustx`/`.svp` round-trip interchange |
+| OpenUtau DiffSinger ONNX Singing (`zh`/`ja`/`en`/`yue`, AI Pitch, VoiceMix) | ✅ Yes (`~1.3x` CPU RTF) | ⚡ Faster | Runs on CPU via `onnxruntime` with warm sessions; optional GPU acceleration |
 | Speech Generator (Piper TTS), Audio-to-MIDI (pYIN), ASR Lyrics (`faster-whisper`) | ✅ Yes | ⚡ Optional | Piper runs `use_cuda=False` cleanly on CPU; `faster-whisper` runs on CPU or GPU |
 | Neural Singing (`SoulX-Singer` SVS) & Voice Conversion (`SoulX-Singer-SVC`) | — | ✅ Required | Persistent warm GPU worker (`~10.2 s` T4 inference repeat hit) + `VRAMManager` eviction |
 | Score-to-Song Full Song (`ACE Music v1 Flash` local daemon) | — | ✅ Optional (8–16 GB+) | Optional local `acemusic` HTTP service (`--staged` recommended on 16 GB GPUs with Demucs) |
@@ -95,7 +101,7 @@ OpenACE does **not** bundle proprietary ACE Studio singers, commercial avatars, 
 | English (`en`) | CMUdict → ARPAbet | ✅ Supported | Word/phoneme decomposition anchored at first vowel |
 | Mixed Mandarin + English (`mixed`) | Script segmentation (`zh_*` + `en_*`) | ✅ Supported | Dominant-language conditioning with mixed phoneme metadata |
 | Mixed Cantonese + English (`mixed-yue`) | Script segmentation (`yue_*` + `en_*`) | ✅ Supported | Explicit Cantonese/English track & per-note overrides |
-| Japanese (`ja`) | — | ❌ Unsupported | Fails loudly with HTTP 422 instead of substituting placeholder `"la"` syllables |
+| Japanese (`ja`) | Pure-Python Kana/Romaji + `dsdict-ja.yaml` | ✅ Supported (DiffSinger) | Unlocked in `v0.5.0` via OpenUtau DiffSinger ONNX (`soulx` engine still rejects `ja`) |
 
 ---
 

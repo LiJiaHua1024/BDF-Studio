@@ -33,9 +33,10 @@ def default_diffsinger_dirs(data_dir: Path | None = None) -> tuple[Path, Path]:
 
 
 def _read_yaml_file(path: Path) -> dict[str, Any]:
+    raw = path.read_bytes()
     for enc in ("utf-8-sig", "utf-8", "cp932"):
         try:
-            loaded = yaml.safe_load(path.read_text(encoding=enc))
+            loaded = yaml.safe_load(raw.decode(enc))
             return dict(loaded) if isinstance(loaded, dict) else {}
         except UnicodeDecodeError:
             continue
@@ -45,9 +46,10 @@ def _read_yaml_file(path: Path) -> dict[str, Any]:
 
 
 def _read_text_with_fallback(path: Path) -> str:
+    raw = path.read_bytes()
     for enc in ("utf-8-sig", "utf-8", "cp932", "latin-1"):
         try:
-            return path.read_text(encoding=enc)
+            return raw.decode(enc)
         except UnicodeDecodeError:
             continue
     return ""

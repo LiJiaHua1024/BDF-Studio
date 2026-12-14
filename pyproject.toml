@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "openace"
-version = "0.4.0"
+version = "0.5.0"
 description = "Local-first open virtual singer workstation with MCP-native automation"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -29,6 +29,7 @@ dependencies = [
   "piper-tts>=1.9,<2",
   "numba>=0.58",
   "scipy>=1.10",
+  "onnxruntime>=1.17",
 ]
 
 [project.optional-dependencies]

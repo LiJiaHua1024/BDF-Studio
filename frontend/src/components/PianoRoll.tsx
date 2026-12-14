@@ -670,9 +670,19 @@ export default function PianoRoll(props: Props) {
       setPredictedF0(null)
       return
     }
-    api.predictedF0?.(props.project.id, props.track.id)
-      .then(curve => { if (!cancelled) setPredictedF0(curve) })
-      .catch(() => { if (!cancelled) setPredictedF0(null) })
+    const lang = (props.track.diffsinger_language || props.track.language || '').toLowerCase()
+    const targetsDiffSinger = (
+      props.track.vocal_engine === 'diffsinger' ||
+      (props.track.vocal_engine !== 'soulx' &&
+        (Boolean(props.track.diffsinger_voicebank_id) || ['ja', 'jp', 'japanese'].includes(lang)))
+    )
+    if (!targetsDiffSinger) {
+      setPredictedF0(null)
+    } else {
+      api.predictedF0?.(props.project.id, props.track.id, true)
+        .then(curve => { if (!cancelled) setPredictedF0(curve && curve.times?.length ? curve : null) })
+        .catch(() => { if (!cancelled) setPredictedF0(null) })
+    }
     const onPredictedUpdated = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId?: string; trackId?: string; payload?: DiffSingerPredictedF0 }>).detail
       if (detail?.projectId === props.project.id && detail?.trackId === props.track?.id && detail?.payload) {
@@ -684,7 +694,17 @@ export default function PianoRoll(props: Props) {
       cancelled = true
       window.removeEventListener('openace:predicted-f0-updated', onPredictedUpdated)
     }
-  }, [props.project.id, trackId, props.track?.type, trackRenderPath, trackRenderRevision])
+  }, [
+    props.project.id,
+    trackId,
+    props.track?.type,
+    props.track?.vocal_engine,
+    props.track?.diffsinger_voicebank_id,
+    props.track?.diffsinger_language,
+    props.track?.language,
+    trackRenderPath,
+    trackRenderRevision,
+  ])
 
   useEffect(() => {
     const wrap = wrapRef.current

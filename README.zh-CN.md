@@ -29,6 +29,11 @@
 | ![FX Panel and Mixer](docs/screenshots/04_fx_room.png) | ![Studio Inspector Drawer](docs/screenshots/05_studio_drawer.png) |
 | 左侧 `296px` 推开式 `FX Panel`（`EQ3`、`VERB`、`EQV`、`COMP`、`DES`、`LIM` + 透视梯形 `Room Effect` 声场舞台）配合 `1:1` 行高同步混音条。 | 按需展开右侧抽屉（`Voice`、`Lyrics`、`AI`、`Library`、`Jobs`、`Export`），日常编曲让主画布保持全屏呼吸感。 |
 
+### v0.5.0 DiffSinger ONNX 精准合成、日语解锁、VoiceMix 与音素边界拖拽
+
+- **OpenUtau DiffSinger ONNX 引擎与按轨路由（`auto` / `diffsinger` / `soulx`）：** 支持目录与 `.zip`/`.ouvb`/`.oudep` 声库/声码器安全导入，动态适配 `linguistic`/`dur`/`pitch`/`variance`/`acoustic.onnx` 真实张量签名与对数基底转换，提供热 ONNX Session 复用（AI Pitch 热预测仅 `0.533 s`，纯 CPU 合成约 `1.3x` 实时率）以及真神经 `Air`/`Tension`/`Energy`/`Falsetto` 表现力驱动；真实 **CHiAKi v1.8.1** 中英日多语种盲听报告见 [docs/diffsinger_v05_validation/REPORT.md](docs/diffsinger_v05_validation/REPORT.md)。
+- **日语（`ja`）解锁、VoiceMix、逐音素拖拽与 Flash v2：** 内置纯 Python 假名/罗马音前端与惰性 `yaml.BaseLoader` 词典缓存；多说话人 DiffSinger 声库支持真 `spk_embed` 加权 **VoiceMix**；钢琴卷帘音符下方新增可开关的内联音素时值微调条（`Phonemes` + `Sync AI Phonemes`）并直传 `acoustic.onnx`；补齐 `.ustx` 曲线偏移与完整 `.svp` 导入器；`ACE Music v1 Flash` 全面接入 Video Composer（≤600s）、Music Enhancer、`abc_prefix` 前缀重绘及 Flash→Demucs→Vocal-to-MIDI 闭环。
+
 ### v0.4.0 真机 GPU 核心歌唱体验与 Flash 曲谱成歌
 
 - **ACE Music v1 Flash 曲谱成歌（`Flash 曲谱成歌`）：** 零 `SheetSage2` 依赖将 OpenACE 人声旋律、歌词、和弦轨、速度/拍号与可选 MIDI 无损导出为 ABC 乐谱，对接用户本地安装的 `acemusic` HTTP 服务（`127.0.0.1:23765–23784`，OpenACE 不夹带模型权重），支持 `48 kHz` 立体声边生成边流式试听、分段重绘（Retake）以及一键导入编排 + `Demucs` 人声/伴奏分轨。16 GB 显存显卡（如 Tesla T4）建议使用 `acemusic service start --staged` 启动以留出分轨余量。
@@ -65,7 +70,8 @@ OpenACE 将 **DAW 界面编辑 / DSP 混音 / 工程互导**（纯 CPU 可用）
 | 多轨编排、钢琴卷帘、歌词、音素编辑、音高/颤音/动态包络 | ✅ 支持 | — | 完整工程编辑、WebAudio 实时回放、撤销/重做与 60FPS 界面 |
 | 混音台（`EQ3`/压缩/限幅/去齿音/人声EQ/Room声场）、Audio Warp、母带/MP4 导出 | ✅ 支持 | — | 本地 DSP、Rubber Band 代理变速变调、EBU R128 `-14.0 LUFS` 与卡拉OK视频导出 |
 | 和弦轨、视频轨、General MIDI 片段、麦克风与 Web MIDI 录音 | ✅ 支持 | — | 和弦轨/MIDI 使用本地建模钢琴实时试听并参与母带导出 |
-| 跨 DAW 格式互导（`.ustx`、`.svp`、`.vpr`、`.ufdata`、`.mid`/`.lrc`、MusicXML） | ✅ 支持 | — | 可在 CPU 端完成调声，再导出至 OpenUtau / SynthV 或有显卡机器渲染 |
+| 跨 DAW 格式互导（`.ustx`、`.svp`、`.vpr`、`.ufdata`、`.mid`/`.lrc`、MusicXML） | ✅ 支持 | — | 可在 CPU 端完成调声，并完整往返 `.ustx` 与 `.svp` 工程 |
+| DiffSinger ONNX 专业歌声合成（中/英/日/粤、AI Pitch、VoiceMix） | ✅ 支持（纯 CPU 可跑） | ⚡ 更快 | 基于 `onnxruntime` 常驻热缓存，纯 CPU 可出声，GPU 可进一步提速 |
 | 语音合成（Piper ONNX）、音频扒谱（pYIN）、本地 ASR 扒词（`faster-whisper`） | ✅ 支持 | ⚡ 可选 | Piper 默认固定 CPU（`use_cuda=False`）直接可用；`faster-whisper` 兼容 CPU/GPU |
 | AI 歌声合成（`SoulX-Singer` SVS）与 AI 翻唱转换（`SoulX-Singer-SVC`） | — | ✅ 必需 | 常驻热推理 Worker（T4 复用纯推理约 `10.2 s`）配合 `VRAMManager` 互斥防爆显存 |
 | 曲谱一键生成完整歌曲（`ACE Music v1 Flash` 本地服务） | — | ⚡ 可选 (8–16GB+) | 对接本地 `acemusic` HTTP 守护进程（16 GB 显卡搭配 Demucs 建议加 `--staged`） |
@@ -95,7 +101,7 @@ OpenACE 仓库中**不包含任何 ACE Studio 商业歌手声库、人物头像�
 | 英语 (`en`) | CMUdict → ARPAbet | ✅ 支持 | 英文音节切分并将元音起点精确对齐至节拍线 |
 | 中英混唱 (`mixed`) | 汉字/英文自动分段（`zh_*` + `en_*`） | ✅ 支持 | 同轨支持中英混合编排，自动标记主导语言预处理元数据 |
 | 粤英混唱 (`mixed-yue`) | 汉字/英文分段（`yue_*` + `en_*`） | ✅ 支持 | 显式选择粤英模式后按粤语音素与英文字典混合发声 |
-| 日语 (`ja`) | — | ❌ 暂不支持 | 当前 SoulX 音素表不含日语，输入会明确返回 HTTP 422 错误，不会敷衍唱成 `"la"` |
+| 日语 (`ja`) | 纯 Python 假名/罗马音 + `dsdict-ja.yaml` | ✅ 支持 (DiffSinger) | `v0.5.0` 起由 OpenUtau DiffSinger ONNX 原生支持（强制切回 `soulx` 仍显式报错） |
 
 ---
 

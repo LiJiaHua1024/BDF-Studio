@@ -4312,12 +4312,14 @@ async def predict_vocal_pitch(project_id: str, track_id: str, request: DiffSinge
 
 
 @app.get("/api/projects/{project_id}/tracks/{track_id}/predicted-f0")
-def get_predicted_f0(project_id: str, track_id: str):
+def get_predicted_f0(project_id: str, track_id: str, optional: bool = False):
     """Return the latest DiffSinger AI predicted pitch curve and phoneme durations for a track."""
     get_project(project_id)
     try:
         return render_service.predicted_f0_payload(project_id, track_id)
     except KeyError as exc:
+        if optional:
+            return None
         raise HTTPException(404, str(exc)) from exc
 
 
@@ -5014,6 +5016,7 @@ async def import_diffsinger_archive(
 
 @app.delete("/api/diffsinger/voicebanks/{voicebank_id:path}")
 def delete_diffsinger_voicebank(voicebank_id: str):
+    render_service.diffsinger_engine.unload()
     try:
         render_service.diffsinger_library.delete_voicebank(voicebank_id)
     except KeyError as exc:
@@ -5026,6 +5029,7 @@ def delete_diffsinger_voicebank(voicebank_id: str):
 
 @app.delete("/api/diffsinger/vocoders/{vocoder_id:path}")
 def delete_diffsinger_vocoder(vocoder_id: str):
+    render_service.diffsinger_engine.unload()
     try:
         render_service.diffsinger_library.delete_vocoder(vocoder_id)
     except KeyError as exc:
