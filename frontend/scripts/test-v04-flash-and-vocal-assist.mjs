@@ -203,3 +203,187 @@ test('v0.4 UI components, PianoRoll opt-in defaults, and zhCN wiring remain inta
   assert.doesNotMatch(legacyStyles, /\.editor-toolbar input\[type="range"\] \{ width:/)
   assert.match(legacyStyles, /\.editor-toolbar input\[type="range"\]:not\(\.oa-slider-native\) \{ width: 66px/)
 })
+
+test('v0.5 Stage 1 Flash expansion UI and zhCN translations are wired', () => {
+  const flashPanel = read('../src/components/FlashScorePanel.tsx')
+  const enhancerPanel = read('../src/components/MusicEnhancerPanel.tsx')
+  const videoMonitor = read('../src/components/VideoMonitor.tsx')
+  const welcomeCard = read('../src/components/FirstRunWelcomeCard.tsx')
+  const app = read('../src/App.tsx')
+  const zhInspector = read('../src/i18n/zhCN/studioInspector.ts')
+  const zhShell = read('../src/i18n/zhCN/shell.ts')
+
+  assert.match(flashPanel, /abc_prefix/)
+  assert.match(flashPanel, /extract_vocal_midi/)
+  assert.match(enhancerPanel, /enhancer-backend/)
+  assert.match(enhancerPanel, /api\.musicEnhance/)
+  assert.match(videoMonitor, /Video composer backend/)
+  assert.match(videoMonitor, /api\.generateVideoComposerMusic/)
+  assert.match(welcomeCard, /onFlashScore/)
+  assert.match(app, /onFlashScore=\{startFirstRunFlash\}/)
+  assert.match(zhInspector, /From ABC prefix/)
+  assert.match(zhInspector, /Extract Vocal → MIDI Track/)
+  assert.match(zhShell, /Flash Score/)
+  assert.match(zhShell, /Video composer backend/)
+})
+
+test('v0.5 Stage 2 DiffSinger UI, Japanese support, AI pitch overlay, and fingerprint parity', () => {
+  const renderPanel = read('../src/components/RenderPanel.tsx')
+  const pianoRoll = read('../src/components/PianoRoll.tsx')
+  const zhInspector = read('../src/i18n/zhCN/studioInspector.ts')
+  const zhEditors = read('../src/i18n/zhCN/editors.ts')
+
+  assert.equal(defaultBeginnerLyric('ja'), 'ら')
+  assert.match(renderPanel, /api\.importDiffSingerArchive/)
+  assert.match(renderPanel, /api\.predictDiffSingerPitch/)
+  assert.match(renderPanel, /Neural Variance \(DiffSinger\)/)
+  assert.match(renderPanel, /Post-render DSP \(SoulX\)/)
+  assert.match(renderPanel, /Japanese \(DiffSinger\)/)
+  assert.match(pianoRoll, /api\.predictedF0/)
+  assert.match(pianoRoll, /openace:predicted-f0-updated/)
+  assert.match(pianoRoll, /Japanese lyrics contain unsupported character/)
+  assert.match(zhInspector, /Vocal engine/)
+  assert.match(zhInspector, /Predict AI Pitch/)
+  assert.match(zhEditors, /Japanese lyrics contain unsupported character/)
+
+  const baseTrack = {
+    id: 't1',
+    name: 'Lead',
+    type: 'vocal',
+    color: '#7c5cff',
+    voice_id: '',
+    reference_voice_path: null,
+    unison_enabled: false,
+    unison_offset_ms: 12,
+    unison_spread: 0.5,
+    unison_voices: [],
+    language: 'zh',
+    notes: [{ id: 'n1', start_ticks: 0, duration_ticks: 480, pitch: 60, lyric: '你', velocity: 90, phonemes: [], pitch_curve: [], techniques: [] }],
+    clips: [],
+    automation: { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] },
+    breaths: [],
+    mute: false,
+    solo: false,
+    volume: 1,
+    pan: 0,
+    render_revision: 0,
+  }
+  const project = { id: 'p1', title: 'Test', bpm: 120, ppq: 480, tempo_map: [], tracks: [baseTrack] }
+  const legacyHash = vocalRenderInputHash(project, baseTrack)
+  const defaultDsHash = vocalRenderInputHash(project, {
+    ...baseTrack,
+    vocal_engine: 'auto',
+    diffsinger_steps: 20,
+    diffsinger_depth: 1.0,
+    diffsinger_language: '',
+  })
+  assert.equal(defaultDsHash, legacyHash)
+
+  const dsHash = vocalRenderInputHash(project, {
+    ...baseTrack,
+    vocal_engine: 'diffsinger',
+    diffsinger_voicebank_id: 'chiaki',
+    diffsinger_steps: 30,
+    diffsinger_depth: 0.3,
+    diffsinger_speaker_mix: { b: 0.3, a: 0.7 },
+    diffsinger_language: 'ja',
+  })
+  assert.notEqual(dsHash, legacyHash)
+})
+
+test('v0.5 Stage 3 VoiceMix UI, PianoRoll phoneme drag, SVP import, and fingerprint invalidation', () => {
+  const renderPanel = read('../src/components/RenderPanel.tsx')
+  const pianoRoll = read('../src/components/PianoRoll.tsx')
+  const automationLane = read('../src/components/AutomationLane.tsx')
+  const apiTs = read('../src/api.ts')
+  const appTsx = read('../src/App.tsx')
+  const transportBar = read('../src/components/TransportBar.tsx')
+  const zhInspector = read('../src/i18n/zhCN/studioInspector.ts')
+  const zhEditors = read('../src/i18n/zhCN/editors.ts')
+  const zhShell = read('../src/i18n/zhCN/shell.ts')
+
+  assert.match(renderPanel, /speakers\.length >= 2/)
+  assert.match(renderPanel, /VoiceMix \(spk_embed\)/)
+  assert.match(renderPanel, /diffsinger_speaker_mix:\s*\{\}/)
+  assert.match(renderPanel, /VoiceMix requires a multi-speaker DiffSinger voicebank/)
+
+  assert.match(pianoRoll, /openace_show_phoneme_strip/)
+  assert.match(pianoRoll, /hitPianoRollPhonemeBoundary/)
+  assert.match(pianoRoll, /api\.applyPredictedPhonemes/)
+  assert.match(pianoRoll, /Sync AI Phonemes/)
+  assert.match(pianoRoll, /ph\.locked = true/)
+
+  assert.match(automationLane, /isDiffSingerTrack/)
+  assert.match(automationLane, /p\.locked = true/)
+
+  assert.match(apiTs, /importSvp/)
+  assert.match(apiTs, /setDiffSingerVoiceMix/)
+  assert.match(apiTs, /applyPredictedPhonemes/)
+  assert.match(apiTs, /updateNotePhonemeTimings/)
+  assert.match(appTsx, /importSvp/)
+  assert.match(appTsx, /\.svp/)
+  assert.match(transportBar, /USTX \/ UFDATA \/ SVP/)
+  assert.match(transportBar, /\.svp/)
+
+  assert.match(zhInspector, /VoiceMix \(spk_embed\)/)
+  assert.match(zhEditors, /Sync AI Phonemes/)
+  assert.match(zhShell, /OpenUtau, UtaFormatix, or Synthesizer V vocal project/)
+
+  const baseTrack = {
+    id: 't1',
+    name: 'Lead',
+    type: 'vocal',
+    color: '#7c5cff',
+    voice_id: '',
+    reference_voice_path: null,
+    unison_enabled: false,
+    unison_offset_ms: 12,
+    unison_spread: 0.5,
+    unison_voices: [],
+    language: 'ja',
+    vocal_engine: 'diffsinger',
+    diffsinger_voicebank_id: 'chiaki',
+    notes: [
+      {
+        id: 'n1',
+        start_ticks: 0,
+        duration_ticks: 480,
+        pitch: 64,
+        lyric: 'さ',
+        velocity: 90,
+        phonemes: [
+          { symbol: 's', start_ms: 0, duration_ms: 90, is_vowel: false, locked: false },
+          { symbol: 'a', start_ms: 90, duration_ms: 410, is_vowel: true, locked: false },
+        ],
+        pitch_curve: [],
+        techniques: [],
+      },
+    ],
+    clips: [],
+    automation: { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] },
+    breaths: [],
+    mute: false,
+    solo: false,
+    volume: 1,
+    pan: 0,
+    render_revision: 0,
+  }
+  const project = { id: 'p1', title: 'Test', bpm: 120, ppq: 480, tempo_map: [], tracks: [baseTrack] }
+  const hBase = vocalRenderInputHash(project, baseTrack)
+  const hMix = vocalRenderInputHash(project, { ...baseTrack, diffsinger_speaker_mix: { a: 0.6, b: 0.4 } })
+  assert.notEqual(hMix, hBase)
+
+  const hPhonemeDragged = vocalRenderInputHash(project, {
+    ...baseTrack,
+    notes: [
+      {
+        ...baseTrack.notes[0],
+        phonemes: [
+          { symbol: 's', start_ms: 0, duration_ms: 60, is_vowel: false, locked: true },
+          { symbol: 'a', start_ms: 60, duration_ms: 440, is_vowel: true, locked: true },
+        ],
+      },
+    ],
+  })
+  assert.notEqual(hPhonemeDragged, hBase)
+})

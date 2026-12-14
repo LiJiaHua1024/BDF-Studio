@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -99,7 +100,21 @@ VOWEL_CHARS = set("aeiouyɯɤəɛʊɔɑʌɪɝɒɐœɵ")
 
 
 def _is_vowel(symbol: str) -> bool:
-    return symbol in {"ʂɻ̩", "sɿ", "m̩", "ŋ̩"} or any(ch in VOWEL_CHARS for ch in symbol)
+    core = symbol.rsplit("/", 1)[-1]
+    return core in {"ʂɻ̩", "sɿ", "m̩", "ŋ̩"} or any(ch in VOWEL_CHARS for ch in core)
+
+
+def track_allows_flexible_phoneme_timing(track) -> bool:
+    """Return whether a vocal track targets DiffSinger flexible phoneme boundaries."""
+    engine = str(getattr(track, "vocal_engine", "auto") or "auto").strip().lower()
+    if engine == "diffsinger":
+        return True
+    if engine == "soulx":
+        return False
+    if str(getattr(track, "diffsinger_voicebank_id", "") or "").strip():
+        return True
+    lang = str(getattr(track, "diffsinger_language", "") or getattr(track, "language", "") or "").strip().lower()
+    return lang in {"ja", "jp", "japanese"}
 
 
 def _is_cjk(char: str) -> bool:
@@ -251,18 +266,203 @@ def english_tokens(text: str) -> list[PhonemeToken]:
     return [PhonemeToken(symbol=s, is_vowel=_is_vowel(s) or s in {"aa", "ae", "ah", "ao", "aw", "ay", "eh", "er", "ey", "ih", "iy", "ow", "oy", "uh", "uw"}) for s in result]
 
 
-def japanese_tokens(text: str) -> list[PhonemeToken]:
-    normalized = text.lower().strip()
-    if not normalized:
+JA_MORA_PHONEMES: dict[str, list[str]] = {
+    **KANA_ROMAJI,
+    "ga": ["g", "a"], "gi": ["g", "i"], "gu": ["g", "ɯ"], "ge": ["g", "e"], "go": ["g", "o"],
+    "za": ["z", "a"], "zi": ["dʑ", "i"], "ji": ["dʑ", "i"], "zu": ["z", "ɯ"], "ze": ["z", "e"], "zo": ["z", "o"],
+    "da": ["d", "a"], "de": ["d", "e"], "do": ["d", "o"],
+    "ba": ["b", "a"], "bi": ["b", "i"], "bu": ["b", "ɯ"], "be": ["b", "e"], "bo": ["b", "o"],
+    "pa": ["p", "a"], "pi": ["p", "i"], "pu": ["p", "ɯ"], "pe": ["p", "e"], "po": ["p", "o"],
+    "va": ["v", "a"], "vi": ["v", "i"], "vu": ["v", "ɯ"], "ve": ["v", "e"], "vo": ["v", "o"],
+    "dya": ["dʑ", "a"], "dyu": ["dʑ", "ɯ"], "dyo": ["dʑ", "o"],
+    "kya": ["k", "j", "a"], "kyu": ["k", "j", "ɯ"], "kyo": ["k", "j", "o"],
+    "gya": ["g", "j", "a"], "gyu": ["g", "j", "ɯ"], "gyo": ["g", "j", "o"],
+    "sha": ["ɕ", "a"], "shu": ["ɕ", "ɯ"], "sho": ["ɕ", "o"], "she": ["ɕ", "e"],
+    "ja": ["dʑ", "a"], "ju": ["dʑ", "ɯ"], "jo": ["dʑ", "o"], "je": ["dʑ", "e"],
+    "cha": ["tɕ", "a"], "chu": ["tɕ", "ɯ"], "cho": ["tɕ", "o"], "che": ["tɕ", "e"],
+    "nya": ["n", "j", "a"], "nyu": ["n", "j", "ɯ"], "nyo": ["n", "j", "o"],
+    "hya": ["ç", "j", "a"], "hyu": ["ç", "j", "ɯ"], "hyo": ["ç", "j", "o"],
+    "bya": ["b", "j", "a"], "byu": ["b", "j", "ɯ"], "byo": ["b", "j", "o"],
+    "pya": ["p", "j", "a"], "pyu": ["p", "j", "ɯ"], "pyo": ["p", "j", "o"],
+    "mya": ["m", "j", "a"], "myu": ["m", "j", "ɯ"], "myo": ["m", "j", "o"],
+    "rya": ["ɾ", "j", "a"], "ryu": ["ɾ", "j", "ɯ"], "ryo": ["ɾ", "j", "o"],
+    "fa": ["ɸ", "a"], "fi": ["ɸ", "i"], "fe": ["ɸ", "e"], "fo": ["ɸ", "o"],
+    "ti": ["t", "i"], "di": ["d", "i"], "tu": ["t", "ɯ"], "du": ["d", "ɯ"],
+    "tsa": ["ts", "a"], "tsi": ["ts", "i"], "tse": ["ts", "e"], "tso": ["ts", "o"],
+    "wi": ["w", "i"], "we": ["w", "e"], "wao": ["w", "o"],
+    "si": ["ɕ", "i"], "hu": ["ɸ", "ɯ"],
+    "cl": ["cl"],
+}
+
+_JA_HIRAGANA_DIGRAPHS: dict[str, str] = {
+    "きゃ": "kya", "きゅ": "kyu", "きょ": "kyo",
+    "ぎゃ": "gya", "ぎゅ": "gyu", "ぎょ": "gyo",
+    "しゃ": "sha", "しゅ": "shu", "しょ": "sho", "しぇ": "she",
+    "じゃ": "ja", "じゅ": "ju", "じょ": "jo", "じぇ": "je",
+    "ちゃ": "cha", "ちゅ": "chu", "ちょ": "cho", "ちぇ": "che",
+    "ぢゃ": "ja", "ぢゅ": "ju", "ぢょ": "jo",
+    "にゃ": "nya", "にゅ": "nyu", "にょ": "nyo",
+    "ひゃ": "hya", "ひゅ": "hyu", "ひょ": "hyo",
+    "びゃ": "bya", "びゅ": "byu", "びょ": "byo",
+    "ぴゃ": "pya", "ぴゅ": "pyu", "ぴょ": "pyo",
+    "みゃ": "mya", "みゅ": "myu", "みょ": "myo",
+    "りゃ": "rya", "りゅ": "ryu", "りょ": "ryo",
+    "ふぁ": "fa", "ふぃ": "fi", "ふぇ": "fe", "ふぉ": "fo",
+    "てぃ": "ti", "でぃ": "di", "とぅ": "tu", "どぅ": "du",
+    "つぁ": "tsa", "つぃ": "tsi", "つぇ": "tse", "つぉ": "tso",
+    "うぃ": "wi", "うぇ": "we", "うぉ": "wo",
+    "ゔぁ": "va", "ゔぃ": "vi", "ゔぇ": "ve", "ゔぉ": "vo",
+}
+
+_JA_HIRAGANA_MONO: dict[str, str] = {
+    "あ": "a", "い": "i", "う": "u", "え": "e", "お": "o",
+    "ぁ": "a", "ぃ": "i", "ぅ": "u", "ぇ": "e", "ぉ": "o",
+    "か": "ka", "き": "ki", "く": "ku", "け": "ke", "こ": "ko",
+    "が": "ga", "ぎ": "gi", "ぐ": "gu", "げ": "ge", "ご": "go",
+    "さ": "sa", "し": "shi", "す": "su", "せ": "se", "そ": "so",
+    "ざ": "za", "じ": "ji", "ず": "zu", "ぜ": "ze", "ぞ": "zo",
+    "た": "ta", "ち": "chi", "つ": "tsu", "て": "te", "と": "to",
+    "だ": "da", "ぢ": "ji", "づ": "zu", "で": "de", "ど": "do",
+    "な": "na", "に": "ni", "ぬ": "nu", "ね": "ne", "の": "no",
+    "は": "ha", "ひ": "hi", "ふ": "fu", "へ": "he", "ほ": "ho",
+    "ば": "ba", "び": "bi", "ぶ": "bu", "べ": "be", "ぼ": "bo",
+    "ぱ": "pa", "ぴ": "pi", "ぷ": "pu", "ぺ": "pe", "ぽ": "po",
+    "ま": "ma", "み": "mi", "む": "mu", "め": "me", "も": "mo",
+    "や": "ya", "ゆ": "yu", "よ": "yo", "ゃ": "ya", "ゅ": "yu", "ょ": "yo",
+    "ら": "ra", "り": "ri", "る": "ru", "れ": "re", "ろ": "ro",
+    "わ": "wa", "ゐ": "i", "ゑ": "e", "を": "wo", "ん": "n",
+    "っ": "cl", "ゔ": "vu",
+}
+
+_JA_TRAILING_VOWEL = {"a": "a", "i": "i", "u": "u", "e": "e", "o": "o"}
+_JA_ROMAJI_KUNREI_ALIAS = {"si": "shi", "ti": "chi", "tu": "tsu", "hu": "fu", "zi": "ji", "di": "ji", "du": "zu", "sya": "sha", "syu": "shu", "syo": "sho", "tya": "cha", "tyu": "chu", "tyo": "cho", "zya": "ja", "zyu": "ju", "zyo": "jo"}
+_JA_ROMAJI_KEYS = sorted(
+    set(JA_MORA_PHONEMES) | set(_JA_ROMAJI_KUNREI_ALIAS) | {"ti", "di", "tu", "du", "wo"},
+    key=len,
+    reverse=True,
+)
+
+
+def _katakana_to_hiragana(text: str) -> str:
+    chars: list[str] = []
+    for ch in text:
+        code = ord(ch)
+        if 0x30A1 <= code <= 0x30F4:
+            chars.append(chr(code - 0x60))
+        elif ch == "ヴ":
+            chars.append("ゔ")
+        else:
+            chars.append(ch)
+    return "".join(chars)
+
+
+def _tokenize_japanese_romaji_word(word: str) -> list[str]:
+    moras: list[str] = []
+    idx = 0
+    length = len(word)
+    while idx < length:
+        if (
+            idx + 1 < length
+            and word[idx] == word[idx + 1]
+            and word[idx] in "bcdfghjklmpqrstvwxz"
+        ):
+            moras.append("cl")
+            idx += 1
+            continue
+        if word[idx] == "n":
+            nxt = word[idx + 1] if idx + 1 < length else ""
+            if not nxt or (nxt not in "aeiouy" and nxt != "'"):
+                moras.append("n")
+                idx += 1
+                continue
+            if nxt == "'":
+                moras.append("n")
+                idx += 2
+                continue
+        matched = None
+        for key in _JA_ROMAJI_KEYS:
+            if key in {"n", "cl"}:
+                continue
+            if word.startswith(key, idx):
+                matched = _JA_ROMAJI_KUNREI_ALIAS.get(key, key)
+                break
+        if matched is None:
+            raise PhonemeError(f"unsupported Japanese lyric segment '{word}'")
+        moras.append(matched)
+        idx += len(key)
+    return moras
+
+
+def japanese_moras(text: str) -> list[str]:
+    """Convert pure Hiragana/Katakana/Romaji Japanese lyrics into normalized romaji morae."""
+    raw = str(text or "").strip()
+    if not raw:
         raise PhonemeError("empty Japanese lyric")
-    pieces = re.findall(r"shi|chi|tsu|ka|ki|ku|ke|ko|sa|su|se|so|ta|te|to|na|ni|nu|ne|no|ha|hi|fu|he|ho|ma|mi|mu|me|mo|ya|yu|yo|ra|ri|ru|re|ro|wa|wo|[aiueon]", normalized)
-    if not pieces or "".join(pieces) != normalized.replace(" ", ""):
-        raise PhonemeError(f"unsupported Japanese romaji lyric '{text}'")
+    cleaned = _katakana_to_hiragana(raw)
+    moras: list[str] = []
+    romaji_buf: list[str] = []
+
+    def _flush_romaji() -> None:
+        if not romaji_buf:
+            return
+        word = "".join(romaji_buf).lower()
+        romaji_buf.clear()
+        moras.extend(_tokenize_japanese_romaji_word(word))
+
+    idx = 0
+    while idx < len(cleaned):
+        ch = cleaned[idx]
+        if ch.isspace() or ch in "，。！？、,.!?・「」『』〜~'":
+            _flush_romaji()
+            idx += 1
+            continue
+        if "a" <= ch.lower() <= "z":
+            romaji_buf.append(ch)
+            idx += 1
+            continue
+        _flush_romaji()
+        if ch == "ー":
+            last_vowel = ""
+            for prev in reversed(moras):
+                if prev in {"cl", "n"}:
+                    continue
+                if prev and prev[-1] in _JA_TRAILING_VOWEL:
+                    last_vowel = prev[-1]
+                    break
+            if not last_vowel:
+                raise PhonemeError(f"Japanese prolonged sound mark 'ー' has no preceding vowel in '{text}'")
+            moras.append(last_vowel)
+            idx += 1
+            continue
+        pair = cleaned[idx:idx + 2]
+        if pair in _JA_HIRAGANA_DIGRAPHS:
+            moras.append(_JA_HIRAGANA_DIGRAPHS[pair])
+            idx += 2
+            continue
+        if ch in _JA_HIRAGANA_MONO:
+            moras.append(_JA_HIRAGANA_MONO[ch])
+            idx += 1
+            continue
+        if _is_cjk(ch):
+            raise PhonemeError(f"Japanese kanji '{ch}' requires hiragana, katakana, or romaji spelling")
+        raise PhonemeError(f"unsupported Japanese lyric character '{ch}' in '{text}'")
+    _flush_romaji()
+    if not moras:
+        raise PhonemeError("empty Japanese lyric")
+    return moras
+
+
+def japanese_tokens(text: str) -> list[PhonemeToken]:
+    """Tokenize pure Hiragana, Katakana, or Romaji Japanese lyrics into phoneme tokens."""
+    moras = japanese_moras(text)
     symbols: list[str] = []
-    for piece in pieces:
-        if piece not in KANA_ROMAJI:
-            raise PhonemeError(f"unsupported Japanese mora '{piece}'")
-        symbols.extend(KANA_ROMAJI[piece])
+    for mora in moras:
+        if mora in JA_MORA_PHONEMES:
+            symbols.extend(JA_MORA_PHONEMES[mora])
+        elif mora == "wo":
+            symbols.append("o")
+        else:
+            raise PhonemeError(f"unsupported Japanese mora '{mora}'")
     return [PhonemeToken(symbol=s, is_vowel=_is_vowel(s)) for s in symbols]
 
 
@@ -451,7 +651,13 @@ def timed_phonemes(tokens: list[PhonemeToken], duration_ms: float) -> list[Phone
     return phonemes
 
 
-def ensure_note_phonemes(note: Note, language: str, duration_ms: float | None = None) -> list[Phoneme]:
+def ensure_note_phonemes(
+    note: Note,
+    language: str,
+    duration_ms: float | None = None,
+    *,
+    require_beat_anchor: bool = True,
+) -> list[Phoneme]:
     """Populate or validate strict phonemes for a note.
 
     Note onset is defined as the first vowel onset. Pre-vowel consonants receive
@@ -466,10 +672,10 @@ def ensure_note_phonemes(note: Note, language: str, duration_ms: float | None = 
             for phoneme in note.phonemes:
                 if _is_vowel(phoneme.symbol):
                     phoneme.is_vowel = True
-        if not any(p.is_vowel for p in note.phonemes):
+        if require_beat_anchor and not any(p.is_vowel for p in note.phonemes):
             raise PhonemeError(f"note '{note.lyric}' has no vowel phoneme")
         validate_phoneme_inventory(note.phonemes)
-        validate_phoneme_timing(note.phonemes)
+        validate_phoneme_timing(note.phonemes, require_beat_anchor=require_beat_anchor)
         return note.phonemes
     tokens = phonemes_for_text(note.lyric, language)
     if duration_ms is None:
@@ -480,7 +686,13 @@ def ensure_note_phonemes(note: Note, language: str, duration_ms: float | None = 
     return note.phonemes
 
 
-def ensure_ordered_note_phonemes(notes: list[Note], language, duration_ms_for_note) -> None:
+def ensure_ordered_note_phonemes(
+    notes: list[Note],
+    language,
+    duration_ms_for_note,
+    *,
+    require_beat_anchor: bool = True,
+) -> None:
     """Validate a monophonic note sequence, deriving melisma continuations truthfully.
 
     A '-' continuation has no new onset or coda. It sustains the final vowel of the
@@ -496,15 +708,34 @@ def ensure_ordered_note_phonemes(notes: list[Note], language, duration_ms_for_no
                 raise PhonemeError("melisma continuation '-' cannot appear before a sung lyric note")
             note.phonemes = timed_phonemes([PhonemeToken(symbol=sustained_vowel, is_vowel=True)], duration_ms_for_note(note))
         elif lyric:
-            ensure_note_phonemes(note, language_for_note(note), duration_ms_for_note(note))
+            ensure_note_phonemes(
+                note,
+                language_for_note(note),
+                duration_ms_for_note(note),
+                require_beat_anchor=require_beat_anchor,
+            )
         vowels = [phoneme for phoneme in note.phonemes if phoneme.is_vowel]
         if vowels:
             sustained_vowel = vowels[-1].symbol
 
 
-def validate_phoneme_timing(phonemes) -> None:
-    """Require contiguous, positive, beat-anchored manual timing."""
+def validate_phoneme_timing(phonemes, *, require_beat_anchor: bool = True) -> None:
+    """Require contiguous, positive, beat-anchored manual timing (or flexible DiffSinger timing)."""
     if not phonemes:
+        return
+    if not require_beat_anchor:
+        if all(float(p.duration_ms) == 0.0 for p in phonemes):
+            return
+        for p in phonemes:
+            if (
+                not math.isfinite(float(p.start_ms))
+                or not math.isfinite(float(p.duration_ms))
+                or float(p.duration_ms) <= 0.0
+            ):
+                raise PhonemeError("phoneme durations must be finite and positive")
+        for left, right in zip(phonemes, phonemes[1:], strict=False):
+            if float(right.start_ms) < float(left.start_ms) - 1.0:
+                raise PhonemeError("phoneme start times must be monotonically non-decreasing")
         return
     first_vowel = next((p for p in phonemes if p.is_vowel), None)
     if first_vowel is None:

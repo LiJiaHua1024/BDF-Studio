@@ -18,7 +18,7 @@ import soundfile as sf
 from pydantic import ValidationError
 
 from openace.core.audio import read_audio
-from openace.core.audio_editing import auto_analyze_clip_on_placement
+from openace.core.audio_editing import auto_analyze_clip_on_placement, vocal_midi_track_from_clip
 from openace.core.audio_file_imports import probe_audio_file
 from openace.core.breath import BreathProcessingResult, apply_breath_events, load_reference_audio
 from openace.core.diagnostics import (
@@ -28,6 +28,8 @@ from openace.core.diagnostics import (
     write_diagnostic,
     write_f0_json,
 )
+from openace.core.diffsinger_library import DiffSingerLibrary
+from openace.core.editing import update_track as update_track_operation
 from openace.core.enhance_replace import (
     apply_enhancement_replacement,
     snapshot_contributing_sources,
@@ -46,6 +48,8 @@ from openace.core.instruments import AI_INSTRUMENTS
 from openace.core.keydetect import detect_audio_key, valid_user_keyscale
 from openace.core.models import (
     AudioClip,
+    Note,
+    Phoneme,
     Project,
     RenderJob,
     RenderJobStatus,
@@ -84,6 +88,13 @@ from openace.core.vocal_rendering import (
     vocal_clip_render_preroll_seconds,
 )
 from openace.core.voice_library import VoiceProfile, premade_voice_profiles
+from openace.engines.acemusic_flash import (
+    AceMusicFlashClient,
+    fit_wav_to_duration,
+)
+from openace.engines.acemusic_flash import (
+    generate_audio_file as generate_flash_audio_file,
+)
 from openace.engines.acestep import (
     ACEStepEngine,
     normalize_complete_track_classes,
@@ -91,6 +102,7 @@ from openace.engines.acestep import (
     normalize_extract_track_name,
     normalize_instrument_track_name,
 )
+from openace.engines.diffsinger import DiffSingerEngine, validate_speaker_mix
 from openace.engines.fixture import (
     FixtureMusicEngine,
     FixtureSpeechEngine,
@@ -104,6 +116,7 @@ from openace.engines.separation import DemucsStemSeparator
 from openace.engines.soulx import SoulXSingerEngine
 from openace.engines.speech import PiperSpeechEngine
 from openace.engines.vram import vram_manager
+from openace.exporters.abc_score import project_to_abc
 from openace.exporters.master import render_master_context_input, render_master_range_input
 
 from .events import event_bus
@@ -524,7 +537,7 @@ def crop_audio_file_to_range(path: Path, start_s: float, end_s: float) -> None:
 
 
 class RenderService:
-    def __init__(self, store: ProjectStore, render_root: Path):
+    def __init__(self, store: ProjectStore, render_root: Path, flash_client: AceMusicFlashClient | None = None):
         self.store = store
         self.render_root = Path(render_root)
         self.render_root.mkdir(parents=True, exist_ok=True)
@@ -539,6 +552,9 @@ class RenderService:
         self._queue_shutdown_sent = False
         self._enqueued_jobs: set[str] = set()
         self._cancel_tokens: dict[str, CancellationToken] = {}
+        self.flash_client = flash_client if flash_client is not None else AceMusicFlashClient()
+        self.diffsinger_library = DiffSingerLibrary(self.render_root.parent)
+        self.diffsinger_engine = DiffSingerEngine(self.diffsinger_library, vram=vram_manager)
         if fixture_enabled():
             self.vocal_engine = FixtureVocalEngine()
             self.music_engine = FixtureMusicEngine()
@@ -1201,7 +1217,15 @@ class RenderService:
         enhance_source_snapshot: dict | None = None,
         sound_loop_ready: bool = False,
         sound_loop_crossfade_ms: float = 0.0,
+        music_backend: str = "auto",
+        auto_extract_vocal_midi: bool = False,
     ) -> RenderJob:
+        if music_backend not in {"auto", "acestep", "flash"}:
+            raise ValueError("music_backend must be auto, acestep, or flash")
+        if music_backend != "auto" and mode not in {RenderMode.TEXT2MUSIC, RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
+            raise ValueError("music_backend applies only to text2music, cover, or music-enhance jobs")
+        if auto_extract_vocal_midi and mode != RenderMode.SEPARATE:
+            raise ValueError("auto_extract_vocal_midi applies only to stem-separation jobs")
         source_start_s = None
         source_end_s = None
         requested_arrangement_start_ticks = arrangement_start_ticks
@@ -1481,8 +1505,9 @@ class RenderService:
             self.store.get(project_id)
             if not caption.strip():
                 raise ValueError("text2music requires a non-empty style caption")
-            if duration_seconds is None or not 1.0 <= float(duration_seconds) <= 180.0:
-                raise ValueError("text2music duration_seconds must be between 1 and 180 seconds")
+            max_text2music_seconds = 600.0 if music_backend == "flash" else 180.0
+            if duration_seconds is None or not 1.0 <= float(duration_seconds) <= max_text2music_seconds:
+                raise ValueError(f"text2music duration_seconds must be between 1 and {int(max_text2music_seconds)} seconds")
             arrangement_start_ticks = max(0, int(requested_arrangement_start_ticks or 0))
             lyrics = str(lyrics or "")
             source_audio = None
@@ -1547,16 +1572,30 @@ class RenderService:
             enhance_key_source=str(enhance_key_source or "") if mode == RenderMode.MUSIC_ENHANCE else "",
             enhance_bpm=int(enhance_bpm or 0) if mode == RenderMode.MUSIC_ENHANCE else 0,
             enhance_source_snapshot=dict(enhance_source_snapshot or {}) if mode == RenderMode.MUSIC_ENHANCE else {},
+            music_backend=music_backend if mode in {RenderMode.TEXT2MUSIC, RenderMode.COVER, RenderMode.MUSIC_ENHANCE} else "auto",
+            auto_extract_vocal_midi=bool(auto_extract_vocal_midi) if mode == RenderMode.SEPARATE else False,
         )
         job.fixture = self.fixture_mode
         if mode == RenderMode.INSTRUMENT_RENDER:
             job.engine = "MIDI-DDSP URMP"
         elif mode in {RenderMode.SVS_SCORE, RenderMode.SVC}:
-            job.engine = self.vocal_engine_name
+            engine_name = self.vocal_engine_name
+            if mode == RenderMode.SVS_SCORE and track_id:
+                try:
+                    proj_for_engine = self.store.get(project_id)
+                    track_for_engine = proj_for_engine.track(track_id)
+                    kind, vb_id = self._resolve_track_vocal_engine(track_for_engine)
+                    if kind == "diffsinger":
+                        engine_name = f"DiffSinger ({vb_id})" if vb_id else "DiffSinger"
+                except (KeyError, ValueError):
+                    pass
+            job.engine = engine_name
         elif mode == RenderMode.SPEECH_GENERATE:
             job.engine = self.speech_engine_name
         elif mode == RenderMode.SEPARATE and not self.fixture_mode:
             job.engine = "Demucs"
+        elif job.music_backend == "flash" and mode in {RenderMode.TEXT2MUSIC, RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
+            job.engine = "ACE Music v1 Flash"
         else:
             job.engine = self.music_engine_name
         with self._state_lock:
@@ -1574,6 +1613,172 @@ class RenderService:
             for name, param in sig.parameters.items()
         )
 
+    def _resolve_track_vocal_engine(self, track: Track) -> tuple[str, str | None]:
+        configured = str(getattr(track, "vocal_engine", "auto") or "auto").strip().lower()
+        vb_id = str(getattr(track, "diffsinger_voicebank_id", "") or "").strip()
+        ds_lang = str(getattr(track, "diffsinger_language", "") or track.language or "").strip().lower()
+        if configured == "diffsinger":
+            return "diffsinger", (vb_id or None)
+        if configured == "soulx":
+            return "soulx", None
+        if vb_id:
+            return "diffsinger", vb_id
+        if not self.fixture_mode and ds_lang in {"ja", "jp", "japanese"}:
+            if self.diffsinger_engine.availability_error(language="ja") is None:
+                return "diffsinger", None
+        return "soulx", None
+
+    def predict_vocal_ai_pitch(
+        self,
+        project_id: str,
+        track_id: str,
+        *,
+        voicebank_id: str = "",
+        steps: int = 12,
+    ) -> dict:
+        project = self.store.get(project_id)
+        track = project.track(track_id)
+        pred = self.diffsinger_engine.predict_pitch_and_duration(
+            project,
+            track,
+            voicebank_id=voicebank_id,
+            steps=steps,
+        )
+        out_dir = self.render_root / project_id
+        out_dir.mkdir(parents=True, exist_ok=True)
+        pred_path = out_dir / f"predicted_f0_{track_id}.json"
+        atomic_write_text(pred_path, json.dumps(pred, ensure_ascii=False))
+        return {**pred, "path": str(pred_path)}
+
+    def predicted_f0_payload(self, project_id: str, track_id: str) -> dict:
+        project = self.store.get(project_id)
+        project.track(track_id)
+        pred_path = self.render_root / project_id / f"predicted_f0_{track_id}.json"
+        if pred_path.is_file():
+            return json.loads(read_text_shared(pred_path, encoding="utf-8"))
+        # Fallback to latest vocal render job with predicted_f0_path for this track
+        for job in sorted(self.jobs.values(), key=lambda j: j.created_at, reverse=True):
+            if job.project_id == project_id and job.track_id == track_id and job.predicted_f0_path:
+                p = Path(job.predicted_f0_path)
+                if p.is_file():
+                    return json.loads(read_text_shared(p, encoding="utf-8"))
+        raise KeyError("no predicted AI pitch available for this track yet")
+
+    def set_diffsinger_voice_mix(
+        self,
+        project_id: str,
+        track_id: str,
+        speaker_mix: dict[str, float],
+    ) -> Track:
+        project = self.store.get(project_id)
+        track = project.track(track_id)
+        if track.type != TrackType.VOCAL:
+            raise ValueError("VoiceMix is only supported on vocal tracks")
+        engine_kind, vb_id = self._resolve_track_vocal_engine(track)
+        if engine_kind != "diffsinger":
+            raise ValueError("VoiceMix is only supported on DiffSinger vocal tracks; SoulX zero-shot voices cannot mix speaker embeddings")
+        lang_hint = getattr(track, "diffsinger_language", "") or track.language
+        vb = self.diffsinger_library.select_voicebank(
+            voicebank_id=vb_id or getattr(track, "diffsinger_voicebank_id", ""),
+            language=lang_hint,
+        )
+        normalized = validate_speaker_mix(vb, speaker_mix)
+        updated = update_track_operation(project, track_id, {"diffsinger_speaker_mix": normalized})
+        self.store.save(project)
+        self._publish_project(project)
+        return updated
+
+    def apply_predicted_phonemes(
+        self,
+        project_id: str,
+        track_id: str,
+        *,
+        voicebank_id: str = "",
+        steps: int = 12,
+        overwrite_locked: bool = False,
+    ) -> dict:
+        pred = self.predict_vocal_ai_pitch(
+            project_id,
+            track_id,
+            voicebank_id=voicebank_id,
+            steps=steps,
+        )
+        by_note: dict[str, list[dict]] = {}
+        for item in pred.get("phoneme_timings") or []:
+            nid = str(item.get("note_id") or "")
+            if nid:
+                by_note.setdefault(nid, []).append(item)
+
+        project = self.store.get(project_id)
+        track = project.track(track_id)
+        updated_notes = 0
+        for note in track.notes:
+            items = by_note.get(note.id)
+            if not items:
+                continue
+            if not overwrite_locked and any(getattr(p, "locked", False) for p in note.phonemes):
+                continue
+            note.phonemes = [
+                Phoneme(
+                    symbol=str(item["symbol"]),
+                    start_ms=float(item.get("relative_start_ms", 0.0)),
+                    duration_ms=max(5.0, float(item.get("duration_ms", 40.0))),
+                    is_vowel=bool(item.get("is_vowel", False)),
+                    locked=False,
+                )
+                for item in items
+            ]
+            updated_notes += 1
+        self.store.save(project)
+        self._publish_project(project)
+        return {
+            "project": project.model_dump(mode="json"),
+            "track": track.model_dump(mode="json"),
+            "updated_notes": updated_notes,
+            "predicted": pred,
+        }
+
+    def update_note_phoneme_timings(
+        self,
+        project_id: str,
+        track_id: str,
+        note_id: str,
+        timings: list[dict],
+        *,
+        lock: bool = True,
+    ) -> Note:
+        project = self.store.get(project_id)
+        track = project.track(track_id)
+        if track.type != TrackType.VOCAL:
+            raise ValueError("Phoneme timings only apply to vocal tracks")
+        note = next((n for n in track.notes if n.id == note_id), None)
+        if note is None:
+            raise KeyError(f"note not found: {note_id}")
+        if not timings:
+            raise ValueError("timings cannot be empty")
+        cleaned: list[Phoneme] = []
+        for item in timings:
+            sym = str(item.get("symbol") or "").strip()
+            if not sym:
+                raise ValueError("phoneme symbol cannot be empty")
+            start_ms = float(item.get("start_ms", 0.0))
+            duration_ms = float(item.get("duration_ms", 0.0))
+            if not math.isfinite(start_ms) or not math.isfinite(duration_ms) or duration_ms < 5.0:
+                raise ValueError("phoneme duration_ms must be finite and >= 5.0 ms")
+            cleaned.append(
+                Phoneme(
+                    symbol=sym,
+                    start_ms=round(start_ms, 3),
+                    duration_ms=round(duration_ms, 3),
+                    is_vowel=bool(item.get("is_vowel", False)),
+                    locked=bool(lock if item.get("locked") is None else item.get("locked")),
+                )
+            )
+        note.phonemes = cleaned
+        self.store.save(project)
+        self._publish_project(project)
+        return note
+
     async def _render_vocal_source(
         self,
         job_id: str,
@@ -1583,7 +1788,7 @@ class RenderService:
         progress=None,
         continuation_seed: dict | None = None,
         keep_preroll_s: float = 0.0,
-    ) -> None:
+    ) -> dict:
         """Render one vocal or independently synthesized unison layers, then mix layers.
 
         ACE does not document its internal unison renderer or exact Offset/Spread
@@ -1591,6 +1796,81 @@ class RenderService:
         uses the explicit bounded mixing approximation documented in core.unison.
         """
         progress_callback = progress or self._progress_callback(job_id)
+        engine_kind, _ = self._resolve_track_vocal_engine(track)
+        if engine_kind == "diffsinger":
+            if not track.unison_enabled:
+                res = await asyncio.to_thread(
+                    self.diffsinger_engine.synthesize,
+                    project,
+                    track,
+                    wav,
+                    target_sample_rate=48000,
+                    cancellation=self.cancellation_token(job_id),
+                    progress=progress_callback,
+                )
+                return {
+                    "engine_kind": "diffsinger",
+                    "engine_name": f"DiffSinger ({res.voicebank_id})",
+                    "voicebank_id": res.voicebank_id,
+                    "vocoder_id": res.vocoder_id,
+                    "expression_mode": res.expression_mode,
+                    "neural_channels": list(res.neural_channels),
+                    "predicted_times": res.predicted_times.tolist(),
+                    "predicted_f0_hz": res.predicted_f0_hz.tolist(),
+                }
+            validate_unison(track)
+            outdir = wav.parent
+            layers = []
+            sample_rates = []
+            count = len(track.unison_voices)
+            last_res = None
+            for index, voice in enumerate(track.unison_voices):
+                self.raise_if_cancelled(job_id)
+                layer_track = track.model_copy(deep=True)
+                layer_track.unison_enabled = False
+                layer_track.unison_voices = []
+                layer_track.voice_id = voice.voice_id
+                layer_track.reference_voice_path = voice.reference_voice_path
+                layer_wav = outdir / f"unison_layer_{index + 1}.wav"
+                base = 0.08 + 0.68 * index / max(1, count)
+                span = 0.68 / max(1, count)
+
+                def layer_progress(prog: float, message: str, *, layer_index=index, base_progress=base, progress_span=span) -> None:
+                    progress_callback(base_progress + max(0.0, min(1.0, prog)) * progress_span, f"unison voice {layer_index + 1}/{count}: {message}")
+
+                last_res = await asyncio.to_thread(
+                    self.diffsinger_engine.synthesize,
+                    project,
+                    layer_track,
+                    layer_wav,
+                    target_sample_rate=48000,
+                    cancellation=self.cancellation_token(job_id),
+                    progress=layer_progress,
+                )
+                audio, sr = await asyncio.to_thread(read_audio, layer_wav)
+                layers.append(audio)
+                sample_rates.append(sr)
+            mixed, sr = await asyncio.to_thread(
+                mix_unison_layers,
+                layers,
+                sample_rates,
+                [voice.gain for voice in track.unison_voices],
+                track.unison_offset_ms,
+                track.unison_spread,
+            )
+            wav.parent.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(sf.write, str(wav), mixed, sr, subtype="PCM_24")
+            return {
+                "engine_kind": "diffsinger",
+                "engine_name": f"DiffSinger ({last_res.voicebank_id})" if last_res else "DiffSinger",
+                "voicebank_id": last_res.voicebank_id if last_res else "",
+                "vocoder_id": last_res.vocoder_id if last_res else "",
+                "expression_mode": last_res.expression_mode if last_res else "neural_variance",
+                "neural_channels": list(last_res.neural_channels) if last_res else [],
+                "predicted_times": last_res.predicted_times.tolist() if last_res else [],
+                "predicted_f0_hz": last_res.predicted_f0_hz.tolist() if last_res else [],
+            }
+
         engine_kwargs: dict[str, object] = {}
         if continuation_seed is not None:
             engine_kwargs["continuation_seed"] = continuation_seed
@@ -1606,7 +1886,12 @@ class RenderService:
                 progress=progress_callback,
                 **engine_kwargs,
             )
-            return
+            return {
+                "engine_kind": "soulx",
+                "engine_name": self.vocal_engine_name,
+                "expression_mode": "post_render_dsp",
+                "neural_channels": [],
+            }
         validate_unison(track)
         outdir = wav.parent
         layers = []
@@ -1651,9 +1936,26 @@ class RenderService:
         )
         wav.parent.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(sf.write, str(wav), mixed, sr, subtype="PCM_24")
+        return {
+            "engine_kind": "soulx",
+            "engine_name": self.vocal_engine_name,
+            "expression_mode": "post_render_dsp",
+            "neural_channels": [],
+        }
 
-    async def _postprocess_vocal_audio(self, project: Project, track: Track, audio: np.ndarray, sample_rate: int, wav: Path, *, write_output: bool = True) -> tuple[np.ndarray, list[str], BreathProcessingResult]:
+    async def _postprocess_vocal_audio(
+        self,
+        project: Project,
+        track: Track,
+        audio: np.ndarray,
+        sample_rate: int,
+        wav: Path,
+        *,
+        write_output: bool = True,
+        skip_dsp_channels: set[str] | None = None,
+    ) -> tuple[np.ndarray, list[str], BreathProcessingResult]:
         """Apply truthful post-render vocal performance processing to one audio file."""
+        skip = {c.lower() for c in (skip_dsp_channels or set())}
         reference_audio, reference_sr = await asyncio.to_thread(load_reference_audio, track.reference_voice_path)
         audio, breath_result = await asyncio.to_thread(
             apply_breath_events,
@@ -1666,10 +1968,22 @@ class RenderService:
         )
         audio, velocity_applied = apply_note_velocity(audio, sample_rate, project, track)
         audio, dynamic_applied = apply_dynamic_envelope(audio, sample_rate, project, track)
-        audio, air_applied = apply_air_envelope(audio, sample_rate, project, track)
-        audio, energy_applied = apply_energy_envelope(audio, sample_rate, project, track)
-        audio, tension_applied = apply_tension_envelope(audio, sample_rate, project, track)
-        audio, falsetto_applied = apply_falsetto_envelope(audio, sample_rate, project, track)
+        if "air" not in skip:
+            audio, air_applied = apply_air_envelope(audio, sample_rate, project, track)
+        else:
+            air_applied = False
+        if "energy" not in skip:
+            audio, energy_applied = apply_energy_envelope(audio, sample_rate, project, track)
+        else:
+            energy_applied = False
+        if "tension" not in skip:
+            audio, tension_applied = apply_tension_envelope(audio, sample_rate, project, track)
+        else:
+            tension_applied = False
+        if "falsetto" not in skip:
+            audio, falsetto_applied = apply_falsetto_envelope(audio, sample_rate, project, track)
+        else:
+            falsetto_applied = False
         applied_lanes = [
             name
             for name, applied in (
@@ -1796,15 +2110,21 @@ class RenderService:
         cache_dir: Path,
         outdir: Path,
         progress,
-    ) -> tuple[Path, bool, list[str], int, int, bool, float]:
+    ) -> tuple[Path, bool, list[str], int, int, bool, float, dict]:
         """Render one clip-local input or reuse its content-addressed postprocessed cache."""
         cache_dir.mkdir(parents=True, exist_ok=True)
-        requested_preroll = vocal_clip_render_preroll_seconds(project, spec) if self._vocal_engine_supports_preroll() else 0.0
-        preroll_ms = int(round(requested_preroll * 1000.0))
         synth_track = self._with_resolved_vocal_reference(spec.track)
+        engine_kind, _ = self._resolve_track_vocal_engine(synth_track)
+        requested_preroll = (
+            vocal_clip_render_preroll_seconds(project, spec)
+            if (engine_kind != "diffsinger" and self._vocal_engine_supports_preroll())
+            else 0.0
+        )
+        preroll_ms = int(round(requested_preroll * 1000.0))
+        engine_cache_tag = "diffsinger" if engine_kind == "diffsinger" else self.vocal_engine_name
         reference_token = self._vocal_reference_cache_token(synth_track)
         cache_key = hashlib.sha256(
-            f"vocal-clip-v4:{self.vocal_engine_name}:pr{preroll_ms}:{spec.fingerprint}:{reference_token}".encode()
+            f"vocal-clip-v4:{engine_cache_tag}:pr{preroll_ms}:{spec.fingerprint}:{reference_token}".encode()
         ).hexdigest()[:32]
         cache_path = cache_dir / f"vocal-clip-v4-{cache_key}.wav"
         metadata_path = cache_dir / f"vocal-clip-v4-{cache_key}.json"
@@ -1813,6 +2133,14 @@ class RenderService:
                 metadata = json.loads(read_text_shared(metadata_path, encoding="utf-8"))
                 breath_applied_count = int(metadata.get("breath_applied") or 0)
                 cached_preroll = float(metadata.get("preroll_seconds") or 0.0)
+                cached_meta = {
+                    "engine_kind": str(metadata.get("engine_kind") or engine_kind),
+                    "engine_name": str(metadata.get("engine_name") or engine_cache_tag),
+                    "expression_mode": str(metadata.get("expression_mode") or "post_render_dsp"),
+                    "neural_channels": list(metadata.get("neural_channels") or []),
+                    "predicted_times": list(metadata.get("predicted_times") or []),
+                    "predicted_f0_hz": list(metadata.get("predicted_f0_hz") or []),
+                }
                 return (
                     cache_path,
                     True,
@@ -1821,11 +2149,12 @@ class RenderService:
                     int(metadata.get("breath_skipped") or 0),
                     bool(metadata.get("breath_donor_available") or breath_applied_count),
                     cached_preroll,
+                    cached_meta,
                 )
             except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
                 pass
         temporary_render = outdir / f"vocal_clip_{spec.clip.id}_{spec.fingerprint[:10]}.wav"
-        await self._render_vocal_source(
+        synth_meta = await self._render_vocal_source(
             job_id,
             spec.project,
             synth_track,
@@ -1838,6 +2167,7 @@ class RenderService:
         audio, sample_rate = await asyncio.to_thread(read_audio, temporary_render)
         if progress:
             progress(0.86, "applying expression and breath post-processing")
+        skip_channels = set(synth_meta.get("neural_channels") or [])
         preroll_samples = int(round(requested_preroll * sample_rate)) if requested_preroll > 0.0 else 0
         if preroll_samples > 0 and len(audio) > preroll_samples:
             preroll_head = np.array(audio[:preroll_samples], dtype=np.float32, copy=True)
@@ -1849,6 +2179,7 @@ class RenderService:
                 sample_rate,
                 temporary_render,
                 write_output=False,
+                skip_dsp_channels=skip_channels,
             )
             if applied_lanes or breath_result.applied:
                 if preroll_head.ndim == 1 and processed_body.ndim == 2:
@@ -1869,6 +2200,7 @@ class RenderService:
                 audio,
                 sample_rate,
                 temporary_render,
+                skip_dsp_channels=skip_channels,
             )
         temporary_cache = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
         await asyncio.to_thread(shutil.copyfile, temporary_render, temporary_cache)
@@ -1880,9 +2212,15 @@ class RenderService:
             "breath_skipped": len(breath_result.skipped),
             "breath_donor_available": bool(breath_result.donor_source),
             "preroll_seconds": requested_preroll,
+            "engine_kind": synth_meta.get("engine_kind", engine_kind),
+            "engine_name": synth_meta.get("engine_name", engine_cache_tag),
+            "expression_mode": synth_meta.get("expression_mode", "post_render_dsp"),
+            "neural_channels": list(synth_meta.get("neural_channels") or []),
+            "predicted_times": list(synth_meta.get("predicted_times") or []),
+            "predicted_f0_hz": list(synth_meta.get("predicted_f0_hz") or []),
         }
         await asyncio.to_thread(atomic_write_text, metadata_path, json.dumps(metadata, sort_keys=True))
-        return cache_path, False, applied_lanes, breath_applied_count, len(breath_result.skipped), bool(breath_result.donor_source), requested_preroll
+        return cache_path, False, applied_lanes, breath_applied_count, len(breath_result.skipped), bool(breath_result.donor_source), requested_preroll, synth_meta
 
     async def run_vocal_render(self, job_id: str) -> RenderJob:
         job = self.jobs[job_id]
@@ -1979,6 +2317,14 @@ class RenderService:
             breath_donor_available = False
             clip_entries: list[tuple[str, int, Path, str, float]] = []
             cache_hits = 0
+            render_synth_meta: dict = {
+                "engine_kind": "soulx",
+                "engine_name": self.vocal_engine_name,
+                "expression_mode": "post_render_dsp",
+                "neural_channels": [],
+            }
+            all_pred_times: list[float] = []
+            all_pred_f0: list[float] = []
             if clip_specs is not None:
                 cache_dir = self.render_root / project.id / "vocal_clip_cache"
                 total = len(clip_specs)
@@ -1992,7 +2338,7 @@ class RenderService:
                     span = 0.68 / max(1, total)
                     clip_progress = self._clip_progress_callback(job_id, spec.clip.id, base, span, f"vocal clip {index + 1}/{total}")
 
-                    path, cache_hit, clip_lanes, clip_breaths, clip_breaths_skipped, clip_breath_donor, clip_preroll_s = await self._render_vocal_clip_cached(
+                    path, cache_hit, clip_lanes, clip_breaths, clip_breaths_skipped, clip_breath_donor, clip_preroll_s, clip_meta = await self._render_vocal_clip_cached(
                         job_id,
                         project,
                         spec,
@@ -2000,6 +2346,11 @@ class RenderService:
                         outdir,
                         clip_progress,
                     )
+                    if clip_meta.get("engine_kind") == "diffsinger":
+                        render_synth_meta = clip_meta
+                        clip_offset_s = float(project.ticks_to_seconds(spec.clip.start_ticks))
+                        all_pred_times.extend(clip_offset_s + float(t) for t in (clip_meta.get("predicted_times") or []))
+                        all_pred_f0.extend(float(f) for f in (clip_meta.get("predicted_f0_hz") or []))
                     cache_hits += 1 if cache_hit else 0
                     self._report_job_clip_progress(
                         job_id,
@@ -2054,7 +2405,7 @@ class RenderService:
             else:
                 self._report_job_progress(job_id, 0.06, f"whole-track vocal render fallback: {clip_fallback_reason}")
                 synth_render_track = self._with_resolved_vocal_reference(render_track)
-                await self._render_vocal_source(job_id, project, synth_render_track, wav)
+                render_synth_meta = await self._render_vocal_source(job_id, project, synth_render_track, wav)
                 self.raise_if_cancelled(job_id)
                 audio, sr = await asyncio.to_thread(read_audio, wav)
                 self._report_job_progress(job_id, 0.84, "applying expression and breath post-processing")
@@ -2064,10 +2415,14 @@ class RenderService:
                     audio,
                     sr,
                     wav,
+                    skip_dsp_channels=set(render_synth_meta.get("neural_channels") or []),
                 )
                 breath_applied = int(whole_breath_result.applied)
                 breath_skipped = len(whole_breath_result.skipped)
                 breath_donor_available = bool(whole_breath_result.donor_source)
+                if render_synth_meta.get("predicted_times"):
+                    all_pred_times = list(render_synth_meta.get("predicted_times") or [])
+                    all_pred_f0 = list(render_synth_meta.get("predicted_f0_hz") or [])
 
             self.raise_if_cancelled(job_id)
             audio, sr = await asyncio.to_thread(read_audio, wav)
@@ -2093,7 +2448,40 @@ class RenderService:
                 acoustic_metrics_path = None
                 if f0_path.exists():
                     f0_path.unlink()
-            provenance = "OPENACE_CI_SYNTH_FIXTURE=1 — ORCHESTRATION TEST AUDIO, NOT MODEL OUTPUT" if self.fixture_mode else self.vocal_engine_name
+            pred_f0_path = outdir / "predicted_f0.json"
+            if all_pred_times and all_pred_f0:
+                await asyncio.to_thread(
+                    write_f0_json,
+                    pred_f0_path,
+                    np.asarray(all_pred_times, dtype=np.float32),
+                    np.asarray(all_pred_f0, dtype=np.float32),
+                )
+                track_pred_path = self.render_root / project.id / f"predicted_f0_{track.id}.json"
+                await asyncio.to_thread(
+                    atomic_write_text,
+                    track_pred_path,
+                    json.dumps({
+                        "voicebank_id": render_synth_meta.get("voicebank_id", ""),
+                        "times": [round(float(t), 5) for t in all_pred_times],
+                        "f0_hz": [round(float(f), 3) for f in all_pred_f0],
+                        "source": "diffsinger_pitch_onnx",
+                    }),
+                )
+                job.predicted_f0_path = str(pred_f0_path)
+            else:
+                job.predicted_f0_path = None
+            job.expression_mode = str(render_synth_meta.get("expression_mode") or "post_render_dsp")
+            if render_synth_meta.get("engine_name"):
+                job.engine = str(render_synth_meta["engine_name"])
+            base_engine_label = (
+                "OPENACE_CI_SYNTH_FIXTURE=1 — ORCHESTRATION TEST AUDIO, NOT MODEL OUTPUT"
+                if self.fixture_mode and render_synth_meta.get("engine_kind") != "diffsinger"
+                else str(render_synth_meta.get("engine_name") or self.vocal_engine_name)
+            )
+            provenance = base_engine_label
+            neural_chans = list(render_synth_meta.get("neural_channels") or [])
+            if neural_chans:
+                provenance += f" + neural variance conditioning ({', '.join(neural_chans)})"
             if track.unison_enabled:
                 provenance += f" + vocal Unison: {len(track.unison_voices)} independently rendered voice layer(s), OpenACE bounded offset/spread mixing approximation (ACE internals undocumented)"
             if clip_specs is not None:
@@ -2366,7 +2754,19 @@ class RenderService:
         snapshot = snapshot_contributing_sources(project, start_ticks, end_ticks)
         return mixture, start_ticks, conditioning, snapshot
 
-    def _create_music_enhancement_job_from_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str, consistency: float | None, mixture: Path, start_ticks: int, conditioning: dict | None = None, snapshot: dict | None = None) -> RenderJob:
+    def _resolve_music_backend(self, mode: RenderMode, requested: str = "auto") -> str:
+        if mode not in {RenderMode.TEXT2MUSIC, RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
+            return "acestep"
+        req = str(requested or "auto").strip().lower()
+        if req == "flash":
+            return "flash"
+        if req == "acestep" or self.fixture_mode:
+            return "acestep"
+        if self.flash_client.discover(force=False):
+            return "flash"
+        return "acestep"
+
+    def _create_music_enhancement_job_from_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str, consistency: float | None, mixture: Path, start_ticks: int, conditioning: dict | None = None, snapshot: dict | None = None, music_backend: str = "auto") -> RenderJob:
         """Create a durable enhancement job for an already rendered mixture."""
         try:
             return self.create_job(
@@ -2384,25 +2784,29 @@ class RenderService:
                 enhance_key_source=(conditioning or {}).get("key_source", ""),
                 enhance_bpm=int((conditioning or {}).get("bpm", 0) or 0),
                 enhance_source_snapshot=snapshot or {},
+                music_backend=music_backend,
             )
         except Exception:
             mixture.unlink(missing_ok=True)
             raise
 
-    def create_music_enhancement_job(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "") -> RenderJob:
+    def create_music_enhancement_job(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "", music_backend: str = "auto") -> RenderJob:
         """Prepare an exact master-selection mixture and create its durable enhancement job."""
         mixture, start_ticks, conditioning, snapshot = self.prepare_music_enhancement_input(project_id, start_s, end_s, caption, lyrics, consistency, key_override)
-        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks, conditioning, snapshot)
+        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks, conditioning, snapshot, music_backend=music_backend)
 
-    async def create_music_enhancement_job_async(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "") -> RenderJob:
+    async def create_music_enhancement_job_async(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "", music_backend: str = "auto") -> RenderJob:
         """Prepare mixture off the event loop, then create its durable enhancement job."""
         mixture, start_ticks, conditioning, snapshot = await asyncio.to_thread(self.prepare_music_enhancement_input, project_id, start_s, end_s, caption, lyrics, consistency, key_override)
-        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks, conditioning, snapshot)
+        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks, conditioning, snapshot, music_backend=music_backend)
 
     async def run_music_generation(self, job_id: str, source_audio: str | None, caption: str, start_s: float = 0.0, end_s: float = -1.0) -> RenderJob:
         job = self.jobs[job_id]
         job.status = RenderJobStatus.RUNNING
-        job.message = f"running {self.speech_engine_name if job.mode == RenderMode.SPEECH_GENERATE else self.music_engine_name}"
+        resolved_backend = self._resolve_music_backend(job.mode, job.music_backend)
+        if resolved_backend == "flash":
+            job.engine = "ACE Music v1 Flash"
+        job.message = f"running {self.speech_engine_name if job.mode == RenderMode.SPEECH_GENERATE else job.engine}"
         job.progress = 0.05
         self._publish_job(job)
         try:
@@ -2500,7 +2904,23 @@ class RenderService:
                 duration_seconds = float(job.duration_seconds or 0.0)
                 if duration_seconds <= 0:
                     raise ValueError("text2music requires a positive duration")
-                await asyncio.to_thread(self.music_engine.text_to_music, wav, caption, duration_seconds, project.bpm, job.lyrics or "[Instrumental]", cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+                if resolved_backend == "flash":
+                    await asyncio.to_thread(
+                        generate_flash_audio_file,
+                        self.flash_client,
+                        wav,
+                        caption=caption,
+                        lyrics=job.lyrics or "[Instrumental]",
+                        duration=duration_seconds,
+                        bpm=project.bpm,
+                        keyscale=None,
+                        vram=vram_manager,
+                        cancellation=self.cancellation_token(job_id),
+                        progress=self._progress_callback(job_id),
+                    )
+                    await asyncio.to_thread(fit_wav_to_duration, wav, duration_seconds)
+                else:
+                    await asyncio.to_thread(self.music_engine.text_to_music, wav, caption, duration_seconds, project.bpm, job.lyrics or "[Instrumental]", cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 self.raise_if_cancelled(job_id)
             else:
                 if not source_audio:
@@ -2519,19 +2939,51 @@ class RenderService:
                     )
                 if job.mode in {RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
                     strength = float(job.cover_strength if job.cover_strength is not None else 1.0)
-                    await asyncio.to_thread(
-                        self.music_engine.cover_generate,
-                        engine_source,
-                        wav,
-                        caption,
-                        cover_strength=1.0 if job.mode == RenderMode.MUSIC_ENHANCE else strength,
-                        lyrics=job.lyrics,
-                        cover_noise_strength=strength if job.mode == RenderMode.MUSIC_ENHANCE else 0.0,
-                        bpm=int(job.enhance_bpm) if job.mode == RenderMode.MUSIC_ENHANCE and job.enhance_bpm else None,
-                        keyscale=str(job.enhance_key or "") if job.mode == RenderMode.MUSIC_ENHANCE else "",
-                        cancellation=self.cancellation_token(job_id),
-                        progress=self._progress_callback(job_id),
-                    )
+                    if resolved_backend == "flash":
+                        score_abc: str | None = None
+                        abc_payload: dict | None = None
+                        if (job.arrangement_start_ticks or 0) == 0:
+                            try:
+                                abc_payload = await asyncio.to_thread(
+                                    project_to_abc,
+                                    project,
+                                    include_chords=True,
+                                    include_ins=False,
+                                )
+                                score_abc = str(abc_payload.get("abc") or "").strip() or None
+                            except ValueError:
+                                score_abc = None
+                        flash_bpm = float(job.enhance_bpm) if job.mode == RenderMode.MUSIC_ENHANCE and job.enhance_bpm else float(project.bpm)
+                        flash_key = str(job.enhance_key or "") if job.mode == RenderMode.MUSIC_ENHANCE else str((abc_payload or {}).get("keyscale") or "")
+                        await asyncio.to_thread(
+                            generate_flash_audio_file,
+                            self.flash_client,
+                            wav,
+                            caption=caption,
+                            lyrics=job.lyrics or "",
+                            score=score_abc,
+                            duration=source_duration_s,
+                            bpm=flash_bpm,
+                            keyscale=flash_key,
+                            vram=vram_manager,
+                            cancellation=self.cancellation_token(job_id),
+                            progress=self._progress_callback(job_id),
+                        )
+                        await asyncio.to_thread(fit_wav_to_duration, wav, source_duration_s)
+                    else:
+                        await asyncio.to_thread(
+                            self.music_engine.cover_generate,
+                            engine_source,
+                            wav,
+                            caption,
+                            cover_strength=1.0 if job.mode == RenderMode.MUSIC_ENHANCE else strength,
+                            lyrics=job.lyrics,
+                            cover_noise_strength=strength if job.mode == RenderMode.MUSIC_ENHANCE else 0.0,
+                            bpm=int(job.enhance_bpm) if job.mode == RenderMode.MUSIC_ENHANCE and job.enhance_bpm else None,
+                            keyscale=str(job.enhance_key or "") if job.mode == RenderMode.MUSIC_ENHANCE else "",
+                            cancellation=self.cancellation_token(job_id),
+                            progress=self._progress_callback(job_id),
+                        )
                 elif job.mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.ADD_LAYER}:
                     repaint_start = job.start_s if job.mode == RenderMode.ADD_LAYER and job.use_full_project_context else None
                     repaint_end = job.end_s if job.mode == RenderMode.ADD_LAYER and job.use_full_project_context else None
@@ -2789,7 +3241,7 @@ class RenderService:
             existing_vocal = next(((track, clip) for track, clip in integrated if clip.label == "Separated vocal"), None)
             existing_accompaniment = next(((track, clip) for track, clip in integrated if clip.label == "Separated instrumental"), None)
             if existing_vocal is not None:
-                vocal_track = existing_vocal[0]
+                vocal_track, separated_vocal_clip = existing_vocal
             else:
                 vocal_track = completion_project.add_track(Track(name=f"Separated vocal — {source_name}", type=TrackType.AUDIO, color="#ff7b9c", created_by_job_id=job.id))
                 separated_vocal_clip = AudioClip(path=str(vocals), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks_from(arrangement_start_ticks, len(vocal_audio) / vocal_sr), label="Separated vocal", created_by_job_id=job.id)
@@ -2820,6 +3272,27 @@ class RenderService:
                 "engine": "explicit CI separation fixture" if self.fixture_mode else "Demucs htdemucs",
             })
             completion_project.metadata["stem_separations"] = separations
+            extracted_midi_track_id = None
+            if job.auto_extract_vocal_midi and separated_vocal_clip is not None:
+                already_extracted = any(
+                    t.type == TrackType.VOCAL and t.created_by_job_id == job.id
+                    for t in completion_project.tracks
+                )
+                if not already_extracted:
+                    self._report_job_progress(job_id, 0.89, "extracting separated vocal to editable MIDI/lyrics")
+                    self.raise_if_cancelled(job_id)
+                    try:
+                        extracted_track, _provenance = await asyncio.to_thread(
+                            vocal_midi_track_from_clip,
+                            completion_project,
+                            separated_vocal_clip,
+                        )
+                        extracted_track.created_by_job_id = job.id
+                        extracted_midi_track_id = extracted_track.id
+                    except ValueError as exc:
+                        logger.info("Skipping auto_extract_vocal_midi for job %s: %s", job.id, exc)
+            if extracted_midi_track_id:
+                separations[-1]["extracted_vocal_track_id"] = extracted_midi_track_id
             self.raise_if_cancelled(job_id)
             self.store.save(completion_project)
             self._publish_project(completion_project)
@@ -2831,7 +3304,11 @@ class RenderService:
             job.diagnostic_path = str(diagnostic)
             job.status = RenderJobStatus.COMPLETED
             job.progress = 1.0
-            job.message = f"completed; added separated vocal/instrumental tracks for {source_name}"
+            job.message = (
+                f"completed; added separated vocal/instrumental tracks and extracted vocal MIDI track for {source_name}"
+                if extracted_midi_track_id
+                else f"completed; added separated vocal/instrumental tracks for {source_name}"
+            )
             job.finished_at = time.time()
         except Exception as exc:
             self._record_job_exception(job, exc)

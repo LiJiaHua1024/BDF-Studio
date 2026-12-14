@@ -9,13 +9,14 @@ from __future__ import annotations
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
 from openace.core.models import Project, new_id
 
 MAX_SCORING_SECONDS = 180.0
+MAX_FLASH_SCORING_SECONDS = 600.0
 SESSIONS_KEY = "video_composer_sessions"
 
 
@@ -90,7 +91,7 @@ def _classification(value: float, low: float, high: float, labels: tuple[str, st
     return labels[1]
 
 
-def analyze_video_motion(path: Path, start_seconds: float, duration_seconds: float) -> dict[str, Any]:
+def analyze_video_motion(path: Path, start_seconds: float, duration_seconds: float, backend: Literal["auto", "acestep", "flash"] = "auto") -> dict[str, Any]:
     """Measure coarse brightness/color/motion signals from sampled video frames.
 
     This is deliberately a signal analysis, not semantic visual understanding. Scene
@@ -100,7 +101,10 @@ def analyze_video_motion(path: Path, start_seconds: float, duration_seconds: flo
         raise ValueError("video media file is missing")
     start = max(0.0, float(start_seconds))
     duration = float(duration_seconds)
-    if not 1.0 <= duration <= MAX_SCORING_SECONDS:
+    max_seconds = MAX_FLASH_SCORING_SECONDS if backend == "flash" else MAX_SCORING_SECONDS
+    if not 1.0 <= duration <= max_seconds:
+        if backend == "flash":
+            raise ValueError("Video Composer Flash scoring supports 1–600 seconds per cue")
         raise ValueError("Video Composer music scoring currently supports 1–180 seconds per cue because the local ACE-Step text2music backend is bounded to 180 seconds")
     command = [
         "ffmpeg", "-v", "error",
@@ -146,7 +150,7 @@ def analyze_video_motion(path: Path, start_seconds: float, duration_seconds: flo
     }
 
 
-def video_composer_range(project: Project, use_loop: bool = False) -> dict[str, Any]:
+def video_composer_range(project: Project, use_loop: bool = False, backend: Literal["auto", "acestep", "flash"] = "auto") -> dict[str, Any]:
     clip = project.video_track.clip
     if clip is None:
         raise ValueError("Video Composer requires an imported video")
@@ -167,9 +171,12 @@ def video_composer_range(project: Project, use_loop: bool = False) -> dict[str, 
     if end_ticks <= clip.start_ticks or start_ticks >= clip_end:
         raise ValueError("selected scoring range does not overlap the video")
     duration_seconds = project.tick_duration_seconds(start_ticks, end_ticks - start_ticks)
+    max_seconds = MAX_FLASH_SCORING_SECONDS if backend == "flash" else MAX_SCORING_SECONDS
     if duration_seconds < 1.0:
         raise ValueError("video scoring range must be at least 1 second")
-    if duration_seconds > MAX_SCORING_SECONDS:
+    if duration_seconds > max_seconds:
+        if backend == "flash":
+            raise ValueError("video scoring range exceeds ACE Music v1 Flash's 600-second limit; score a shorter cue instead of silently truncating")
         raise ValueError("video scoring range exceeds the local ACE-Step 180-second text2music limit; score a shorter cue instead of silently truncating")
     analysis_start_ticks = max(start_ticks, clip.start_ticks)
     analysis_end_ticks = min(end_ticks, clip_end)
@@ -212,15 +219,16 @@ def compose_video_music_caption(user_prompt: str, analysis: dict[str, Any], prio
     )
 
 
-def prepare_video_music_scoring(project: Project, prompt: str, use_loop: bool = False, prior_prompts: list[str] | None = None) -> dict[str, Any]:
+def prepare_video_music_scoring(project: Project, prompt: str, use_loop: bool = False, prior_prompts: list[str] | None = None, backend: Literal["auto", "acestep", "flash"] = "auto") -> dict[str, Any]:
     clip = project.video_track.clip
     if clip is None:
         raise ValueError("Video Composer requires an imported video")
-    scoring_range = video_composer_range(project, use_loop)
+    scoring_range = video_composer_range(project, use_loop, backend=backend)
     analysis = analyze_video_motion(
         Path(clip.path),
         scoring_range["analysis_source_start_seconds"],
         scoring_range["analysis_duration_seconds"],
+        backend=backend,
     )
     caption = compose_video_music_caption(prompt, analysis, prior_prompts)
     return {
@@ -230,6 +238,7 @@ def prepare_video_music_scoring(project: Project, prompt: str, use_loop: bool = 
         "range_label": scoring_range["range_label"],
         "analysis": analysis,
         "partial_video_overlap": scoring_range["partial_video_overlap"],
+        "backend": backend,
     }
 
 
@@ -237,8 +246,10 @@ def record_video_composer_generation(project: Project, session_id: str, prompt: 
     """Append truthful user/assistant chat entries for one queued scoring job."""
     append_video_composer_message(project, session_id, "user", prompt)
     overlap_note = " The scoring range only partially overlaps the video; analysis used the overlapping video portion while the generated clip keeps the exact selected musical range." if prepared["partial_video_overlap"] else ""
+    backend = str(prepared.get("backend") or "auto")
+    backend_label = "ACE Music v1 Flash" if backend == "flash" else ("ACE-Step 1.5" if backend == "acestep" else "ACE Music v1 Flash (if local service running) or ACE-Step")
     assistant_text = (
-        f"Queued a real ACE-Step instrumental music cue for the {prepared['range_label']} "
+        f"Queued a real {backend_label} instrumental music cue for the {prepared['range_label']} "
         f"({prepared['duration_seconds']:.2f}s at tick {prepared['start_ticks']}). "
         "Local analysis measured brightness, color, motion, and large frame discontinuities; "
         "it does not perform semantic frame understanding or third-party sound-effect generation. "

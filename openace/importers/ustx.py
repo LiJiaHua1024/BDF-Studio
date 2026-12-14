@@ -135,24 +135,56 @@ def _import_note(raw, part_position: int, previous_note: Note | None = None) -> 
         pitch_snap_first=snap_first,
         vibrato=_vibrato(raw.get("vibrato")),
     )
-    note.phonemes = [Phoneme(symbol=str(item.get("phoneme", "") or "")) for item in overrides]
+    phonemes_out: list[Phoneme] = []
+    for item in overrides:
+        sym = str(item.get("phoneme", "") or "")
+        if not sym:
+            continue
+        if "offset" in item and item.get("offset") is not None:
+            offset_ms = _floating(item.get("offset"), "phoneme offset")
+            phonemes_out.append(Phoneme(symbol=sym, start_ms=offset_ms, duration_ms=0.0, locked=True))
+        else:
+            phonemes_out.append(Phoneme(symbol=sym))
+    note.phonemes = phonemes_out
     return note
 
 
 def _import_curves(raw_curves, part_position: int) -> dict[str, list[EnvelopePoint]]:
     dynamic: list[EnvelopePoint] = []
     pitch: list[EnvelopePoint] = []
+    air: list[EnvelopePoint] = []
+    tension: list[EnvelopePoint] = []
+    energy: list[EnvelopePoint] = []
+    falsetto: list[EnvelopePoint] = []
     for curve in _array(raw_curves, "curves"):
         curve = _mapping(curve, "curve")
+        abbr = str(curve.get("abbr") or "").strip().lower()
         xs = _array(curve.get("xs"), "curve xs")
         ys = _array(curve.get("ys"), "curve ys")
         for x, y in zip(xs, ys, strict=False):
             ticks = part_position + _integer(x, "curve x")
-            if curve.get("abbr") == "dyn":
-                dynamic.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + _floating(y, "curve y") / 120.0, 0.0, 1.0)))
-            elif curve.get("abbr") == "pitd":
-                pitch.append(EnvelopePoint(ticks=ticks, value=_clamp(_floating(y, "curve y"), -1200.0, 1200.0)))
-    return {"dynamic": dynamic, "pitch_cents": pitch}
+            val_y = _floating(y, "curve y")
+            if abbr == "dyn":
+                dynamic.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + val_y / 120.0, 0.0, 1.0)))
+            elif abbr == "pitd":
+                pitch.append(EnvelopePoint(ticks=ticks, value=_clamp(val_y, -1200.0, 1200.0)))
+            elif abbr in {"brec", "bre"}:
+                air.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + val_y / 200.0, 0.0, 1.0)))
+            elif abbr in {"tenc", "ten"}:
+                tension.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + val_y / 200.0, 0.0, 1.0)))
+            elif abbr == "ene":
+                energy.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + val_y / 200.0, 0.0, 1.0)))
+            elif abbr == "voic":
+                voic = _clamp(val_y, 0.0, 100.0)
+                falsetto.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + (100.0 - voic) / 200.0, 0.0, 1.0)))
+    return {
+        "dynamic": dynamic,
+        "pitch_cents": pitch,
+        "air": air,
+        "tension": tension,
+        "energy": energy,
+        "falsetto": falsetto,
+    }
 
 
 def _resolve_wave_path(ustx_path: Path, relative_path: object) -> str:
@@ -240,9 +272,22 @@ def import_ustx(path: Path, title: str | None = None) -> Project:
             curves = _import_curves(part.get("curves"), position)
             track.automation.dynamic.extend(curves["dynamic"])
             track.automation.pitch_cents.extend(curves["pitch_cents"])
+            track.automation.air.extend(curves["air"])
+            track.automation.tension.extend(curves["tension"])
+            track.automation.energy.extend(curves["energy"])
+            track.automation.falsetto.extend(curves["falsetto"])
         track.notes.sort(key=lambda note: (note.start_ticks, note.pitch))
         track.automation.dynamic.sort(key=lambda point: point.ticks)
         track.automation.pitch_cents.sort(key=lambda point: point.ticks)
+        track.automation.air.sort(key=lambda point: point.ticks)
+        track.automation.tension.sort(key=lambda point: point.ticks)
+        track.automation.energy.sort(key=lambda point: point.ticks)
+        track.automation.falsetto.sort(key=lambda point: point.ticks)
+        all_lyrics = "".join(n.lyric or "" for n in track.notes)
+        has_kana = any("\u3040" <= ch <= "\u30ff" for ch in all_lyrics)
+        has_han = any("\u3400" <= ch <= "\u9fff" for ch in all_lyrics)
+        if has_kana and not has_han:
+            track.language = "ja"
 
         for part in sorted(wave_parts_by_track.get(index, []), key=lambda item: _integer(item.get("position", 0), "wave part position")):
             file_seconds = _floating(part.get("file_duration_ms", 0.0), "wave duration") / 1000.0

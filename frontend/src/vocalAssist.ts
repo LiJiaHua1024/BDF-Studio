@@ -15,6 +15,7 @@ export function midiToNoteLabel(midi: number): string {
 export function defaultBeginnerLyric(language?: string | null): string {
   const normalized = (language || '').trim().toLowerCase()
   if (['en', 'en-us', 'en-gb', 'english'].includes(normalized)) return 'la'
+  if (['ja', 'jp', 'japanese'].includes(normalized)) return 'ら'
   return '啦'
 }
 

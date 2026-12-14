@@ -384,7 +384,7 @@ export default function TransportBar(props: Props) {
     const fileTypes = kind === 'midi'
       ? ['Score files (*.mid;*.midi;*.musicxml;*.xml;*.mxl)']
       : kind === 'ustx'
-        ? ['Vocal project files (*.ustx;*.zip;*.ufdata)']
+        ? ['Vocal project files (*.ustx;*.zip;*.ufdata;*.svp)']
         : ['Audio files (*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.aac;*.aiff;*.aif;*.ape)']
     const dialog = await openDesktopFileDialog({ file_types: fileTypes, allow_multiple: false })
     const selected = dialog?.ok && !dialog.canceled ? dialog.path : ''
@@ -1536,8 +1536,8 @@ export default function TransportBar(props: Props) {
                 <button type="button" role="menuitem" onClick={() => chooseImport('ustx')}>
                   <FileCode2 size={14} className="import-menu-icon" aria-hidden="true" />
                   <div className="import-menu-copy">
-                    <strong>USTX / UFDATA</strong>
-                    <span>{t('OpenUtau or UtaFormatix vocal project')}</span>
+                    <strong>USTX / UFDATA / SVP</strong>
+                    <span>{t('OpenUtau, UtaFormatix, or Synthesizer V vocal project')}</span>
                   </div>
                 </button>
                 <button type="button" role="menuitem" disabled={props.importingAudio} onClick={() => chooseImport('audio')}>
@@ -1552,7 +1552,7 @@ export default function TransportBar(props: Props) {
           )}
           <input ref={midiImportInputRef} className="visually-hidden-file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl" onChange={event => handleImportFile('midi', event)} />
           <input ref={templatePackageInputRef} className="visually-hidden-file template-package-input" type="file" accept=".zip" onChange={handleTemplatePackageFile} />
-          <input ref={ustxImportInputRef} className="visually-hidden-file" type="file" accept=".ustx,.zip,.ufdata" onChange={event => handleImportFile('ustx', event)} />
+          <input ref={ustxImportInputRef} className="visually-hidden-file" type="file" accept=".ustx,.zip,.ufdata,.svp" onChange={event => handleImportFile('ustx', event)} />
           <input ref={audioImportInputRef} className="visually-hidden-file" type="file" accept="audio/*,.wav,.mp3,.flac" disabled={props.importingAudio} onChange={event => handleImportFile('audio', event)} />
         </div>
         <button

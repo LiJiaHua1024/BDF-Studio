@@ -50,6 +50,7 @@ export default function MusicEnhancerPanel(props: Props) {
   const [lyrics, setLyrics] = useState('')
   const [consistency, setConsistency] = useState(0.5)
   const [keyOverride, setKeyOverride] = useState('')
+  const [musicBackend, setMusicBackend] = useState<'auto' | 'acestep' | 'flash'>('acestep')
   const [generating, setGenerating] = useState(false)
   const [committingKey, setCommittingKey] = useState('')
   const [cancelingJobId, setCancelingJobId] = useState('')
@@ -126,7 +127,7 @@ export default function MusicEnhancerPanel(props: Props) {
     setGenerating(true)
     setFormError('')
     try {
-      const job = await api.musicEnhance(props.project.id, { startS: selectionStart, endS: selectionEnd }, caption.trim(), lyrics, consistency, keyOverride.trim())
+      const job = await api.musicEnhance(props.project.id, { startS: selectionStart, endS: selectionEnd }, caption.trim(), lyrics, consistency, keyOverride.trim(), musicBackend)
       props.onJobCreated(job)
     } catch (error) {
       setFormError(responseErrorMessage(error))
@@ -246,6 +247,22 @@ export default function MusicEnhancerPanel(props: Props) {
 
       <section className="add-layer-form-section" aria-label={t('Enhancement settings')}>
         <div className="oa-form-grid enhancer-form-grid">
+          <label htmlFor="enhancer-backend">{t('Enhancement backend')}</label>
+          <div>
+            <select
+              id="enhancer-backend"
+              className="enhancer-key-input"
+              value={musicBackend}
+              onChange={event => setMusicBackend((event.target.value === 'flash' || event.target.value === 'auto') ? event.target.value : 'acestep')}
+            >
+              <option value="acestep">{t('ACE-Step 1.5 (audio cover)')}</option>
+              <option value="flash">{t('ACE Music v1 Flash (ABC / prompt rearrange)')}</option>
+            </select>
+            {musicBackend === 'flash' && (
+              <div className="hint enhancer-analysis-line">{t('Flash re-arranges from your ABC score & style prompt and aligns length to the selection for A/B compare (not raw audio-to-audio).')}</div>
+            )}
+          </div>
+
           <label htmlFor="enhancer-caption">{t('Target style')}</label>
           <div>
             <textarea

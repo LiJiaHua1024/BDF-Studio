@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { AlertTriangle, Sparkles, X } from 'lucide-react'
-import { api, importAudio, importMidi, importMusicXML, importUfdata, importUstx, renderFileUrl } from './api'
+import { api, importAudio, importMidi, importMusicXML, importSvp, importUfdata, importUstx, renderFileUrl } from './api'
 import ArrangementView from './components/ArrangementView'
 import AddLayerPanel from './components/AddLayerPanel'
 import FlashScorePanel from './components/FlashScorePanel'
@@ -1911,6 +1911,20 @@ export default function App() {
 
   const startFirstRunDemo = useCallback(() => {
     void finishFirstRunAction('demo', () => activateNewProject(() => api.createStudioDemo()))
+  }, [activateNewProject, finishFirstRunAction])
+
+  const startFirstRunFlash = useCallback(() => {
+    void (async () => {
+      let ok = false
+      await finishFirstRunAction('flash', async () => {
+        const active = isBlankDefaultProject(projectRef.current)
+          ? projectRef.current
+          : await activateNewProject(() => api.createProject('Untitled OpenACE Project'))
+        if (active) ok = true
+        return active
+      })
+      if (ok) setFlashPanelOpen(true)
+    })()
   }, [activateNewProject, finishFirstRunAction])
 
   const startFirstRunTemplate = useCallback((templateId: string) => {
@@ -4568,10 +4582,11 @@ export default function App() {
             : musicXml ? importMusicXML(file) : importMidi(file))
         }}
         onImportUstx={file => {
+          const svp = /\.svp$/i.test(file.name)
           const ufdata = /\.ufdata$/i.test(file.name)
           void handleImportedProject(isDesktopLocalImport(file)
-            ? api.importDesktopProject({ kind: ufdata ? 'ufdata' : 'ustx', path: file.path }, desktopSessionToken())
-            : ufdata ? importUfdata(file) : importUstx(file))
+            ? api.importDesktopProject({ kind: svp ? 'svp' : ufdata ? 'ufdata' : 'ustx', path: file.path }, desktopSessionToken())
+            : svp ? importSvp(file) : ufdata ? importUfdata(file) : importUstx(file))
         }}
         onImportAudio={handleImportAudio}
         importingAudio={importingAudio}
@@ -5133,6 +5148,7 @@ export default function App() {
         error={firstRunError}
         onBlank={startFirstRunBlank}
         onDemo={startFirstRunDemo}
+        onFlashScore={startFirstRunFlash}
         onTemplate={startFirstRunTemplate}
         onDismiss={completeFirstRunWelcome}
       />

@@ -1,4 +1,4 @@
-import type { AudioClip, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, FlashAbcExport, FlashSessionEvent, FlashStatus, HandoffArtifact, HandoffSettings, HandoffStatus, PluginHostCapabilities, PluginScanResult, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SoulxWorkerStatus, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, DiffSingerPredictedF0, DiffSingerVocoder, DiffSingerVoicebank, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, FlashAbcExport, FlashSessionEvent, FlashStatus, HandoffArtifact, HandoffSettings, HandoffStatus, PluginHostCapabilities, PluginScanResult, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SoulxWorkerStatus, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
@@ -96,7 +96,7 @@ export const api = {
     request<Record<string, any>>(`/api/flash/sessions/${encodeURIComponent(sessionId)}/control`, json({ method: 'POST', body: JSON.stringify({ action }) })),
   retakeFlashSession: (sessionId: string, body: { seconds?: number | null; abc_prefix?: string | null; seed?: number | null }) =>
     request<Record<string, any>>(`/api/flash/sessions/${encodeURIComponent(sessionId)}/retake`, json({ method: 'POST', body: JSON.stringify(body) })),
-  importFlashSession: (projectId: string, sessionId: string, body: { track_name?: string; start_ticks?: number; split_stems?: boolean }) =>
+  importFlashSession: (projectId: string, sessionId: string, body: { track_name?: string; start_ticks?: number; split_stems?: boolean; extract_vocal_midi?: boolean }) =>
     request<{ project: Project; track: Track; clip: AudioClip; media: MediaFile; separation_job: RenderJob | null }>(`/api/projects/${projectId}/flash/sessions/${encodeURIComponent(sessionId)}/import`, json({ method: 'POST', body: JSON.stringify(body) })),
   applyFxChain: (projectId: string, chainId: string, target: string) =>
     request<{ project: Project; effects: EffectInstance[] }>(`/api/projects/${projectId}/apply-fx-chain/${encodeURIComponent(chainId)}`, json({ method: 'POST', body: JSON.stringify({ target }) })),
@@ -213,7 +213,7 @@ export const api = {
   coverGenerate: (projectId: string, sourceAudio: string, caption: string, coverStrength: number, trackId?: string, clipId?: string) => request<RenderJob>(`/api/projects/${projectId}/render/cover`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, caption, cover_strength: coverStrength, track_id: trackId || null, clip_id: clipId || null }) })),
   repaint: (projectId: string, sourceAudio: string, startS: number, endS: number, caption: string, clipId?: string, options?: { lyrics?: string; repaintStrength?: number }) => request<RenderJob>(`/api/projects/${projectId}/render/repaint`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, start_s: startS, end_s: endS, caption, clip_id: clipId || null, lyrics: options?.lyrics || '', repaint_strength: options?.repaintStrength ?? null }) })),
   analyzeMusicEnhancement: (projectId: string, selection: { startS: number; endS: number }) => request<{ bpm: number; key: string; key_confidence: number; key_source: string }>(`/api/projects/${projectId}/render/music-enhance/analyze`, json({ method: 'POST', body: JSON.stringify({ start_s: selection.startS, end_s: selection.endS }) })),
-  musicEnhance: (projectId: string, selection: { startS: number; endS: number }, caption: string, lyrics: string, consistency: number, keyOverride: string) => request<RenderJob>(`/api/projects/${projectId}/render/music-enhance`, json({ method: 'POST', body: JSON.stringify({ start_s: selection.startS, end_s: selection.endS, caption, lyrics, cover_strength: consistency, key_override: keyOverride }) })),
+  musicEnhance: (projectId: string, selection: { startS: number; endS: number }, caption: string, lyrics: string, consistency: number, keyOverride: string, musicBackend: 'auto' | 'acestep' | 'flash' = 'auto') => request<RenderJob>(`/api/projects/${projectId}/render/music-enhance`, json({ method: 'POST', body: JSON.stringify({ start_s: selection.startS, end_s: selection.endS, caption, lyrics, cover_strength: consistency, key_override: keyOverride, music_backend: musicBackend }) })),
   commitEnhancement: (projectId: string, jobId: string, placement: 'new_track' | 'replace') => request<{ job: RenderJob; track: Track; clip: AudioClip; already_committed: boolean; replacement?: Record<string, number> | null }>(`/api/projects/${projectId}/render/music-enhance/${encodeURIComponent(jobId)}/commit`, json({ method: 'POST', body: JSON.stringify({ placement }) })),
   soundGenerate: (projectId: string, selection: { startS: number; endS: number }, prompt: string, options?: { referenceAudio?: string; pitch?: number; loudness?: number; loopReady?: boolean; loopCrossfadeMs?: number }) => request<RenderJob>(`/api/projects/${projectId}/render/sound-generate`, json({ method: 'POST', body: JSON.stringify({ start_s: selection.startS, end_s: selection.endS, caption: prompt, source_audio: options?.referenceAudio || null, sound_pitch_shift: options?.pitch ?? 0, sound_loudness: options?.loudness ?? 1, sound_loop_ready: options?.loopReady ?? false, sound_loop_crossfade_ms: options?.loopCrossfadeMs ?? 0 }) })),
   listSoundPool: (projectId: string) => request<{ entries: SoundPoolEntry[] }>(`/api/projects/${projectId}/sound-pool`),
@@ -244,6 +244,25 @@ export const api = {
   trimVoice: (voiceId: string, startSeconds: number, endSeconds: number) => request<VoiceProfile>(`/api/voices/${voiceId}/trim`, json({ method: 'POST', body: JSON.stringify({ start_seconds: startSeconds, end_seconds: endSeconds }) })),
   updateMediaOrganization: (mediaName: string, patch: { tags?: string[]; folders?: string[]; display_name?: string }) => request<MediaFile>(`/api/media/${encodeURIComponent(mediaName)}/organization`, json({ method: 'PATCH', body: JSON.stringify(patch) })),
   deleteVoice: (voiceId: string, unassign = false) => request<any>(`/api/voices/${voiceId}${unassign ? '?unassign=true' : ''}`, { method: 'DELETE' }),
+  diffsingerStatus: () => request<{ loaded_count: number; loaded_models: string[]; session_hits: number; renders_completed: number; providers: string[]; voicebanks: number; vocoders: number }>('/api/diffsinger/status'),
+  listDiffSingerVoicebanks: () => request<DiffSingerVoicebank[]>('/api/diffsinger/voicebanks'),
+  listDiffSingerVocoders: () => request<DiffSingerVocoder[]>('/api/diffsinger/vocoders'),
+  importDiffSingerPath: (path: string, kind: 'auto' | 'voicebank' | 'vocoder' = 'auto') => request<{ kind: string; install_dir: string; voicebanks: DiffSingerVoicebank[]; vocoders: DiffSingerVocoder[] }>('/api/diffsinger/import', json({ method: 'POST', body: JSON.stringify({ path, kind }) })),
+  importDiffSingerArchive: async (file: File, kind: 'auto' | 'voicebank' | 'vocoder' = 'auto'): Promise<{ kind: string; install_dir: string; voicebanks: DiffSingerVoicebank[]; vocoders: DiffSingerVocoder[] }> => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('kind', kind)
+    const response = await fetch('/api/diffsinger/import-archive', { method: 'POST', body })
+    if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`)
+    return response.json()
+  },
+  deleteDiffSingerVoicebank: (voicebankId: string) => request<{ ok: boolean; voicebank_id: string }>(`/api/diffsinger/voicebanks/${encodeURIComponent(voicebankId)}`, { method: 'DELETE' }),
+  deleteDiffSingerVocoder: (vocoderId: string) => request<{ ok: boolean; vocoder_id: string }>(`/api/diffsinger/vocoders/${encodeURIComponent(vocoderId)}`, { method: 'DELETE' }),
+  predictDiffSingerPitch: (projectId: string, trackId: string, payload?: { voicebank_id?: string; steps?: number }) => request<DiffSingerPredictedF0>(`/api/projects/${projectId}/tracks/${trackId}/predict-pitch`, json({ method: 'POST', body: JSON.stringify(payload || {}) })),
+  predictedF0: (projectId: string, trackId: string, optional = true) => request<DiffSingerPredictedF0 | null>(`/api/projects/${projectId}/tracks/${trackId}/predicted-f0${optional ? '?optional=true' : ''}`),
+  setDiffSingerVoiceMix: (projectId: string, trackId: string, speakerMix: Record<string, number>) => request<Track>(`/api/projects/${projectId}/tracks/${trackId}/diffsinger/voice-mix`, json({ method: 'POST', body: JSON.stringify({ speaker_mix: speakerMix }) })),
+  applyPredictedPhonemes: (projectId: string, trackId: string, payload?: { voicebank_id?: string; steps?: number }) => request<{ project: Project; track: Track; updated_notes: number; predicted: DiffSingerPredictedF0 }>(`/api/projects/${projectId}/tracks/${trackId}/apply-predicted-phonemes`, json({ method: 'POST', body: JSON.stringify(payload || {}) })),
+  updateNotePhonemeTimings: (projectId: string, trackId: string, noteId: string, timings: { symbol: string; start_ms: number; duration_ms: number; is_vowel?: boolean; locked?: boolean | null }[], lock = true) => request<Note>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}/phoneme-timings`, json({ method: 'POST', body: JSON.stringify({ timings, lock }) })),
   listUnisonPresets: () => request<UnisonPreset[]>('/api/unison-presets'),
   saveUnisonPreset: (projectId: string, trackId: string, payload: { name: string; tags: string[]; language: string }) => request<UnisonPreset>(`/api/projects/${projectId}/tracks/${trackId}/unison/presets`, json({ method: 'POST', body: JSON.stringify(payload) })),
   applyUnisonPreset: (projectId: string, trackId: string, presetId: string) => request<{ track: Track; preset: UnisonPreset }>(`/api/projects/${projectId}/tracks/${trackId}/unison/apply-preset`, json({ method: 'POST', body: JSON.stringify({ preset_id: presetId }) })),
@@ -355,7 +374,7 @@ export const api = {
     return `/api/projects/${projectId}/export/${fmt}${query ? `?${query}` : ''}`
   },
   createVideoComposerSession: (projectId: string, title = '') => request<any>(`/api/projects/${projectId}/video-composer/sessions`, json({ method: 'POST', body: JSON.stringify({ title }) })),
-  generateVideoComposerMusic: (projectId: string, sessionId: string, prompt: string, useLoop: boolean) => request<any>(`/api/projects/${projectId}/video-composer/sessions/${sessionId}/generate-music`, json({ method: 'POST', body: JSON.stringify({ prompt, use_loop: useLoop }) })),
+  generateVideoComposerMusic: (projectId: string, sessionId: string, prompt: string, useLoop: boolean, backend: 'auto' | 'acestep' | 'flash' = 'auto') => request<any>(`/api/projects/${projectId}/video-composer/sessions/${sessionId}/generate-music`, json({ method: 'POST', body: JSON.stringify({ prompt, use_loop: useLoop, backend }) })),
   exportVideoUrl: (projectId: string, settings: Record<string, string | number | boolean | undefined>) => {
     const params = new URLSearchParams()
     for (const [key, value] of Object.entries(settings)) {
@@ -419,6 +438,14 @@ export async function importUstx(file: File): Promise<Project> {
   const body = new FormData()
   body.append('file', file)
   const response = await fetch('/api/import/ustx', { method: 'POST', body })
+  if (!response.ok) throw new Error(await response.text())
+  return response.json()
+}
+
+export async function importSvp(file: File): Promise<Project> {
+  const body = new FormData()
+  body.append('file', file)
+  const response = await fetch('/api/import/svp', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }

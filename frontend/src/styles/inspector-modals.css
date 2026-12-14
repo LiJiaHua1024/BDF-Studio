@@ -2058,3 +2058,46 @@
   align-items: center;
   gap: 6px;
 }
+
+.ds-voicemix-box {
+  display: grid;
+  gap: 5px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--oa-border-subtle);
+}
+
+.ds-voicemix-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ds-voicemix-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ds-voicemix-row {
+  display: grid;
+  gap: 3px;
+}
+
+.ds-voicemix-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: #aeb9ca;
+}
+
+.ds-voicemix-meta > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

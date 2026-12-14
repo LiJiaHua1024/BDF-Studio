@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from openace.core.diffsinger_library import DiffSingerLibrary, is_vocoder_compatible
 from openace.core.platform_utils import (
     ffmpeg_install_hint,
     find_nvidia_smi,
@@ -509,6 +510,39 @@ def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -
     ]
 
 
+def _collect_diffsinger_status(data: Path) -> dict[str, Any]:
+    try:
+        lib = DiffSingerLibrary(data_dir=data)
+        vbs = lib.list_voicebanks()
+        vocs = lib.list_vocoders()
+        ready = any(
+            vb.ready and any(is_vocoder_compatible(vb, voc)[0] for voc in vocs)
+            for vb in vbs
+        )
+        return {
+            "ready": ready,
+            "voicebanks_count": len(vbs),
+            "vocoders_count": len(vocs),
+            "voicebanks": [
+                {"id": vb.id, "name": vb.name, "languages": list(vb.languages), "ready": vb.ready}
+                for vb in vbs
+            ],
+            "vocoders": [
+                {"id": voc.id, "name": voc.name, "source": voc.source, "ready": voc.ready}
+                for voc in vocs
+            ],
+        }
+    except Exception as exc:
+        return {
+            "ready": False,
+            "voicebanks_count": 0,
+            "vocoders_count": 0,
+            "voicebanks": [],
+            "vocoders": [],
+            "error": str(exc),
+        }
+
+
 def collect_runtime_diagnostics(
     repo_root: Path | None = None,
     data_dir: Path | None = None,
@@ -600,6 +634,7 @@ def collect_runtime_diagnostics(
         "memory": memory,
         "ffmpeg": ffmpeg,
         "models": models,
+        "diffsinger": _collect_diffsinger_status(data),
         "setup_commands": setup_commands,
         "warnings": warnings,
     }

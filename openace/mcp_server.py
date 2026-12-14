@@ -226,6 +226,7 @@ from openace.exporters.vpr import export_vpr
 from openace.importers.audio import project_from_audio
 from openace.importers.midi import import_midi
 from openace.importers.musicxml import import_musicxml
+from openace.importers.svp import import_svp
 from openace.importers.ufdata import import_ufdata
 from openace.server.render_service import RenderService
 
@@ -1592,8 +1593,8 @@ def create_video_composer_session(project_id: str, title: str = "") -> str:
     return dumps(session)
 
 
-async def video_compose_music(project_id: str, prompt: str, session_id: str = "", use_loop: bool = False, session_title: str = "") -> str:
-    """Score the project video with measurable local visual signals plus real ACE-Step text2music.
+async def video_compose_music(project_id: str, prompt: str, session_id: str = "", use_loop: bool = False, session_title: str = "", backend: str = "auto") -> str:
+    """Score the project video with measurable local visual signals plus real ACE-Step or ACE Music v1 Flash text2music.
 
     This is music-only: OpenACE does not fake proprietary semantic frame understanding or
     third-party sound-effect generation. Pass an existing session_id to refine within that
@@ -1605,13 +1606,14 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
     if session_id and existing_session is None:
         raise KeyError("video composer session not found")
     prior_prompts = [message.get("text", "") for message in (existing_session or {}).get("messages", []) if message.get("role") == "user"]
-    prepared = prepare_video_music_scoring(project, prompt, use_loop, prior_prompts)
+    prepared = prepare_video_music_scoring(project, prompt, use_loop, prior_prompts, backend=backend)
     job = render_service.create_job(
         project_id,
         RenderMode.TEXT2MUSIC,
         caption=prepared["caption"],
         duration_seconds=prepared["duration_seconds"],
         arrangement_start_ticks=prepared["start_ticks"],
+        music_backend=backend,
     )
     session = record_video_composer_generation(project, actual_session_id, prompt, prepared, job.id)
     store.save(project)
@@ -1625,9 +1627,9 @@ def analyze_music_enhancement(project_id: str, start_s: float, end_s: float) -> 
     return dumps(render_service.analyze_music_enhancement_selection(project_id, start_s, end_s))
 
 
-async def music_enhance(project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "") -> str:
-    """Enhance the exact audible master inside an arrangement selection with ACE-Step cover conditioning, project BPM and detected/overridden key injected. Completion is non-mutating; use commit_enhancement to place the result."""
-    job = await render_service.create_music_enhancement_job_async(project_id, start_s, end_s, caption, lyrics, consistency, key_override)
+async def music_enhance(project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "", music_backend: str = "auto") -> str:
+    """Enhance the exact audible master inside an arrangement selection with ACE-Step cover conditioning or ACE Music v1 Flash, project BPM and detected/overridden key injected. Completion is non-mutating; use commit_enhancement to place the result."""
+    job = await render_service.create_music_enhancement_job_async(project_id, start_s, end_s, caption, lyrics, consistency, key_override, music_backend=music_backend)
     result = await render_service.run_music_generation(job.id, job.source_audio, caption, start_s, end_s)
     notify_web(store.get(project_id))
     return dumps(result.model_dump(mode="json"))
@@ -2588,6 +2590,105 @@ def flash_status() -> str:
     return dumps(flash_client.status(force=True))
 
 
+def list_diffsinger_voicebanks() -> str:
+    """List installed OpenUtau DiffSinger ONNX voicebanks, vocoders, and warm session status."""
+    return dumps({
+        "voicebanks": [vb.to_dict() for vb in render_service.diffsinger_library.list_voicebanks()],
+        "vocoders": [voc.to_dict() for voc in render_service.diffsinger_library.list_vocoders()],
+        "status": render_service.diffsinger_engine.status(),
+    })
+
+
+def import_diffsinger_voicebank(path: str, kind: str = "auto") -> str:
+    """Safely import a local OpenUtau DiffSinger voicebank/vocoder folder or .zip/.ouvb/.oudep archive."""
+    if kind not in {"auto", "voicebank", "vocoder"}:
+        raise ValueError("kind must be auto, voicebank, or vocoder")
+    return dumps(render_service.diffsinger_library.import_path(path, kind_hint=kind))
+
+
+def set_track_vocal_engine(
+    project_id: str,
+    track_id: str,
+    vocal_engine: str = "auto",
+    diffsinger_voicebank_id: str = "",
+    diffsinger_vocoder_id: str = "",
+    diffsinger_language: str = "",
+    diffsinger_steps: int | None = None,
+    diffsinger_depth: float | None = None,
+) -> str:
+    """Configure a vocal track's synthesis engine routing (auto/soulx/diffsinger) and DiffSinger parameters."""
+    project = store.get(project_id)
+    patch: dict[str, Any] = {
+        "vocal_engine": vocal_engine,
+        "diffsinger_voicebank_id": diffsinger_voicebank_id,
+        "diffsinger_vocoder_id": diffsinger_vocoder_id,
+        "diffsinger_language": diffsinger_language,
+    }
+    if diffsinger_steps is not None:
+        patch["diffsinger_steps"] = diffsinger_steps
+    if diffsinger_depth is not None:
+        patch["diffsinger_depth"] = diffsinger_depth
+    track = editing.update_track(project, track_id, patch)
+    save_and_notify(project)
+    return dumps(track.model_dump(mode="json"))
+
+
+async def predict_diffsinger_pitch(
+    project_id: str,
+    track_id: str,
+    voicebank_id: str = "",
+    steps: int = 12,
+) -> str:
+    """Run DiffSinger linguistic + duration + pitch ONNX predictors for an AI pitch preview curve."""
+    result = await asyncio.to_thread(
+        render_service.predict_vocal_ai_pitch,
+        project_id,
+        track_id,
+        voicebank_id=voicebank_id,
+        steps=steps,
+    )
+    return dumps(result)
+
+
+def set_diffsinger_voice_mix(
+    project_id: str,
+    track_id: str,
+    speaker_mix: dict[str, float],
+) -> str:
+    """Configure weighted spk_embed VoiceMix weights on a multi-speaker DiffSinger vocal track."""
+    track = render_service.set_diffsinger_voice_mix(project_id, track_id, speaker_mix)
+    notify_web(store.get(project_id))
+    return dumps(track.model_dump(mode="json"))
+
+
+async def apply_diffsinger_predicted_phonemes(
+    project_id: str,
+    track_id: str,
+    voicebank_id: str = "",
+    steps: int = 12,
+    overwrite_locked: bool = False,
+) -> str:
+    """Populate note phonemes from DiffSinger dur.onnx predictions for visual boundary editing."""
+    result = await asyncio.to_thread(
+        render_service.apply_predicted_phonemes,
+        project_id,
+        track_id,
+        voicebank_id=voicebank_id,
+        steps=steps,
+        overwrite_locked=overwrite_locked,
+    )
+    notify_web(store.get(project_id))
+    return dumps(result)
+
+
+def import_svp_project(path: str, title: str | None = None) -> str:
+    """Import a Synthesizer V Studio .svp project with notes, phonemes, vibrato, and expression curves."""
+    project = import_svp(Path(path), title=title)
+    store.save(project)
+    notify_web(project)
+    return dumps(project.model_dump(mode="json"))
+
+
 async def flash_generate_from_score(
     project_id: str,
     caption: str,
@@ -2601,6 +2702,7 @@ async def flash_generate_from_score(
     output_path: str = "",
     import_to_project: bool = False,
     split_stems: bool = False,
+    extract_vocal_midi: bool = False,
 ) -> str:
     """Generate a full 48kHz song with local ACE Music v1 Flash from the project ABC score or prompt."""
     project = store.get(project_id)
@@ -2635,6 +2737,7 @@ async def flash_generate_from_score(
             session_id,
             UPLOADS,
             split_stems=split_stems,
+            extract_vocal_midi=extract_vocal_midi,
         )
         notify_web(imported["project"])
         notify_media(core_media_entry(imported["audio_path"]), "created")
@@ -2647,8 +2750,8 @@ async def flash_generate_from_score(
     return dumps(payload)
 
 
-async def flash_import_session(project_id: str, session_id: str, track_name: str = "", start_ticks: int = 0, split_stems: bool = False) -> str:
-    """Import a completed ACE Music Flash session WAV into an OpenACE accompaniment track and optionally split stems."""
+async def flash_import_session(project_id: str, session_id: str, track_name: str = "", start_ticks: int = 0, split_stems: bool = False, extract_vocal_midi: bool = False) -> str:
+    """Import a completed ACE Music Flash session WAV into an OpenACE accompaniment track and optionally split stems & extract vocal MIDI."""
     imported = import_flash_session_to_project(
         flash_client,
         store,
@@ -2659,6 +2762,7 @@ async def flash_import_session(project_id: str, session_id: str, track_name: str
         track_name=track_name,
         start_ticks=start_ticks,
         split_stems=split_stems,
+        extract_vocal_midi=extract_vocal_midi,
     )
     notify_web(imported["project"])
     notify_media(core_media_entry(imported["audio_path"]), "created")
@@ -2882,6 +2986,13 @@ def build_mcp_server():
     mcp.tool()(flash_status)
     mcp.tool()(flash_generate_from_score)
     mcp.tool()(flash_import_session)
+    mcp.tool()(list_diffsinger_voicebanks)
+    mcp.tool()(import_diffsinger_voicebank)
+    mcp.tool()(set_track_vocal_engine)
+    mcp.tool()(predict_diffsinger_pitch)
+    mcp.tool()(set_diffsinger_voice_mix)
+    mcp.tool()(apply_diffsinger_predicted_phonemes)
+    mcp.tool()(import_svp_project)
     mcp.tool()(system_diagnostics)
     return mcp
 

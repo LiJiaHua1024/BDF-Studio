@@ -106,16 +106,33 @@ def _curve(points, mapper, tick_scale: float) -> dict[str, object]:
 
 def _part_curves(track, tick_scale: float) -> list[dict[str, object]]:
     curves: list[dict[str, object]] = []
-    if track.active_vocal_automation().dynamic:
+    auto = track.active_vocal_automation()
+    if auto.dynamic:
         # OpenACE: normalized 0..1, 0.5 neutral, ±6dB.
         # OpenUtau dyn: decibels * 10 (descriptor range -240..120).
-        curve = _curve(track.active_vocal_automation().dynamic, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 120.0, tick_scale)
+        curve = _curve(auto.dynamic, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 120.0, tick_scale)
         curve["abbr"] = "dyn"
         curves.append(curve)
-    if track.active_vocal_automation().pitch_cents:
+    if auto.pitch_cents:
         # Both systems use cents for pitch deviation.
-        curve = _curve(track.active_vocal_automation().pitch_cents, lambda value: max(-1200.0, min(1200.0, value)), tick_scale)
+        curve = _curve(auto.pitch_cents, lambda value: max(-1200.0, min(1200.0, value)), tick_scale)
         curve["abbr"] = "pitd"
+        curves.append(curve)
+    if auto.air:
+        curve = _curve(auto.air, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 200.0, tick_scale)
+        curve["abbr"] = "brec"
+        curves.append(curve)
+    if auto.tension:
+        curve = _curve(auto.tension, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 200.0, tick_scale)
+        curve["abbr"] = "tenc"
+        curves.append(curve)
+    if auto.energy:
+        curve = _curve(auto.energy, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 200.0, tick_scale)
+        curve["abbr"] = "ene"
+        curves.append(curve)
+    if auto.falsetto:
+        curve = _curve(auto.falsetto, lambda value: 100.0 - max(0.0, (max(0.0, min(1.0, value)) - 0.5) * 200.0), tick_scale)
+        curve["abbr"] = "voic"
         curves.append(curve)
     return curves
 
@@ -174,7 +191,7 @@ def export_ustx(project: Project, output_path: Path) -> Path:
                 # OpenACE voice ids are not OpenUtau singer ids. Only explicit
                 # host-interop mapping may populate these fields; otherwise the
                 # host safely shows Select Singer/default phonemizer.
-                "singer": track.openutau_singer,
+                "singer": track.openutau_singer or track.diffsinger_voicebank_id,
                 "phonemizer": track.openutau_phonemizer or "OpenUtau.Core.DefaultPhonemizer",
                 "mute": track.mute,
                 "solo": track.solo,
@@ -214,7 +231,11 @@ def export_ustx(project: Project, output_path: Path) -> Path:
                 "tuning": 0,
                 "phoneme_expressions": [],
                 "phoneme_overrides": [
-                    {"index": i, "phoneme": ph.symbol}
+                    (
+                        {"index": i, "phoneme": ph.symbol, "offset": round(ph.start_ms, 2)}
+                        if ph.locked and abs(ph.start_ms) > 1e-6
+                        else {"index": i, "phoneme": ph.symbol}
+                    )
                     for i, ph in enumerate(note.phonemes)
                     if ph.symbol
                 ],

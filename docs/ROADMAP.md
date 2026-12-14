@@ -2,6 +2,7 @@
 
 - **文档日期**：2026-12-14
 - **当前基线**：
+  - `v0.5.0`（OpenUtau DiffSinger ONNX 精准 SVS / 日语前端 / AI Pitch / 真神经表现力 / VoiceMix / 钢琴卷帘音素拖拽 / `.ustx` & `.svp` 互通 + `ACE Music v1 Flash` v2 全场景扩展）已完成实现并通过真实 CHiAKi v1.8.1 CPU 多语种盲听验证（[docs/diffsinger_v05_validation/REPORT.md](diffsinger_v05_validation/REPORT.md)）。
   - `v0.4.0`（Track A `ACE Music v1 Flash` 本地 ABC 曲谱成曲工作流 + Track B `SoulX-Singer` 常驻 GPU 热引擎与默认歌唱体验重构）已通过物理 NVIDIA Tesla T4 实机验证与多模态盲听确认（[docs/gpu_v04_validation/REPORT.md](gpu_v04_validation/REPORT.md)）。
   - `v0.3.0`（`M1–M6` 全量里程碑：原生桌面化、发音/和声/快捷键、Bus/Freeze/响度/对象吸附、Video 变换与 MV 模板、VST3/AU 托管、外部 DAW 交接与 MIDI Clock、以及 60+ 项可靠性与严格 Schema 加固）已完成收尾并合入 `main`。
   - 前置基线 `v0.2.1`（commit `acab38c`）已覆盖 Windows DWM 深色标题栏及 Windows 一键安装器环境/NumPy ABI 修复。
@@ -161,22 +162,21 @@
 
 ---
 
-### Phase 2：`v0.5.0`（P1/P2 · 突破精准 SVS 能力上限）
+### Phase 2：`v0.5.0`（已完成实机声库验证与发布 — 精准 SVS 与 Flash v2 破局）
 
-> **目标**：补齐“专业编曲人/调教用户”在固定声库、毫秒级音素、真实可编辑 AI 音高曲线与神经表现力控制上与官方 ACE Studio 之间的代际鸿沟。
+> **达成情况**：已于 2026-12-14 完成 Stage 1–4 全部功能落地并通过真实开源 **CHiAKi v1.8.1** DiffSinger ONNX 声库 CPU 合成（中/英/日三语 + 真神经表现力盲听确认，[docs/diffsinger_v05_validation/REPORT.md](diffsinger_v05_validation/REPORT.md)）。
 
 1. **接入 `DiffSinger` 作为专业 SVS 主力引擎（与 `SoulX-Singer` 并列双核心）**
-   - 支持加载开源/OpenUtau 生态的高品质专用棚录声库（`.onnx` / OpenUtau DiffSinger 声库格式，覆盖中/英/日三语）。
-   - 利用 DiffSinger **1–3 秒级**句渲染速度、音素级精细边界控制、原生可预测可导出可微调的 **AI Pitch 曲线**，以及真正的**神经声学表现力参数（气声/张力/性别/音区过渡）**，让 OpenACE 的 Pitch/Air/Tension/Falsetto 编辑面板真正与底层声学推理打通，不再停留在纯后处理 DSP。
-2. **SVS 引擎路由清晰化**
-   - `DiffSinger`：主打固定虚拟歌手声库、高清晰度多语种（含日语）、专业逐字调音、极速交互重绘；
-   - `SoulX-Singer`：主打 10 秒任意干声零样本音色克隆 & SVC 翻唱变声；
-   - `ACE Music v1 Flash`：主打编曲级乐谱成曲、全曲混音 demo 与伴奏生成。
+   - 已落地 `DiffSingerLibrary`（目录 / `.zip` / `.ouvb` / `.oudep` 安全导入）、`DiffSingerEngine`（热 ONNX Session 缓存、`VRAMManager` 互斥卸载、`mel_base` 动态转换、0-D/1-D 张量适配）、纯 Python 日语 (`ja`) 前端、按语种惰性 `yaml.BaseLoader` 词典缓存（38 语种首载由 `~18s` 降至 `0.57s`）、`Predict AI Pitch` 预测曲线叠加（热预测 `0.533 s`）、真神经 `Air`/`Tension`/`Energy`/`Falsetto` 控制、多说话人 `spk_embed` VoiceMix、钢琴卷帘逐音素边界可视化拖拽及 `.ustx`/`.svp` 全双向互导。
+2. **`ACE Music v1 Flash` v2 全场景打通 & 引擎路由清晰化**
+   - `DiffSinger`（ONNX，支持 CPU/GPU）：主打固定虚拟歌手声库、高清晰度中/英/日/粤多语种、逐音素边界拖拽与真神经表现力、VoiceMix；
+   - `SoulX-Singer`（热 GPU Worker）：保留 10 秒零样本音色克隆 & SVC 翻唱变声与严格 0 ms 节拍锚定；
+   - `ACE Music v1 Flash`（本地 HTTP Daemon）：扩展至 Video Composer（最高 `600 s`）、Music Enhancer / Cover、`abc_prefix` 局部重绘、Flash → Demucs → Vocal-to-MIDI 闭环及新手引导卡快捷入口。
 
-#### Phase 2 验收门禁（v0.5.0 Verification Gates）
-- **DiffSinger 真实声库闭环测试**：真实加载至少 1 套合规开源 DiffSinger 声库完成歌词→音素边界→AI Pitch 生成→可手动拖拽重绘再合成→44.1/48 kHz 导出；单乐句合成耗时目标 `< 3 s`；AI Pitch 与真气声/张力曲线改写经声学 F0/频谱指标与人耳双验证有效。
+#### Phase 2 验收门禁结果（v0.5.0 Verification Gates — PASSED）
+- **CHiAKi v1.8.1 真实声库闭环与多模态试听**：在纯 CPU `onnxruntime 1.32.0` 上实测中文 (`10.0¢`)、日语 (`10.0¢`)、英语 (`RTF 1.483`) 与 Neural Air/Tension 对照组（`RTF 1.305`、`session_hits=16`、`+107.7 Hz` 质心差异）；AI Pitch 热预测耗时 `0.533 s`。
 
 ---
 
 ## 5. 推进顺序建议
-- `v0.3.0`（已完成 `M1–M6` 与路线图合入）→ `v0.4.0` 优先完成 **Track A（Flash + ABC，立竿见影改变用户第一印象）** 与 **Track B（SoulX 热引擎 + 声源/体验重构）** → `v0.5.0` 再攻 **DiffSinger** 底层硬实力。
+- `v0.3.0`（已完成）→ `v0.4.0`（已完成 Flash + SoulX 热引擎）→ **`v0.5.0`（已完成 DiffSinger ONNX + 日语 + VoiceMix + 音素拖拽 + Flash v2）**。

@@ -14,6 +14,8 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
+import numpy as np
+import soundfile as sf
 
 from openace.core.audio_editing import auto_analyze_long_clip_tempo
 from openace.core.audio_file_imports import probe_audio_file
@@ -526,6 +528,66 @@ def start_flash_project_session(
     }
 
 
+def generate_audio_file(
+    client: AceMusicFlashClient,
+    output_path: Path,
+    *,
+    caption: str,
+    lyrics: str = "",
+    score: str | None = None,
+    duration: float | None = None,
+    bpm: float | None = None,
+    keyscale: str | None = None,
+    timesignature: int | None = None,
+    seed: int | None = None,
+    vram=None,
+    cancellation=None,
+    progress=None,
+) -> dict[str, Any]:
+    """Synchronously wake local Flash, run a generation session, and download WAV output."""
+    client.wake(vram=vram)
+    if progress is not None:
+        progress(0.12, "starting ACE Music v1 Flash session")
+    session = client.create_session(
+        caption=caption,
+        lyrics=lyrics,
+        score=score,
+        abc=True if score is not None else False,
+        duration=duration,
+        seed=seed,
+        bpm=bpm,
+        keyscale=keyscale,
+        timesignature=timesignature,
+        streaming=True,
+    )
+    session_id = str(session.get("session_id") or session.get("id") or "")
+    if not session_id:
+        raise FlashUnavailableError("ACE Music Flash did not return a session id")
+    completed = client.wait_and_download(
+        session_id,
+        output_path,
+        fmt="wav",
+        cancellation=cancellation,
+        progress=progress,
+    )
+    return {"session": session, "session_id": session_id, **completed}
+
+
+def fit_wav_to_duration(wav_path: Path, target_seconds: float) -> Path:
+    """Trim or zero-pad a generated WAV to exact target duration for sample-aligned A/B compare."""
+    data, sr = sf.read(str(wav_path), dtype="float32", always_2d=True)
+    target_frames = max(1, int(round(float(target_seconds) * int(sr))))
+    if len(data) > target_frames:
+        data = data[:target_frames].copy()
+        fade = min(len(data), max(1, int(round(0.01 * sr))))
+        data[-fade:, :] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, None]
+    elif len(data) < target_frames:
+        pad = np.zeros((target_frames - len(data), data.shape[1]), dtype=np.float32)
+        data = np.concatenate([data, pad], axis=0)
+    sf.write(str(wav_path), data, int(sr), subtype="PCM_24")
+    return wav_path
+
+
 def import_flash_session_to_project(
     client: AceMusicFlashClient,
     store,
@@ -537,6 +599,7 @@ def import_flash_session_to_project(
     track_name: str = "",
     start_ticks: int = 0,
     split_stems: bool = False,
+    extract_vocal_midi: bool = False,
 ) -> dict[str, Any]:
     """Download a completed Flash session WAV into UPLOADS and place it on a track."""
     project = store.get(project_id)
@@ -559,13 +622,15 @@ def import_flash_session_to_project(
         track.clips.sort(key=lambda item: item.start_ticks)
         store.save(project)
         sep_job = None
-        if split_stems:
+        should_split = bool(split_stems) or bool(extract_vocal_midi)
+        if should_split:
             sep_job = render_service.create_job(
                 project.id,
                 RenderMode.SEPARATE,
                 track.id,
                 source_audio=str(dest),
                 clip_id=clip.id,
+                auto_extract_vocal_midi=bool(extract_vocal_midi),
             )
     except Exception:
         dest.unlink(missing_ok=True)

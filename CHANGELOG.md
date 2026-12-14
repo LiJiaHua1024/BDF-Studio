@@ -2,6 +2,24 @@
 
 All notable changes to OpenACE are documented in this file.
 
+## [0.5.0] - 2026-12-14
+
+Precision OpenUtau **DiffSinger ONNX** singing engine, Japanese (`ja`) vocal synthesis, real AI Pitch prediction, true neural variance conditioning, multi-speaker `spk_embed` **VoiceMix**, inline Piano Roll phoneme boundary drag, full `.ustx`/`.svp` round-trip interoperability, and `ACE Music v1 Flash` v2 workflow expansion ([docs/diffsinger_v05_validation/REPORT.md](docs/diffsinger_v05_validation/REPORT.md)).
+
+### Highlights
+- **Stage 1 — `ACE Music v1 Flash` v2 Expansion (`openace/core/video_composer.py`, `openace/server/render_service.py`, `FlashScorePanel`)**:
+  - Wired local `ACE Music v1 Flash` into **Video Composer** (scoring up to `600 s`) and **Music Enhancer / Cover** (with `fit_wav_to_duration` sample-exact duration matching), added `abc_prefix` section retake in `FlashScorePanel`, built the one-click `Flash → Demucs → Vocal-to-MIDI` extraction loop (`extract_vocal_midi`), and added a `Flash Score` shortcut on `FirstRunWelcomeCard`.
+- **Stage 2 — OpenUtau DiffSinger ONNX SVS, Japanese (`ja`), AI Pitch & Neural Variance (`openace/engines/diffsinger.py`, `diffsinger_phonemes.py`, `openace/core/diffsinger_library.py`)**:
+  - Implemented `DiffSingerLibrary` scanning directories and safe ZIP/OUBV/OUDEP archives (`.zip`, `.ouvb`, `.oudep` with Zip-Slip & symlink checks), verifying upstream OpenUtau `dsconfig.yaml`, `linguistic`/`dur`/`pitch`/`variance`/`acoustic.onnx`, and `nsf_hifigan` (`vocoder.yaml`) tensor signatures, 0-D scalar vs 1-D vector packing, and dynamic `mel_base` (`10` vs `e`) conversion.
+  - Added warm ORT session caching (`VRAMManager` cross-engine eviction), pure-Python Hiragana/Katakana/Romaji Japanese (`ja`) G2P unlocking native Japanese singing, lazy `yaml.BaseLoader` per-language `dsdict-*.yaml` caching (cutting 38-language CHiAKi load from `~18 s` to `0.57 s`), `cmudict`-first English ARPAbet G2P, track-level engine routing (`auto` / `diffsinger` / `soulx`), Piano Roll `Predict AI Pitch` curve overlay (`0.533 s` warm), and true neural `Air` / `Tension` / `Energy` / `Falsetto` variance conditioning explicitly distinguished from SoulX post-render DSP.
+  - Validated on real open **CHiAKi v1.8.1** + `chiaki_vocoder_2026.12.1.oudep` on CPU (`onnxruntime 1.32.0`) across Mandarin (`zh`), Japanese (`ja`), English (`en`, `RTF 1.483`), and Neutral-vs-Neural `Air`/`Tension` expressive rendering (`RTF 1.305`, `+107.7 Hz` chest tension centroid shift) with direct multimodal listening verification.
+- **Stage 3 — Multi-Speaker VoiceMix, Piano Roll Phoneme Drag & `.ustx`/`.svp` Interop (`openace/importers/svp.py`, `PianoRoll.tsx`, `RenderPanel.tsx`)**:
+  - Added weighted `spk_embed` **VoiceMix** strictly for multi-speaker (`>= 2`) DiffSinger voicebanks (`validate_speaker_mix`, sliders/Equal/Reset/Solo UI, HTTP 422 rejection on single-speaker/SoulX/unknown speakers).
+  - Added inline visual per-phoneme timing strips directly below vocal notes in `PianoRoll` + `Sync AI Phonemes` (`apply-predicted-phonemes`), unlocked consonant→vowel dragging in `AutomationLane` on DiffSinger tracks, separated flexible DiffSinger phoneme timing validation (`track_allows_flexible_phoneme_timing`) from SoulX's strict `0 ms` beat-anchor gate, and fed dragged `durations` back into `acoustic.onnx`.
+  - Expanded `.ustx` export/import with DiffSinger variance curves (`brec`/`tenc`/`ene`/`voic`), locked `phoneme_overrides.offset`, `singer` fallback, and Japanese kana detection; added full `.svp` project importer (`openace/importers/svp.py`) supporting tempos, meters, blicks, vibrato, locked `attributes.dur`, expression curves, REST/CLI/MCP/Frontend upload & desktop import, plus cross-engine full-chain verification.
+- **Stage 4 — Release Hardening**:
+  - Enforced Windows UTF-8 / multi-encoding byte decoding (`diffsinger_library.py`), ORT session handle unload before voicebank/vocoder deletion, zero-404 optional `predicted-f0` polling for `smoke-e2e`, full REST `StrictRequestModel` and Python↔TS render fingerprint parity.
+
 ## [0.4.0] - 2026-12-14
 
 Core vocal-experience & `ACE Music v1 Flash` release validated end-to-end on physical NVIDIA Tesla T4 GPU ([docs/gpu_v04_validation/REPORT.md](docs/gpu_v04_validation/REPORT.md)): lossless ABC Score-to-Song integration with live `48 kHz` stereo streaming preview, SoulX-Singer persistent warm GPU worker (77% repeat speedup & clean VRAM zero-retention unloading), and beginner-friendly vocal tuning/polish workflows.

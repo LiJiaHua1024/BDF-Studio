@@ -225,6 +225,7 @@ from openace.exporters.vpr import export_vpr
 from openace.importers.audio import project_from_audio
 from openace.importers.midi import import_midi
 from openace.importers.musicxml import import_musicxml
+from openace.importers.svp import import_svp
 from openace.importers.ufdata import import_ufdata
 from openace.server.render_service import RenderService
 
@@ -978,7 +979,19 @@ def cmd_import_audio(args) -> None:
 def cmd_add_track(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    track = project.add_track(Track(name=args.name, type=TrackType(args.type), language=args.language))
+    track = project.add_track(
+        Track(
+            name=args.name,
+            type=TrackType(args.type),
+            language=args.language,
+            vocal_engine=getattr(args, "vocal_engine", "auto"),
+            diffsinger_voicebank_id=getattr(args, "diffsinger_voicebank_id", ""),
+            diffsinger_vocoder_id=getattr(args, "diffsinger_vocoder_id", ""),
+            diffsinger_language=getattr(args, "diffsinger_language", ""),
+            diffsinger_steps=getattr(args, "diffsinger_steps", 20),
+            diffsinger_depth=getattr(args, "diffsinger_depth", 1.0),
+        )
+    )
     save_and_notify(store, project)
     emit(track.model_dump(mode="json"))
 
@@ -986,7 +999,19 @@ def cmd_add_track(args) -> None:
 def cmd_update_track(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    track = editing.update_track(project, args.track, json_payload(args.patch_json))
+    patch = json_payload(args.patch_json) if getattr(args, "patch_json", None) else {}
+    for flag, field in (
+        ("vocal_engine", "vocal_engine"),
+        ("diffsinger_voicebank_id", "diffsinger_voicebank_id"),
+        ("diffsinger_vocoder_id", "diffsinger_vocoder_id"),
+        ("diffsinger_language", "diffsinger_language"),
+        ("diffsinger_steps", "diffsinger_steps"),
+        ("diffsinger_depth", "diffsinger_depth"),
+    ):
+        val = getattr(args, flag, None)
+        if val is not None:
+            patch[field] = val
+    track = editing.update_track(project, args.track, patch)
     save_and_notify(store, project)
     emit(track.model_dump(mode="json"))
 
@@ -1468,13 +1493,14 @@ def cmd_video_compose(args) -> None:
     if args.session_id and existing_session is None:
         raise KeyError("video composer session not found")
     prior_prompts = [message.get("text", "") for message in (existing_session or {}).get("messages", []) if message.get("role") == "user"]
-    prepared = prepare_video_music_scoring(project, args.prompt, args.use_loop, prior_prompts)
+    prepared = prepare_video_music_scoring(project, args.prompt, args.use_loop, prior_prompts, args.backend)
     job = service.create_job(
         project.id,
         RenderMode.TEXT2MUSIC,
         caption=prepared["caption"],
         duration_seconds=prepared["duration_seconds"],
         arrangement_start_ticks=prepared["start_ticks"],
+        music_backend=args.backend,
     )
     session = record_video_composer_generation(project, session_id, args.prompt, prepared, job.id)
     store.save(project)
@@ -1490,7 +1516,7 @@ def cmd_analyze_music_enhancement(args) -> None:
 
 def cmd_music_enhance(args) -> None:
     store, service = services()
-    job = service.create_music_enhancement_job(args.project, args.start, args.end, args.caption, args.lyrics, args.consistency, args.key)
+    job = service.create_music_enhancement_job(args.project, args.start, args.end, args.caption, args.lyrics, args.consistency, args.key, music_backend=args.music_backend)
     result = asyncio.run(service.run_music_generation(job.id, job.source_audio, args.caption, args.start, args.end))
     notify_web(store.get(args.project))
     emit(result.model_dump(mode="json"))
@@ -2526,8 +2552,60 @@ def cmd_import_ufdata(args) -> None:
     emit(project.model_dump(mode="json"))
 
 
+def cmd_import_svp(args) -> None:
+    store, _ = services()
+    project = import_svp(Path(args.path), title=args.title)
+    save_and_notify(store, project)
+    emit(project.model_dump(mode="json"))
+
+
 def cmd_system_diagnostics(_args) -> None:
     emit(collect_runtime_diagnostics(data_dir=DATA))
+
+
+def cmd_diffsinger(args) -> None:
+    _store, service = services()
+    action = args.diffsinger_action
+    if action == "list":
+        emit({
+            "voicebanks": [vb.to_dict() for vb in service.diffsinger_library.list_voicebanks()],
+            "vocoders": [voc.to_dict() for voc in service.diffsinger_library.list_vocoders()],
+            "status": service.diffsinger_engine.status(),
+        })
+        return
+    if action == "import":
+        emit(service.diffsinger_library.import_path(args.path, kind_hint=args.kind))
+        return
+    if action == "predict-pitch":
+        emit(
+            service.predict_vocal_ai_pitch(
+                args.project,
+                args.track,
+                voicebank_id=args.voicebank_id,
+                steps=args.steps,
+            )
+        )
+        return
+    if action == "apply-phonemes":
+        result = service.apply_predicted_phonemes(
+            args.project,
+            args.track,
+            voicebank_id=args.voicebank_id,
+            steps=args.steps,
+        )
+        notify_web(_store.get(args.project))
+        emit(result)
+        return
+    if action == "voice-mix":
+        track = service.set_diffsinger_voice_mix(
+            args.project,
+            args.track,
+            json_payload(args.mix_json),
+        )
+        notify_web(_store.get(args.project))
+        emit(track.model_dump(mode="json"))
+        return
+    raise ValueError(f"unsupported diffsinger action: {action}")
 
 
 def cmd_export_abc(args) -> None:
@@ -2589,6 +2667,7 @@ def cmd_flash(args) -> None:
                 DATA / "uploads",
                 track_name=args.track_name or "",
                 split_stems=bool(args.split_stems),
+                extract_vocal_midi=bool(args.extract_vocal_midi),
             )
             save_and_notify(store, imported["project"])
             notify_media(core_media_entry(imported["audio_path"]), "created")
@@ -2763,13 +2842,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--name", required=True)
     p.add_argument("--language", default="zh")
     p.add_argument("--type", choices=[item.value for item in TrackType], default=TrackType.VOCAL.value)
+    p.add_argument("--vocal-engine", choices=["auto", "soulx", "diffsinger"], default="auto")
+    p.add_argument("--diffsinger-voicebank-id", default="")
+    p.add_argument("--diffsinger-vocoder-id", default="")
+    p.add_argument("--diffsinger-language", default="")
+    p.add_argument("--diffsinger-steps", type=int, default=20)
+    p.add_argument("--diffsinger-depth", type=float, default=1.0)
     p.set_defaults(func=cmd_add_track)
-
 
     p = sub.add_parser("update-track")
     p.add_argument("project")
     p.add_argument("track")
-    p.add_argument("patch_json")
+    p.add_argument("patch_json", nargs="?", default="{}")
+    p.add_argument("--vocal-engine", choices=["auto", "soulx", "diffsinger"], default=None)
+    p.add_argument("--diffsinger-voicebank-id", default=None)
+    p.add_argument("--diffsinger-vocoder-id", default=None)
+    p.add_argument("--diffsinger-language", default=None)
+    p.add_argument("--diffsinger-steps", type=int, default=None)
+    p.add_argument("--diffsinger-depth", type=float, default=None)
     p.set_defaults(func=cmd_update_track)
 
     p = sub.add_parser("create-bus")
@@ -3102,6 +3192,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session-id", default="", help="existing Video Composer session to continue; omitted creates a new session")
     p.add_argument("--session-title", default="", help="title when creating a new session")
     p.add_argument("--use-loop", action="store_true", help="score the saved loop/time range instead of the full video")
+    p.add_argument("--backend", choices=["auto", "acestep", "flash"], default="auto", help="scoring backend: auto prefers running local Flash, or choose acestep/flash explicitly")
     p.set_defaults(func=cmd_video_compose)
 
     p = sub.add_parser("analyze-music-enhancement")
@@ -3118,6 +3209,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lyrics", default="", help="optional target lyrics; blank remains instrumental")
     p.add_argument("--consistency", type=float, default=None, help="consistency with selection mapped to ACE-Step cover strength, 0-1")
     p.add_argument("--key", default="", help="optional key override such as 'C major' or 'F# minor'; blank uses real chroma detection when confident")
+    p.add_argument("--music-backend", choices=["auto", "acestep", "flash"], default="auto", help="generation backend (acestep cover or local Flash score/prompt)")
     p.set_defaults(func=cmd_music_enhance)
 
     p = sub.add_parser("commit-enhancement")
@@ -3712,6 +3804,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--title")
     p.set_defaults(func=cmd_import_ufdata)
 
+    p = sub.add_parser("import-svp")
+    p.add_argument("path")
+    p.add_argument("--title")
+    p.set_defaults(func=cmd_import_svp)
+
     p = sub.add_parser("handoff", help="configure and use the external DAW handoff directory")
     handoff_sub = p.add_subparsers(dest="handoff_action", required=True)
     hp = handoff_sub.add_parser("status")
@@ -3792,10 +3889,38 @@ def build_parser() -> argparse.ArgumentParser:
     fp.add_argument("--import", dest="import_to_project", action="store_true")
     fp.add_argument("--track-name", default="")
     fp.add_argument("--split-stems", action="store_true")
+    fp.add_argument("--extract-vocal-midi", action="store_true")
     fp.set_defaults(func=cmd_flash)
 
     p = sub.add_parser("system-diagnostics", help="inspect host GPU, memory, FFmpeg, and model readiness")
     p.set_defaults(func=cmd_system_diagnostics)
+
+    p = sub.add_parser("diffsinger", help="manage OpenUtau DiffSinger ONNX voicebanks, vocoders, and AI pitch prediction")
+    ds_sub = p.add_subparsers(dest="diffsinger_action", required=True)
+    dp = ds_sub.add_parser("list")
+    dp.set_defaults(func=cmd_diffsinger)
+    dp = ds_sub.add_parser("import")
+    dp.add_argument("path")
+    dp.add_argument("--kind", choices=["auto", "voicebank", "vocoder"], default="auto")
+    dp.set_defaults(func=cmd_diffsinger)
+    dp = ds_sub.add_parser("predict-pitch")
+    dp.add_argument("project")
+    dp.add_argument("track")
+    dp.add_argument("--voicebank-id", default="")
+    dp.add_argument("--steps", type=int, default=12)
+    dp.set_defaults(func=cmd_diffsinger)
+    dp = ds_sub.add_parser("apply-phonemes")
+    dp.add_argument("project")
+    dp.add_argument("track")
+    dp.add_argument("--voicebank-id", default="")
+    dp.add_argument("--steps", type=int, default=12)
+    dp.set_defaults(func=cmd_diffsinger)
+    dp = ds_sub.add_parser("voice-mix")
+    dp.add_argument("project")
+    dp.add_argument("track")
+    dp.add_argument("--mix-json", required=True)
+    dp.set_defaults(func=cmd_diffsinger)
+
     return parser
 
 
