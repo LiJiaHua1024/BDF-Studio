@@ -300,13 +300,25 @@ def list_media(root: Path) -> list[dict[str, Any]]:
 def projects_using_media(store: ProjectStore, path: Path) -> list[str]:
     target = str(path.resolve())
     users = []
+    unreadable = []
     for summary in store.list():
+        if summary.get("corrupt") or summary.get("openable") is False:
+            unreadable.append(str(summary.get("id") or "unknown"))
+            continue
         try:
             project = store.get(summary["id"])
         except Exception:
+            unreadable.append(str(summary.get("id") or "unknown"))
             continue
         if any(str(Path(clip.path).resolve()) == target for track in project.tracks for clip in track.clips):
             users.append(project.id)
+    if unreadable:
+        shown = ", ".join(unreadable[:3])
+        extra = "" if len(unreadable) <= 3 else f" and {len(unreadable) - 3} more"
+        raise ValueError(
+            f"cannot verify media usage because {len(unreadable)} project file(s) are unreadable ({shown}{extra}); "
+            "repair or explicitly delete the unreadable project before deleting media"
+        )
     return users
 
 

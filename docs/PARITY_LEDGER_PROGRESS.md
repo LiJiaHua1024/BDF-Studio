@@ -1136,6 +1136,28 @@ M1–M5 implementation milestones are now represented in the matrix/ledger with 
 
 **Remaining truth boundary.** This item closes the vocal-render committed/canceled contradiction. Other AI render modes have their own completion code paths and are not claimed fixed by this item merely because they share a similar architectural shape; they remain part of the continuing dimension-7 audit. Cancellation remains cooperative rather than a hard kill of in-process Python work.
 
+## M6-064 completion evidence — media deletion now fails closed when project usage is unknowable (2026-12-14)
+
+**Failure-first evidence.** The focused contract failed identically on every supported mutation surface before repair: the shared core deleted the media without error, REST returned **200** instead of the required **409**, MCP raised no error, and CLI exited **0** with a success payload. In each case the only project document was malformed, meaning arrangement usage was unknowable rather than proven absent.
+
+**Implemented fix.** The shared media-library usage scan now treats unreadable/corrupt project summaries or load failures as an unsafe unknown. It raises an actionable `ValueError` before deletion, naming the bounded number/example ids of unreadable project files and instructing the user to repair or explicitly delete those projects first. FastAPI no longer keeps a divergent silent-skip copy of the scan; it uses the shared core scan and maps this safety failure to HTTP 409. CLI and MCP inherit the same core failure. No attempt is made to guess references from malformed JSON bytes, and no project/media bytes are mutated by the check itself.
+
+**Validation.** Focused core/REST/CLI/MCP contracts passed **4/4**: deletion is blocked while the unreadable project exists, media bytes remain intact, and REST deletion succeeds normally after the malformed project document is explicitly removed. Concentrated backend regression across media-delete safety, media agent operations, media bin, media organization agents, project corruption recovery, project organization, CLI project inspection, and MCP stdio/HTTP passed **34/34**. Full `ruff check openace scripts tests` passed and `git diff --check` is clean. No frontend product code changed; browser evidence is therefore not claimed for this backend-only safety invariant.
+
+**Remaining truth boundary.** This is deliberately conservative protection, not proof that the corrupt project actually references the media. While any unreadable project exists, media deletion can be blocked even for media that is in fact unused; the explicit recovery path is to repair or delete the unreadable project document first. Cross-process concurrent project mutation remains the separately documented larger transaction-manager boundary.
+
+## M6-064 implementation specification — unreadable projects weaken media-delete protection (2026-12-14)
+
+**Dimension.** M6 dimension 2: project management, media-library trust, crash recovery, and conflict protection.
+
+**Observed defect.** Media deletion protects files referenced by arrangement clips, but the usage scan silently skips unreadable/corrupt projects. If the only evidence that a media file is referenced lives inside such a project, REST/CLI/MCP cannot know whether deletion is safe; nevertheless the file is deleted. This can turn a recoverable project-file problem into unrecoverable missing source media.
+
+**Expected bounded behavior.** If any project document is unreadable, media usage is unknown rather than empty. REST, CLI, and MCP media deletion must fail conservatively with an actionable error telling the user to repair or explicitly delete the unreadable project first, and must leave the media bytes untouched. Once no unreadable project remains, normal in-use 409/ValueError behavior and unused-media deletion remain unchanged.
+
+**Failing-first evidence plan.** Add core/REST/CLI/MCP contracts with one valid media file and one malformed project document that cannot be scanned. Before repair deletion succeeds and removes the media. After repair every surface fails before deletion, the media remains, and deleting the unreadable project document restores normal deletion behavior.
+
+**Fix / validation / rollback.** Make the shared media-library usage scan treat unreadable projects as an unsafe unknown, and route REST through the same core scan instead of maintaining a divergent copy. Do not attempt speculative substring recovery from corrupt JSON and do not block other project/media operations. Validate focused contracts plus media-agent, template/project-organization, corruption recovery, CLI/MCP regression, Ruff, diff hygiene, frontend gates if product frontend changes (otherwise documented as backend-only), and artifact cleanliness. Rollback is the media-library/server/test/ledger diff.
+
 ## M6-063 completion evidence — corrupt project files remain visible, non-openable, and non-destructive (2026-12-14)
 
 **Failure-first evidence.** The backend contract initially showed the malformed project completely absent from `ProjectStore.list()` (`0` corrupt entries) and absent from `GET /api/projects` (`row is None`). After corrupt-summary backend visibility was added but before frontend recovery adaptation, the production-browser contract timed out waiting for `.title-input`: startup still treated the corrupt entry as the project to open and never reached the valid fallback UI. A strengthened browser contract then proved the misleading first-run wizard still appeared over the recovery state (`count 1 != 0`). A final API mutation contract proved PUT/duplicate-style paths could still raise raw `CorruptProjectError` rather than controlled 422.

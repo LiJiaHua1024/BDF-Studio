@@ -127,6 +127,7 @@ from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
 from openace.core.media_library import (
     delete_smart_collection,
     load_smart_collections,
+    projects_using_media,
     upsert_smart_collection,
 )
 from openace.core.media_library import (
@@ -4743,19 +4744,6 @@ def media_entry(path: Path) -> dict[str, Any]:
     return entry
 
 
-def media_file_in_use(path: Path) -> list[str]:
-    target = str(path.resolve())
-    users = []
-    for summary in store.list():
-        try:
-            candidate = store.get(summary["id"])
-        except Exception:
-            continue
-        if any(str(Path(clip.path).resolve()) == target for track in candidate.tracks for clip in track.clips):
-            users.append(candidate.id)
-    return users
-
-
 def publish_media_library(action: str, media: dict[str, Any]) -> None:
     event_bus.publish("media_library", {"action": action, "media": media})
 
@@ -4823,7 +4811,10 @@ def update_media_organization(media_name: str, request: MediaOrganizationRequest
 def delete_media_file(media_name: str):
     path = media_path_for(media_name)
     entry = media_entry(path)
-    users = media_file_in_use(path)
+    try:
+        users = projects_using_media(store, path)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     if users:
         raise HTTPException(409, f"media file is used by arrangement clips in {len(users)} project(s); remove those clips before deleting it")
     delete_audio_source_and_orphaned_decode_cache(path, UPLOADS, UPLOADS.parent / "decoded_audio")
