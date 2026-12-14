@@ -1,0 +1,624 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, CheckCircle2, Download, ExternalLink, Pause, Play, RefreshCw, Scissors, Sparkles, Square, Zap } from 'lucide-react'
+import { api } from '../api'
+import { useI18n } from '../i18n'
+import type { FlashAbcExport, FlashStatus, Project, RenderJob } from '../types'
+import { decodeFlashPcmF32Stereo, MAX_FLASH_PROMPT_CHARS, validateFlashForm } from '../vocalAssist'
+import { DawCheckbox, DawModal, DawSelect } from './daw'
+
+interface Props {
+  open: boolean
+  project: Project
+  playheadTicks: number
+  onClose(): void
+  onJobCreated(job: RenderJob): void
+}
+
+const FLASH_STYLE_PRESETS = [
+  {
+    key: 'Pop Mandarin Ballad',
+    caption: 'Mandarin pop ballad, warm piano, lush strings, heartfelt lead vocal, clean studio mix',
+  },
+  {
+    key: 'City Pop Groove',
+    caption: 'Uplifting city pop, glossy synths, funky electric bass, crisp drums, bright lead vocal',
+  },
+  {
+    key: 'Acoustic Folk',
+    caption: 'Intimate acoustic folk, fingerstyle steel guitar, gentle brush drums, warm natural vocal',
+  },
+  {
+    key: 'Electronic Synth',
+    caption: 'Modern electropop, atmospheric pads, tight punchy beat, soaring chorus vocal',
+  },
+]
+
+function responseErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error)
+  const match = raw.match(/^\d+:\s*(.*)$/s)
+  if (!match) return raw
+  try {
+    const parsed = JSON.parse(match[1])
+    return String(parsed.detail || parsed.error || raw)
+  } catch {
+    return match[1] || raw
+  }
+}
+
+export default function FlashScorePanel(props: Props) {
+  const { t } = useI18n()
+  const [status, setStatus] = useState<FlashStatus | null>(null)
+  const [statusLoading, setStatusLoading] = useState(false)
+  const [waking, setWaking] = useState(false)
+  const [mode, setMode] = useState<'score' | 'prompt'>('score')
+  const [caption, setCaption] = useState(FLASH_STYLE_PRESETS[0].caption)
+  const [selectedTrackId, setSelectedTrackId] = useState('')
+  const [includeChords, setIncludeChords] = useState(true)
+  const [includeIns, setIncludeIns] = useState(false)
+  const [abcDraft, setAbcDraft] = useState('')
+  const [lyricsDraft, setLyricsDraft] = useState('')
+  const [abcMeta, setAbcMeta] = useState<FlashAbcExport | null>(null)
+  const [abcLoading, setAbcLoading] = useState(false)
+  const [abcError, setAbcError] = useState('')
+  const [durationOverride, setDurationOverride] = useState('')
+  const [seedInput, setSeedInput] = useState('')
+  const [livePreviewAudio, setLivePreviewAudio] = useState(true)
+  const [splitStems, setSplitStems] = useState(false)
+  const [importTrackName, setImportTrackName] = useState('')
+  const [retakeSeconds, setRetakeSeconds] = useState('4')
+
+  const [sessionId, setSessionId] = useState('')
+  const [sessionStatus, setSessionStatus] = useState<'idle' | 'running' | 'paused' | 'complete' | 'stopped' | 'failed'>('idle')
+  const [renderedSeconds, setRenderedSeconds] = useState(0)
+  const [totalSeconds, setTotalSeconds] = useState(0)
+  const [sessionError, setSessionError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [importedSummary, setImportedSummary] = useState('')
+
+  const audioCtxRef = useRef<AudioContext | null>(null)
+  const activeSourcesRef = useRef<AudioBufferSourceNode[]>([])
+  const nextScheduleTimeRef = useRef(0)
+  const seenSeqRef = useRef(0)
+  const fetchedFramesRef = useRef(0)
+  const pollInFlightRef = useRef(false)
+  const livePreviewRef = useRef(livePreviewAudio)
+  livePreviewRef.current = livePreviewAudio
+
+  const vocalTracks = useMemo(
+    () => props.project.tracks.filter(track => track.type === 'vocal'),
+    [props.project.tracks],
+  )
+
+  const stopAudioStream = useCallback(() => {
+    for (const source of activeSourcesRef.current) {
+      try {
+        source.stop()
+      } catch {}
+      try {
+        source.disconnect()
+      } catch {}
+    }
+    activeSourcesRef.current = []
+    nextScheduleTimeRef.current = 0
+    const ctx = audioCtxRef.current
+    audioCtxRef.current = null
+    if (ctx && ctx.state !== 'closed') {
+      void ctx.close().catch(() => {})
+    }
+  }, [])
+
+  const schedulePcmBuffer = useCallback((buffer: ArrayBuffer) => {
+    if (!livePreviewRef.current) return
+    const decoded = decodeFlashPcmF32Stereo(buffer)
+    if (!decoded.frames) return
+    let ctx = audioCtxRef.current
+    if (!ctx || ctx.state === 'closed') {
+      const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      if (!AudioContextClass) return
+      try {
+        ctx = new AudioContextClass({ sampleRate: 48000 })
+      } catch {
+        ctx = new AudioContextClass()
+      }
+      audioCtxRef.current = ctx
+      nextScheduleTimeRef.current = ctx.currentTime + 0.04
+    }
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {})
+    }
+    const audioBuffer = ctx.createBuffer(2, decoded.frames, 48000)
+    audioBuffer.getChannelData(0).set(decoded.left)
+    audioBuffer.getChannelData(1).set(decoded.right)
+    const source = ctx.createBufferSource()
+    source.buffer = audioBuffer
+    source.connect(ctx.destination)
+    const startAt = Math.max(ctx.currentTime + 0.02, nextScheduleTimeRef.current)
+    source.start(startAt)
+    nextScheduleTimeRef.current = startAt + decoded.frames / 48000
+    activeSourcesRef.current.push(source)
+    source.onended = () => {
+      activeSourcesRef.current = activeSourcesRef.current.filter(item => item !== source)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!props.open) stopAudioStream()
+  }, [props.open, stopAudioStream])
+
+  useEffect(() => () => stopAudioStream(), [stopAudioStream])
+
+  const refreshStatus = useCallback(async () => {
+    setStatusLoading(true)
+    try {
+      const next = await api.flashStatus()
+      setStatus(next)
+    } catch (error) {
+      setSessionError(responseErrorMessage(error))
+    } finally {
+      setStatusLoading(false)
+    }
+  }, [])
+
+  const refreshAbcFromProject = useCallback(async () => {
+    setAbcLoading(true)
+    setAbcError('')
+    try {
+      const next = await api.exportProjectAbc(props.project.id, {
+        track_id: selectedTrackId || null,
+        include_chords: includeChords,
+        include_ins: includeIns,
+      })
+      setAbcMeta(next)
+      setAbcDraft(next.abc)
+      setLyricsDraft(next.lyrics || '')
+    } catch (error) {
+      setAbcMeta(null)
+      setAbcError(responseErrorMessage(error))
+    } finally {
+      setAbcLoading(false)
+    }
+  }, [props.project.id, selectedTrackId, includeChords, includeIns])
+
+  useEffect(() => {
+    if (!props.open) return
+    void refreshStatus()
+    if (mode === 'score') void refreshAbcFromProject()
+  }, [props.open, mode, refreshStatus, refreshAbcFromProject])
+
+  useEffect(() => {
+    if (!props.open || !sessionId || (sessionStatus !== 'running' && sessionStatus !== 'paused')) {
+      return
+    }
+    let cancelled = false
+    const poll = async () => {
+      if (cancelled || pollInFlightRef.current) return
+      pollInFlightRef.current = true
+      try {
+        const page = await api.flashSessionEvents(sessionId, seenSeqRef.current)
+        if (cancelled) return
+        for (const ev of page.events || []) {
+          seenSeqRef.current = Math.max(seenSeqRef.current, Number(ev.seq || seenSeqRef.current))
+          if (ev.event === 'metadata' && ev.metadata && typeof ev.metadata.duration === 'number') {
+            setTotalSeconds(Number(ev.metadata.duration))
+          } else if (ev.event === 'audio' && typeof ev.end === 'number') {
+            const targetEnd = Math.max(0, Math.round(ev.end))
+            setRenderedSeconds(targetEnd / 48000)
+            while (targetEnd > fetchedFramesRef.current && !cancelled) {
+              const chunkEnd = Math.min(targetEnd, fetchedFramesRef.current + 480000)
+              const pcm = await api.flashSessionPcm(sessionId, fetchedFramesRef.current, chunkEnd, 'preview')
+              fetchedFramesRef.current = chunkEnd
+              if (page.status !== 'paused') schedulePcmBuffer(pcm)
+            }
+          } else if (ev.event === 'error') {
+            setSessionError(ev.message || t('ACE Music Flash generation failed'))
+          }
+        }
+        const nextStatus = (page.status || 'running') as typeof sessionStatus
+        setSessionStatus(nextStatus)
+      } catch (error) {
+        if (!cancelled) setSessionError(responseErrorMessage(error))
+      } finally {
+        pollInFlightRef.current = false
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => void poll(), 350)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [props.open, sessionId, sessionStatus, schedulePcmBuffer, t])
+
+  const handleWake = async () => {
+    setWaking(true)
+    setSessionError('')
+    try {
+      const next = await api.flashWake()
+      setStatus(next)
+    } catch (error) {
+      setSessionError(responseErrorMessage(error))
+    } finally {
+      setWaking(false)
+    }
+  }
+
+  const startGeneration = async () => {
+    const parsedDur = durationOverride.trim() ? Number(durationOverride) : null
+    const err = validateFlashForm({ caption, lyrics: lyricsDraft, duration: parsedDur })
+    if (err) {
+      setSessionError(t(err))
+      return
+    }
+    stopAudioStream()
+    setSubmitting(true)
+    setSessionError('')
+    setImportedSummary('')
+    seenSeqRef.current = 0
+    fetchedFramesRef.current = 0
+    setRenderedSeconds(0)
+    setTotalSeconds(parsedDur || abcMeta?.duration_seconds || 0)
+    try {
+      const seedVal = seedInput.trim() ? Number(seedInput) : null
+      const result = await api.createFlashSession(props.project.id, {
+        caption: caption.trim(),
+        mode,
+        track_id: selectedTrackId || null,
+        include_chords: includeChords,
+        include_ins: includeIns,
+        lyrics: lyricsDraft.trim() || null,
+        score: mode === 'score' && abcDraft.trim() ? abcDraft.trim() : null,
+        duration: parsedDur,
+        seed: seedVal !== null && Number.isFinite(seedVal) ? Math.round(seedVal) : null,
+        streaming: true,
+        use_abc: true,
+      })
+      const sid = String(result.session?.session_id || result.session?.id || '')
+      if (!sid) throw new Error(t('ACE Music Flash did not return a session ID'))
+      setSessionId(sid)
+      setSessionStatus('running')
+      if (result.abc) setAbcDraft(result.abc)
+    } catch (error) {
+      setSessionError(responseErrorMessage(error))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleControl = async (action: 'pause' | 'resume' | 'stop') => {
+    if (!sessionId) return
+    setSessionError('')
+    if (action === 'pause' || action === 'stop') stopAudioStream()
+    try {
+      await api.controlFlashSession(sessionId, action)
+      if (action === 'pause') setSessionStatus('paused')
+      else if (action === 'resume') setSessionStatus('running')
+      else setSessionStatus('stopped')
+    } catch (error) {
+      setSessionError(responseErrorMessage(error))
+    }
+  }
+
+  const handleRetake = async () => {
+    if (!sessionId) return
+    const sec = Math.max(0, Number(retakeSeconds) || 0)
+    const seedVal = seedInput.trim() ? Number(seedInput) : null
+    stopAudioStream()
+    setSessionError('')
+    setImportedSummary('')
+    fetchedFramesRef.current = Math.round(sec * 48000)
+    try {
+      await api.retakeFlashSession(sessionId, {
+        seconds: sec,
+        seed: seedVal !== null && Number.isFinite(seedVal) ? Math.round(seedVal) : null,
+      })
+      setSessionStatus('running')
+    } catch (error) {
+      setSessionError(responseErrorMessage(error))
+    }
+  }
+
+  const handleImport = async () => {
+    if (!sessionId) return
+    setImporting(true)
+    setSessionError('')
+    try {
+      const result = await api.importFlashSession(props.project.id, sessionId, {
+        track_name: importTrackName.trim(),
+        start_ticks: Math.max(0, Math.round(props.playheadTicks)),
+        split_stems: splitStems,
+      })
+      if (result.separation_job) {
+        props.onJobCreated(result.separation_job)
+      }
+      setImportedSummary(
+        result.separation_job
+          ? t('Imported “{name}” and queued Demucs stem separation', { name: result.track.name })
+          : t('Imported “{name}” to arrangement', { name: result.track.name }),
+      )
+    } catch (error) {
+      setSessionError(responseErrorMessage(error))
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const combinedChars = caption.trim().length + lyricsDraft.trim().length
+  const statusChipClass = status?.available
+    ? (status.readiness === 'ready' ? 'is-ok' : 'is-warn')
+    : 'is-err'
+
+  return (
+    <DawModal
+      open={props.open}
+      title={t('ACE Music v1 Flash · Score to Song')}
+      width={780}
+      className="flash-score-modal"
+      onClose={props.onClose}
+    >
+      <section className="flash-status-card" aria-label={t('Flash daemon status')}>
+        <div className="flash-status-head">
+          <div className="flash-status-title">
+            <Zap size={14} aria-hidden="true" />
+            <strong>{t('Local acemusic service')}</strong>
+            <span className={`sys-diag-status-chip ${statusChipClass}`}>
+              {!status?.available
+                ? t('Offline')
+                : status.readiness === 'ready'
+                  ? t('Ready')
+                  : t(status.readiness || 'Cold')}
+            </span>
+          </div>
+          <div className="flash-status-actions">
+            <button type="button" className="add-layer-small-button" disabled={statusLoading} onClick={() => void refreshStatus()}>
+              <RefreshCw size={12} className={statusLoading ? 'spin' : ''} aria-hidden="true" />
+              {t('Refresh')}
+            </button>
+            <button
+              type="button"
+              className="add-layer-small-button"
+              disabled={waking || !status?.available}
+              onClick={() => void handleWake()}
+            >
+              {waking ? t('Waking…') : t('Wake GPU')}
+            </button>
+            {status?.install_url && (
+              <a className="flash-install-link" href={status.install_url} target="_blank" rel="noreferrer">
+                {t('Install / Releases')}
+                <ExternalLink size={11} aria-hidden="true" />
+              </a>
+            )}
+          </div>
+        </div>
+        <div className="flash-status-meta">
+          {status?.available
+            ? `${status.base_url || ''} · v${status.version || '?'} · ${status.flash_precision || status.lm_backend || 'local'}`
+            : (status?.error || t('Install and start local acemusic on 127.0.0.1:23765–23784 to enable Flash score synthesis.'))}
+        </div>
+        {status?.license_notice && <div className="flash-license-note">{status.license_notice}</div>}
+      </section>
+
+      <section className="add-layer-form-section" aria-label={t('Flash generation settings')}>
+        <div className="flash-mode-row">
+          <div className="enhancer-ab-toggle" role="group" aria-label={t('Flash mode')}>
+            <button
+              type="button"
+              className={`enhancer-ab-side ${mode === 'score' ? 'active' : ''}`}
+              onClick={() => setMode('score')}
+            >
+              {t('Score to Song (ABC + Chords)')}
+            </button>
+            <button
+              type="button"
+              className={`enhancer-ab-side ${mode === 'prompt' ? 'active' : ''}`}
+              onClick={() => setMode('prompt')}
+            >
+              {t('Prompt only')}
+            </button>
+          </div>
+          <span className={`flash-char-count ${combinedChars > MAX_FLASH_PROMPT_CHARS ? 'is-over' : ''}`}>
+            {combinedChars}/{MAX_FLASH_PROMPT_CHARS}
+          </span>
+        </div>
+
+        <div className="oa-form-grid enhancer-form-grid">
+          <label htmlFor="flash-caption">{t('Music style & vocals')}</label>
+          <div>
+            <textarea
+              id="flash-caption"
+              className="enhancer-caption-input"
+              rows={2}
+              value={caption}
+              placeholder={t('Describe genre, instrumentation, vocal style, mood…')}
+              onChange={event => setCaption(event.target.value)}
+            />
+            <div className="enhancer-preset-row">
+              {FLASH_STYLE_PRESETS.map(preset => (
+                <button key={preset.key} type="button" className="enhancer-preset-chip" onClick={() => setCaption(preset.caption)}>
+                  {t(preset.key)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {mode === 'score' && (
+            <>
+              <label>{t('Score source')}</label>
+              <div className="flash-score-options">
+                <DawSelect
+                  compact
+                  ariaLabel={t('Score vocal track')}
+                  value={selectedTrackId}
+                  onChange={setSelectedTrackId}
+                  options={[
+                    { value: '', label: t('Auto primary vocal track') },
+                    ...vocalTracks.map(track => ({ value: track.id, label: track.name })),
+                  ]}
+                />
+                <DawCheckbox checked={includeChords} onChange={setIncludeChords} label={t('Include Chord Track')} />
+                <DawCheckbox checked={includeIns} onChange={setIncludeIns} label={t('Include MIDI Instrument')} />
+                <button type="button" className="add-layer-small-button" disabled={abcLoading} onClick={() => void refreshAbcFromProject()}>
+                  {abcLoading ? t('Exporting…') : t('Sync ABC')}
+                </button>
+                <a className="flash-install-link" href={api.exportUrl(props.project.id, 'abc')}>
+                  <Download size={12} aria-hidden="true" />
+                  {t('Download .abc')}
+                </a>
+              </div>
+
+              <label htmlFor="flash-abc-score">{t('ABC score')}</label>
+              <div>
+                <textarea
+                  id="flash-abc-score"
+                  className="flash-abc-preview"
+                  rows={5}
+                  value={abcDraft}
+                  placeholder={t('ABC notation (L:1/16, chords, V: Vocal) exported from your OpenACE score…')}
+                  onChange={event => setAbcDraft(event.target.value)}
+                />
+                {abcMeta && (
+                  <div className="flash-abc-meta">
+                    {t('{bars} bars · {notes} vocal notes · {chords} chords · {bpm} BPM · {key}', {
+                      bars: abcMeta.bar_count,
+                      notes: abcMeta.note_count,
+                      chords: abcMeta.chord_count,
+                      bpm: abcMeta.bpm,
+                      key: abcMeta.keyscale,
+                    })}
+                  </div>
+                )}
+                {abcMeta?.warnings?.map((warn, idx) => (
+                  <div key={idx} className="voice-warning">{warn}</div>
+                ))}
+                {abcError && <div className="add-layer-warning"><AlertTriangle size={12} aria-hidden="true" />{abcError}</div>}
+              </div>
+            </>
+          )}
+
+          <label htmlFor="flash-lyrics">{t('Section lyrics')}</label>
+          <textarea
+            id="flash-lyrics"
+            className="enhancer-caption-input"
+            rows={4}
+            value={lyricsDraft}
+            placeholder={t('[Verse]\n...\n[Chorus]\n...')}
+            onChange={event => setLyricsDraft(event.target.value)}
+          />
+
+          <label>{t('Advanced')}</label>
+          <div className="flash-advanced-row">
+            <label className="flash-inline-input">
+              <span>{t('Duration (s)')}</span>
+              <input
+                type="number"
+                min={0.08}
+                max={600}
+                step={0.5}
+                value={durationOverride}
+                placeholder={abcMeta ? String(Math.round(abcMeta.duration_seconds)) : 'auto'}
+                onChange={event => setDurationOverride(event.target.value)}
+              />
+            </label>
+            <label className="flash-inline-input">
+              <span>{t('Seed')}</span>
+              <input
+                type="number"
+                value={seedInput}
+                placeholder={t('Random')}
+                onChange={event => setSeedInput(event.target.value)}
+              />
+            </label>
+            <DawCheckbox checked={livePreviewAudio} onChange={setLivePreviewAudio} label={t('Stream audio preview')} />
+          </div>
+        </div>
+
+        <div className="flash-primary-actions">
+          <button
+            type="button"
+            className="add-layer-commit-button"
+            disabled={submitting || sessionStatus === 'running'}
+            onClick={() => void startGeneration()}
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            {submitting ? t('Starting Flash…') : sessionStatus === 'running' ? t('Streaming…') : t('Generate Song')}
+          </button>
+          {sessionId && (
+            <div className="flash-transport-row">
+              {sessionStatus === 'running' ? (
+                <button type="button" className="add-layer-small-button" onClick={() => void handleControl('pause')}>
+                  <Pause size={12} aria-hidden="true" />
+                  {t('Pause')}
+                </button>
+              ) : sessionStatus === 'paused' ? (
+                <button type="button" className="add-layer-small-button" onClick={() => void handleControl('resume')}>
+                  <Play size={12} aria-hidden="true" />
+                  {t('Resume')}
+                </button>
+              ) : null}
+              {(sessionStatus === 'running' || sessionStatus === 'paused') && (
+                <button type="button" className="add-layer-small-button" onClick={() => void handleControl('stop')}>
+                  <Square size={12} aria-hidden="true" />
+                  {t('Stop')}
+                </button>
+              )}
+              <div className="flash-retake-group">
+                <input
+                  type="number"
+                  min={0}
+                  max={600}
+                  step={1}
+                  aria-label={t('Retake from seconds')}
+                  value={retakeSeconds}
+                  onChange={event => setRetakeSeconds(event.target.value)}
+                />
+                <button type="button" className="add-layer-small-button" onClick={() => void handleRetake()}>
+                  {t('Retake from {s}s', { s: retakeSeconds || '0' })}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {sessionId && (
+          <div className="flash-session-bar">
+            <div className="flash-session-progress-meta">
+              <span>{t('Session: {id}', { id: sessionId.slice(0, 10) })} · {t(sessionStatus)}</span>
+              <span>
+                {renderedSeconds.toFixed(1)}s
+                {totalSeconds > 0 ? ` / ${totalSeconds.toFixed(1)}s` : ''}
+              </span>
+            </div>
+            {(sessionStatus === 'complete' || sessionStatus === 'stopped') && (
+              <div className="flash-import-row">
+                <input
+                  type="text"
+                  value={importTrackName}
+                  placeholder={t('New track name (optional)')}
+                  onChange={event => setImportTrackName(event.target.value)}
+                />
+                <DawCheckbox checked={splitStems} onChange={setSplitStems} label={t('Split Stems (Demucs)')} />
+                <button type="button" className="add-layer-commit-button" disabled={importing} onClick={() => void handleImport()}>
+                  <Scissors size={12} aria-hidden="true" />
+                  {importing ? t('Importing…') : t('Import to Arrangement')}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {importedSummary && (
+          <div className="flash-import-success">
+            <CheckCircle2 size={13} aria-hidden="true" />
+            <span>{importedSummary}</span>
+          </div>
+        )}
+        {sessionError && (
+          <div className="add-layer-error">
+            <AlertTriangle size={13} aria-hidden="true" />
+            <span>{sessionError}</span>
+          </div>
+        )}
+      </section>
+    </DawModal>
+  )
+}

@@ -690,7 +690,7 @@ def prepare_normalized_reference(
     cached.parent.mkdir(parents=True, exist_ok=True)
     temporary = cached.with_name(f".{cached.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        sf.write(str(temporary), normalized, int(sr), subtype="PCM_24")
+        sf.write(str(temporary), normalized, int(sr), format="WAV", subtype="PCM_24")
         atomic_replace(temporary, cached)
     finally:
         temporary.unlink(missing_ok=True)

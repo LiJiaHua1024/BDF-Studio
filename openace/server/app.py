@@ -5665,9 +5665,10 @@ def retake_flash_session_endpoint(session_id: str, request: FlashRetakeRequest):
 
 
 @app.post("/api/projects/{project_id}/flash/sessions/{session_id}/import")
-def import_flash_session_endpoint(project_id: str, session_id: str, request: FlashImportRequest):
+async def import_flash_session_endpoint(project_id: str, session_id: str, request: FlashImportRequest):
     try:
-        result = import_flash_session_to_project(
+        result = await asyncio.to_thread(
+            import_flash_session_to_project,
             flash_client,
             store,
             render_service,

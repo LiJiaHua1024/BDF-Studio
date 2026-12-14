@@ -11,6 +11,7 @@ import {
   SlidersVertical,
   Sparkles,
   Wand2,
+  Zap,
 } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { formatChord, shortcutBindings } from '../shortcuts'
@@ -29,6 +30,8 @@ interface Props {
   onOpenAddLayer(): void
   enhancerOpen: boolean
   onOpenEnhancer(): void
+  flashOpen: boolean
+  onOpenFlash(): void
   onToggleClipEditor(): void
   onToggleMixer(): void
   onToggleVideo(): void
@@ -96,6 +99,15 @@ function StudioDock(props: Props) {
           onClick={props.onOpenEnhancer}
         >
           <Wand2 size={16} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={`oa-dock-icon-btn flash-dock-button ${props.flashOpen ? 'active' : ''}`}
+          title={t('ACE Music Flash · Score to Song')}
+          aria-label={t('Flash Score')}
+          onClick={props.onOpenFlash}
+        >
+          <Zap size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
         <button
           type="button"

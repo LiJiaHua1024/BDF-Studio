@@ -8,6 +8,7 @@ import { tStatus, useI18n } from '../i18n'
 import { barForTick, bpmAt, secondsToTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import type { ArrangementScoreSelection, BootstrapInstallState, DesktopExportResult, DesktopLocalFile, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
 import { hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalRenderIsStale } from '../renderFingerprint'
+import { analyzeTrackPitchFit, midiToNoteLabel, pitchComfortBand, resolveEffectiveControlMode } from '../vocalAssist'
 import { classifyRenderFailure, preferredDefaultVoiceForTrack } from '../vocalGuidePreview'
 import { DawCheckbox, DawSelect, DawSlider } from './daw'
 import type { StudioDrawerTab } from './StudioDock'
@@ -175,6 +176,7 @@ function RenderPanel(props: Props) {
   const repaintStart = props.repaintRange.start
   const repaintEnd = props.repaintRange.end
   const [busy, setBusy] = useState<string | null>(null)
+  const [polishNotice, setPolishNotice] = useState('')
   const [error, setError] = useState('')
   const [voices, setVoices] = useState<VoiceProfile[]>([])
   const [unisonPresets, setUnisonPresets] = useState<UnisonPreset[]>([])
@@ -329,6 +331,21 @@ function RenderPanel(props: Props) {
       return
     }
     void run('vocal', () => api.renderVocal(props.project.id, props.track!.id))
+  }
+
+  async function applyVocalPolishChain() {
+    if (!props.track) return
+    setBusy('polish')
+    setPolishNotice('')
+    setError('')
+    try {
+      await api.applyFxChain(props.project.id, 'openace_vocal_polish', props.track.id)
+      setPolishNotice(t('Applied OpenACE Vocal Polish FX chain'))
+    } catch (e: any) {
+      setError(readableError(e))
+    } finally {
+      setBusy(null)
+    }
   }
 
   function renderInstrumentManually() {
@@ -1533,6 +1550,19 @@ function RenderPanel(props: Props) {
                 <div className="voice-metrics">
                   {t('peak {peak} · RMS {rms}dB · voiced {voiced}s', { peak: selectedVoice.peak_level.toFixed(2), rms: selectedVoice.rms_dbfs.toFixed(1), voiced: selectedVoice.voiced_seconds.toFixed(1) })}
                 </div>
+                {(() => {
+                  const comfort = pitchComfortBand(selectedVoice)
+                  if (!comfort) return null
+                  return (
+                    <div className="voice-metrics">
+                      {t('Comfort pitch range: {low}–{high} (median {med})', {
+                        low: midiToNoteLabel(comfort.lowMidi),
+                        high: midiToNoteLabel(comfort.highMidi),
+                        med: midiToNoteLabel(comfort.medianMidi),
+                      })}
+                    </div>
+                  )
+                })()}
                 {selectedVoice.quality_warnings.map((warning, index) => <div key={index} className="voice-warning">{warning}</div>)}
                 <div className="voice-trim-row">
                   <label>{t('start')}<input type="number" min="0" max={selectedVoice.duration_seconds} step="0.05" value={trimStart} onChange={event => setTrimStart(Number(event.target.value))} /></label>
@@ -1561,6 +1591,88 @@ function RenderPanel(props: Props) {
                 ]}
               />
             </label>
+            {(() => {
+              const modeInfo = resolveEffectiveControlMode(props.track)
+              const activeNotes = (() => {
+                const disabledClips = new Set((props.track.vocal_clips || []).filter(clip => clip.disabled).map(clip => clip.id))
+                return (props.track.notes || []).filter(note => !note.clip_id || !disabledClips.has(note.clip_id))
+              })()
+              const activeVoice = selectedVoice || defaultFallbackVoice
+              const pitchShift = props.track.vocal_pitch_shift ?? 0
+              const pitchFit = analyzeTrackPitchFit(activeNotes, activeVoice, pitchShift)
+              return (
+                <div className="vocal-assist-box">
+                  <div className="vocal-assist-mode-row">
+                    <span className="vocal-assist-pill">
+                      {modeInfo.effective === 'melody'
+                        ? t('Active control: Melody (Strict F0)')
+                        : t('Active control: Score (Natural AI)')}
+                    </span>
+                    {modeInfo.reason === 'pitch_edits' && (
+                      <span className="vocal-assist-note">{t('Auto-switched for pitch/vibrato edits')}</span>
+                    )}
+                  </div>
+                  <label className="unison-slider">
+                    {t('Vocal pitch shift')} {pitchShift > 0 ? `+${pitchShift}` : pitchShift} {t('st')}
+                    <DawSlider
+                      ariaLabel={t('Vocal pitch shift')}
+                      min={-12}
+                      max={12}
+                      step={1}
+                      defaultValue={0}
+                      value={pitchShift}
+                      showValue={false}
+                      onChange={value => patchUnison(track => {
+                        const rounded = Math.round(value)
+                        track.vocal_pitch_shift = rounded
+                        if (rounded !== 0) track.vocal_auto_shift = false
+                      })}
+                    />
+                  </label>
+                  <DawCheckbox
+                    className="unison-toggle"
+                    checked={Boolean(props.track.vocal_auto_shift)}
+                    onChange={checked => patchUnison(track => {
+                      track.vocal_auto_shift = checked
+                      if (checked) track.vocal_pitch_shift = 0
+                    })}
+                    label={t('Auto-shift to singer range (when shift is 0)')}
+                  />
+                  {pitchFit && (
+                    <div className={`vocal-pitch-fit-banner ${pitchFit.outOfRangeCount > 0 ? 'is-warn' : 'is-ok'}`}>
+                      <div>
+                        {pitchFit.outOfRangeCount > 0
+                          ? t('{count}/{total} notes sit outside singer range ({low}–{high}). Suggested shift: {shift} st.', {
+                              count: pitchFit.outOfRangeCount,
+                              total: pitchFit.totalNotes,
+                              low: midiToNoteLabel(pitchFit.band.lowMidi),
+                              high: midiToNoteLabel(pitchFit.band.highMidi),
+                              shift: pitchFit.recommendedShift > 0 ? `+${pitchFit.recommendedShift}` : pitchFit.recommendedShift,
+                            })
+                          : t('Melody sits cleanly inside singer comfort range ({low}–{high}).', {
+                              low: midiToNoteLabel(pitchFit.band.lowMidi),
+                              high: midiToNoteLabel(pitchFit.band.highMidi),
+                            })}
+                      </div>
+                      {pitchFit.outOfRangeCount > 0 && pitchFit.recommendedShift !== pitchShift && (
+                        <button
+                          type="button"
+                          className="wide-action secondary"
+                          onClick={() => patchUnison(track => {
+                            track.vocal_pitch_shift = pitchFit.recommendedShift
+                            track.vocal_auto_shift = false
+                          })}
+                        >
+                          {t('Apply suggested shift ({shift} st)', {
+                            shift: pitchFit.recommendedShift > 0 ? `+${pitchFit.recommendedShift}` : pitchFit.recommendedShift,
+                          })}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
             <section className="unison-panel" aria-label={t('Vocal unison controls')}>
               <DawCheckbox
                 className="unison-toggle"
@@ -1663,6 +1775,17 @@ function RenderPanel(props: Props) {
               <button onClick={() => transposeNotes(12)}>+12</button>
             </div>
             {staleRender && <div className="stale-render-warning">{t('Rendered audio is older than the current notes, expression, tempo, or voice.')} {independentVocalFresh ? t('Playback/export and generation inputs use fresh independent clip renders; render again only when you need refreshed assembled-track diagnostics/consumers.') : independentVocalGenerationFresh ? t('Playback/export and generation inputs use fresh independent clip mixes, including post-render breath overlays; render again only when you need refreshed assembled-track diagnostics/consumers.') : t('Playback/export still use the old render until you render again.')}</div>}
+            <div className="vocal-polish-row">
+              <button
+                type="button"
+                className="wide-action secondary"
+                disabled={busy === 'polish'}
+                onClick={() => void applyVocalPolishChain()}
+              >
+                {busy === 'polish' ? t('Applying Polish…') : t('Apply Vocal Polish FX')}
+              </button>
+              {polishNotice && <div className="batch-lyric-warning">{polishNotice}</div>}
+            </div>
             <button disabled={!props.track.notes.length || busy === 'vocal'} className="render-button" onClick={renderVocalManually}>
               {busy === 'vocal' ? t('Rendering…') : t('Render vocal')}
             </button>
@@ -2457,7 +2580,7 @@ function RenderPanel(props: Props) {
       <section id="inspector-export" className="side-section">
         <div className="panel-title">{t('Export')}</div>
         <div className="export-grid">
-          {['wav', 'mp3', 'flac', 'ogg', 'stems', 'mp4', 'mid', 'lrc', 'ustx', 'ufdata', 'svp', 'vpr'].map(fmt => {
+          {['wav', 'mp3', 'flac', 'ogg', 'stems', 'mp4', 'mid', 'abc', 'lrc', 'ustx', 'ufdata', 'svp', 'vpr'].map(fmt => {
             const label = fmt === 'stems' ? t('STEMS') : fmt.toUpperCase()
             if (isDesktopWebView()) {
               return <button key={fmt} type="button" className="export-button" disabled={Boolean(desktopExportBusy)} onClick={() => void runDesktopExport(fmt)}>{desktopExportBusy === fmt ? t('EXPORTING…') : label}</button>

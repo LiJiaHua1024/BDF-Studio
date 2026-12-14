@@ -2617,7 +2617,8 @@ async def flash_generate_from_score(
         seed=seed if seed >= 0 else None,
         vram=vram_manager,
     )
-    session_id = str(started["session"]["id"])
+    session_obj = started["session"]
+    session_id = str(session_obj.get("session_id") or session_obj.get("id") or "")
     target = Path(output_path) if output_path.strip() else (DATA / "exports" / f"flash_{session_id[:12]}.wav")
     completed = await asyncio.to_thread(flash_client.wait_and_download, session_id, target, fmt="wav")
     payload: dict[str, Any] = {

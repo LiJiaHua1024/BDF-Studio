@@ -2571,7 +2571,7 @@ def cmd_flash(args) -> None:
             vram=vram_manager,
         )
         session = started["session"]
-        session_id = str(session["id"])
+        session_id = str(session.get("session_id") or session.get("id") or "")
         out_path = Path(args.output) if args.output else (DATA / "exports" / f"flash_{session_id[:12]}.wav")
         completed = client.wait_and_download(session_id, out_path, fmt="wav")
         result_payload: dict[str, Any] = {
