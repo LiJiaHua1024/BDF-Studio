@@ -1,0 +1,171 @@
+# OpenACE 战略路线图与架构演进决策（v0.3 收尾 → v0.4 体验重构 → v0.5 专业 SVS 破局）
+
+- **文档日期**：2026-12-14
+- **当前基线**：
+  - `v0.3.0`（`M1–M6` 全量里程碑：原生桌面化、发音/和声/快捷键、Bus/Freeze/响度/对象吸附、Video 变换与 MV 模板、VST3/AU 托管、外部 DAW 交接与 MIDI Clock、以及 60+ 项可靠性与严格 Schema 加固）已完成收尾并合入 `main`。
+  - 前置基线 `v0.2.1`（commit `acab38c`）已覆盖 Windows DWM 深色标题栏及 Windows 一键安装器环境/NumPy ABI 修复。
+- **规范状态**：本文档 `docs/ROADMAP.md` 为 OpenACE 仓库内唯一权威战略路线图。
+
+---
+
+## 1. 核心复盘：用户实测反馈与官方 ACE Studio 真实差距诊断
+
+### 1.1 客观定位结论
+必须严格区分**“DAW 工作站外壳”**与**“核心歌声合成与小白体验”**：
+1. **DAW 工作站底座（~70%–80% 结构/功能覆盖）**：**不是 AI Slop**。多轨钢琴卷帘、节拍/拍号/和弦/视频轨道、Audio Warp、总线混音台、`.ustx`/`.svp`/`.ufdata` 互通、真实端到端测试与桌面端壳子具备扎实的开源工程基础。
+2. **核心小白创作体验（“画几个音符 → 又快又清晰悦耳地唱出来”）**：当前仅约 **官方 ACE Studio 的 30%–40%**，表现为**渲染耗时极长、默认人声听感差、小白顺手度低**，是目前头号产品瓶颈。
+
+### 1.2 战略转向决策
+> **核心决策**：`M4.4–M6` 与 `v0.3.0` 收尾后，立即停止无休止卷低 ROI 的 DAW 边角菜单对齐，将主研发优先级全面切换为**“歌声听感上限 + 渲染速度 + 小白开箱即用音乐性”**。
+
+### 1.3 差距拆解账本
+
+#### Ledger A：OpenACE 自身可修复的工程与默认配置债（占体感落差的一半以上，高 ROI 可修）
+1. **每次渲染全量冷启动子进程（核心耗时元凶）**
+   - 代码锚点：`openace/engines/soulx.py:664-749`
+   - 现状：每次人声渲染都冷启动全新 `python -m cli.inference` 子进程（且参考音频变更/未命中缓存时再冷启 `python -m preprocess.pipeline`），反复重新 `import torch` 并从磁盘向显存灌入多 GB FP32 权重与 Vocoder，跑完即销毁释放。
+   - 实测耗时证据（`docs/gpu_studio_demo/report.json` & `docs/gpu_studio_demo/REPORT.md`）：在真实 NVIDIA Tesla T4 GPU 上，渲染 `78.098` 秒人声的 **6 个片段总计耗时 `294.93` 秒（约 5 分钟，平均约 `49 s/clip`）**。
+2. **内置默认中文参考声源底子差**
+   - 资产锚点：`openace/resources/premade_voices/soulx_demo_zh_prompt.mp3`
+   - 现状：仅为一个约 85 KB 的有损压缩 MP3，实测 `sr=48000`、时长 `10.69 s`、**`-27.4 dB RMS`**（峰值 `0.205`），音色偏高音区、气声很重且偏虚。Zero-shot 模型会把低响度、气声过重、MP3 压缩质感一并克隆进生成结果。
+   - 对比证据：调教与编排得当时（`docs/gpu_studio_demo/studio_demo_vocal_dry_192k.mp3`），在真 T4 GPU 上可测得 `ASR intelligibility: 0.973`、`F0 median error: 20.0 cents`（`docs/gpu_studio_demo/REPORT.md`），证明 SoulX-Singer 并非完全不能唱清中文，但对音区与分句极其敏感。
+3. **歌手音域错配 + 写死 `--pitch_shift 0`**
+   - 代码锚点：`openace/engines/soulx.py:742-743`
+   - 现状：推理写死 `--pitch_shift 0`，且钢琴卷帘没有任何“当前歌手黄金舒适音域”视觉引导；新手在常见中低音区随手画音符时，强迫高频气声女声压低音唱，必然发飘、失真。
+4. **新建轨道 0 润色的 24 kHz 裸干声**
+   - 代码锚点：`openace/core/project_store.py:46`（新建工程默认创建 `Lead Vocal`，无默认温和效果链）
+   - 现状：直接播放未经处理（无高通滤波/轻微 vocal EQ/轻压缩/极轻空间感）的 24 kHz 神经声码器上采样干声，对比商业棚录出厂自带润度的 ACE 声库，显得干瘪、刺耳、有机器味。
+5. **新手编辑与控制摩擦**
+   - **默认空歌词**：钢琴卷帘新建音符默认 `lyric: ''`（`frontend/src/components/PianoRoll.tsx:1865`, `1937`），而后端明确拒绝空歌词报错（`openace/core/phonemes.py:383-384`），无法做到 ACE Studio 式“画上音符直接出声试听”。
+   - **整音节粗粒度抢拍**：SoulX 仅暴露整音节/词时长，我们在 `openace/engines/soulx.py:536-556`（及 `394-395` 行）统一向前抢占约 `45 ms` 模拟声母时长；密集/短促音符缺少呼吸间隙时极易吞字、黏连。
+   - **误触音高退化为机械音**：`resolve_soulx_control_mode`（`openace/engines/soulx.py:597-626`）在检测到任意用户音高/颤音修改时，会自动从自然的 `--control score` 切换到严格按帧对齐密集 F0 的 `--control melody`，若只有零星手绘编辑反而容易失掉自然拐音与人声质感。
+
+#### Ledger B：Zero-shot SoulX-Singer 的硬模型天花板（工程调参无法突破）
+1. **单段 10 秒零样本 vs 商业多小时棚录专用声库**：ACE Studio 为每位商业歌手录制数小时覆盖真假声/气声/怒音/颤音的棚录数据集并经人工 QA；10 秒参考样本的音色稳定度、跨八度一致性与细节厚度天生差 1–2 个代际。
+2. **缺少可编辑的 AI Pitch 预测与低容错**：ACE Studio 对小白的核心魔法是自动预测拟人化滑音、气口与颤音并直接绘出可供微调；SoulX `--control score` 内部隐式预测但不暴露可读/可改的 AI 音高曲线，遇到不顺耳的跳跃旋律时很容易唱飘。
+3. **表现力参数非神经声学控制**：见 `KNOWN_ISSUES.md` 与 `openace/server/render_service.py:1597-1629`，除 Pitch/F0 外，Dynamic / Air / Energy / Tension / Falsetto / Breath 本质都是**渲染后基于音频的 DSP 滤镜/混叠近似**，无法真正改变歌手的发声方式与胸/假声共鸣转换。
+4. **声码器采样率天花板**：SoulX 上游生成基底为 24 kHz 再多相上采样至 48 kHz，高频空气感与齿音细腻度天然低于原生 48 kHz 商业声码器。
+
+---
+
+## 2. 重大外部变量：ACE 官方开源 `ACE Music v1 Flash` 核实档案
+
+> 以下技术参数、API 契约与协议边界均于 2026-12-13 直接核实自上游官方仓库与文档，后续开发**严禁臆造未核实接口**。
+
+- **官方仓库与权重地址**：
+  - GitHub：`https://github.com/ACE-Music/ACE-Music-V1-Flash`
+  - Hugging Face：`https://huggingface.co/ACE-Music/ACE-Music-V1-Flash`
+  - ModelScope：`https://modelscope.cn/models/acemusic/ACE-Music-V1-Flash`
+- **产品定位与成绩**：
+  - 云端旗舰 `ACE Music v1`（Artificial Analysis 人声音乐榜第一，Elo 1158）的本地极速推理开源权重版本。
+- **架构与推理性能**（来自上游 `README.md` 与 `docs/HOW_IT_WORKS.md`）：
+  - **三段式流水线**：
+    1. 改造自 `Qwen3.5-2B` 的 **Looped Transformer**（8 prelude 层 + 8 共享循环层 × 1/2/3 passes + 8 coda 层），依次规划 Plan（BPM/调性/拍号/时长）→ 可选 **ABC 乐谱** → 25 tokens/s 音乐 token；
+    2. **DSpark 草稿投机采样模型** 加速 token 生成；
+    3. **2B Flow-Matching DiT**（每窗 16 步）+ 卷积解码器，输出 **原生 48 kHz 立体声**（最高 **10 分钟**，支持 **30+ 语种含日语**）。
+  - **硬件门槛与流式速度**：最低可在 **8 GB 显存**消费级显卡运行，支持 NVIDIA（PyTorch/vLLM）/ AMD（ROCm/Vulkan）/ Apple Silicon（MLX）/ 摩尔线程 / CPU；支持边写边播流式输出（RTX 5090 首音 `4.4 s`，Apple M5 Max 首音 `10.7 s`；第一段 768 帧 / 30.72 s 就绪即开播）。
+- **官方常驻本地 HTTP 服务契约**（来自上游 `docs/HOW_IT_WORKS.md` & `docs/API.md`）：
+  - 架构：Rust HTTP 主服务管理任务队列，常驻驱动 Python 执行器与两套热 Worker（LM 与 DiT+Decoder）。
+  - 监听地址：`http://127.0.0.1:23765`（端口占用时递增尝试至 `23784`）。
+  - 核心端点：
+    - 服务管理：`GET /api/identity`、`GET /api/info`（含 `readiness`）、`POST /api/model/wake`、`POST /api/shutdown`
+    - 发起生成：`POST /api/sessions`，核心字段：`caption`、`lyrics`、`duration`、`seed`、`abc`（是否先生成 ABC 谱）、**`score`（直接传入 ABC 乐谱）**、`bpm`、`keyscale`、`timesignature`、`streaming`
+    - 事件追踪：`GET /api/sessions/{id}/events?since=N`（推送 `metadata`、`abc`/`abc_final`、`audio`、`first_pcm`、`status`、`error`）
+    - 音频获取：`GET /api/sessions/{id}/pcm?start=S&end=E`（48 kHz stereo little-endian float32 流式拉取）、`/wav`、`/flac`、`/mp3`
+    - 控制与局部重写：`POST /api/sessions/{id}/retake`（支持 `seconds` 保留前 N 秒重写后续，或 `abc_prefix`）、`pause`、`resume`、`stop`
+- **乐谱遵循度实测证据**（来自上游 `docs/COVER.md`）：
+  - 以带主旋律与和弦的 ABC 乐谱喂入生成全曲并反扒谱校验：**31 个声乐小节中有 30 个小节精准保持人声旋律音高，所有小节精准保持和弦**。
+
+### 2.1 合规、许可与架构边界（反幻觉红线）
+1. **双重许可合规约束**：
+   - 推理与客户端代码：`Apache-2.0`。
+   - 模型权重：`ACE Music v1 Flash Community License`——**个人、开源工具集成及年营收低于 `$500,000` 的商业用途免费**；禁止超出 `$500,000` 未授权商用，也禁止包装为对外竞争性的商业托管生成 API 服务。
+   - **OpenACE 架构准则**：Flash 必须作为**用户本地自行安装的独立运行时/本地 HTTP 客户端**接入（`acemusic` HTTP Client），OpenACE 仓库与发行包**严禁打包捆绑模型权重**，也不提供对外托管 API 转卖。
+2. **切勿引入 `SheetSage2` 非商授权负担**：
+   - 官方 Cover 文档里用于“音频扒谱转 ABC”的 `SheetSage2` 权重协议为 **CC BY-NC 4.0（非商业）**。
+   - **OpenACE 优势**：OpenACE 自己已经拥有结构化的人声钢琴卷帘音符、歌词、和弦轨（Chord Track）与节拍/拍号表，可直接**零依赖无损导出为标准 ABC 乐谱**，在核心“编曲成曲（Score-to-Song）”工作流中**完全不需要依赖 `SheetSage2`**。
+3. **能力边界红线（它不是什么）**：
+   - **不是逐毫秒精准 SVS 引擎**：Flash 消费小节/音符/和弦级的 ABC 文本谱，**无法**像 ACE Studio 或 DiffSinger 那样精细控制单个声母偏移、手绘音分滑音曲线、指派某音节假声/颤音深度，也无法锁定某一个固定零样本音色每次严丝合缝唱出同一条干声。
+   - **不替代波形级精准伴奏对齐**：依据已核实的 `docs/API.md`，Flash 当前暴露的是 `generate`（含 `score`）、`cover`、`retake`（前 N 秒续写），**没有**针对已有任意音频波形逐帧对齐的 `vocal2bgm`、`lego`（在现有混音严格对齐叠单件乐器轨）或中段局部音频 `repaint` 接口。
+
+---
+
+## 3. 目标三引擎架构分工（OpenACE Core Engine Matrix）
+
+```text
+用户创作意图
+ ├── [小白快速成曲 / 风格翻唱 / 编曲试听] ──▶ Engine 1: ACE Music v1 Flash (Score-to-Song, 本地 HTTP 常驻)
+ ├── [已有音频的波形精确对齐编排]       ──▶ Engine 2: ACE-Step 1.5 (Vocal2BGM / Lego / Interior Repaint)
+ └── [固定歌手声库 & 逐音符精细调教]     ──▶ Engine 3: Precision SVS 层
+                                               ├── 近期：SoulX-Singer 常驻热 Worker（保留零样本克隆 + SVC）
+                                               └── 中期：DiffSinger（开源专用棚录声库主力，1–3s + 音素/AI Pitch）
+```
+
+| 引擎层级 | 定位与职责 | 核心输入 / 能力 | 不可替代性 |
+|---|---|---|---|
+| **Engine 1：`ACE Music v1 Flash`**（新王牌 · 创作成曲） | 乐谱驱动极速生成 48 kHz 完整歌曲 / 风格 Cover / Retake / Video Composer 配乐 | OpenACE 钢琴卷帘 + 和弦轨 + 节拍表 → **ABC 乐谱** + 歌词 + 风格提示词；流式输出；30+ 语种（含日语）；可选回接内置 Demucs 分轨拆入 OpenACE 多轨精修 | 解决“小白画完音符等待久、成品不好听”的最大痛点，直接对齐顶级商业成曲听感与编曲上限 |
+| **Engine 2：`ACE-Step 1.5`**（留守 · 波形级对齐编排） | 对已有工程混音/人声干声进行逐帧对齐式扩编与修改 | `Vocal-to-BGM`、`Add a Layer (Lego)`、中段区间 `Repaint`、`Sound Generator` | Flash 目前无对应波形严格对齐式分轨叠加与区间重绘 API |
+| **Engine 3：Precision SVS**（`SoulX-Singer` 热 Worker + 规划中的 `DiffSinger`） | 专业逐音符/音素调音、固定歌手音色锁定、SVC 歌声转换 | 近期靠 **SoulX-Singer 热驻留 + 体验整改**止血并保住 10s 零样本克隆 & SVC；中期引入 **DiffSinger** 接入 OpenUtau 生态高质量开源专用棚录声库（秒级出声、真 AI Pitch、真神经气声/张力） | Flash 无法做手绘音分曲线、精准声母对齐、指定特定开源虚拟歌手声库 |
+
+---
+
+## 4. 分阶段路线图与验收口径
+
+### Phase 0：`v0.3.0`（已完成并合入 `main`）
+- **状态**：`M1–M6` 全部里程碑完成并通过 Review 验收（包含 Windows `C:` 盘交接目录路径策略修复），已合并到 `main` 并随本路线图发布 `v0.3.0`。
+
+---
+
+### Phase 1：`v0.4.0`（P0 · 核心体验质变版 — 双轨并行）
+
+#### Track A：`ACE Music v1 Flash` 本地集成（核心爽点优先）
+1. **ABC 乐谱无损导出器（`openace/exporters/abc_score.py`）**
+   - 将 OpenACE 选中人声轨（或片段）的音符音高/时值/连音、和弦轨（Chord Track）、BPM 曲线主速度、拍号（Time Signature）以及歌词逐拍对齐导出为上游规范验证过的 ABC 乐谱格式（支持单旋律与“人声+和弦”双轨布局）。
+   - 处理好休止符、跨小节延音、调号推导与非法字符转义；严禁依赖 CC-BY-NC 的 SheetSage2。
+2. **Flash 本地 HTTP 客户端与进程探测（`openace/engines/acemusic_flash.py`）**
+   - 对接本地 `127.0.0.1:23765..23784` HTTP 服务，实现 `/api/identity` 与 `/api/info` 探活、`/api/model/wake` 唤醒、`/api/sessions` 发起（支持 `score=abc`、`lyrics`、`caption`、`bpm`、`keyscale`、`timesignature`、`duration`、`seed`、`streaming`）、`/events` 进度订阅与 `/pcm` 流式预览拉取、`/wav` 无损落盘及取消（`stop`）语义。
+   - **合规硬约束**：仅作本地服务探测、安装引导（或一键调起官方安装器/命令）与 HTTP 调用，不随包分发 Flash 模型权重。
+3. **前端“一键成曲 / AI 编曲试唱（Flash）”工作流**
+   - 在工具栏与 Render / Studio 面板增加基于当前钢琴卷帘+和弦轨的 **Score-to-Song（Flash）** 入口：输入简单风格词（如“温柔民谣，女声，木吉他”）即可在数秒～十余秒内流式试听 48 kHz 完整编曲成曲。
+   - 提供**“导入回工程”**一键动作：支持直接将成品导入新音轨，或一键串联内置 **Demucs** 拆出人声与伴奏两轨进入混音台。
+   - 同步将 `ACE Music v1 Flash` 作为可选增强后端接入 **Cover / Retake（前段保留续写）/ Video Composer**。
+
+#### Track B：SoulX-Singer 冷启动消除与小白默认体验大改
+1. **常驻 GPU 热推理 Worker（`openace/engines/soulx_worker.py` 或同级常驻守护设计）**
+   - 消灭当前 `openace/engines/soulx.py:664-749` 每次请求冷启 `cli.inference` 进程的架构债，将 SoulX-Singer（及按需 SVS/SVC 与预处理核心）常驻于可控 Worker 进程，保留 `VRAMManager` 互斥协调与闲置自动卸载（如闲置 N 分钟或切换 ACE-Step/Flash 时主动释放显存）。
+   - 支持优雅取消与崩溃自愈拉起。
+2. **更换优质开源无损默认声源 + 钢琴卷帘黄金音域引导**
+   - 替换 `openace/resources/premade_voices/soulx_demo_zh_prompt.mp3`（当前低响度、重气声、有损 MP3）：整理至少 1 男 1 女、许可清晰可随仓分发的**无损 WAV 清晰干声（规范化至 `-18 dB` LUFS/RMS 左右、低底噪、咬字清晰）**。
+   - 为每条自带与导入声库自动测算或标注**舒适音域 / 推荐移调范围**，在钢琴卷帘背景高亮安全音域，并增加**“自动移调至歌手舒适音区”**（传给有效 `--pitch_shift` 而非写死 `0`）或明确超音域提示。
+3. **默认润色链与新手编辑降摩**
+   - 新建人声轨可提供一套极克制、透明可一键绕过/删除的默认 **Vocal Polish** 链（如 gentle HPF + 轻度高频空气感补偿 + 轻比例压缩 + 极淡空间感），消除 24 kHz 裸干声的干瘪刺耳感。
+   - 在钢琴卷帘提供**“新建音符默认填入试唱音节（可开关）”**与**“保留短换气间隙 / 过短音符提示”**，减少画完直接静音报错。
+   - **明确控制模式状态反馈**：当用户微调音高触发 `resolve_soulx_control_mode` 从 `score` 切换至 `melody` 时，在界面给出清晰提示与一键回退为“自然 AI 旋律模式（`--control score`）”的开关，防止小白误触变机器音却不知原因。
+
+#### Phase 1 验收门禁（v0.4.0 Verification Gates）
+- **ABC 导出单测与往返校验**：覆盖 4/4、3/4 拍、变速/调号、跨小节延音、休止符与中英歌词对照的 ABC 语法与节拍总时长严格断言（100% 离线确定性测试）。
+- **Flash HTTP 客户端集成测试**：本地 Mock HTTP 服务完整覆盖 `identity → wake → sessions(score=abc) → events → pcm streaming → wav → stop/error` 全状态机；有 Flash GPU/Mac 环境时执行真实实机联调与盲听确认。
+- **SoulX 热 Worker 延迟与显存门禁**：对比同硬件同工程冷启渲染基线（T4 参考基线约 `49 s/clip` / `294.93 s`），热 Worker 命中状态（不含首次加载）单句/单片段重渲染耗时应降至 **<= 10 s 级（目标降幅 >= 70%）**，且显存可在互斥任务抢占或闲置超时后清洁回收（Windows/Linux 无残留僵尸进程）。
+- **新手开箱盲听门禁**：用空白工程仅画 8–16 个基本平直音符（不做手工曲线微调）分别在 SoulX（新版默认声源+轻润色）与 Flash（ABC Score-to-Song）下实测生成：要求零报错、音准正确、吐字清晰、无明显刺耳或破音伪影。
+
+---
+
+### Phase 2：`v0.5.0`（P1/P2 · 突破精准 SVS 能力上限）
+
+> **目标**：补齐“专业编曲人/调教用户”在固定声库、毫秒级音素、真实可编辑 AI 音高曲线与神经表现力控制上与官方 ACE Studio 之间的代际鸿沟。
+
+1. **接入 `DiffSinger` 作为专业 SVS 主力引擎（与 `SoulX-Singer` 并列双核心）**
+   - 支持加载开源/OpenUtau 生态的高品质专用棚录声库（`.onnx` / OpenUtau DiffSinger 声库格式，覆盖中/英/日三语）。
+   - 利用 DiffSinger **1–3 秒级**句渲染速度、音素级精细边界控制、原生可预测可导出可微调的 **AI Pitch 曲线**，以及真正的**神经声学表现力参数（气声/张力/性别/音区过渡）**，让 OpenACE 的 Pitch/Air/Tension/Falsetto 编辑面板真正与底层声学推理打通，不再停留在纯后处理 DSP。
+2. **SVS 引擎路由清晰化**
+   - `DiffSinger`：主打固定虚拟歌手声库、高清晰度多语种（含日语）、专业逐字调音、极速交互重绘；
+   - `SoulX-Singer`：主打 10 秒任意干声零样本音色克隆 & SVC 翻唱变声；
+   - `ACE Music v1 Flash`：主打编曲级乐谱成曲、全曲混音 demo 与伴奏生成。
+
+#### Phase 2 验收门禁（v0.5.0 Verification Gates）
+- **DiffSinger 真实声库闭环测试**：真实加载至少 1 套合规开源 DiffSinger 声库完成歌词→音素边界→AI Pitch 生成→可手动拖拽重绘再合成→44.1/48 kHz 导出；单乐句合成耗时目标 `< 3 s`；AI Pitch 与真气声/张力曲线改写经声学 F0/频谱指标与人耳双验证有效。
+
+---
+
+## 5. 推进顺序建议
+- `v0.3.0`（已完成 `M1–M6` 与路线图合入）→ `v0.4.0` 优先完成 **Track A（Flash + ABC，立竿见影改变用户第一印象）** 与 **Track B（SoulX 热引擎 + 声源/体验重构）** → `v0.5.0` 再攻 **DiffSinger** 底层硬实力。
