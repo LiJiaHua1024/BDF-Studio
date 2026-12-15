@@ -1,8 +1,8 @@
 import json
 import zipfile
 
-from openace.core.models import Note, Project, Track, TrackType
-from openace.exporters.vpr import export_vpr
+from bdf_studio.core.models import Note, Project, Track, TrackType
+from bdf_studio.exporters.vpr import export_vpr
 from tests.test_interop import sample_project
 
 

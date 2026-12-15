@@ -1,0 +1,578 @@
+"""OpenUtau DiffSinger phoneme/G2P/language-id resolver for OpenACE vocal scores."""
+from __future__ import annotations
+
+import json
+import re
+import threading
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pypinyin import Style, lazy_pinyin
+
+from bdf_studio.core.diffsinger_library import DiffSingerVoicebank
+from bdf_studio.core.models import Note
+from bdf_studio.core.phonemes import (
+    PhonemeError,
+    cantonese_jyutping_syllables,
+    english_tokens,
+    japanese_moras,
+)
+
+_RESOURCES_LOCK = threading.RLock()
+_RESOURCES_CACHE: dict[tuple[str, int, tuple[str, ...]], DsPhonemeResources] = {}
+
+_IPA_TO_ARPABET: dict[str, tuple[str, ...]] = {
+    "i": ("iy",),
+    "u": ("uw",),
+    "ə": ("ah",),
+    "ən": ("ah", "n"),
+    "aɪ": ("ay",),
+    "aʊ": ("aw",),
+    "ɔɪ": ("oy",),
+    "eɪ": ("ey",),
+    "oʊ": ("ow",),
+    "ɝ": ("er",),
+    "ɚ": ("er",),
+    "ʌ": ("ah",),
+    "ɔ": ("ao",),
+    "ɑ": ("aa",),
+    "ɪ": ("ih",),
+    "ɛ": ("eh",),
+    "æ": ("ae",),
+    "ʊ": ("uh",),
+    "ð": ("dh",),
+    "θ": ("th",),
+    "ʃ": ("sh",),
+    "ʒ": ("zh",),
+    "tʃ": ("ch",),
+    "dʒ": ("jh",),
+    "ŋ": ("ng",),
+    "j": ("y",),
+    "h": ("hh",),
+    "ɹ": ("r",),
+    "ɾ": ("dx",),
+    "ʔ": ("q",),
+    "ks": ("k", "s"),
+}
+
+
+@lru_cache(maxsize=1)
+def _get_cmudict() -> dict[str, list[list[str]]]:
+    try:
+        import cmudict  # type: ignore
+
+        loaded = cmudict.dict()
+        return loaded if isinstance(loaded, dict) else {}
+    except Exception:
+        return {}
+
+# Romaji onset/vowel split to OpenUtau DiffSinger Japanese symbols when dictionary omits a mora
+_JA_MORA_FALLBACK: dict[str, list[str]] = {
+    "a": ["a"], "i": ["i"], "u": ["u"], "e": ["e"], "o": ["o"], "n": ["N"], "cl": ["cl"],
+    "ka": ["k", "a"], "ki": ["k", "i"], "ku": ["k", "u"], "ke": ["k", "e"], "ko": ["k", "o"],
+    "ga": ["g", "a"], "gi": ["g", "i"], "gu": ["g", "u"], "ge": ["g", "e"], "go": ["g", "o"],
+    "sa": ["s", "a"], "shi": ["sh", "i"], "su": ["s", "u"], "se": ["s", "e"], "so": ["s", "o"],
+    "za": ["z", "a"], "ji": ["j", "i"], "zu": ["z", "u"], "ze": ["z", "e"], "zo": ["z", "o"],
+    "ta": ["t", "a"], "chi": ["ch", "i"], "tsu": ["ts", "u"], "te": ["t", "e"], "to": ["t", "o"],
+    "da": ["d", "a"], "di": ["d", "i"], "du": ["d", "u"], "de": ["d", "e"], "do": ["d", "o"],
+    "na": ["n", "a"], "ni": ["n", "i"], "nu": ["n", "u"], "ne": ["n", "e"], "no": ["n", "o"],
+    "ha": ["h", "a"], "hi": ["h", "i"], "fu": ["f", "u"], "he": ["h", "e"], "ho": ["h", "o"],
+    "ba": ["b", "a"], "bi": ["b", "i"], "bu": ["b", "u"], "be": ["b", "e"], "bo": ["b", "o"],
+    "pa": ["p", "a"], "pi": ["p", "i"], "pu": ["p", "u"], "pe": ["p", "e"], "po": ["p", "o"],
+    "ma": ["m", "a"], "mi": ["m", "i"], "mu": ["m", "u"], "me": ["m", "e"], "mo": ["m", "o"],
+    "ya": ["y", "a"], "yu": ["y", "u"], "yo": ["y", "o"],
+    "ra": ["r", "a"], "ri": ["r", "i"], "ru": ["r", "u"], "re": ["r", "e"], "ro": ["r", "o"],
+    "wa": ["w", "a"], "wi": ["w", "i"], "we": ["w", "e"], "wo": ["w", "o"],
+    "va": ["v", "a"], "vi": ["v", "i"], "vu": ["v", "u"], "ve": ["v", "e"], "vo": ["v", "o"],
+    "fa": ["f", "a"], "fi": ["f", "i"], "fe": ["f", "e"], "fo": ["f", "o"],
+    "ti": ["t", "i"], "tu": ["t", "u"],
+    "kya": ["ky", "a"], "kyu": ["ky", "u"], "kyo": ["ky", "o"],
+    "gya": ["gy", "a"], "gyu": ["gy", "u"], "gyo": ["gy", "o"],
+    "sha": ["sh", "a"], "shu": ["sh", "u"], "sho": ["sh", "o"], "she": ["sh", "e"],
+    "ja": ["j", "a"], "ju": ["j", "u"], "jo": ["j", "o"], "je": ["j", "e"],
+    "cha": ["ch", "a"], "chu": ["ch", "u"], "cho": ["ch", "o"], "che": ["ch", "e"],
+    "nya": ["ny", "a"], "nyu": ["ny", "u"], "nyo": ["ny", "o"],
+    "hya": ["hy", "a"], "hyu": ["hy", "u"], "hyo": ["hy", "o"],
+    "bya": ["by", "a"], "byu": ["by", "u"], "byo": ["by", "o"],
+    "pya": ["py", "a"], "pyu": ["py", "u"], "pyo": ["py", "o"],
+    "mya": ["my", "a"], "myu": ["my", "u"], "myo": ["my", "o"],
+    "rya": ["ry", "a"], "ryu": ["ry", "u"], "ryo": ["ry", "o"],
+    "dya": ["dy", "a"], "dyu": ["dy", "u"], "dyo": ["dy", "o"],
+}
+
+_ARPABET_TO_DS_ZH_VOWEL_HINT = {"SP", "AP", "a", "o", "e", "i", "u", "v", "ai", "ei", "ao", "ou", "ia", "iE", "io", "ua", "ue", "uE", "uo", "vE", "er", "iz", "ir", "aa", "ae", "ah", "aw", "ax", "ay", "eh", "ey", "ih", "iy", "ow", "oy", "uh", "uw"}
+
+
+@dataclass
+class ResolvedNotePhonemes:
+    note_index: int
+    note_id: str
+    start_ms: float
+    end_ms: float
+    midi: int
+    phonemes: list[str]
+    is_vowel: list[bool]
+    is_glide: list[bool]
+    is_extension: bool = False
+    is_rest: bool = False
+    manual_durations_ms: list[float] | None = None
+    manual_first_onset_ms: float | None = None
+    manual_locked: bool = False
+
+
+@dataclass
+class DsPhonemeResources:
+    phoneme_to_id: dict[str, int]
+    language_to_id: dict[str, int]
+    symbol_types: dict[str, str] = field(default_factory=dict)
+    entries_by_lang: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+    replacements_by_lang: dict[str, dict[str, str]] = field(default_factory=dict)
+    pending_dsdict_files: dict[str, list[Path]] = field(default_factory=dict, repr=False, compare=False)
+    _loaded_langs: set[str] = field(default_factory=set, repr=False, compare=False)
+    _load_lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
+
+    def ensure_language_loaded(self, lang_key: str) -> None:
+        key = str(lang_key or "").strip().lower()
+        if not key:
+            return
+        with self._load_lock:
+            if key in self._loaded_langs:
+                return
+            for ds_path in self.pending_dsdict_files.get(key, ()):
+                _merge_dsdict(self, key, ds_path)
+            self._loaded_langs.add(key)
+
+    def phoneme_language(self, symbol: str) -> str:
+        if "/" in symbol:
+            return symbol.split("/", 1)[0]
+        return ""
+
+    def language_id(self, symbol: str) -> int:
+        lang = self.phoneme_language(symbol)
+        if not lang:
+            return 0
+        return int(self.language_to_id.get(lang, 0))
+
+    def is_vowel(self, symbol: str) -> bool:
+        if symbol in {"SP", "AP"}:
+            return True
+        prefix = self.phoneme_language(symbol)
+        if prefix:
+            self.ensure_language_loaded(prefix)
+        sym_type = self.symbol_types.get(symbol, "")
+        if sym_type:
+            return sym_type == "vowel"
+        bare = symbol.split("/", 1)[-1].lower()
+        return bare in _ARPABET_TO_DS_ZH_VOWEL_HINT or any(ch in bare for ch in "aeiouy")
+
+    def is_glide(self, symbol: str) -> bool:
+        prefix = self.phoneme_language(symbol)
+        if prefix:
+            self.ensure_language_loaded(prefix)
+        sym_type = self.symbol_types.get(symbol, "")
+        return sym_type in {"semivowel", "glide"}
+
+    def normalize_symbol(self, symbol: str, lang_hint: str = "") -> str | None:
+        s = symbol.strip()
+        if not s:
+            return None
+        prefix = self.phoneme_language(s)
+        if prefix:
+            self.ensure_language_loaded(prefix)
+        if lang_hint:
+            self.ensure_language_loaded(lang_hint)
+        if s in self.phoneme_to_id:
+            return s
+        reps = self.replacements_by_lang.get(lang_hint, {})
+        if s in reps and reps[s] in self.phoneme_to_id:
+            return reps[s]
+        if lang_hint:
+            prefixed = f"{lang_hint}/{s}"
+            if prefixed in self.phoneme_to_id:
+                return prefixed
+            lowered = f"{lang_hint}/{s.lower()}"
+            if lowered in self.phoneme_to_id:
+                return lowered
+        return None
+
+
+def _load_phonemes_table(path: Path) -> dict[str, int]:
+    if path.suffix.lower() == ".json":
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return {str(k): int(v) for k, v in data.items()}
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return {line.strip(): idx for idx, line in enumerate(lines) if line.strip()}
+
+
+def _load_yaml_str_mode(path: Path) -> dict[str, Any]:
+    # BaseLoader prevents PyYAML 1.1 from turning unquoted 'no'/'on' into booleans
+    raw = path.read_text(encoding="utf-8")
+    loaded = yaml.load(raw, Loader=yaml.BaseLoader)
+    return dict(loaded) if isinstance(loaded, dict) else {}
+
+
+def _merge_dsdict(resources: DsPhonemeResources, lang_key: str, dsdict_path: Path) -> None:
+    data = _load_yaml_str_mode(dsdict_path)
+    for item in data.get("symbols") or []:
+        if isinstance(item, dict):
+            sym = str(item.get("symbol") or "").strip()
+            stype = str(item.get("type") or "").strip().lower()
+            if sym and stype:
+                resources.symbol_types.setdefault(sym, stype)
+    entries = resources.entries_by_lang.setdefault(lang_key, {})
+    for item in data.get("entries") or []:
+        if not isinstance(item, dict):
+            continue
+        grapheme = item.get("grapheme")
+        if grapheme is None:
+            continue
+        key = str(grapheme).strip()
+        if not key:
+            continue
+        raw_phones = [str(p).strip() for p in (item.get("phonemes") or []) if str(p).strip()]
+        valid = [p for p in raw_phones if p in resources.phoneme_to_id]
+        if len(valid) == len(raw_phones) and valid:
+            entries.setdefault(key, valid)
+            entries.setdefault(key.lower(), valid)
+    reps = resources.replacements_by_lang.setdefault(lang_key, {})
+    for item in data.get("replacements") or []:
+        if isinstance(item, dict):
+            frm = str(item.get("from") or "").strip()
+            to = str(item.get("to") or "").strip()
+            if frm and to:
+                reps[frm] = to
+
+
+def load_voicebank_phoneme_resources(voicebank: DiffSingerVoicebank, phonemes_path_override: str = "") -> DsPhonemeResources:
+    p_path = Path(phonemes_path_override) if phonemes_path_override else Path(voicebank.phonemes_path)
+    resolved_p = p_path.resolve()
+    mtime_ns = int(resolved_p.stat().st_mtime_ns) if resolved_p.exists() else 0
+    search_dirs = [Path(voicebank.config_dir), Path(voicebank.root_dir)]
+    for sub in voicebank.module_configs.values():
+        cfg_dir = sub.get("config_dir")
+        if cfg_dir:
+            search_dirs.append(Path(cfg_dir))
+    dir_key = tuple(str(d.resolve()) if d.exists() else str(d) for d in search_dirs)
+    cache_key = (str(resolved_p), mtime_ns, dir_key)
+
+    with _RESOURCES_LOCK:
+        cached = _RESOURCES_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
+    phoneme_to_id = _load_phonemes_table(resolved_p)
+    lang_map: dict[str, int] = {}
+    lang_ref = voicebank.raw_config.get("languages")
+    for folder in search_dirs:
+        cand = folder / (str(lang_ref) if lang_ref else "languages.json")
+        if not cand.is_file():
+            cand = folder / "languages.json"
+        if cand.is_file():
+            try:
+                loaded = json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    lang_map = {str(k).strip(): int(v) for k, v in loaded.items()}
+                    break
+            except (OSError, ValueError):
+                continue
+
+    pending: dict[str, list[Path]] = {}
+    seen_files: set[Path] = set()
+    for folder in search_dirs:
+        if not folder.exists():
+            continue
+        for p in sorted(folder.glob("dsdict*.yaml")):
+            rp = p.resolve()
+            if rp in seen_files:
+                continue
+            seen_files.add(rp)
+            stem = p.stem.lower()
+            lang_key = stem.split("dsdict-", 1)[1].strip() if stem.startswith("dsdict-") else "default"
+            pending.setdefault(lang_key, []).append(p)
+
+    resources = DsPhonemeResources(
+        phoneme_to_id=phoneme_to_id,
+        language_to_id=lang_map,
+        pending_dsdict_files=pending,
+    )
+    resources.symbol_types["SP"] = "vowel"
+    resources.symbol_types["AP"] = "vowel"
+    resources.ensure_language_loaded("default")
+
+    with _RESOURCES_LOCK:
+        existing = _RESOURCES_CACHE.get(cache_key)
+        if existing is not None:
+            return existing
+        _RESOURCES_CACHE[cache_key] = resources
+        return resources
+
+
+def _resolve_mandarin_char(char: str, resources: DsPhonemeResources) -> list[str]:
+    resources.ensure_language_loaded("zh")
+    entries = resources.entries_by_lang.get("zh") or resources.entries_by_lang.get("default") or {}
+    if char in entries:
+        return list(entries[char])
+    pinyin = lazy_pinyin(char, style=Style.NORMAL, errors=lambda _: [])
+    if not pinyin or not pinyin[0]:
+        raise PhonemeError(f"no Mandarin pronunciation found for '{char}' in DiffSinger")
+    syl = pinyin[0].lower().replace("u:", "v").replace("ü", "v")
+    if syl in entries:
+        return list(entries[syl])
+    # Fallback via OpenACE Mandarin split -> normalize against zh/ prefix
+    from bdf_studio.core.phonemes import mandarin_tokens
+    resolved: list[str] = []
+    for tok in mandarin_tokens(char):
+        norm = resources.normalize_symbol(tok.symbol, "zh") or resources.normalize_symbol(tok.symbol, "")
+        if norm:
+            resolved.append(norm)
+    if resolved:
+        return resolved
+    raise PhonemeError(f"mandarin syllable '{syl}' is unsupported by DiffSinger voicebank")
+
+
+def _resolve_japanese_text(text: str, resources: DsPhonemeResources) -> list[str]:
+    resources.ensure_language_loaded("ja")
+    entries = resources.entries_by_lang.get("ja") or resources.entries_by_lang.get("default") or {}
+    cleaned = text.strip()
+    if cleaned in entries:
+        return list(entries[cleaned])
+    moras = japanese_moras(cleaned)
+    out: list[str] = []
+    for mora in moras:
+        if mora in entries:
+            out.extend(entries[mora])
+            continue
+        if mora in _JA_MORA_FALLBACK:
+            mapped: list[str] = []
+            ok = True
+            for sym in _JA_MORA_FALLBACK[mora]:
+                norm = resources.normalize_symbol(sym, "ja") or resources.normalize_symbol(sym, "")
+                if not norm:
+                    ok = False
+                    break
+                mapped.append(norm)
+            if ok and mapped:
+                out.extend(mapped)
+                continue
+        raise PhonemeError(f"Japanese mora '{mora}' is unsupported by DiffSinger voicebank")
+    return out
+
+
+def _resolve_english_word(word: str, resources: DsPhonemeResources) -> list[str]:
+    resources.ensure_language_loaded("en")
+    entries = resources.entries_by_lang.get("en") or resources.entries_by_lang.get("default") or {}
+    cleaned = re.sub(r"^[^A-Za-z']+|[^A-Za-z']+$", "", word).lower()
+    if not cleaned:
+        return []
+    if cleaned in entries:
+        return list(entries[cleaned])
+
+    cmu = _get_cmudict()
+    arpabet_phones: list[str] | None = None
+    if cmu:
+        cands = cmu.get(cleaned) or (cmu.get(cleaned.replace("'", "")) if "'" in cleaned else None)
+        if cands:
+            arpabet_phones = [re.sub(r"[012]$", "", p).lower() for p in cands[0]]
+
+    if arpabet_phones is None:
+        tokens = english_tokens(cleaned)
+        arpabet_phones = []
+        for tok in tokens:
+            sym = tok.symbol.lower()
+            mapped = _IPA_TO_ARPABET.get(sym)
+            if mapped is not None:
+                arpabet_phones.extend(mapped)
+            else:
+                arpabet_phones.append(sym)
+
+    reps = resources.replacements_by_lang.get("en", {})
+    out: list[str] = []
+    for sym in arpabet_phones:
+        cand = reps.get(sym, sym)
+        norm = (
+            resources.normalize_symbol(cand, "en")
+            or resources.normalize_symbol(sym, "en")
+            or resources.normalize_symbol(sym, "")
+        )
+        if not norm:
+            raise PhonemeError(f"English phoneme '{sym}' from '{word}' is unsupported by DiffSinger voicebank")
+        out.append(norm)
+    return out
+
+
+def _resolve_cantonese_text(raw: str, resources: DsPhonemeResources) -> list[str]:
+    resources.ensure_language_loaded("yue")
+    entries = resources.entries_by_lang.get("yue") or {}
+    if not entries:
+        raise PhonemeError("DiffSinger voicebank has no Cantonese (yue) phoneme dictionary")
+    out: list[str] = []
+    for syl in cantonese_jyutping_syllables(raw):
+        base = re.sub(r"\d+$", "", syl).lower()
+        if syl in entries:
+            out.extend(entries[syl])
+        elif base in entries:
+            out.extend(entries[base])
+        else:
+            raise PhonemeError(f"Cantonese syllable '{syl}' unsupported by DiffSinger voicebank")
+    return out
+
+
+def _effective_lang(note: Note, track_or_lang: Any, diffsinger_language: str = "") -> str:
+    fallback = track_or_lang if isinstance(track_or_lang, str) else getattr(track_or_lang, "language", "")
+    return str(note.language or diffsinger_language or fallback or "zh").strip().lower()
+
+
+def resolve_note_diffsinger_phonemes(
+    note: Note,
+    track_language: str,
+    resources: DsPhonemeResources,
+    *,
+    diffsinger_language: str = "",
+) -> tuple[list[str], bool]:
+    """Resolve one OpenACE Note's lyrics/manual phonemes into voicebank DiffSinger tokens."""
+    if note.phonemes:
+        lang = _effective_lang(note, track_language, diffsinger_language).split("-")[0]
+        resources.ensure_language_loaded(lang)
+        resolved: list[str] = []
+        all_found = True
+        for ph in note.phonemes:
+            sym = resources.normalize_symbol(ph.symbol, lang) or resources.normalize_symbol(ph.symbol, "")
+            if sym is None:
+                all_found = False
+                break
+            resolved.append(sym)
+        if all_found and resolved:
+            return resolved, False
+
+    raw = str(note.lyric or "").strip()
+    if not raw:
+        return ["SP"], True
+    if raw in {"SP", "sp", "pau", "sil", "R"}:
+        return ["SP"], True
+    if raw in {"AP", "ap", "br"}:
+        return ["AP"], True
+
+    lang = _effective_lang(note, track_language, diffsinger_language)
+    if lang in {"ja", "jp", "japanese"}:
+        return _resolve_japanese_text(raw, resources), False
+    if lang in {"en", "en-us", "en-gb", "english"}:
+        phones: list[str] = []
+        for word in raw.split():
+            phones.extend(_resolve_english_word(word, resources))
+        if not phones:
+            raise PhonemeError(f"no English DiffSinger phonemes resolved for '{raw}'")
+        return phones, False
+    if lang in {"yue", "cantonese", "zh-hk"}:
+        return _resolve_cantonese_text(raw, resources), False
+
+    if lang in {"mixed", "multilingual", "zh-en", "en-zh"}:
+        phones = []
+        for token in re.findall(r"[\u3400-\u9fff]|[A-Za-z']+", raw):
+            if "\u3400" <= token <= "\u9fff":
+                phones.extend(_resolve_mandarin_char(token, resources))
+            else:
+                phones.extend(_resolve_english_word(token, resources))
+        if not phones:
+            raise PhonemeError(f"no mixed DiffSinger phonemes resolved for '{raw}'")
+        return phones, False
+
+    if lang in {"mixed-yue", "yue-en", "en-yue", "cantonese-english"}:
+        phones = []
+        for token in re.findall(r"[\u3400-\u9fff]+|[A-Za-z']+", raw):
+            if "\u3400" <= token[0] <= "\u9fff":
+                phones.extend(_resolve_cantonese_text(token, resources))
+            else:
+                phones.extend(_resolve_english_word(token, resources))
+        if not phones:
+            raise PhonemeError(f"no mixed Cantonese/English DiffSinger phonemes resolved for '{raw}'")
+        return phones, False
+
+    # Mandarin default
+    phones = []
+    for ch in raw:
+        if ch.isspace() or ch in "，。！？、,.!?":
+            continue
+        if "\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff":
+            phones.extend(_resolve_mandarin_char(ch, resources))
+        else:
+            raise PhonemeError(f"Mandarin DiffSinger lyrics contain unsupported character '{ch}'")
+    if not phones:
+        raise PhonemeError(f"no Mandarin DiffSinger phonemes resolved for '{raw}'")
+    return phones, False
+
+
+def build_diffsinger_note_sequence(
+    notes: list[Note],
+    project,
+    track_language: str,
+    resources: DsPhonemeResources,
+    *,
+    diffsinger_language: str = "",
+) -> list[ResolvedNotePhonemes]:
+    """Resolve an ordered list of OpenACE Notes including '-' melisma continuations and manual timings."""
+    ordered = sorted(notes, key=lambda n: (n.start_ticks, n.pitch, n.id))
+    result: list[ResolvedNotePhonemes] = []
+    last_vowel: str | None = None
+    for idx, note in enumerate(ordered):
+        start_ms = float(project.ticks_to_seconds(note.start_ticks) * 1000.0)
+        end_ms = float(project.ticks_to_seconds(note.end_ticks) * 1000.0)
+        raw = str(note.lyric or "").strip()
+        if raw == "-" and not note.phonemes:
+            if last_vowel is None:
+                raise PhonemeError("melisma continuation '-' cannot appear before a sung lyric note")
+            result.append(
+                ResolvedNotePhonemes(
+                    note_index=idx,
+                    note_id=note.id,
+                    start_ms=start_ms,
+                    end_ms=end_ms,
+                    midi=int(note.pitch),
+                    phonemes=[last_vowel],
+                    is_vowel=[True],
+                    is_glide=[False],
+                    is_extension=True,
+                    is_rest=False,
+                )
+            )
+            continue
+
+        phones, is_rest = resolve_note_diffsinger_phonemes(
+            note,
+            track_language,
+            resources,
+            diffsinger_language=diffsinger_language,
+        )
+        is_v = [resources.is_vowel(p) for p in phones]
+        is_g = [resources.is_glide(p) for p in phones]
+        if not is_rest:
+            for p, v in zip(phones, is_v, strict=False):
+                if v and p not in {"SP", "AP"}:
+                    last_vowel = p
+        manual_durs: list[float] | None = None
+        manual_first_onset: float | None = None
+        manual_locked = False
+        if note.phonemes and len(note.phonemes) == len(phones) and all(float(p.duration_ms) > 0.0 for p in note.phonemes):
+            manual_durs = [max(5.0, float(p.duration_ms)) for p in note.phonemes]
+            manual_first_onset = float(note.phonemes[0].start_ms)
+            manual_locked = any(bool(getattr(p, "locked", False)) for p in note.phonemes)
+        result.append(
+            ResolvedNotePhonemes(
+                note_index=idx,
+                note_id=note.id,
+                start_ms=start_ms,
+                end_ms=end_ms,
+                midi=int(note.pitch),
+                phonemes=phones,
+                is_vowel=is_v,
+                is_glide=is_g,
+                is_extension=False,
+                is_rest=is_rest,
+                manual_durations_ms=manual_durs,
+                manual_first_onset_ms=manual_first_onset,
+                manual_locked=manual_locked,
+            )
+        )
+    return result

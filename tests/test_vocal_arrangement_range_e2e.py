@@ -7,8 +7,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openace.core.models import AudioClip, MidiClip, MidiNote, Note, Project, Track, TrackType
-from openace.core.project_store import ProjectStore
+from bdf_studio.core.models import AudioClip, MidiClip, MidiNote, Note, Project, Track, TrackType
+from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -47,7 +47,7 @@ def wait_saved(base: str, project_id: str, predicate, timeout=5):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -63,9 +63,9 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8831"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8831"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8831"
     try:
         wait_health(base)
@@ -160,7 +160,7 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_vocal_arrangement_range_drag_move_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -176,9 +176,9 @@ def test_vocal_arrangement_range_drag_move_browser(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8832"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8832"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8832"
     artifacts = ROOT / "artifacts/e2e_screenshots/vocal_arrangement_range_move_qa"
     try:
@@ -263,7 +263,7 @@ def test_vocal_arrangement_range_drag_move_browser(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_multi_vocal_arrangement_range_drag_move_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -281,9 +281,9 @@ def test_multi_vocal_arrangement_range_drag_move_browser(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8833"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8833"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8833"
     artifacts = ROOT / "artifacts/e2e_screenshots/multi_vocal_range_move_qa"
     try:
@@ -377,7 +377,7 @@ def test_multi_vocal_arrangement_range_drag_move_browser(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_mixed_arrangement_range_drag_move_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -399,9 +399,9 @@ def test_mixed_arrangement_range_drag_move_browser(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8834"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8834"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8834"
     artifacts = ROOT / "artifacts/e2e_screenshots/mixed_arrangement_range_move_qa"
     try:
@@ -502,7 +502,7 @@ def test_mixed_arrangement_range_drag_move_browser(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_mixed_arrangement_range_duplicate_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -521,9 +521,9 @@ def test_mixed_arrangement_range_duplicate_browser(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8835"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8835"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8835"
     artifacts = ROOT / "artifacts/e2e_screenshots/mixed_arrangement_range_duplicate_qa"
     try:
@@ -617,7 +617,7 @@ def test_mixed_arrangement_range_duplicate_browser(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_multi_vocal_range_paste_atomic_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -635,9 +635,9 @@ def test_multi_vocal_range_paste_atomic_browser(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8836"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8836"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8836"
     artifacts = ROOT / "artifacts/e2e_screenshots/multi_vocal_range_paste_qa"
     try:
@@ -725,7 +725,7 @@ def test_multi_vocal_range_paste_atomic_browser(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_mixed_arrangement_range_paste_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -744,9 +744,9 @@ def test_mixed_arrangement_range_paste_browser(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8837"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8837"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8837"
     artifacts = ROOT / "artifacts/e2e_screenshots/mixed_arrangement_range_paste_qa"
     try:
@@ -842,7 +842,7 @@ def test_mixed_arrangement_range_paste_browser(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_vertical_vocal_arrangement_range_drag_move_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -856,9 +856,9 @@ def test_vertical_vocal_arrangement_range_drag_move_browser(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8838"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8838"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8838"
     artifacts = ROOT / "artifacts/e2e_screenshots/vertical_vocal_range_move_qa"
     try:
@@ -938,7 +938,7 @@ def test_vertical_vocal_arrangement_range_drag_move_browser(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_vertical_mixed_arrangement_range_drag_move_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -960,9 +960,9 @@ def test_vertical_mixed_arrangement_range_drag_move_browser(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8839"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8839"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8839"
     artifacts = ROOT / "artifacts/e2e_screenshots/vertical_mixed_range_move_qa"
     try:

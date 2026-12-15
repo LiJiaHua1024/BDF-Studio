@@ -9,15 +9,15 @@ import {
 } from '../desktopBridge'
 import { useI18n } from '../i18n'
 
-const WINDOW_STATE_EVENT = 'openace:desktop-window-state'
+const WINDOW_STATE_EVENT = 'bdf-studio:desktop-window-state'
 
-export function OpenAceMark({ size = 24, className = '' }: { size?: number; className?: string }) {
+export function BdfStudioMark({ size = 24, className = '' }: { size?: number; className?: string }) {
   const rawId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const bgId = `bdf-bg-${rawId}`
   const cyanId = `bdf-cyan-${rawId}`
   return (
     <svg
-      className={`openace-mark bdf-studio-mark ${className}`.trim()}
+      className={`bdf-mark bdf-studio-mark ${className}`.trim()}
       width={size}
       height={size}
       viewBox="0 0 512 512"
@@ -53,7 +53,7 @@ export function OpenAceMark({ size = 24, className = '' }: { size?: number; clas
   )
 }
 
-export const BdfStudioMark = OpenAceMark
+export const OpenAceMark = BdfStudioMark
 
 function WindowControlGlyph({ kind }: { kind: 'minimize' | 'maximize' | 'restore' | 'close' }) {
   return (

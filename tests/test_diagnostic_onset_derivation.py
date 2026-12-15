@@ -1,7 +1,7 @@
 import numpy as np
 
-from openace.core import diagnostics
-from openace.core.models import Note, Project
+from bdf_studio.core import diagnostics
+from bdf_studio.core.models import Note, Project
 
 
 def test_diagnostic_derives_onsets_when_rendered_f0_is_available(tmp_path):

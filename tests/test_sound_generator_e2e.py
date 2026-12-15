@@ -10,9 +10,9 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.audio import read_audio
-from openace.core.models import Project
-from openace.core.project_store import ProjectStore
+from bdf_studio.core.audio import read_audio
+from bdf_studio.core.models import Project
+from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,7 +56,7 @@ def wait_generated_clip(base: str, project_id: str, mode: str):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_sound_generator_time_selection_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -72,11 +72,11 @@ def test_sound_generator_time_selection_browser(tmp_path):
     sf.write(str(reference), (0.12 * np.sin(2 * np.pi * 190 * t)).astype(np.float32), sr)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8842"
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    env["OPENACE_CI_FIXTURE_DELAY_SECONDS"] = "2"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8842"
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_CI_FIXTURE_DELAY_SECONDS"] = "2"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8842"
     results = {"text_job": None, "reference_job": None, "console_errors": []}
     try:

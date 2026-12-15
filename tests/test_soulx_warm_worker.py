@@ -10,16 +10,16 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-from openace.core.editing import update_track
-from openace.core.fx_library import library_payload
-from openace.core.models import Note, Project, Track, TrackType, VocalClip
-from openace.core.render_fingerprint import vocal_render_input_hash
-from openace.core.voice_library import VoiceLibrary, VoiceProfile, analyze_voice_quality
-from openace.engines import soulx as soulx_module
-from openace.engines.processes import CancellationToken, JobCancelled
-from openace.engines.soulx import SoulXSingerEngine, prepare_normalized_reference
-from openace.engines.vram import VRAMManager
-from openace.server import app as server_app
+from bdf_studio.core.editing import update_track
+from bdf_studio.core.fx_library import library_payload
+from bdf_studio.core.models import Note, Project, Track, TrackType, VocalClip
+from bdf_studio.core.render_fingerprint import vocal_render_input_hash
+from bdf_studio.core.voice_library import VoiceLibrary, VoiceProfile, analyze_voice_quality
+from bdf_studio.engines import soulx as soulx_module
+from bdf_studio.engines.processes import CancellationToken, JobCancelled
+from bdf_studio.engines.soulx import SoulXSingerEngine, prepare_normalized_reference
+from bdf_studio.engines.vram import VRAMManager
+from bdf_studio.server import app as server_app
 
 
 def _write_sine_wav(path: Path, freq_hz: float, *, duration_s: float = 0.8, sr: int = 24000, amp: float = 0.18) -> Path:
@@ -113,9 +113,9 @@ def _pid_alive(pid: int) -> bool:
 
 
 def test_warm_worker_reuse_mode_switch_vram_eviction_and_idle_timeout(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("OPENACE_SOULX_CACHE", str(tmp_path / "soulx-cache"))
-    monkeypatch.setenv("OPENACE_SOULX_WORKER_BACKEND", "mock")
-    monkeypatch.setenv("OPENACE_VRAM_LOCK_PATH", str(tmp_path / "vram.lock"))
+    monkeypatch.setenv("BDF_STUDIO_SOULX_CACHE", str(tmp_path / "soulx-cache"))
+    monkeypatch.setenv("BDF_STUDIO_SOULX_WORKER_BACKEND", "mock")
+    monkeypatch.setenv("BDF_STUDIO_VRAM_LOCK_PATH", str(tmp_path / "vram.lock"))
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
 
     repo = _fake_soulx_repo(tmp_path)
@@ -172,10 +172,10 @@ def test_warm_worker_reuse_mode_switch_vram_eviction_and_idle_timeout(tmp_path: 
 
 
 def test_warm_worker_cancellation_kills_process_and_protocol_fallback(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("OPENACE_SOULX_CACHE", str(tmp_path / "soulx-cache"))
-    monkeypatch.setenv("OPENACE_SOULX_WORKER_BACKEND", "mock")
-    monkeypatch.setenv("OPENACE_SOULX_MOCK_DELAY_S", "2.0")
-    monkeypatch.setenv("OPENACE_VRAM_LOCK_PATH", str(tmp_path / "vram.lock"))
+    monkeypatch.setenv("BDF_STUDIO_SOULX_CACHE", str(tmp_path / "soulx-cache"))
+    monkeypatch.setenv("BDF_STUDIO_SOULX_WORKER_BACKEND", "mock")
+    monkeypatch.setenv("BDF_STUDIO_SOULX_MOCK_DELAY_S", "2.0")
+    monkeypatch.setenv("BDF_STUDIO_VRAM_LOCK_PATH", str(tmp_path / "vram.lock"))
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
 
     repo = _fake_soulx_repo(tmp_path)
@@ -187,7 +187,7 @@ def test_warm_worker_cancellation_kills_process_and_protocol_fallback(tmp_path: 
     try:
         project, track = _sample_vocal_track_project(ref_wav)
         # Spawn resident worker with bounded delay so an active request outlives the 0.25s cancel trigger.
-        monkeypatch.setenv("OPENACE_SOULX_MOCK_DELAY_S", "0.9")
+        monkeypatch.setenv("BDF_STUDIO_SOULX_MOCK_DELAY_S", "0.9")
         engine.render_score(project, track, tmp_path / "warm.wav")
         worker_pid = engine.worker_status()["pid"]
         assert isinstance(worker_pid, int) and _pid_alive(worker_pid)
@@ -214,8 +214,9 @@ def test_warm_worker_cancellation_kills_process_and_protocol_fallback(tmp_path: 
         engine.shutdown()
 
     # Now verify real-backend entrypoint mismatch emits protocol_fallback and cleanly falls back to CLI.
-    monkeypatch.setenv("OPENACE_SOULX_WORKER_BACKEND", "real")
-    monkeypatch.delenv("OPENACE_SOULX_MOCK_DELAY_S", raising=False)
+    monkeypatch.setenv("BDF_STUDIO_SOULX_WORKER_BACKEND", "real")
+    monkeypatch.delenv("BDF_STUDIO_SOULX_MOCK_DELAY_S", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_SOULX_MOCK_DELAY_S", raising=False)
     cli_calls: list[list[str]] = []
     engine2 = SoulXSingerEngine(repo_path=repo, device="cpu", vram=VRAMManager(budget_gb=12.0), warm_worker=True)
     _stub_preprocess_helpers(monkeypatch, engine2, tmp_path)
@@ -226,7 +227,7 @@ def test_warm_worker_cancellation_kills_process_and_protocol_fallback(tmp_path: 
         save_dir.mkdir(parents=True, exist_ok=True)
         _write_sine_wav(save_dir / "generated.wav", 440.0, duration_s=0.4)
 
-    monkeypatch.setattr("openace.engines.soulx._run_checked", fake_run_checked)
+    monkeypatch.setattr("bdf_studio.engines.soulx._run_checked", fake_run_checked)
     try:
         project2, track2 = _sample_vocal_track_project(ref_wav, pitch_shift=-2, auto_shift=False)
         out = engine2.render_score(project2, track2, tmp_path / "fallback.wav")
@@ -364,9 +365,9 @@ def test_voice_profile_pitch_range_backfill_fx_preset_and_fingerprint_parity(tmp
 
 
 def test_warm_worker_idle_clock_starts_after_host_output_adoption(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("OPENACE_SOULX_CACHE", str(tmp_path / "soulx-cache"))
-    monkeypatch.setenv("OPENACE_SOULX_WORKER_BACKEND", "mock")
-    monkeypatch.setenv("OPENACE_VRAM_LOCK_PATH", str(tmp_path / "vram.lock"))
+    monkeypatch.setenv("BDF_STUDIO_SOULX_CACHE", str(tmp_path / "soulx-cache"))
+    monkeypatch.setenv("BDF_STUDIO_SOULX_WORKER_BACKEND", "mock")
+    monkeypatch.setenv("BDF_STUDIO_VRAM_LOCK_PATH", str(tmp_path / "vram.lock"))
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
 
     repo = _fake_soulx_repo(tmp_path)
@@ -396,8 +397,8 @@ def test_warm_worker_idle_clock_starts_after_host_output_adoption(tmp_path: Path
 
 
 def test_rest_soulx_worker_status_and_unload(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("OPENACE_SOULX_CACHE", str(tmp_path / "soulx-cache"))
-    monkeypatch.setenv("OPENACE_SOULX_WORKER_BACKEND", "mock")
+    monkeypatch.setenv("BDF_STUDIO_SOULX_CACHE", str(tmp_path / "soulx-cache"))
+    monkeypatch.setenv("BDF_STUDIO_SOULX_WORKER_BACKEND", "mock")
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
 
     repo = _fake_soulx_repo(tmp_path)

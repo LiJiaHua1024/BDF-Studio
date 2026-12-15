@@ -8,10 +8,10 @@ import pytest
 
 def run_cli_raw(tmp_path, *args):
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     return subprocess.run(
-        [sys.executable, "-m", "openace.cli", *args],
+        [sys.executable, "-m", "bdf_studio.cli", *args],
         cwd=os.getcwd(),
         env=env,
         encoding="utf-8",
@@ -54,9 +54,9 @@ async def test_mcp_render_job_inspection_sees_sibling_process_ledger_updates(tmp
     from mcp.client.stdio import stdio_client
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

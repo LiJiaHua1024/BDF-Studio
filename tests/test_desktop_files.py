@@ -9,7 +9,7 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-from openace.core.desktop_files import (
+from bdf_studio.core.desktop_files import (
     copy_file_atomic,
     dialog_paths,
     normalize_dialog_file_types,
@@ -17,11 +17,11 @@ from openace.core.desktop_files import (
     validate_export_target,
     validate_readable_file,
 )
-from openace.core.models import Note, Project, Track, TrackType
-from openace.core.project_store import ProjectStore
-from openace.core.templates import LocalTemplateLibrary
-from openace.core.update_check import GitHubUpdateChecker, parse_version, version_is_newer
-from openace.server import app as server_app
+from bdf_studio.core.models import Note, Project, Track, TrackType
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.templates import LocalTemplateLibrary
+from bdf_studio.core.update_check import GitHubUpdateChecker, parse_version, version_is_newer
+from bdf_studio.server import app as server_app
 
 
 def test_dialog_file_types_and_paths_are_normalized():
@@ -96,7 +96,7 @@ def test_update_version_comparison_and_checker_states():
     deadline = time.time() + 2
     while time.time() < deadline and hostile.status()["status"] == "checking":
         time.sleep(0.01)
-    assert hostile.status()["html_url"] == "https://github.com/LiJiaHua1024/OpenACE/releases"
+    assert hostile.status()["html_url"] == "https://github.com/LiJiaHua1024/BDF-Studio/releases"
 
     failed = GitHubUpdateChecker(current_version="0.2.1", fetcher=lambda *_args: (_ for _ in ()).throw(OSError("offline")))
     failed.start()
@@ -180,13 +180,17 @@ class _DesktopManagerStub:
 def _desktop_client(monkeypatch):
     manager = _DesktopManagerStub()
     monkeypatch.setattr(server_app, "_desktop_window_manager", manager)
-    return TestClient(server_app.app), manager, {"x-openace-desktop-token": "secret-token"}
+    return TestClient(server_app.app), manager, {"x-bdf-studio-desktop-token": "secret-token"}
 
 
 def test_desktop_dialog_reveal_and_close_endpoints_require_token(monkeypatch):
     client, manager, headers = _desktop_client(monkeypatch)
     assert client.post("/api/desktop/files/open", json={}).status_code == 403
-    assert client.post("/api/desktop/files/open", json={}, headers={"x-openace-desktop-token": "wrong"}).status_code == 403
+    assert client.post("/api/desktop/files/open", json={}, headers={"x-bdf-studio-desktop-token": "wrong"}).status_code == 403
+    # Legacy x-openace-desktop-token header remains accepted for desktop shell transition compat
+    legacy_resp = client.post("/api/desktop/files/reveal", json={"path": "/tmp/legacy.wav"}, headers={"x-openace-desktop-token": "secret-token"})
+    assert legacy_resp.status_code == 200
+    manager.reveal_calls.clear()
     response = client.post("/api/desktop/files/open", json={"file_types": ["Audio files (*.wav)"]}, headers=headers)
     assert response.status_code == 200
     assert response.json()["path"] == "/tmp/in.wav"
@@ -450,7 +454,7 @@ def test_desktop_template_package_export_import_require_token_and_validate_paths
     target = tmp_path / "desktop-template.openace-template.zip"
     export_payload = {"template_id": metadata["id"], "target_path": str(target)}
     assert client.post("/api/desktop/export/template", json=export_payload).status_code == 403
-    assert client.post("/api/desktop/export/template", json=export_payload, headers={"x-openace-desktop-token": "wrong"}).status_code == 403
+    assert client.post("/api/desktop/export/template", json=export_payload, headers={"x-bdf-studio-desktop-token": "wrong"}).status_code == 403
     wrong_target = dict(export_payload, target_path=str(tmp_path / "desktop-template.zip"))
     wrong_response = client.post("/api/desktop/export/template", json=wrong_target, headers=headers)
     assert wrong_response.status_code == 422

@@ -361,7 +361,7 @@ async function readSystemArrangementClipboard(): Promise<{ snapshot: Arrangement
     try {
       parsed = JSON.parse(text)
     } catch {
-      return { snapshot: null, error: tr('system clipboard contains malformed OpenACE arrangement data; paste was not changed') }
+      return { snapshot: null, error: tr('system clipboard contains malformed BDF Studio arrangement data; paste was not changed') }
     }
     if (!isClipboardObject(parsed) || parsed.application !== 'openace' || parsed.kind !== ARRANGEMENT_SYSTEM_CLIPBOARD_KIND) return { snapshot: null, error: '' }
     const snapshot = {
@@ -372,7 +372,7 @@ async function readSystemArrangementClipboard(): Promise<{ snapshot: Arrangement
       vocalWhole: parsed.vocalWhole,
     }
     if (!validArrangementClipboardSnapshotData(snapshot)) {
-      return { snapshot: null, error: tr('system clipboard contains invalid OpenACE arrangement data; paste was not changed') }
+      return { snapshot: null, error: tr('system clipboard contains invalid BDF Studio arrangement data; paste was not changed') }
     }
     return {
       snapshot: {
@@ -5357,7 +5357,7 @@ export default function ArrangementView(props: Props) {
           <div
             ref={clipEditorRef}
             className="audio-clip-editor v2-audio-editor"
-            style={{ '--oa-audio-accent': clipAccent } as React.CSSProperties}
+            style={{ '--bdf-audio-accent': clipAccent } as React.CSSProperties}
             onClick={event => event.stopPropagation()}
           >
             <div className="audio-clip-editor-header v2-audio-titlebar">

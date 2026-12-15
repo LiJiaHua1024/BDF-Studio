@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
-from openace.core import runtime_diagnostics as diag
-from openace.engines import fluidsynth as fluidsynth_engine
+from bdf_studio.core import runtime_diagnostics as diag
+from bdf_studio.engines import fluidsynth as fluidsynth_engine
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,7 +54,7 @@ def _stub_fluidsynth(monkeypatch, available: bool) -> None:
 
 
 def test_collect_runtime_diagnostics_reports_missing_ffmpeg_and_models(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     monkeypatch.setattr(diag, "find_nvidia_smi", lambda: None)
     monkeypatch.setattr(diag, "query_cuda_visible_nvidia_gpu", lambda: None)
     monkeypatch.setattr(diag.shutil, "which", lambda _name: None)
@@ -85,7 +85,8 @@ def test_collect_runtime_diagnostics_reports_missing_ffmpeg_and_models(tmp_path:
 def test_collect_runtime_diagnostics_reports_ready_when_all_present(tmp_path: Path, monkeypatch):
     data = tmp_path / "data"
     _make_fake_models(tmp_path, data)
-    monkeypatch.delenv("OPENACE_CI_SYNTH_FIXTURE", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_CI_SYNTH_FIXTURE", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_CI_SYNTH_FIXTURE", raising=False)
     monkeypatch.setattr(diag, "find_nvidia_smi", lambda: "/usr/bin/nvidia-smi")
     monkeypatch.setattr(
         diag,
@@ -229,8 +230,8 @@ def test_torch_cuda_version_read_from_package_metadata_file(tmp_path: Path, monk
 
 
 def test_runtime_diagnostics_http_cli_and_mcp_roundtrip(tmp_path: Path, monkeypatch, capsys):
-    from openace import cli, mcp_server
-    from openace.server.app import app
+    from bdf_studio import cli, mcp_server
+    from bdf_studio.server.app import app
 
     stub_payload = {
         "overall_status": "degraded",
@@ -249,7 +250,7 @@ def test_runtime_diagnostics_http_cli_and_mcp_roundtrip(tmp_path: Path, monkeypa
         calls.append(data_dir)
         return stub_payload
 
-    monkeypatch.setattr("openace.server.app.collect_runtime_diagnostics", fake_collect)
+    monkeypatch.setattr("bdf_studio.server.app.collect_runtime_diagnostics", fake_collect)
     monkeypatch.setattr(cli, "collect_runtime_diagnostics", fake_collect)
     monkeypatch.setattr(mcp_server, "collect_runtime_diagnostics", fake_collect)
 

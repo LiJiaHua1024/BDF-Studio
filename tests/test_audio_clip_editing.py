@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.audio import read_audio
-from openace.core.audio_editing import (
+from bdf_studio.core.audio import read_audio
+from bdf_studio.core.audio_editing import (
     analyze_clip_tempo,
     process_audio_clip,
     reset_clip_warp_markers,
@@ -18,7 +18,7 @@ from openace.core.audio_editing import (
     update_clip_warp_markers,
     visible_clip_audio,
 )
-from openace.core.models import (
+from bdf_studio.core.models import (
     AudioClip,
     Project,
     TempoPoint,
@@ -630,7 +630,7 @@ def test_audio_clip_processing_schema_roundtrips(tmp_path):
 
 
 def test_vocal_midi_conversion_extracts_aligned_notes_without_fake_lyrics(tmp_path, monkeypatch):
-    import openace.importers.audio as audio_importer
+    import bdf_studio.importers.audio as audio_importer
 
     monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: (_ for _ in ()).throw(RuntimeError("no test asr")))
     sr = 24000
@@ -641,7 +641,7 @@ def test_vocal_midi_conversion_extracts_aligned_notes_without_fake_lyrics(tmp_pa
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
     clip.start_ticks = 960
     before_tracks = len(project.tracks)
-    from openace.core.audio_editing import vocal_midi_track_from_clip
+    from bdf_studio.core.audio_editing import vocal_midi_track_from_clip
 
     track, provenance = vocal_midi_track_from_clip(project, clip)
     assert len(project.tracks) == before_tracks + 1
@@ -655,7 +655,7 @@ def test_vocal_midi_conversion_extracts_aligned_notes_without_fake_lyrics(tmp_pa
 
 
 def test_vocal_midi_conversion_aligns_project_time_words(tmp_path, monkeypatch):
-    import openace.importers.audio as audio_importer
+    import bdf_studio.importers.audio as audio_importer
 
     monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: ([{"text": "ah", "start": 0.0, "end": 0.9}], "en"))
     sr = 24000
@@ -663,7 +663,7 @@ def test_vocal_midi_conversion_aligns_project_time_words(tmp_path, monkeypatch):
     samples = (0.35 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
     clip.start_ticks = 480
-    from openace.core.audio_editing import vocal_midi_track_from_clip
+    from bdf_studio.core.audio_editing import vocal_midi_track_from_clip
 
     track, provenance = vocal_midi_track_from_clip(project, clip)
     assert provenance["assigned_word_count"] == 1
@@ -672,7 +672,7 @@ def test_vocal_midi_conversion_aligns_project_time_words(tmp_path, monkeypatch):
 
 
 def test_vocal_midi_conversion_prefers_corrected_clip_words_without_second_asr(tmp_path, monkeypatch):
-    import openace.importers.audio as audio_importer
+    import bdf_studio.importers.audio as audio_importer
 
     def fail_asr(path):
         raise AssertionError("corrected clip words must not trigger a second ASR transcription")
@@ -684,7 +684,7 @@ def test_vocal_midi_conversion_prefers_corrected_clip_words_without_second_asr(t
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
     clip.start_ticks = 480
     clip.transcribed_lyrics = [TimedLyric(text="corrected", start=0.08, end=0.82)]
-    from openace.core.audio_editing import vocal_midi_track_from_clip
+    from bdf_studio.core.audio_editing import vocal_midi_track_from_clip
 
     track, provenance = vocal_midi_track_from_clip(project, clip)
     assert provenance["lyric_source"] == "corrected_clip_words"
@@ -697,7 +697,7 @@ def test_vocal_midi_conversion_prefers_corrected_clip_words_without_second_asr(t
 
 
 def test_vocal_midi_conversion_shifts_corrected_words_into_visible_crop(tmp_path, monkeypatch):
-    import openace.importers.audio as audio_importer
+    import bdf_studio.importers.audio as audio_importer
 
     monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: (_ for _ in ()).throw(AssertionError("second ASR must not run")))
     sr = 24000
@@ -705,7 +705,7 @@ def test_vocal_midi_conversion_shifts_corrected_words_into_visible_crop(tmp_path
     samples = (0.35 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960, offset_ticks=240)
     clip.transcribed_lyrics = [TimedLyric(text="cropped", start=0.28, end=0.72)]
-    from openace.core.audio_editing import vocal_midi_track_from_clip
+    from bdf_studio.core.audio_editing import vocal_midi_track_from_clip
 
     track, provenance = vocal_midi_track_from_clip(project, clip)
     assert provenance["lyric_source"] == "corrected_clip_words"
@@ -714,7 +714,7 @@ def test_vocal_midi_conversion_shifts_corrected_words_into_visible_crop(tmp_path
 
 
 def test_vocal_midi_conversion_falls_back_to_asr_when_corrected_words_are_outside_crop(tmp_path, monkeypatch):
-    import openace.importers.audio as audio_importer
+    import bdf_studio.importers.audio as audio_importer
 
     monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: ([{"text": "fresh", "start": 0.0, "end": 0.4}], "en"))
     sr = 24000
@@ -722,7 +722,7 @@ def test_vocal_midi_conversion_falls_back_to_asr_when_corrected_words_are_outsid
     samples = (0.35 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960, offset_ticks=240)
     clip.transcribed_lyrics = [TimedLyric(text="outside", start=0.0, end=0.1)]
-    from openace.core.audio_editing import vocal_midi_track_from_clip
+    from bdf_studio.core.audio_editing import vocal_midi_track_from_clip
 
     track, provenance = vocal_midi_track_from_clip(project, clip)
     assert provenance["lyric_source"] == "fresh_asr"
@@ -733,7 +733,7 @@ def test_vocal_midi_conversion_falls_back_to_asr_when_corrected_words_are_outsid
 def test_asr_lyrics_reject_low_confidence_non_speech_hypotheses(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
-    import openace.importers.audio as audio_importer
+    import bdf_studio.importers.audio as audio_importer
 
     audio_path = tmp_path / "tone.wav"
     import soundfile as sf
@@ -750,7 +750,7 @@ def test_asr_lyrics_reject_low_confidence_non_speech_hypotheses(monkeypatch, tmp
         def transcribe(self, *args, **kwargs):
             return iter([low_segment]), SimpleNamespace(language="en")
 
-    monkeypatch.setenv("OPENACE_WHISPER_SUBPROCESS", "0")
+    monkeypatch.setenv("BDF_STUDIO_WHISPER_SUBPROCESS", "0")
     monkeypatch.setattr(audio_importer, "_whisper_model", lambda *args: LowModel())
     try:
         audio_importer.transcribe_lyric_words(audio_path)
@@ -778,7 +778,7 @@ def test_asr_lyrics_reject_low_confidence_non_speech_hypotheses(monkeypatch, tmp
 def test_asr_lyrics_keep_confident_singing_despite_high_non_speech_probability(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
-    import openace.importers.audio as audio_importer
+    import bdf_studio.importers.audio as audio_importer
 
     audio_path = tmp_path / "singing.wav"
     sf.write(str(audio_path), np.zeros((8000, 1), dtype=np.float32), 8000)
@@ -792,7 +792,7 @@ def test_asr_lyrics_keep_confident_singing_despite_high_non_speech_probability(m
         def transcribe(self, *args, **kwargs):
             return iter([singing_segment]), SimpleNamespace(language="zh")
 
-    monkeypatch.setenv("OPENACE_WHISPER_SUBPROCESS", "0")
+    monkeypatch.setenv("BDF_STUDIO_WHISPER_SUBPROCESS", "0")
     monkeypatch.setattr(audio_importer, "_whisper_model", lambda *args: SingingModel())
     words, language = audio_importer.transcribe_lyric_words(audio_path)
 
@@ -805,12 +805,13 @@ def test_asr_cuda_transcription_uses_short_lived_subprocess(monkeypatch, tmp_pat
     import json
     from types import SimpleNamespace
 
-    import openace.importers.audio as audio_importer
+    import bdf_studio.importers.audio as audio_importer
 
     audio_path = tmp_path / "voice.wav"
     sf.write(str(audio_path), np.zeros((8000, 1), dtype=np.float32), 8000)
     monkeypatch.setattr(audio_importer, "_whisper_cuda_would_be_used", lambda device: True)
-    monkeypatch.delenv("OPENACE_WHISPER_SUBPROCESS", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_WHISPER_SUBPROCESS", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_WHISPER_SUBPROCESS", raising=False)
 
     def fail_in_process(*args, **kwargs):
         raise AssertionError("CUDA transcription must not run in the API process")
@@ -831,14 +832,14 @@ def test_asr_cuda_transcription_uses_short_lived_subprocess(monkeypatch, tmp_pat
     assert language == "zh"
     assert words[0]["text"] == "啦"
     cmd, kwargs = run_calls[0]
-    assert cmd[1:3] == ["-m", "openace.importers.audio"]
+    assert cmd[1:3] == ["-m", "bdf_studio.importers.audio"]
     assert kwargs["env"]["PYTHONIOENCODING"] == "utf-8"
 
 
 def test_asr_subprocess_error_surfaces_worker_detail(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
-    import openace.importers.audio as audio_importer
+    import bdf_studio.importers.audio as audio_importer
 
     audio_path = tmp_path / "voice.wav"
     sf.write(str(audio_path), np.zeros((8000, 1), dtype=np.float32), 8000)
@@ -857,7 +858,7 @@ def test_manual_clip_bpm_validation_and_clear(tmp_path):
     sr = 24000
     samples = np.zeros((sr // 2, 2), dtype=np.float32)
     project, clip = clip_project(tmp_path, samples, sr=sr)
-    from openace.core.audio_editing import set_clip_analyzed_bpm
+    from bdf_studio.core.audio_editing import set_clip_analyzed_bpm
 
     set_clip_analyzed_bpm(clip, 123.456)
     assert clip.analyzed_bpm == 123.456
@@ -884,7 +885,7 @@ def test_short_clip_placement_analysis_keeps_beats_but_not_reference_bpm(tmp_pat
         samples[start : start + length, 0] = amp * np.sin(2 * np.pi * 1600 * t) * np.exp(-t * 90)
         samples[start : start + length, 1] = samples[start : start + length, 0]
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960 * seconds)
-    from openace.core.audio_editing import auto_analyze_clip_on_placement
+    from bdf_studio.core.audio_editing import auto_analyze_clip_on_placement
 
     auto_analyze_clip_on_placement(project, clip)
     assert clip.analyzed_bpm is None
@@ -893,8 +894,8 @@ def test_short_clip_placement_analysis_keeps_beats_but_not_reference_bpm(tmp_pat
 
 
 def test_long_media_placement_auto_analyzes_bpm_threshold(tmp_path, monkeypatch):
-    import openace.core.media_library as media_library
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.core.media_library as media_library
+    from bdf_studio.core.project_store import ProjectStore
 
     calls = []
 
@@ -930,7 +931,7 @@ def test_formant_shift_moves_spectral_envelope_without_pitch_or_duration_change(
     samples = (0.2 * samples / np.max(np.abs(samples)))[:, None].repeat(2, axis=1)
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
     original_path = Path(clip.path)
-    from openace.core.audio_editing import process_audio_clip
+    from bdf_studio.core.audio_editing import process_audio_clip
 
     updated, output, _ = process_audio_clip(project, clip, "formant_shift", tmp_path / "out", formant_semitones=4.0)
     assert output and output.exists() and output != original_path
@@ -974,7 +975,7 @@ def test_tempo_analysis_persists_real_beat_and_accented_downbeat_times(tmp_path)
         samples[start : start + length, 0] = amp * np.sin(2 * np.pi * 1800 * t) * np.exp(-t * 90)
         samples[start : start + length, 1] = samples[start : start + length, 0]
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960 * 8)
-    from openace.core.audio_editing import analyze_clip_tempo
+    from bdf_studio.core.audio_editing import analyze_clip_tempo
 
     bpm = analyze_clip_tempo(project, clip)
     assert abs(bpm - 120) < 8

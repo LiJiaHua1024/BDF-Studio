@@ -6,12 +6,12 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-import openace.mcp_server as mcp_module
-import openace.server.app as app_module
-from openace.core.mixed_file_imports import place_imported_mixed_file_batch
-from openace.core.models import Project, TrackType
-from openace.core.project_store import ProjectStore
-from openace.importers.ufdata import import_ufdata
+import bdf_studio.mcp_server as mcp_module
+import bdf_studio.server.app as app_module
+from bdf_studio.core.mixed_file_imports import place_imported_mixed_file_batch
+from bdf_studio.core.models import Project, TrackType
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.importers.ufdata import import_ufdata
 from tests.test_audio_file_drag_import import write_wav
 from tests.test_ufdata import SAMPLE
 
@@ -120,8 +120,8 @@ def test_import_arrangement_files_cli_and_mcp(tmp_path, monkeypatch):
     assert mcp_result["audio_files_imported"] == 1
 
     cli_data = tmp_path / "cli-data"
-    env = dict(os.environ, OPENACE_DATA_DIR=str(cli_data), OPENACE_CI_SYNTH_FIXTURE="1")
-    cmd = [sys.executable, "-m", "openace.cli"]
+    env = dict(os.environ, BDF_STUDIO_DATA_DIR=str(cli_data), BDF_STUDIO_CI_SYNTH_FIXTURE="1")
+    cmd = [sys.executable, "-m", "bdf_studio.cli"]
     created = subprocess.run(cmd + ["create-project", "--title", "CLI mixed batch"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert created.returncode == 0, created.stderr
     project_id = json.loads(created.stdout)["id"]

@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from openace.core.midi_clips import (
+from bdf_studio.core.midi_clips import (
     create_midi_clip,
     create_midi_track,
     delete_midi_clip,
@@ -13,7 +13,7 @@ from openace.core.midi_clips import (
     update_midi_clip,
     visible_midi_notes,
 )
-from openace.core.models import Project, TrackType
+from bdf_studio.core.models import Project, TrackType
 
 
 def test_midi_clip_core_operations_validate_and_roll_back():
@@ -89,7 +89,7 @@ def test_midi_clip_split_and_duplicate_preserve_boundary_notes():
 def test_general_midi_clip_export_preserves_polyphony_and_visibility(tmp_path):
     import mido
 
-    from openace.exporters.midi_lrc import export_midi
+    from bdf_studio.exporters.midi_lrc import export_midi
 
     project = Project(title="midi export", ppq=480)
     track = create_midi_track(project, "Keys")
@@ -122,10 +122,10 @@ def test_midi_clip_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("MIDI clip atoms")
@@ -182,8 +182,8 @@ def test_midi_clip_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
 def test_midi_crossfade_math_and_export_fade_envelope(tmp_path):
     import numpy as np
 
-    from openace.core.audio import read_audio
-    from openace.exporters.master import (
+    from bdf_studio.core.audio import read_audio
+    from bdf_studio.exporters.master import (
         _apply_midi_automatic_crossfades,
         _apply_midi_clip_fades,
         _project_master_mix,
@@ -246,7 +246,7 @@ def test_midi_crossfade_math_and_export_fade_envelope(tmp_path):
 def test_general_midi_import_preserves_polyphony_and_vocal_default_unchanged(tmp_path):
     import mido
 
-    from openace.importers.midi import import_midi
+    from bdf_studio.importers.midi import import_midi
 
     path = tmp_path / "poly.mid"
     mid = mido.MidiFile(ticks_per_beat=480)
@@ -277,8 +277,8 @@ def test_general_midi_notes_are_audible_in_master_and_stem_exports(tmp_path):
 
     import numpy as np
 
-    from openace.core.audio import read_audio
-    from openace.exporters.master import export_master_wav, export_stems_zip
+    from bdf_studio.core.audio import read_audio
+    from bdf_studio.exporters.master import export_master_wav, export_stems_zip
 
     project = Project(title="MIDI audio export", ppq=480)
     track = create_midi_track(project, "Keys")
@@ -321,10 +321,14 @@ def test_midi_clip_paste_type_conversion_and_import_placement(tmp_path):
 
     import mido
 
-    from openace.core.instruments import create_ai_instrument_track
-    from openace.core.midi_clips import move_midi_clip, paste_midi_clip, place_imported_midi_project
-    from openace.core.project_store import ProjectStore
-    from openace.importers.midi import import_midi
+    from bdf_studio.core.instruments import create_ai_instrument_track
+    from bdf_studio.core.midi_clips import (
+        move_midi_clip,
+        paste_midi_clip,
+        place_imported_midi_project,
+    )
+    from bdf_studio.core.project_store import ProjectStore
+    from bdf_studio.importers.midi import import_midi
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("MIDI paste import")
@@ -388,11 +392,11 @@ def test_midi_clip_paste_import_api_cli_mcp(tmp_path, monkeypatch):
     import mido
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.instruments import create_ai_instrument_track
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.instruments import create_ai_instrument_track
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("MIDI atoms")
@@ -455,8 +459,8 @@ def test_midi_clip_paste_import_api_cli_mcp(tmp_path, monkeypatch):
 
 
 def test_midi_controller_curves_validate_split_duplicate_and_partial_copy():
-    from openace.core.midi_clips import replace_midi_clip_controller_curve
-    from openace.core.partial_clips import midi_clip_piece
+    from bdf_studio.core.midi_clips import replace_midi_clip_controller_curve
+    from bdf_studio.core.partial_clips import midi_clip_piece
 
     project = Project(title="midi controllers", ppq=480)
     track = create_midi_track(project, "Keys")
@@ -492,12 +496,12 @@ def test_midi_controller_import_export_and_agent_atoms(tmp_path, monkeypatch):
     import mido
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
-    from openace.exporters.midi_lrc import export_midi
-    from openace.importers.midi import import_midi
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
+    from bdf_studio.exporters.midi_lrc import export_midi
+    from bdf_studio.importers.midi import import_midi
 
     source = tmp_path / "controllers.mid"
     mid = mido.MidiFile(ticks_per_beat=480)
@@ -520,7 +524,7 @@ def test_midi_controller_import_export_and_agent_atoms(tmp_path, monkeypatch):
     assert any(msg.type == "control_change" and getattr(msg, "control", None) == 64 and msg.value == 127 for msg in messages)
     assert any(msg.type == "pitchwheel" and msg.pitch == 4096 for msg in messages)
 
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path / "data"))
     store = ProjectStore(tmp_path / "data")
     monkeypatch.setattr(app_module, "store", store)
     monkeypatch.setattr(cli, "services", lambda: (store, None))
@@ -544,8 +548,8 @@ def test_midi_controller_import_export_and_agent_atoms(tmp_path, monkeypatch):
 
 
 def test_midi_pitch_bend_changes_transparent_export_approximation():
-    from openace.core.midi_clips import replace_midi_clip_controller_curve
-    from openace.exporters.master import _midi_track_buffer
+    from bdf_studio.core.midi_clips import replace_midi_clip_controller_curve
+    from bdf_studio.exporters.master import _midi_track_buffer
 
     def render_with_bend(enabled: bool):
         project = Project(title="bend render", ppq=480)

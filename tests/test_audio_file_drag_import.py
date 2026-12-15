@@ -10,12 +10,12 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-import openace.mcp_server as mcp_module
-import openace.server.app as app_module
-from openace.core.audio import read_audio
-from openace.core.audio_file_imports import place_imported_audio_file_batch, probe_audio_file
-from openace.core.models import Project, TempoPoint, Track, TrackType
-from openace.core.project_store import ProjectStore
+import bdf_studio.mcp_server as mcp_module
+import bdf_studio.server.app as app_module
+from bdf_studio.core.audio import read_audio
+from bdf_studio.core.audio_file_imports import place_imported_audio_file_batch, probe_audio_file
+from bdf_studio.core.models import Project, TempoPoint, Track, TrackType
+from bdf_studio.core.project_store import ProjectStore
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -168,7 +168,7 @@ def test_ape_import_uses_exact_ffmpeg_decode_and_backend_audio_fallback(tmp_path
     assert result["file_results"][0]["probe"] == "ffmpeg-decode"
     assert project.tracks[0].clips[0].duration_ticks == 355
 
-    from openace.exporters.master import export_master_wav
+    from bdf_studio.exporters.master import export_master_wav
     master = export_master_wav(project, tmp_path / "ape-master.wav", sample_rate=24000)
     master_data, master_rate = read_audio(master)
     assert master_rate == 24000
@@ -257,8 +257,8 @@ def test_import_audio_files_cli_and_mcp(tmp_path, monkeypatch):
     assert [clip["start_ticks"] for clip in mcp_result["clips"]] == [240, 240]
 
     cli_data = tmp_path / "cli-data"
-    env = dict(os.environ, OPENACE_DATA_DIR=str(cli_data), OPENACE_CI_SYNTH_FIXTURE="1")
-    cmd = [sys.executable, "-m", "openace.cli"]
+    env = dict(os.environ, BDF_STUDIO_DATA_DIR=str(cli_data), BDF_STUDIO_CI_SYNTH_FIXTURE="1")
+    cmd = [sys.executable, "-m", "bdf_studio.cli"]
     created = subprocess.run(cmd + ["create-project", "--title", "CLI audio batch"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert created.returncode == 0, created.stderr
     project_id = json.loads(created.stdout)["id"]

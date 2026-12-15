@@ -4,27 +4,27 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from openace.core.audio import read_audio
-from openace.core.instrument_unison import (
+from bdf_studio.core.audio import read_audio
+from bdf_studio.core.instrument_unison import (
     add_instrument_unison_layer,
     configure_instrument_unison,
     duplicate_instrument_unison_layer,
     reorder_instrument_unison_layer,
     update_instrument_unison_layer,
 )
-from openace.core.instruments import (
+from bdf_studio.core.instruments import (
     AI_INSTRUMENTS,
     create_ai_instrument_track,
     has_overlapping_ai_instrument_notes,
     validate_instrument_name,
 )
-from openace.core.midi_clips import create_midi_clip, replace_midi_clip_notes
-from openace.core.models import Project, RenderMode, TrackType
-from openace.core.project_store import ProjectStore
-from openace.engines.base import EngineUnavailable
-from openace.engines.midi_ddsp import MidiDDSPEngine
-from openace.exporters.midi_lrc import export_midi
-from openace.server.render_service import RenderService
+from bdf_studio.core.midi_clips import create_midi_clip, replace_midi_clip_notes
+from bdf_studio.core.models import Project, RenderMode, TrackType
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.engines.base import EngineUnavailable
+from bdf_studio.engines.midi_ddsp import MidiDDSPEngine
+from bdf_studio.exporters.midi_lrc import export_midi
+from bdf_studio.server.render_service import RenderService
 
 
 def _fake_midi_ddsp(tmp_path):
@@ -102,7 +102,7 @@ def test_midi_ddsp_partitions_polyphonic_overlap_into_monophonic_voice_lanes(tmp
         {"start_ticks": 960, "duration_ticks": 480, "pitch": 76, "velocity": 92},
     ])
     assert has_overlapping_ai_instrument_notes(project, track)
-    from openace.core.instruments import ai_instrument_note_lanes
+    from bdf_studio.core.instruments import ai_instrument_note_lanes
     lanes = ai_instrument_note_lanes(project, track)
     assert len(lanes) == 2
     for lane in lanes:
@@ -154,7 +154,7 @@ def test_instrument_unison_editing_validation_and_service_mixes_independent_laye
     assert float(np.max(np.abs(audio))) > 0.05
     assert len(list((Path(finished.output_path).parent).glob("instrument_unison_layer_*.wav"))) == 3
     assert (tmp_path / "programs.log").read_text(encoding="utf-8").strip().splitlines()[-3:] == ["40", "73", "73"]
-    from openace.core.render_fingerprint import instrument_render_input_hash
+    from bdf_studio.core.render_fingerprint import instrument_render_input_hash
     before = instrument_render_input_hash(project, track)
     configure_instrument_unison(project, track.id, spread=0.9)
     assert instrument_render_input_hash(project, track) != before
@@ -166,16 +166,16 @@ def test_instrument_unison_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Instrument unison atoms")
     stored = store.get(project.id)
     track = create_ai_instrument_track(stored, "violin", "Solo violin")
     store.save(stored)
-    from openace.core.instrument_library import InstrumentLibrary
+    from bdf_studio.core.instrument_library import InstrumentLibrary
     instrument_library = InstrumentLibrary(tmp_path / "instruments")
     monkeypatch.setattr(app_module, "store", store)
     monkeypatch.setattr(app_module, "instrument_library", instrument_library)
@@ -252,7 +252,7 @@ def test_instrument_render_service_adopts_fresh_output_and_api_truthfully_report
 
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
+    import bdf_studio.server.app as app_module
     monkeypatch.setattr(app_module, "store", store)
     original_service = app_module.render_service
     class MissingService:
@@ -274,9 +274,9 @@ def test_instrument_render_service_adopts_fresh_output_and_api_truthfully_report
 def test_bounded_ai_instrument_articulations_transform_exported_performance(tmp_path):
     import mido
 
-    from openace.core.instruments import ai_instrument_performance_segments
-    from openace.core.midi_clips import create_midi_track, move_midi_clip
-    from openace.core.models import MidiControlPoint, MidiNote
+    from bdf_studio.core.instruments import ai_instrument_performance_segments
+    from bdf_studio.core.midi_clips import create_midi_track, move_midi_clip
+    from bdf_studio.core.models import MidiControlPoint, MidiNote
 
     project, track = _project_with_instrument()
     clip = track.midi_clips[0]
@@ -336,7 +336,7 @@ def test_bounded_ai_instrument_articulations_transform_exported_performance(tmp_
     source_clip.controller_curves["volume"] = [MidiControlPoint(tick=0, value=96)]
     source_clip.controller_curves["attack"] = [MidiControlPoint(tick=0, value=32)]
     general = create_midi_track(project, "Range target")
-    from openace.core.partial_clips import paste_arrangement_time_range
+    from bdf_studio.core.partial_clips import paste_arrangement_time_range
     paste_arrangement_time_range(project, [], [{"track_id": general.id, "clip": source_clip, "relative_start": 0}], [], 0)
     pasted = project.track(general.id).midi_clips[0]
     assert all(note.articulation == "smart" for note in pasted.notes)
@@ -352,7 +352,7 @@ def test_bounded_ai_instrument_articulations_transform_exported_performance(tmp_
 def test_pitch_effect_articulations_are_bounded_stepped_transformations(tmp_path):
     import mido
 
-    from openace.core.instruments import ai_instrument_performance_segments
+    from bdf_studio.core.instruments import ai_instrument_performance_segments
 
     project, track = _project_with_instrument()
     clip = track.midi_clips[0]
@@ -402,7 +402,7 @@ def test_pitch_effect_articulations_are_bounded_stepped_transformations(tmp_path
     assert [(note.pitch, note.start_ticks, note.duration_ticks) for note in continuous_segments[(clip.id, 2)]] == [(64, 1920, 960)]
     assert [note.pitch for note in continuous_segments[(clip.id, 3)]] == [65, 64, 63, 62]
 
-    from openace.core.instruments import ai_instrument_vibrato_override_parts
+    from bdf_studio.core.instruments import ai_instrument_vibrato_override_parts
     override_notes = ai_instrument_vibrato_override_parts(project, track, continuous_pitch_effects=True)[0]["notes"]
     continuous_specs = [note.get("continuous_pitch") for note in override_notes]
     assert continuous_specs[1] == {"kind": "glissando", "from_pitch": 60, "to_pitch": 63, "transition_seconds": pytest.approx(0.28)}
@@ -421,7 +421,7 @@ def test_pitch_effect_articulations_are_bounded_stepped_transformations(tmp_path
 def test_project_put_rejects_invalid_articulation_with_controlled_422(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
+    import bdf_studio.server.app as app_module
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Invalid articulation validation")
@@ -443,7 +443,7 @@ def test_project_put_rejects_invalid_articulation_with_controlled_422(tmp_path, 
 
 
 def test_stock_midi_ddsp_fallback_fails_loudly_for_authored_vibrato(tmp_path):
-    from openace.core.models import MidiControlPoint
+    from bdf_studio.core.models import MidiControlPoint
 
     project, track = _project_with_instrument()
     track.midi_clips[0].controller_curves["vibrato"] = [MidiControlPoint(tick=0, value=96)]
@@ -453,7 +453,7 @@ def test_stock_midi_ddsp_fallback_fails_loudly_for_authored_vibrato(tmp_path):
 
 
 def test_stock_midi_ddsp_fallback_fails_loudly_for_authored_brightness(tmp_path):
-    from openace.core.models import MidiControlPoint
+    from bdf_studio.core.models import MidiControlPoint
 
     project, track = _project_with_instrument()
     track.midi_clips[0].controller_curves["brightness"] = [MidiControlPoint(tick=0, value=96)]
@@ -463,7 +463,7 @@ def test_stock_midi_ddsp_fallback_fails_loudly_for_authored_brightness(tmp_path)
 
 
 def test_stock_midi_ddsp_fallback_fails_loudly_for_authored_volume_and_attack(tmp_path):
-    from openace.core.models import MidiControlPoint
+    from bdf_studio.core.models import MidiControlPoint
 
     for key in ("volume", "attack"):
         project, track = _project_with_instrument()
@@ -488,7 +488,7 @@ def test_stock_midi_ddsp_fallback_fails_loudly_for_continuous_pitch(tmp_path):
 def test_continuous_pitch_curve_and_q_pitch_row_mapping():
     import numpy as np
 
-    from openace.engines.midi_ddsp_render import (
+    from bdf_studio.engines.midi_ddsp_render import (
         apply_continuous_pitch_overrides,
         continuous_pitch_curve,
     )
@@ -530,9 +530,9 @@ def test_scalar_expression_schema_override_payload_and_driver_row_mapping(tmp_pa
 
     from pydantic import ValidationError
 
-    from openace.core.instruments import ai_instrument_vibrato_override_parts
-    from openace.core.models import MidiClip, MidiControlPoint
-    from openace.engines.midi_ddsp_render import apply_expression_overrides
+    from bdf_studio.core.instruments import ai_instrument_vibrato_override_parts
+    from bdf_studio.core.models import MidiClip, MidiControlPoint
+    from bdf_studio.engines.midi_ddsp_render import apply_expression_overrides
 
     clip = MidiClip(start_ticks=0, duration_ticks=960, controller_curves={"vibrato": [{"tick": 0, "value": 0}, {"tick": 480, "value": 127}], "brightness": [{"tick": 0, "value": 0}, {"tick": 480, "value": 127}], "volume": [{"tick": 0, "value": 0}, {"tick": 480, "value": 127}], "attack": [{"tick": 0, "value": 0}, {"tick": 480, "value": 127}]})
     assert clip.controller_curves["vibrato"][1].value == 127
@@ -685,7 +685,7 @@ def test_instrument_render_cancellation_before_integration_save_is_not_adopted(t
     store.save(stored)
     job = service.create_job(project.id, RenderMode.INSTRUMENT_RENDER, track.id)
 
-    import openace.server.render_service as render_service_module
+    import bdf_studio.server.render_service as render_service_module
 
     original_read_audio = render_service_module.read_audio
 

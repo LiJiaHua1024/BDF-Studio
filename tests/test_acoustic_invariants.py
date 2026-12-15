@@ -3,14 +3,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from openace.core.models import Note, Phoneme, Project, Track
-from openace.core.phonemes import PhonemeError, ensure_note_phonemes
-from openace.core.pitch import (
+from bdf_studio.core.models import Note, Phoneme, Project, Track
+from bdf_studio.core.phonemes import PhonemeError, ensure_note_phonemes
+from bdf_studio.core.pitch import (
     correct_octave_errors,
     sanitize_f0,
     transpose_notes_preserve_intervals,
 )
-from openace.core.timing import validate_absolute_beat_anchor
+from bdf_studio.core.timing import validate_absolute_beat_anchor
 
 _SOULX_PHONESET = Path("external/SoulX-Singer/soulxsinger/utils/phoneme/phone_set.json")
 _NEEDS_SOULX_PHONESET = pytest.mark.skipif(
@@ -72,8 +72,8 @@ def test_unknown_or_empty_lyric_never_becomes_la():
 
 
 def test_pitch_automation_is_written_into_soulx_f0_metadata_curve():
-    from openace.core.models import EnvelopePoint
-    from openace.engines.soulx import _f0_for_notes
+    from bdf_studio.core.models import EnvelopePoint
+    from bdf_studio.engines.soulx import _f0_for_notes
 
     project = Project(title="automation")
     note = Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你")
@@ -89,14 +89,14 @@ def test_pitch_automation_is_written_into_soulx_f0_metadata_curve():
 
 
 def test_soulx_adapter_uses_module_preprocess_entrypoint():
-    source = Path("openace/engines/soulx.py").read_text(encoding="utf-8")
+    source = Path("bdf_studio/engines/soulx.py").read_text(encoding="utf-8")
     assert '"-m",\n            "preprocess.pipeline"' in source
     assert '"preprocess/pipeline.py"' not in source
 
 
 def test_manual_placeholder_la_phoneme_is_rejected():
-    from openace.core.models import Phoneme
-    from openace.core.phonemes import ensure_note_phonemes
+    from bdf_studio.core.models import Phoneme
+    from bdf_studio.core.phonemes import ensure_note_phonemes
 
     note = Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你")
     note.phonemes = [Phoneme(symbol="la", start_ms=0, duration_ms=100, is_vowel=True)]
@@ -105,12 +105,12 @@ def test_manual_placeholder_la_phoneme_is_rejected():
 
 
 def test_note_vibrato_is_written_into_soulx_f0_metadata_curve():
-    from openace.engines.soulx import _f0_for_notes
+    from bdf_studio.engines.soulx import _f0_for_notes
 
     project = Project(title="vibrato")
     plain = Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你")
     vibrating = Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你")
-    from openace.core.models import Vibrato
+    from bdf_studio.core.models import Vibrato
     vibrating.vibrato = Vibrato(start_ratio=0.0, depth_cents=40.0, frequency_hz=5.0, phase=0.0)
     base = _f0_for_notes(project, [plain], 1000)
     vibrato = _f0_for_notes(project, [vibrating], 1000)
@@ -119,9 +119,9 @@ def test_note_vibrato_is_written_into_soulx_f0_metadata_curve():
 
 
 def test_note_pitch_handles_are_interpolated_into_soulx_and_diagnostic_f0():
-    from openace.core.models import PitchPoint
-    from openace.core.pitch import pitch_curve_for_notes
-    from openace.engines.soulx import _f0_for_notes
+    from bdf_studio.core.models import PitchPoint
+    from bdf_studio.core.pitch import pitch_curve_for_notes
+    from bdf_studio.engines.soulx import _f0_for_notes
 
     project = Project(title="pitch-handles")
     plain = Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你")
@@ -137,8 +137,8 @@ def test_note_pitch_handles_are_interpolated_into_soulx_and_diagnostic_f0():
 
 
 def test_diagnostic_target_f0_includes_track_pitch_automation():
-    from openace.core.models import EnvelopePoint
-    from openace.core.pitch import pitch_curve_for_notes
+    from bdf_studio.core.models import EnvelopePoint
+    from bdf_studio.core.pitch import pitch_curve_for_notes
 
     project = Project(title="diagnostic automation")
     note = Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你")
@@ -160,7 +160,7 @@ def test_post_vowel_consonants_remain_after_beat_anchored_vowel():
 
 
 def test_short_multi_coda_timing_ends_at_note_duration():
-    from openace.core.phonemes import timed_phonemes, tokens_from_symbols
+    from bdf_studio.core.phonemes import timed_phonemes, tokens_from_symbols
 
     timed = timed_phonemes(tokens_from_symbols(["s", "ɪ", "ŋ", "k"]), 120.0)
     final_end = timed[-1].start_ms + timed[-1].duration_ms
@@ -169,7 +169,7 @@ def test_short_multi_coda_timing_ends_at_note_duration():
 
 
 def test_manual_phoneme_timing_rejects_gaps_and_unanchored_vowels():
-    from openace.core.models import Phoneme
+    from bdf_studio.core.models import Phoneme
 
     gap_note = Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你")
     gap_note.phonemes = [
@@ -188,8 +188,8 @@ def test_manual_phoneme_timing_rejects_gaps_and_unanchored_vowels():
 def test_cantonese_jyutping_phonemes_and_soulx_tokens_are_validated():
     import json
 
-    from openace.core.phonemes import cantonese_jyutping_syllables, phonemes_for_text
-    from openace.engines.soulx import lyric_to_soulx_tokens
+    from bdf_studio.core.phonemes import cantonese_jyutping_syllables, phonemes_for_text
+    from bdf_studio.engines.soulx import lyric_to_soulx_tokens
 
     assert cantonese_jyutping_syllables("我愛你") == ["ngo5", "oi3", "nei5"]
     tokens = phonemes_for_text("我愛你", "yue")
@@ -208,14 +208,14 @@ def test_cantonese_jyutping_phonemes_and_soulx_tokens_are_validated():
 def test_mandarin_neutral_tone_syllables_use_soulx_fifth_tone_tokens():
     import json
 
-    from openace.engines.soulx import lyric_to_soulx_tokens
+    from bdf_studio.engines.soulx import lyric_to_soulx_tokens
 
     phoneset = set(json.loads(Path("external/SoulX-Singer/soulxsinger/utils/phoneme/phone_set.json").read_text(encoding="utf-8")))
     assert lyric_to_soulx_tokens("我们的", "zh", phoneset) == ["zh_wo3", "zh_men5", "zh_de5"]
 
 
 def test_cantonese_unknown_or_non_cjk_lyrics_fail_loudly():
-    from openace.core.phonemes import phonemes_for_text
+    from bdf_studio.core.phonemes import phonemes_for_text
 
     for lyric in ["A", "𠮷"]:
         with pytest.raises(PhonemeError):
@@ -224,7 +224,7 @@ def test_cantonese_unknown_or_non_cjk_lyrics_fail_loudly():
 
 @_NEEDS_SOULX_PHONESET
 def test_cantonese_soulx_metadata_uses_cantonese_language_and_yue_phones():
-    from openace.engines.soulx import build_soulx_target_metadata
+    from bdf_studio.engines.soulx import build_soulx_target_metadata
 
     project = Project(bpm=120)
     track = Track(name="Cantonese", language="yue")
@@ -240,7 +240,7 @@ def test_cantonese_soulx_metadata_uses_cantonese_language_and_yue_phones():
 
 @_NEEDS_SOULX_PHONESET
 def test_soulx_metadata_melisma_continuation_uses_type3_and_source_syllable():
-    from openace.engines.soulx import build_soulx_target_metadata
+    from bdf_studio.engines.soulx import build_soulx_target_metadata
 
     project = Project(bpm=120)
     track = Track(name="Melisma", language="zh")
@@ -260,7 +260,7 @@ def test_soulx_metadata_melisma_continuation_uses_type3_and_source_syllable():
 
 
 def test_project_validation_derives_melisma_continuation_vowel():
-    from openace.core.editing import validate_project
+    from bdf_studio.core.editing import validate_project
 
     project = Project(bpm=120)
     track = Track(name="Melisma validation", language="zh")
@@ -278,7 +278,7 @@ def test_project_validation_derives_melisma_continuation_vowel():
 
 
 def test_project_validation_rejects_orphan_melisma_continuation():
-    from openace.core.editing import validate_project
+    from bdf_studio.core.editing import validate_project
 
     project = Project(bpm=120)
     track = Track(name="Orphan melisma", language="zh")
@@ -302,7 +302,7 @@ def _soulx_timeline_items(metadata):
 
 @_NEEDS_SOULX_PHONESET
 def test_soulx_preonset_consumes_preceding_silence_without_moving_vowel_anchor():
-    from openace.engines.soulx import build_soulx_target_metadata
+    from bdf_studio.engines.soulx import build_soulx_target_metadata
 
     project = Project(bpm=120)
     track = Track(name="Preonset", language="zh")
@@ -328,7 +328,7 @@ def test_soulx_preonset_consumes_preceding_silence_without_moving_vowel_anchor()
 
 @_NEEDS_SOULX_PHONESET
 def test_soulx_melisma_continuation_starts_exactly_at_symbolic_onset():
-    from openace.engines.soulx import build_soulx_target_metadata
+    from bdf_studio.engines.soulx import build_soulx_target_metadata
 
     project = Project(bpm=120)
     track = Track(name="Melisma timing", language="zh")
@@ -349,8 +349,8 @@ def test_soulx_melisma_continuation_starts_exactly_at_symbolic_onset():
 
 @_NEEDS_SOULX_PHONESET
 def test_manual_english_phoneme_override_is_written_to_soulx_tokens():
-    from openace.core.phonemes import timed_phonemes, tokens_from_symbols
-    from openace.engines.soulx import build_soulx_target_metadata
+    from bdf_studio.core.phonemes import timed_phonemes, tokens_from_symbols
+    from bdf_studio.engines.soulx import build_soulx_target_metadata
 
     project = Project(bpm=120)
     track = Track(name="Manual English", language="en")
@@ -368,8 +368,8 @@ def test_manual_english_phoneme_override_is_written_to_soulx_tokens():
 
 @_NEEDS_SOULX_PHONESET
 def test_exact_upstream_mandarin_syllable_override_is_written_to_soulx_tokens():
-    from openace.core.phonemes import timed_phonemes, tokens_from_symbols
-    from openace.engines.soulx import build_soulx_target_metadata
+    from bdf_studio.core.phonemes import timed_phonemes, tokens_from_symbols
+    from bdf_studio.engines.soulx import build_soulx_target_metadata
 
     project = Project(bpm=120)
     track = Track(name="Manual Mandarin", language="zh")
@@ -390,8 +390,8 @@ def test_exact_upstream_mandarin_syllable_override_is_written_to_soulx_tokens():
 
 @_NEEDS_SOULX_PHONESET
 def test_unrepresentable_mandarin_subsyllable_override_fails_loudly():
-    from openace.core.phonemes import timed_phonemes, tokens_from_symbols
-    from openace.engines.soulx import build_soulx_target_metadata
+    from bdf_studio.core.phonemes import timed_phonemes, tokens_from_symbols
+    from bdf_studio.engines.soulx import build_soulx_target_metadata
 
     project = Project(bpm=120)
     track = Track(name="Impossible Mandarin", language="zh")
@@ -408,7 +408,7 @@ def test_unrepresentable_mandarin_subsyllable_override_fails_loudly():
 
 
 def test_vocal_alignment_helpers_measure_sustained_onset_and_transition():
-    from openace.core.diagnostics import measured_pitch_transition, sustained_voiced_onsets
+    from bdf_studio.core.diagnostics import measured_pitch_transition, sustained_voiced_onsets
 
     times = np.arange(100) * 0.01
     f0 = np.full(100, np.nan)
@@ -425,7 +425,7 @@ def test_vocal_alignment_helpers_measure_sustained_onset_and_transition():
 
 
 def test_beat_offsets_are_nan_until_rendered_onsets_are_measured():
-    from openace.core.diagnostics import beat_offsets_ms
+    from bdf_studio.core.diagnostics import beat_offsets_ms
 
     project = Project(bpm=120)
     notes = [Note(start_ticks=480, duration_ticks=480, pitch=60, lyric="你")]
@@ -439,8 +439,8 @@ def test_beat_offsets_are_nan_until_rendered_onsets_are_measured():
 def test_mixed_mandarin_english_tokens_and_soulx_phones_are_script_segmented():
     import json
 
-    from openace.core.phonemes import phonemes_for_text
-    from openace.engines.soulx import lyric_to_soulx_tokens
+    from bdf_studio.core.phonemes import phonemes_for_text
+    from bdf_studio.engines.soulx import lyric_to_soulx_tokens
 
     tokens = phonemes_for_text("你 hello", "mixed")
     assert tokens[0].symbol == "n"
@@ -459,7 +459,7 @@ def test_mixed_mandarin_english_tokens_and_soulx_phones_are_script_segmented():
 
 @_NEEDS_SOULX_PHONESET
 def test_mixed_language_metadata_combines_zh_and_en_tokens_with_dominant_language():
-    from openace.engines.soulx import build_soulx_target_metadata
+    from bdf_studio.engines.soulx import build_soulx_target_metadata
 
     project = Project(bpm=120)
     track = Track(name="Mixed", language="mixed")
@@ -476,7 +476,7 @@ def test_mixed_language_metadata_combines_zh_and_en_tokens_with_dominant_languag
 
 
 def test_mixed_language_rejects_non_mandarin_cjk_or_japanese_scripts_loudly():
-    from openace.core.phonemes import phonemes_for_text
+    from bdf_studio.core.phonemes import phonemes_for_text
 
     with pytest.raises(PhonemeError, match="unsupported character"):
         phonemes_for_text("你 こんにちは", "mixed")
@@ -486,8 +486,8 @@ def test_mixed_language_rejects_non_mandarin_cjk_or_japanese_scripts_loudly():
 def test_explicit_mixed_cantonese_english_tokens_and_metadata():
     import json
 
-    from openace.core.phonemes import phonemes_for_text
-    from openace.engines.soulx import build_soulx_target_metadata, lyric_to_soulx_tokens
+    from bdf_studio.core.phonemes import phonemes_for_text
+    from bdf_studio.engines.soulx import build_soulx_target_metadata, lyric_to_soulx_tokens
 
     tokens = phonemes_for_text("我 hello", "mixed-yue")
     assert tokens[0].symbol == "ŋ"
@@ -527,7 +527,7 @@ def test_consonant_only_manual_phonemes_still_fail():
 
 
 def test_true_peak_measurement_handles_channels_independently():
-    from openace.core.audio import true_peak_db
+    from bdf_studio.core.audio import true_peak_db
 
     sample_rate = 48000
     t = np.arange(sample_rate // 10) / sample_rate

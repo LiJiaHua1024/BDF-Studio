@@ -28,21 +28,26 @@ import soundfile as sf
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from openace.core.audio import integrated_loudness_lufs, read_audio, resample_linear, true_peak_db
-from openace.core.diagnostics import (
+from bdf_studio.core.audio import (
+    integrated_loudness_lufs,
+    read_audio,
+    resample_linear,
+    true_peak_db,
+)
+from bdf_studio.core.diagnostics import (
     extract_f0,
     rendered_vocal_acoustic_metrics,
     write_acoustic_metrics,
     write_diagnostic,
 )
-from openace.core.models import EnvelopePoint, Note, Project, Track, Vibrato
-from openace.core.platform_utils import is_windows, utf8_subprocess_env
-from openace.core.unison import add_unison_voice, configure_unison
-from openace.engines.acestep import ACEStepEngine
-from openace.engines.separation import DemucsStemSeparator
-from openace.engines.soulx import SoulXSingerEngine
-from openace.engines.speech import PiperSpeechEngine
-from openace.importers.audio import transcribe_lyric_words
+from bdf_studio.core.models import EnvelopePoint, Note, Project, Track, Vibrato
+from bdf_studio.core.platform_utils import is_windows, utf8_subprocess_env
+from bdf_studio.core.unison import add_unison_voice, configure_unison
+from bdf_studio.engines.acestep import ACEStepEngine
+from bdf_studio.engines.separation import DemucsStemSeparator
+from bdf_studio.engines.soulx import SoulXSingerEngine
+from bdf_studio.engines.speech import PiperSpeechEngine
+from bdf_studio.importers.audio import transcribe_lyric_words
 
 OUT = ROOT / "artifacts" / "gpu_comprehensive"
 EXAMPLE = ROOT / "external/SoulX-Singer/example/audio"
@@ -505,10 +510,10 @@ def run_http_chain() -> dict:
     shutil.rmtree(data_dir, ignore_errors=True)
     env = utf8_subprocess_env()
     env.pop("OPENACE_CI_SYNTH_FIXTURE", None)
-    env["OPENACE_DATA_DIR"] = str(data_dir)
+    env["BDF_STUDIO_DATA_DIR"] = str(data_dir)
     env["OPENACE_PORT"] = str(port)
     log = open(OUT / "http_server.log", "w", encoding="utf-8")
-    process = subprocess.Popen([sys.executable, "-m", "uvicorn", "openace.server.app:app", "--host", "127.0.0.1", "--port", str(port)], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+    process = subprocess.Popen([sys.executable, "-m", "uvicorn", "bdf_studio.server.app:app", "--host", "127.0.0.1", "--port", str(port)], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
     statuses = []
     try:
         deadline = time.time() + 60
@@ -663,6 +668,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", choices=["svs", "svc", "ace", "speech", "demucs", "midi-ddsp", "http"], nargs="*")
     args = parser.parse_args()
+    os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
     os.environ.pop("OPENACE_CI_SYNTH_FIXTURE", None)
     for child in ("svs", "svc", "ace", "speech", "demucs"):
         (OUT / child).mkdir(parents=True, exist_ok=True)

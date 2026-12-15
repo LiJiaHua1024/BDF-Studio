@@ -10,8 +10,8 @@ from pathlib import Path
 from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SOURCE_PNG = Path("/home/lijiahua/tawd/bdf-studio-icon-1024x1024.png")
-DEFAULT_SOURCE_SVG = Path("/home/lijiahua/tawd/bdf-studio-icon.svg")
+DEFAULT_SOURCE_PNG = REPO_ROOT / "bdf_studio" / "resources" / "icons" / "bdf-studio-icon.png"
+DEFAULT_SOURCE_SVG = REPO_ROOT / "bdf_studio" / "resources" / "icons" / "bdf-studio-icon.svg"
 
 TAURI_PNG_SIZES: dict[str, int] = {
     "32x32.png": 32,
@@ -63,7 +63,7 @@ def generate_icons(source_png: Path, source_svg: Path | None = None) -> list[Pat
 
     written: list[Path] = []
     public_dir = REPO_ROOT / "frontend" / "public"
-    res_icons_dir = REPO_ROOT / "openace" / "resources" / "icons"
+    res_icons_dir = REPO_ROOT / "bdf_studio" / "resources" / "icons"
     tauri_icons_dir = REPO_ROOT / "src-tauri" / "icons"
     for directory in (public_dir, res_icons_dir, tauri_icons_dir):
         directory.mkdir(parents=True, exist_ok=True)

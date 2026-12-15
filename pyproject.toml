@@ -3,13 +3,13 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "openace"
+name = "bdf-studio"
 version = "0.5.0"
-description = "Local-first open virtual singer workstation with MCP-native automation"
+description = "Local-first open AI singing & vocal production DAW workstation"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "Apache-2.0"}
-authors = [{name = "OpenACE contributors"}]
+authors = [{name = "BDF Studio contributors"}]
 dependencies = [
   "fastapi>=0.110",
   "uvicorn[standard]>=0.29",
@@ -51,14 +51,14 @@ plugins = ["pedalboard>=0.9.26,<0.10"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "ruff>=0.4", "playwright>=1.43", "nltk>=3.8"]
 
 [project.scripts]
-openace-tool = "openace.cli:main"
-openace-mcp = "openace.mcp_server:main"
-openace-server = "openace.server.app:run"
-openace-desktop = "openace.desktop:main"
-openace-install-shortcut = "openace.core.desktop_shortcut:main"
+bdf-tool = "bdf_studio.cli:main"
+bdf-mcp = "bdf_studio.mcp_server:main"
+bdf-server = "bdf_studio.server.app:run"
+bdf-desktop = "bdf_studio.desktop:main"
+bdf-install-shortcut = "bdf_studio.core.desktop_shortcut:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["openace"]
+packages = ["bdf_studio"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

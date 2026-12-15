@@ -1,7 +1,7 @@
 import pytest
 
-from openace.core.editing import validate_project
-from openace.core.models import (
+from bdf_studio.core.editing import validate_project
+from bdf_studio.core.models import (
     Breath,
     EnvelopePoint,
     Note,
@@ -9,7 +9,7 @@ from openace.core.models import (
     Track,
     ensure_track_vocal_clip_integrity,
 )
-from openace.core.partial_clips import (
+from bdf_studio.core.partial_clips import (
     copy_vocal_clip,
     copy_vocal_note_range,
     delete_vocal_clip,
@@ -121,10 +121,10 @@ def test_vocal_range_api_cli_and_mcp_atoms(tmp_path, monkeypatch, capsys):
 
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Vocal range atoms")
@@ -174,7 +174,7 @@ def test_vocal_range_api_cli_and_mcp_atoms(tmp_path, monkeypatch, capsys):
 
 
 def test_multi_vocal_range_move_is_group_clamped_and_atomic():
-    from openace.core.partial_clips import move_vocal_note_ranges
+    from bdf_studio.core.partial_clips import move_vocal_note_ranges
 
     project, track, _, _ = fixture_project()
     harmony = Track(name="Harmony")
@@ -210,10 +210,10 @@ def test_multi_vocal_range_move_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
 
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Multi vocal move")
@@ -287,10 +287,10 @@ def test_multi_vocal_paste_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
 
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Multi vocal paste")
@@ -344,7 +344,7 @@ def test_multi_vocal_paste_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
 
 
 def test_vertical_vocal_range_move_cross_track_clamped_and_atomic_collision():
-    from openace.core.partial_clips import move_vocal_note_ranges
+    from bdf_studio.core.partial_clips import move_vocal_note_ranges
 
     project = Project(bpm=120, ppq=480)
     lead = project.add_track(Track(name="Lead"))
@@ -378,10 +378,10 @@ def test_vertical_vocal_range_move_api_cli_and_mcp(tmp_path, monkeypatch, capsys
 
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Vertical vocal move")
@@ -418,7 +418,7 @@ def test_vertical_vocal_range_move_api_cli_and_mcp(tmp_path, monkeypatch, capsys
 
 
 def test_vertical_multi_vocal_group_move_extracts_all_sources_before_inserting():
-    from openace.core.partial_clips import move_vocal_note_ranges
+    from bdf_studio.core.partial_clips import move_vocal_note_ranges
 
     project = Project(bpm=120, ppq=480)
     lead = project.add_track(Track(name="Lead"))
@@ -448,7 +448,7 @@ def test_vertical_multi_vocal_group_move_extracts_all_sources_before_inserting()
 
 
 def test_vocal_copy_paste_assigns_fresh_durable_clip_membership():
-    from openace.core.models import ensure_track_vocal_clip_integrity
+    from bdf_studio.core.models import ensure_track_vocal_clip_integrity
 
     project, track, _, _ = fixture_project()
     ensure_track_vocal_clip_integrity(track, project.ppq)
@@ -471,7 +471,7 @@ def test_vocal_copy_paste_assigns_fresh_durable_clip_membership():
 
 
 def test_vocal_horizontal_range_move_splits_and_moves_durable_clip_shell():
-    from openace.core.models import ensure_track_vocal_clip_integrity
+    from bdf_studio.core.models import ensure_track_vocal_clip_integrity
 
     project, track, _, _ = fixture_project()
     ensure_track_vocal_clip_integrity(track, project.ppq)
@@ -495,8 +495,8 @@ def test_vocal_horizontal_range_move_splits_and_moves_durable_clip_shell():
 
 
 def test_vocal_vertical_range_move_transfers_covered_clip_shell_once():
-    from openace.core.models import ensure_track_vocal_clip_integrity
-    from openace.core.partial_clips import move_vocal_note_ranges
+    from bdf_studio.core.models import ensure_track_vocal_clip_integrity
+    from bdf_studio.core.partial_clips import move_vocal_note_ranges
 
     project = Project(bpm=120, ppq=480)
     lead = project.add_track(Track(name="Lead"))
@@ -517,7 +517,7 @@ def test_vocal_vertical_range_move_transfers_covered_clip_shell_once():
 
 
 def test_vocal_delete_range_splits_clip_shell_without_hidden_note_state():
-    from openace.core.models import ensure_track_vocal_clip_integrity
+    from bdf_studio.core.models import ensure_track_vocal_clip_integrity
 
     project, track, _, _ = fixture_project()
     ensure_track_vocal_clip_integrity(track, project.ppq)
@@ -531,8 +531,8 @@ def test_vocal_delete_range_splits_clip_shell_without_hidden_note_state():
 
 
 def test_mixed_arrangement_move_copyback_preserves_vocal_clip_shells():
-    from openace.core.models import ensure_track_vocal_clip_integrity
-    from openace.core.partial_clips import move_arrangement_time_range
+    from bdf_studio.core.models import ensure_track_vocal_clip_integrity
+    from bdf_studio.core.partial_clips import move_arrangement_time_range
 
     project = Project(bpm=120, ppq=480)
     lead = project.add_track(Track(name="Lead"))
@@ -548,8 +548,8 @@ def test_mixed_arrangement_move_copyback_preserves_vocal_clip_shells():
 
 
 def test_split_vocal_clip_at_truthfully_splits_note_and_shell():
-    from openace.core.models import EnvelopePoint, ensure_track_vocal_clip_integrity
-    from openace.core.partial_clips import split_vocal_clip_at
+    from bdf_studio.core.models import EnvelopePoint, ensure_track_vocal_clip_integrity
+    from bdf_studio.core.partial_clips import split_vocal_clip_at
 
     project = Project(bpm=120, ppq=480)
     track = project.add_track(Track(name="Lead"))
@@ -574,8 +574,8 @@ def test_split_vocal_clip_at_truthfully_splits_note_and_shell():
 
 
 def test_resize_vocal_clip_destructively_trims_edges_and_rejects_overlap():
-    from openace.core.models import EnvelopePoint, ensure_track_vocal_clip_integrity
-    from openace.core.partial_clips import resize_vocal_clip
+    from bdf_studio.core.models import EnvelopePoint, ensure_track_vocal_clip_integrity
+    from bdf_studio.core.partial_clips import resize_vocal_clip
 
     project = Project(bpm=120, ppq=480)
     track = project.add_track(Track(name="Lead"))
@@ -606,10 +606,10 @@ def test_vocal_clip_resize_split_api_cli_and_mcp_atoms(tmp_path, monkeypatch, ca
 
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Vocal clip atoms")
@@ -648,11 +648,11 @@ def test_vocal_clip_disabled_api_cli_mcp_and_render_input(tmp_path, monkeypatch,
 
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
-    from openace.core.render_fingerprint import vocal_render_input_hash
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
+    from bdf_studio.core.render_fingerprint import vocal_render_input_hash
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Vocal clip disable")
@@ -736,10 +736,10 @@ def test_whole_vocal_clip_clipboard_api_cli_mcp_atoms(tmp_path, monkeypatch, cap
 
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Vocal clip clipboard atoms")

@@ -1,9 +1,9 @@
 import pytest
 from fastapi.testclient import TestClient
 
-import openace.server.app as app_module
-from openace.core import editing
-from openace.core.demo_projects import (
+import bdf_studio.server.app as app_module
+from bdf_studio.core import editing
+from bdf_studio.core.demo_projects import (
     BAR,
     CLIP_TICKS,
     DEMO_LYRICS,
@@ -12,15 +12,15 @@ from openace.core.demo_projects import (
     balance_studio_demo_mix,
     build_studio_demo_project,
 )
-from openace.core.models import AudioClip, Note, Project, Track, TrackType
-from openace.core.phonemes import phonemes_for_text
-from openace.core.project_store import ProjectStore
-from openace.core.timing import validate_absolute_beat_anchor
-from openace.core.vocal_rendering import build_vocal_clip_render_plan
-from openace.core.voice_library import VoiceLibrary
-from openace.engines.soulx import resolve_soulx_control_mode
-from openace.exporters.master import build_karaoke_ass
-from openace.exporters.midi_lrc import export_lrc
+from bdf_studio.core.models import AudioClip, Note, Project, Track, TrackType
+from bdf_studio.core.phonemes import phonemes_for_text
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.timing import validate_absolute_beat_anchor
+from bdf_studio.core.vocal_rendering import build_vocal_clip_render_plan
+from bdf_studio.core.voice_library import VoiceLibrary
+from bdf_studio.engines.soulx import resolve_soulx_control_mode
+from bdf_studio.exporters.master import build_karaoke_ass
+from bdf_studio.exporters.midi_lrc import export_lrc
 
 
 def test_studio_demo_project_is_valid_f_major_score_controlled_ballad():
@@ -153,7 +153,7 @@ def test_studio_demo_frontend_wiring_and_release_version_contract():
 
     import tomllib
 
-    import openace
+    import bdf_studio
 
     root = Path(__file__).resolve().parents[1]
     api_ts = (root / "frontend/src/api.ts").read_text(encoding="utf-8")
@@ -170,7 +170,7 @@ def test_studio_demo_frontend_wiring_and_release_version_contract():
     package_json = json.loads((root / "frontend/package.json").read_text(encoding="utf-8"))
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     assert pyproject["project"]["version"] == "0.5.0"
-    assert openace.__version__ == "0.5.0"
+    assert bdf_studio.__version__ == "0.5.0"
     assert package_json["version"] == "0.5.0"
     assert app_module.app.version == "0.5.0"
     assert "## [0.5.0]" in changelog

@@ -4,9 +4,9 @@ import subprocess
 import numpy as np
 import soundfile as sf
 
-import openace.exporters.master as master_module
-from openace.core.models import AudioClip, Project, Track
-from openace.exporters.master import export_compressed_master
+import bdf_studio.exporters.master as master_module
+from bdf_studio.core.models import AudioClip, Project, Track
+from bdf_studio.exporters.master import export_compressed_master
 
 
 def test_compressed_master_formats_use_master_pipeline_and_real_codecs(tmp_path, monkeypatch):

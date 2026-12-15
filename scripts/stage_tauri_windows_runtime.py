@@ -128,8 +128,8 @@ def stage_runtime() -> None:
     app_dir = RUNTIME_DIR / "app"
     app_dir.mkdir(parents=True, exist_ok=True)
     shutil.copytree(
-        REPO_ROOT / "openace",
-        app_dir / "openace",
+        REPO_ROOT / "bdf_studio",
+        app_dir / "bdf_studio",
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
     )
     if (REPO_ROOT / "scripts").is_dir():
@@ -172,13 +172,13 @@ def stage_runtime() -> None:
     # 5. Prune caches and smoke-import the entire server stack inside standalone Python
     prune_python_tree(py_dir)
     verify_env = dict(env)
-    verify_env["OPENACE_FRONTEND_DIST"] = str(app_dir / "frontend" / "dist")
-    verify_env["OPENACE_DESKTOP_SHELL"] = "tauri"
+    verify_env["BDF_STUDIO_FRONTEND_DIST"] = str(app_dir / "frontend" / "dist")
+    verify_env["BDF_STUDIO_DESKTOP_SHELL"] = "tauri"
     subprocess.run(
         [
             str(py_exe),
             "-c",
-            "import fastapi, uvicorn, numpy, scipy, soundfile, onnxruntime, openace.server.app; print('STAGED_RUNTIME_OK')",
+            "import fastapi, uvicorn, numpy, scipy, soundfile, onnxruntime, bdf_studio.server.app; print('STAGED_RUNTIME_OK')",
         ],
         cwd=str(app_dir),
         env=verify_env,

@@ -26,8 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # top-level "scripts" package would otherwise shadow this repository package.
 sys.path.insert(0, str(ROOT))
 
-from openace.core.audio import read_audio, resample_audio  # noqa: E402
-from openace.core.demo_projects import (  # noqa: E402
+from bdf_studio.core.audio import read_audio, resample_audio  # noqa: E402
+from bdf_studio.core.demo_projects import (  # noqa: E402
     BAR,
     CLIP_TICKS,
     DEMO_LYRIC_PHRASES,
@@ -38,18 +38,18 @@ from openace.core.demo_projects import (  # noqa: E402
     STUDIO_DEMO_TITLE,
     balance_studio_demo_mix,
 )
-from openace.core.demo_projects import build_studio_demo_project as _build_studio_demo_project  # noqa: E402
-from openace.core.diagnostics import (  # noqa: E402
+from bdf_studio.core.demo_projects import build_studio_demo_project as _build_studio_demo_project  # noqa: E402
+from bdf_studio.core.diagnostics import (  # noqa: E402
     extract_f0,
     rendered_vocal_acoustic_metrics,
     write_acoustic_metrics,
     write_diagnostic,
 )
-from openace.core.models import Project  # noqa: E402
-from openace.core.vocal_rendering import build_vocal_clip_render_plan  # noqa: E402
-from openace.engines.soulx import resolve_soulx_control_mode  # noqa: E402
-from openace.exporters.master import export_master_wav  # noqa: E402
-from openace.importers.audio import transcribe_lyric_words  # noqa: E402
+from bdf_studio.core.models import Project  # noqa: E402
+from bdf_studio.core.vocal_rendering import build_vocal_clip_render_plan  # noqa: E402
+from bdf_studio.engines.soulx import resolve_soulx_control_mode  # noqa: E402
+from bdf_studio.exporters.master import export_master_wav  # noqa: E402
+from bdf_studio.importers.audio import transcribe_lyric_words  # noqa: E402
 from scripts import verify_gpu_longform as longform  # noqa: E402
 
 REFERENCE_ZH = ROOT / "external/SoulX-Singer/example/audio/zh_prompt.mp3"
@@ -80,8 +80,8 @@ def build_studio_demo_project(
 
 def asr_studio_demo(path: Path) -> dict[str, Any]:
     expected = sorted(set(DEMO_LYRICS))
-    os.environ.setdefault("OPENACE_WHISPER_MODEL", "medium")
-    model_name = os.environ["OPENACE_WHISPER_MODEL"]
+    os.environ.setdefault("BDF_STUDIO_WHISPER_MODEL", "medium")
+    model_name = os.environ["BDF_STUDIO_WHISPER_MODEL"]
     try:
         words, detected = transcribe_lyric_words(path, "zh")
         transcript = "".join(str(word.get("text", word.get("word", ""))) for word in words).replace(" ", "")
@@ -473,7 +473,8 @@ def write_studio_demo_report(report: dict[str, Any]) -> None:
 
 
 def reject_fixture_mode() -> None:
-    fixture_mode = os.environ.get("OPENACE_CI_SYNTH_FIXTURE")
+    fixture_mode = (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE") or os.environ.get("OPENACE_CI_SYNTH_FIXTURE"))
+    os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
     os.environ.pop("OPENACE_CI_SYNTH_FIXTURE", None)
     if fixture_mode == "1":
         raise RuntimeError("fixture mode is forbidden for real GPU studio demo")

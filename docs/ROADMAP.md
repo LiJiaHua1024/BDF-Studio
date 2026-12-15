@@ -25,28 +25,28 @@
 
 #### Ledger A：OpenACE 自身可修复的工程与默认配置债（占体感落差的一半以上，高 ROI 可修）
 1. **每次渲染全量冷启动子进程（核心耗时元凶）**
-   - 代码锚点：`openace/engines/soulx.py:664-749`
+   - 代码锚点：`bdf_studio/engines/soulx.py`
    - 现状：每次人声渲染都冷启动全新 `python -m cli.inference` 子进程（且参考音频变更/未命中缓存时再冷启 `python -m preprocess.pipeline`），反复重新 `import torch` 并从磁盘向显存灌入多 GB FP32 权重与 Vocoder，跑完即销毁释放。
    - 实测耗时证据（`docs/gpu_studio_demo/report.json` & `docs/gpu_studio_demo/REPORT.md`）：在真实 NVIDIA Tesla T4 GPU 上，渲染 `78.098` 秒人声的 **6 个片段总计耗时 `294.93` 秒（约 5 分钟，平均约 `49 s/clip`）**。
 2. **内置默认中文参考声源底子差**
-   - 资产锚点：`openace/resources/premade_voices/soulx_demo_zh_prompt.mp3`
+   - 资产锚点：`bdf_studio/resources/premade_voices/soulx_demo_zh_prompt.mp3`
    - 现状：仅为一个约 85 KB 的有损压缩 MP3，实测 `sr=48000`、时长 `10.69 s`、**`-27.4 dB RMS`**（峰值 `0.205`），音色偏高音区、气声很重且偏虚。Zero-shot 模型会把低响度、气声过重、MP3 压缩质感一并克隆进生成结果。
    - 对比证据：调教与编排得当时（`docs/gpu_studio_demo/studio_demo_vocal_dry_192k.mp3`），在真 T4 GPU 上可测得 `ASR intelligibility: 0.973`、`F0 median error: 20.0 cents`（`docs/gpu_studio_demo/REPORT.md`），证明 SoulX-Singer 并非完全不能唱清中文，但对音区与分句极其敏感。
 3. **歌手音域错配 + 写死 `--pitch_shift 0`**
-   - 代码锚点：`openace/engines/soulx.py:742-743`
+   - 代码锚点：`bdf_studio/engines/soulx.py`（早期版本固定为 0）
    - 现状：推理写死 `--pitch_shift 0`，且钢琴卷帘没有任何“当前歌手黄金舒适音域”视觉引导；新手在常见中低音区随手画音符时，强迫高频气声女声压低音唱，必然发飘、失真。
 4. **新建轨道 0 润色的 24 kHz 裸干声**
-   - 代码锚点：`openace/core/project_store.py:46`（新建工程默认创建 `Lead Vocal`，无默认温和效果链）
+   - 代码锚点：`bdf_studio/core/project_store.py`（早期新建工程默认创建 `Lead Vocal`，无默认温和效果链）
    - 现状：直接播放未经处理（无高通滤波/轻微 vocal EQ/轻压缩/极轻空间感）的 24 kHz 神经声码器上采样干声，对比商业棚录出厂自带润度的 ACE 声库，显得干瘪、刺耳、有机器味。
 5. **新手编辑与控制摩擦**
-   - **默认空歌词**：钢琴卷帘新建音符默认 `lyric: ''`（`frontend/src/components/PianoRoll.tsx:1865`, `1937`），而后端明确拒绝空歌词报错（`openace/core/phonemes.py:383-384`），无法做到 ACE Studio 式“画上音符直接出声试听”。
-   - **整音节粗粒度抢拍**：SoulX 仅暴露整音节/词时长，我们在 `openace/engines/soulx.py:536-556`（及 `394-395` 行）统一向前抢占约 `45 ms` 模拟声母时长；密集/短促音符缺少呼吸间隙时极易吞字、黏连。
-   - **误触音高退化为机械音**：`resolve_soulx_control_mode`（`openace/engines/soulx.py:597-626`）在检测到任意用户音高/颤音修改时，会自动从自然的 `--control score` 切换到严格按帧对齐密集 F0 的 `--control melody`，若只有零星手绘编辑反而容易失掉自然拐音与人声质感。
+   - **默认空歌词**：钢琴卷帘新建音符默认 `lyric: ''`（`frontend/src/components/PianoRoll.tsx`），而后端明确拒绝空歌词报错（`bdf_studio/core/phonemes.py`），无法做到直接试听（后续通过可选自动填词开关缓解）。
+   - **整音节粗粒度抢拍**：SoulX 仅暴露整音节/词时长，我们在 `bdf_studio/engines/soulx.py` 统一向前抢占约 `45 ms` 模拟声母时长；密集/短促音符缺少呼吸间隙时极易吞字、黏连。
+   - **误触音高退化为机械音**：`resolve_soulx_control_mode`（`bdf_studio/engines/soulx.py`）在检测到任意用户音高/颤音修改时，会自动从自然的 `--control score` 切换到严格按帧对齐密集 F0 的 `--control melody`，若只有零星手绘编辑反而容易失掉自然拐音与人声质感。
 
 #### Ledger B：Zero-shot SoulX-Singer 的硬模型天花板（工程调参无法突破）
 1. **单段 10 秒零样本 vs 商业多小时棚录专用声库**：ACE Studio 为每位商业歌手录制数小时覆盖真假声/气声/怒音/颤音的棚录数据集并经人工 QA；10 秒参考样本的音色稳定度、跨八度一致性与细节厚度天生差 1–2 个代际。
 2. **缺少可编辑的 AI Pitch 预测与低容错**：ACE Studio 对小白的核心魔法是自动预测拟人化滑音、气口与颤音并直接绘出可供微调；SoulX `--control score` 内部隐式预测但不暴露可读/可改的 AI 音高曲线，遇到不顺耳的跳跃旋律时很容易唱飘。
-3. **表现力参数非神经声学控制**：见 `KNOWN_ISSUES.md` 与 `openace/server/render_service.py:1597-1629`，除 Pitch/F0 外，Dynamic / Air / Energy / Tension / Falsetto / Breath 本质都是**渲染后基于音频的 DSP 滤镜/混叠近似**，无法真正改变歌手的发声方式与胸/假声共鸣转换。
+3. **表现力参数非神经声学控制**：见 `KNOWN_ISSUES.md` 与 `bdf_studio/server/render_service.py`，除 Pitch/F0 外，SoulX 下的 Dynamic / Air / Energy / Tension / Falsetto / Breath 本质是**渲染后基于音频的 DSP 滤镜近似**（现 DiffSinger ONNX 引擎已补齐真神经通道）。
 4. **声码器采样率天花板**：SoulX 上游生成基底为 24 kHz 再多相上采样至 48 kHz，高频空气感与齿音细腻度天然低于原生 48 kHz 商业声码器。
 
 ---
@@ -122,10 +122,10 @@
 ### Phase 1：`v0.4.0`（已完成物理 GPU 实机核验与发布 — 双轨并行）
 
 #### Track A：`ACE Music v1 Flash` 本地集成（核心爽点优先）
-1. **ABC 乐谱无损导出器（`openace/exporters/abc_score.py`）**
+1. **ABC 乐谱无损导出器（`bdf_studio/exporters/abc_score.py`）**
    - 将 OpenACE 选中人声轨（或片段）的音符音高/时值/连音、和弦轨（Chord Track）、BPM 曲线主速度、拍号（Time Signature）以及歌词逐拍对齐导出为上游规范验证过的 ABC 乐谱格式（支持单旋律与“人声+和弦”双轨布局）。
    - 处理好休止符、跨小节延音、调号推导与非法字符转义；严禁依赖 CC-BY-NC 的 SheetSage2。
-2. **Flash 本地 HTTP 客户端与进程探测（`openace/engines/acemusic_flash.py`）**
+2. **Flash 本地 HTTP 客户端与进程探测（`bdf_studio/engines/acemusic_flash.py`）**
    - 对接本地 `127.0.0.1:23765..23784` HTTP 服务，实现 `/api/identity` 与 `/api/info` 探活、`/api/model/wake` 唤醒、`/api/sessions` 发起（支持 `score=abc`、`lyrics`、`caption`、`bpm`、`keyscale`、`timesignature`、`duration`、`seed`、`streaming`）、`/events` 进度订阅与 `/pcm` 流式预览拉取、`/wav` 无损落盘及取消（`stop`）语义。
    - **合规硬约束**：仅作本地服务探测、安装引导（或一键调起官方安装器/命令）与 HTTP 调用，不随包分发 Flash 模型权重。
 3. **前端“一键成曲 / AI 编曲试唱（Flash）”工作流**
@@ -134,11 +134,11 @@
    - 同步将 `ACE Music v1 Flash` 作为可选增强后端接入 **Cover / Retake（前段保留续写）/ Video Composer**。
 
 #### Track B：SoulX-Singer 冷启动消除与小白默认体验大改
-1. **常驻 GPU 热推理 Worker（`openace/engines/soulx_worker.py` 或同级常驻守护设计）**
-   - 消灭当前 `openace/engines/soulx.py:664-749` 每次请求冷启 `cli.inference` 进程的架构债，将 SoulX-Singer（及按需 SVS/SVC 与预处理核心）常驻于可控 Worker 进程，保留 `VRAMManager` 互斥协调与闲置自动卸载（如闲置 N 分钟或切换 ACE-Step/Flash 时主动释放显存）。
+1. **常驻 GPU 热推理 Worker（`bdf_studio/engines/soulx_worker.py`）**
+   - 消灭每次请求冷启 `cli.inference` 进程的架构债，将 SoulX-Singer（及按需 SVS/SVC 与预处理核心）常驻于可控 Worker 进程，保留 `VRAMManager` 互斥协调与闲置自动卸载（如闲置 N 分钟或切换 ACE-Step/Flash 时主动释放显存）。
    - 支持优雅取消与崩溃自愈拉起。
 2. **更换优质开源无损默认声源 + 钢琴卷帘黄金音域引导**
-   - 替换 `openace/resources/premade_voices/soulx_demo_zh_prompt.mp3`（当前低响度、重气声、有损 MP3）：整理至少 1 男 1 女、许可清晰可随仓分发的**无损 WAV 清晰干声（规范化至 `-18 dB` LUFS/RMS 左右、低底噪、咬字清晰）**。
+   - 基准资产：`bdf_studio/resources/premade_voices/soulx_demo_zh_prompt.mp3`（通过运行时 `-18 dB` RMS 自动规范化改善底噪/响度匹配）。
    - 为每条自带与导入声库自动测算或标注**舒适音域 / 推荐移调范围**，在钢琴卷帘背景高亮安全音域，并增加**“自动移调至歌手舒适音区”**（传给有效 `--pitch_shift` 而非写死 `0`）或明确超音域提示。
 3. **默认润色链与新手编辑降摩**
    - 新建人声轨可提供一套极克制、透明可一键绕过/删除的默认 **Vocal Polish** 链（如 gentle HPF + 轻度高频空气感补偿 + 轻比例压缩 + 极淡空间感），消除 24 kHz 裸干声的干瘪刺耳感。
@@ -153,13 +153,13 @@
 
 #### 当前实现与验证状态（`v0.4.0` 已在物理 NVIDIA Tesla T4 验证通过，详见 [docs/gpu_v04_validation/REPORT.md](gpu_v04_validation/REPORT.md)）
 - **Track A（已完成代码实现、UI 协议修正与真实 Tesla T4 实机闭环验证）**：
-  - `openace/exporters/abc_score.py`：零 SheetSage2 依赖导出 `L:1/16` ABC 乐谱、Chord Track 和弦符号、跨小节延音、可选 `V: Ins` 轨及分段歌词；
-  - `openace/engines/acemusic_flash.py`、`openace/server/app.py` / `openace/cli.py` / `openace/mcp_server.py`、`frontend/src/components/FlashScorePanel.tsx`：对接本地 `acemusic 0.1.2`（16 GB 显卡实测推荐 `acemusic service start --staged`，空闲显存 `5963 MiB`、生成峰值 `12684 MiB`），实机打通给定 `abc` + `stage_end(reason="given")` 协议、48 kHz 立体声 `f32le` `/pcm` 流式试听、`queued/running/paused/stopped` 控制、派生新会话 Retake 与导入编排 + `Demucs htdemucs` 人声/伴奏干净分轨（已人工试听原曲与分轨）。
+  - `bdf_studio/exporters/abc_score.py`：零 SheetSage2 依赖导出 `L:1/16` ABC 乐谱、Chord Track 和弦符号、跨小节延音、可选 `V: Ins` 轨及分段歌词；
+  - `bdf_studio/engines/acemusic_flash.py`、`bdf_studio/server/app.py` / `bdf_studio/cli.py` / `bdf_studio/mcp_server.py`、`frontend/src/components/FlashScorePanel.tsx`：对接本地 `acemusic 0.1.2`（16 GB 显卡实测推荐 `acemusic service start --staged`，空闲显存 `5963 MiB`、生成峰值 `12684 MiB`），实机打通给定 `abc` + `stage_end(reason="given")` 协议、48 kHz 立体声 `f32le` `/pcm` 流式试听、`queued/running/paused/stopped` 控制、派生新会话 Retake 与导入编排 + `Demucs htdemucs` 人声/伴奏干净分轨（已人工试听原曲与分轨）。
 - **Track B（已完成代码实现与真实 Tesla T4 实机基准、显存回收及人工试听验证）**：
-  - `openace/engines/soulx_worker.py`、`openace/engines/soulx.py`、`openace/engines/vram.py`、`openace/importers/audio.py`：完成 SVS/SVC 常驻热复用（连续 3 次复用同一 PID，`warm_hits=0→1→2`），同机冷启动基线 `59.11s` 降至常驻命中 **`13.35s`** 端到端（纯推理 **`10.18s`**，降幅 **>77%**）；`VRAMManager` 与 `POST /api/system/soulx-worker/unload` + `faster-whisper` CUDA 子进程隔离实测将显存从 `3337 MiB`（SVS）/ `3627 MiB`（SVC）完整归零回基线 **`275 MiB`（+0 MiB）**，空闲自动卸载与中途取消零僵尸进程；
-  - `openace/core/voice_library.py`、`fx_library.py`、`models.py`/`editing.py`/`render_fingerprint.py`、`frontend/src/renderFingerprint.ts`、`vocalAssist.ts`、`PianoRoll.tsx`、`RenderPanel.tsx`、`SystemDiagnosticsPanel.tsx`：`-18 dB` RMS 参考规范化、自相关舒适音域引导带与自动移调（SVS `+2 st` / SVC `+13 st`）、有效控制模式提示、可选自动填词、`openace_vocal_polish` 一键润色链均经实机音频与盲听对比确认有效。
+  - `bdf_studio/engines/soulx_worker.py`、`bdf_studio/engines/soulx.py`、`bdf_studio/engines/vram.py`、`bdf_studio/importers/audio.py`：完成 SVS/SVC 常驻热复用（连续 3 次复用同一 PID，`warm_hits=0→1→2`），同机冷启动基线 `59.11s` 降至常驻命中 **`13.35s`** 端到端（纯推理 **`10.18s`**，降幅 **>77%**）；`VRAMManager` 与 `POST /api/system/soulx-worker/unload` + `faster-whisper` CUDA 子进程隔离实测将显存从 `3337 MiB`（SVS）/ `3627 MiB`（SVC）完整归零回基线 **`275 MiB`（+0 MiB）**，空闲自动卸载与中途取消零僵尸进程；
+  - `bdf_studio/core/voice_library.py`、`fx_library.py`、`models.py`/`editing.py`/`render_fingerprint.py`、`frontend/src/renderFingerprint.ts`、`vocalAssist.ts`、`PianoRoll.tsx`、`RenderPanel.tsx`、`SystemDiagnosticsPanel.tsx`：`-18 dB` RMS 参考规范化、自相关舒适音域引导带与自动移调（SVS `+2 st` / SVC `+13 st`）、有效控制模式提示、可选自动填词、`openace_vocal_polish` 一键润色链均经实机音频与盲听对比确认有效。
 - **后续版本顺延的资产改善项**：
-  - `openace/resources/premade_voices/` 随仓示例干声仍沿用 Apache-2.0 上游文件，当前通过运行时 `prepare_normalized_reference` 自动 `-18 dB` 规范化补偿响度，后续可按需增补更多本地开源无损人声 WAV 样本。
+  - `bdf_studio/resources/premade_voices/` 随仓示例干声仍沿用 Apache-2.0 上游文件，当前通过运行时 `prepare_normalized_reference` 自动 `-18 dB` 规范化补偿响度，后续可按需增补更多本地开源无损人声 WAV 样本。
 
 ---
 
@@ -191,8 +191,8 @@
    - 主 Agent 在 Linux 主机同步推进不依赖 Windows 的核心能力升级；Devin Cloud QA 报告汇总回流后，由高能力模型按根因一次性修复、补回归测试并干净合入。
 
 #### Track 3A：DiffSinger 开箱体验、GPU 提速与高阶调教补全（已在 `feat/phase3-phase4-bdf-studio-tauri` 落地，待真机/GPU 深化）
-1. **[DONE] 软件内合规开源 DiffSinger 声库 & 声码器一键目录/拉取器**（`openace/core/open_catalog.py`、`Studio Setup UI`、REST/CLI/MCP，仅存用户数据目录、严格校验 HTTPS / SHA-256，绝不随 git 打包）。
-2. **[DONE / 待真机 CUDA·DirectML 实测] ONNX Runtime GPU 加速（`CUDA` / Windows `DirectML`）**：已在 `openace/engines/diffsinger.py` 接入 `CUDAExecutionProvider` 与 Windows `DmlExecutionProvider`，纳入 `VRAMManager` 互斥并自动回退 CPU（本机无 GPU，已在 Windows/Linux CI 与 CPU 验证回退；真实消费级显卡耗时待 Devin/真机验证）。
+1. **[DONE] 软件内合规开源 DiffSinger 声库 & 声码器一键目录/拉取器**（`bdf_studio/core/open_catalog.py`、`Studio Setup UI`、REST/CLI/MCP，仅存用户数据目录、严格校验 HTTPS / SHA-256，绝不随 git 打包）。
+2. **[DONE / 待真机 CUDA·DirectML 实测] ONNX Runtime GPU 加速（`CUDA` / Windows `DirectML`）**：已在 `bdf_studio/engines/diffsinger.py` 接入 `CUDAExecutionProvider` 与 Windows `DmlExecutionProvider`，纳入 `VRAMManager` 互斥并自动回退 CPU（本机无 GPU，已在 Windows/Linux CI 与 CPU 验证回退；真实消费级显卡耗时待 Devin/真机验证）。
 3. **[DONE] AI Pitch 升级为可编辑/可落盘工作流 + `Modulation (5)` 联动**：已实现一键落盘 `Bake` 到轨道/Clip 音高包络、选区局部重算，以及 `pitch_modulation`（快捷键 `5`）按比例缩放 DiffSinger AI Pitch 起伏，并经真实 CHiAKi CPU 多模态实听验收。
 4. **[DONE] `Gender`（声道/共振峰偏移，`GENC`）神经通道全链路接通**：已接入 DiffSinger 推理、前端表现力轨、双端渲染指纹、`.ustx` `genc` 互导、REST/CLI/MCP，并经真实 CHiAKi CPU 实听验收。
 5. **[PARTIAL / 真实多说话人待扩充] VoiceMix 盲听验收**：在临时目录基于真实 CHiAKi acoustic + nsf_hifigan 声码器及复制/合成归一化 `.emb` 跑通 `spk_embed` 混合实听对比并覆盖合成多说话人单测；因 CHiAKi v1.8.1 为单说话人 CC0 声库，后续有双语/多说话人 CC 开源 ONNX 声库时继续补测。
@@ -204,20 +204,20 @@
 1. **[PENDING Devin QA 回流] Windows 真机跟手性与交互摩擦集中清零**：
    - 等待 Devin Cloud Windows QA 报告汇总后统一修复：中文输入法（IME）歌词录入、弹窗/浮层点击外部区域自动关闭的跟手性、输入框焦点与钢琴卷帘快捷键冲突、多弹窗与高分屏 DPI 缩放一致性、中文/空格路径兼容、错误提示可执行化。
 2. **开箱默认听感底线补齐**：
-   - **[OPEN] SoulX 默认人声底库升级**：待替换自 `v0.4.0` 顺延的 `openace/resources/premade_voices/soulx_demo_zh_prompt.mp3` 为许可清晰的至少 1 男 1 女无损干声 WAV；
-   - **[DONE] 伴奏/和弦试听底线升级**：已在 `open_catalog.py` 集成轻量开源 GM SoundFont（`GeneralUser GS`、`FluidR3 GM`）HTTPS/`sfbk` 一键拉取器与 UI 引导，并修复 `openace/engines/fluidsynth.py` 目录搜索优先级（自定义数据目录优先于 `C:/soundfonts/`）。
+   - **[OPEN] SoulX 默认人声底库升级**：待替换自 `v0.4.0` 顺延的 `bdf_studio/resources/premade_voices/soulx_demo_zh_prompt.mp3` 为许可清晰的至少 1 男 1 女无损干声 WAV；
+   - **[DONE] 伴奏/和弦试听底线升级**：已在 `open_catalog.py` 集成轻量开源 GM SoundFont（`GeneralUser GS`、`FluidR3 GM`）HTTPS/`sfbk` 一键拉取器与 UI 引导，并修复 `bdf_studio/engines/fluidsynth.py` 目录搜索优先级（自定义数据目录优先于 `C:/soundfonts/`）。
 
 ---
 
 ### Phase 4：`BDF Studio` 独立品牌重塑、版权合规清洗与 `Tauri v2` 零黑框桌面正式版（架构/资产/CI 已在 `feat/phase3-phase4-bdf-studio-tauri` 落地，待 `v0.6` Devin QA 合流后统一定版发 Release）
 
 #### Track 4A：桌面壳正式由过渡期 `pywebview` 升级至 `Tauri v2` + 彻底消灭 `start.bat` 黑框刷屏（[DONE on branch]）
-1. **[DONE] `Tauri v2` + 静默 Python Sidecar + 保留 `--web` 模式**：已在 `src-tauri/` 构建 Rust 壳 + WebView2 + `CREATE_NO_WINDOW` 静默管理本地 FastAPI Sidecar，`frontend/src/desktopBridge.ts` 兼容 Tauri `invoke` 与 pywebview/Web 回退，完整保留 `--web` / `openace-server`。
+1. **[DONE] `Tauri v2` + 静默 Python Sidecar + 保留 `--web` 模式**：已在 `src-tauri/` 构建 Rust 壳 + WebView2 + `CREATE_NO_WINDOW` 静默管理本地 FastAPI Sidecar，`frontend/src/desktopBridge.ts` 兼容 Tauri `invoke` 与 pywebview/Web 回退，完整保留 `--web` / `bdf-server`（包结构已全面迁移至 `bdf_studio/`）。
 2. **[DONE] 零黑框原生启动页与图形化初始化向导**：新增深海暗色 `#070b12` 原生 Splash 页（`src-tauri/splash/index.html`）与可展开折叠技术日志。
 3. **[DONE] 标准 Windows NSIS 安装包 CI 流水线**：新增 `scripts/stage_tauri_windows_runtime.py` 与 GitHub Actions `build-tauri-windows` 任务，自动产出内嵌独立 Python 3.12 + CPU 核心依赖 + 便携完整版 FFmpeg + 专属图标与文件关联（`.ustx`/`.svp`/`.bdfproj`/`.openace`）的 **`BDFStudio-Setup-x64.exe`**。
 
 #### Track 4B：品牌更名 `OpenACE` → `BDF Studio` 与全面版权/商标合规清洗（[DONE on branch]）
-1. **[DONE] 品牌与资产全面切换**：已用 `/home/lijiahua/tawd/bdf-studio-icon*.{svg,png}` 生成全套 21 个多尺寸图标，全量对外产品名、窗口标题、中文/英文 i18n、欢迎页与文档切换为 **BDF Studio**，严格保持历史 OpenACE 工程 JSON、`localStorage` 与剪贴板兼容。
+1. **[DONE] 品牌与资产全面切换**：已基于 `bdf_studio/resources/icons/`、`frontend/public/` 与 `src-tauri/icons/` 落地全套 21 个多尺寸品牌图标，全量对外产品名、Python 包名（`bdf_studio` / `bdf-tool` / `bdf-server` / `bdf-desktop` / `bdf-mcp`）、窗口标题、中文/英文 i18n、欢迎页与文档切换为 **BDF Studio**，严格保持历史 OpenACE 工程 JSON、`localStorage` 与剪贴板兼容。
 2. **[DONE] 独立配色重塑**：基于深海午夜蓝（`#070B12`–`#1E2D44`）、冰白（`#E8F3FF`）与青蓝渐变（`#00F5FF`/`#00C8FF`/`#268BFF`）重塑 `tokens.css`、样式表与 Canvas 硬编码配色，保持 DAW 布局不变。
 3. **[DONE] 相似命名、内部免责文案清洗与开源署名**：内置效果器显示名已重命名为 `Vocal Comp` / `Studio Reverb` / `De-Esser` / `Master Limiter`（保留底层 JSON `little_*` type 键），全面清洗 UI 内部对比免责体文案为自然创作者引导语，并在系统诊断面板补齐 **Open-Source Engines & Licenses** 署名界面。
 
@@ -231,5 +231,5 @@
 | 并行执行方 | 当前职责 | 产出物 / 改动边界 | 与其他轨道关系 |
 |---|---|---|---|
 | **Devin Cloud**（Windows 主机 / Low Effort） | 只读黑盒真机用户 QA & ACE Studio 体验差距排查 | QA 报告（截图 / Console & 后端日志 / 实录音频 / 问题分级清单），**不直接大改主干代码** | 零代码写冲突，报告汇总后交高能力模型统一修 |
-| **主 Agent — Track A**（本机 Linux / 独立分支） | Phase 3 DiffSinger 开箱目录下载器、AI Pitch 落盘与 `Modulation (5)` 联动、`Gender` 神经通道、ONNX CUDA/DirectML 适配、真实开源多说话人 VoiceMix 盲听验收 | `openace/`、`frontend/src/`（音高/表情/声库目录）、后端与单测 | 与 Devin 只读 QA 完全并行、与 Icon 解耦 |
+| **主 Agent — Track A**（本机 Linux / 独立分支） | Phase 3 DiffSinger 开箱目录下载器、AI Pitch 落盘与 `Modulation (5)` 联动、`Gender` 神经通道、ONNX CUDA/DirectML 适配、真实开源多说话人 VoiceMix 盲听验收 | `bdf_studio/`、`frontend/src/`（音高/表情/声库目录）、后端与单测 | 与 Devin 只读 QA 完全并行、与 Icon 解耦 |
 | **主 Agent — Track B**（本机 Linux / 独立分支，可接续或并行） | Phase 4 前置底座：`Tauri v2` 桌面壳骨架与 Sidecar 管理、`frontend/src/desktopBridge.ts` 抽象切换、GitHub Actions NSIS 安装流水线，以及 UI“内部免责体”与 `Little *` 文案预清洗 | `src-tauri/`、`desktopBridge.ts`、CI 打包脚本、UI 文案/i18n | 先用临时占位图标跑通安装包，待 `BDF Studio` Icon 与配色定稿一键换装 |

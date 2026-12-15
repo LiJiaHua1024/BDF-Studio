@@ -3,8 +3,8 @@ import pytest
 import soundfile as sf
 from pydantic import ValidationError
 
-from openace.core import editing
-from openace.core.models import Project, Track
+from bdf_studio.core import editing
+from bdf_studio.core.models import Project, Track
 
 
 def project_with_track():
@@ -82,7 +82,7 @@ def test_audio_clip_upsert_requires_real_file_and_preserves_edits(tmp_path):
 
 
 def test_pitch_automation_accepts_musical_six_semitone_range():
-    from openace.core.models import Project, Track
+    from bdf_studio.core.models import Project, Track
 
     project = Project(title="pitch range")
     track = project.add_track(Track(name="Lead"))

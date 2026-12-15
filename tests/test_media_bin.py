@@ -4,8 +4,8 @@ import numpy as np
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-import openace.server.app as app_module
-from openace.core.project_store import ProjectStore
+import bdf_studio.server.app as app_module
+from bdf_studio.core.project_store import ProjectStore
 
 
 def test_media_bin_lists_places_and_safely_deletes_audio(tmp_path, monkeypatch):
@@ -133,8 +133,8 @@ def test_audio_clip_process_endpoint_bakes_normalize_and_publishes_media(tmp_pat
     sr = 24000
     t = np.arange(sr // 2) / sr
     sf.write(source, (0.1 * np.sin(2 * np.pi * 220 * t)).astype(np.float32), sr)
-    track = project.add_track(__import__("openace.core.models", fromlist=["Track"]).Track(name="Audio", type="audio"))
-    from openace.core.models import AudioClip
+    track = project.add_track(__import__("bdf_studio.core.models", fromlist=["Track"]).Track(name="Audio", type="audio"))
+    from bdf_studio.core.models import AudioClip
     clip = AudioClip(path=str(source), start_ticks=0, duration_ticks=480)
     track.clips.append(clip)
     store.save(project)
@@ -166,8 +166,8 @@ def test_vocal_clip_to_midi_endpoint_creates_aligned_vocal_track(tmp_path, monke
     store = ProjectStore(tmp_path / "projects")
     monkeypatch.setattr(app_module, "store", store)
     project = store.create("Vocal midi endpoint")
-    track = project.add_track(__import__("openace.core.models", fromlist=["Track"]).Track(name="Audio", type="audio"))
-    from openace.core.models import AudioClip, Note, Track
+    track = project.add_track(__import__("bdf_studio.core.models", fromlist=["Track"]).Track(name="Audio", type="audio"))
+    from bdf_studio.core.models import AudioClip, Note, Track
     clip = AudioClip(path="/tmp/source.wav", start_ticks=960, duration_ticks=480)
     track.clips.append(clip)
     store.save(project)
@@ -219,7 +219,7 @@ def test_user_smart_collections_crud_validation_and_rule_evaluation(tmp_path, mo
     assert collection["id"].startswith("smart_")
     assert client.get("/api/media/smart-collections").json()[0]["name"] == "Long leads"
 
-    from openace.core.media_library import filter_media_smart_collection, list_media
+    from bdf_studio.core.media_library import filter_media_smart_collection, list_media
     matches = filter_media_smart_collection(list_media(uploads), collection)
     assert [item["file_name"] for item in matches] == [media_name]
 

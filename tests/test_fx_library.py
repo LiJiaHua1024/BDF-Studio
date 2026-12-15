@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from openace.core.fx_library import (
+from bdf_studio.core.fx_library import (
     apply_chain_to_project,
     delete_user_chain,
     library_payload,
@@ -18,7 +18,7 @@ from openace.core.fx_library import (
     save_user_chain,
     set_effect_like,
 )
-from openace.core.models import EffectInstance, Project, Track
+from bdf_studio.core.models import EffectInstance, Project, Track
 
 
 def test_fx_library_state_chain_crud_and_application_are_validated_and_persistent(tmp_path):
@@ -62,9 +62,9 @@ def test_fx_library_state_chain_crud_and_application_are_validated_and_persisten
 def test_fx_library_http_cli_and_mcp_atoms_roundtrip(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.mcp_server as mcp_server
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.mcp_server as mcp_server
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     http_store = ProjectStore(tmp_path / "http-projects")
     monkeypatch.setattr(app_module, "store", http_store)
@@ -96,10 +96,10 @@ def test_fx_library_http_cli_and_mcp_atoms_roundtrip(tmp_path, monkeypatch):
     assert client.delete(f"/api/fx-library/chains/{chain_id}").status_code == 200
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "cli-data")
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     def cli(*args):
-        result = subprocess.run([sys.executable, "-m", "openace.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", capture_output=True)
+        result = subprocess.run([sys.executable, "-m", "bdf_studio.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", capture_output=True)
         assert result.returncode == 0, result.stderr + result.stdout
         return json.loads(result.stdout)
     cli_project = cli("create-project", "--title", "FX chain CLI")

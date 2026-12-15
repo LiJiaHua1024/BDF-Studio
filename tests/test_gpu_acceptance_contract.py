@@ -197,10 +197,10 @@ def test_gpu_longform_report_marks_zero_duration_delta_pass_and_documents_skippe
 def test_studio_demo_project_meets_pure_vocal_ballad_contract():
     import importlib.util
 
-    from openace.core.editing import validate_project
-    from openace.core.vocal_rendering import build_vocal_clip_render_plan
-    from openace.engines.soulx import resolve_soulx_control_mode
-    from openace.server.app import validate_project_editing_invariants
+    from bdf_studio.core.editing import validate_project
+    from bdf_studio.core.vocal_rendering import build_vocal_clip_render_plan
+    from bdf_studio.engines.soulx import resolve_soulx_control_mode
+    from bdf_studio.server.app import validate_project_editing_invariants
 
     spec = importlib.util.spec_from_file_location("render_gpu_studio_demo", Path("scripts/render_gpu_studio_demo.py"))
     module = importlib.util.module_from_spec(spec)
@@ -254,10 +254,10 @@ def test_studio_demo_renderer_rejects_fixture_before_clearing(monkeypatch):
     assert spec.loader is not None
     spec.loader.exec_module(module)
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     with pytest.raises(RuntimeError, match="fixture mode is forbidden"):
         module.reject_fixture_mode()
-    assert "OPENACE_CI_SYNTH_FIXTURE" not in os.environ
+    assert "BDF_STUDIO_CI_SYNTH_FIXTURE" not in os.environ
 
 
 def test_validation_mp3_encoder_preserves_192k_contract_for_24khz_mono_sources(tmp_path, monkeypatch):
@@ -307,7 +307,7 @@ def test_validation_mp3_encoder_rejects_probe_that_violates_192k_contract(tmp_pa
 def test_studio_mix_clarity_comparison_isolates_previous_mix_settings(tmp_path, monkeypatch):
     import importlib.util
 
-    from openace.core.models import EffectInstance, Project, Track
+    from bdf_studio.core.models import EffectInstance, Project, Track
 
     spec = importlib.util.spec_from_file_location("render_gpu_studio_demo", Path("scripts/render_gpu_studio_demo.py"))
     module = importlib.util.module_from_spec(spec)

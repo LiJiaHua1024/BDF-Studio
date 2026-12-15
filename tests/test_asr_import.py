@@ -1,9 +1,9 @@
 from fastapi.testclient import TestClient
 
-import openace.importers.audio as audio_importer
-import openace.server.app as app_module
-from openace.core.models import Note, Project
-from openace.importers.audio import assign_lyrics_to_notes
+import bdf_studio.importers.audio as audio_importer
+import bdf_studio.server.app as app_module
+from bdf_studio.core.models import Note, Project
+from bdf_studio.importers.audio import assign_lyrics_to_notes
 
 
 def test_asr_words_align_to_temporally_overlapping_notes():
@@ -97,7 +97,7 @@ def test_shared_audio_project_builder_matches_server_semantics(monkeypatch, tmp_
 def test_audio_import_pitch_points_preserve_microtonal_movement_without_noise_spikes():
     import numpy as np
 
-    from openace.importers.audio import pitch_points_from_midi
+    from bdf_studio.importers.audio import pitch_points_from_midi
 
     frames = np.linspace(60.0, 60.4, 31)
     frames[15] += 12.0  # isolated octave artifact must not become a huge pitch handle
@@ -114,8 +114,8 @@ def test_audio_import_pitch_points_preserve_microtonal_movement_without_noise_sp
 def test_extracted_audio_pitch_curve_changes_target_f0_within_note():
     import numpy as np
 
-    from openace.core.pitch import midi_to_hz, pitch_curve_for_notes
-    from openace.importers.audio import pitch_points_from_midi
+    from bdf_studio.core.pitch import midi_to_hz, pitch_curve_for_notes
+    from bdf_studio.importers.audio import pitch_points_from_midi
 
     points = pitch_points_from_midi(np.linspace(60.0, 60.4, 31), 60, frame_ms=10.0)
     project = Project(bpm=120)

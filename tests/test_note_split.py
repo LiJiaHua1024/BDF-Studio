@@ -2,8 +2,8 @@ import math
 
 import pytest
 
-from openace.core.editing import insert_melismatic_note, split_note
-from openace.core.models import Note, PitchPoint, Project, Track, Vibrato
+from bdf_studio.core.editing import insert_melismatic_note, split_note
+from bdf_studio.core.models import Note, PitchPoint, Project, Track, Vibrato
 
 
 def test_split_note_preserves_vowel_phonemes_pitch_and_vibrato_phase():
@@ -100,8 +100,8 @@ def test_insert_melismatic_note_rejects_outside_host_and_rolls_back():
 def test_split_note_endpoint_persists_and_reports_invalid_tail(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     monkeypatch.setattr(app_module, "store", store)
@@ -127,7 +127,7 @@ def test_split_note_endpoint_persists_and_reports_invalid_tail(tmp_path, monkeyp
 
 
 def test_merge_notes_preserves_lyrics_phonemes_and_pitch_steps():
-    from openace.core.editing import merge_notes
+    from bdf_studio.core.editing import merge_notes
 
     project = Project(bpm=120)
     track = project.add_track(Track(name="Lead"))
@@ -155,7 +155,7 @@ def test_merge_notes_preserves_lyrics_phonemes_and_pitch_steps():
 
 
 def test_merge_notes_rejects_gaps_velocity_and_vibrato_truthfully():
-    from openace.core.editing import merge_notes
+    from bdf_studio.core.editing import merge_notes
 
     project = Project(bpm=120)
     track = project.add_track(Track(name="Lead"))
@@ -178,7 +178,7 @@ def test_merge_notes_rejects_gaps_velocity_and_vibrato_truthfully():
 
 
 def test_merge_split_continuation_roundtrip_preserves_vowel_timing():
-    from openace.core.editing import merge_notes
+    from bdf_studio.core.editing import merge_notes
 
     project = Project(bpm=120)
     track = project.add_track(Track(name="Lead"))
@@ -195,8 +195,8 @@ def test_merge_split_continuation_roundtrip_preserves_vowel_timing():
 
 
 def test_merge_notes_rejects_custom_phoneme_override_instead_of_losing_it():
-    from openace.core.editing import merge_notes
-    from openace.core.models import Phoneme
+    from bdf_studio.core.editing import merge_notes
+    from bdf_studio.core.models import Phoneme
 
     project = Project(bpm=120)
     track = project.add_track(Track(name="Lead"))
@@ -209,8 +209,8 @@ def test_merge_notes_rejects_custom_phoneme_override_instead_of_losing_it():
 def test_merge_notes_endpoint_persists_and_validates(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     monkeypatch.setattr(app_module, "store", store)
@@ -235,7 +235,7 @@ def test_merge_notes_endpoint_persists_and_validates(tmp_path, monkeypatch):
 
 
 def test_merge_split_continuation_reconstructs_continuous_vibrato():
-    from openace.core.editing import merge_notes
+    from bdf_studio.core.editing import merge_notes
 
     project = Project(bpm=120)
     track = project.add_track(Track(name="Lead"))
@@ -252,7 +252,7 @@ def test_merge_split_continuation_reconstructs_continuous_vibrato():
 
 
 def test_merge_split_continuation_reconstructs_nonzero_phase_vibrato():
-    from openace.core.editing import merge_notes
+    from bdf_studio.core.editing import merge_notes
 
     project = Project(bpm=120)
     track = project.add_track(Track(name="Lead"))

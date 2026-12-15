@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from openace.core import editing
-from openace.core.project_store import ProjectStore
+from bdf_studio.core import editing
+from bdf_studio.core.project_store import ProjectStore
 
 
 def test_update_duplicate_reorder_delete_track_semantics(tmp_path):
@@ -62,8 +62,8 @@ def test_update_duplicate_reorder_delete_track_semantics(tmp_path):
 
 
 def test_cli_and_mcp_track_atoms_share_persistent_state(tmp_path, monkeypatch):
-    import openace.cli as cli
-    import openace.mcp_server as mcp
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("agent tracks")

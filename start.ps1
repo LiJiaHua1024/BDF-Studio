@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$BindHost = $(if ($env:OPENACE_HOST) { $env:OPENACE_HOST } else { "127.0.0.1" }),
-    [int]$Port = $(if ($env:OPENACE_PORT) { [int]$env:OPENACE_PORT } else { 8787 }),
+    [string]$BindHost = $(if ($env:BDF_STUDIO_HOST) { $env:BDF_STUDIO_HOST } elseif ($env:OPENACE_HOST) { $env:OPENACE_HOST } else { "127.0.0.1" }),
+    [int]$Port = $(if ($env:BDF_STUDIO_PORT) { [int]$env:BDF_STUDIO_PORT } elseif ($env:OPENACE_PORT) { [int]$env:OPENACE_PORT } else { 8787 }),
     [switch]$OpenBrowser,
     [switch]$Web,
     [switch]$NativeFrame,
@@ -84,10 +84,10 @@ if (-not (Test-Path $VenvPython)) {
     if ($LASTEXITCODE -ne 0) { throw "Failed to create .venv" }
 }
 
-$HasBaseDeps = Test-PythonCommand -PythonExe $VenvPython -Code "import fastapi, huggingface_hub, openace.server.app"
+$HasBaseDeps = Test-PythonCommand -PythonExe $VenvPython -Code "import fastapi, huggingface_hub, bdf_studio.server.app"
 
 if (-not $HasBaseDeps) {
-    Write-Host "[BDF Studio] Installing OpenACE base package (.)..."
+    Write-Host "[BDF Studio] Installing BDF Studio base package (.)..."
     & $VenvPython -m pip install -e .
     if ($LASTEXITCODE -ne 0) { throw "pip install -e . failed" }
 }
@@ -108,7 +108,7 @@ if ($WithGpu) {
     }
 } elseif ($WithAudio) {
     if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import librosa, faster_whisper")) {
-        Write-Host "[BDF Studio] Installing OpenACE audio extras (.[audio])..."
+        Write-Host "[BDF Studio] Installing BDF Studio audio extras (.[audio])..."
         & $VenvPython -m pip install -e ".[audio]"
         if ($LASTEXITCODE -ne 0) { throw "pip install -e .[audio] failed" }
     }
@@ -166,9 +166,9 @@ if ($InstallShortcut) {
     if ($LASTEXITCODE -ne 0) { throw "install_desktop_shortcut.py failed" }
 }
 
-$UseWebMode = $Web -or $OpenBrowser -or ($env:OPENACE_WEB -eq "1")
+$UseWebMode = $Web -or $OpenBrowser -or ($env:BDF_STUDIO_WEB -eq "1") -or ($env:OPENACE_WEB -eq "1")
 if ($UseWebMode) {
-    $ServerArgs = @("-m", "openace.server.app", "--host", $BindHost, "--port", "$Port")
+    $ServerArgs = @("-m", "bdf_studio.server.app", "--host", $BindHost, "--port", "$Port")
     if ($OpenBrowser) {
         $ServerArgs += "--open-browser"
     }
@@ -187,7 +187,7 @@ if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import webview")) {
     }
 }
 
-$DesktopArgs = @("-m", "openace.desktop", "--host", $BindHost, "--port", "$Port")
+$DesktopArgs = @("-m", "bdf_studio.desktop", "--host", $BindHost, "--port", "$Port")
 if ($NativeFrame) {
     $DesktopArgs += "--native-frame"
 }
@@ -204,8 +204,8 @@ if ($Console) {
 }
 
 $VenvPythonW = Join-Path $Root ".venv\Scripts\pythonw.exe"
-$LogDataDir = if ($env:OPENACE_DATA_DIR) { $env:OPENACE_DATA_DIR } else { Join-Path $Root "data" }
-$RuntimeLogPath = Join-Path $LogDataDir "logs\openace.log"
+$LogDataDir = if ($env:BDF_STUDIO_DATA_DIR) { $env:BDF_STUDIO_DATA_DIR } elseif ($env:OPENACE_DATA_DIR) { $env:OPENACE_DATA_DIR } else { Join-Path $Root "data" }
+$RuntimeLogPath = Join-Path $LogDataDir "logs\bdf-studio.log"
 if (Test-Path $VenvPythonW) {
     Write-Host "[BDF Studio] Starting desktop silently with pythonw.exe..."
     $process = Start-Process -FilePath $VenvPythonW -ArgumentList $DesktopArgs -WorkingDirectory $Root -PassThru

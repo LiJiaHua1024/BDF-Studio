@@ -10,14 +10,14 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from openace.core import desktop_shortcut
-from openace.core.desktop_logging import configure_desktop_logging, read_log_tail
-from openace.core.desktop_shortcut import (
+from bdf_studio.core import desktop_shortcut
+from bdf_studio.core.desktop_logging import configure_desktop_logging, read_log_tail
+from bdf_studio.core.desktop_shortcut import (
     build_shortcut_powershell,
     encode_powershell_command,
     install_desktop_shortcuts,
 )
-from openace.server import app as server_app
+from bdf_studio.server import app as server_app
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -25,13 +25,13 @@ ROOT = Path(__file__).resolve().parent.parent
 def test_desktop_logging_rotation_utf8_and_stdio_capture(tmp_path: Path):
     original_stdout = sys.stdout
     original_stderr = sys.stderr
-    log_path = tmp_path / "logs" / "openace.log"
+    log_path = tmp_path / "logs" / "bdf-studio.log"
     session = configure_desktop_logging(log_path, max_bytes=10000, backup_count=2)
     try:
         print("桌面启动初始化")
-        logging.getLogger("openace.test").warning("第一条 UTF-8 日志")
+        logging.getLogger("bdf_studio.test").warning("第一条 UTF-8 日志")
         session.file_handler.doRollover()
-        logging.getLogger("openace.test").error("轮换后的错误日志")
+        logging.getLogger("bdf_studio.test").error("轮换后的错误日志")
         print("未换行的尾部输出", end="")
     finally:
         session.close()
@@ -39,8 +39,8 @@ def test_desktop_logging_rotation_utf8_and_stdio_capture(tmp_path: Path):
     assert sys.stdout is original_stdout
     assert sys.stderr is original_stderr
     assert log_path.exists()
-    assert (tmp_path / "logs" / "openace.log.1").exists()
-    first = (tmp_path / "logs" / "openace.log.1").read_text(encoding="utf-8")
+    assert (tmp_path / "logs" / "bdf-studio.log.1").exists()
+    first = (tmp_path / "logs" / "bdf-studio.log.1").read_text(encoding="utf-8")
     current = log_path.read_text(encoding="utf-8")
     assert "桌面启动初始化" in first
     assert "第一条 UTF-8 日志" in first
@@ -53,21 +53,21 @@ def test_desktop_logging_console_mode_mirrors_stdout_and_log_records(tmp_path: P
     stderr = io.StringIO()
     monkeypatch.setattr(sys, "stdout", stdout)
     monkeypatch.setattr(sys, "stderr", stderr)
-    session = configure_desktop_logging(tmp_path / "logs" / "openace.log", console=True)
+    session = configure_desktop_logging(tmp_path / "logs" / "bdf-studio.log", console=True)
     try:
         print("控制台镜像输出")
-        logging.getLogger("openace.test").warning("控制台警告")
+        logging.getLogger("bdf_studio.test").warning("控制台警告")
     finally:
         session.close()
 
     assert "控制台镜像输出" in stdout.getvalue()
     assert "控制台镜像输出" in stderr.getvalue()
     assert "控制台警告" in stderr.getvalue()
-    assert "控制台镜像输出" in (tmp_path / "logs" / "openace.log").read_text(encoding="utf-8")
+    assert "控制台镜像输出" in (tmp_path / "logs" / "bdf-studio.log").read_text(encoding="utf-8")
 
 
 def test_read_log_tail_truncates_without_losing_unicode(tmp_path: Path):
-    log_path = tmp_path / "openace.log"
+    log_path = tmp_path / "bdf-studio.log"
     log_path.write_text(("older-line\n" * 100) + "最新中文行\n", encoding="utf-8")
     result = read_log_tail(log_path, max_bytes=180)
     assert result["exists"] is True
@@ -80,7 +80,7 @@ def test_system_runtime_log_endpoint_and_open_directory(tmp_path: Path, monkeypa
     data_dir = tmp_path / "data"
     log_dir = data_dir / "logs"
     log_dir.mkdir(parents=True)
-    (log_dir / "openace.log").write_text("runtime 中文日志\nsecond line\n", encoding="utf-8")
+    (log_dir / "bdf-studio.log").write_text("runtime 中文日志\nsecond line\n", encoding="utf-8")
     monkeypatch.setattr(server_app, "DATA", data_dir)
     opened: list[Path] = []
     monkeypatch.setattr(server_app, "open_directory_in_file_manager", lambda path: opened.append(Path(path)))
@@ -91,7 +91,7 @@ def test_system_runtime_log_endpoint_and_open_directory(tmp_path: Path, monkeypa
         payload = response.json()
         assert payload["exists"] is True
         assert "runtime 中文日志" in payload["content"]
-        assert payload["path"].endswith("openace.log")
+        assert payload["path"].endswith("bdf-studio.log")
 
         opened_response = client.post("/api/system/log/open-directory")
         assert opened_response.status_code == 200
@@ -128,7 +128,7 @@ def test_shortcut_plan_prefers_pythonw_and_dry_run(tmp_path: Path):
     assert result["dry_run"] is True
     assert result["uses_pythonw"] is True
     assert result["target"] == str(pythonw)
-    assert result["arguments"] == "-m openace.desktop --host 127.0.0.1 --port 8899"
+    assert result["arguments"] == "-m bdf_studio.desktop --host 127.0.0.1 --port 8899"
     assert result["icon_exists"] is True
     assert {item["location"] for item in result["shortcuts"]} == {"desktop", "start_menu"}
     assert all(item["created"] is False for item in result["shortcuts"])
@@ -147,7 +147,7 @@ def test_shortcut_powershell_encoded_contract(tmp_path: Path):
     assert "$shortcut.IconLocation" in script
     assert "GetFolderPath('Desktop')" in script
     assert "GetFolderPath('Programs')" in script
-    assert "-m openace.desktop --host 127.0.0.1 --port 8787" in script
+    assert "-m bdf_studio.desktop --host 127.0.0.1 --port 8787" in script
     encoded = encode_powershell_command(script)
     assert base64.b64decode(encoded).decode("utf-16le") == script
 
@@ -179,7 +179,7 @@ def test_shortcut_install_invokes_encoded_powershell_and_parses_results(tmp_path
         calls.append(args)
         return SimpleNamespace(
             returncode=0,
-            stdout=json.dumps([{"location": "desktop", "path": r"C:\Users\User\Desktop\OpenACE Studio.lnk", "created": True}]),
+            stdout=json.dumps([{"location": "desktop", "path": r"C:\Users\User\Desktop\BDF Studio.lnk", "created": True}]),
             stderr="",
         )
 

@@ -1,13 +1,13 @@
 import asyncio
 
-from openace.core.models import Note, RenderJobStatus, RenderMode
-from openace.core.project_store import ProjectStore
-from openace.core.vocal_rendering import ClipLocalRenderUnsupported
-from openace.server.render_service import RenderService
+from bdf_studio.core.models import Note, RenderJobStatus, RenderMode
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.vocal_rendering import ClipLocalRenderUnsupported
+from bdf_studio.server.render_service import RenderService
 
 
 def test_fixture_vocal_render_publishes_truthful_stage_progress(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     project = service.store.create("progress")
     track = project.tracks[0]
@@ -36,7 +36,7 @@ def test_fixture_vocal_render_publishes_truthful_stage_progress(tmp_path, monkey
 
 
 def test_fixture_clip_local_render_publishes_per_clip_progress(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     project = service.store.create("clip progress")
     track = project.tracks[0]
@@ -80,12 +80,12 @@ def test_fixture_clip_local_render_publishes_per_clip_progress(tmp_path, monkeyp
 
 
 def test_whole_track_fallback_leaves_clip_progress_empty(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
 
     def unsupported(project, track):
         raise ClipLocalRenderUnsupported("forced whole-track fallback for progress boundary test")
 
-    monkeypatch.setattr("openace.server.render_service.build_vocal_clip_render_plan", unsupported)
+    monkeypatch.setattr("bdf_studio.server.render_service.build_vocal_clip_render_plan", unsupported)
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     project = service.store.create("whole-track progress")
     track = project.tracks[0]
@@ -100,7 +100,7 @@ def test_whole_track_fallback_leaves_clip_progress_empty(tmp_path, monkeypatch):
 
 
 def test_requeue_recovery_clears_stale_clip_progress(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     project = service.store.create("recover clip progress")
     track = project.tracks[0]
@@ -120,7 +120,7 @@ def test_requeue_recovery_clears_stale_clip_progress(tmp_path, monkeypatch):
 def test_one_malformed_job_record_does_not_erase_valid_recovery_history(tmp_path, monkeypatch):
     import json
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("recover valid entries")
     track = project.tracks[0]

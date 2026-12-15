@@ -1,7 +1,7 @@
 import numpy as np
 
-from openace.core.expression import _seconds_to_ticks_array
-from openace.core.models import Project, TempoPoint
+from bdf_studio.core.expression import _seconds_to_ticks_array
+from bdf_studio.core.models import Project, TempoPoint
 
 
 def test_vectorized_tempo_inversion_matches_exact_scalar_step_and_linear_ramps():

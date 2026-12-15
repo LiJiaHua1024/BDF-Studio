@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openace.core.models import (
+from bdf_studio.core.models import (
     AudioClip,
     Breath,
     EnvelopePoint,
@@ -22,7 +22,7 @@ from openace.core.models import (
     VocalClip,
     ensure_track_vocal_clip_integrity,
 )
-from openace.core.project_store import ProjectStore
+from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,7 +64,7 @@ def x_for_tick(ticks: int) -> float:
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_arrangement_range_sample_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -92,10 +92,10 @@ def test_arrangement_range_sample_browser(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8851"
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8851"
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8851"
     results = {"console_errors": []}
     try:

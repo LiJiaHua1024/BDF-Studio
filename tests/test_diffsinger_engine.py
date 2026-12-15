@@ -14,10 +14,10 @@ import soundfile as sf
 import yaml
 from fastapi.testclient import TestClient
 
-import openace.mcp_server as mcp_module
-import openace.server.app as app_module
-from openace.core.diffsinger_library import DiffSingerLibrary, is_vocoder_compatible
-from openace.core.models import (
+import bdf_studio.mcp_server as mcp_module
+import bdf_studio.server.app as app_module
+from bdf_studio.core.diffsinger_library import DiffSingerLibrary, is_vocoder_compatible
+from bdf_studio.core.models import (
     EnvelopePoint,
     Note,
     Phoneme,
@@ -27,17 +27,17 @@ from openace.core.models import (
     Track,
     TrackType,
 )
-from openace.core.phonemes import japanese_moras, japanese_tokens
-from openace.core.project_store import ProjectStore
-from openace.core.render_fingerprint import vocal_render_input_hash
-from openace.core.runtime_diagnostics import collect_runtime_diagnostics
-from openace.engines.diffsinger import DiffSingerEngine
-from openace.engines.diffsinger_phonemes import (
+from bdf_studio.core.phonemes import japanese_moras, japanese_tokens
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.render_fingerprint import vocal_render_input_hash
+from bdf_studio.core.runtime_diagnostics import collect_runtime_diagnostics
+from bdf_studio.engines.diffsinger import DiffSingerEngine
+from bdf_studio.engines.diffsinger_phonemes import (
     load_voicebank_phoneme_resources,
     resolve_note_diffsinger_phonemes,
 )
-from openace.engines.vram import VRAMManager
-from openace.server.render_service import RenderService
+from bdf_studio.engines.vram import VRAMManager
+from bdf_studio.server.render_service import RenderService
 
 
 def _write_fake_diffsinger_voicebank(
@@ -588,9 +588,9 @@ async def test_render_service_diffsinger_selective_dsp_bypass_and_predicted_f0(t
     ))
 
     dsp_called: list[str] = []
-    monkeypatch.setattr("openace.server.render_service.apply_air_envelope", lambda a, sr, p, t: (dsp_called.append("air") or (a, True)))
-    monkeypatch.setattr("openace.server.render_service.apply_tension_envelope", lambda a, sr, p, t: (dsp_called.append("tension") or (a, True)))
-    monkeypatch.setattr("openace.server.render_service.apply_energy_envelope", lambda a, sr, p, t: (dsp_called.append("energy") or (a, True)))
+    monkeypatch.setattr("bdf_studio.server.render_service.apply_air_envelope", lambda a, sr, p, t: (dsp_called.append("air") or (a, True)))
+    monkeypatch.setattr("bdf_studio.server.render_service.apply_tension_envelope", lambda a, sr, p, t: (dsp_called.append("tension") or (a, True)))
+    monkeypatch.setattr("bdf_studio.server.render_service.apply_energy_envelope", lambda a, sr, p, t: (dsp_called.append("energy") or (a, True)))
 
     job = svc.create_job(proj.id, RenderMode.SVS_SCORE, track.id)
     done = await svc.run_vocal_render(job.id)
@@ -711,7 +711,7 @@ def test_diffsinger_rest_cli_diagnostics_and_mcp_integration(tmp_path, monkeypat
     assert created.json()["vocal_engine"] == "diffsinger"
 
     # CLI commands & MCP tools sanity
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(data))
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(data))
     monkeypatch.setattr(mcp_module, "store", store)
     monkeypatch.setattr(mcp_module, "render_service", rs)
     mcp_list = json.loads(mcp_module.list_diffsinger_voicebanks())
@@ -725,8 +725,8 @@ def test_diffsinger_rest_cli_diagnostics_and_mcp_integration(tmp_path, monkeypat
 
     # CLI main invocation for diffsinger list
     cli_out = subprocess.run(
-        [sys.executable, "-m", "openace.cli", "diffsinger", "list"],
-        env={**dict(**app_module.os.environ), "OPENACE_DATA_DIR": str(data)},
+        [sys.executable, "-m", "bdf_studio.cli", "diffsinger", "list"],
+        env={**dict(**app_module.os.environ), "BDF_STUDIO_DATA_DIR": str(data)},
         capture_output=True,
         text=True,
         check=True,

@@ -12,9 +12,9 @@ async def test_mcp_input_schemas_and_calls_reject_unknown_arguments(tmp_path):
     from mcp.client.stdio import stdio_client
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

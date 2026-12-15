@@ -7,13 +7,13 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from openace.core.models import Note, Project, TempoPoint, Track
-from openace.engines.soulx import build_soulx_target_metadata
-from openace.exporters.midi_lrc import export_lrc, export_midi
-from openace.exporters.svp import export_svp
-from openace.exporters.ustx import export_ustx
-from openace.exporters.vpr import export_vpr
-from openace.importers.midi import import_midi
+from bdf_studio.core.models import Note, Project, TempoPoint, Track
+from bdf_studio.engines.soulx import build_soulx_target_metadata
+from bdf_studio.exporters.midi_lrc import export_lrc, export_midi
+from bdf_studio.exporters.svp import export_svp
+from bdf_studio.exporters.ustx import export_ustx
+from bdf_studio.exporters.vpr import export_vpr
+from bdf_studio.importers.midi import import_midi
 
 
 def tempo_project():
@@ -104,8 +104,8 @@ def test_tempo_maps_are_written_to_ustx_svp_and_vpr(tmp_path):
 def test_expression_automation_interpolates_in_musical_ticks_across_tempo_changes():
     import numpy as np
 
-    from openace.core.expression import apply_dynamic_envelope
-    from openace.core.models import EnvelopePoint
+    from bdf_studio.core.expression import apply_dynamic_envelope
+    from bdf_studio.core.models import EnvelopePoint
 
     project = tempo_project()
     track = project.tracks[0]
@@ -217,7 +217,7 @@ def test_curved_linear_transition_roundtrips_and_exports_shaped_events(tmp_path)
 
 
 def test_set_tempo_map_preserves_curve_metadata():
-    from openace.core.editing import set_tempo_map
+    from bdf_studio.core.editing import set_tempo_map
     project = Project(title="Metadata", bpm=120.0, ppq=480)
     set_tempo_map(project, None, [{"ticks": 960, "bpm": 60.0, "curve": "linear", "curve_mid_bpm": 120.0}])
     point = project.tempo_map[0]

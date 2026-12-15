@@ -7,13 +7,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import openace.mcp_server as mcp_module
-import openace.server.app as app_module
-from openace.core.models import EnvelopePoint, Note, Project, TempoPoint, Track, TrackType
-from openace.core.pitch import pitch_envelope_state
-from openace.core.project_store import ProjectStore
-from openace.exporters.ufdata import export_ufdata
-from openace.importers.ufdata import import_ufdata
+import bdf_studio.mcp_server as mcp_module
+import bdf_studio.server.app as app_module
+from bdf_studio.core.models import EnvelopePoint, Note, Project, TempoPoint, Track, TrackType
+from bdf_studio.core.pitch import pitch_envelope_state
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.exporters.ufdata import export_ufdata
+from bdf_studio.importers.ufdata import import_ufdata
 
 SAMPLE = {
     "formatVersion": 1,
@@ -178,17 +178,17 @@ def test_ufdata_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     assert bad.status_code == 400
 
     env = dict(os.environ)
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
-    cli = subprocess.run([sys.executable, "-m", "openace.cli", "import-ufdata", str(source), "--title", "CLI UF"], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "cli-data")
+    cli = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "import-ufdata", str(source), "--title", "CLI UF"], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     cli_payload = json.loads(cli.stdout)
     assert cli_payload["title"] == "CLI UF"
     export_path = tmp_path / "cli-out.ufdata"
-    cli = subprocess.run([sys.executable, "-m", "openace.cli", "export", cli_payload["id"], "ufdata", str(export_path)], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    cli = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "export", cli_payload["id"], "ufdata", str(export_path)], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     assert json.loads(export_path.read_text(encoding="utf-8"))["project"]["name"] == "CLI UF"
     bare_path = tmp_path / "cli-bare.ufdata"
-    cli = subprocess.run([sys.executable, "-m", "openace.cli", "export", cli_payload["id"], "ufdata", str(bare_path), "--ufdata-exclude-lyrics", "--ufdata-exclude-phonemes", "--ufdata-merge-tracks"], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    cli = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "export", cli_payload["id"], "ufdata", str(bare_path), "--ufdata-exclude-lyrics", "--ufdata-exclude-phonemes", "--ufdata-merge-tracks"], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     bare_payload = json.loads(bare_path.read_text(encoding="utf-8"))
     assert len(bare_payload["project"]["tracks"]) == 1

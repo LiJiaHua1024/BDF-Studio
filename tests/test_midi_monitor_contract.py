@@ -6,8 +6,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_vocal_midi_monitor_contract_is_explicit_and_persistent():
     app = (ROOT / "frontend/src/App.tsx").read_text(encoding="utf-8")
     mixer = (ROOT / "frontend/src/components/MixerPanel.tsx").read_text(encoding="utf-8")
-    models = (ROOT / "openace/core/models.py").read_text(encoding="utf-8")
-    editing = (ROOT / "openace/core/editing.py").read_text(encoding="utf-8")
+    models = (ROOT / "bdf_studio/core/models.py").read_text(encoding="utf-8")
+    editing = (ROOT / "bdf_studio/core/editing.py").read_text(encoding="utf-8")
 
     assert 'midi_input_mode: Literal["monophonic", "polyphonic"] = "monophonic"' in models
     assert 'midi_monitor_enabled: bool = True' in models

@@ -5,12 +5,12 @@ import numpy as np
 import pytest
 import tomllib
 
-from openace.core.audio import read_audio, write_wav
-from openace.core.editing import add_external_plugin_effect, update_effect
-from openace.core.effects import apply_effect_chain
-from openace.core.models import AudioClip, BusTrack, EffectInstance, Project, Track, TrackType
-from openace.engines import plugins as plugin_host
-from openace.exporters.master import export_master_wav, export_stems_zip
+from bdf_studio.core.audio import read_audio, write_wav
+from bdf_studio.core.editing import add_external_plugin_effect, update_effect
+from bdf_studio.core.effects import apply_effect_chain
+from bdf_studio.core.models import AudioClip, BusTrack, EffectInstance, Project, Track, TrackType
+from bdf_studio.engines import plugins as plugin_host
+from bdf_studio.exporters.master import export_master_wav, export_stems_zip
 
 
 def make_fake_plugin_tree(root: Path) -> Path:
@@ -372,8 +372,8 @@ def test_external_plugins_are_invoked_on_track_bus_and_master_export_chains(tmp_
 
 
 def test_freeze_renders_external_plugin_and_bounce_keeps_it_editable_downstream(tmp_path, monkeypatch):
-    from openace.core.bounce import bounce_track_in_place
-    from openace.core.freeze_ops import freeze_track
+    from bdf_studio.core.bounce import bounce_track_in_place
+    from bdf_studio.core.freeze_ops import freeze_track
 
     monkeypatch.setenv(plugin_host.FIXTURE_ENV, "1")
     scan_dir = make_fake_plugin_tree(tmp_path)
@@ -435,7 +435,7 @@ def test_plugin_capabilities_scan_cli_and_mcp(tmp_path, monkeypatch, capsys):
 
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
+    import bdf_studio.server.app as app_module
 
     client = TestClient(app_module.app)
     capabilities = client.get("/api/plugins/capabilities")
@@ -447,7 +447,7 @@ def test_plugin_capabilities_scan_cli_and_mcp(tmp_path, monkeypatch, capsys):
     bad_scan = client.post("/api/plugins/scan", json={"paths": ["/"]})
     assert bad_scan.status_code == 422
 
-    from openace.core.project_store import ProjectStore
+    from bdf_studio.core.project_store import ProjectStore
     http_store = ProjectStore(tmp_path / "api-projects")
     http_project = Project(title="HTTP plugin host")
     http_store.save(http_project)
@@ -498,7 +498,7 @@ def test_plugin_capabilities_scan_cli_and_mcp(tmp_path, monkeypatch, capsys):
     assert rejected.status_code == 422
     assert "instrument" in rejected.text.lower()
 
-    from openace import cli
+    from bdf_studio import cli
     project = Project(title="CLI plugin host")
     monkeypatch.setattr(cli, "DATA", tmp_path / "cli-data")
     ProjectStore(cli.DATA / "projects").save(project)
@@ -517,7 +517,7 @@ def test_plugin_capabilities_scan_cli_and_mcp(tmp_path, monkeypatch, capsys):
     patched = json.loads(capsys.readouterr().out)
     assert patched["external_plugin"]["parameters"]["gain"] == pytest.approx(1.4)
 
-    import openace.mcp_server as mcp_module
+    import bdf_studio.mcp_server as mcp_module
     monkeypatch.setattr(mcp_module.store, "root", tmp_path / "mcp-projects")
     mcp_project = Project(title="MCP plugin host")
     mcp_module.store.save(mcp_project)

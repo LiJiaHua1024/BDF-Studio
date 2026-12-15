@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VENV = Path(os.environ.get("OPENACE_MIDI_DDSP_VENV", ROOT / "engines/midi-ddsp-venv"))
+VENV = Path(os.environ.get("BDF_STUDIO_MIDI_DDSP_VENV", os.environ.get("OPENACE_MIDI_DDSP_VENV", ROOT / "engines/midi-ddsp-venv")))
 PYTHON = (
     VENV / "Scripts/python.exe"
     if os.name == "nt" and (VENV / "Scripts/python.exe").exists()

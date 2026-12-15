@@ -4,8 +4,8 @@ import numpy as np
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-import openace.server.app as app_module
-from openace.core.project_store import ProjectStore
+import bdf_studio.server.app as app_module
+from bdf_studio.core.project_store import ProjectStore
 
 
 def test_import_audio_clip_creates_measured_arrangement_clip(tmp_path, monkeypatch):

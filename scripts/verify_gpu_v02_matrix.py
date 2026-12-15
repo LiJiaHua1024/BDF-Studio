@@ -27,24 +27,24 @@ import soundfile as sf
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from openace.core.diagnostics import extract_f0, rendered_vocal_acoustic_metrics  # noqa: E402
-from openace.core.models import AudioClip, Note, Project, TempoPoint, Track, TrackType, VocalClip  # noqa: E402
-from openace.engines.acestep import (  # noqa: E402
+from bdf_studio.core.diagnostics import extract_f0, rendered_vocal_acoustic_metrics  # noqa: E402
+from bdf_studio.core.models import AudioClip, Note, Project, TempoPoint, Track, TrackType, VocalClip  # noqa: E402
+from bdf_studio.engines.acestep import (  # noqa: E402
     default_dcw_enabled_for_task,
     default_guidance_scale_for_task,
     default_inference_steps_for_task,
     default_shift_for_task,
 )
-from openace.engines.soulx import resolve_soulx_control_mode  # noqa: E402
-from openace.importers.audio import transcribe_lyric_words  # noqa: E402
+from bdf_studio.engines.soulx import resolve_soulx_control_mode  # noqa: E402
+from bdf_studio.importers.audio import transcribe_lyric_words  # noqa: E402
 from scripts import verify_gpu_longform as longform  # noqa: E402
 
 PPQ = 480
 BAR = PPQ * 4
 DOCS_OUT = ROOT / "docs" / "gpu_v02_validation"
 WORK_OUT = ROOT / "artifacts" / "gpu_v02_validation_work"
-PREMADE_EN = ROOT / "openace/resources/premade_voices/soulx_demo_en_prompt.mp3"
-PREMADE_ZH = ROOT / "openace/resources/premade_voices/soulx_demo_zh_prompt.mp3"
+PREMADE_EN = ROOT / "bdf_studio/resources/premade_voices/soulx_demo_en_prompt.mp3"
+PREMADE_ZH = ROOT / "bdf_studio/resources/premade_voices/soulx_demo_zh_prompt.mp3"
 STUDIO_BGM_MP3 = ROOT / "docs" / "gpu_studio_demo" / "studio_demo_bgm_192k.mp3"
 STUDIO_MASTER_MP3 = ROOT / "docs" / "gpu_studio_demo" / "studio_demo_master_192k.mp3"
 STUDIO_VOCAL_MP3 = ROOT / "docs" / "gpu_studio_demo" / "studio_demo_vocal_dry_192k.mp3"
@@ -118,7 +118,8 @@ VOCAL_CASES: dict[str, dict[str, Any]] = {
 
 
 def reject_fixture_mode() -> None:
-    fixture_mode = os.environ.get("OPENACE_CI_SYNTH_FIXTURE")
+    fixture_mode = (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE") or os.environ.get("OPENACE_CI_SYNTH_FIXTURE"))
+    os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
     os.environ.pop("OPENACE_CI_SYNTH_FIXTURE", None)
     if fixture_mode == "1":
         raise RuntimeError("fixture mode is forbidden for real GPU v0.2 validation")
@@ -192,8 +193,8 @@ def hit_rate(expected: str, transcript: str, language: str) -> dict[str, Any]:
 
 
 def asr_evidence(path: Path, expected: str, language: str, requested_language: str) -> dict[str, Any]:
-    os.environ.setdefault("OPENACE_WHISPER_MODEL", "medium")
-    model_name = os.environ["OPENACE_WHISPER_MODEL"]
+    os.environ.setdefault("BDF_STUDIO_WHISPER_MODEL", "medium")
+    model_name = os.environ["BDF_STUDIO_WHISPER_MODEL"]
     attempts: list[dict[str, Any]] = []
     for language_attempt in [requested_language, "auto"] if requested_language != "auto" else ["auto"]:
         try:

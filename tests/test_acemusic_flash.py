@@ -11,18 +11,18 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-from openace import cli, mcp_server
-from openace.core.chords import create_default_chord_clip
-from openace.core.models import Note, Project, RenderMode, Track, TrackType, VocalClip
-from openace.core.project_store import ProjectStore
-from openace.engines.acemusic_flash import (
+from bdf_studio import cli, mcp_server
+from bdf_studio.core.chords import create_default_chord_clip
+from bdf_studio.core.models import Note, Project, RenderMode, Track, TrackType, VocalClip
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.engines.acemusic_flash import (
     MAX_PCM_FRAMES_PER_REQUEST,
     AceMusicFlashClient,
     FlashRequestError,
 )
-from openace.engines.vram import VRAMManager
-from openace.server import app as server_app
-from openace.server.render_service import RenderService
+from bdf_studio.engines.vram import VRAMManager
+from bdf_studio.server import app as server_app
+from bdf_studio.server.render_service import RenderService
 
 
 def _make_wav_bytes(duration_s: float = 0.6, sr: int = 48000) -> bytes:
@@ -212,7 +212,7 @@ def fake_flash(monkeypatch, tmp_path: Path):
     vram = VRAMManager()
     client = AceMusicFlashClient()
 
-    monkeypatch.setenv("OPENACE_ACEMUSIC_URL", daemon.base_url)
+    monkeypatch.setenv("BDF_STUDIO_ACEMUSIC_URL", daemon.base_url)
     monkeypatch.setattr(server_app, "DATA", tmp_path)
     monkeypatch.setattr(server_app, "PROJECTS", projects_dir)
     monkeypatch.setattr(server_app, "RENDERS", renders_dir)

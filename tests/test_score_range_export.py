@@ -10,8 +10,8 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from openace import mcp_server as mcp_module
-from openace.core.models import (
+from bdf_studio import mcp_server as mcp_module
+from bdf_studio.core.models import (
     EnvelopePoint,
     MidiClip,
     MidiControlPoint,
@@ -24,14 +24,14 @@ from openace.core.models import (
     TrackType,
     VocalClip,
 )
-from openace.core.project_store import ProjectStore
-from openace.core.score_range import slice_project_score_range
-from openace.exporters.midi_lrc import export_lrc, export_midi
-from openace.exporters.svp import export_svp
-from openace.exporters.ufdata import export_ufdata
-from openace.exporters.ustx import export_ustx
-from openace.exporters.vpr import export_vpr
-from openace.server import app as app_module
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.score_range import slice_project_score_range
+from bdf_studio.exporters.midi_lrc import export_lrc, export_midi
+from bdf_studio.exporters.svp import export_svp
+from bdf_studio.exporters.ufdata import export_ufdata
+from bdf_studio.exporters.ustx import export_ustx
+from bdf_studio.exporters.vpr import export_vpr
+from bdf_studio.server import app as app_module
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,7 +42,7 @@ def make_project() -> Project:
         bpm=120,
         tempo_map=[TempoPoint(ticks=0, bpm=120), TempoPoint(ticks=960, bpm=60)],
         signature_map=[TimeSignaturePoint(bar=1, numerator=3, denominator=4)],
-        time_signature=__import__("openace.core.models", fromlist=["TimeSignature"]).TimeSignature(numerator=2, denominator=4),
+        time_signature=__import__("bdf_studio.core.models", fromlist=["TimeSignature"]).TimeSignature(numerator=2, denominator=4),
     )
     vocal = Track(name="Lead", type=TrackType.VOCAL, notes=[
         Note(start_ticks=240, duration_ticks=480, pitch=60, lyric="你"),
@@ -186,29 +186,29 @@ def test_score_range_export_api_cli_and_mcp(tmp_path, monkeypatch):
     assert wrong_format.status_code == 422
 
     env = dict(os.environ)
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "cli-data")
     cli_store = ProjectStore(tmp_path / "cli-data" / "projects")
     cli_store.save(project)
     cli_out = tmp_path / "cli-range.ufdata"
     cli = subprocess.run([
-        sys.executable, "-m", "openace.cli", "export", project.id, "ufdata", str(cli_out),
+        sys.executable, "-m", "bdf_studio.cli", "export", project.id, "ufdata", str(cli_out),
         "--start-ticks", "480", "--end-ticks", "1200",
     ], cwd=ROOT, env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     assert json.loads(cli_out.read_text(encoding="utf-8"))["project"]["tracks"][0]["notes"][0]["tickOff"] == 240
     cli_filtered = tmp_path / "cli-filtered.ufdata"
     cli = subprocess.run([
-        sys.executable, "-m", "openace.cli", "export", project.id, "ufdata", str(cli_filtered),
+        sys.executable, "-m", "bdf_studio.cli", "export", project.id, "ufdata", str(cli_filtered),
         "--start-ticks", "480", "--end-ticks", "1200", "--track-ids", project.tracks[0].id,
     ], cwd=ROOT, env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     assert len(json.loads(cli_filtered.read_text(encoding="utf-8"))["project"]["tracks"]) == 1
     cli_no_range = subprocess.run([
-        sys.executable, "-m", "openace.cli", "export", project.id, "ufdata", str(tmp_path / "bad.ufdata"), "--track-ids", project.tracks[0].id,
+        sys.executable, "-m", "bdf_studio.cli", "export", project.id, "ufdata", str(tmp_path / "bad.ufdata"), "--track-ids", project.tracks[0].id,
     ], cwd=ROOT, env=env, capture_output=True, encoding="utf-8")
     assert cli_no_range.returncode != 0 and "requires --start-ticks" in cli_no_range.stderr
     cli_unknown = subprocess.run([
-        sys.executable, "-m", "openace.cli", "export", project.id, "ufdata", str(tmp_path / "bad2.ufdata"), "--start-ticks", "480", "--end-ticks", "1200", "--track-ids", "missing",
+        sys.executable, "-m", "bdf_studio.cli", "export", project.id, "ufdata", str(tmp_path / "bad2.ufdata"), "--start-ticks", "480", "--end-ticks", "1200", "--track-ids", "missing",
     ], cwd=ROOT, env=env, capture_output=True, encoding="utf-8")
     assert cli_unknown.returncode != 0 and "unknown score export track ids" in cli_unknown.stderr
 

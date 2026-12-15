@@ -4,9 +4,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from openace import cli, mcp_server
-from openace.core.chords import create_default_chord_clip, update_chord_event
-from openace.core.models import (
+from bdf_studio import cli, mcp_server
+from bdf_studio.core.chords import create_default_chord_clip, update_chord_event
+from bdf_studio.core.models import (
     ChordEvent,
     MidiClip,
     MidiNote,
@@ -16,8 +16,8 @@ from openace.core.models import (
     TrackType,
     VocalClip,
 )
-from openace.core.project_store import ProjectStore
-from openace.exporters.abc_score import (
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.exporters.abc_score import (
     chord_to_abc_symbol,
     derive_project_key,
     export_abc_file,
@@ -25,7 +25,7 @@ from openace.exporters.abc_score import (
     midi_to_abc_note,
     project_to_abc,
 )
-from openace.server import app as server_app
+from bdf_studio.server import app as server_app
 
 
 def _sample_score_project() -> Project:

@@ -4,13 +4,20 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.models import AudioClip, RenderJobStatus, RenderMode, TempoPoint, Track, TrackType
-from openace.core.project_store import ProjectStore
-from openace.server.render_service import RenderService
+from bdf_studio.core.models import (
+    AudioClip,
+    RenderJobStatus,
+    RenderMode,
+    TempoPoint,
+    Track,
+    TrackType,
+)
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.server.render_service import RenderService
 
 
 def test_fixture_separation_duration_uses_tempo_at_arrangement_start(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     project = service.store.create("tempo aligned separation")
     # 120 BPM for the first two beats (0–1s), then 60 BPM. A 1s stem
@@ -39,7 +46,7 @@ def test_fixture_separation_duration_uses_tempo_at_arrangement_start(tmp_path, m
 
 
 def test_fixture_svc_duration_uses_tempo_at_arrangement_start(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     project = service.store.create("tempo aligned svc")
     project.tempo_map = [TempoPoint(ticks=0, bpm=120.0), TempoPoint(ticks=960, bpm=60.0)]
@@ -68,7 +75,7 @@ def test_fixture_svc_duration_uses_tempo_at_arrangement_start(tmp_path, monkeypa
 
 
 def test_fixture_separation_does_not_follow_trimmed_source_span(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     service = RenderService(store, tmp_path / "renders")
     project = store.create("separation immutable source span")
@@ -101,7 +108,7 @@ def test_fixture_separation_does_not_follow_trimmed_source_span(tmp_path, monkey
 
 
 def test_fixture_separation_follows_pure_source_clip_move(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     service = RenderService(store, tmp_path / "renders")
     project = store.create("separation pure move")

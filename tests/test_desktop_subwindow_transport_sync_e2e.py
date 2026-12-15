@@ -9,8 +9,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openace.core.models import Project, Track, VideoClip
-from openace.core.project_store import ProjectStore
+from bdf_studio.core.models import Project, Track, VideoClip
+from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,7 +35,7 @@ def _wait_health(base: str) -> None:
 
 def _ffmpeg_binary() -> str:
     candidates = [
-        os.environ.get("OPENACE_FFMPEG", ""),
+        os.environ.get("BDF_STUDIO_FFMPEG", ""),
         shutil.which("ffmpeg") or "",
         "/tmp/openace-ffmpeg-tool/static6/ffmpeg",
     ]
@@ -80,7 +80,7 @@ def _fixture_video(path: Path) -> Path:
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_new_video_subwindow_receives_current_paused_transport_snapshot(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -105,11 +105,11 @@ def test_new_video_subwindow_receives_current_paused_transport_snapshot(tmp_path
 
     port = _free_port()
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = str(port)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = str(port)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     server = subprocess.Popen(
-        [sys.executable, "-m", "openace.server.app"],
+        [sys.executable, "-m", "bdf_studio.server.app"],
         cwd=ROOT,
         env=env,
         stdout=subprocess.DEVNULL,

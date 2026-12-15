@@ -5,12 +5,12 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-import openace.mcp_server as mcp_module
-import openace.server.app as app_module
-from openace.core.models import Project, Track, TrackType
-from openace.core.project_store import ProjectStore
-from openace.core.vocal_imports import place_imported_vocal_midi_project
-from openace.importers.ufdata import import_ufdata
+import bdf_studio.mcp_server as mcp_module
+import bdf_studio.server.app as app_module
+from bdf_studio.core.models import Project, Track, TrackType
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.vocal_imports import place_imported_vocal_midi_project
+from bdf_studio.importers.ufdata import import_ufdata
 from tests.test_ufdata import SAMPLE
 
 
@@ -112,8 +112,8 @@ def test_import_vocal_ufdata_cli_and_mcp_atoms(tmp_path, monkeypatch):
     cli_target = cli_project.add_track(Track(name="Lead", type=TrackType.VOCAL, language="en"))
     cli_store.save(cli_project)
     env = dict(__import__("os").environ)
-    env["OPENACE_DATA_DIR"] = str(cli_data)
-    cli = subprocess.run([sys.executable, "-m", "openace.cli", "import-vocal-ufdata", cli_project.id, str(path), "--track", cli_target.id, "--start-ticks", "960"], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    env["BDF_STUDIO_DATA_DIR"] = str(cli_data)
+    cli = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "import-vocal-ufdata", cli_project.id, str(path), "--track", cli_target.id, "--start-ticks", "960"], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     assert json.loads(cli.stdout)["vocal_notes_imported"] == 3
     saved_cli = ProjectStore(cli_data / "projects").get(cli_project.id)

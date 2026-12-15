@@ -4,13 +4,13 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-import openace.cli as cli
-import openace.mcp_server as mcp
-import openace.server.app as app_module
-from openace.core.editing import set_clip_color
-from openace.core.midi_clips import create_midi_clip, create_midi_track, update_midi_clip
-from openace.core.models import AudioClip, Track, TrackType
-from openace.core.project_store import ProjectStore
+import bdf_studio.cli as cli
+import bdf_studio.mcp_server as mcp
+import bdf_studio.server.app as app_module
+from bdf_studio.core.editing import set_clip_color
+from bdf_studio.core.midi_clips import create_midi_clip, create_midi_track, update_midi_clip
+from bdf_studio.core.models import AudioClip, Track, TrackType
+from bdf_studio.core.project_store import ProjectStore
 
 
 def test_clip_color_overrides_core_api_cli_mcp(tmp_path, monkeypatch):

@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from openace.core.models import Project
-from openace.core.video import (
+from bdf_studio.core.models import Project
+from bdf_studio.core.video import (
     configure_video_track,
     detach_video_audio,
     import_video_clip,
@@ -92,10 +92,10 @@ def test_video_probe_import_configure_update_replace_and_detach(tmp_path):
 def test_video_track_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     media = tmp_path / "media"
     fixture = make_fixture_video(tmp_path / "api-video.mp4")
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path / "data"))
 
-    import openace.mcp_server as mcp_module
-    import openace.server.app as app_module
+    import bdf_studio.mcp_server as mcp_module
+    import bdf_studio.server.app as app_module
     store_root = tmp_path / "stores"
     monkeypatch.setattr(app_module.store, "root", store_root)
     monkeypatch.setattr(mcp_module.store, "root", store_root)
@@ -135,10 +135,10 @@ def test_video_track_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     assert reattached.status_code == 200, reattached.text
     assert reattached.json()["project"]["video_track"]["clip"]["audio_detached"] is False
 
-    from openace import cli
+    from bdf_studio import cli
     cli_project = Project(title="CLI video")
     monkeypatch.setattr(cli, "DATA", tmp_path / "cli-data")
-    from openace.core.project_store import ProjectStore
+    from bdf_studio.core.project_store import ProjectStore
     ProjectStore(cli.DATA / "projects").save(cli_project)
     cli.main([
         "video-track", cli_project.id, "configure", "--visible", "true", "--volume", "0.7",
@@ -166,7 +166,7 @@ def test_video_track_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
 
 
 def test_stale_project_snapshot_merges_atomic_video_replace_and_detach(tmp_path):
-    from openace.server.app import merge_atomic_video_state
+    from bdf_studio.server.app import merge_atomic_video_state
 
     source = make_fixture_video(tmp_path / "merge-source.mp4")
     replacement_source = make_fixture_video(tmp_path / "merge-replacement.mp4", duration=0.4)

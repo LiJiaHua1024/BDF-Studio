@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.editing import create_bus, delete_bus, update_bus, update_track
-from openace.core.models import (
+from bdf_studio.core.editing import create_bus, delete_bus, update_bus, update_track
+from bdf_studio.core.models import (
     AudioClip,
     BusTrack,
     EffectInstance,
@@ -18,8 +18,8 @@ from openace.core.models import (
     Track,
     TrackType,
 )
-from openace.core.routing import bus_topology, validate_project_routing
-from openace.exporters.master import export_master_wav, export_stems_zip
+from bdf_studio.core.routing import bus_topology, validate_project_routing
+from bdf_studio.exporters.master import export_master_wav, export_stems_zip
 
 
 def sine(path, frequency=440, sr=24000, seconds=1.0, amplitude=0.1):
@@ -44,7 +44,7 @@ def capture_master(project, output_path, monkeypatch, sample_rate):
         captured["samples"] = samples.copy()
         return path
 
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
     export_master_wav(project, output_path, sample_rate=sample_rate)
     return captured["samples"]
 
@@ -266,8 +266,8 @@ def test_stem_export_remains_pre_bus_and_manifest_is_truthful(tmp_path, monkeypa
 def test_bus_http_api_validation_effects_and_delete_cleanup(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     monkeypatch.setattr(app_module, "store", store)

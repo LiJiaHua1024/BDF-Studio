@@ -59,14 +59,14 @@ def clipboard_text_when_ready(page, predicate=None, timeout=3):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
-    env["OPENACE_PORT"] = "8842"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "data")
+    env["BDF_STUDIO_PORT"] = "8842"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8842"
     try:
         wait_health(base)
@@ -198,7 +198,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             }))""")
             page.keyboard.press("Control+v")
             page.wait_for_selector(".split-error", timeout=3000)
-            assert "invalid OpenACE note data" in page.locator(".split-error").inner_text()
+            assert "invalid BDF Studio note data" in page.locator(".split-error").inner_text()
             after = httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["notes"]
             assert after == before
 

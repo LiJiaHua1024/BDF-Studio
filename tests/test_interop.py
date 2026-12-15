@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import yaml
 
-from openace.core.models import (
+from bdf_studio.core.models import (
     AudioClip,
     EnvelopePoint,
     Note,
@@ -18,14 +18,14 @@ from openace.core.models import (
     TrackType,
     Vibrato,
 )
-from openace.core.platform_utils import default_karaoke_font_family
-from openace.exporters.master import export_lyrics_video, export_master_wav
-from openace.exporters.midi_lrc import export_lrc, export_midi
-from openace.exporters.svp import export_svp
-from openace.exporters.ustx import export_ustx
-from openace.exporters.vpr import export_vpr
-from openace.importers.midi import import_midi
-from openace.importers.ustx import import_ustx
+from bdf_studio.core.platform_utils import default_karaoke_font_family
+from bdf_studio.exporters.master import export_lyrics_video, export_master_wav
+from bdf_studio.exporters.midi_lrc import export_lrc, export_midi
+from bdf_studio.exporters.svp import export_svp
+from bdf_studio.exporters.ustx import export_ustx
+from bdf_studio.exporters.vpr import export_vpr
+from bdf_studio.importers.midi import import_midi
+from bdf_studio.importers.ustx import import_ustx
 
 
 def sample_project():
@@ -250,7 +250,7 @@ def test_ustx_zip_package_import_preserves_bundled_wave_media(tmp_path):
     import soundfile as sf
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
+    import bdf_studio.server.app as app_module
 
     package_source = tmp_path / "package"
     package_source.mkdir()
@@ -280,7 +280,7 @@ def test_ustx_zip_package_import_preserves_bundled_wave_media(tmp_path):
 def test_ustx_zip_package_rejects_path_traversal(tmp_path):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
+    import bdf_studio.server.app as app_module
 
     archive = tmp_path / "evil.zip"
     with zipfile.ZipFile(archive, "w") as zipped:
@@ -322,9 +322,9 @@ def test_ustx_malformed_nested_shapes_fail_as_controlled_runtime_errors(tmp_path
 def test_ustx_import_endpoint_returns_project(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
+    import bdf_studio.server.app as app_module
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     client = TestClient(app_module.app)
     exported = export_ustx(sample_project(), tmp_path / "endpoint.ustx")
     with exported.open("rb") as handle:
@@ -351,7 +351,7 @@ def test_ustx_scales_non480_project_ticks_to_openutau_resolution(tmp_path):
 
 
 def test_ustx_part_duration_uses_project_bars_before_fixed480_alignment(tmp_path):
-    from openace.core.editing import set_signature_map
+    from bdf_studio.core.editing import set_signature_map
 
     project = sample_project()
     project.ppq = 240
@@ -414,8 +414,8 @@ def test_mp4_lyric_video_is_timed_and_matches_audio_duration(tmp_path):
 
     import numpy as np
 
-    from openace.core.audio import write_wav
-    from openace.exporters.master import export_lyrics_video
+    from bdf_studio.core.audio import write_wav
+    from bdf_studio.exporters.master import export_lyrics_video
 
     project = sample_project()
     sr = 48000
@@ -470,7 +470,7 @@ def test_mp4_lyric_video_is_timed_and_matches_audio_duration(tmp_path):
 
 
 def test_lyrics_video_separates_overlapping_multi_track_phrases(tmp_path):
-    from openace.core.audio import write_wav
+    from bdf_studio.core.audio import write_wav
 
     project = Project(title="Layered Karaoke", bpm=120)
     lead = Track(name="Lead")
@@ -494,9 +494,9 @@ def test_lyrics_video_separates_overlapping_multi_track_phrases(tmp_path):
 
 
 def test_master_export_honors_clip_source_offset_and_duration(tmp_path):
-    from openace.core.audio import read_audio, write_wav
-    from openace.core.models import AudioClip, Project, Track, TrackType
-    from openace.exporters.master import export_master_wav
+    from bdf_studio.core.audio import read_audio, write_wav
+    from bdf_studio.core.models import AudioClip, Project, Track, TrackType
+    from bdf_studio.exporters.master import export_master_wav
 
     sr = 48000
     t = np.arange(sr * 2) / sr
@@ -521,9 +521,9 @@ def test_master_export_honors_clip_source_offset_and_duration(tmp_path):
 
 
 def test_master_export_applies_clip_fade_in_and_fade_out(tmp_path):
-    from openace.core.audio import read_audio, write_wav
-    from openace.core.models import AudioClip, Project, Track, TrackType
-    from openace.exporters.master import export_master_wav
+    from bdf_studio.core.audio import read_audio, write_wav
+    from bdf_studio.core.models import AudioClip, Project, Track, TrackType
+    from bdf_studio.exporters.master import export_master_wav
 
     sr = 48000
     tone_t = np.arange(sr) / sr
@@ -558,8 +558,8 @@ def test_master_export_applies_clip_fade_in_and_fade_out(tmp_path):
 def test_master_export_meets_minus14_lufs_and_true_peak_ceiling(tmp_path):
     import soundfile as sf
 
-    from openace.core.models import AudioClip, Project, Track
-    from openace.exporters.master import _ffmpeg_loudness_measurement
+    from bdf_studio.core.models import AudioClip, Project, Track
+    from bdf_studio.exporters.master import _ffmpeg_loudness_measurement
 
     sr = 48000
     t = np.arange(sr * 5) / sr
@@ -583,8 +583,8 @@ def test_master_export_meets_minus14_lufs_and_true_peak_ceiling(tmp_path):
 def test_master_export_dynamic_fallback_handles_peaky_material(tmp_path):
     import soundfile as sf
 
-    from openace.core.models import AudioClip, Project, Track
-    from openace.exporters.master import _ffmpeg_loudness_measurement
+    from bdf_studio.core.models import AudioClip, Project, Track
+    from bdf_studio.exporters.master import _ffmpeg_loudness_measurement
 
     sr = 48000
     t = np.arange(sr * 5) / sr
@@ -610,8 +610,8 @@ def test_master_export_dynamic_fallback_handles_peaky_material(tmp_path):
 
 
 def test_automatic_crossfade_gain_is_equal_power():
-    from openace.core.crossfade import crossfade_gain_at
-    from openace.core.models import AudioClip, Project, Track
+    from bdf_studio.core.crossfade import crossfade_gain_at
+    from bdf_studio.core.models import AudioClip, Project, Track
 
     project = Project(bpm=120)
     track = project.add_track(Track(name="BGM"))
@@ -660,7 +660,7 @@ def test_master_export_applies_automatic_overlap_crossfade(tmp_path):
 def test_project_duplicate_and_delete_endpoints(tmp_path):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
+    import bdf_studio.server.app as app_module
 
     client = TestClient(app_module.app)
     created = client.post("/api/projects", json={"title": "Project Ops"})
@@ -677,7 +677,7 @@ def test_project_duplicate_and_delete_endpoints(tmp_path):
 
 
 def test_karaoke_style_customization_changes_ass_and_visibility(tmp_path):
-    from openace.core.audio import write_wav
+    from bdf_studio.core.audio import write_wav
 
     project = sample_project()
     project.metadata = {
@@ -709,7 +709,7 @@ def test_karaoke_style_customization_changes_ass_and_visibility(tmp_path):
 
 
 def test_karaoke_style_settings_clamp_invalid_metadata():
-    from openace.exporters.master import karaoke_style_settings
+    from bdf_studio.exporters.master import karaoke_style_settings
 
     project = sample_project()
     project.metadata = {"karaoke_style": {"font_size": "bad", "lane_spacing": 999, "sung_color": "red", "background_theme": "unknown", "visualizer": "bad", "visualizer_height": 999, "visualizer_opacity": "nan"}}
@@ -773,9 +773,9 @@ def test_ustx_snap_first_transitions_are_regenerated_not_frozen(tmp_path):
 def test_cli_and_mcp_export_atoms_support_mp4(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    from bdf_studio.core.project_store import ProjectStore
 
     project = sample_project()
     store = ProjectStore(tmp_path / "projects")
@@ -806,8 +806,8 @@ def test_cli_and_mcp_export_atoms_support_mp4(tmp_path, monkeypatch):
 def test_karaoke_typography_position_and_background_effects_are_real(tmp_path):
     import numpy as np
 
-    from openace.core.audio import write_wav
-    from openace.exporters.master import export_lyrics_video, karaoke_style_settings
+    from bdf_studio.core.audio import write_wav
+    from bdf_studio.exporters.master import export_lyrics_video, karaoke_style_settings
 
     project = sample_project()
     project.metadata = {"karaoke_style": {
@@ -845,8 +845,8 @@ def _mp4_frame_rgb(path: Path, seconds: float) -> np.ndarray:
 
 @pytest.mark.timeout(900)  # 1080p x264 encode is minutes-slow on contended/weak CPUs
 def test_karaoke_audio_visualizer_is_real_and_reactive(tmp_path):
-    from openace.core.audio import write_wav
-    from openace.exporters.master import karaoke_style_settings
+    from bdf_studio.core.audio import write_wav
+    from bdf_studio.exporters.master import karaoke_style_settings
 
     project = sample_project()
     project.metadata = {"karaoke_style": {
@@ -888,7 +888,7 @@ def test_karaoke_audio_visualizer_is_real_and_reactive(tmp_path):
 
 @pytest.mark.timeout(900)
 def test_karaoke_spectrum_visualizer_exports_successfully(tmp_path):
-    from openace.core.audio import write_wav
+    from bdf_studio.core.audio import write_wav
 
     project = sample_project()
     project.metadata = {"karaoke_style": {"visualizer": "spectrum", "visualizer_position": "top", "visualizer_height": 120}}
@@ -907,8 +907,8 @@ def test_karaoke_spectrum_visualizer_exports_successfully(tmp_path):
 
 @pytest.mark.parametrize("effect", ["stage", "aurora", "broadcast"])
 def test_karaoke_scene_effects_render_real_animated_video(tmp_path, effect):
-    from openace.core.audio import write_wav
-    from openace.exporters.master import export_lyrics_video, karaoke_style_settings
+    from bdf_studio.core.audio import write_wav
+    from bdf_studio.exporters.master import export_lyrics_video, karaoke_style_settings
 
     project = sample_project()
     project.metadata = {"karaoke_style": {
@@ -935,8 +935,8 @@ def test_karaoke_scene_effects_render_real_animated_video(tmp_path, effect):
 
 
 def test_karaoke_scene_motion_toggle_freezes_scene_layers(tmp_path):
-    from openace.core.audio import write_wav
-    from openace.exporters.master import export_lyrics_video
+    from bdf_studio.core.audio import write_wav
+    from bdf_studio.exporters.master import export_lyrics_video
 
     project = sample_project()
     project.metadata = {"karaoke_style": {
@@ -964,8 +964,8 @@ def test_karaoke_scene_motion_toggle_freezes_scene_layers(tmp_path):
 def test_disabled_audio_clips_are_omitted_from_master_and_crossfades(tmp_path):
     import soundfile as sf
 
-    from openace.core.crossfade import crossfade_gain_at
-    from openace.exporters.master import _track_audio_buffers
+    from bdf_studio.core.crossfade import crossfade_gain_at
+    from bdf_studio.exporters.master import _track_audio_buffers
 
     source = tmp_path / "constant.wav"
     sr = 48000

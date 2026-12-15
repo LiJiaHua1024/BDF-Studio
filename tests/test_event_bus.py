@@ -1,7 +1,7 @@
 import asyncio
 import threading
 
-from openace.server.events import EventBus
+from bdf_studio.server.events import EventBus
 
 
 def test_worker_thread_publish_is_handed_to_subscriber_loop():

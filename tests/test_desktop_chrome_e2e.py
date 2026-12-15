@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openace.desktop import desktop_error_html, desktop_splash_html
+from bdf_studio.desktop import desktop_error_html, desktop_splash_html
 from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -74,10 +74,10 @@ def _wait_health(base: str) -> None:
 def _start_server(tmp_path: Path) -> tuple[subprocess.Popen, str]:
     port = _free_port()
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
-    env["OPENACE_PORT"] = str(port)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "data")
+    env["BDF_STUDIO_PORT"] = str(port)
     server = subprocess.Popen(
-        [sys.executable, "-m", "openace.server.app"],
+        [sys.executable, "-m", "bdf_studio.server.app"],
         cwd=ROOT,
         env=env,
         stdout=subprocess.DEVNULL,
@@ -98,7 +98,7 @@ def _layout_metrics(page) -> dict:
         controls: document.querySelectorAll('.transport-bar .desktop-window-control').length,
         brands: document.querySelectorAll('.transport-bar .desktop-window-brand').length,
         dragRegions: document.querySelectorAll('.transport-bar .pywebview-drag-region').length,
-        icons: document.querySelectorAll('.transport-bar .openace-mark').length,
+        icons: document.querySelectorAll('.transport-bar .bdf-mark').length,
         titleDisplay: getComputedStyle(document.querySelector('.desktop-window-title') || document.body).display,
       }
     })()""")
@@ -106,7 +106,7 @@ def _layout_metrics(page) -> dict:
 
 def test_desktop_splash_and_error_pages_render_without_overflow():
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
@@ -115,14 +115,14 @@ def test_desktop_splash_and_error_pages_render_without_overflow():
         try:
             pages = [
                 ("splash_loading", desktop_splash_html()),
-                ("splash_error", desktop_error_html("backend <boom>\n traceback details", "data/logs/openace.log")),
+                ("splash_error", desktop_error_html("backend <boom>\n traceback details", "data/logs/bdf-studio.log")),
             ]
             for name, html in pages:
                 page = browser.new_page(viewport={"width": 720, "height": 520})
                 page.set_content(html)
                 metrics = page.evaluate("""(() => ({
                   horizontalOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-                  dragRegion: Boolean(document.querySelector('.openace-splash-hero.pywebview-drag-region')),
+                  dragRegion: Boolean(document.querySelector('.bdf-splash-hero.pywebview-drag-region')),
                   closeInsideDrag: Boolean(document.querySelector('.pywebview-drag-region .splash-close')),
                   errorOutsideDrag: Boolean(document.querySelector('.pywebview-drag-region .splash-error')),
                 }))()""")
@@ -141,7 +141,7 @@ def test_desktop_splash_and_error_pages_render_without_overflow():
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_frameless_desktop_chrome_controls_and_compact_layout(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     server, base = _start_server(tmp_path)
@@ -235,12 +235,12 @@ def test_frameless_desktop_chrome_controls_and_compact_layout(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_frameless_subwindow_chrome_replaces_legacy_close_topbar(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     log_dir = tmp_path / "data" / "logs"
     log_dir.mkdir(parents=True)
-    (log_dir / "openace.log").write_text("桌面运行日志 UTF-8\nsecond runtime line\n", encoding="utf-8")
+    (log_dir / "bdf-studio.log").write_text("桌面运行日志 UTF-8\nsecond runtime line\n", encoding="utf-8")
     server, base = _start_server(tmp_path)
     try:
         httpx.post(f"{base}/api/projects", json={"title": "Desktop Subwindow QA"})
@@ -252,7 +252,7 @@ def test_frameless_subwindow_chrome_replaces_legacy_close_topbar(tmp_path):
                 page.goto(f"{base}/?desktop=1&window=jobs&chrome=frameless", wait_until="networkidle")
                 page.wait_for_selector(".oa-desktop-subwindow-chrome .desktop-window-control-close", timeout=5000)
                 assert page.locator(".oa-subwindow-topbar").count() == 0
-                assert page.locator(".oa-desktop-subwindow-chrome .openace-mark").count() == 1
+                assert page.locator(".oa-desktop-subwindow-chrome .bdf-mark").count() == 1
                 assert page.locator(".oa-desktop-subwindow-chrome .pywebview-drag-region").count() >= 2
                 page.screenshot(path=str(ARTIFACTS / "frameless_jobs_subwindow.png"), full_page=True)
                 page.locator(".desktop-window-control-close").click()
@@ -291,7 +291,7 @@ def test_frameless_subwindow_chrome_replaces_legacy_close_topbar(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_desktop_setup_update_hint_is_bilingual_and_nonblocking(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     server, base = _start_server(tmp_path)
@@ -339,7 +339,7 @@ def test_desktop_setup_update_hint_is_bilingual_and_nonblocking(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_desktop_transport_project_import_uses_native_open_dialog(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     server, base = _start_server(tmp_path)
@@ -362,7 +362,7 @@ window.pywebview.api.open_file_dialog = payload => {
                 def fulfill_import(route):
                     request = route.request
                     import_requests.append({
-                        "token": request.headers.get("x-openace-desktop-token"),
+                        "token": request.headers.get("x-bdf-studio-desktop-token"),
                         "payload": request.post_data_json,
                     })
                     route.fulfill(status=200, content_type="application/json", body=__import__('json').dumps(project))
@@ -390,7 +390,7 @@ window.pywebview.api.open_file_dialog = payload => {
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_desktop_export_button_uses_native_save_dialog_and_reveal(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     server, base = _start_server(tmp_path)
@@ -417,7 +417,7 @@ window.pywebview.api.reveal_path = path => {
                 def fulfill_export(route):
                     request = route.request
                     export_requests.append({
-                        "token": request.headers.get("x-openace-desktop-token"),
+                        "token": request.headers.get("x-bdf-studio-desktop-token"),
                         "payload": request.post_data_json,
                     })
                     route.fulfill(
@@ -450,7 +450,7 @@ window.pywebview.api.reveal_path = path => {
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_desktop_template_package_import_export_use_native_dialogs_and_token(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     server, base = _start_server(tmp_path)
@@ -478,12 +478,12 @@ window.pywebview.api.save_file_dialog = payload => {
 
                 def fulfill_export(route):
                     request = route.request
-                    export_requests.append({"token": request.headers.get("x-openace-desktop-token"), "payload": request.post_data_json})
+                    export_requests.append({"token": request.headers.get("x-bdf-studio-desktop-token"), "payload": request.post_data_json})
                     route.fulfill(status=200, content_type="application/json", body=json.dumps({"path": "/tmp/native-template.openace-template.zip", "file_name": "native-template.openace-template.zip", "bytes": 123, "sha256": "0" * 64}))
 
                 def fulfill_import(route):
                     request = route.request
-                    import_requests.append({"token": request.headers.get("x-openace-desktop-token"), "payload": request.post_data_json})
+                    import_requests.append({"token": request.headers.get("x-bdf-studio-desktop-token"), "payload": request.post_data_json})
                     route.fulfill(status=200, content_type="application/json", body=json.dumps({"id": "template_imported", "name": "Native Template", "imported_from_package": True}))
 
                 page.route("**/api/desktop/export/template", fulfill_export)
@@ -519,7 +519,7 @@ window.pywebview.api.save_file_dialog = payload => {
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     server, base = _start_server(tmp_path)
@@ -533,7 +533,7 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
             lang_query = f"&lang={lang}" if lang else ""
             page.goto(f"{base}/?desktop=1&chrome=frameless{lang_query}", wait_until="networkidle")
             page.wait_for_selector(".title-input", timeout=8000)
-            page.wait_for_function("typeof window.__openaceCloseRequested === 'function'", timeout=5000)
+            page.wait_for_function("typeof window.__bdfStudioCloseRequested === 'function'", timeout=5000)
             return page
 
         def wait_saved_title(expected: str, timeout: float = 4.0) -> None:
@@ -548,14 +548,14 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
             try:
                 clean = open_page(browser)
-                assert clean.evaluate("window.__openaceCloseRequested()") is True
+                assert clean.evaluate("window.__bdfStudioCloseRequested()") is True
                 clean.wait_for_function("window.__openaceWindowCalls.includes('resolve:close')", timeout=3000)
                 assert clean.locator(".desktop-close-modal").count() == 0
                 clean.close()
 
                 cancel = open_page(browser)
                 cancel.locator(".title-input").fill("Cancelled dirty title")
-                assert cancel.evaluate("window.__openaceCloseRequested()") is True
+                assert cancel.evaluate("window.__bdfStudioCloseRequested()") is True
                 cancel.wait_for_selector(".desktop-close-modal", timeout=3000)
                 assert "unsaved changes" in cancel.locator(".desktop-close-modal").inner_text().lower()
                 cancel.locator(".desktop-close-modal .oa-btn:not(.primary):not(.danger)").last.click()
@@ -566,7 +566,7 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
 
                 chinese = open_page(browser, lang="zh")
                 chinese.locator(".title-input").fill("中文关闭标题")
-                assert chinese.evaluate("window.__openaceCloseRequested()") is True
+                assert chinese.evaluate("window.__bdfStudioCloseRequested()") is True
                 chinese.wait_for_selector(".desktop-close-modal", timeout=3000)
                 modal_text = chinese.locator(".desktop-close-modal").inner_text()
                 assert "未保存的更改" in modal_text
@@ -580,7 +580,7 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
 
                 save = open_page(browser)
                 save.locator(".title-input").fill("Saved close title")
-                assert save.evaluate("window.__openaceCloseRequested()") is True
+                assert save.evaluate("window.__bdfStudioCloseRequested()") is True
                 save.wait_for_selector(".desktop-close-modal", timeout=3000)
                 save.locator(".desktop-close-modal .oa-btn.primary").click()
                 save.wait_for_function("window.__openaceWindowCalls.filter(call => call === 'resolve:close').length >= 1", timeout=5000)
@@ -596,7 +596,7 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
 
                 discard = open_page(browser)
                 discard.locator(".title-input").fill("Discarded close title")
-                assert discard.evaluate("window.__openaceCloseRequested()") is True
+                assert discard.evaluate("window.__bdfStudioCloseRequested()") is True
                 discard.wait_for_selector(".desktop-close-modal", timeout=3000)
                 discard.locator(".desktop-close-modal .oa-btn.danger").click()
                 discard.wait_for_function("window.__openaceWindowCalls.includes('resolve:exit')", timeout=3000)

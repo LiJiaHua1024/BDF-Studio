@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
-import openace.server.app as app_module
-from openace.core.project_store import ProjectStore
+import bdf_studio.server.app as app_module
+from bdf_studio.core.project_store import ProjectStore
 
 
 def test_project_list_preserves_corrupt_file_as_non_openable_entry(tmp_path):

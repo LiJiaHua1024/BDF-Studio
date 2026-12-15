@@ -49,21 +49,21 @@ def test_mcp_project_create_delete_invalidate_open_project_manager_without_reloa
     pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
     data = tmp_path / "data"
     port = _free_port()
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = str(port)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = str(port)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
     mcp_env = os.environ.copy()
-    mcp_env["OPENACE_DATA_DIR"] = str(data)
-    mcp_env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    mcp_env["BDF_STUDIO_DATA_DIR"] = str(data)
+    mcp_env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     try:
         _wait_health(base)
         httpx.post(f"{base}/api/projects", json={"title": "Initial Project"}, timeout=5).raise_for_status()
@@ -80,7 +80,7 @@ def test_mcp_project_create_delete_invalidate_open_project_manager_without_reloa
                 assert page.locator(".project-manager-row", has_text="MCP External Project").count() == 0
 
                 created = subprocess.run(
-                    [sys.executable, "-c", "from openace.mcp_server import create_project; print(create_project('MCP External Project'))"],
+                    [sys.executable, "-c", "from bdf_studio.mcp_server import create_project; print(create_project('MCP External Project'))"],
                     cwd=ROOT,
                     env=mcp_env,
                     encoding="utf-8",
@@ -93,7 +93,7 @@ def test_mcp_project_create_delete_invalidate_open_project_manager_without_reloa
                 _wait_for(lambda: row.count() == 1, message="MCP-created project did not appear in the open project manager")
 
                 deleted = subprocess.run(
-                    [sys.executable, "-c", f"from openace.mcp_server import delete_project; print(delete_project({created_project['id']!r}))"],
+                    [sys.executable, "-c", f"from bdf_studio.mcp_server import delete_project; print(delete_project({created_project['id']!r}))"],
                     cwd=ROOT,
                     env=mcp_env,
                     encoding="utf-8",

@@ -8,8 +8,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openace.core.models import Project, Track, TrackType
-from openace.core.project_store import ProjectStore
+from bdf_studio.core.models import Project, Track, TrackType
+from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,7 +31,7 @@ def wait_health(base: str):
 def test_studio_startup_inspector_arrangement_mixer_and_reload_smoke(tmp_path):
     """Fast production-bundle smoke path used by CI before the exhaustive serial sweep."""
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -43,10 +43,10 @@ def test_studio_startup_inspector_arrangement_mixer_and_reload_smoke(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8990"
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8990"
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8990"
     try:
         wait_health(base)

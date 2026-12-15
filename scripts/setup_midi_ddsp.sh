@@ -58,4 +58,4 @@ PY
 "$VENV/bin/pip" install --no-deps midi-ddsp 'ddsp==3.2.0' 'tensorflowjs==3.18.0'
 "$VENV/bin/midi_ddsp_download_model_weights"
 echo "MIDI-DDSP installed at $VENV"
-echo "OpenACE vibrato expression rendering uses openace/engines/midi_ddsp_render.py through this environment's sibling python; the upstream stock CLI alone cannot consume expression controls."
+echo "BDF Studio vibrato expression rendering uses bdf_studio/engines/midi_ddsp_render.py through this environment's sibling python; the upstream stock CLI alone cannot consume expression controls."

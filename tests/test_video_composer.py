@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from openace.core.models import Project, RenderJobStatus
-from openace.core.project_store import ProjectStore
-from openace.core.video import import_video_clip
-from openace.core.video_composer import (
+from bdf_studio.core.models import Project, RenderJobStatus
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.video import import_video_clip
+from bdf_studio.core.video_composer import (
     analyze_video_motion,
     compose_video_music_caption,
     create_video_composer_session,
@@ -72,14 +72,14 @@ def test_video_composer_rejects_too_long_instead_of_truncating(tmp_path):
 
 
 def test_video_composer_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     fixture = make_fixture_video(tmp_path / "fixture.mp4", duration=1.5)
 
     from fastapi.testclient import TestClient
 
-    import openace.mcp_server as mcp_module
-    import openace.server.app as app_module
-    from openace.server.render_service import RenderService
+    import bdf_studio.mcp_server as mcp_module
+    import bdf_studio.server.app as app_module
+    from bdf_studio.server.render_service import RenderService
 
     store_root = tmp_path / "stores"
     monkeypatch.setattr(app_module.store, "root", store_root)
@@ -126,7 +126,7 @@ def test_video_composer_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     assert saved.json()["metadata"]["video_composer_sessions"][0]["id"] == session_id
 
     # CLI uses the same persisted session and completes synchronously in fixture mode.
-    from openace import cli
+    from bdf_studio import cli
     cli_project = Project(title="CLI composer")
     monkeypatch.setattr(cli, "DATA", tmp_path / "cli-data")
     cli_store = ProjectStore(cli.DATA / "projects")
@@ -155,8 +155,8 @@ def test_video_composer_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
 
 
 def test_video_compose_mcp_tool_is_registered():
-    source = Path("openace/mcp_server.py").read_text(encoding="utf-8")
-    cli_source = Path("openace/cli.py").read_text(encoding="utf-8")
+    source = Path("bdf_studio/mcp_server.py").read_text(encoding="utf-8")
+    cli_source = Path("bdf_studio/cli.py").read_text(encoding="utf-8")
     assert "mcp.tool()(video_compose_music)" in source
     assert '"video-compose"' in cli_source
 

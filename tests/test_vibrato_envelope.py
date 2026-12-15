@@ -1,11 +1,11 @@
 import pytest
 import yaml
 
-from openace.core.editing import split_note
-from openace.core.models import Note, Project, Track, Vibrato
-from openace.core.pitch import vibrato_envelope
-from openace.exporters.ustx import export_ustx
-from openace.importers.ustx import import_ustx
+from bdf_studio.core.editing import split_note
+from bdf_studio.core.models import Note, Project, Track, Vibrato
+from bdf_studio.core.pitch import vibrato_envelope
+from bdf_studio.exporters.ustx import export_ustx
+from bdf_studio.importers.ustx import import_ustx
 
 
 def test_vibrato_attack_release_envelope_shape():
@@ -117,7 +117,7 @@ def test_split_inside_vibrato_attack_or_release_rejects_loudly():
 
 
 def test_merge_split_plateau_envelope_roundtrip_preserves_attack_release_exactly():
-    from openace.core.editing import merge_notes
+    from bdf_studio.core.editing import merge_notes
 
     project = Project(bpm=120)
     track = project.add_track(Track(name="Lead"))
@@ -140,7 +140,7 @@ def test_merge_split_plateau_envelope_roundtrip_preserves_attack_release_exactly
 
 
 def test_merge_split_before_activation_roundtrip_preserves_envelope_exactly():
-    from openace.core.editing import merge_notes
+    from bdf_studio.core.editing import merge_notes
 
     project = Project(bpm=120)
     track = project.add_track(Track(name="Lead"))
@@ -163,7 +163,7 @@ def test_merge_split_before_activation_roundtrip_preserves_envelope_exactly():
 
 
 def test_lyricless_vibrato_split_merge_roundtrip():
-    from openace.core.editing import merge_notes
+    from bdf_studio.core.editing import merge_notes
 
     project = Project(bpm=120)
     track = project.add_track(Track(name="Lead"))

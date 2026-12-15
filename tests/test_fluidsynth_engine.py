@@ -6,15 +6,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from openace.core.midi_clips import (
+from bdf_studio.core.midi_clips import (
     create_midi_clip,
     create_midi_track,
     replace_midi_clip_controller_curve,
     replace_midi_clip_notes,
 )
-from openace.core.models import EffectInstance, Project, ReverbSettings
-from openace.engines.fluidsynth import FluidSynthUnavailable, fluidsynth_status, render_midi_clip
-from openace.exporters.master import _midi_track_buffer
+from bdf_studio.core.models import EffectInstance, Project, ReverbSettings
+from bdf_studio.engines.fluidsynth import FluidSynthUnavailable, fluidsynth_status, render_midi_clip
+from bdf_studio.exporters.master import _midi_track_buffer
 
 
 def _project_with_note(controller=None, pitch=60, velocity=100, duration=480, program=0):
@@ -94,7 +94,7 @@ def test_fluidsynth_program_velocity_pitch_bend_and_cc_semantics():
 
 @requires_fluidsynth
 def test_fluidsynth_follows_project_tempo_map_event_times():
-    from openace.core.models import TempoPoint
+    from bdf_studio.core.models import TempoPoint
 
     project, track, clip = _project_with_note(duration=480)
     constant = render_midi_clip(project, track, clip, 8000, tail_seconds=0.1)
@@ -148,7 +148,7 @@ def test_missing_fluidsynth_falls_back_to_documented_preview(monkeypatch):
 
 
 def test_windows_fluidsynth_library_falls_back_to_libfluidsynth3_dll(monkeypatch):
-    from openace.engines import fluidsynth as fs_mod
+    from bdf_studio.engines import fluidsynth as fs_mod
 
     sentinel = object()
     tried: list[str] = []
@@ -167,10 +167,11 @@ def test_windows_fluidsynth_library_falls_back_to_libfluidsynth3_dll(monkeypatch
 
 
 def test_windows_fluidsynth_candidates_include_chocolatey_dll_layout(monkeypatch):
-    from openace.engines import fluidsynth as fs_mod
+    from bdf_studio.engines import fluidsynth as fs_mod
 
     monkeypatch.setattr(fs_mod, "is_windows", lambda: True)
-    monkeypatch.delenv("OPENACE_FLUIDSYNTH_DLL", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_FLUIDSYNTH_DLL", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_FLUIDSYNTH_DLL", raising=False)
     monkeypatch.setenv("ProgramFiles", r"C:\Program Files")
     monkeypatch.setenv("ProgramFiles(x86)", r"C:\Program Files (x86)")
     candidates = [item.replace("\\", "/") for item in fs_mod._windows_library_candidates()]
@@ -179,13 +180,13 @@ def test_windows_fluidsynth_candidates_include_chocolatey_dll_layout(monkeypatch
 
 
 def test_windows_soundfont_candidates_include_appdata_and_default_paths(monkeypatch, tmp_path):
-    from openace.engines import fluidsynth as fs_mod
+    from bdf_studio.engines import fluidsynth as fs_mod
 
     custom = tmp_path / "custom.sf2"
     local_app = tmp_path / "local_app"
     prog_data = tmp_path / "prog_data"
     monkeypatch.setattr(fs_mod, "is_windows", lambda: True)
-    monkeypatch.setenv("OPENACE_FLUIDSYNTH_SF2", str(custom))
+    monkeypatch.setenv("BDF_STUDIO_FLUIDSYNTH_SF2", str(custom))
     monkeypatch.setenv("LOCALAPPDATA", str(local_app))
     monkeypatch.setenv("PROGRAMDATA", str(prog_data))
     candidates = fs_mod._soundfont_candidates()

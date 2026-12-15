@@ -1,5 +1,5 @@
-from openace.core.models import Note, Project, Track
-from openace.core.render_fingerprint import canonical_json, fnv1a64, vocal_render_input_hash
+from bdf_studio.core.models import Note, Project, Track
+from bdf_studio.core.render_fingerprint import canonical_json, fnv1a64, vocal_render_input_hash
 
 
 def test_render_fingerprint_stable_for_ids_and_sensitive_to_musical_input():
@@ -33,7 +33,7 @@ def test_canonical_fingerprint_vector_is_stable():
 
 
 def test_mix_automation_does_not_invalidate_vocal_render(tmp_path):
-    from openace.core.models import EnvelopePoint, Project, Track
+    from bdf_studio.core.models import EnvelopePoint, Project, Track
 
     project = Project(title="Fingerprint", bpm=120)
     track = project.add_track(Track(name="Lead"))
@@ -44,7 +44,7 @@ def test_mix_automation_does_not_invalidate_vocal_render(tmp_path):
 
 
 def test_voiceless_pitch_metadata_changes_hash_but_null_matches_legacy():
-    from openace.core.models import EnvelopePoint, Note, Project, Track
+    from bdf_studio.core.models import EnvelopePoint, Note, Project, Track
 
     project = Project(bpm=120)
     legacy = Track(name="lead")

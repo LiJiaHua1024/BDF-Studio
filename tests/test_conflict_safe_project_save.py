@@ -5,10 +5,10 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-import openace.server.app as app_module
-from openace.core.audio import read_audio
-from openace.core.audio_editing import update_clip_warp_markers
-from openace.core.models import (
+import bdf_studio.server.app as app_module
+from bdf_studio.core.audio import read_audio
+from bdf_studio.core.audio_editing import update_clip_warp_markers
+from bdf_studio.core.models import (
     AudioClip,
     RenderJob,
     RenderJobStatus,
@@ -18,8 +18,8 @@ from openace.core.models import (
     TrackType,
     WarpMarker,
 )
-from openace.core.project_store import ProjectStore
-from openace.server.render_service import RenderService
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.server.render_service import RenderService
 
 
 def make_client(tmp_path, monkeypatch):
@@ -137,7 +137,7 @@ def test_wrong_mode_repaint_conditioning_fields_return_422(tmp_path, monkeypatch
 
 
 def test_music_enhance_endpoint_validation_and_nonfinite_consistency(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     client, store, service = make_client(tmp_path, monkeypatch)
     project = store.create("music enhancer api validation")
     source = tmp_path / "api-source.wav"

@@ -10,9 +10,9 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.midi_clips import create_midi_track
-from openace.core.models import AudioClip, MidiClip, MidiNote, Project, Track, TrackType
-from openace.core.project_store import ProjectStore
+from bdf_studio.core.midi_clips import create_midi_track
+from bdf_studio.core.models import AudioClip, MidiClip, MidiNote, Project, Track, TrackType
+from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,7 +67,7 @@ def clipboard_text_when_ready(page, predicate=None, timeout=3):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -89,9 +89,9 @@ def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8841"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8841"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8841"
     try:
         wait_health(base)
@@ -156,7 +156,7 @@ def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
             }))""")
             page.keyboard.press("Control+v")
             page.wait_for_selector(".audio-tool-toast", timeout=3000)
-            assert "invalid OpenACE arrangement data" in page.locator(".audio-tool-toast").inner_text()
+            assert "invalid BDF Studio arrangement data" in page.locator(".audio-tool-toast").inner_text()
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert len(next(t for t in saved["tracks"] if t["id"] == midi_track.id)["midi_clips"]) == 2
 

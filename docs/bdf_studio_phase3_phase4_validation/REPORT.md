@@ -8,17 +8,17 @@
 
 ## 1. Phase 3 — DiffSinger OOBE Catalog, GPU Providers, `Gender` (`GENC`) & `AI Pitch` Bake
 
-1. **Curated DiffSinger & GM SoundFont Catalog Installer (`openace/core/open_catalog.py`)**:
-   - Exposes vetted third-party open assets via Studio Setup UI, REST endpoints (`/api/diffsinger/catalog*`, `/api/soundfonts/catalog*`), CLI (`openace-tool diffsinger` / `soundfont`), and MCP tools without bundling weights into git or installers.
+1. **Curated DiffSinger & GM SoundFont Catalog Installer (`bdf_studio/core/open_catalog.py`)**:
+   - Exposes vetted third-party open assets via Studio Setup UI, REST endpoints (`/api/diffsinger/catalog*`, `/api/soundfonts/catalog*`), CLI (`bdf-tool diffsinger` / `soundfont`), and MCP tools without bundling weights into git or installers.
    - Enforces HTTPS-only URLs (`validate_https_download_url`), atomic staged replacement, optional SHA-256 verification (verified for `chiaki_v181`), and `.sf2` `RIFF`/`sfbk` header validation (`generaluser_gs_1471`, `fluidr3_gm`).
-2. **ONNX Runtime GPU Execution & Resource Eviction (`openace/engines/diffsinger.py`)**:
+2. **ONNX Runtime GPU Execution & Resource Eviction (`bdf_studio/engines/diffsinger.py`)**:
    - Dynamically selects `CUDAExecutionProvider` (NVIDIA), `DmlExecutionProvider` (Windows DirectML), and `CPUExecutionProvider` fallback via `ORT_DISABLE_ALL` / device checks inside `VRAMManager` mutual exclusion, returning cleanly to CPU on hosts without GPU EPs.
 3. **Neural `Gender` (`GENC`) Channel Across the Full Stack**:
-   - Connects real neural `gender` conditioning frames in `DiffSingerEngine.synthesize` whenever declared in acoustic inputs, preserving full parity across Automation/Clip curves, Python & TypeScript render fingerprints (`openace/core/render_fingerprint.py`, `frontend/src/renderFingerprint.ts`), `.ustx` `genc`/`gen` import & export, REST, CLI, and MCP.
+   - Connects real neural `gender` conditioning frames in `DiffSingerEngine.synthesize` whenever declared in acoustic inputs, preserving full parity across Automation/Clip curves, Python & TypeScript render fingerprints (`bdf_studio/core/render_fingerprint.py`, `frontend/src/renderFingerprint.ts`), `.ustx` `genc`/`gen` import & export, REST, CLI, and MCP.
 4. **Editable `AI Pitch` Bake, Selection Recalculation & `Modulation (5)` Scaling**:
    - `RenderService.bake_predicted_pitch` commits predicted F0 curves cleanly into editable track/clip `pitch_cents` automation (`optional` partial selection recomputation supported), and DiffSinger AI Pitch curves now scale proportionally with note `pitch_modulation` (`Modulation (5)` shortcut `5`).
-5. **FluidSynth `.sf2` Directory Precedence (`openace/engines/fluidsynth.py`)**:
-   - Fixed `_soundfont_candidates` so custom catalog destinations (`OPENACE_DATA_DIR/soundfonts`, `%LOCALAPPDATA%/BDFStudio/soundfonts`, `%LOCALAPPDATA%/OpenACE/soundfonts`) resolve before legacy `C:/soundfonts/FluidR3_GM.sf2` fallback paths.
+5. **FluidSynth `.sf2` Directory Precedence (`bdf_studio/engines/fluidsynth.py`)**:
+   - Fixed `_soundfont_candidates` so custom catalog destinations (`BDF_STUDIO_DATA_DIR/soundfonts`, `%LOCALAPPDATA%/BDFStudio/soundfonts`, `%LOCALAPPDATA%/OpenACE/soundfonts`) resolve before legacy `C:/soundfonts/FluidR3_GM.sf2` fallback paths.
 
 ---
 
@@ -42,8 +42,8 @@ Synthesized in an isolated temporary directory outside git using real **CHiAKi v
 ## 3. Phase 4A (`Tauri v2`) & Phase 4B (`BDF Studio` Rebrand / Compliance)
 
 - **Tauri v2 Native Zero-Console Desktop Shell (`src-tauri/`)**:
-  - Added Rust backend (`src-tauri/src/lib.rs`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`) launching `python -m openace.server.app` with `CREATE_NO_WINDOW` on Windows, zero console windows, a `#070b12` native Splash (`src-tauri/splash/index.html`) with collapsed technical logs (`desktop_sidecar.log`), file associations (`.ustx`, `.svp`, `.bdfproj`, `.openace`), and full preservation of `--web` browser mode.
-  - Updated `frontend/src/desktopBridge.ts` (Tauri `invoke` + pywebview + Web fallback) and generated 21 multi-size brand icons via `scripts/generate_brand_icons.py` from `/home/lijiahua/tawd/bdf-studio-icon*.{svg,png}`.
+  - Added Rust backend (`src-tauri/src/lib.rs`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`) launching `python -m bdf_studio.server.app` (migrated from `openace.server.app` in the subsequent de-OpenACE refactor) with `CREATE_NO_WINDOW` on Windows, zero console windows, a `#070b12` native Splash (`src-tauri/splash/index.html`) with collapsed technical logs (`desktop_sidecar.log`), file associations (`.ustx`, `.svp`, `.bdfproj`, `.openace`), and full preservation of `--web` browser mode.
+  - Updated `frontend/src/desktopBridge.ts` (Tauri `invoke` + pywebview + Web fallback) and generated 21 multi-size brand icons via `scripts/generate_brand_icons.py` from the source BDF Studio vector/raster brand assets (`bdf_studio/resources/icons/bdf-studio-icon.*`, `src-tauri/icons/`, `frontend/public/`).
   - Added `scripts/stage_tauri_windows_runtime.py` + CI job `build-tauri-windows` in `.github/workflows/ci.yml` (and `.github/workflows/release.yml`) to bundle standalone Python 3.12, pure-CPU core dependencies, and portable FFmpeg (`librubberband` + `libass`) into **`BDFStudio-Setup-x64.exe`** (`BDFStudio-Setup-x64-windows` CI artifact).
 - **BDF Studio Brand Identity, Palette, FX Rename & Attribution**:
   - Updated palette tokens (`frontend/src/styles/tokens.css`, `index.html`, Canvas controls) to Deep Ocean (`#070B12`–`#1E2D44`), Ice White (`#E8F3FF`), and Cyan-Blue (`#00F5FF` / `#00C8FF` / `#268BFF`) while keeping existing DAW layout intact.

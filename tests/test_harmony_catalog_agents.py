@@ -6,16 +6,16 @@ import sys
 import pytest
 from fastapi.testclient import TestClient
 
-import openace.server.app as app_module
-from openace.core.project_store import ProjectStore
+import bdf_studio.server.app as app_module
+from bdf_studio.core.project_store import ProjectStore
 
 
 def run_cli_raw(data, *args):
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     return subprocess.run(
-        [sys.executable, "-m", "openace.cli", *args],
+        [sys.executable, "-m", "bdf_studio.cli", *args],
         cwd=os.getcwd(),
         env=env,
         encoding="utf-8",
@@ -53,9 +53,9 @@ async def test_mcp_harmony_catalog_tool_is_available(tmp_path):
 
     data = tmp_path / "data"
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -72,9 +72,9 @@ def test_invalid_harmony_scale_error_names_legal_choices():
     import tempfile
     from pathlib import Path
 
-    from openace.core.harmony import create_harmony_track
-    from openace.core.models import Note
-    from openace.core.project_store import ProjectStore
+    from bdf_studio.core.harmony import create_harmony_track
+    from bdf_studio.core.models import Note
+    from bdf_studio.core.project_store import ProjectStore
 
     with tempfile.TemporaryDirectory() as raw:
         store = ProjectStore(Path(raw) / "projects")

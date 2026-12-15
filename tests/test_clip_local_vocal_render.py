@@ -6,10 +6,10 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-import openace.core.vocal_rendering as vocal_rendering_module
-import openace.server.app as app_module
-from openace.core.audio import read_audio
-from openace.core.models import (
+import bdf_studio.core.vocal_rendering as vocal_rendering_module
+import bdf_studio.server.app as app_module
+from bdf_studio.core.audio import read_audio
+from bdf_studio.core.models import (
     Breath,
     Note,
     RenderJobStatus,
@@ -17,9 +17,9 @@ from openace.core.models import (
     TempoPoint,
     VocalClip,
 )
-from openace.core.project_store import ProjectStore
-from openace.exporters.master import export_master_wav
-from openace.server.render_service import RenderService
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.exporters.master import export_master_wav
+from bdf_studio.server.render_service import RenderService
 
 
 def make_two_clip_project(store):
@@ -38,7 +38,7 @@ def make_two_clip_project(store):
 
 
 def test_clip_local_render_assembles_timeline_and_reuses_unchanged_clip_cache(monkeypatch, tmp_path):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, track, first, second = make_two_clip_project(store)
     service = RenderService(store, tmp_path / "renders")
@@ -98,7 +98,7 @@ def test_clip_local_render_assembles_timeline_and_reuses_unchanged_clip_cache(mo
 
 
 def render_two_clip_fixture(monkeypatch, tmp_path, mutate=None):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, track, first, second = make_two_clip_project(store)
     if mutate:
@@ -140,7 +140,7 @@ def test_translated_expanded_curved_tempo_timing_matches_global_exactly(monkeypa
     store = ProjectStore(tmp_path / "projects")
     project, track, first, second = make_two_clip_project(store)
     project.tempo_map = [TempoPoint(ticks=1920, bpm=150, curve="linear", curve_mid_bpm=90)]
-    from openace.core.vocal_rendering import build_vocal_clip_render_input
+    from bdf_studio.core.vocal_rendering import build_vocal_clip_render_input
     spec = build_vocal_clip_render_input(project, track, second)
     offset = int(second.start_ticks)
     for ticks in [0, 1, 17.5, 30, 61.25, 240, 959.75]:
@@ -154,7 +154,7 @@ def test_fractional_piece_curved_tempo_scaled_timing_matches_global_exactly(monk
     store = ProjectStore(tmp_path / "projects")
     project, track, first, second = make_two_clip_project(store)
     project.tempo_map = [TempoPoint(ticks=480, bpm=150, curve="linear", curve_mid_bpm=90)]
-    from openace.core.vocal_rendering import build_vocal_clip_render_input
+    from bdf_studio.core.vocal_rendering import build_vocal_clip_render_input
     spec = build_vocal_clip_render_input(project, track, first)
     assert spec.project.ppq == project.ppq * 64
     assert [(note.start_ticks, note.duration_ticks) for note in spec.track.notes] == [(0, 480 * 64), (480 * 64, 480 * 64)]
@@ -197,7 +197,7 @@ def silence_audio_file(path: str):
 
 
 def rendered_two_clip_state(monkeypatch, tmp_path, mutate=None):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, track, first, second = make_two_clip_project(store)
     if mutate:
@@ -287,7 +287,7 @@ def test_independent_vocal_mix_respects_tempo_positions(monkeypatch, tmp_path):
     store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path, tempo)
     project = store.get(project_id)
     track = project.track(track_id)
-    from openace.core.vocal_rendering import build_independent_vocal_mix
+    from bdf_studio.core.vocal_rendering import build_independent_vocal_mix
     mix = build_independent_vocal_mix(project, track, tmp_path / "mixes")
     assert mix is not None
     audio, sr = read_audio(mix)
@@ -296,8 +296,8 @@ def test_independent_vocal_mix_respects_tempo_positions(monkeypatch, tmp_path):
 
 
 def test_independent_vocal_mix_matches_assembly_peak_and_channel_widening(monkeypatch, tmp_path):
-    import openace.core.vocal_rendering as vocal_rendering
-    from openace.core.vocal_rendering import build_independent_vocal_mix
+    import bdf_studio.core.vocal_rendering as vocal_rendering
+    from bdf_studio.core.vocal_rendering import build_independent_vocal_mix
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("independent-mix-edges")
@@ -334,7 +334,7 @@ def test_independent_sources_conservatively_reject_gap_breath_overlay(monkeypatc
     project = store.get(project_id)
     track = project.track(track_id)
     assert track.vocal_render_mode == "clip_local"
-    from openace.core.vocal_rendering import independent_vocal_clip_render_sources
+    from bdf_studio.core.vocal_rendering import independent_vocal_clip_render_sources
     assert independent_vocal_clip_render_sources(project, track) is None
 
 
@@ -355,7 +355,7 @@ def test_independent_generation_mix_applies_gap_breath_overlay_and_invalidates_o
     assert "clip-local 2 clip(s)" in result.message
     project = store.get(project_id)
     track = project.track(track_id)
-    from openace.core.vocal_rendering import (
+    from bdf_studio.core.vocal_rendering import (
         build_independent_vocal_mix,
         independent_vocal_clip_render_sources,
     )
@@ -515,10 +515,13 @@ def test_restart_recovery_rebuilds_payload_corrupted_independent_mix(monkeypatch
 def test_clip_local_preroll_preserves_initial_consonant_and_aligns_after_move(monkeypatch, tmp_path):
     import shutil
 
-    from openace.core.vocal_rendering import CLIP_RENDER_PREROLL_SECONDS, position_vocal_clip_audio
-    from openace.exporters.master import _track_audio_buffers
+    from bdf_studio.core.vocal_rendering import (
+        CLIP_RENDER_PREROLL_SECONDS,
+        position_vocal_clip_audio,
+    )
+    from bdf_studio.exporters.master import _track_audio_buffers
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, track, first, second = make_two_clip_project(store)
     service = RenderService(store, tmp_path / "renders")

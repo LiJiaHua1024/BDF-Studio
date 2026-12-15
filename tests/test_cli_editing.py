@@ -8,19 +8,19 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.cli import json_payload
-from openace.core.editing import set_automation_lane
-from openace.core.models import AudioClip, Project, Track, TrackType, VideoClip
-from openace.core.project_store import ProjectStore
-from openace.core.sound_pool import pool_root, record_pool_entry, resolve_pool_audio
+from bdf_studio.cli import json_payload
+from bdf_studio.core.editing import set_automation_lane
+from bdf_studio.core.models import AudioClip, Project, Track, TrackType, VideoClip
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.sound_pool import pool_root, record_pool_entry, resolve_pool_audio
 
 
 def run_cli_raw(tmp_path, *args):
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     return subprocess.run(
-        [sys.executable, "-m", "openace.cli", *args],
+        [sys.executable, "-m", "bdf_studio.cli", *args],
         cwd=os.getcwd(),
         env=env,
         encoding="utf-8",
@@ -305,7 +305,7 @@ def test_mix_automation_lane_validation_and_ranges():
         set_automation_lane(project, track.id, "pan", [{"ticks": 480, "value": -1.01}])
     with pytest.raises(ValueError, match="volume values"):
         set_automation_lane(project, track.id, "volume", [{"ticks": 480, "value": 2.01}])
-    from openace.core.models import VocalAutomation
+    from bdf_studio.core.models import VocalAutomation
     for lane, invalid in (("volume", 2.01), ("volume", float("nan")), ("pan", 1.01), ("pan", float("inf"))):
         with pytest.raises(ValueError, match=lane):
             VocalAutomation.model_validate({lane: [{"ticks": 0, "value": invalid, "curve": "linear"}]})

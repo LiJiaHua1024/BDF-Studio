@@ -317,11 +317,11 @@ function parsePianoClipboardText(text: string): { notes: Note[] | null; error: s
   try {
     parsed = JSON.parse(text)
   } catch {
-    return text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND) ? { notes: null, error: tr('system clipboard contains malformed OpenACE note data; paste was not changed') } : { notes: null, error: '' }
+    return text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND) ? { notes: null, error: tr('system clipboard contains malformed BDF Studio note data; paste was not changed') } : { notes: null, error: '' }
   }
   if (!parsed || typeof parsed !== 'object' || (parsed as Record<string, unknown>).kind !== PIANO_NOTE_SYSTEM_CLIPBOARD_KIND) return { notes: null, error: '' }
   const notes = validatePianoClipboardPayload(parsed)
-  return notes ? { notes, error: '' } : { notes: null, error: tr('system clipboard contains invalid OpenACE note data; paste was not changed') }
+  return notes ? { notes, error: '' } : { notes: null, error: tr('system clipboard contains invalid BDF Studio note data; paste was not changed') }
 }
 
 function readStoredPianoNoteClipboard(): Note[] {

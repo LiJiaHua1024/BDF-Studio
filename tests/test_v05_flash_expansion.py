@@ -11,9 +11,9 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-from openace import mcp_server
-from openace.core.chords import create_default_chord_clip
-from openace.core.models import (
+from bdf_studio import mcp_server
+from bdf_studio.core.chords import create_default_chord_clip
+from bdf_studio.core.models import (
     AudioClip,
     Note,
     Project,
@@ -24,13 +24,13 @@ from openace.core.models import (
     VideoClip,
     VocalClip,
 )
-from openace.core.video_composer import video_composer_range
-from openace.engines.acemusic_flash import (
+from bdf_studio.core.video_composer import video_composer_range
+from bdf_studio.engines.acemusic_flash import (
     AceMusicFlashClient,
     import_flash_session_to_project,
 )
-from openace.server import app as server_app
-from openace.server.render_service import RenderService
+from bdf_studio.server import app as server_app
+from bdf_studio.server.render_service import RenderService
 
 
 def _make_pitched_wav_bytes(duration_s: float = 0.8, sr: int = 48000, hz: float = 330.0) -> bytes:
@@ -162,7 +162,7 @@ class _FakeFlashDaemon:
 
 
 def test_video_composer_and_render_job_flash_limits(tmp_path):
-    from openace.core.project_store import ProjectStore
+    from bdf_studio.core.project_store import ProjectStore
 
     project = Project(title="Long score")
     video_path = tmp_path / "dummy.mp4"
@@ -201,7 +201,7 @@ def test_video_composer_and_render_job_flash_limits(tmp_path):
 
 
 def test_render_service_flash_routing_for_text2music_and_music_enhance(tmp_path):
-    from openace.core.project_store import ProjectStore
+    from bdf_studio.core.project_store import ProjectStore
 
     daemon = _FakeFlashDaemon()
     try:

@@ -2,7 +2,7 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from openace.engines.acestep import uses_pre_ampere_cuda
+from bdf_studio.engines.acestep import uses_pre_ampere_cuda
 
 
 def test_pre_ampere_cuda_detection_for_auto_and_cuda(monkeypatch):
@@ -32,7 +32,7 @@ def test_cuda_unavailable_is_not_pre_ampere(monkeypatch):
 def test_write_toml_escapes_multiline_lyrics_and_quotes(tmp_path):
     import tomllib
 
-    from openace.engines.acestep import write_toml
+    from bdf_studio.engines.acestep import write_toml
 
     target = tmp_path / "generation.toml"
     write_toml(target, {"lyrics": "[verse]\nla \"bright\" lyrics", "caption": "pop\\bright", "instrumental": False, "duration": 4.0})
@@ -45,7 +45,7 @@ def test_write_toml_escapes_multiline_lyrics_and_quotes(tmp_path):
 
 
 def test_text_to_music_generates_at_upstream_minimum_then_fits_requested_duration(tmp_path):
-    from openace.engines.acestep import ACEStepEngine
+    from bdf_studio.engines.acestep import ACEStepEngine
 
     engine = ACEStepEngine(repo_path=tmp_path)
     output = tmp_path / "music.wav"
@@ -59,7 +59,7 @@ def test_text_to_music_generates_at_upstream_minimum_then_fits_requested_duratio
 
 
 def test_text_to_music_preserves_already_safe_duration(tmp_path):
-    from openace.engines.acestep import ACEStepEngine
+    from bdf_studio.engines.acestep import ACEStepEngine
 
     engine = ACEStepEngine(repo_path=tmp_path)
     output = tmp_path / "music.wav"
@@ -74,7 +74,7 @@ def test_composite_repaint_output_preserves_surrounds_and_crossfades_boundaries(
     import numpy as np
     import soundfile as sf
 
-    from openace.engines.acestep import composite_repaint_output
+    from bdf_studio.engines.acestep import composite_repaint_output
 
     sample_rate = 1000
     time = np.arange(sample_rate, dtype=np.float64) / sample_rate
@@ -101,8 +101,8 @@ def test_composite_repaint_output_resamples_mismatched_source_sample_rate(tmp_pa
     import numpy as np
     import soundfile as sf
 
-    from openace.core.audio import resample_audio
-    from openace.engines.acestep import composite_repaint_output
+    from bdf_studio.core.audio import resample_audio
+    from bdf_studio.engines.acestep import composite_repaint_output
 
     src_sr, gen_sr = 44100, 48000
     t_src = np.arange(src_sr, dtype=np.float64) / src_sr
@@ -130,8 +130,8 @@ def test_composite_repaint_output_rejects_large_duration_mismatch(tmp_path):
     import pytest
     import soundfile as sf
 
-    from openace.engines.acestep import composite_repaint_output
-    from openace.engines.base import EngineUnavailable
+    from bdf_studio.engines.acestep import composite_repaint_output
+    from bdf_studio.engines.base import EngineUnavailable
 
     sr = 48000
     source_path = tmp_path / "source.wav"
@@ -146,7 +146,7 @@ def test_composite_repaint_output_rejects_large_duration_mismatch(tmp_path):
 def test_safe_text2music_generation_duration_rejects_invalid_values():
     import pytest
 
-    from openace.engines.acestep import safe_text2music_generation_duration
+    from bdf_studio.engines.acestep import safe_text2music_generation_duration
 
     assert safe_text2music_generation_duration(4.0) == 10.0
     assert safe_text2music_generation_duration(15.0) == 15.0
@@ -156,7 +156,7 @@ def test_safe_text2music_generation_duration_rejects_invalid_values():
 
 
 def test_default_inference_steps_match_upstream_model_type():
-    from openace.engines.acestep import (
+    from bdf_studio.engines.acestep import (
         default_dcw_enabled_for_task,
         default_guidance_scale_for_task,
         default_inference_steps_for_task,
@@ -182,7 +182,7 @@ def test_acestep_runner_resolves_checkpoints_and_preserves_dropped_cli_params():
 
     import pytest
 
-    from openace.engines._acestep_runner import (
+    from bdf_studio.engines._acestep_runner import (
         build_generation_config,
         build_generation_params,
         resolve_model_config_path,
@@ -269,8 +269,8 @@ def test_acestep_instrument_layer_uses_explicit_mask_and_base_model_defaults(tmp
     import numpy as np
     import soundfile as sf
 
-    import openace.engines.acestep as acestep_module
-    from openace.engines.acestep import ACEStepEngine
+    import bdf_studio.engines.acestep as acestep_module
+    from bdf_studio.engines.acestep import ACEStepEngine
 
     (tmp_path / "acestep").mkdir()
     (tmp_path / "cli.py").write_text("# fake upstream cli\n", encoding="utf-8")
@@ -306,7 +306,7 @@ def test_acestep_instrument_layer_uses_explicit_mask_and_base_model_defaults(tmp
 
 
 def test_default_shift_matches_upstream_model_type():
-    from openace.engines.acestep import default_shift_for_task
+    from bdf_studio.engines.acestep import default_shift_for_task
 
     assert default_shift_for_task("extract") == 1.0
     assert default_shift_for_task("lego") == 1.0
@@ -326,8 +326,8 @@ def test_generation_reserves_physically_measured_t4_cuda_memory(tmp_path, monkey
     import numpy as np
     import soundfile as sf
 
-    import openace.engines.acestep as acestep_module
-    from openace.engines.acestep import ACESTEP_CUDA_ESTIMATED_GB, ACEStepEngine
+    import bdf_studio.engines.acestep as acestep_module
+    from bdf_studio.engines.acestep import ACESTEP_CUDA_ESTIMATED_GB, ACEStepEngine
 
     (tmp_path / "acestep").mkdir()
     (tmp_path / "cli.py").write_text("# fake upstream cli\n", encoding="utf-8")
@@ -356,7 +356,7 @@ def test_generation_reserves_physically_measured_t4_cuda_memory(tmp_path, monkey
     output = engine._run_generation({"task_type": "text2music", "duration": 1.0}, tmp_path / "out.wav")
 
     assert output.exists()
-    assert captured_cmd[:3] == [sys.executable, "-m", "openace.engines._acestep_runner"]
+    assert captured_cmd[:3] == [sys.executable, "-m", "bdf_studio.engines._acestep_runner"]
     pythonpath_entries = captured_env["PYTHONPATH"].split(os.pathsep)
     assert str(tmp_path) in pythonpath_entries
     assert str(Path(acestep_module.__file__).resolve().parents[2]) in pythonpath_entries

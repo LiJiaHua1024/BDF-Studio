@@ -8,8 +8,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openace.core.models import Note, Project, Track
-from openace.core.project_store import ProjectStore
+from bdf_studio.core.models import Note, Project, Track
+from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,7 +29,7 @@ def wait_health(base: str):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_large_project_piano_roll_sustains_60fps_at_dpr2(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -51,11 +51,11 @@ def test_large_project_piano_roll_sustains_60fps_at_dpr2(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8796"
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8796"
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     server = subprocess.Popen(
-        [sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env,
+        [sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     base = "http://127.0.0.1:8796"
