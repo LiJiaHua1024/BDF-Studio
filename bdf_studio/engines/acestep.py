@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -19,6 +20,8 @@ from .base import EngineUnavailable
 from .downloader import external_dir
 from .processes import CancellationToken, run_cancellable
 from .vram import VRAMManager
+
+logger = logging.getLogger(__name__)
 
 ACESTEP_TRACK_NAMES = (
     "woodwinds", "brass", "fx", "synth", "strings", "percussion",
@@ -233,7 +236,8 @@ def uses_pre_ampere_cuda(device: str) -> bool:
         import torch
 
         return bool(torch.cuda.is_available() and torch.cuda.get_device_capability(0)[0] < 8)
-    except Exception:
+    except Exception as exc:
+        logger.debug("Pre-Ampere CUDA probe skipped in parent process (%s); runner subprocess will verify", exc)
         return False
 
 

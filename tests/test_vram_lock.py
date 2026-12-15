@@ -168,3 +168,30 @@ def test_cuda_visible_uuid_and_empty_mapping_are_truthful(monkeypatch):
     calls.clear()
     assert vram.query_cuda_visible_nvidia_gpu(0) is None
     assert calls == []
+
+
+def test_vram_already_resident_reuse_and_external_vram_hint(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.setenv("BDF_STUDIO_VRAM_LOCK_PATH", str(tmp_path / "vram.lock"))
+    manager = VRAMManager(budget_gb=12.0)
+    monkeypatch.setattr(manager, "available_gb", lambda: 2.0)
+
+    # Without already_resident_gb, 5.5GB request fails because only 2.0GB is free.
+    manager.register_external_vram_hint(
+        "acemusic-flash",
+        lambda: (4.0, "ACE Music v1 Flash server at http://127.0.0.1:23765"),
+    )
+    with pytest.raises(RuntimeError, match="ACE Music v1 Flash server"):
+        with manager.acquire("soulx-singer", estimated_gb=5.5):
+            pass
+
+    # Warm resident worker already holding 5.5GB proceeds safely with 2.0GB headroom.
+    with manager.acquire("soulx-singer", estimated_gb=5.5, already_resident_gb=5.5):
+        pass
+
+    manager.unregister_external_vram_hint("acemusic-flash")
+    with pytest.raises(RuntimeError) as exc_info:
+        with manager.acquire("soulx-singer", estimated_gb=5.5):
+            pass
+    assert "ACE Music v1 Flash" not in str(exc_info.value)

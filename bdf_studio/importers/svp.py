@@ -18,7 +18,7 @@ from bdf_studio.core.models import (
     TrackType,
     Vibrato,
 )
-from bdf_studio.core.phonemes import _is_vowel
+from bdf_studio.core.phonemes import _is_vowel, build_timed_phonemes_from_symbols
 from bdf_studio.exporters.svp import UNITS_PER_TICK_AT_PPQ480
 
 
@@ -232,7 +232,7 @@ def import_svp(path: Path, title: str | None = None) -> Project:
                                 p.start_ms = round(p.start_ms - shift, 2)
                         note_obj.phonemes = built
                     else:
-                        note_obj.phonemes = [Phoneme(symbol=sym, is_vowel=_is_vowel(sym)) for sym in symbols]
+                        note_obj.phonemes = build_timed_phonemes_from_symbols(symbols, note_ms)
                 notes.append(note_obj)
 
             params = _mapping(grp.get("parameters") or {}, "parameters")

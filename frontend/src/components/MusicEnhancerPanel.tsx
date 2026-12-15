@@ -53,6 +53,7 @@ export default function MusicEnhancerPanel(props: Props) {
   const [musicBackend, setMusicBackend] = useState<'auto' | 'acestep' | 'flash'>('acestep')
   const [generating, setGenerating] = useState(false)
   const [committingKey, setCommittingKey] = useState('')
+  const [pendingReplaceJobId, setPendingReplaceJobId] = useState('')
   const [cancelingJobId, setCancelingJobId] = useState('')
   const [formError, setFormError] = useState('')
   const [analysis, setAnalysis] = useState<{ bpm: number; key: string; key_confidence: number; key_source: string } | null>(null)
@@ -108,7 +109,10 @@ export default function MusicEnhancerPanel(props: Props) {
 
   // Closing the panel must never leave a hidden comparison source running.
   useEffect(() => {
-    if (!props.open) disposePlayer()
+    if (!props.open) {
+      disposePlayer()
+      setPendingReplaceJobId('')
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.open])
   useEffect(() => () => disposePlayer(), [])
@@ -136,12 +140,27 @@ export default function MusicEnhancerPanel(props: Props) {
     }
   }
 
+  const snapshotRemovalSummary = (job: RenderJob): { vocalNotes: number; clips: number } => {
+    const snap = job.enhance_source_snapshot
+    if (!snap) return { vocalNotes: 0, clips: 0 }
+    const vocalNotes = Object.values(snap.vocal_notes || {}).reduce(
+      (sum, ids) => sum + (Array.isArray(ids) ? ids.length : 0),
+      0,
+    )
+    const clips =
+      (snap.audio_clip_ids?.length || 0) +
+      (snap.midi_clip_ids?.length || 0) +
+      (snap.chord_clip_ids?.length || 0)
+    return { vocalNotes, clips }
+  }
+
   const commit = async (job: RenderJob, placement: 'new_track' | 'replace') => {
     if (committingKey) return
     setCommittingKey(`${job.id}:${placement}`)
     setFormError('')
     try {
       await api.commitEnhancement(props.project.id, job.id, placement)
+      setPendingReplaceJobId('')
     } catch (error) {
       setFormError(responseErrorMessage(error))
     } finally {
@@ -415,7 +434,7 @@ export default function MusicEnhancerPanel(props: Props) {
                   <div className="add-layer-action-buttons enhancer-place-buttons">
                     <button
                       type="button"
-                      className="add-layer-commit-button enhancer-place-new-track"
+                      className="add-layer-commit-button enhancer-place-new-track enhancer-place-new-track-primary"
                       disabled={committed || Boolean(committingKey)}
                       title={t('Place the enhanced mixture on a fresh comparison track at the selection start; the original arrangement is untouched')}
                       onClick={() => void commit(job, 'new_track')}
@@ -427,12 +446,50 @@ export default function MusicEnhancerPanel(props: Props) {
                       className="add-layer-commit-button enhancer-place-replace"
                       disabled={committed || Boolean(committingKey)}
                       title={t('Replace the original selection content with the enhanced mixture in one undoable step')}
-                      onClick={() => void commit(job, 'replace')}
+                      onClick={() => {
+                        setFormError('')
+                        setPendingReplaceJobId(current => (current === job.id ? '' : job.id))
+                      }}
                     >
                       <Wand2 size={12} aria-hidden="true" />
                       {committingKey === `${job.id}:replace` ? t('Replacing…') : t('Replace selection')}
                     </button>
                   </div>
+                  {pendingReplaceJobId === job.id && !committed ? (() => {
+                    const counts = snapshotRemovalSummary(job)
+                    const summaryText = counts.vocalNotes || counts.clips
+                      ? t('Destructive in-place replacement will delete {notes} vocal notes and {clips} audio/MIDI/chord clips inside the selection (undoable).', {
+                        notes: counts.vocalNotes,
+                        clips: counts.clips,
+                      })
+                      : t('Destructive in-place replacement removes all contributing notes and clips inside the selection (undoable).')
+                    return (
+                      <div className="enhancer-replace-confirm-banner" role="alert">
+                        <div className="enhancer-replace-confirm-text">
+                          <AlertTriangle size={13} aria-hidden="true" />
+                          <span>{summaryText}</span>
+                        </div>
+                        <div className="enhancer-replace-confirm-actions">
+                          <button
+                            type="button"
+                            className="add-layer-commit-button enhancer-place-replace-confirm"
+                            disabled={Boolean(committingKey)}
+                            onClick={() => void commit(job, 'replace')}
+                          >
+                            {committingKey === `${job.id}:replace` ? t('Replacing…') : t('Confirm replace')}
+                          </button>
+                          <button
+                            type="button"
+                            className="enhancer-place-replace-cancel"
+                            disabled={Boolean(committingKey)}
+                            onClick={() => setPendingReplaceJobId('')}
+                          >
+                            {t('Cancel')}
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })() : null}
                 </div>
               )}
             </article>

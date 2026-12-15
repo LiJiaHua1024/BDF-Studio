@@ -135,6 +135,22 @@ from .events import event_bus
 logger = logging.getLogger(__name__)
 
 
+_REST_LYRIC_TOKENS = frozenset({"", "-", "_", "sp", "ap", "sil", "pau", "br"})
+
+
+def _has_singable_content(notes: list[Note]) -> bool:
+    """Return True when at least one active note carries non-rest lyrics or phonemes."""
+    for note in notes:
+        lyric = str(getattr(note, "lyric", "") or "").strip().lower()
+        if lyric not in _REST_LYRIC_TOKENS:
+            return True
+        for phoneme in getattr(note, "phonemes", ()) or ():
+            symbol = str(getattr(phoneme, "symbol", "") or "").strip().lower()
+            if symbol and symbol not in _REST_LYRIC_TOKENS:
+                return True
+    return False
+
+
 def first_vocal_notes(project: Project):
     """Return sounding notes from the first vocal track with active clip content."""
     for track in project.vocal_tracks():
@@ -360,15 +376,43 @@ def job_created_clips(project: Project, job_id: str) -> list[tuple[Track, AudioC
     ]
 
 
-def resolve_vocal2bgm_source(project: Project, source_audio: str | None, track_id: str | None, clip_id: str | None, independent_cache_dir: Path | None = None) -> tuple[str, int, float | None, float | None, str | None]:
-    """Resolve Vocal2BGM input and arrangement anchoring without inventing timeline context."""
+def resolve_vocal2bgm_source(
+    project: Project,
+    source_audio: str | None,
+    track_id: str | None,
+    clip_id: str | None,
+    independent_cache_dir: Path | None = None,
+    *,
+    allow_any_track_audio: bool = False,
+) -> tuple[str, int, float | None, float | None, str | None]:
+    """Resolve Vocal2BGM / Cover input and arrangement anchoring without inventing timeline context."""
+    def anchored_clip(clip: AudioClip) -> tuple[str, int, float, float, str]:
+        visible_start, visible_end = clip_visible_source_span_seconds(project, clip)
+        if visible_end <= visible_start:
+            raise ValueError("Vocal2BGM source clip has no visible audio duration")
+        return clip.path, clip.start_ticks, visible_start, visible_end, clip.id
+
     if track_id:
         try:
             track = project.track(track_id)
         except KeyError as exc:
             raise ValueError(f"Vocal2BGM track not found: {track_id}") from exc
         if track.type != TrackType.VOCAL:
-            raise ValueError("Vocal2BGM track must be a vocal track")
+            if not allow_any_track_audio:
+                raise ValueError("Vocal2BGM track must be a vocal track")
+            if clip_id:
+                target_clip = next((clip for clip in track.clips if clip.id == clip_id), None)
+                if target_clip is None:
+                    raise ValueError(f"source clip not found on track '{track.name}': {clip_id}")
+                return anchored_clip(target_clip)
+            active_clips = [clip for clip in track.clips if not getattr(clip, "disabled", False)]
+            if len(active_clips) == 1:
+                return anchored_clip(active_clips[0])
+            if len(active_clips) > 1:
+                raise ValueError(f"track '{track.name}' has multiple audio clips; pass clip_id explicitly or set source_audio")
+            if track.render_path:
+                return track.render_path, 0, None, None, None
+            raise ValueError(f"selected track '{track.name}' has no audio clips to cover")
         if independent_cache_dir is not None:
             independent_mix = build_independent_vocal_mix(project, track, independent_cache_dir)
             if independent_mix is not None:
@@ -378,12 +422,6 @@ def resolve_vocal2bgm_source(project: Project, source_audio: str | None, track_i
         if not track.render_fingerprint or track.render_fingerprint != vocal_render_input_hash(project, track):
             raise ValueError("selected vocal render is stale; render the current vocal before Vocal2BGM")
         return track.render_path, 0, None, None, None
-
-    def anchored_clip(clip: AudioClip) -> tuple[str, int, float, float, str]:
-        visible_start, visible_end = clip_visible_source_span_seconds(project, clip)
-        if visible_end <= visible_start:
-            raise ValueError("Vocal2BGM source clip has no visible audio duration")
-        return clip.path, clip.start_ticks, visible_start, visible_end, clip.id
 
     if clip_id:
         _, clip = find_clip(project, clip_id)
@@ -564,6 +602,8 @@ class RenderService:
         self._enqueued_jobs: set[str] = set()
         self._cancel_tokens: dict[str, CancellationToken] = {}
         self.flash_client = flash_client if flash_client is not None else AceMusicFlashClient()
+        if hasattr(vram_manager, "register_external_vram_hint"):
+            vram_manager.register_external_vram_hint("acemusic-flash", self._flash_external_vram_hint)
         self.diffsinger_library = DiffSingerLibrary(self.render_root.parent)
         self.diffsinger_engine = DiffSingerEngine(self.diffsinger_library, vram=vram_manager)
         self.catalog_installer = CatalogInstaller(self.render_root.parent, self.diffsinger_library)
@@ -588,6 +628,17 @@ class RenderService:
 
     def output_dir(self, project_id: str, job_id: str) -> Path:
         return self.render_root / project_id / job_id
+
+    def _flash_external_vram_hint(self) -> tuple[float, str]:
+        if self.fixture_mode and not getattr(self.flash_client, "_explicit_base_url", None):
+            return (0.0, "")
+        try:
+            base = self.flash_client.discover(force=False)
+        except Exception:
+            base = None
+        if not base:
+            return (0.0, "")
+        return (4.0, f"ACE Music v1 Flash server at {base}")
 
     def _load_jobs(self) -> dict[str, RenderJob]:
         if not self.jobs_path.exists():
@@ -943,6 +994,12 @@ class RenderService:
                 raise
         if hasattr(self, "vocal_engine") and hasattr(self.vocal_engine, "shutdown"):
             self.vocal_engine.shutdown()
+        lock = getattr(vram_manager, "_lock", None)
+        hints = getattr(vram_manager, "_external_vram_hints", None)
+        if lock is not None and isinstance(hints, dict):
+            with lock:
+                if hints.get("acemusic-flash") == self._flash_external_vram_hint:
+                    hints.pop("acemusic-flash", None)
 
     def create_add_layer_candidate_jobs(
         self,
@@ -1324,6 +1381,7 @@ class RenderService:
                 track_id,
                 clip_id,
                 self.render_root / project_id / "vocal_independent_mixes",
+                allow_any_track_audio=(mode == RenderMode.COVER),
             )
             normalized_music_tracks = normalize_complete_track_classes(music_track_classes)
         elif mode == RenderMode.ADD_LAYER:
@@ -1392,6 +1450,7 @@ class RenderService:
                 track_id,
                 clip_id,
                 self.render_root / project_id / "vocal_independent_mixes",
+                allow_any_track_audio=(mode == RenderMode.COVER),
             )
             normalized_music_track = normalize_instrument_track_name(music_track) if mode == RenderMode.INSTRUMENT_LAYER else (normalize_extract_track_name(music_track) if mode == RenderMode.EXTRACT_STEM else "")
             if mode == RenderMode.INSTRUMENT_LAYER:
@@ -1541,6 +1600,15 @@ class RenderService:
                 raise ValueError(availability)
             source_audio = None
             clip_id = None
+        elif mode == RenderMode.SVS_SCORE and track_id:
+            try:
+                vocal_track = self.store.get(project_id).track(track_id)
+            except KeyError:
+                vocal_track = None
+            if vocal_track is not None:
+                active_notes = vocal_track.active_vocal_notes()
+                if active_notes and not _has_singable_content(active_notes):
+                    raise ValueError("vocal render requires at least one note with lyrics or phonemes")
         if mode != RenderMode.SPEECH_GENERATE:
             speech_voices = []
         job = RenderJob(
@@ -2422,6 +2490,8 @@ class RenderService:
             render_track.vocal_clips = []
             if not render_track.notes:
                 raise ValueError("vocal render requires at least one note in an active vocal clip")
+            if not _has_singable_content(render_track.notes):
+                raise ValueError("vocal render requires at least one note with lyrics or phonemes")
             outdir = self.output_dir(project.id, job.id)
             wav = outdir / "vocal.wav"
             diagnostic = outdir / "diagnostic.png"
@@ -3121,7 +3191,13 @@ class RenderService:
                     if resolved_backend == "flash":
                         score_abc: str | None = None
                         abc_payload: dict | None = None
-                        if (job.arrangement_start_ticks or 0) == 0:
+                        cover_non_vocal_track = False
+                        if job.mode == RenderMode.COVER and job.track_id:
+                            try:
+                                cover_non_vocal_track = project.track(job.track_id).type != TrackType.VOCAL
+                            except KeyError:
+                                cover_non_vocal_track = False
+                        if (job.arrangement_start_ticks or 0) == 0 and not cover_non_vocal_track:
                             try:
                                 abc_payload = await asyncio.to_thread(
                                     project_to_abc,
@@ -3235,8 +3311,9 @@ class RenderService:
                     Track(name=f"ACE-Step {layer_name}", type=TrackType.ACCOMPANIMENT, color="#3a9bdc", created_by_job_id=job.id)
                 )
             elif job.mode == RenderMode.COVER:
+                cover_track_name = "Flash Cover" if resolved_backend == "flash" else "ACE-Step Cover"
                 accompaniment = completion_project.add_track(
-                    Track(name="ACE-Step Cover", type=TrackType.AUDIO, color="#e0699f", created_by_job_id=job.id)
+                    Track(name=cover_track_name, type=TrackType.AUDIO, color="#e0699f", created_by_job_id=job.id)
                 )
             elif job.mode == RenderMode.MUSIC_ENHANCE:
                 accompaniment = completion_project.add_track(
@@ -3258,8 +3335,9 @@ class RenderService:
             else:
                 accompaniment = next((t for t in completion_project.tracks if t.type == TrackType.ACCOMPANIMENT), None)
                 if accompaniment is None:
+                    bgm_track_name = "Flash BGM" if resolved_backend == "flash" else "ACE-Step BGM"
                     accompaniment = completion_project.add_track(
-                        Track(name="ACE-Step BGM", type=TrackType.ACCOMPANIMENT, color="#2fb996", created_by_job_id=job.id)
+                        Track(name=bgm_track_name, type=TrackType.ACCOMPANIMENT, color="#2fb996", created_by_job_id=job.id)
                     )
             self.raise_if_cancelled(job_id)
             repaint_parent = None
@@ -3294,7 +3372,7 @@ class RenderService:
                     elif job.mode == RenderMode.EXTRACT_STEM:
                         clip_label = job.music_track.replace("_", " ").title() + " stem"
                     elif job.mode == RenderMode.COVER:
-                        clip_label = "ACE-Step cover"
+                        clip_label = "Flash cover" if resolved_backend == "flash" else "ACE-Step cover"
                     elif job.mode == RenderMode.MUSIC_ENHANCE:
                         clip_label = "Enhanced selection"
                     elif job.mode == RenderMode.SOUND_GENERATE:

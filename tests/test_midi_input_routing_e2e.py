@@ -74,7 +74,14 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
                 add(id, name) { inputs.set(id, new FakeMidiInput(id, name)); access.onstatechange?.() },
                 remove(id) { inputs.delete(id); access.onstatechange?.() },
               }})
-              Object.defineProperty(navigator, 'requestMIDIAccess', { configurable: true, value: async () => access })
+              window.__midiRequestCount = 0
+              Object.defineProperty(navigator, 'requestMIDIAccess', {
+                configurable: true,
+                value: async () => {
+                  window.__midiRequestCount += 1
+                  return access
+                },
+              })
               window.__oscLog = []
               const originalOscStart = OscillatorNode.prototype.start
               const originalOscStop = OscillatorNode.prototype.stop
@@ -92,6 +99,11 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             if page.locator(".mixer-panel").count() == 0:
                 page.locator(".mixer-toggle").click()
             page.wait_for_selector(".mixer-panel")
+
+            assert page.evaluate("() => window.__midiRequestCount") == 0
+            page.get_by_test_id("mixer-midi-connect-button").first.click()
+            page.wait_for_timeout(200)
+            assert page.evaluate("() => window.__midiRequestCount") == 1
 
             device_select = page.get_by_label("Vocal MIDI input device")
             channel_select = page.get_by_label("Vocal MIDI input channel")

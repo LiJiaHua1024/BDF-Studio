@@ -30,6 +30,7 @@ from bdf_studio.core.models import (
     Track,
     TrackType,
     Vibrato,
+    VocalAutomation,
     effective_note_language,
     new_id,
 )
@@ -97,8 +98,62 @@ def validate_project(project: Project) -> None:
 
 _TRACK_PATCH_FIELDS = {
     "name", "color", "language", "mute", "solo", "volume", "pan",
-    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer", "instrument_name", "instrument_backend", "voice_id", "reference_voice_path", "vocal_control_mode", "vocal_pitch_shift", "vocal_auto_shift", "vocal_engine", "diffsinger_voicebank_id", "diffsinger_vocoder_id", "diffsinger_speaker_mix", "diffsinger_steps", "diffsinger_depth", "diffsinger_language", "output_target", "sends",
+    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer", "instrument_name", "instrument_backend", "voice_id", "reference_voice_path", "vocal_control_mode", "vocal_pitch_shift", "vocal_auto_shift", "vocal_engine", "diffsinger_voicebank_id", "diffsinger_vocoder_id", "diffsinger_speaker_mix", "diffsinger_steps", "diffsinger_depth", "diffsinger_language", "output_target", "sends", "automation",
 }
+_AUTOMATION_UNIT_LANES = frozenset({"dynamic", "air", "falsetto", "tension", "energy", "gender"})
+_ALL_AUTOMATION_LANES = _AUTOMATION_UNIT_LANES | frozenset({"pitch_cents", "volume", "pan"})
+
+
+def _validated_automation_patch(existing: VocalAutomation, patch_value: Any) -> VocalAutomation:
+    if not isinstance(patch_value, dict):
+        raise ValueError("automation patch must be an object mapping lane names to point lists")
+    unknown_lanes = sorted(set(patch_value) - _ALL_AUTOMATION_LANES)
+    if unknown_lanes:
+        raise ValueError("unsupported automation lanes: " + ", ".join(unknown_lanes))
+    merged = existing.model_dump(mode="python")
+    for lane, raw_points in patch_value.items():
+        if not isinstance(raw_points, list):
+            raise ValueError(f"automation lane '{lane}' must be a list of points")
+        cleaned_points: list[dict[str, Any]] = []
+        for point in raw_points:
+            if isinstance(point, EnvelopePoint):
+                pt_dict = point.model_dump(mode="python")
+            elif isinstance(point, dict):
+                pt_dict = dict(point)
+            else:
+                raise ValueError(f"invalid automation point in lane '{lane}'")
+            raw_ticks = pt_dict.get("ticks", -1)
+            raw_val = pt_dict.get("value", 0.0)
+            if isinstance(raw_ticks, bool) or isinstance(raw_val, bool):
+                raise ValueError(f"invalid boolean automation value in lane '{lane}'")
+            try:
+                ticks = int(raw_ticks)
+                val = float(raw_val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"invalid numeric automation value in lane '{lane}': {exc}") from exc
+            if ticks < 0:
+                raise ValueError(f"automation lane '{lane}' ticks must be >= 0")
+            if not math.isfinite(val):
+                raise ValueError(f"automation lane '{lane}' values must be finite")
+            if lane in _AUTOMATION_UNIT_LANES and not 0.0 <= val <= 1.0:
+                raise ValueError(f"automation lane '{lane}' values must be within [0, 1]")
+            if lane == "pitch_cents":
+                if not -600.0 <= val <= 600.0:
+                    raise ValueError("pitch_cents values must be within ±600 cents")
+                abs_pitch = pt_dict.get("absolute_pitch")
+                if abs_pitch is not None:
+                    if isinstance(abs_pitch, bool):
+                        raise ValueError("pitch_cents absolute_pitch must be finite")
+                    try:
+                        abs_f = float(abs_pitch)
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError("pitch_cents absolute_pitch must be finite") from exc
+                    if not math.isfinite(abs_f) or not 0.0 <= abs_f <= 127.0:
+                        raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
+            cleaned_points.append(pt_dict)
+        cleaned_points.sort(key=lambda p: (int(p["ticks"]), str(p.get("id") or "")))
+        merged[lane] = cleaned_points
+    return VocalAutomation.model_validate(merged)
 _SUPPORTED_LANGUAGES = {
     "zh", "zh-cn", "mandarin", "cmn",
     "en", "en-us", "en-gb", "english",
@@ -235,6 +290,8 @@ def update_track(project: Project, track_id: str, patch: dict[str, Any]) -> Trac
                 value = float(value)
                 if not math.isfinite(value) or not 0.0 <= value <= 1.0:
                     raise ValueError("diffsinger_depth must be between 0.0 and 1.0")
+            elif key == "automation":
+                value = _validated_automation_patch(track.automation, value)
             setattr(track, key, value)
         validate_project(project)
     except Exception:

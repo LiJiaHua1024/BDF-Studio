@@ -503,3 +503,113 @@ async def test_cross_engine_full_chain_soulx_diffsinger_mcp_cli(tmp_path, monkey
     )
     assert cli_mix.returncode == 0, f"STDOUT: {cli_mix.stdout}\nSTDERR: {cli_mix.stderr}"
     assert json.loads(cli_mix.stdout)["diffsinger_speaker_mix"] == {"voice1": 0.8, "voice2": 0.2}
+
+
+def test_ustx_and_svp_positive_phoneme_durations_and_language_roundtrip(tmp_path):
+    from bdf_studio.core.models import Phoneme, VocalClip
+
+    # Multi-track project verifying language + engine roundtrip through .ustx and positive phoneme durations
+    proj = Project(title="Lang Roundtrip", bpm=120.0)
+
+    en_track = proj.add_track(
+        Track(
+            name="EN Lead",
+            language="en",
+            vocal_engine="diffsinger",
+            voice_id="zero-shot-reference",
+        )
+    )
+    en_clip = VocalClip(name="Verse", start_ticks=0, duration_ticks=1920)
+    en_track.vocal_clips = [en_clip]
+    en_track.add_note(
+        Note(
+            start_ticks=0,
+            duration_ticks=480,
+            pitch=60,
+            lyric="hello",
+            clip_id=en_clip.id,
+            phonemes=[
+                Phoneme(symbol="hh", start_ms=0.0, duration_ms=110.0, is_vowel=False, locked=True),
+                Phoneme(symbol="ah", start_ms=110.0, duration_ms=140.0, is_vowel=True, locked=True),
+                Phoneme(symbol="l", start_ms=250.0, duration_ms=110.0, is_vowel=False, locked=False),
+                Phoneme(symbol="ow", start_ms=360.0, duration_ms=140.0, is_vowel=True, locked=False),
+            ],
+        )
+    )
+
+    ja_track = proj.add_track(
+        Track(
+            name="JA Lead",
+            language="ja",
+            vocal_engine="diffsinger",
+            voice_id="chiaki",
+        )
+    )
+    ja_clip = VocalClip(name="Bridge", start_ticks=0, duration_ticks=960)
+    ja_track.vocal_clips = [ja_clip]
+    ja_track.add_note(
+        Note(
+            start_ticks=0,
+            duration_ticks=480,
+            pitch=64,
+            lyric="さ",
+            clip_id=ja_clip.id,
+            phonemes=[
+                Phoneme(symbol="s", start_ms=0.0, duration_ms=120.0, is_vowel=False, locked=True),
+                Phoneme(symbol="a", start_ms=120.0, duration_ms=380.0, is_vowel=True, locked=True),
+            ],
+        )
+    )
+
+    ustx_path = tmp_path / "lang_roundtrip.ustx"
+    svp_path = tmp_path / "lang_roundtrip.svp"
+    export_ustx(proj, ustx_path)
+    export_svp(proj, svp_path)
+
+    re_ustx = import_ustx(ustx_path)
+    assert re_ustx.tracks[0].language == "en"
+    assert re_ustx.tracks[0].vocal_engine == "diffsinger"
+    assert all(p.duration_ms > 0.0 for p in re_ustx.tracks[0].notes[0].phonemes)
+    assert re_ustx.tracks[1].language == "ja"
+    assert re_ustx.tracks[1].vocal_engine == "diffsinger"
+    assert re_ustx.tracks[1].voice_id == "chiaki"
+    assert all(p.duration_ms > 0.0 for p in re_ustx.tracks[1].notes[0].phonemes)
+
+    re_svp = import_svp(svp_path)
+    assert all(p.duration_ms > 0.0 for p in re_svp.tracks[0].notes[0].phonemes)
+
+    # External .ustx without comment header infers English from Latin lyrics
+    bare_ustx = tmp_path / "bare_en.ustx"
+    bare_ustx.write_text(
+        "\n".join([
+            "name: Bare EN",
+            "bpm: 120",
+            "tracks:",
+            "  - singer: TestSinger",
+            "    phonemizer: OpenUtau.Core.DefaultPhonemizer",
+            "voice_parts:",
+            "  - name: Part1",
+            "    track_no: 0",
+            "    position: 0",
+            "    notes:",
+            "      - position: 0",
+            "        duration: 480",
+            "        tone: 60",
+            "        lyric: love",
+            "        phoneme_overrides:",
+            "          - index: 0",
+            "            phoneme: l",
+            "            offset: -20.0",
+            "          - index: 1",
+            "            phoneme: ah",
+            "          - index: 2",
+            "            phoneme: v",
+        ]),
+        encoding="utf-8",
+    )
+    imported_bare = import_ustx(bare_ustx)
+    assert imported_bare.tracks[0].language == "en"
+    phs = imported_bare.tracks[0].notes[0].phonemes
+    assert len(phs) == 3
+    assert all(p.duration_ms > 0.0 for p in phs)
+    assert any(p.is_vowel for p in phs)

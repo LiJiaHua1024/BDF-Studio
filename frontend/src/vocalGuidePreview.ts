@@ -8,6 +8,21 @@ export function activeVocalGuideNotes(track: Track): Note[] {
     .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
 }
 
+const REST_LYRIC_TOKENS = new Set(['', '-', '_', 'sp', 'ap', 'sil', 'pau', 'br'])
+
+export function noteHasSingableContent(note: Pick<Note, 'lyric' | 'phonemes'>): boolean {
+  const lyric = String(note.lyric || '').trim().toLowerCase()
+  if (!REST_LYRIC_TOKENS.has(lyric)) return true
+  return (note.phonemes || []).some(p => {
+    const sym = String(p?.symbol || '').trim().toLowerCase()
+    return sym !== '' && !REST_LYRIC_TOKENS.has(sym)
+  })
+}
+
+export function trackHasSingableNotes(track: Track): boolean {
+  return activeVocalGuideNotes(track).some(noteHasSingableContent)
+}
+
 export function vocalTrackUsesGuidePreview(track: Track, playbackSourceCount: number): boolean {
   if (track.type !== 'vocal' || playbackSourceCount > 0) return false
   return activeVocalGuideNotes(track).length > 0
@@ -30,6 +45,7 @@ export type RenderFailureKind =
   | 'missing_music_engine'
   | 'missing_ffmpeg'
   | 'empty_vocal_notes'
+  | 'blank_vocal_lyrics'
   | 'generic'
 
 export interface ClassifiedRenderFailure {
@@ -64,6 +80,13 @@ export function classifyRenderFailure(rawError: string | null | undefined): Clas
       kind: 'missing_ffmpeg',
       messageKey: 'FFmpeg is missing — audio/vocal rendering needs FFmpeg installed.',
       actionKind: 'open_setup',
+    }
+  }
+  if (lower.includes('lyrics or phonemes')) {
+    return {
+      kind: 'blank_vocal_lyrics',
+      messageKey: 'Vocal track notes have no lyrics yet — add lyrics or phonemes before AI rendering.',
+      actionKind: 'open_jobs',
     }
   }
   if (lower.includes('at least one note')) {

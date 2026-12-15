@@ -257,6 +257,8 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
             # and the enhanced mixture sits exactly at the selection start on a fresh track.
             second_row = page.locator(f'.enhancer-version[data-job-id="{second["id"]}"]')
             second_row.locator(".enhancer-place-replace").click()
+            second_row.locator(".enhancer-replace-confirm-banner").wait_for(state="visible", timeout=5000)
+            second_row.locator(".enhancer-place-replace-confirm").click()
 
             def replacement_state():
                 saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -300,6 +302,8 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
             # no longer exist after version 2's replacement — replace must reject loudly.
             third_row = page.locator(f'.enhancer-version[data-job-id="{third["id"]}"]')
             third_row.locator(".enhancer-place-replace").click()
+            third_row.locator(".enhancer-replace-confirm-banner").wait_for(state="visible", timeout=5000)
+            third_row.locator(".enhancer-place-replace-confirm").click()
 
             def drift_error():
                 alert = modal.locator(".add-layer-error")

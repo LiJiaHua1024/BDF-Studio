@@ -340,6 +340,60 @@ def _find_subbank_configs(root: Path, filename: str) -> list[Path]:
     return hits
 
 
+_GENERIC_IMPORT_NAMES = frozenset({
+    "",
+    "upload",
+    "package",
+    "archive",
+    "voicebank",
+    "vocoder",
+    "diffsinger",
+    "diffsinger-pack",
+    "extracted",
+})
+
+
+def _is_generic_import_name(value: str | None) -> bool:
+    cleaned = str(value or "").strip().lower()
+    if cleaned in _GENERIC_IMPORT_NAMES:
+        return True
+    slug = sanitize_filename_component(cleaned, fallback="", preserve_spaces=False).lower()
+    return slug in _GENERIC_IMPORT_NAMES
+
+
+def _derive_import_name_hint(content_root: Path, requested_hint: str | None) -> str:
+    cleaned = str(requested_hint or "").strip()
+    if cleaned and not _is_generic_import_name(cleaned):
+        return cleaned
+    char_name = str(_parse_character_metadata(content_root, content_root).get("name") or "").strip()
+    if char_name and not _is_generic_import_name(char_name):
+        return char_name
+    for cfg_path in _find_subbank_configs(content_root, "dsconfig.yaml"):
+        cfg_char = str(_parse_character_metadata(content_root, cfg_path.parent).get("name") or "").strip()
+        if cfg_char and not _is_generic_import_name(cfg_char):
+            return cfg_char
+        if cfg_path.parent != content_root:
+            sub_name = cfg_path.parent.name.strip()
+            if (
+                sub_name.lower() not in {"dsmain", "main", "configs", "dsdur", "dspitch", "dsvariance"}
+                and not _is_generic_import_name(sub_name)
+            ):
+                return sub_name
+    for voc_cfg_path in _find_subbank_configs(content_root, "vocoder.yaml"):
+        try:
+            voc_cfg = _read_yaml_file(voc_cfg_path)
+        except ValueError:
+            voc_cfg = {}
+        voc_name = str(voc_cfg.get("name") or "").strip()
+        if voc_name and not _is_generic_import_name(voc_name):
+            return voc_name
+        if voc_cfg_path.parent != content_root and not _is_generic_import_name(voc_cfg_path.parent.name):
+            return voc_cfg_path.parent.name.strip()
+    if not _is_generic_import_name(content_root.name):
+        return content_root.name
+    return cleaned or "diffsinger-pack"
+
+
 class DiffSingerLibrary:
     """Manage local OpenUtau DiffSinger voicebanks and nsf_hifigan vocoders."""
 
@@ -651,30 +705,41 @@ class DiffSingerLibrary:
             index += 1
         return parent / f"{slug}-{index}"
 
-    def import_path(self, source_path: Path | str, *, kind_hint: str = "auto") -> dict[str, Any]:
+    def import_path(
+        self,
+        source_path: Path | str,
+        *,
+        kind_hint: str = "auto",
+        name_hint: str | None = None,
+    ) -> dict[str, Any]:
         src = Path(source_path).expanduser().resolve()
         if not src.exists():
             raise FileNotFoundError(f"DiffSinger import path not found: {source_path}")
         if src.is_dir():
-            return self._import_directory(src, name_hint=src.name, kind_hint=kind_hint)
+            resolved_name = _derive_import_name_hint(src, name_hint if name_hint is not None else src.name)
+            return self._import_directory(src, name_hint=resolved_name, kind_hint=kind_hint)
         if src.suffix.lower() in {".zip", ".ouvb", ".oudep"}:
-            with tempfile.TemporaryDirectory(prefix="openace-ds-import-") as tmp:
+            with tempfile.TemporaryDirectory(prefix="bdf-ds-import-") as tmp:
                 extract_root = Path(tmp) / "extracted"
                 _safe_extract_zip(src, extract_root)
                 content_root = _collapse_single_top_dir(extract_root)
                 resolved_hint = "vocoder" if src.suffix.lower() == ".oudep" and kind_hint == "auto" else kind_hint
-                return self._import_directory(content_root, name_hint=src.stem, kind_hint=resolved_hint)
+                resolved_name = _derive_import_name_hint(content_root, name_hint if name_hint is not None else src.stem)
+                return self._import_directory(content_root, name_hint=resolved_name, kind_hint=resolved_hint)
         raise ValueError(f"Unsupported DiffSinger package format: {src.name} (expected directory, .zip, .ouvb, or .oudep)")
 
     def import_archive_bytes(self, filename: str, data: bytes, *, kind_hint: str = "auto") -> dict[str, Any]:
-        ext = Path(filename or "package.zip").suffix.lower()
+        raw_name = str(filename or "package.zip").replace("\\", "/").rsplit("/", 1)[-1].strip() or "package.zip"
+        ext = Path(raw_name).suffix.lower()
         if ext not in {".zip", ".ouvb", ".oudep"}:
             raise ValueError("Archive upload must be a .zip, .ouvb, or .oudep file")
-        with tempfile.TemporaryDirectory(prefix="openace-ds-upload-") as tmp:
-            pkg = Path(tmp) / f"upload{ext}"
+        raw_stem = Path(raw_name).stem
+        safe_stem = sanitize_filename_component(raw_stem, fallback="package", preserve_spaces=False)
+        with tempfile.TemporaryDirectory(prefix="bdf-ds-upload-") as tmp:
+            pkg = Path(tmp) / f"{safe_stem}{ext}"
             pkg.write_bytes(data)
             resolved_hint = ("vocoder" if ext == ".oudep" else "auto") if kind_hint == "auto" else kind_hint
-            return self.import_path(pkg, kind_hint=resolved_hint)
+            return self.import_path(pkg, kind_hint=resolved_hint, name_hint=raw_stem or safe_stem)
 
     def _import_directory(self, content_root: Path, *, name_hint: str, kind_hint: str = "auto") -> dict[str, Any]:
         has_ds = bool(_find_subbank_configs(content_root, "dsconfig.yaml"))

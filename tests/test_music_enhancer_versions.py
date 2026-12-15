@@ -577,3 +577,32 @@ async def test_music_enhancement_analysis_mcp_agent_roundtrip(tmp_path):
             assert payload["key_confidence"] >= 0.6
             jobs = await session.call_tool("list_render_jobs", {})
             assert json.loads(jobs.content[0].text) == []
+
+
+def test_apply_enhancement_replacement_prunes_tiny_slivers_only_when_mostly_replaced(tmp_path):
+    from bdf_studio.core.enhance_replace import (
+        apply_enhancement_replacement,
+        snapshot_contributing_sources,
+    )
+    from bdf_studio.core.models import Project
+
+    audio_path = tmp_path / "clip.wav"
+    write_wav(audio_path, synth_progression([(60, 64, 67)] * 4, chord_seconds=0.5))
+
+    # Case 1: >=90% replaced (ticks 48..1920 of 0..1920) leaves a 48-tick (<96) orphan sliver -> pruned.
+    proj_major = Project(title="PruneSliver", bpm=120)
+    track_major = proj_major.add_track(Track(name="Bed", type=TrackType.AUDIO))
+    clip_major = AudioClip(path=str(audio_path), start_ticks=0, duration_ticks=1920)
+    track_major.clips.append(clip_major)
+    snap_major = snapshot_contributing_sources(proj_major, 48, 1920)
+    apply_enhancement_replacement(proj_major, snap_major)
+    assert track_major.clips == []
+
+    # Case 2: ~50% replaced (ticks 80..1040 of 0..1920) -> 80-tick and 880-tick pieces are preserved.
+    proj_partial = Project(title="KeepPartial", bpm=120)
+    track_partial = proj_partial.add_track(Track(name="Bed", type=TrackType.AUDIO))
+    clip_partial = AudioClip(path=str(audio_path), start_ticks=0, duration_ticks=1920)
+    track_partial.clips.append(clip_partial)
+    snap_partial = snapshot_contributing_sources(proj_partial, 80, 1040)
+    apply_enhancement_replacement(proj_partial, snap_partial)
+    assert [c.duration_ticks for c in track_partial.clips] == [80, 880]

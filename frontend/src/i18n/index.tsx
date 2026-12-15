@@ -6,13 +6,20 @@ export type TranslationVars = Record<string, string | number>
 
 export const UI_LOCALE_STORAGE_KEY = 'openace_ui_locale'
 
-function normalizeLocaleToken(raw: string | null | undefined): UiLocale | null {
+export function normalizeLocaleToken(raw: string | null | undefined): UiLocale | null {
   if (!raw) return null
-  const normalized = raw.trim().toLowerCase()
-  if (normalized === 'zh' || normalized === 'zh-cn' || normalized === 'zh_cn' || normalized === 'zh-hans') {
+  const normalized = raw.trim().toLowerCase().replace(/_/g, '-')
+  if (
+    normalized === 'zh' ||
+    normalized === 'zh-cn' ||
+    normalized === 'zh-sg' ||
+    normalized === 'zh-hans' ||
+    normalized.startsWith('zh-hans-') ||
+    normalized.startsWith('zh-cn-')
+  ) {
     return 'zh-CN'
   }
-  if (normalized === 'en' || normalized === 'en-us' || normalized === 'en-gb') {
+  if (normalized === 'en' || normalized.startsWith('en-')) {
     return 'en'
   }
   return null
@@ -31,6 +38,17 @@ export function resolveInitialLocale(): UiLocale {
     if (stored) return stored
   } catch {
     // Ignore storage access errors
+  }
+  try {
+    const candidates = Array.isArray(window.navigator?.languages) && window.navigator.languages.length
+      ? window.navigator.languages
+      : [window.navigator?.language]
+    for (const candidate of candidates) {
+      const detected = normalizeLocaleToken(candidate)
+      if (detected) return detected
+    }
+  } catch {
+    // Ignore navigator access errors
   }
   return 'en'
 }
