@@ -2929,6 +2929,20 @@ class RenderService:
             if "Falsetto" in applied_lanes:
                 provenance += " + Falsetto lane spectral-tilt DSP (not neural conditioning)"
             completed_fingerprint = vocal_render_input_hash(project, render_track)
+            use_async_diag = self._use_async_diagnostics()
+            if not use_async_diag:
+                self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
+                await self._finalize_vocal_diagnostics(
+                    job,
+                    project,
+                    render_track,
+                    wav,
+                    diagnostic,
+                    f0_path,
+                    acoustic_metrics_path,
+                    provenance,
+                    publish_when_done=False,
+                )
             self.raise_if_cancelled(job_id)
             save_t0 = time.perf_counter()
             latest_project = await asyncio.to_thread(self.store.get, project.id)
@@ -2978,7 +2992,7 @@ class RenderService:
             if clip_specs is not None and (len(clip_specs) > 1 or cache_hits):
                 completed_message += f"; clip-local {len(clip_specs)} clip(s), {cache_hits} cache reuse(s)"
             job.output_path = str(wav)
-            if self._use_async_diagnostics():
+            if use_async_diag:
                 job.diagnostic_path = None
                 job.acoustic_metrics_path = None
                 job.acoustic_metrics = None
@@ -3003,19 +3017,6 @@ class RenderService:
                     )
                 )
                 return job
-            self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
-            await self._finalize_vocal_diagnostics(
-                job,
-                project,
-                render_track,
-                wav,
-                diagnostic,
-                f0_path,
-                acoustic_metrics_path,
-                provenance,
-                publish_when_done=False,
-            )
-            self.raise_if_cancelled(job_id)
             job.status = RenderJobStatus.COMPLETED
             job.progress = 1.0
             job.message = completed_message

@@ -258,6 +258,8 @@ def test_render_job_stage_timings_async_diagnostics_and_snapshot_jobs(tmp_path: 
 
 
 def test_acestep_warm_worker_reuse_nan_fallback_precision_and_rest_api(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("ACESTEP_DTYPE", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_ACESTEP_PRECISION", raising=False)
     assert resolve_acestep_precision("cuda", "auto", is_cuda_available=True, sm_major=7) == ("float32", "fp32")
     assert resolve_acestep_precision("cuda", "bf16", is_cuda_available=True, sm_major=7) == ("float32", "fp32")
     assert resolve_acestep_precision("cuda", "bf16", is_cuda_available=True, sm_major=8) == ("bfloat16", "bf16")
