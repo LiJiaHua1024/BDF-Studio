@@ -909,22 +909,48 @@
 }
 
 .tempo-track-controls {
+  position: absolute;
+  left: 4px;
+  bottom: 3px;
+  width: 56px;
+  max-width: 56px;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
+  overflow: hidden;
 }
 
 .tempo-track-controls button {
   height: 17px;
-  padding: 0 5px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0 2px;
   border-radius: var(--bdf-radius-xs);
   border: 1px solid var(--bdf-border-default);
   background: var(--bdf-bg-elevated);
   color: var(--bdf-text-secondary);
-  font-size: 9px;
+  font-size: 8px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.tempo-track-controls button:first-child {
+  width: 17px;
+  min-width: 17px;
+  max-width: 17px;
+  padding: 0;
+  flex: none;
+}
+
+.tempo-track-controls button:last-child {
+  flex: 1 1 auto;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
 }
 
 .tempo-track-controls button.active {
@@ -963,10 +989,10 @@
   position: absolute;
   left: 4px;
   top: 20px;
-  width: 58px;
+  width: 56px;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
 
 .chord-lane-controls .toggle {

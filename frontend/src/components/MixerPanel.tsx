@@ -1099,8 +1099,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
               else props.onChange([...props.effects, defaultEq3()])
             }}
           >
-            <span>EQ</span>
-            <em>3</em>
+            <span>EQ3</span>
           </button>
           <div className="fx-basic-knobs">
             {(['low', 'mid', 'high'] as const).map(band => (
@@ -1131,8 +1130,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
               else props.onChange([...props.effects, defaultReverb()])
             }}
           >
-            <span>VE</span>
-            <em>RB</em>
+            <span>VERB</span>
           </button>
           <div className="fx-verb-stepper">
             <button
@@ -1174,19 +1172,19 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
         </div>
         <div className="fx-quick-tiles">
           <button type="button" className="fx-quick-tile" title={t('Insert Vocal EQ')} onClick={() => props.onChange([...props.effects, effectFactories.vocal_eq()])}>
-            <span className="fx-tile-code"><span>EQ</span><em>V</em></span>
+            <span className="fx-tile-code">VEQ</span>
             <span className="fx-tile-plus">+</span>
           </button>
           <button type="button" className="fx-quick-tile" title={t('Insert Vocal Comp')} onClick={() => props.onChange([...props.effects, effectFactories.little_compressor()])}>
-            <span className="fx-tile-code"><span>CO</span><em>MP</em></span>
+            <span className="fx-tile-code">COMP</span>
             <span className="fx-tile-plus">+</span>
           </button>
           <button type="button" className="fx-quick-tile" title={t('Insert De-Esser')} onClick={() => props.onChange([...props.effects, effectFactories.little_deesser()])}>
-            <span className="fx-tile-code"><span>DE</span><em>ES</em></span>
+            <span className="fx-tile-code">DEES</span>
             <span className="fx-tile-plus">+</span>
           </button>
           <button type="button" className="fx-quick-tile" title={t('Insert Limiter')} onClick={() => props.onChange([...props.effects, effectFactories.little_limiter()])}>
-            <span className="fx-tile-code"><span>LI</span><em>M</em></span>
+            <span className="fx-tile-code">LIM</span>
             <span className="fx-tile-plus">+</span>
           </button>
         </div>
