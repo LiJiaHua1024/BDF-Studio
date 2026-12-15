@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from bdf_studio.core.platform_utils import (
     acquire_file_lock,
@@ -116,22 +117,30 @@ class VRAMManager:
         self._last_engine: str | None = None
         self._eviction_hooks: dict[str, Callable[[], None]] = {}
         self._external_vram_hints: dict[str, Callable[[], tuple[float, str]]] = {}
+        self._external_vram_release_hooks: dict[str, Callable[[], Any]] = {}
 
     def register_external_vram_hint(
         self,
         name: str,
         provider: Callable[[], tuple[float, str]],
+        *,
+        release_callback: Callable[[], Any] | None = None,
     ) -> None:
         key = str(name or "").strip()
         if not key:
             raise ValueError("external VRAM hint name must not be empty")
         with self._lock:
             self._external_vram_hints[key] = provider
+            if release_callback is not None:
+                self._external_vram_release_hooks[key] = release_callback
+            else:
+                self._external_vram_release_hooks.pop(key, None)
 
     def unregister_external_vram_hint(self, name: str) -> None:
         key = str(name or "").strip()
         with self._lock:
             self._external_vram_hints.pop(key, None)
+            self._external_vram_release_hooks.pop(key, None)
 
     def register_eviction_hook(self, engine_family: str, callback: Callable[[], None]) -> None:
         key = str(engine_family or "").strip()
@@ -222,25 +231,53 @@ class VRAMManager:
             _acquire_file_lock(handle)
             avail = self.available_gb()
             if effective_need_gb > avail + 0.25:
-                hint_notes: list[str] = []
+                auto_release = str(env_get("BDF_STUDIO_AUTO_RELEASE_FLASH_VRAM", "1") or "1").strip().lower() not in {
+                    "0", "false", "no", "off",
+                }
                 with self._lock:
                     providers = list(self._external_vram_hints.items())
-                for _hint_name, provider in providers:
-                    try:
-                        used_gb, desc = provider()
-                    except Exception:
-                        continue
-                    if float(used_gb or 0.0) > 0.0 and str(desc or "").strip():
-                        hint_notes.append(f"{str(desc).strip()} (~{float(used_gb):.1f}GB)")
-                suffix = (
-                    f" (detected external VRAM consumer: {', '.join(hint_notes)}; stop it or free VRAM and retry)"
-                    if hint_notes
-                    else ""
-                )
-                raise RuntimeError(
-                    f"insufficient free VRAM for {engine}: need {effective_need_gb:.1f}GB, "
-                    f"available {avail:.1f}GB{suffix}"
-                )
+                    release_hooks = dict(self._external_vram_release_hooks)
+                if auto_release and release_hooks:
+                    released_any = False
+                    for hint_name, provider in providers:
+                        hook = release_hooks.get(hint_name)
+                        if hook is None:
+                            continue
+                        try:
+                            used_gb, _desc = provider()
+                        except Exception:
+                            continue
+                        if float(used_gb or 0.0) <= 0.0:
+                            continue
+                        try:
+                            hook()
+                            released_any = True
+                        except Exception as exc:
+                            logger.warning("External VRAM release hook for %s failed: %s", hint_name, exc)
+                    if released_any:
+                        deadline = time.monotonic() + 5.0
+                        avail = self.available_gb()
+                        while effective_need_gb > avail + 0.25 and time.monotonic() < deadline:
+                            time.sleep(0.25)
+                            avail = self.available_gb()
+                if effective_need_gb > avail + 0.25:
+                    hint_notes: list[str] = []
+                    for _hint_name, provider in providers:
+                        try:
+                            used_gb, desc = provider()
+                        except Exception:
+                            continue
+                        if float(used_gb or 0.0) > 0.0 and str(desc or "").strip():
+                            hint_notes.append(f"{str(desc).strip()} (~{float(used_gb):.1f}GB)")
+                    suffix = (
+                        f" (detected external VRAM consumer: {', '.join(hint_notes)}; stop it or free VRAM and retry)"
+                        if hint_notes
+                        else ""
+                    )
+                    raise RuntimeError(
+                        f"insufficient free VRAM for {engine}: need {effective_need_gb:.1f}GB, "
+                        f"available {avail:.1f}GB{suffix}"
+                    )
             yield reservation
         finally:
             if handle is not None:

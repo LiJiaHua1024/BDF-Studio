@@ -990,7 +990,12 @@ class BusTrack(BaseModel):
         return target
 
 
-def ensure_track_vocal_clip_integrity(track: Track, ppq: int = PPQ) -> None:
+def ensure_track_vocal_clip_integrity(
+    track: Track,
+    ppq: int = PPQ,
+    *,
+    prefer_track_points: bool = False,
+) -> None:
     """Assign durable vocal-clip membership and keep clip bounds truthful.
 
     Legacy projects predate vocal clips and use track-global notes. For migration only,
@@ -1050,10 +1055,14 @@ def ensure_track_vocal_clip_integrity(track: Track, ppq: int = PPQ) -> None:
                 target = containing[-1]
                 # Clip-local ownership is the newer explicit ownership layer. If a
                 # legacy/orphan point lands at the same tick during migration or a
-                # later paste, keep the clip-owned point authoritative rather than
-                # creating ambiguous duplicate automation at one tick.
-                if not any(existing.ticks == point.ticks for existing in getattr(target.automation, lane)):
-                    getattr(target.automation, lane).append(point.model_copy(deep=True))
+                # later paste, keep the clip-owned point authoritative unless
+                # prefer_track_points overrides it from a track-level edit.
+                lane_points = getattr(target.automation, lane)
+                existing_idx = next((idx for idx, existing in enumerate(lane_points) if existing.ticks == point.ticks), None)
+                if existing_idx is None:
+                    lane_points.append(point.model_copy(deep=True))
+                elif prefer_track_points:
+                    lane_points[existing_idx] = point.model_copy(deep=True)
             else:
                 remaining.append(point)
         setattr(track.automation, lane, remaining)
@@ -1584,6 +1593,7 @@ class RenderJob(BaseModel):
     diagnostic_path: str | None = None
     acoustic_metrics_path: str | None = None
     acoustic_metrics: dict | None = None
+    stage_timings_ms: dict[str, float] = Field(default_factory=dict)
     created_at: float = Field(default_factory=time.time)
     finished_at: float | None = None
     error: str | None = None

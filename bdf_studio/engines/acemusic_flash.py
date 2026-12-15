@@ -276,6 +276,61 @@ class AceMusicFlashClient:
             return self.status(force=True)
         return state
 
+    def shutdown_service(self, *, timeout_s: float = 10.0) -> dict[str, Any]:
+        """Gracefully unload or stop a resident local Flash server to reclaim GPU VRAM."""
+        base_url = self.discover(force=False)
+        if not base_url:
+            return {
+                "ok": True,
+                "released": True,
+                "was_running": False,
+                "method": "already_offline",
+                "message": "ACE Music Flash service is not running",
+            }
+        method = "none"
+        last_error = ""
+        for route in ("/api/model/sleep", "/api/model/unload", "/api/shutdown"):
+            try:
+                with httpx.Client(timeout=3.0) as client:
+                    response = client.post(f"{base_url}{route}", json={})
+                if response.status_code < 400:
+                    method = route
+                    break
+                if response.status_code != 404:
+                    last_error = f"{route} returned {response.status_code}"
+            except httpx.HTTPError as exc:
+                # /api/shutdown can terminate the server socket cleanly before HTTP reply completes.
+                if route == "/api/shutdown":
+                    method = route
+                    break
+                last_error = str(exc)
+
+        released = method != "none"
+        deadline = time.monotonic() + max(0.2, min(float(timeout_s), 6.0))
+        if method in {"/api/model/sleep", "/api/model/unload", "/api/shutdown"}:
+            while time.monotonic() < deadline:
+                state = self.status(force=True)
+                if not state.get("available") or state.get("readiness") == "cold":
+                    released = True
+                    break
+                time.sleep(0.25)
+        self.invalidate_cache()
+        if released:
+            return {
+                "ok": True,
+                "released": True,
+                "was_running": True,
+                "method": method,
+                "message": f"Released ACE Music Flash VRAM via {method}",
+            }
+        return {
+            "ok": False,
+            "released": False,
+            "was_running": True,
+            "method": method,
+            "message": last_error or "ACE Music Flash server did not expose a model unload or shutdown route",
+        }
+
     def create_session(
         self,
         *,

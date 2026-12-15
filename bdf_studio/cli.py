@@ -982,6 +982,12 @@ def cmd_import_audio(args) -> None:
 def cmd_add_track(args) -> None:
     store, _ = services()
     project = store.get(args.project)
+    from bdf_studio.engines.diffsinger import resolve_diffsinger_quality_steps
+
+    resolved_steps = resolve_diffsinger_quality_steps(
+        quality=getattr(args, "diffsinger_quality", None),
+        steps=getattr(args, "diffsinger_steps", None),
+    )
     track = project.add_track(
         Track(
             name=args.name,
@@ -991,7 +997,7 @@ def cmd_add_track(args) -> None:
             diffsinger_voicebank_id=getattr(args, "diffsinger_voicebank_id", ""),
             diffsinger_vocoder_id=getattr(args, "diffsinger_vocoder_id", ""),
             diffsinger_language=getattr(args, "diffsinger_language", ""),
-            diffsinger_steps=getattr(args, "diffsinger_steps", 20),
+            diffsinger_steps=resolved_steps,
             diffsinger_depth=getattr(args, "diffsinger_depth", 1.0),
         )
     )
@@ -1008,6 +1014,7 @@ def cmd_update_track(args) -> None:
         ("diffsinger_voicebank_id", "diffsinger_voicebank_id"),
         ("diffsinger_vocoder_id", "diffsinger_vocoder_id"),
         ("diffsinger_language", "diffsinger_language"),
+        ("diffsinger_quality", "diffsinger_quality"),
         ("diffsinger_steps", "diffsinger_steps"),
         ("diffsinger_depth", "diffsinger_depth"),
     ):
@@ -2887,7 +2894,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--diffsinger-voicebank-id", default="")
     p.add_argument("--diffsinger-vocoder-id", default="")
     p.add_argument("--diffsinger-language", default="")
-    p.add_argument("--diffsinger-steps", type=int, default=20)
+    p.add_argument("--diffsinger-steps", type=int, default=None)
+    p.add_argument("--diffsinger-quality", choices=["draft", "balanced", "hq"], default=None)
     p.add_argument("--diffsinger-depth", type=float, default=1.0)
     p.set_defaults(func=cmd_add_track)
 
@@ -2900,6 +2908,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--diffsinger-vocoder-id", default=None)
     p.add_argument("--diffsinger-language", default=None)
     p.add_argument("--diffsinger-steps", type=int, default=None)
+    p.add_argument("--diffsinger-quality", choices=["draft", "balanced", "hq"], default=None)
     p.add_argument("--diffsinger-depth", type=float, default=None)
     p.set_defaults(func=cmd_update_track)
 

@@ -2,6 +2,7 @@
 
 - **文档日期**：2026-12-15
 - **当前基线**：
+  - `feat/runtime-perf-and-qa-batch3`（合入 `main`，暂保留 `v0.5.0` 标签供对照）：完成四大引擎推理 Runtime 确定性加速与异步诊断解耦（ACE-Step 1.5 常驻热 Worker 与精度/NaN 回退、DiffSinger ORT CUDA `HEURISTIC`/IO Binding/CPU 线程与 `Draft (8)`/`Balanced (12)`/`HQ (20)` 预设/句级增量缓存、SoulX 无损加速与保守精度保险丝、跨服务 Flash 显存释放协同），并清零 QA Batch 3 尾项（`P1-04`、`P1-09`、`P1-11`、`P2-01` 日语汉字前端、`P2-02`、`P2-05`/`P2-06`、`P2-07`），经 CHiAKi v1.8.1 CPU 实测（`threads=4` 无损提速 `10.6%`，`Draft 8` 步实现 CPU `RTF 0.921x`，句级缓存编辑提速 `49.8%`）及多模态盲听确认（[docs/perf_and_qa_batch3_validation/REPORT.md](perf_and_qa_batch3_validation/REPORT.md)）。
   - `feat/phase3-phase4-bdf-studio-tauri`（合入 `main`，暂保留 `v0.5.0` 标签给 Devin Cloud Windows QA 对照，待 QA 回流后统一切换正式版本 tag）：已完成 **Phase 3 核心内核/开箱（Track 3A & Track 3C SoundFont）** 与 **Phase 4 独立品牌重塑 & `Tauri v2` 零黑框桌面端（Track 4A & Track 4B）** 全量开发、CHiAKi v1.8.1 CPU 实听盲测与 CI 自动化安装包构建（[docs/bdf_studio_phase3_phase4_validation/REPORT.md](bdf_studio_phase3_phase4_validation/REPORT.md)）。
   - `v0.5.0`（commit `261b15c`，PR #18 已合入 `main` 并打标发布 GitHub Release 三件套，5/5 GitHub Actions CI 全绿）：完成 OpenUtau DiffSinger ONNX 精准 SVS / 日语前端 / AI Pitch / 真神经表现力 / VoiceMix / 钢琴卷帘音素拖拽 / `.ustx` & `.svp` 互通 + `ACE Music v1 Flash` v2 全场景扩展，并通过真实 CHiAKi v1.8.1 CPU 多语种盲听验证（[docs/diffsinger_v05_validation/REPORT.md](diffsinger_v05_validation/REPORT.md)）。
   - `v0.4.0`（Track A `ACE Music v1 Flash` 本地 ABC 曲谱成曲工作流 + Track B `SoulX-Singer` 常驻 GPU 热引擎与默认歌唱体验重构）已通过物理 NVIDIA Tesla T4 实机验证与多模态盲听确认（[docs/gpu_v04_validation/REPORT.md](gpu_v04_validation/REPORT.md)）。
@@ -190,9 +191,9 @@
 2. **本机主 Agent（或本机高档位 Devin SWE-2.1 Max + 主 Agent Review）→ 汇总根因集中根治**：
    - 主 Agent 在 Linux 主机同步推进不依赖 Windows 的核心能力升级；Devin Cloud QA 报告汇总回流后，由高能力模型按根因一次性修复、补回归测试并干净合入。
 
-#### Track 3A：DiffSinger 开箱体验、GPU 提速与高阶调教补全（已合入 `main`，待 GPU/Devin QA 继续深化）
+#### Track 3A：DiffSinger 开箱体验、GPU 提速与高阶调教补全（已合入 `main`，待真机 GPU A/B 实测验收）
 1. **[DONE] 软件内合规开源 DiffSinger 声库 & 声码器一键目录/拉取器**（`bdf_studio/core/open_catalog.py`、`Studio Setup UI`、REST/CLI/MCP，仅存用户数据目录、严格校验 HTTPS / SHA-256，绝不随 git 打包）。
-2. **[DONE / 待真机 CUDA·DirectML 实测] ONNX Runtime GPU 加速（`CUDA` / Windows `DirectML`）**：已在 `bdf_studio/engines/diffsinger.py` 接入 `CUDAExecutionProvider` 与 Windows `DmlExecutionProvider`，纳入 `VRAMManager` 互斥并自动回退 CPU（本机无 GPU，已在 Windows/Linux CI 与 CPU 验证回退；真实消费级显卡耗时待 Devin/真机验证）。
+2. **[DONE / 待真机 CUDA·DirectML A/B 实测] 四引擎推理 Runtime 加速与显存协同**：已完成 DiffSinger ONNX Runtime CUDA `HEURISTIC`/GPU IO Binding、CPU `intra_op_threads` 默认调优、`Draft (8)` / `Balanced (12)` / `HQ (20)` 质量预设、`_predictor_cache` + `>= 250 ms` 句级增量缓存复用、`fp16`/`TRT` 可选开关与 FP32 保险丝；已补齐 ACE-Step 1.5 常驻热 Worker（`acestep_worker.py`）、SoulX 无损 `inference_mode`/TF32 + 声码器 FP32 保护/混合精度保险丝、音频优先异步诊断与跨服务 Flash 显存释放协同（`POST /api/flash/shutdown` + `VRAMManager` 自动释放），详见 [docs/perf_and_qa_batch3_validation/REPORT.md](perf_and_qa_batch3_validation/REPORT.md)；真实 CUDA / DirectML `bf16`/`fp16`/`compile`/`TRT` A/B 实测待 Devin GPU 回归完成。
 3. **[DONE] AI Pitch 升级为可编辑/可落盘工作流 + `Modulation (5)` 联动**：已实现一键落盘 `Bake` 到轨道/Clip 音高包络、选区局部重算，以及 `pitch_modulation`（快捷键 `5`）按比例缩放 DiffSinger AI Pitch 起伏，并经真实 CHiAKi CPU 多模态实听验收。
 4. **[DONE] `Gender`（声道/共振峰偏移，`GENC`）神经通道全链路接通**：已接入 DiffSinger 推理、前端表现力轨、双端渲染指纹、`.ustx` `genc` 互导、REST/CLI/MCP，并经真实 CHiAKi CPU 实听验收。
 5. **[DONE] 多说话人 VoiceMix 真实声库盲听验收与目录扩充**：已完成真开源多说话人 DiffSinger ONNX 声库（`Keiro Revenant v170` 10 音色 + `tgm_hifigan_v110`、`Nishiren DS v2.1` 7 音色 + `gda_pc-hifigan`）及 `Qixuan v2.7.0` + `pc_nsf_hifigan_2025.02` 的真实 SHA-256 核验、OpenVPI 声码器 `CC BY-NC-SA 4.0` / CHiAKi `Apache-2.0` 许可校准、`CPUExecutionProvider` 全量合成与多模态逐段盲听，证实 `spk_embed` 混声频谱与音色过渡真实可听；同步落地 LUNAI `configs/` 与 `dsvocoder/` 多布局扫描、独立声码器优先匹配、`dsdict` 流式解析与大字典延迟加载（Qixuan 冷启动由 `>5m` 降至 `18.72s`），详见 [docs/bdf_studio_ux_catalog_validation/REPORT.md](bdf_studio_ux_catalog_validation/REPORT.md)。
@@ -200,9 +201,10 @@
 #### Track 3B：`ACE Music v1 Flash` v2 物理 GPU 实机闭环校验（待有 GPU 环境完成）
 - 在真实 GPU 环境基于 `acemusic service start --staged` 实测 `v0.5.0` Stage 1 新增的四大工作流：**Video Composer 配乐（`≤ 600 s`）**、**Music Enhancer / Cover 风格重编**、**`abc_prefix` 局部重绘**、以及 **`Flash → Demucs → Vocal-to-MIDI` 闭环**，排查真实守护进程协议细节与长音频边界问题。
 
-#### Track 3C：Windows 真机跟手性排雷与默认听感底线补齐（SoundFont 目录拉取已落地；Devin Cloud QA 排雷待汇总）
-1. **[PARTIAL / 交互跟手性与 CPU 开箱流已先行落地，待 Windows 真机回归] 跟手性与交互摩擦清零**：
-   - 已先行在 `feat/ux-polish-and-catalog-expansion` 修复并经 Playwright E2E 验证：中文/日文输入法（IME `isComposing` / `keyCode 229`）合成期间误触发快捷键或提前提交歌词、弹窗 `[role="dialog"]` 焦点隔离（防底层钢琴卷帘快捷键穿透）、`batch-lyric-editor` / `chord-editor-panel` 等浮层点击外部与分层 `Escape` 跟手性、非 fixture `auto` 轨在缺失 SoulX-Singer 时自动切换已就绪的 DiffSinger（消除误导安装催促）、以及 Setup 面板内置 Open DiffSinger 声库浏览器；其余 Windows 高分屏 DPI、中文/空格路径实机表现继续等待 Devin Cloud QA 回流统一验收。
+#### Track 3C：Windows 真机跟手性排雷与默认听感底线补齐（QA Batch 3 尾项已清零；待 Devin GPU 最终回归）
+1. **[DONE / 待真机终验回归] QA Batch 1–3 与跟手性排雷清零**：
+   - 此前已完成 IME 输入法隔离、弹窗 `[role="dialog"]` 焦点隔离、`batch-lyric-editor` / `chord-editor-panel` 外部点击与分层 `Escape` 跟手性、`auto` 轨自动回落已就绪 DiffSinger 及 Setup 声库浏览器；
+   - 本轮已彻底清零 QA Batch 3 尾项：**`P1-04`**（异步诊断与路由线程池防断连）、**`P1-09`**（Music Enhancer `< 150 ms` 残尾碎片清理与准确音频 `duration_ticks` 计算）、**`P1-11`**（跨服务 Flash 显存释放协同）、**`P2-01`**（纯 Python 日语汉字转假名前端）、**`P2-02`**（`?` 快捷键与歌词输入冲突隔离）、**`P2-05`/`P2-06`**（`PUT`/`PATCH` 多点神经表情持久化与轨道视图联动）、以及 **`P2-07`**（Stems ZIP 导出可听和弦轨 stem）。后续交由 Devin GPU 真机执行终极全链路回归与混合精度 A/B 实测。
 2. **开箱默认听感底线补齐**：
    - **[OPEN] SoulX 默认人声底库升级**：待替换自 `v0.4.0` 顺延的 `bdf_studio/resources/premade_voices/soulx_demo_zh_prompt.mp3` 为许可清晰的至少 1 男 1 女无损干声 WAV；
    - **[DONE] 伴奏/和弦试听底线升级**：已在 `open_catalog.py` 集成轻量开源 GM SoundFont（`GeneralUser GS`、`FluidR3 GM`）HTTPS/`sfbk` 一键拉取器与 UI 引导，并修复 `bdf_studio/engines/fluidsynth.py` 目录搜索优先级（自定义数据目录优先于 `C:/soundfonts/`）。

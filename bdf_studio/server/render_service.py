@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import threading
 import time
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -69,6 +70,7 @@ from bdf_studio.core.open_catalog import CatalogInstaller
 from bdf_studio.core.platform_utils import (
     atomic_replace,
     atomic_write_text,
+    env_get,
     ffmpeg_install_hint,
     read_text_shared,
 )
@@ -585,6 +587,27 @@ def crop_audio_file_to_range(path: Path, start_s: float, end_s: float) -> None:
     sf.write(str(path), segment, sample_rate, subtype="PCM_24")
 
 
+def _safe_audio_duration_ticks(
+    project: Project,
+    start_ticks: int,
+    wav: Path,
+    audio: np.ndarray,
+    sample_rate: int,
+) -> int:
+    """Compute a guaranteed positive duration in ticks from rendered WAV media."""
+    seconds = (len(audio) / float(sample_rate)) if (sample_rate and len(audio)) else 0.0
+    if seconds <= 0.0 and wav.exists():
+        try:
+            info = sf.info(str(wav))
+            if info.frames > 0 and info.samplerate > 0:
+                seconds = info.frames / float(info.samplerate)
+        except Exception:
+            pass
+    if seconds <= 0.0:
+        return 1
+    return max(1, int(project.seconds_to_ticks_from(start_ticks, seconds)))
+
+
 class RenderService:
     def __init__(self, store: ProjectStore, render_root: Path, flash_client: AceMusicFlashClient | None = None):
         self.store = store
@@ -600,10 +623,22 @@ class RenderService:
         self._queue_worker: asyncio.Task | None = None
         self._queue_shutdown_sent = False
         self._enqueued_jobs: set[str] = set()
+        self._diag_tasks: set[asyncio.Task] = set()
         self._cancel_tokens: dict[str, CancellationToken] = {}
         self.flash_client = flash_client if flash_client is not None else AceMusicFlashClient()
         if hasattr(vram_manager, "register_external_vram_hint"):
-            vram_manager.register_external_vram_hint("acemusic-flash", self._flash_external_vram_hint)
+            try:
+                sig = inspect.signature(vram_manager.register_external_vram_hint)
+                if "release_callback" in sig.parameters:
+                    vram_manager.register_external_vram_hint(
+                        "acemusic-flash",
+                        self._flash_external_vram_hint,
+                        release_callback=self._release_flash_vram,
+                    )
+                else:
+                    vram_manager.register_external_vram_hint("acemusic-flash", self._flash_external_vram_hint)
+            except (TypeError, ValueError):
+                vram_manager.register_external_vram_hint("acemusic-flash", self._flash_external_vram_hint)
         self.diffsinger_library = DiffSingerLibrary(self.render_root.parent)
         self.diffsinger_engine = DiffSingerEngine(self.diffsinger_library, vram=vram_manager)
         self.catalog_installer = CatalogInstaller(self.render_root.parent, self.diffsinger_library)
@@ -629,6 +664,65 @@ class RenderService:
     def output_dir(self, project_id: str, job_id: str) -> Path:
         return self.render_root / project_id / job_id
 
+    def snapshot_jobs(self) -> list[RenderJob]:
+        """Return a thread-safe point-in-time list of tracked render jobs."""
+        with self._state_lock:
+            return list(self.jobs.values())
+
+    def get_job_snapshot(self, job_id: str) -> RenderJob | None:
+        """Return one render job under the shared state lock."""
+        with self._state_lock:
+            return self.jobs.get(job_id)
+
+    def _use_async_diagnostics(self) -> bool:
+        """Decouple heavy acoustic diagnostics from audio playback readiness in production."""
+        mode = str(env_get("BDF_STUDIO_ASYNC_DIAGNOSTICS", "auto") or "auto").strip().lower()
+        if mode in {"1", "true", "yes", "on"}:
+            return True
+        if mode in {"0", "false", "no", "off"}:
+            return False
+        return not self.fixture_mode
+
+    def _record_stage_timing(self, job: RenderJob, stage: str, elapsed_ms: float) -> None:
+        with self._state_lock:
+            timings = dict(job.stage_timings_ms or {})
+            timings[stage] = round(max(0.0, float(elapsed_ms)), 2)
+            job.stage_timings_ms = timings
+
+    def _spawn_background_diagnostic(self, coro) -> asyncio.Task:
+        task = asyncio.create_task(coro)
+        self._diag_tasks.add(task)
+        task.add_done_callback(self._diag_tasks.discard)
+        return task
+
+    async def flush_background_diagnostics(self, timeout: float = 5.0) -> None:
+        """Wait briefly for post-completion diagnostic tasks before shutdown."""
+        pending = [task for task in list(self._diag_tasks) if not task.done()]
+        if not pending:
+            return
+        try:
+            await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), timeout=max(0.1, timeout))
+        except TimeoutError:
+            for task in pending:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    async def _run_simple_diagnostic_bg(self, job: RenderJob, diagnostic: Path, fn) -> None:
+        if self.cancellation_token(job.id).cancelled:
+            return
+        diag_t0 = time.perf_counter()
+        try:
+            await asyncio.to_thread(fn)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Background diagnostic failed for job %s: %s", job.id, exc)
+            return
+        job.diagnostic_path = str(diagnostic)
+        self._record_stage_timing(job, "diagnostics_ms", (time.perf_counter() - diag_t0) * 1000.0)
+        self._publish_job(job)
+
     def _flash_external_vram_hint(self) -> tuple[float, str]:
         if self.fixture_mode and not getattr(self.flash_client, "_explicit_base_url", None):
             return (0.0, "")
@@ -639,6 +733,11 @@ class RenderService:
         if not base:
             return (0.0, "")
         return (4.0, f"ACE Music v1 Flash server at {base}")
+
+    def _release_flash_vram(self) -> dict[str, object] | None:
+        if self.fixture_mode and not getattr(self.flash_client, "_explicit_base_url", None):
+            return None
+        return self.flash_client.shutdown_service(timeout_s=8.0)
 
     def _load_jobs(self) -> dict[str, RenderJob]:
         if not self.jobs_path.exists():
@@ -807,11 +906,12 @@ class RenderService:
         )
 
     def _report_job_progress(self, job_id: str, progress: float, message: str) -> None:
-        job = self.jobs.get(job_id)
-        if job is None or job.status != RenderJobStatus.RUNNING or self.cancellation_token(job_id).cancelled:
-            return
-        job.progress = max(job.progress, min(0.95, progress))
-        job.message = message
+        with self._state_lock:
+            job = self.jobs.get(job_id)
+            if job is None or job.status != RenderJobStatus.RUNNING or self.cancellation_token(job_id).cancelled:
+                return
+            job.progress = max(job.progress, min(0.95, progress))
+            job.message = message
         self._publish_job(job)
 
     def _report_job_clip_progress(self, job_id: str, clip_id: str, clip_progress: float, progress: float, message: str) -> None:
@@ -992,14 +1092,20 @@ class RenderService:
                     pass
             except asyncio.CancelledError:
                 raise
+        await self.flush_background_diagnostics(timeout=min(2.0, grace_timeout))
         if hasattr(self, "vocal_engine") and hasattr(self.vocal_engine, "shutdown"):
             self.vocal_engine.shutdown()
+        if hasattr(self, "music_engine") and hasattr(self.music_engine, "shutdown"):
+            self.music_engine.shutdown()
         lock = getattr(vram_manager, "_lock", None)
         hints = getattr(vram_manager, "_external_vram_hints", None)
         if lock is not None and isinstance(hints, dict):
             with lock:
                 if hints.get("acemusic-flash") == self._flash_external_vram_hint:
                     hints.pop("acemusic-flash", None)
+                    rel = getattr(vram_manager, "_external_vram_release_hooks", None)
+                    if isinstance(rel, dict):
+                        rel.pop("acemusic-flash", None)
 
     def create_add_layer_candidate_jobs(
         self,
@@ -2064,6 +2170,7 @@ class RenderService:
                     "neural_channels": list(res.neural_channels),
                     "predicted_times": res.predicted_times.tolist(),
                     "predicted_f0_hz": res.predicted_f0_hz.tolist(),
+                    "stage_timings_ms": dict(getattr(res, "stage_timings_ms", {}) or {}),
                 }
             validate_unison(track)
             outdir = wav.parent
@@ -2116,6 +2223,7 @@ class RenderService:
                 "neural_channels": list(last_res.neural_channels) if last_res else [],
                 "predicted_times": last_res.predicted_times.tolist() if last_res else [],
                 "predicted_f0_hz": last_res.predicted_f0_hz.tolist() if last_res else [],
+                "stage_timings_ms": dict(getattr(last_res, "stage_timings_ms", {}) or {}) if last_res else {},
             }
 
         engine_kwargs: dict[str, object] = {}
@@ -2387,6 +2495,7 @@ class RenderService:
                     "neural_channels": list(metadata.get("neural_channels") or []),
                     "predicted_times": list(metadata.get("predicted_times") or []),
                     "predicted_f0_hz": list(metadata.get("predicted_f0_hz") or []),
+                    "stage_timings_ms": dict(metadata.get("stage_timings_ms") or {}),
                 }
                 return (
                     cache_path,
@@ -2465,9 +2574,74 @@ class RenderService:
             "neural_channels": list(synth_meta.get("neural_channels") or []),
             "predicted_times": list(synth_meta.get("predicted_times") or []),
             "predicted_f0_hz": list(synth_meta.get("predicted_f0_hz") or []),
+            "stage_timings_ms": dict(synth_meta.get("stage_timings_ms") or {}),
         }
         await asyncio.to_thread(atomic_write_text, metadata_path, json.dumps(metadata, sort_keys=True))
         return cache_path, False, applied_lanes, breath_applied_count, len(breath_result.skipped), bool(breath_result.donor_source), requested_preroll, synth_meta
+
+    async def _finalize_vocal_diagnostics(
+        self,
+        job: RenderJob,
+        project: Project,
+        render_track: Track,
+        wav: Path,
+        diagnostic: Path,
+        f0_path: Path,
+        acoustic_metrics_path: Path,
+        provenance: str,
+        *,
+        publish_when_done: bool,
+    ) -> None:
+        if publish_when_done and self.cancellation_token(job.id).cancelled:
+            return
+        diag_t0 = time.perf_counter()
+        try:
+            audio, sr = await asyncio.to_thread(read_audio, wav)
+            try:
+                actual_f0 = await asyncio.to_thread(extract_f0, wav)
+            except RuntimeError:
+                actual_f0 = None
+            acoustic_metrics = None
+            resolved_metrics_path: Path | None = acoustic_metrics_path
+            if actual_f0 is not None:
+                await asyncio.to_thread(write_f0_json, f0_path, actual_f0[0], actual_f0[1])
+                acoustic_metrics = await asyncio.to_thread(
+                    rendered_vocal_acoustic_metrics,
+                    project,
+                    render_track.sorted_notes(),
+                    actual_f0[0],
+                    actual_f0[1],
+                    render_track.automation.pitch_cents,
+                )
+                await asyncio.to_thread(write_acoustic_metrics, acoustic_metrics_path, acoustic_metrics)
+            else:
+                resolved_metrics_path = None
+                if f0_path.exists():
+                    f0_path.unlink()
+            await asyncio.to_thread(
+                write_diagnostic,
+                diagnostic,
+                project,
+                render_track.sorted_notes(),
+                audio,
+                sr,
+                actual_f0,
+                provenance,
+                render_track.automation.pitch_cents,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if publish_when_done:
+                logger.warning("Background vocal diagnostics failed for job %s: %s", job.id, exc)
+                return
+            raise
+        job.diagnostic_path = str(diagnostic)
+        job.acoustic_metrics_path = str(resolved_metrics_path) if resolved_metrics_path is not None else None
+        job.acoustic_metrics = acoustic_metrics
+        self._record_stage_timing(job, "diagnostics_ms", (time.perf_counter() - diag_t0) * 1000.0)
+        if publish_when_done:
+            self._publish_job(job)
 
     async def run_vocal_render(self, job_id: str) -> RenderJob:
         job = self.jobs[job_id]
@@ -2475,8 +2649,9 @@ class RenderService:
         job.message = f"rendering vocal with {self.vocal_engine_name}"
         job.progress = 0.05
         self._publish_job(job)
+        job_t0 = time.perf_counter()
         try:
-            project = self.store.get(job.project_id)
+            project = await asyncio.to_thread(self.store.get, job.project_id)
             if not job.track_id:
                 raise ValueError("vocal render requires track_id")
             track = project.track(job.track_id)
@@ -2496,7 +2671,7 @@ class RenderService:
             wav = outdir / "vocal.wav"
             diagnostic = outdir / "diagnostic.png"
             if wav.exists():
-                latest_project = self.store.get(project.id)
+                latest_project = await asyncio.to_thread(self.store.get, project.id)
                 try:
                     latest_track = latest_project.track(job.track_id)
                 except KeyError:
@@ -2574,6 +2749,8 @@ class RenderService:
             }
             all_pred_times: list[float] = []
             all_pred_f0: list[float] = []
+            diffsinger_stage_totals: dict[str, float] = {}
+            synth_t0 = time.perf_counter()
             if clip_specs is not None:
                 cache_dir = self.render_root / project.id / "vocal_clip_cache"
                 total = len(clip_specs)
@@ -2600,6 +2777,9 @@ class RenderService:
                         clip_offset_s = float(project.ticks_to_seconds(spec.clip.start_ticks))
                         all_pred_times.extend(clip_offset_s + float(t) for t in (clip_meta.get("predicted_times") or []))
                         all_pred_f0.extend(float(f) for f in (clip_meta.get("predicted_f0_hz") or []))
+                        if not cache_hit:
+                            for key, val in (clip_meta.get("stage_timings_ms") or {}).items():
+                                diffsinger_stage_totals[key] = diffsinger_stage_totals.get(key, 0.0) + float(val)
                     cache_hits += 1 if cache_hit else 0
                     self._report_job_clip_progress(
                         job_id,
@@ -2613,8 +2793,10 @@ class RenderService:
                     breath_skipped += clip_breaths_skipped
                     breath_donor_available = breath_donor_available or clip_breath_donor
                     clip_entries.append((spec.clip.id, int(spec.clip.start_ticks), path, spec.fingerprint, clip_preroll_s))
+                self._record_stage_timing(job, "synth_ms", (time.perf_counter() - synth_t0) * 1000.0)
                 lane_order = ("Velocity", "Dynamic", "Air", "Energy", "Tension", "Falsetto")
                 applied_lanes = [name for name in lane_order if name in applied_lane_names]
+                assemble_t0 = time.perf_counter()
                 self._report_job_progress(job_id, 0.82, f"assembling {total} clip-local vocal render(s)")
                 await asyncio.to_thread(self._assemble_vocal_clip_timeline, project, clip_entries, wav)
                 outside_breaths = breaths_outside_clip_render_spans(track, clip_specs)
@@ -2651,11 +2833,16 @@ class RenderService:
                     breath_applied += int(outside_breath_result.applied)
                     breath_skipped += len(outside_breath_result.skipped)
                     breath_donor_available = breath_donor_available or bool(outside_breath_result.donor_source)
+                self._record_stage_timing(job, "timeline_assemble_ms", (time.perf_counter() - assemble_t0) * 1000.0)
             else:
                 self._report_job_progress(job_id, 0.06, f"whole-track vocal render fallback: {clip_fallback_reason}")
                 synth_render_track = self._with_resolved_vocal_reference(render_track)
                 render_synth_meta = await self._render_vocal_source(job_id, project, synth_render_track, wav)
+                self._record_stage_timing(job, "synth_ms", (time.perf_counter() - synth_t0) * 1000.0)
+                for key, val in (render_synth_meta.get("stage_timings_ms") or {}).items():
+                    diffsinger_stage_totals[key] = diffsinger_stage_totals.get(key, 0.0) + float(val)
                 self.raise_if_cancelled(job_id)
+                post_t0 = time.perf_counter()
                 audio, sr = await asyncio.to_thread(read_audio, wav)
                 self._report_job_progress(job_id, 0.84, "applying expression and breath post-processing")
                 audio, applied_lanes, whole_breath_result = await self._postprocess_vocal_audio(
@@ -2666,6 +2853,7 @@ class RenderService:
                     wav,
                     skip_dsp_channels=set(render_synth_meta.get("neural_channels") or []),
                 )
+                self._record_stage_timing(job, "postprocess_ms", (time.perf_counter() - post_t0) * 1000.0)
                 breath_applied = int(whole_breath_result.applied)
                 breath_skipped = len(whole_breath_result.skipped)
                 breath_donor_available = bool(whole_breath_result.donor_source)
@@ -2673,30 +2861,12 @@ class RenderService:
                     all_pred_times = list(render_synth_meta.get("predicted_times") or [])
                     all_pred_f0 = list(render_synth_meta.get("predicted_f0_hz") or [])
 
+            for key, val in diffsinger_stage_totals.items():
+                self._record_stage_timing(job, f"diffsinger_{key}", val)
+
             self.raise_if_cancelled(job_id)
-            audio, sr = await asyncio.to_thread(read_audio, wav)
-            try:
-                actual_f0 = await asyncio.to_thread(extract_f0, wav)
-            except RuntimeError:
-                actual_f0 = None
             f0_path = outdir / "f0.json"
-            acoustic_metrics = None
             acoustic_metrics_path = outdir / "acoustic_metrics.json"
-            if actual_f0 is not None:
-                await asyncio.to_thread(write_f0_json, f0_path, actual_f0[0], actual_f0[1])
-                acoustic_metrics = await asyncio.to_thread(
-                    rendered_vocal_acoustic_metrics,
-                    project,
-                    render_track.sorted_notes(),
-                    actual_f0[0],
-                    actual_f0[1],
-                    render_track.automation.pitch_cents,
-                )
-                await asyncio.to_thread(write_acoustic_metrics, acoustic_metrics_path, acoustic_metrics)
-            else:
-                acoustic_metrics_path = None
-                if f0_path.exists():
-                    f0_path.unlink()
             pred_f0_path = outdir / "predicted_f0.json"
             if all_pred_times and all_pred_f0:
                 await asyncio.to_thread(
@@ -2758,11 +2928,24 @@ class RenderService:
                 provenance += " + Tension lane presence-band DSP (not neural conditioning)"
             if "Falsetto" in applied_lanes:
                 provenance += " + Falsetto lane spectral-tilt DSP (not neural conditioning)"
-            self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
-            await asyncio.to_thread(write_diagnostic, diagnostic, project, render_track.sorted_notes(), audio, sr, actual_f0, provenance, render_track.automation.pitch_cents)
             completed_fingerprint = vocal_render_input_hash(project, render_track)
+            use_async_diag = self._use_async_diagnostics()
+            if not use_async_diag:
+                self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
+                await self._finalize_vocal_diagnostics(
+                    job,
+                    project,
+                    render_track,
+                    wav,
+                    diagnostic,
+                    f0_path,
+                    acoustic_metrics_path,
+                    provenance,
+                    publish_when_done=False,
+                )
             self.raise_if_cancelled(job_id)
-            latest_project = self.store.get(project.id)
+            save_t0 = time.perf_counter()
+            latest_project = await asyncio.to_thread(self.store.get, project.id)
             try:
                 latest_track = latest_project.track(job.track_id)
             except KeyError as exc:
@@ -2788,32 +2971,57 @@ class RenderService:
                     latest_clip.render_fingerprint = fingerprint
                     latest_clip.render_preroll_seconds = preroll_s
             self.raise_if_cancelled(job_id)
-            self.store.save(latest_project)
+            await asyncio.to_thread(self.store.save, latest_project)
+            self._record_stage_timing(job, "store_save_ms", (time.perf_counter() - save_t0) * 1000.0)
             self._publish_project(latest_project)
-            job.output_path = str(wav)
-            job.diagnostic_path = str(diagnostic)
-            job.acoustic_metrics_path = str(acoustic_metrics_path) if acoustic_metrics_path is not None else None
-            job.acoustic_metrics = acoustic_metrics
-            job.status = RenderJobStatus.COMPLETED
-            job.progress = 1.0
             if applied_lanes and breath_applied:
-                job.message = f"completed with {'/'.join(applied_lanes)} post-processing and {breath_applied} real-donor breath overlay(s)"
+                completed_message = f"completed with {'/'.join(applied_lanes)} post-processing and {breath_applied} real-donor breath overlay(s)"
             elif applied_lanes:
-                job.message = f"completed with {'/'.join(applied_lanes)} post-processing"
+                completed_message = f"completed with {'/'.join(applied_lanes)} post-processing"
             elif breath_applied:
-                job.message = f"completed with {breath_applied} real-donor breath overlay(s)"
+                completed_message = f"completed with {breath_applied} real-donor breath overlay(s)"
             else:
-                job.message = "completed"
+                completed_message = "completed"
             if not breath_applied and render_track.breaths:
                 if breath_donor_available:
-                    job.message += "; breath events out-of-range/too-short, no synthetic noise inserted"
+                    completed_message += "; breath events out-of-range/too-short, no synthetic noise inserted"
                 else:
-                    job.message += "; breath donor unavailable, no synthetic noise inserted"
+                    completed_message += "; breath donor unavailable, no synthetic noise inserted"
             if breath_applied and breath_skipped:
-                job.message += f"; {breath_skipped} out-of-range/too-short breath event(s) skipped"
+                completed_message += f"; {breath_skipped} out-of-range/too-short breath event(s) skipped"
             if clip_specs is not None and (len(clip_specs) > 1 or cache_hits):
-                job.message += f"; clip-local {len(clip_specs)} clip(s), {cache_hits} cache reuse(s)"
+                completed_message += f"; clip-local {len(clip_specs)} clip(s), {cache_hits} cache reuse(s)"
+            job.output_path = str(wav)
+            if use_async_diag:
+                job.diagnostic_path = None
+                job.acoustic_metrics_path = None
+                job.acoustic_metrics = None
+                job.status = RenderJobStatus.COMPLETED
+                job.progress = 1.0
+                job.message = completed_message
+                job.finished_at = time.time()
+                self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
+                self._publish_job(job)
+                event_bus.publish("project_updated", {"project_id": job.project_id})
+                self._spawn_background_diagnostic(
+                    self._finalize_vocal_diagnostics(
+                        job,
+                        project.model_copy(deep=True),
+                        render_track.model_copy(deep=True),
+                        wav,
+                        diagnostic,
+                        f0_path,
+                        acoustic_metrics_path,
+                        provenance,
+                        publish_when_done=True,
+                    )
+                )
+                return job
+            job.status = RenderJobStatus.COMPLETED
+            job.progress = 1.0
+            job.message = completed_message
             job.finished_at = time.time()
+            self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
         except Exception as exc:
             self._record_job_exception(job, exc)
         self._publish_job(job)
@@ -2827,8 +3035,9 @@ class RenderService:
         job.message = "rendering instrument with MIDI-DDSP URMP"
         job.progress = 0.05
         self._publish_job(job)
+        job_t0 = time.perf_counter()
         try:
-            project = self.store.get(job.project_id)
+            project = await asyncio.to_thread(self.store.get, job.project_id)
             if not job.track_id:
                 raise ValueError("instrument render requires track_id")
             track = project.track(job.track_id)
@@ -2838,7 +3047,7 @@ class RenderService:
             wav = outdir / "instrument.wav"
             fingerprint = instrument_render_input_hash(project, track)
             if wav.exists():
-                latest_project = self.store.get(project.id)
+                latest_project = await asyncio.to_thread(self.store.get, project.id)
                 try:
                     latest_track = latest_project.track(job.track_id)
                 except KeyError:
@@ -2853,6 +3062,7 @@ class RenderService:
                     self._publish_job(job)
                     event_bus.publish("project_updated", {"project_id": job.project_id})
                     return job
+            synth_t0 = time.perf_counter()
             if track.instrument_unison_enabled:
                 validate_instrument_unison(track)
                 layer_audios = []
@@ -2903,11 +3113,13 @@ class RenderService:
                     self.cancellation_token(job_id),
                     self._progress_callback(job_id),
                 )
+            self._record_stage_timing(job, "synth_ms", (time.perf_counter() - synth_t0) * 1000.0)
             self.raise_if_cancelled(job_id)
             audio, sample_rate = await asyncio.to_thread(read_audio, wav)
             if not len(audio) or float(np.max(np.abs(audio))) < 1e-8:
                 raise RuntimeError("MIDI-DDSP output is empty or silent")
-            latest_project = self.store.get(project.id)
+            save_t0 = time.perf_counter()
+            latest_project = await asyncio.to_thread(self.store.get, project.id)
             try:
                 latest_track = latest_project.track(job.track_id)
             except KeyError as exc:
@@ -2916,7 +3128,9 @@ class RenderService:
             latest_track.render_revision += 1
             latest_track.render_fingerprint = fingerprint
             self.raise_if_cancelled(job_id)
-            self.store.save(latest_project)
+            await asyncio.to_thread(self.store.save, latest_project)
+            self._record_stage_timing(job, "store_save_ms", (time.perf_counter() - save_t0) * 1000.0)
+            self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
             self._publish_project(latest_project)
             job.output_path = str(wav)
             job.status = RenderJobStatus.COMPLETED
@@ -3058,14 +3272,15 @@ class RenderService:
         job.message = f"running {self.speech_engine_name if job.mode == RenderMode.SPEECH_GENERATE else job.engine}"
         job.progress = 0.05
         self._publish_job(job)
+        job_t0 = time.perf_counter()
         try:
             source_audio = job.source_audio or source_audio
             caption = job.caption or caption
-            project = self.store.get(job.project_id)
+            project = await asyncio.to_thread(self.store.get, job.project_id)
             outdir = self.output_dir(project.id, job.id)
             wav = outdir / "accompaniment.wav"
             if job.mode != RenderMode.REPAINT and wav.exists():
-                latest_project = self.store.get(project.id)
+                latest_project = await asyncio.to_thread(self.store.get, project.id)
                 if job_created_clips(latest_project, job.id):
                     # Integration is atomic with project save. If a job-created clip already
                     # exists, the engine output was necessarily complete enough to integrate;
@@ -3084,6 +3299,7 @@ class RenderService:
                     self._publish_job(job)
                     event_bus.publish("project_updated", {"project_id": job.project_id})
                     return job
+            synth_t0 = time.perf_counter()
             if job.mode == RenderMode.REPAINT:
                 if not source_audio:
                     raise ValueError("repaint requires source_audio")
@@ -3266,27 +3482,44 @@ class RenderService:
                 self._report_job_progress(job_id, 0.80, "cropping generated layer to the exact selection")
                 await asyncio.to_thread(crop_audio_file_to_range, wav, float(job.start_s or 0.0), float(job.end_s or 0.0))
                 self.raise_if_cancelled(job_id)
+            self._record_stage_timing(job, "synth_ms", (time.perf_counter() - synth_t0) * 1000.0)
             audio, sr = await asyncio.to_thread(read_audio, wav)
             if job.mode in {RenderMode.ADD_LAYER, RenderMode.MUSIC_ENHANCE}:
                 # Candidates/enhancement versions are durable preview artifacts only.
                 # Explicit commit is the sole user-controlled project mutation.
                 diagnostic = outdir / "diagnostic.png"
                 notes = first_vocal_notes(project)
-                self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
-                await asyncio.to_thread(write_diagnostic, diagnostic, project, notes, audio, sr)
+                self.raise_if_cancelled(job_id)
                 job.output_path = str(wav)
+                completed_msg = "completed; uncommitted candidate" if job.mode == RenderMode.ADD_LAYER else "completed; uncommitted enhancement"
+                diag_fn = partial(write_diagnostic, diagnostic, project.model_copy(deep=True), list(notes), audio, sr)
+                if self._use_async_diagnostics():
+                    job.diagnostic_path = None
+                    job.status = RenderJobStatus.COMPLETED
+                    job.progress = 1.0
+                    job.message = completed_msg
+                    job.finished_at = time.time()
+                    self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
+                    self._publish_job(job)
+                    event_bus.publish("project_updated", {"project_id": job.project_id})
+                    self._spawn_background_diagnostic(self._run_simple_diagnostic_bg(job, diagnostic, diag_fn))
+                    return job
+                diag_t0 = time.perf_counter()
+                self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
+                await asyncio.to_thread(diag_fn)
+                self._record_stage_timing(job, "diagnostics_ms", (time.perf_counter() - diag_t0) * 1000.0)
                 job.diagnostic_path = str(diagnostic)
                 self.raise_if_cancelled(job_id)
                 job.status = RenderJobStatus.COMPLETED
                 job.progress = 1.0
-                job.message = "completed; uncommitted candidate" if job.mode == RenderMode.ADD_LAYER else "completed; uncommitted enhancement"
+                job.message = completed_msg
                 job.finished_at = time.time()
+                self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
                 self._publish_job(job)
                 event_bus.publish("project_updated", {"project_id": job.project_id})
                 return job
             self._report_job_progress(job_id, 0.84, "integrating accompaniment into arrangement")
-            completion_project = self.store.get(project.id)
-            generated_duration_seconds = len(audio) / sr if sr else 0.0
+            completion_project = await asyncio.to_thread(self.store.get, project.id)
             existing_parent = None
             existing_generated_clip = None
             if job.mode != RenderMode.REPAINT:
@@ -3363,7 +3596,13 @@ class RenderService:
                     arrangement_start_ticks = job.arrangement_start_ticks or 0
                 else:
                     arrangement_start_ticks = job_completion_arrangement_start(completion_project, job)
-                duration_ticks = completion_project.seconds_to_ticks_from(arrangement_start_ticks, generated_duration_seconds) if sr else None
+                duration_ticks = _safe_audio_duration_ticks(
+                    completion_project,
+                    arrangement_start_ticks,
+                    wav,
+                    audio,
+                    sr,
+                )
                 if existing_generated_clip is None:
                     if job.mode == RenderMode.TEXT2MUSIC:
                         clip_label = "Generated song" if (job.lyrics or "").strip() and job.lyrics.strip().lower() != "[instrumental]" else "Generated instrumental"
@@ -3399,12 +3638,10 @@ class RenderService:
                 accompaniment.render_path = str(wav)
                 accompaniment.render_revision += 1
             self.raise_if_cancelled(job_id)
-            self.store.save(completion_project)
+            save_t0 = time.perf_counter()
+            await asyncio.to_thread(self.store.save, completion_project)
+            self._record_stage_timing(job, "store_save_ms", (time.perf_counter() - save_t0) * 1000.0)
             self._publish_project(completion_project)
-            diagnostic = outdir / "diagnostic.png"
-            notes = first_vocal_notes(project)
-            self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
-            await asyncio.to_thread(write_diagnostic, diagnostic, project, notes, audio, sr)
             if job.mode == RenderMode.SOUND_GENERATE:
                 try:
                     pool_entry = await asyncio.to_thread(
@@ -3431,12 +3668,31 @@ class RenderService:
                     })
                 except ValueError as exc:
                     raise ValueError(f"generated sound completed but could not be recorded in the history pool: {exc}") from exc
+            diagnostic = outdir / "diagnostic.png"
+            notes = first_vocal_notes(project)
+            diag_fn = partial(write_diagnostic, diagnostic, project.model_copy(deep=True), list(notes), audio, sr)
             job.output_path = str(wav)
+            if self._use_async_diagnostics():
+                job.diagnostic_path = None
+                job.status = RenderJobStatus.COMPLETED
+                job.progress = 1.0
+                job.message = "completed"
+                job.finished_at = time.time()
+                self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
+                self._publish_job(job)
+                event_bus.publish("project_updated", {"project_id": job.project_id})
+                self._spawn_background_diagnostic(self._run_simple_diagnostic_bg(job, diagnostic, diag_fn))
+                return job
+            diag_t0 = time.perf_counter()
+            self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
+            await asyncio.to_thread(diag_fn)
+            self._record_stage_timing(job, "diagnostics_ms", (time.perf_counter() - diag_t0) * 1000.0)
             job.diagnostic_path = str(diagnostic)
             job.status = RenderJobStatus.COMPLETED
             job.progress = 1.0
             job.message = "completed"
             job.finished_at = time.time()
+            self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
         except Exception as exc:
             self._record_job_exception(job, exc)
         self._publish_job(job)
@@ -3449,14 +3705,15 @@ class RenderService:
         job.message = "running local stem separation"
         job.progress = 0.05
         self._publish_job(job)
+        job_t0 = time.perf_counter()
         try:
             source_audio = job.source_audio or source_audio
-            project = self.store.get(job.project_id)
+            project = await asyncio.to_thread(self.store.get, job.project_id)
             outdir = self.output_dir(project.id, job.id)
             vocals = outdir / "separated_vocal.wav"
             accompaniment = outdir / "separated_accompaniment.wav"
             if vocals.exists() and accompaniment.exists():
-                latest_project = self.store.get(project.id)
+                latest_project = await asyncio.to_thread(self.store.get, project.id)
                 integrated = job_created_clips(latest_project, job.id)
                 integrated_labels = {clip.label for _track, clip in integrated}
                 if "Separated vocal" in integrated_labels and "Separated instrumental" in integrated_labels:
@@ -3482,17 +3739,19 @@ class RenderService:
                 job.source_start_s,
                 job.source_end_s,
             )
+            sep_t0 = time.perf_counter()
             if self.fixture_mode:
                 await asyncio.to_thread(fixture_separate_stems, engine_source, vocals, accompaniment, progress=self._progress_callback(job_id))
             else:
                 vocals, accompaniment = await asyncio.to_thread(self.stem_separator.separate, engine_source, outdir, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+            self._record_stage_timing(job, "separation_ms", (time.perf_counter() - sep_t0) * 1000.0)
             self.raise_if_cancelled(job_id)
             vocal_audio, vocal_sr = await asyncio.to_thread(read_audio, vocals)
             accompaniment_audio, accompaniment_sr = await asyncio.to_thread(read_audio, accompaniment)
             self._report_job_progress(job_id, 0.84, "integrating separated stems into arrangement")
             self.raise_if_cancelled(job_id)
             source_name = Path(source_audio).stem or "source"
-            completion_project = self.store.get(project.id)
+            completion_project = await asyncio.to_thread(self.store.get, project.id)
             arrangement_start_ticks = job_completion_arrangement_start(completion_project, job)
             integrated = job_created_clips(completion_project, job.id)
             existing_vocal = next(((track, clip) for track, clip in integrated if clip.label == "Separated vocal"), None)
@@ -3501,7 +3760,7 @@ class RenderService:
                 vocal_track, separated_vocal_clip = existing_vocal
             else:
                 vocal_track = completion_project.add_track(Track(name=f"Separated vocal — {source_name}", type=TrackType.AUDIO, color="#ff7b9c", created_by_job_id=job.id))
-                separated_vocal_clip = AudioClip(path=str(vocals), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks_from(arrangement_start_ticks, len(vocal_audio) / vocal_sr), label="Separated vocal", created_by_job_id=job.id)
+                separated_vocal_clip = AudioClip(path=str(vocals), start_ticks=arrangement_start_ticks, duration_ticks=_safe_audio_duration_ticks(completion_project, arrangement_start_ticks, vocals, vocal_audio, vocal_sr), label="Separated vocal", created_by_job_id=job.id)
                 await asyncio.to_thread(auto_analyze_clip_on_placement, completion_project, separated_vocal_clip)
                 vocal_track.clips.append(separated_vocal_clip)
             vocal_track.render_path = str(vocals)
@@ -3510,7 +3769,7 @@ class RenderService:
                 accompaniment_track = existing_accompaniment[0]
             else:
                 accompaniment_track = completion_project.add_track(Track(name=f"Separated instrumental — {source_name}", type=TrackType.AUDIO, color="#42c6a8", created_by_job_id=job.id))
-                separated_accompaniment_clip = AudioClip(path=str(accompaniment), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks_from(arrangement_start_ticks, len(accompaniment_audio) / accompaniment_sr), label="Separated instrumental", created_by_job_id=job.id)
+                separated_accompaniment_clip = AudioClip(path=str(accompaniment), start_ticks=arrangement_start_ticks, duration_ticks=_safe_audio_duration_ticks(completion_project, arrangement_start_ticks, accompaniment, accompaniment_audio, accompaniment_sr), label="Separated instrumental", created_by_job_id=job.id)
                 await asyncio.to_thread(auto_analyze_clip_on_placement, completion_project, separated_accompaniment_clip)
                 accompaniment_track.clips.append(separated_accompaniment_clip)
             accompaniment_track.render_path = str(accompaniment)
@@ -3538,6 +3797,7 @@ class RenderService:
                 if not already_extracted:
                     self._report_job_progress(job_id, 0.89, "extracting separated vocal to editable MIDI/lyrics")
                     self.raise_if_cancelled(job_id)
+                    midi_t0 = time.perf_counter()
                     try:
                         extracted_track, _provenance = await asyncio.to_thread(
                             vocal_midi_track_from_clip,
@@ -3548,25 +3808,44 @@ class RenderService:
                         extracted_midi_track_id = extracted_track.id
                     except ValueError as exc:
                         logger.info("Skipping auto_extract_vocal_midi for job %s: %s", job.id, exc)
+                    self._record_stage_timing(job, "midi_extract_ms", (time.perf_counter() - midi_t0) * 1000.0)
             if extracted_midi_track_id:
                 separations[-1]["extracted_vocal_track_id"] = extracted_midi_track_id
             self.raise_if_cancelled(job_id)
-            self.store.save(completion_project)
+            save_t0 = time.perf_counter()
+            await asyncio.to_thread(self.store.save, completion_project)
+            self._record_stage_timing(job, "store_save_ms", (time.perf_counter() - save_t0) * 1000.0)
             self._publish_project(completion_project)
             diagnostic = outdir / "diagnostic.png"
             provenance = "BDF_STUDIO_CI_SYNTH_FIXTURE=1 — ORCHESTRATION TEST AUDIO, NOT DEMUCS OUTPUT" if self.fixture_mode else "Demucs htdemucs local stem separation"
-            self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
-            await asyncio.to_thread(write_diagnostic, diagnostic, project, first_vocal_notes(project), vocal_audio, vocal_sr, None, provenance)
-            job.output_path = str(vocals)
-            job.diagnostic_path = str(diagnostic)
-            job.status = RenderJobStatus.COMPLETED
-            job.progress = 1.0
-            job.message = (
+            completed_msg = (
                 f"completed; added separated vocal/instrumental tracks and extracted vocal MIDI track for {source_name}"
                 if extracted_midi_track_id
                 else f"completed; added separated vocal/instrumental tracks for {source_name}"
             )
+            diag_fn = partial(write_diagnostic, diagnostic, project.model_copy(deep=True), list(first_vocal_notes(project)), vocal_audio, vocal_sr, None, provenance)
+            job.output_path = str(vocals)
+            if self._use_async_diagnostics():
+                job.diagnostic_path = None
+                job.status = RenderJobStatus.COMPLETED
+                job.progress = 1.0
+                job.message = completed_msg
+                job.finished_at = time.time()
+                self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
+                self._publish_job(job)
+                event_bus.publish("project_updated", {"project_id": job.project_id})
+                self._spawn_background_diagnostic(self._run_simple_diagnostic_bg(job, diagnostic, diag_fn))
+                return job
+            diag_t0 = time.perf_counter()
+            self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
+            await asyncio.to_thread(diag_fn)
+            self._record_stage_timing(job, "diagnostics_ms", (time.perf_counter() - diag_t0) * 1000.0)
+            job.diagnostic_path = str(diagnostic)
+            job.status = RenderJobStatus.COMPLETED
+            job.progress = 1.0
+            job.message = completed_msg
             job.finished_at = time.time()
+            self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
         except Exception as exc:
             self._record_job_exception(job, exc)
         self._publish_job(job)
@@ -3579,14 +3858,15 @@ class RenderService:
         job.message = f"running {self.vocal_engine_name} SVC"
         job.progress = 0.05
         self._publish_job(job)
+        job_t0 = time.perf_counter()
         try:
             source_audio = job.source_audio or source_audio
             reference_voice = job.reference_voice or reference_voice
-            project = self.store.get(job.project_id)
+            project = await asyncio.to_thread(self.store.get, job.project_id)
             outdir = self.output_dir(project.id, job.id)
             wav = outdir / "svc.wav"
             if wav.exists():
-                latest_project = self.store.get(project.id)
+                latest_project = await asyncio.to_thread(self.store.get, project.id)
                 integrated = job_created_clips(latest_project, job.id)
                 if integrated:
                     conversion_track = integrated[0][0]
@@ -3612,7 +3892,9 @@ class RenderService:
                 job.source_start_s,
                 job.source_end_s,
             )
+            svc_t0 = time.perf_counter()
             await asyncio.to_thread(self.vocal_engine.convert_voice, engine_source, Path(reference_voice), wav, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id), pitch_shift=job.pitch_shift, auto_shift=job.auto_shift)
+            self._record_stage_timing(job, "svc_ms", (time.perf_counter() - svc_t0) * 1000.0)
             self.raise_if_cancelled(job_id)
             audio, sr = await asyncio.to_thread(read_audio, wav)
             self._report_job_progress(job_id, 0.84, "transcribing and integrating converted vocal")
@@ -3637,7 +3919,7 @@ class RenderService:
                 # Missing optional ASR must never invent lyrics or invalidate an otherwise real conversion.
                 lyric_error = str(exc)
 
-            completion_project = self.store.get(project.id)
+            completion_project = await asyncio.to_thread(self.store.get, project.id)
             arrangement_start_ticks = job_completion_arrangement_start(completion_project, job)
             editable_track = None
             editable_error = None
@@ -3681,7 +3963,7 @@ class RenderService:
                 # The converted audio remains truthful and usable; editable-score extraction
                 # is reported explicitly rather than replaced with fabricated notes/lyrics.
                 editable_error = str(exc)
-            duration_ticks = completion_project.seconds_to_ticks_from(arrangement_start_ticks, len(audio) / sr) if sr else None
+            duration_ticks = _safe_audio_duration_ticks(completion_project, arrangement_start_ticks, wav, audio, sr)
             existing_conversion = next((pair for pair in job_created_clips(completion_project, job.id) if pair[1].label.startswith("SVC: ")), None)
             if existing_conversion is not None:
                 conversion_track = existing_conversion[0]
@@ -3724,20 +4006,38 @@ class RenderService:
             )
             completion_project.metadata["svc_conversions"] = conversions
             self.raise_if_cancelled(job_id)
-            self.store.save(completion_project)
+            save_t0 = time.perf_counter()
+            await asyncio.to_thread(self.store.save, completion_project)
+            self._record_stage_timing(job, "store_save_ms", (time.perf_counter() - save_t0) * 1000.0)
             self._publish_project(completion_project)
 
             diagnostic = outdir / "diagnostic.png"
             notes = first_vocal_notes(project)
             provenance = "BDF_STUDIO_CI_SYNTH_FIXTURE=1 — ORCHESTRATION TEST AUDIO, NOT MODEL OUTPUT" if self.fixture_mode else f"{self.vocal_engine_name} SVC"
-            self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
-            await asyncio.to_thread(write_diagnostic, diagnostic, project, notes, audio, sr, None, provenance)
+            completed_msg = f"completed; added to arrangement as {conversion_track.name}"
+            diag_fn = partial(write_diagnostic, diagnostic, project.model_copy(deep=True), list(notes), audio, sr, None, provenance)
             job.output_path = str(wav)
+            if self._use_async_diagnostics():
+                job.diagnostic_path = None
+                job.status = RenderJobStatus.COMPLETED
+                job.progress = 1.0
+                job.message = completed_msg
+                job.finished_at = time.time()
+                self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
+                self._publish_job(job)
+                event_bus.publish("project_updated", {"project_id": job.project_id})
+                self._spawn_background_diagnostic(self._run_simple_diagnostic_bg(job, diagnostic, diag_fn))
+                return job
+            diag_t0 = time.perf_counter()
+            self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
+            await asyncio.to_thread(diag_fn)
+            self._record_stage_timing(job, "diagnostics_ms", (time.perf_counter() - diag_t0) * 1000.0)
             job.diagnostic_path = str(diagnostic)
             job.status = RenderJobStatus.COMPLETED
             job.progress = 1.0
-            job.message = f"completed; added to arrangement as {conversion_track.name}"
+            job.message = completed_msg
             job.finished_at = time.time()
+            self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
         except Exception as exc:
             self._record_job_exception(job, exc)
         self._publish_job(job)

@@ -4311,6 +4311,12 @@ export default function App() {
       const isRedoGesture = matchesShortcut(event, 'edit.redo')
       const isRangeInput = target instanceof HTMLInputElement && target.type === 'range'
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.closest('[contenteditable="true"], [role="dialog"]')) {
+        if (target.classList.contains('lyric-editor') && matchesShortcut(event, 'help.shortcuts')) {
+          event.preventDefault()
+          ;(target as HTMLInputElement).blur()
+          setShortcutHelpOpen(open => !open)
+          return
+        }
         if (isRangeInput && (event.ctrlKey || event.metaKey) && (isUndoGesture || isRedoGesture)) {
           event.preventDefault()
           isUndoGesture ? undo() : redo()

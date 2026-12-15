@@ -7,6 +7,7 @@ from functools import lru_cache
 
 from pypinyin import Style, lazy_pinyin
 
+from .japanese_kanji import convert_japanese_kanji_to_hiragana
 from .models import Note, Phoneme
 
 
@@ -398,7 +399,7 @@ def japanese_moras(text: str) -> list[str]:
     raw = str(text or "").strip()
     if not raw:
         raise PhonemeError("empty Japanese lyric")
-    cleaned = _katakana_to_hiragana(raw)
+    cleaned = convert_japanese_kanji_to_hiragana(_katakana_to_hiragana(raw))
     moras: list[str] = []
     romaji_buf: list[str] = []
 

@@ -908,8 +908,32 @@ def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 480
     temporary = tempfile.TemporaryDirectory(prefix="openace-stems-", dir=output_path.parent)
     stem_dir = Path(temporary.name)
     range_seconds = _validated_export_range_seconds(project, start_ticks, end_ticks)
-    manifest = {"sample_rate": sample_rate, "format": "pcm_s24le wav", "processing": "active track insert effects and room effect with preserved decay tails, clip gain, clip fades, automatic same-track crossfades, static/automated track volume/pan; source stems are pre-bus and exclude send, bus, and master processing; no per-stem loudness normalization", "range_ticks": {"start": start_ticks, "end": end_ticks} if range_seconds is not None else None, "tracks": [], "skipped": []}
+    manifest = {"sample_rate": sample_rate, "format": "pcm_s24le wav", "processing": "active track insert effects and room effect with preserved decay tails, clip gain, clip fades, automatic same-track crossfades, static/automated track volume/pan, plus audible chord track stem when present and unmuted; source stems are pre-bus and exclude send, bus, and master processing; no per-stem loudness normalization", "range_ticks": {"start": start_ticks, "end": end_ticks} if range_seconds is not None else None, "tracks": [], "skipped": []}
     used_names: set[str] = set()
+    if not project.chord_track.mute and project.chord_track.clips:
+        chord_audio = render_chord_track_audio(project, sample_rate)
+        if len(chord_audio):
+            chord_mixed = mix_tracks([(chord_audio * project.chord_track.volume, sample_rate)], sample_rate=sample_rate)
+            chord_mixed = _slice_timeline_mix(chord_mixed, sample_rate, range_seconds)
+            chord_peak = float(np.max(np.abs(chord_mixed))) if chord_mixed.size else 0.0
+            if chord_mixed.size and chord_peak >= 1e-8:
+                chord_name = "00_Chord_Track.wav"
+                used_names.add(chord_name)
+                chord_path = stem_dir / chord_name
+                write_wav(chord_path, chord_mixed, sample_rate, normalize=False)
+                chord_rms = float(np.sqrt(np.mean(np.square(chord_mixed))))
+                manifest["tracks"].append({
+                    "track_id": "chord_track",
+                    "track_name": getattr(project.chord_track, "name", None) or "Chord Track",
+                    "type": "chord",
+                    "file": chord_name,
+                    "peak": chord_peak,
+                    "rms": chord_rms,
+                    "volume": project.chord_track.volume,
+                    "pan": 0.0,
+                    "solo": False,
+                    "mute": project.chord_track.mute,
+                })
     for index, track in enumerate(audible_tracks(project), 1):
         buffers = _track_audio_buffers(project, track, sample_rate)
         mixed = mix_tracks(buffers, sample_rate=sample_rate)

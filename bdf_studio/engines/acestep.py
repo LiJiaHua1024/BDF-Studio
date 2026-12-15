@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import os
@@ -16,10 +17,17 @@ import soundfile as sf
 from bdf_studio.core.audio import resample_audio
 from bdf_studio.core.platform_utils import env_get, utf8_subprocess_env
 
+from .acestep_worker import (
+    ACESTEP_WORKER_BACKEND_ENV,
+    AceStepWorkerManager,
+    AceStepWorkerProtocolError,
+)
 from .base import EngineUnavailable
 from .downloader import external_dir
 from .processes import CancellationToken, run_cancellable
 from .vram import VRAMManager
+
+_DEFAULT_RUN_CANCELLABLE = run_cancellable
 
 logger = logging.getLogger(__name__)
 
@@ -259,10 +267,72 @@ def write_toml(path: Path, data: dict[str, Any]) -> None:
 class ACEStepEngine:
     """Production adapter for the real ACE-Step 1.5 CLI/runtime."""
 
-    def __init__(self, repo_path: Path | None = None, device: str = "auto", vram: VRAMManager | None = None):
+    def __init__(
+        self,
+        repo_path: Path | None = None,
+        device: str = "auto",
+        vram: VRAMManager | None = None,
+        *,
+        idle_timeout_s: float | None = None,
+        warm_worker: bool | None = None,
+    ):
         self.repo = (repo_path or acestep_repo_path()).resolve()
         self.device = device
         self.vram = vram or VRAMManager()
+        self._warm_worker_override = warm_worker
+        self.last_stage_timings_ms: dict[str, float] = {}
+        self._worker = AceStepWorkerManager(self.repo, device=self.device, idle_timeout_s=idle_timeout_s)
+        if hasattr(self.vram, "register_eviction_hook"):
+            self.vram.register_eviction_hook("ace-step-1.5", self.unload_worker)
+
+    def _should_use_warm_worker(self) -> bool:
+        raw_env = str(env_get("BDF_STUDIO_ACESTEP_KEEP_WARM", "") or "").strip().lower()
+        if raw_env in {"0", "false", "off", "no"}:
+            return False
+        if self._warm_worker_override is not None:
+            return bool(self._warm_worker_override)
+        if (env_get(ACESTEP_WORKER_BACKEND_ENV, "") or "").strip():
+            return True
+        if self.device == "cpu":
+            return False
+        return run_cancellable is _DEFAULT_RUN_CANCELLABLE
+
+    def _warm_resident_gb(self, task_type: str) -> float:
+        if not self._should_use_warm_worker() or not self._worker.is_alive():
+            return 0.0
+        loaded_cfg = str(self._worker.status().get("model_config") or "").lower()
+        base_needed = task_type in BASE_MODEL_TASK_TYPES
+        if not loaded_cfg or ("base" in loaded_cfg) == base_needed:
+            return round(ACESTEP_CUDA_ESTIMATED_GB * 0.8, 1)
+        return 0.0
+
+    def _acquire_vram(self, estimated_gb: float, task_type: str):
+        resident_gb = self._warm_resident_gb(task_type)
+        if resident_gb > 0.0:
+            try:
+                sig = inspect.signature(self.vram.acquire)
+                if "already_resident_gb" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                ):
+                    return self.vram.acquire(
+                        "ace-step-1.5",
+                        estimated_gb=estimated_gb,
+                        already_resident_gb=resident_gb,
+                    )
+            except (TypeError, ValueError):
+                pass
+        return self.vram.acquire("ace-step-1.5", estimated_gb=estimated_gb)
+
+    def worker_status(self) -> dict[str, Any]:
+        return {**self._worker.status(), "enabled": self._should_use_warm_worker()}
+
+    def unload_worker(self) -> bool:
+        return self._worker.unload()
+
+    def shutdown(self) -> None:
+        self._worker.unload()
+        if hasattr(self.vram, "unregister_eviction_hook"):
+            self.vram.unregister_eviction_hook("ace-step-1.5")
 
     def _require(self) -> None:
         if not (self.repo / "cli.py").exists() or not (self.repo / "acestep/inference.py").exists():
@@ -308,6 +378,28 @@ class ACEStepEngine:
                     merged[audio_key] = str(Path(str(merged[audio_key])).expanduser().resolve())
             config_path = tmpdir / "generation.json"
             config_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+            if self._should_use_warm_worker():
+                try:
+                    with self._acquire_vram(ACESTEP_CUDA_ESTIMATED_GB, task_type):
+                        if progress:
+                            progress(0.2, "running warm ACE-Step 1.5 worker")
+                        reply = self._worker.request(
+                            {"op": "generate", "config": merged},
+                            cancellation=cancellation,
+                        )
+                    src_wav = Path(str(reply["output_path"]))
+                    if not src_wav.exists():
+                        raise EngineUnavailable("ACE-Step warm worker completed without writing an audio file")
+                    shutil.copy2(src_wav, output_path)
+                    fit_audio_duration(output_path, fit_duration or _target_duration_seconds(merged))
+                    self.last_stage_timings_ms = dict(reply.get("stage_timings_ms") or {})
+                    self._worker.finish_activity()
+                    if progress:
+                        progress(0.9, "finalizing ACE-Step output")
+                    return output_path
+                except AceStepWorkerProtocolError as exc:
+                    logger.warning("ACE-Step warm worker fallback to subprocess (%s)", exc)
+                    self._worker.unload()
             env = utf8_subprocess_env()
             openace_root = Path(__file__).resolve().parents[2]
             env["PYTHONPATH"] = os.pathsep.join(
