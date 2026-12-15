@@ -1,12 +1,12 @@
-# OpenACE 战略路线图与架构演进决策（v0.3 收尾 → v0.4 体验重构 → v0.5 专业 SVS 破局）
+# OpenACE → BDF Studio 战略路线图与架构演进决策（v0.3–v0.5 落地 → v0.6 真机与内核打磨 → Tauri v2 与品牌正式版）
 
-- **文档日期**：2026-12-14
+- **文档日期**：2026-12-15
 - **当前基线**：
-  - `v0.5.0`（OpenUtau DiffSinger ONNX 精准 SVS / 日语前端 / AI Pitch / 真神经表现力 / VoiceMix / 钢琴卷帘音素拖拽 / `.ustx` & `.svp` 互通 + `ACE Music v1 Flash` v2 全场景扩展）已完成实现并通过真实 CHiAKi v1.8.1 CPU 多语种盲听验证（[docs/diffsinger_v05_validation/REPORT.md](diffsinger_v05_validation/REPORT.md)）。
+  - `v0.5.0`（commit `261b15c`，PR #18 已合入 `main` 并打标发布 GitHub Release 三件套，5/5 GitHub Actions CI 全绿）：完成 OpenUtau DiffSinger ONNX 精准 SVS / 日语前端 / AI Pitch / 真神经表现力 / VoiceMix / 钢琴卷帘音素拖拽 / `.ustx` & `.svp` 互通 + `ACE Music v1 Flash` v2 全场景扩展，并通过真实 CHiAKi v1.8.1 CPU 多语种盲听验证（[docs/diffsinger_v05_validation/REPORT.md](diffsinger_v05_validation/REPORT.md)）。
   - `v0.4.0`（Track A `ACE Music v1 Flash` 本地 ABC 曲谱成曲工作流 + Track B `SoulX-Singer` 常驻 GPU 热引擎与默认歌唱体验重构）已通过物理 NVIDIA Tesla T4 实机验证与多模态盲听确认（[docs/gpu_v04_validation/REPORT.md](gpu_v04_validation/REPORT.md)）。
   - `v0.3.0`（`M1–M6` 全量里程碑：原生桌面化、发音/和声/快捷键、Bus/Freeze/响度/对象吸附、Video 变换与 MV 模板、VST3/AU 托管、外部 DAW 交接与 MIDI Clock、以及 60+ 项可靠性与严格 Schema 加固）已完成收尾并合入 `main`。
   - 前置基线 `v0.2.1`（commit `acab38c`）已覆盖 Windows DWM 深色标题栏及 Windows 一键安装器环境/NumPy ABI 修复。
-- **规范状态**：本文档 `docs/ROADMAP.md` 为 OpenACE 仓库内唯一权威战略路线图。
+- **规范状态**：本文档 `docs/ROADMAP.md` 为仓内唯一权威战略路线图与决策持久化文档（防止长会话上下文压缩丢失架构决议，并在 `OpenACE → BDF Studio` 品牌过渡期间持续作为单一事实来源）。
 
 ---
 
@@ -178,5 +178,75 @@
 
 ---
 
-## 5. 推进顺序建议
-- `v0.3.0`（已完成）→ `v0.4.0`（已完成 Flash + SoulX 热引擎）→ **`v0.5.0`（已完成 DiffSinger ONNX + 日语 + VoiceMix + 音素拖拽 + Flash v2）**。
+### Phase 3：`v0.6.0`（Windows 真机排雷、DiffSinger 开箱提速与核心听感闭环）
+
+> **定位**：承接 `v0.5.0` 全新引擎底座，在发布独立品牌正式版前集中补齐“真实普通用户开箱即用、Windows 真机跟手性、DiffSinger GPU 秒级交互与高级调教闭环”。
+
+#### 协作分工纪律（Devin Cloud 只读 QA vs. 高能力主线集中修复）
+1. **Devin Cloud（Low Reasoning Effort，免费 Windows 主机 / 可选 GPU）→ 专职 7×24 只读黑盒真机用户 QA / 体验猎手**：
+   - 不让低推理档在主干做大范围架构或 UI 改写，避免引入低质量耦合补丁；
+   - 使命：站在零音乐工程背景的小白创作者视角，在真实 Windows 桌面环境下完整点击操作“安装启动 → 导入/下载声库 → 新建工程画音符 → 填词调音 → 混音播放 → 导出/Undo/切换窗口”，产出带**桌面截图、前端 Console / 网络日志、后端日志、实录/导出 WAV 与“相对官方 ACE Studio 真实差距/摩擦清单”**的 QA 报告。
+2. **本机主 Agent（或本机高档位 Devin SWE-2.1 Max + 主 Agent Review）→ 汇总根因集中根治**：
+   - 主 Agent 在 Linux 主机同步推进不依赖 Windows 的核心能力升级；Devin Cloud QA 报告汇总回流后，由高能力模型按根因一次性修复、补回归测试并干净合入。
+
+#### Track 3A：DiffSinger 开箱体验、GPU 提速与高阶调教补全
+1. **软件内合规开源 DiffSinger 声库 & 声码器一键目录/拉取器**：
+   - 严禁随 git 或安装包打包权重；在软件内构建清晰分类、标明开源许可证（如 CC-BY / MIT / Apache 社区声库如 CHiAKi 及兼容 `nsf_hifigan` vocoder）的一键目录与下载校验器，彻底消灭用户手动满网找压缩包和声码器配对的门槛。
+2. **ONNX Runtime GPU 加速（`CUDA` / Windows `DirectML`）**：
+   - 在 `openace/engines/diffsinger.py` 按运行平台接入 `CUDAExecutionProvider`（Linux/Windows NVIDIA）与 `DmlExecutionProvider`（Windows DirectML，广泛兼容 AMD / Intel / NVIDIA 消费级显卡），并纳入 `VRAMManager` 互斥调度；目标将 2 小节交互渲染耗时从纯 CPU 约 `6.3 s` 压降至 **`< 1–2 s`**。
+3. **AI Pitch 升级为可编辑/可落盘工作流 + `Modulation (5)` 联动**：
+   - 将当前仅作虚线参考层的 `Predict AI Pitch` 升级为支持**一键落盘（Bake）到可编辑音高曲线**与选区局部重算，并让 `openace/core/models.py` 中的 `pitch_modulation`（`Modulation (5)`）能够直接缩放 DiffSinger AI Pitch 预测曲线的起伏幅度（不仅限于确定性颤音）。
+4. **`Gender`（声道/共振峰偏移）与可选 `velocity` 神经通道接通**：
+   - 解锁 `openace/engines/diffsinger.py` 中当前固定归零的 `"gender"`（`np.zeros((1, total_frames))`）及声库声明支持的其他条件张量，完整接通前端表现力曲线、双端渲染指纹、REST/CLI/MCP 与缓存键。
+5. **真实开源多说话人 DiffSinger 声库 VoiceMix 盲听验收**：
+   - 补齐 `v0.5.0` 的缺口（`v0.5.0` 使用单说话人 CHiAKi v1.8.1，多说话人 `spk_embed` 凸组合由合成 ONNX 桩单测验证）：在真实多说话人开源 DiffSinger 声库上跑通跨说话人插值混声并经多模态亲自试听确认音色自然过渡与音准稳定。
+
+#### Track 3B：`ACE Music v1 Flash` v2 物理 GPU 实机闭环校验
+- 在真实 GPU 环境基于 `acemusic service start --staged` 实测 `v0.5.0` Stage 1 新增的四大工作流：**Video Composer 配乐（`≤ 600 s`）**、**Music Enhancer / Cover 风格重编**、**`abc_prefix` 局部重绘**、以及 **`Flash → Demucs → Vocal-to-MIDI` 闭环**，排查真实守护进程协议细节与长音频边界问题。
+
+#### Track 3C：Windows 真机跟手性排雷与默认听感底线补齐
+1. **Windows 真机跟手性与交互摩擦集中清零**：
+   - 重点消化 Devin Cloud Windows QA 发现的问题：中文输入法（IME）歌词录入、弹窗/浮层点击外部区域自动关闭的跟手性、输入框焦点与钢琴卷帘快捷键冲突、多弹窗与高分屏 DPI 缩放一致性、中文/空格路径兼容、错误提示由开发报错语重写为可执行的用户提示。
+2. **开箱默认听感底线补齐**：
+   - **SoulX 默认人声底库升级**：替换/增补自 `v0.4.0` 顺延的 `openace/resources/premade_voices/soulx_demo_zh_prompt.mp3`（85 KB、`-27.4 dB` 有损 MP3），引入许可清晰的至少 1 男 1 女无损干声 WAV；
+   - **伴奏/和弦试听底线升级**：引入轻量开源 General MIDI SoundFont（`.sf2`）按需/自动拉取与 FluidSynth 配置引导，显著改善 MIDI 与和弦轨默认播放/导出音色（避免 Windows 无 SoundFont 时退回塑料感极强的三角波默认合成；历史遗留 TensorFlow `MIDI-DDSP` 受 Python 3.12+ 阻断，维持明确的可选/弃用边界）。
+
+---
+
+### Phase 4：`BDF Studio` 独立品牌重塑、版权合规清洗与 `Tauri v2` 零黑框桌面正式版（`v0.7.0` / `v1.0.0-rc`）
+
+> **核心目标**：让产品从“开发者向 OpenACE 工具包”彻底蜕变为**非程序员音乐创作者双击桌面图标就能用的独立商业级免费开源桌面软件 `BDF Studio`**——既解决视觉与文案合规问题，也用原生安装包和零黑框体验消除用户装机恐惧。
+
+#### Track 4A：桌面壳正式由过渡期 `pywebview` 升级至 `Tauri v2` + 彻底消灭 `start.bat` 黑框刷屏
+1. **现状核实**：
+   - 截至 `v0.5.0`，桌面端仍运行在过渡期 `pywebview`（`openace/desktop.py`、`pyproject.toml` 声明 `desktop = ["pywebview>=6.2"]`）与 `start.bat` 启动流程上，存在 Windows 顶部原生白条残影，以及用户双击后弹出大块黑框疯狂滚动底层安装/下载日志（极像病毒或黑客界面、普通用户看不懂且易中断）的严重体验问题。
+2. **目标架构（`Tauri v2` + 静默 Python Sidecar + 保留 `--web` 模式）**：
+   - 桌面壳升级为 **`Tauri v2`（Rust 原生壳 + 系统原生 WebView2 + 静默管理本地 Python FastAPI Sidecar 子进程）**，同时完整保留 `--web` 浏览器与远程 Linux GPU 服务器部署形态；
+   - React / Vite 前端业务界面几乎 **0% 重写**：当前桌面桥接已集中收口在 `frontend/src/desktopBridge.ts`（约 10 处 `window.pywebview?.api` 调用），仅需在桥接层平滑切换为 Tauri `invoke` 即可完成迁移。
+3. **零黑框原生启动页与图形化初始化向导**：
+   - 双击 `BDF Studio.exe` 秒开深色无白边原生启动页（Splash）与面向创作者的图形化初始化进度条（如“正在准备音频组件 35%…”）；所有底层 pip / 模型输出重定向至静默日志文件并在“查看技术日志”折叠面板按需展开，**全流程绝不弹出任何 CMD 黑框**。
+4. **标准 Windows 安装包（GitHub Actions `windows-latest` 自动化产出）**：
+   - 由 CI 自动打包生成 **`BDFStudio-Setup-x64.exe`（NSIS）**（及可选 `.msi`），内嵌独立便携 Python 运行时 + 预装纯 CPU 核心依赖（`onnxruntime`、`scipy` 等）+ 便携 FFmpeg，内置 `BDF Studio` 专属图标、开始菜单/桌面快捷方式、系统卸载器与 `.ustx`/`.svp`/工程文件双击关联——用户电脑**无需预装 Python、无需预装 Node.js、无黑框直接运行**；GB 级 GPU 推理引擎与声库仍通过软件内图形管理器按需下载。
+
+#### Track 4B：品牌更名 `OpenACE` → `BDF Studio` 与全面版权/商标合规清洗（保持现有布局不变）
+1. **品牌与资产全面切换（等待用户定稿 `BDF Studio` Icon 后完成最终替换，框架可先行）**：
+   - 对外产品名称、窗口标题、安装器信息、菜单与文档统一切换为 **`BDF Studio`**；工程读取端保持对历史 OpenACE 工程 JSON 与浏览器 `localStorage` 键名的向后兼容。
+2. **独立配色重塑（保持高效 DAW 布局不变）**：
+   - 以 `frontend/src/styles/tokens.css`（当前 `--oa-bg-canvas: #111214`、`--oa-accent: #5274ff`）、Canvas 硬编码绘色与 Tauri 原生窗口栏色值为统一收口点，基于用户准备中的 `BDF Studio` 专属 Icon 配色重新设计独立识别度视觉主题，避免与 ACE Studio 2.0 钴蓝紫暗色方案视觉撞车。
+3. **相似命名与“开发内部免责体”文案全面清洗**：
+   - 重命名 `frontend/src/components/MixerPanel.tsx` 中与商业软件/插件高相似的内置效果器显示名（如 `Little Reverb`、`Little Compressor`、`Little De-Esser` / `Little Limiter`）为 `BDF Studio` 原创效果器命名（保留底层工程 JSON `type` 标识符以兼容历史工程文件）；
+   - 全面改写 `frontend/src/components/{RenderPanel,TrackList,MixerPanel,TransportBar,VideoMonitor}.tsx` 等文件中散落的多处 `"ACE does not document..."` / `"not ACE Studio proprietary..."` 开发者内部对比免责提示，统一清洗为自然、自信、直接指导音乐创作的中英文产品文案（算法口径与兼容说明仅保留在开发文档中）；
+   - 新增独立清晰的“第三方开源引擎与许可致谢”界面，规范标注 `SoulX-Singer`、`ACE-Step`、`ACE Music v1 Flash`、`OpenUtau DiffSinger`、`Piper`、`Demucs` 等上游开源项目与授权边界。
+
+---
+
+## 5. 推进顺序与当前并行分工
+- **演进主线**：
+  `v0.3.0`（已完成）→ `v0.4.0`（已完成 Flash + SoulX 热引擎）→ `v0.5.0`（已完成 DiffSinger ONNX + 日语 + VoiceMix + 音素拖拽 + Flash v2）→ **Phase 3（`v0.6.0`：Windows 真机 QA 并行内核/DiffSinger 开箱补齐与集中排雷）** → **Phase 4（`BDF Studio` 品牌合规重塑 + `Tauri v2` 零黑框标准安装版发布）**。
+- **当前无冲突并行工作矩阵（无需等新 Icon 即可立即开工）**：
+
+| 并行执行方 | 当前职责 | 产出物 / 改动边界 | 与其他轨道关系 |
+|---|---|---|---|
+| **Devin Cloud**（Windows 主机 / Low Effort） | 只读黑盒真机用户 QA & ACE Studio 体验差距排查 | QA 报告（截图 / Console & 后端日志 / 实录音频 / 问题分级清单），**不直接大改主干代码** | 零代码写冲突，报告汇总后交高能力模型统一修 |
+| **主 Agent — Track A**（本机 Linux / 独立分支） | Phase 3 DiffSinger 开箱目录下载器、AI Pitch 落盘与 `Modulation (5)` 联动、`Gender` 神经通道、ONNX CUDA/DirectML 适配、真实开源多说话人 VoiceMix 盲听验收 | `openace/`、`frontend/src/`（音高/表情/声库目录）、后端与单测 | 与 Devin 只读 QA 完全并行、与 Icon 解耦 |
+| **主 Agent — Track B**（本机 Linux / 独立分支，可接续或并行） | Phase 4 前置底座：`Tauri v2` 桌面壳骨架与 Sidecar 管理、`frontend/src/desktopBridge.ts` 抽象切换、GitHub Actions NSIS 安装流水线，以及 UI“内部免责体”与 `Little *` 文案预清洗 | `src-tauri/`、`desktopBridge.ts`、CI 打包脚本、UI 文案/i18n | 先用临时占位图标跑通安装包，待 `BDF Studio` Icon 与配色定稿一键换装 |
