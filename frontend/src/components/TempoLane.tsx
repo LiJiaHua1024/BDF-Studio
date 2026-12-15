@@ -250,8 +250,11 @@ export default function TempoLane(props: Props) {
 
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Tempo'), 7, 12)
-      ctx.fillStyle = '#6c7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(`${props.project.bpm.toFixed(0)} BPM`, 7, 22)
+      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Tempo'), 5, 13)
+      ctx.save()
+      ctx.fillStyle = '#6c7280'; ctx.font = '500 8.5px Inter, system-ui, sans-serif'; ctx.textAlign = 'right'
+      ctx.fillText(props.project.bpm.toFixed(0), LABEL_WIDTH - 5, 13)
+      ctx.restore()
       ctx.restore()
     }
     draw()
@@ -619,7 +622,7 @@ export default function TempoLane(props: Props) {
         return px >= LABEL_WIDTH ? <div className="global-lane-playhead" style={{ transform: `translateX(${px}px)` }} aria-hidden="true" /> : null
       })()}
       <div className="tempo-track-controls">
-        <button className={brushActive ? 'active' : ''} title={t('Tempo Brush — draw fine-grained tempo points')} aria-label={t('Tempo Brush')} onClick={() => setBrushActive(active => !active)}><PitchCurveIcon size={12} /></button>
+        <button className={brushActive ? 'active' : ''} title={t('Tempo Brush — draw fine-grained tempo points')} aria-label={t('Tempo Brush')} onClick={() => setBrushActive(active => !active)}><PitchCurveIcon size={10} /></button>
         <button ref={rangeToggleRef} title={t('Tempo display range')} aria-label={t('Tempo display range')} onClick={() => setRangeOpen(open => !open)}>{Math.round(minimum)}-{Math.round(maximum)}</button>
       </div>
       {rangeOpen && (

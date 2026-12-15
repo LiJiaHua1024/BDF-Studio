@@ -927,7 +927,8 @@ export default function PianoRoll(props: Props) {
           ctx.lineWidth = 1
           ctx.fillStyle = props.loopEnabled ? '#a8eaff' : '#6ba9bd'
           ctx.font = '9px Inter, sans-serif'
-          ctx.fillText(props.loopEnabled ? t('loop') : t('loop off'), Math.max(KEY_WIDTH + 4, sx + 4), 12)
+          const loopLabelX = Math.abs(sx - KEY_WIDTH) < 18 ? KEY_WIDTH + 18 : Math.max(KEY_WIDTH + 18, sx + 4)
+          ctx.fillText(props.loopEnabled ? t('loop') : t('loop off'), loopLabelX, 11)
         }
       }
 

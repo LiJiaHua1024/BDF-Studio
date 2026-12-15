@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Copy, Cpu, Download, FileText, Film, FolderOpen, HardDrive, RefreshCw, Square, Terminal, Zap } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
+import { DawCheckbox } from './daw'
 import type { BootstrapInstallState, FlashStatus, RuntimeDiagnostics, RuntimeLogTail, RuntimeModelStatus, SoulxWorkerStatus, SystemUpdateCheckState } from '../types'
 
 interface Props {
@@ -355,15 +356,13 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
         <div className="sys-install-desc">
           {t('Install AI engines directly from the interface—no terminal commands needed.')}
         </div>
-        <label className="sys-install-mirror-toggle">
-          <input
-            type="checkbox"
-            checked={useChinaMirror}
-            disabled={installRunning}
-            onChange={event => setUseChinaMirror(event.target.checked)}
-          />
-          <span>{t('Use China mirror (HF-Mirror + Tsinghua PyPI)')}</span>
-        </label>
+        <DawCheckbox
+          className="sys-install-mirror-toggle"
+          checked={useChinaMirror}
+          disabled={installRunning}
+          onChange={setUseChinaMirror}
+          label={t('Use China mirror (HF-Mirror + Tsinghua PyPI)')}
+        />
         <div className="sys-install-actions">
           <button
             type="button"

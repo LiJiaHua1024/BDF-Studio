@@ -2102,7 +2102,7 @@ function RenderPanel(props: Props) {
                       )}
                     </>
                   )}
-                  <div className="voice-actions">
+                  <div className="voice-actions ds-voice-actions">
                     <button
                       type="button"
                       disabled={dsBusy === 'import'}
@@ -2141,14 +2141,11 @@ function RenderPanel(props: Props) {
                     <div className="ds-voicemix-box">
                       <div className="ds-voicemix-header">
                         <span className="field-label">{t('Open DiffSinger Catalog (One-Click)')}</span>
-                        <label className="export-toggle">
-                          <input
-                            type="checkbox"
-                            checked={dsCatalogMirror}
-                            onChange={e => setDsCatalogMirror(e.target.checked)}
-                          />
-                          <span>{t('Mirror')}</span>
-                        </label>
+                        <DawCheckbox
+                          checked={dsCatalogMirror}
+                          onChange={setDsCatalogMirror}
+                          label={t('Mirror')}
+                        />
                       </div>
                       {dsCatalog.filter(item => item.category === 'diffsinger_voicebank' || !item.installed).slice(0, 3).map(item => {
                         const jobState = item.job?.state || 'idle'

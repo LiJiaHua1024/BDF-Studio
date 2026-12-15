@@ -2074,6 +2074,27 @@
   gap: 6px;
 }
 
+.ds-voicemix-header .oa-checkbox {
+  flex: none;
+  margin: 0;
+  font-size: 10px;
+}
+
+.voice-actions.ds-voice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.voice-actions.ds-voice-actions button {
+  flex: 1 1 auto;
+  min-height: 26px;
+  height: auto;
+  padding: 4px 8px;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
 .ds-voicemix-actions {
   display: inline-flex;
   align-items: center;
