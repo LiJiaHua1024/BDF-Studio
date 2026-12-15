@@ -46,6 +46,7 @@ class CatalogItem:
     recommended_vocoder_id: str = ""
     notes: str = ""
     notes_zh: str = ""
+    match_tokens: tuple[str, ...] = ()
 
     def to_dict(self, *, installed: bool = False, install_path: str = "", status: dict[str, Any] | None = None) -> dict[str, Any]:
         return {
@@ -87,8 +88,66 @@ DIFFSINGER_CATALOG: tuple[CatalogItem, ...] = (
         license_url="https://chiaki.ch/en/character/chiaki#chiaki-terms",
         languages=("ja", "zh", "en", "yue", "ko", "es", "fr", "de"),
         recommended_vocoder_id="chiaki_vocoder_2026_12_1",
-        notes="Multilingual OpenUtau DiffSinger ONNX bank with neural breathiness, tension, and gender/formant conditioning.",
-        notes_zh="支持中/日/英/粤等多语种的高清棚录风格 OpenUtau DiffSinger ONNX 声库，内置真神经气声、张力与共振峰调节通道。",
+        notes="Multilingual OpenUtau DiffSinger ONNX female bank with neural breathiness, tension, and gender/formant conditioning.",
+        notes_zh="支持中/日/英/粤等多语种的高清棚录女声 DiffSinger ONNX 声库，内置真神经气声、张力与共振峰调节通道。",
+        match_tokens=("chiaki", "chiakiv181"),
+    ),
+    CatalogItem(
+        id="qixuan_v270",
+        category="diffsinger_voicebank",
+        name="Qixuan v2.7.0 (Mandarin Bright Female)",
+        name_zh="绮萱 Qixuan v2.7.0（中文清亮女声）",
+        version="2.7.0",
+        size_bytes=420_707_627,
+        url="https://github.com/yqzhishen/qixuan-diffsinger/releases/download/v2.7.0/Qixuan_v2.7.0_DiffSinger_OpenUtau.zip",
+        mirror_url="",
+        sha256="fe8ee7c95883d327a2b7facbbe832a7a53e1344918dc791ca83fc23b08034110",
+        filename="Qixuan_v2.7.0_DiffSinger_OpenUtau.zip",
+        license="Qixuan Terms of Use (Free Creator & Commercial w/ Attribution)",
+        license_url="https://github.com/yqzhishen/qixuan-diffsinger/blob/main/terms_of_use/Terms_of_Use.zh-CN.md",
+        languages=("zh", "ja", "en"),
+        recommended_vocoder_id="openvpi_pc_nsf_hifigan_2025_02",
+        notes="Widely loved Mandarin-first bright young female DiffSinger ONNX bank with neural Air, Falsetto, Gender, and AI Pitch.",
+        notes_zh="口碑极佳的中文清亮甜美女声 DiffSinger 声库，支持中/日/英三语及真神经气声、假声、性别偏移与 AI 音高。",
+        match_tokens=("qixuan", "绮萱"),
+    ),
+    CatalogItem(
+        id="keiro_v170",
+        category="diffsinger_voicebank",
+        name="Keiro Revenant v170 (Male · 10-Speaker VoiceMix)",
+        name_zh="Keiro Revenant v170（男声 · 10音色 VoiceMix · 自带声码器）",
+        version="170",
+        size_bytes=433_349_930,
+        url="https://github.com/lunaiproject/lunai_singers/releases/download/170/Keiro_Revenant_v170.zip",
+        mirror_url="",
+        sha256="a939d699d7d21cf4668a025224eee84cbe201da232968721c38bb6903f51d6cd",
+        filename="Keiro_Revenant_v170.zip",
+        license="LUNAI Project Terms of Use (Non-Commercial Free w/ Credit)",
+        license_url="https://github.com/lunaiproject/lunai_singers",
+        languages=("ru", "en", "ja", "zh", "ko", "de", "fr", "es", "it", "pt", "pl", "uk", "ar", "th"),
+        recommended_vocoder_id="",
+        notes="Multilingual male DiffSinger ONNX voicebank with 10 blendable speaker styles (standard/solid/mellow/whisper/growl) and bundled TGM HiFiGAN vocoder.",
+        notes_zh="支持中/英/日/俄等 14 语种的多说话人男声 DiffSinger 声库，内置 10 种音色可做 VoiceMix 混声，并自带声码器。",
+        match_tokens=("keiro", "keirorevenant"),
+    ),
+    CatalogItem(
+        id="nishiren_v21",
+        category="diffsinger_voicebank",
+        name="Nishiren DS v2.1 (Contralto · 7-Speaker VoiceMix)",
+        name_zh="Nishiren DS v2.1（女中音 · 7音色 VoiceMix · 自带声码器）",
+        version="2.1",
+        size_bytes=623_822_790,
+        url="https://github.com/Gardanana/Nishiren-AI-Diffsinger/releases/download/v2.1/Nishiren.Diffsinger.v2.1.zip",
+        mirror_url="",
+        sha256="138baf89820fc9084fc8b2313cb80b3f6ab0974009e2b3638646d7036f73a5c7",
+        filename="Nishiren.Diffsinger.v2.1.zip",
+        license="Nishiren Terms of Service (Non-Commercial Free w/ Attribution)",
+        license_url="https://github.com/Gardanana/Nishiren-AI-Diffsinger/blob/main/terms-of-service.md",
+        languages=("en", "ja", "zh", "ko", "es", "fr", "de", "it", "pt", "ru", "th", "id", "fil"),
+        recommended_vocoder_id="",
+        notes="Expressive contralto DiffSinger ONNX voicebank with 7 blendable vocal modes (Standard/Sweet/Soft/Power/Emotional/Screamo/2P) and bundled PC-HiFiGAN vocoder.",
+        notes_zh="表现力丰富的女中音/少年音 DiffSinger 声库，含 7 种可混合音色（Standard/Power/Soft/Sweet 等）并自带声码器。",
+        match_tokens=("nishiren",),
     ),
     CatalogItem(
         id="chiaki_vocoder_2026_12_1",
@@ -96,16 +155,17 @@ DIFFSINGER_CATALOG: tuple[CatalogItem, ...] = (
         name="CHiAKi NSF-HiFiGAN Vocoder",
         name_zh="CHiAKi 专用 NSF-HiFiGAN 声码器",
         version="2026.12.1",
-        size_bytes=52_800_000,
+        size_bytes=52_661_227,
         url="https://github.com/chiakich/chiaki-vocoder/releases/download/v2026.12.1/chiaki_vocoder_2026.12.1.oudep",
         mirror_url="",
-        sha256="",
+        sha256="1dbaa89352dc8438522d041c3b48a8b0f4c1e759e48eac71620534f01ca93263",
         filename="chiaki_vocoder_2026.12.1.oudep",
-        license="OpenVPI / Community Vocoder License",
+        license="Apache-2.0",
         license_url="https://github.com/chiakich/chiaki-vocoder",
         languages=(),
-        notes="44.1 kHz / 512-hop / 128-mel vocoder matching CHiAKi v1.8.1.",
-        notes_zh="匹配 CHiAKi v1.8.1 的 44.1 kHz / 128-mel 高保真歌声声码器。",
+        notes="44.1 kHz / 512-hop / 128-mel Apache-2.0 vocoder matching CHiAKi v1.8.1.",
+        notes_zh="匹配 CHiAKi v1.8.1 的 Apache-2.0 44.1 kHz / 128-mel 高保真歌声声码器。",
+        match_tokens=("chiakivocoder",),
     ),
     CatalogItem(
         id="openvpi_pc_nsf_hifigan_2025_02",
@@ -116,13 +176,14 @@ DIFFSINGER_CATALOG: tuple[CatalogItem, ...] = (
         size_bytes=52_760_610,
         url="https://github.com/openvpi/vocoders/releases/download/pc-nsf-hifigan-44.1k-hop512-128bin-2025.02/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.oudep",
         mirror_url="",
-        sha256="",
+        sha256="ba7d43142d41f6900c8264b5662ca7125a50feb8760bb8b9615c61a8f5e6902e",
         filename="pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.oudep",
-        license="Apache-2.0",
-        license_url="https://github.com/openvpi/vocoders",
+        license="CC BY-NC-SA 4.0",
+        license_url="https://github.com/openvpi/vocoders/releases/tag/pc-nsf-hifigan-44.1k-hop512-128bin-2025.02",
         languages=(),
-        notes="Pitch-controllable 44.1 kHz universal NSF-HiFiGAN dependency (.oudep).",
-        notes_zh="Apache-2.0 协议的 44.1 kHz 通用变调可控 NSF-HiFiGAN 声码器（适配多数 OpenUtau 声库）。",
+        notes="Pitch-controllable 44.1 kHz universal NSF-HiFiGAN dependency (.oudep, CC BY-NC-SA 4.0).",
+        notes_zh="CC BY-NC-SA 4.0 协议的 44.1 kHz 通用变调可控 NSF-HiFiGAN 声码器（适配绮萱等 OpenUtau 声库）。",
+        match_tokens=("pcnsfhifigan",),
     ),
     CatalogItem(
         id="openvpi_nsf_hifigan_2024_02",
@@ -133,13 +194,14 @@ DIFFSINGER_CATALOG: tuple[CatalogItem, ...] = (
         size_bytes=52_893_206,
         url="https://github.com/openvpi/vocoders/releases/download/nsf-hifigan-44.1k-hop512-128bin-2024.02/nsf_hifigan_44.1k_hop512_128bin_2024.02.oudep",
         mirror_url="",
-        sha256="",
+        sha256="ab949b2a6a85dd638888d03d8e9566fab5bffe18cc5377ec32a8d264d92feee2",
         filename="nsf_hifigan_44.1k_hop512_128bin_2024.02.oudep",
-        license="Apache-2.0",
-        license_url="https://github.com/openvpi/vocoders",
+        license="CC BY-NC-SA 4.0",
+        license_url="https://github.com/openvpi/vocoders/releases/tag/nsf-hifigan-44.1k-hop512-128bin-2024.02",
         languages=(),
-        notes="Classic 44.1 kHz / 128-bin NSF-HiFiGAN vocoder for legacy OpenUtau banks.",
-        notes_zh="Apache-2.0 协议的经典 44.1 kHz NSF-HiFiGAN 声码器（兼容传统 OpenUtau 声库）。",
+        notes="Classic 44.1 kHz / 128-bin NSF-HiFiGAN vocoder for legacy OpenUtau banks (CC BY-NC-SA 4.0).",
+        notes_zh="CC BY-NC-SA 4.0 协议的经典 44.1 kHz NSF-HiFiGAN 声码器（兼容传统 OpenUtau 声库）。",
+        match_tokens=("nsfhifigan441khop512128bin202402", "nsfhifigan2024"),
     ),
 )
 
@@ -153,7 +215,7 @@ SOUNDFONT_CATALOG: tuple[CatalogItem, ...] = (
         size_bytes=31_281_186,
         url="https://raw.githubusercontent.com/ROCKNIX/generaluser-gs/main/GeneralUser%20GS%20v1.471.sf2",
         mirror_url="",
-        sha256="",
+        sha256="f45b6b4a68b6bf3d792fcbb6d7de24dc701a0f89c5900a21ef3aaece993b839a",
         filename="GeneralUser_GS.sf2",
         license="GeneralUser GS License v2.0",
         license_url="https://schristiancollins.com/generaluser.php",
@@ -169,7 +231,7 @@ SOUNDFONT_CATALOG: tuple[CatalogItem, ...] = (
         size_bytes=148_398_306,
         url="https://github.com/pianobooster/fluid-soundfont/releases/download/v3.1/FluidR3_GM.sf2",
         mirror_url="",
-        sha256="",
+        sha256="74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0",
         filename="FluidR3_GM.sf2",
         license="MIT",
         license_url="https://github.com/pianobooster/fluid-soundfont",
@@ -208,7 +270,7 @@ def _default_stream_download(
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "BDFStudio-CatalogInstaller/1.0 (+https://github.com/LiJiaHua1024/OpenACE)",
+            "User-Agent": "BDFStudio-CatalogInstaller/1.0 (+https://github.com/LiJiaHua1024/BDF-Studio)",
         },
     )
     dest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -292,16 +354,22 @@ class CatalogInstaller:
             entry.updated_at = time.time()
 
     def _is_diffsinger_installed(self, item: CatalogItem) -> tuple[bool, str]:
-        stem = Path(item.filename or item.id).stem.lower()
-        name_l = item.name.lower()
+        def _norm(value: str) -> str:
+            return "".join(ch for ch in str(value or "").lower() if ch.isalnum())
+
+        stem = Path(item.filename or item.id).stem
+        tokens = tuple(dict.fromkeys(t for t in (_norm(item.id), _norm(stem), *(_norm(x) for x in item.match_tokens)) if t))
         if item.category == "diffsinger_voicebank":
             for vb in self.diffsinger_library.list_voicebanks():
-                if item.id in vb.id.lower() or stem in vb.name.lower() or "chiaki" in name_l and "chiaki" in vb.name.lower():
+                hay = f"{vb.id} {vb.name} {vb.root_dir}"
+                hay_norm = _norm(hay)
+                hay_low = hay.lower()
+                if any((tok in hay_norm) or (tok in hay_low) for tok in tokens):
                     return True, vb.root_dir
         elif item.category == "diffsinger_vocoder":
             for voc in self.diffsinger_library.list_vocoders():
-                voc_key = f"{voc.id} {voc.name} {voc.root_dir}".lower()
-                if item.id.replace("_", "") in voc_key.replace("_", "").replace("-", "") or stem.replace("_", "").replace("-", "") in voc_key.replace("_", "").replace("-", ""):
+                voc_norm = _norm(f"{voc.id} {voc.name} {voc.root_dir}")
+                if any(tok in voc_norm for tok in tokens):
                     return True, voc.root_dir
         return False, ""
 

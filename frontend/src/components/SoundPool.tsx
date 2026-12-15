@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { Project, SoundPoolEntry } from '../types'
 import { useI18n } from '../i18n'
+import { isImeComposing } from '../shortcuts'
 
 interface Props {
   project: Project
@@ -120,8 +121,9 @@ export default function SoundPool(props: Props) {
                   onChange={event => setRenameValue(event.target.value)}
                   onBlur={() => void commitRename(entry)}
                   onKeyDown={event => {
+                    if (isImeComposing(event)) return
                     if (event.key === 'Enter') void commitRename(entry)
-                    if (event.key === 'Escape') setRenamingId('')
+                    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRenamingId('') }
                   }}
                 />
               ) : (

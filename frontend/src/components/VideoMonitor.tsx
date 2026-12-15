@@ -7,6 +7,7 @@ import { api, renderFileUrl } from '../api'
 import { videoClipTiming, videoPictureTransform, videoTrack, videoVisualAlphaAt } from '../video'
 import VideoPictureControls from './VideoPictureControls'
 import { DawCheckbox, DawSelect } from './daw'
+import { isImeComposing } from '../shortcuts'
 
 interface VideoComposerMessage {
   id: string
@@ -278,7 +279,7 @@ export default function VideoMonitor(props: Props) {
             })}
           </div>
           <textarea className="video-composer-prompt" placeholder={t('Describe mood, timing, style, or events for a music cue…')} value={prompt} onChange={event => setPrompt(event.target.value)} onKeyDown={event => {
-            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') void generateMusic()
+            if (!isImeComposing(event) && (event.ctrlKey || event.metaKey) && event.key === 'Enter') void generateMusic()
           }} />
           <div className="video-composer-actions">
             <button type="button" className="video-composer-generate" disabled={!prompt.trim() || busy} onClick={() => void generateMusic()}>{busy ? t('Analyzing…') : t('Generate music cue')}</button>

@@ -203,7 +203,29 @@ export function normalizedBindings(id: string, overrideMap: Overrides = override
   return shortcutBindings(id, overrideMap).map(binding => normalizeChord(binding)).filter((binding): binding is string => Boolean(binding))
 }
 
+export interface ImeKeyboardEventLike {
+  isComposing?: boolean
+  key?: string
+  keyCode?: number
+  nativeEvent?: {
+    isComposing?: boolean
+    keyCode?: number
+  }
+}
+
+export function isImeComposing(event: ImeKeyboardEventLike | null | undefined): boolean {
+  if (!event) return false
+  return Boolean(
+    event.isComposing
+    || event.nativeEvent?.isComposing
+    || event.key === 'Process'
+    || event.keyCode === 229
+    || event.nativeEvent?.keyCode === 229,
+  )
+}
+
 export function matchesShortcut(event: KeyboardEvent, id: string): boolean {
+  if (isImeComposing(event)) return false
   const chord = chordFromEvent(event)
   if (!chord) return false
   return normalizedBindings(id).includes(chord)

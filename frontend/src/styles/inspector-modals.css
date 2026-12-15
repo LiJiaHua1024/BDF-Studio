@@ -2067,6 +2067,14 @@
   border-top: 1px solid var(--bdf-border-subtle);
 }
 
+.ds-catalog-list {
+  display: grid;
+  gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
 .ds-voicemix-header {
   display: flex;
   align-items: center;

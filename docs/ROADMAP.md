@@ -190,33 +190,34 @@
 2. **本机主 Agent（或本机高档位 Devin SWE-2.1 Max + 主 Agent Review）→ 汇总根因集中根治**：
    - 主 Agent 在 Linux 主机同步推进不依赖 Windows 的核心能力升级；Devin Cloud QA 报告汇总回流后，由高能力模型按根因一次性修复、补回归测试并干净合入。
 
-#### Track 3A：DiffSinger 开箱体验、GPU 提速与高阶调教补全（已在 `feat/phase3-phase4-bdf-studio-tauri` 落地，待真机/GPU 深化）
+#### Track 3A：DiffSinger 开箱体验、GPU 提速与高阶调教补全（已合入 `main`，待 GPU/Devin QA 继续深化）
 1. **[DONE] 软件内合规开源 DiffSinger 声库 & 声码器一键目录/拉取器**（`bdf_studio/core/open_catalog.py`、`Studio Setup UI`、REST/CLI/MCP，仅存用户数据目录、严格校验 HTTPS / SHA-256，绝不随 git 打包）。
 2. **[DONE / 待真机 CUDA·DirectML 实测] ONNX Runtime GPU 加速（`CUDA` / Windows `DirectML`）**：已在 `bdf_studio/engines/diffsinger.py` 接入 `CUDAExecutionProvider` 与 Windows `DmlExecutionProvider`，纳入 `VRAMManager` 互斥并自动回退 CPU（本机无 GPU，已在 Windows/Linux CI 与 CPU 验证回退；真实消费级显卡耗时待 Devin/真机验证）。
 3. **[DONE] AI Pitch 升级为可编辑/可落盘工作流 + `Modulation (5)` 联动**：已实现一键落盘 `Bake` 到轨道/Clip 音高包络、选区局部重算，以及 `pitch_modulation`（快捷键 `5`）按比例缩放 DiffSinger AI Pitch 起伏，并经真实 CHiAKi CPU 多模态实听验收。
 4. **[DONE] `Gender`（声道/共振峰偏移，`GENC`）神经通道全链路接通**：已接入 DiffSinger 推理、前端表现力轨、双端渲染指纹、`.ustx` `genc` 互导、REST/CLI/MCP，并经真实 CHiAKi CPU 实听验收。
-5. **[PARTIAL / 真实多说话人待扩充] VoiceMix 盲听验收**：在临时目录基于真实 CHiAKi acoustic + nsf_hifigan 声码器及复制/合成归一化 `.emb` 跑通 `spk_embed` 混合实听对比并覆盖合成多说话人单测；因 CHiAKi v1.8.1 为单说话人 CC0 声库，后续有双语/多说话人 CC 开源 ONNX 声库时继续补测。
+5. **[DONE] 多说话人 VoiceMix 真实声库盲听验收与目录扩充**：已完成真开源多说话人 DiffSinger ONNX 声库（`Keiro Revenant v170` 10 音色 + `tgm_hifigan_v110`、`Nishiren DS v2.1` 7 音色 + `gda_pc-hifigan`）及 `Qixuan v2.7.0` + `pc_nsf_hifigan_2025.02` 的真实 SHA-256 核验、OpenVPI 声码器 `CC BY-NC-SA 4.0` / CHiAKi `Apache-2.0` 许可校准、`CPUExecutionProvider` 全量合成与多模态逐段盲听，证实 `spk_embed` 混声频谱与音色过渡真实可听；同步落地 LUNAI `configs/` 与 `dsvocoder/` 多布局扫描、独立声码器优先匹配、`dsdict` 流式解析与大字典延迟加载（Qixuan 冷启动由 `>5m` 降至 `18.72s`），详见 [docs/bdf_studio_ux_catalog_validation/REPORT.md](bdf_studio_ux_catalog_validation/REPORT.md)。
 
 #### Track 3B：`ACE Music v1 Flash` v2 物理 GPU 实机闭环校验（待有 GPU 环境完成）
 - 在真实 GPU 环境基于 `acemusic service start --staged` 实测 `v0.5.0` Stage 1 新增的四大工作流：**Video Composer 配乐（`≤ 600 s`）**、**Music Enhancer / Cover 风格重编**、**`abc_prefix` 局部重绘**、以及 **`Flash → Demucs → Vocal-to-MIDI` 闭环**，排查真实守护进程协议细节与长音频边界问题。
 
 #### Track 3C：Windows 真机跟手性排雷与默认听感底线补齐（SoundFont 目录拉取已落地；Devin Cloud QA 排雷待汇总）
-1. **[PENDING Devin QA 回流] Windows 真机跟手性与交互摩擦集中清零**：
-   - 等待 Devin Cloud Windows QA 报告汇总后统一修复：中文输入法（IME）歌词录入、弹窗/浮层点击外部区域自动关闭的跟手性、输入框焦点与钢琴卷帘快捷键冲突、多弹窗与高分屏 DPI 缩放一致性、中文/空格路径兼容、错误提示可执行化。
+1. **[PARTIAL / 交互跟手性与 CPU 开箱流已先行落地，待 Windows 真机回归] 跟手性与交互摩擦清零**：
+   - 已先行在 `feat/ux-polish-and-catalog-expansion` 修复并经 Playwright E2E 验证：中文/日文输入法（IME `isComposing` / `keyCode 229`）合成期间误触发快捷键或提前提交歌词、弹窗 `[role="dialog"]` 焦点隔离（防底层钢琴卷帘快捷键穿透）、`batch-lyric-editor` / `chord-editor-panel` 等浮层点击外部与分层 `Escape` 跟手性、非 fixture `auto` 轨在缺失 SoulX-Singer 时自动切换已就绪的 DiffSinger（消除误导安装催促）、以及 Setup 面板内置 Open DiffSinger 声库浏览器；其余 Windows 高分屏 DPI、中文/空格路径实机表现继续等待 Devin Cloud QA 回流统一验收。
 2. **开箱默认听感底线补齐**：
    - **[OPEN] SoulX 默认人声底库升级**：待替换自 `v0.4.0` 顺延的 `bdf_studio/resources/premade_voices/soulx_demo_zh_prompt.mp3` 为许可清晰的至少 1 男 1 女无损干声 WAV；
    - **[DONE] 伴奏/和弦试听底线升级**：已在 `open_catalog.py` 集成轻量开源 GM SoundFont（`GeneralUser GS`、`FluidR3 GM`）HTTPS/`sfbk` 一键拉取器与 UI 引导，并修复 `bdf_studio/engines/fluidsynth.py` 目录搜索优先级（自定义数据目录优先于 `C:/soundfonts/`）。
 
 ---
 
-### Phase 4：`BDF Studio` 独立品牌重塑、版权合规清洗与 `Tauri v2` 零黑框桌面正式版（架构/资产/CI 已在 `feat/phase3-phase4-bdf-studio-tauri` 落地，待 `v0.6` Devin QA 合流后统一定版发 Release）
+### Phase 4：`BDF Studio` 独立品牌重塑、版权合规清洗与 `Tauri v2` 零黑框桌面正式版（架构/资产/CI 已合入 `main`，待 `v0.6` Devin QA 合流后统一定版发 Release）
+- **历史 Release 合规清理计划**：当前 `OpenACE v0.1.0–v0.5.0` Git Tag 与 GitHub Release 暂保留供 Devin Cloud `v0.5.0` 对照测试与完整研发提交历史证明；待 QA 闭环并正式发布首个 **`BDF Studio`** Release 后，将统一下线/删除带有旧 `OpenACE` 品牌字样的历史 GitHub Release 页面与旧包产物（**保留 Git Tag 与全部 Commit 历史**）。
 
-#### Track 4A：桌面壳正式由过渡期 `pywebview` 升级至 `Tauri v2` + 彻底消灭 `start.bat` 黑框刷屏（[DONE on branch]）
+#### Track 4A：桌面壳正式由过渡期 `pywebview` 升级至 `Tauri v2` + 彻底消灭 `start.bat` 黑框刷屏（[DONE]）
 1. **[DONE] `Tauri v2` + 静默 Python Sidecar + 保留 `--web` 模式**：已在 `src-tauri/` 构建 Rust 壳 + WebView2 + `CREATE_NO_WINDOW` 静默管理本地 FastAPI Sidecar，`frontend/src/desktopBridge.ts` 兼容 Tauri `invoke` 与 pywebview/Web 回退，完整保留 `--web` / `bdf-server`（包结构已全面迁移至 `bdf_studio/`）。
 2. **[DONE] 零黑框原生启动页与图形化初始化向导**：新增深海暗色 `#070b12` 原生 Splash 页（`src-tauri/splash/index.html`）与可展开折叠技术日志。
 3. **[DONE] 标准 Windows NSIS 安装包 CI 流水线**：新增 `scripts/stage_tauri_windows_runtime.py` 与 GitHub Actions `build-tauri-windows` 任务，自动产出内嵌独立 Python 3.12 + CPU 核心依赖 + 便携完整版 FFmpeg + 专属图标与文件关联（`.ustx`/`.svp`/`.bdfproj`/`.openace`）的 **`BDFStudio-Setup-x64.exe`**。
 
-#### Track 4B：品牌更名 `OpenACE` → `BDF Studio` 与全面版权/商标合规清洗（[DONE on branch]）
+#### Track 4B：品牌更名 `OpenACE` → `BDF Studio` 与全面版权/商标合规清洗（[DONE]）
 1. **[DONE] 品牌与资产全面切换**：已基于 `bdf_studio/resources/icons/`、`frontend/public/` 与 `src-tauri/icons/` 落地全套 21 个多尺寸品牌图标，全量对外产品名、Python 包名（`bdf_studio` / `bdf-tool` / `bdf-server` / `bdf-desktop` / `bdf-mcp`）、窗口标题、中文/英文 i18n、欢迎页与文档切换为 **BDF Studio**，严格保持历史 OpenACE 工程 JSON、`localStorage` 与剪贴板兼容。
 2. **[DONE] 独立配色重塑**：基于深海午夜蓝（`#070B12`–`#1E2D44`）、冰白（`#E8F3FF`）与青蓝渐变（`#00F5FF`/`#00C8FF`/`#268BFF`）重塑 `tokens.css`、样式表与 Canvas 硬编码配色，保持 DAW 布局不变。
 3. **[DONE] 相似命名、内部免责文案清洗与开源署名**：内置效果器显示名已重命名为 `Vocal Comp` / `Studio Reverb` / `De-Esser` / `Master Limiter`（保留底层 JSON `little_*` type 键），全面清洗 UI 内部对比免责体文案为自然创作者引导语，并在系统诊断面板补齐 **Open-Source Engines & Licenses** 署名界面。

@@ -7,7 +7,7 @@ import { gridStepTicks, snapTicksToStep } from '../types'
 import { barForTick, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { chordLabel, chordTrack, makeDefaultChordClip, CHORD_QUALITY_INTERVALS, CHORD_ROOT_NAMES } from '../chords'
-import { matchesShortcut } from '../shortcuts'
+import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 
 const HEIGHT = 46
@@ -53,7 +53,9 @@ export default function ChordLane(props: Props) {
   const [error, setError] = useState('')
   const [menu, setMenu] = useState<{ x: number; y: number; clipId: string | null; ticks: number } | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const chordEditorRef = useRef<HTMLDivElement | null>(null)
   useDismissibleLayer(Boolean(menu), () => setMenu(null), menuRef)
+  useDismissibleLayer(Boolean(selected), () => setSelected(null), chordEditorRef)
   const chordClipboardRef = useRef<ChordClip | null>(null)
   const ppq = props.project.ppq
   const scrollTicks = props.timeline.scrollTicks
@@ -440,6 +442,7 @@ export default function ChordLane(props: Props) {
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]') || !selected) return
       if (!matchesShortcut(event, 'arrangement.delete')) return
@@ -485,7 +488,7 @@ export default function ChordLane(props: Props) {
       </div>}
       {error && <div className="chord-lane-error" onClick={() => setError('')}>{error}</div>}
       {selectedClip && selectedChord && (
-        <div className="chord-editor-panel">
+        <div ref={chordEditorRef} className="chord-editor-panel" onClick={event => event.stopPropagation()}>
           <div className="chord-editor-title"><strong>{t('Chord')}</strong><span>{chordLabel(selectedChord)}</span><button aria-label={t('Close chord editor')} onClick={() => setSelected(null)}><X size={13} /></button></div>
           <label>{t('Root')}
             <DawSelect

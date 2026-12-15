@@ -91,6 +91,11 @@ test('layer coordinator consumes editable canvas dismissal and closes only the t
   const keyEvent = { key: 'Escape', defaultPrevented: false, ...eventHarness(canvasTarget) }
   listeners.get('window:keydown')(keyEvent)
   assert.deepEqual(closed, ['top:pointer', 'top:escape'])
+  const composingEscape = { key: 'Escape', isComposing: true, defaultPrevented: false, ...eventHarness(canvasTarget) }
+  listeners.get('window:keydown')(composingEscape)
+  const key229Escape = { key: 'Process', keyCode: 229, defaultPrevented: false, ...eventHarness(canvasTarget) }
+  listeners.get('window:keydown')(key229Escape)
+  assert.deepEqual(closed, ['top:pointer', 'top:escape'])
   unregisterTop()
   const unregisterLocked = registerDismissibleLayer(make('locked', { closeOnEscape: () => false }))
   const lockedEscape = { key: 'Escape', defaultPrevented: false, ...eventHarness(canvasTarget) }
@@ -156,6 +161,8 @@ test('transient layer inventory, imperative media indicator, edge autoscroll, an
   assert.match(mixer, /useDismissibleLayer\(true, props\.onClose, modalRef\)/)
 
   assert.match(read('../src/components/ChordLane.tsx'), /useDismissibleLayer\(Boolean\(menu\)/)
+  assert.match(read('../src/components/ChordLane.tsx'), /useDismissibleLayer\(Boolean\(selected\)/)
+  assert.match(read('../src/components/PianoRoll.tsx'), /useDismissibleLayer\(Boolean\(batchLyricEditor\)/)
   assert.match(read('../src/components/TempoLane.tsx'), /useDismissibleLayer\(Boolean\(menu\)/)
   assert.match(read('../src/components/daw/DawSelect.tsx'), /useDismissibleLayer\(open/)
   assert.match(read('../src/components/daw/DawModal.tsx'), /useDismissibleLayer\(props\.open/)

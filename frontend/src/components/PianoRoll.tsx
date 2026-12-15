@@ -17,7 +17,7 @@ import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
 import { DawCheckbox, DawSelect, DawSlider, PitchCurveIcon, VibratoIcon } from './daw'
-import { formatChord, matchesShortcut, shortcutBindings } from '../shortcuts'
+import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
 
 const KEY_WIDTH = 64
@@ -435,11 +435,13 @@ export default function PianoRoll(props: Props) {
   const pianoMenuRef = useRef<HTMLDivElement | null>(null)
   const vibratoEditorRef = useRef<HTMLDivElement | null>(null)
   const phonemeEditorRef = useRef<HTMLDivElement | null>(null)
+  const batchLyricEditorRef = useRef<HTMLDivElement | null>(null)
 
   useDismissibleLayer(actionsMenuOpen, () => setActionsMenuOpen(false), actionsWrapRef)
   useDismissibleLayer(Boolean(menu), () => setMenu(null), pianoMenuRef)
   useDismissibleLayer(Boolean(vibratoEditor), () => setVibratoEditor(null), vibratoEditorRef)
   useDismissibleLayer(Boolean(phonemeEditor), () => setPhonemeEditor(null), phonemeEditorRef)
+  useDismissibleLayer(Boolean(batchLyricEditor), () => setBatchLyricEditor(null), batchLyricEditorRef)
   const dragRef = useRef<DragState | null>(null)
   const pitchDragRef = useRef<{ noteId: string; pointIndex: number; startX: number; startY: number; originals: { noteId: string; pointIndex: number; offset_ms: number; cents: number }[] } | null>(null)
   const anchorSessionRef = useRef<{ noteId: string } | null>(null)
@@ -3187,8 +3189,9 @@ export default function PianoRoll(props: Props) {
   }
 
   function handleEditorKey(event: KeyboardEvent) {
-    const target = event.target as HTMLElement
-    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable) return
+    if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
+    const target = event.target as HTMLElement | null
+    if (!target || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable || target.closest('[role="dialog"]')) return
     if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.startsWith('Arrow')) {
       const direction = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[event.key] as 'left' | 'right' | 'up' | 'down' | undefined
       if (direction && selectedNoteIds.length) {
@@ -3561,16 +3564,17 @@ export default function PianoRoll(props: Props) {
           const unsupportedJapanese = ['mixed', 'multilingual', 'zh-en', 'en-zh'].includes(props.track.language.toLowerCase()) && /[\u3040-\u30ff]/u.test(batchLyricEditor.value)
           const languageProblem = lyricLanguageProblem(batchLyricEditor.value, props.track.language)
           return (
-            <div className="batch-lyric-editor">
+            <div ref={batchLyricEditorRef} className="batch-lyric-editor" onClick={event => event.stopPropagation()}>
               <div className="vibrato-header"><strong>{t('Lyrics panel')}</strong><button aria-label={t('Close lyrics panel')} onClick={() => setBatchLyricEditor(null)}><X size={13} aria-hidden="true" /></button></div>
               <textarea
                 autoFocus
                 value={batchLyricEditor.value}
-                placeholder={props.track.language.toLowerCase().startsWith('en') ? t('Type words separated by spaces; use - for melisma continuations and _ for an empty lyric') : ['ja', 'jp', 'japanese'].includes(props.track.language.toLowerCase()) ? t('Enter Hiragana, Katakana, or space-separated Romaji; use - for melisma and _ for empty lyric') : '输入整句歌词；每个汉字分配到下一个音符，- 表示延音，_ 表示空歌词'}
+                placeholder={props.track.language.toLowerCase().startsWith('en') ? t('Type words separated by spaces; use - for melisma continuations and _ for an empty lyric') : ['ja', 'jp', 'japanese'].includes(props.track.language.toLowerCase()) ? t('Enter Hiragana, Katakana, or space-separated Romaji; use - for melisma and _ for empty lyric') : t('Enter lyrics; each CJK character maps to the next note, - extends the note, _ leaves a blank lyric')}
                 onChange={event => setBatchLyricEditor({ ...batchLyricEditor, value: event.target.value })}
                 onKeyDown={event => {
+                  if (isImeComposing(event)) return
                   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') applyBatchLyrics()
-                  if (event.key === 'Escape') setBatchLyricEditor(null)
+                  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setBatchLyricEditor(null) }
                 }}
               />
               <DawCheckbox
@@ -3603,7 +3607,12 @@ export default function PianoRoll(props: Props) {
             value={editing.value}
             onChange={e => { setLyricEditError(''); setEditing({ ...editing, value: e.target.value }) }}
             onBlur={() => { if (skipLyricBlurCommitRef.current) return; commitLyric() }}
-            onKeyDown={e => { if (e.key === 'Enter') commitLyric(); if (e.key === 'Escape') { setLyricEditError(''); setEditing(null) } if (e.key === 'Tab') { e.preventDefault(); skipLyricBlurCommitRef.current = true; window.setTimeout(() => { skipLyricBlurCommitRef.current = false }, 80); commitLyric(e.shiftKey ? -1 : 1) }; if (e.key === 'Escape') setEditing(null) }}
+            onKeyDown={e => {
+              if (isImeComposing(e)) return
+              if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commitLyric() }
+              if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setLyricEditError(''); setEditing(null) }
+              if (e.key === 'Tab') { e.preventDefault(); skipLyricBlurCommitRef.current = true; window.setTimeout(() => { skipLyricBlurCommitRef.current = false }, 80); commitLyric(e.shiftKey ? -1 : 1) }
+            }}
           />
         )}
         {editing && lyricEditError && (
@@ -3648,7 +3657,11 @@ export default function PianoRoll(props: Props) {
               value={phonemeEditor.value}
               placeholder={t('space-separated IPA/phoneme symbols')}
               onChange={event => setPhonemeEditor({ ...phonemeEditor, value: event.target.value, error: undefined })}
-              onKeyDown={event => { if (event.key === 'Enter') applyPhonemeOverride() }}
+              onKeyDown={event => {
+                if (isImeComposing(event)) return
+                if (event.key === 'Enter') applyPhonemeOverride()
+                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setPhonemeEditor(null) }
+              }}
             />
             {phonemeEditor.error && <div className="phoneme-error">{phonemeEditor.error}</div>}
             <div className="phoneme-actions">

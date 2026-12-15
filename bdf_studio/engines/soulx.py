@@ -742,6 +742,14 @@ class SoulXSingerEngine:
             self.vram.unregister_eviction_hook("soulx-singer")
             self.vram.unregister_eviction_hook("soulx-singer-svc")
 
+    def availability_error(self) -> str | None:
+        try:
+            self._require()
+            self._model_path(svc=False)
+        except EngineUnavailable as exc:
+            return str(exc)
+        return None
+
     def _require(self) -> None:
         if not (self.repo / "cli/inference.py").exists():
             raise EngineUnavailable(

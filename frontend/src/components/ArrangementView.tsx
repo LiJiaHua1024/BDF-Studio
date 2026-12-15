@@ -14,7 +14,7 @@ import { closeAudioContextRef } from '../audioContextCleanup'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, saveDesktopFileDialog } from '../desktopBridge'
 import { chooseArrangementSnapDelta, type ArrangementSnapEdge } from '../arrangementSnap'
-import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
+import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
 import { edgeAxisScrollVelocity, edgeScrollDistancePx } from '../edgeAutoScroll'
 
@@ -773,6 +773,7 @@ export default function ArrangementView(props: Props) {
 
   useEffect(() => {
     const onLoopShortcut = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       if (!matchesShortcut(event, 'arrangement.loop-from-selection')) return
       const targetElement = event.target as HTMLElement | null
       if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
@@ -811,7 +812,7 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onKeyDownCapture = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
+      if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
       if (!matchesShortcut(event, 'arrangement.consolidate') || !selectedClips.length) return
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -824,7 +825,7 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onClipboardShortcut = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
+      if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
       if (!matchesShortcut(event, 'arrangement.copy')) return
       if (!arrangementHoverRef.current) return
       const handled = copyArrangementSelectionShortcut()
@@ -859,7 +860,7 @@ export default function ArrangementView(props: Props) {
     const onKeyDown = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
       if (!matchesShortcut(event, 'arrangement.delete')) return
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
+      if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
       if (!arrangementHoverRef.current || rangeSelection || warpMarkerSelection?.ids.length || !selectedClips.length) return
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -871,6 +872,7 @@ export default function ArrangementView(props: Props) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const targetElement = event.target as HTMLElement | null
       if (matchesShortcut(event, 'arrangement.insert-warp-marker')) {
         if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
@@ -901,6 +903,7 @@ export default function ArrangementView(props: Props) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const targetElement = event.target as HTMLElement | null
       if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (!matchesShortcut(event, 'arrangement.delete') || !rangeSelection || !arrangementHoverRef.current) return
@@ -914,6 +917,7 @@ export default function ArrangementView(props: Props) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const targetElement = event.target as HTMLElement | null
       if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (!matchesShortcut(event, 'arrangement.toggle-disabled')) return
@@ -5477,7 +5481,7 @@ export default function ArrangementView(props: Props) {
                               if (Number.isFinite(v)) setPitchShiftDraft(Math.max(-24, Math.min(24, v)))
                             }}
                             onKeyDown={event => {
-                              if (event.key === 'Enter' && !busy) pitchShiftFromInput(target)
+                              if (!isImeComposing(event) && event.key === 'Enter' && !busy) pitchShiftFromInput(target)
                             }}
                           />
                           <span className="audio-knob-unit">st</span>
@@ -5517,7 +5521,7 @@ export default function ArrangementView(props: Props) {
                               if (Number.isFinite(v)) setFormantShiftDraft(Math.max(-12, Math.min(12, v)))
                             }}
                             onKeyDown={event => {
-                              if (event.key === 'Enter' && !busy) formantShiftFromInput(target)
+                              if (!isImeComposing(event) && event.key === 'Enter' && !busy) formantShiftFromInput(target)
                             }}
                           />
                           <span className="audio-knob-unit">st</span>

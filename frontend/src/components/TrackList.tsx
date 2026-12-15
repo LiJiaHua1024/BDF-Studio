@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { AudioWaveform, Heart, Info, Layers, Menu, Mic, MoreHorizontal, Music2, Plus, SlidersVertical, Snowflake, Sparkles, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
-import { formatChord, shortcutBindings } from '../shortcuts'
+import { formatChord, isImeComposing, isShortcutCaptureEvent, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
 import type { HarmonyGenerateOptions, HarmonyMode, LoudnessReading, Project, Track, VoiceLibraryState, VoiceProfile } from '../types'
 import { vocalRenderIsStale } from '../renderFingerprint'
@@ -322,6 +322,9 @@ function TrackList(props: Props) {
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
       const keyName = event.key.toLowerCase()
       if (keyName === 't') {

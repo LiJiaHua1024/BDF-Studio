@@ -25,6 +25,7 @@ const {
   findShortcutConflict,
   formatChord,
   getShortcutOverrides,
+  isImeComposing,
   matchesShortcut,
   normalizeChord,
   resetAllShortcutOverrides,
@@ -98,6 +99,18 @@ test('registry matching honors defaults, valid overrides, reset, and hard confli
   assert.equal(matchesShortcut(keyEvent(' '), 'transport.play-pause'), false)
   resetShortcutOverride('transport.play-pause')
   assert.equal(matchesShortcut(keyEvent(' '), 'transport.play-pause'), true)
+})
+
+test('IME composition events suppress global shortcut and chord matching', () => {
+  assert.equal(isImeComposing(keyEvent(' ', { isComposing: true })), true)
+  assert.equal(isImeComposing(keyEvent('Process')), true)
+  assert.equal(isImeComposing(keyEvent(' ', { keyCode: 229 })), true)
+  assert.equal(isImeComposing(keyEvent(' ', { nativeEvent: { isComposing: true } })), true)
+  assert.equal(isImeComposing(keyEvent(' ')), false)
+
+  assert.equal(matchesShortcut(keyEvent(' ', { isComposing: true }), 'transport.play-pause'), false)
+  assert.equal(matchesShortcut(keyEvent('Process'), 'transport.play-pause'), false)
+  assert.equal(matchesShortcut(keyEvent('Backspace', { keyCode: 229 }), 'piano.delete'), false)
 })
 
 test('valid overrides persist through the documented localStorage key and reset removes them', () => {

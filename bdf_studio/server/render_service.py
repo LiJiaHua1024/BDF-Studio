@@ -1638,6 +1638,14 @@ class RenderService:
         if not self.fixture_mode and ds_lang in {"ja", "jp", "japanese"}:
             if self.diffsinger_engine.availability_error(language="ja") is None:
                 return "diffsinger", None
+        if not self.fixture_mode:
+            avail_fn = getattr(self.vocal_engine, "availability_error", None)
+            soulx_err = avail_fn() if callable(avail_fn) else None
+            if soulx_err is not None and (
+                self.diffsinger_engine.availability_error(language=ds_lang) is None
+                or self.diffsinger_engine.availability_error() is None
+            ):
+                return "diffsinger", None
         return "soulx", None
 
     def predict_vocal_ai_pitch(

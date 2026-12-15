@@ -1,6 +1,8 @@
 """Phase 3 tests: DiffSinger catalog, GM SoundFonts, ORT GPU/fallback, neural Gender, Bake & Modulation."""
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -13,6 +15,7 @@ from fastapi.testclient import TestClient
 from PIL import Image  # noqa: F401  (sanity check core runtime dependency)
 
 import bdf_studio.cli as cli_module
+import bdf_studio.core.open_catalog as catalog_mod
 import bdf_studio.mcp_server as mcp_module
 import bdf_studio.server.app as app_module
 from bdf_studio.core.diffsinger_library import DiffSingerLibrary
@@ -169,8 +172,19 @@ class _Phase3StubSession:
 
 
 def test_open_catalog_listing_https_validation_sf2_checksum_and_locks(tmp_path, monkeypatch):
-    assert any(item.id == "chiaki_v181" for item in DIFFSINGER_CATALOG)
-    assert any(item.id == "generaluser_gs_1471" for item in SOUNDFONT_CATALOG)
+    ds_ids = {item.id: item for item in DIFFSINGER_CATALOG}
+    sf_ids = {item.id: item for item in SOUNDFONT_CATALOG}
+    assert {"chiaki_v181", "qixuan_v270", "keiro_v170", "nishiren_v21"}.issubset(ds_ids)
+    assert {"chiaki_vocoder_2026_12_1", "openvpi_pc_nsf_hifigan_2025_02", "openvpi_nsf_hifigan_2024_02"}.issubset(ds_ids)
+    assert {"generaluser_gs_1471", "fluidr3_gm"}.issubset(sf_ids)
+    assert ds_ids["chiaki_vocoder_2026_12_1"].license == "Apache-2.0"
+    assert ds_ids["openvpi_pc_nsf_hifigan_2025_02"].license == "CC BY-NC-SA 4.0"
+    assert ds_ids["openvpi_nsf_hifigan_2024_02"].license == "CC BY-NC-SA 4.0"
+
+    for item in DIFFSINGER_CATALOG + SOUNDFONT_CATALOG:
+        assert validate_https_download_url(item.url) == item.url
+        assert len(item.sha256) == 64 and all(ch in "0123456789abcdef" for ch in item.sha256)
+        assert item.license.strip()
 
     assert validate_https_download_url("https://huggingface.co/model.zip") == "https://huggingface.co/model.zip"
     for bad in ("http://example.com/a.zip", "file:///etc/passwd", "ftp://example.com/a.sf2", ""):
@@ -183,14 +197,23 @@ def test_open_catalog_listing_https_validation_sf2_checksum_and_locks(tmp_path, 
         validate_soundfont_header(bad_sf2)
 
     data_dir = tmp_path / "data"
+    payload = b"RIFF\x00\x00\x12\x00sfbkLIST" + b"\x00" * (1024 * 1024 + 64)
 
     def fake_downloader(_url: str, dst: Path, cb):
-        payload = b"RIFF\x00\x00\x12\x00sfbkLIST" + b"\x00" * (1024 * 1024 + 64)
         dst.write_bytes(payload)
         if cb:
             cb(len(payload), len(payload))
 
     installer = CatalogInstaller(data_dir, downloader=fake_downloader)
+    with pytest.raises(ValueError, match="SHA-256 verification failed"):
+        installer.install_item("generaluser_gs_1471")
+
+    patched_sf2 = dataclasses.replace(
+        catalog_mod._ALL_CATALOG_ITEMS["generaluser_gs_1471"],
+        sha256=hashlib.sha256(payload).hexdigest(),
+    )
+    monkeypatch.setitem(catalog_mod._ALL_CATALOG_ITEMS, "generaluser_gs_1471", patched_sf2)
+
     res = installer.install_item("generaluser_gs_1471")
     assert res["ok"] is True
     assert res["item"]["installed"] is True
@@ -416,3 +439,252 @@ def test_diffsinger_pitch_modulation_bake_partial_recalc_rest_cli_mcp(tmp_path, 
     assert len(mcp_sf["catalog"]) == len(SOUNDFONT_CATALOG)
     mcp_ds = json.loads(mcp_module.list_diffsinger_catalog())
     assert any(item["id"] == "chiaki_v181" for item in mcp_ds["items"])
+
+
+def test_diffsinger_multilayout_lunai_nishiren_and_standalone_vocoder_preference(tmp_path):
+    lib = DiffSingerLibrary(data_dir=tmp_path)
+
+    # 1. LUNAI configs/ layout (Keiro-style)
+    lunai = lib.voicebanks_dir / "Keiro_Revenant_v170"
+    (lunai / "configs" / "dsdur").mkdir(parents=True)
+    (lunai / "configs" / "dsvocoder").mkdir(parents=True)
+    (lunai / "configs" / "embeds").mkdir(parents=True)
+    (lunai / "files").mkdir(parents=True)
+    (lunai / "tgm_hifigan").mkdir(parents=True)
+    (lunai / "files" / "acoustic.onnx").write_bytes(b"ONNX")
+    (lunai / "files" / "phonemes.json").write_text(json.dumps({"SP": 0, "AP": 1, "en/s": 2}), encoding="utf-8")
+    (lunai / "files" / "languages.json").write_text(json.dumps({"en": 1}), encoding="utf-8")
+    (lunai / "files" / "dur.onnx").write_bytes(b"ONNX")
+    (lunai / "files" / "linguistic-dur.onnx").write_bytes(b"ONNX")
+    (lunai / "tgm_hifigan" / "tgm_hifigan_v110.onnx").write_bytes(b"VOC")
+    (lunai / "configs" / "embeds" / "standard.emb").write_bytes(b"\x00" * 64)
+    (lunai / "configs" / "embeds" / "solid.emb").write_bytes(b"\x00" * 64)
+    (lunai / "configs" / "character.yaml").write_text(yaml.safe_dump({"name": "Keiro Revenant v170"}), encoding="utf-8")
+    (lunai / "configs" / "dsvocoder" / "vocoder.yaml").write_text(
+        yaml.safe_dump({
+            "name": "tgm_hifigan_v110",
+            "model": "../../tgm_hifigan/tgm_hifigan_v110.onnx",
+            "sample_rate": 44100,
+            "hop_size": 512,
+            "num_mel_bins": 128,
+            "mel_base": "e",
+        }),
+        encoding="utf-8",
+    )
+    (lunai / "configs" / "dsdur" / "dsdict-en.yaml").write_text("entries: []\n", encoding="utf-8")
+    (lunai / "configs" / "dsdur" / "dsconfig.yaml").write_text(
+        yaml.safe_dump({"dur": "../../files/dur.onnx", "linguistic": "../../files/linguistic-dur.onnx"}),
+        encoding="utf-8",
+    )
+    (lunai / "configs" / "dsconfig.yaml").write_text(
+        yaml.safe_dump({
+            "acoustic": "../files/acoustic.onnx",
+            "phonemes": "../files/phonemes.json",
+            "languages": "../files/languages.json",
+            "vocoder": "dsvocoder",
+            "sample_rate": 44100,
+            "hop_size": 512,
+            "num_mel_bins": 128,
+            "mel_base": "e",
+            "speakers": ["embeds/standard", "embeds/solid"],
+        }),
+        encoding="utf-8",
+    )
+
+    # 2. Nishiren layout (dsvocoder with named vocoder ref + flow dsdict)
+    nish = lib.voicebanks_dir / "Nishiren.Diffsinger.v2.1"
+    (nish / "dsmain" / "embeds").mkdir(parents=True)
+    (nish / "dsdur").mkdir(parents=True)
+    (nish / "dsvocoder").mkdir(parents=True)
+    (nish / "dsmain" / "acoustic.onnx").write_bytes(b"ONNX")
+    (nish / "dsmain" / "phonemes.json").write_text(json.dumps({"SP": 0, "zh/a": 1}), encoding="utf-8")
+    (nish / "dsmain" / "languages.json").write_text(json.dumps({"zh": 1}), encoding="utf-8")
+    (nish / "dsmain" / "embeds" / "Power.emb").write_bytes(b"\x00" * 64)
+    (nish / "dsmain" / "embeds" / "Soft.emb").write_bytes(b"\x00" * 64)
+    (nish / "dsvocoder" / "vocoder.onnx").write_bytes(b"VOC")
+    (nish / "dsvocoder" / "vocoder.yaml").write_text(
+        yaml.safe_dump({
+            "name": "gda_pc-hifigan",
+            "model": "vocoder.onnx",
+            "sample_rate": 44100,
+            "hop_size": 512,
+            "num_mel_bins": 128,
+            "mel_base": "e",
+        }),
+        encoding="utf-8",
+    )
+    (nish / "dsdur" / "dsdict-zh.yaml").write_text("- {grapheme: SP, phonemes: [SP]}\n", encoding="utf-8")
+    (nish / "character.yaml").write_text(yaml.safe_dump({"name": "Nishiren DS v2.1"}), encoding="utf-8")
+    (nish / "dsconfig.yaml").write_text(
+        yaml.safe_dump({
+            "acoustic": "dsmain/acoustic.onnx",
+            "phonemes": "dsmain/phonemes.json",
+            "languages": "dsmain/languages.json",
+            "vocoder": "gda_pc-hifigan",
+            "sample_rate": 44100,
+            "hop_size": 512,
+            "num_mel_bins": 128,
+            "mel_base": "e",
+            "speakers": ["dsmain/embeds/Power", "dsmain/embeds/Soft"],
+        }),
+        encoding="utf-8",
+    )
+
+    # 3. Standalone bank without bundled vocoder + standalone pc_nsf_hifigan
+    _write_minimal_bank(lib.voicebanks_dir / "Qixuan_v2.7.0_DiffSinger_OpenUtau")
+    # Remove its bundled vocoder to verify standalone wins over Nishiren's bundled gda_pc-hifigan
+    for p in (lib.voicebanks_dir / "Qixuan_v2.7.0_DiffSinger_OpenUtau" / "vocoder").iterdir():
+        p.unlink()
+    (lib.voicebanks_dir / "Qixuan_v2.7.0_DiffSinger_OpenUtau" / "vocoder").rmdir()
+    stand_voc = lib.vocoders_dir / "pc_nsf_hifigan_44.1k_hop512_128bin_2025.02"
+    stand_voc.mkdir(parents=True)
+    (stand_voc / "pc_nsf_hifigan.onnx").write_bytes(b"VOC")
+    (stand_voc / "vocoder.yaml").write_text(
+        yaml.safe_dump({
+            "name": "pc_nsf_hifigan_44.1k_hop512_128bin_2025.02",
+            "model": "pc_nsf_hifigan.onnx",
+            "sample_rate": 44100,
+            "hop_size": 512,
+            "num_mel_bins": 128,
+            "mel_base": "e",
+        }),
+        encoding="utf-8",
+    )
+
+    banks = {b.name: b for b in lib.list_voicebanks()}
+    assert "Keiro Revenant v170" in banks
+    assert "(configs)" not in banks["Keiro Revenant v170"].name
+    assert banks["Keiro Revenant v170"].speakers == ["standard", "solid"]
+    assert banks["Keiro Revenant v170"].has_dur is True
+    assert "en" in banks["Keiro Revenant v170"].languages
+    assert lib.resolve_vocoder_for_voicebank(banks["Keiro Revenant v170"]).name == "tgm_hifigan_v110"
+
+    assert banks["Nishiren DS v2.1"].speakers == ["Power", "Soft"]
+    assert "zh" in banks["Nishiren DS v2.1"].languages
+    assert lib.resolve_vocoder_for_voicebank(banks["Nishiren DS v2.1"]).name == "gda_pc-hifigan"
+
+    qixuan_vb = banks["Phase3Singer"]
+    assert qixuan_vb.bundled_vocoder_id is None
+    assert lib.resolve_vocoder_for_voicebank(qixuan_vb).source == "standalone"
+
+
+def test_open_catalog_installed_isolation_all_items(tmp_path):
+    lib = DiffSingerLibrary(data_dir=tmp_path)
+    stand_voc = lib.vocoders_dir / "pc_nsf_hifigan_44.1k_hop512_128bin_2025.02"
+    stand_voc.mkdir(parents=True)
+    (stand_voc / "model.onnx").write_bytes(b"VOC")
+    (stand_voc / "vocoder.yaml").write_text(
+        yaml.safe_dump({"name": "pc_nsf_hifigan_44.1k_hop512_128bin_2025.02", "model": "model.onnx", "sample_rate": 44100, "hop_size": 512, "num_mel_bins": 128}),
+        encoding="utf-8",
+    )
+    for folder in ("Qixuan_v2.7.0_DiffSinger_OpenUtau", "Keiro_Revenant_v170", "Nishiren.Diffsinger.v2.1"):
+        _write_minimal_bank(lib.voicebanks_dir / folder)
+        ((lib.voicebanks_dir / folder) / "character.yaml").write_text(yaml.safe_dump({"name": folder}), encoding="utf-8")
+
+    installer = CatalogInstaller(tmp_path, diffsinger_library=lib)
+    items = {entry["id"]: entry for entry in installer.list_diffsinger_catalog()}
+    assert items["openvpi_pc_nsf_hifigan_2025_02"]["installed"] is True
+    assert items["openvpi_nsf_hifigan_2024_02"]["installed"] is False
+    assert items["chiaki_vocoder_2026_12_1"]["installed"] is False
+    assert items["qixuan_v270"]["installed"] is True
+    assert items["keiro_v170"]["installed"] is True
+    assert items["nishiren_v21"]["installed"] is True
+    assert items["chiaki_v181"]["installed"] is False
+
+
+def test_diffsinger_dsdict_fast_stream_flow_fallback_and_lazy_default(tmp_path):
+    from bdf_studio.engines import diffsinger_phonemes as dp
+
+    dp._RESOURCES_CACHE.clear()
+    vb_root = tmp_path / "fast_bank"
+    (vb_root / "dsdur").mkdir(parents=True)
+    (vb_root / "dspitch").mkdir(parents=True)
+    (vb_root / "phonemes.json").write_text(
+        json.dumps({"SP": 0, "AP": 1, "zh/w": 2, "zh/an": 3, "zh/wan": 4, "en/s": 5, "en/k": 6, "en/ay": 7}),
+        encoding="utf-8",
+    )
+    (vb_root / "languages.json").write_text(json.dumps({"zh": 1, "en": 2}), encoding="utf-8")
+    (vb_root / "acoustic.onnx").write_bytes(b"ONNX")
+    (vb_root / "dur.onnx").write_bytes(b"ONNX")
+    (vb_root / "pitch.onnx").write_bytes(b"ONNX")
+    (vb_root / "dsdur" / "dsconfig.yaml").write_text(yaml.safe_dump({"dur": "../dur.onnx"}), encoding="utf-8")
+    (vb_root / "dspitch" / "dsconfig.yaml").write_text(yaml.safe_dump({"pitch": "../pitch.onnx"}), encoding="utf-8")
+    (vb_root / "dsconfig.yaml").write_text(
+        yaml.safe_dump({"acoustic": "acoustic.onnx", "phonemes": "phonemes.json", "languages": "languages.json"}),
+        encoding="utf-8",
+    )
+    (vb_root / "dsdur" / "dsdict-zh.yaml").write_text(
+        "symbols:\n"
+        "- symbol: 'zh/w'\n"
+        "  type: semivowel\n"
+        "- symbol: zh/an\n"
+        "  type: vowel\n"
+        "entries:\n"
+        "- grapheme: zh/wan\n"
+        "  phonemes:\n"
+        "  - zh/w\n"
+        "  - zh/an\n"
+        "replacements:\n"
+        "- from: zh/w_old\n"
+        "  to: zh/w\n",
+        encoding="utf-8",
+    )
+    (vb_root / "dsdur" / "dsdict-en.yaml").write_text(
+        "symbols:\n- {symbol: en/ay, type: vowel}\nentries:\n- {grapheme: sky, phonemes: [en/s, en/k, en/ay]}\n",
+        encoding="utf-8",
+    )
+    # Oversized default dsdict.yaml (>256 KiB) must be deferred when language-specific dsdicts exist
+    big_filler = "".join(f"- grapheme: g{i}\n  phonemes:\n  - SP\n" for i in range(9000))
+    (vb_root / "dsdur" / "dsdict.yaml").write_text("entries:\n" + big_filler, encoding="utf-8")
+    assert (vb_root / "dsdur" / "dsdict.yaml").stat().st_size > dp._DEFAULT_EAGER_MAX_BYTES
+    (vb_root / "dspitch" / "dsdict.yaml").write_text(
+        "symbols:\n- symbol: zh/wan\n  type: vowel\nentries: []\n",
+        encoding="utf-8",
+    )
+
+    lib = DiffSingerLibrary(voicebanks_dir=tmp_path, vocoders_dir=tmp_path / "vocs")
+    vb = lib.get_voicebank("fast_bank")
+    res = dp.load_voicebank_phoneme_resources(vb)
+
+    assert "default" in res.pending_dsdict_files
+    assert "default" not in res._loaded_langs
+    assert res.symbol_types.get("zh/wan") == "vowel"
+
+    assert dp._merge_dsdict_fast(res, "zh", vb_root / "dsdur" / "dsdict-zh.yaml") is True
+    assert dp._resolve_mandarin_char("晚", res) == ["zh/w", "zh/an"]
+    assert res.replacements_by_lang["zh"]["zh/w_old"] == "zh/w"
+
+    assert dp._merge_dsdict_fast(res, "en", vb_root / "dsdur" / "dsdict-en.yaml") is False
+    assert dp._resolve_english_word("sky", res) == ["en/s", "en/k", "en/ay"]
+
+    # Oversized default loads cleanly if explicitly requested
+    res.ensure_language_loaded("default")
+    assert "g0" in res.entries_by_lang["default"]
+
+
+def test_render_service_auto_vocal_engine_prefers_diffsinger_when_soulx_missing(tmp_path, monkeypatch):
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "0")
+    vb_root = _write_minimal_bank(tmp_path / "diffsinger" / "voicebanks" / "Phase3Singer")
+
+    store = ProjectStore(tmp_path / "projects")
+    proj = store.create("AutoRoute")
+    proj.tracks.append(Track(name="Lead Vocal", type="vocal", language="zh", vocal_engine="auto", notes=[Note(start_ticks=480, duration_ticks=480, pitch=60, lyric="na")]))
+    svc = RenderService(store, tmp_path / "renders")
+    svc.diffsinger_engine = DiffSingerEngine(DiffSingerLibrary(voicebanks_dir=vb_root.parent, vocoders_dir=tmp_path / "diffsinger" / "vocoders"), data_dir=tmp_path, force_cpu=True)
+
+    assert svc.fixture_mode is False
+    assert svc.vocal_engine.availability_error() is not None
+    assert svc.diffsinger_engine.availability_error(language="zh") is None
+    assert svc._resolve_track_vocal_engine(proj.tracks[0]) == ("diffsinger", None)
+
+    # Fixture mode and stub engines without availability_error keep existing default
+    svc.fixture_mode = True
+    assert svc._resolve_track_vocal_engine(proj.tracks[0]) == ("soulx", None)
+
+    class _StubVocalEngine:
+        pass
+
+    svc.fixture_mode = False
+    svc.vocal_engine = _StubVocalEngine()
+    assert svc._resolve_track_vocal_engine(proj.tracks[0]) == ("soulx", None)

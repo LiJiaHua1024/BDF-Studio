@@ -39,7 +39,7 @@ import { tr, useI18n } from '../i18n'
 import type { DesktopLocalFile, LoudnessReading, Project } from '../types'
 import type { StudioDrawerTab } from './StudioDock'
 import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds, ticksToSeconds } from '../tempo'
-import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
+import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
 import { DawCheckbox, DawSelect, MetronomeIcon } from './daw'
 import { BdfStudioMark, DesktopWindowBrand, DesktopWindowControls } from './DesktopWindowChrome'
@@ -1139,7 +1139,8 @@ export default function TransportBar(props: Props) {
                         placeholder={t('comma-separated tags')}
                         onChange={event => setTagEditor({ projectId: item.id, value: event.target.value })}
                         onKeyDown={event => {
-                          if (event.key === 'Escape') { event.stopPropagation(); setTagEditor(null) }
+                          if (isImeComposing(event)) return
+                          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setTagEditor(null) }
                           if (event.key === 'Enter') {
                             props.onUpdateProjectOrganization(item.id, { tags: tagEditor.value.split(',').map(tag => tag.trim()).filter(Boolean) })
                             setTagEditor(null)
@@ -1160,7 +1161,8 @@ export default function TransportBar(props: Props) {
                         placeholder={t('comma-separated folders')}
                         onChange={event => setFolderEditor({ projectId: item.id, value: event.target.value })}
                         onKeyDown={event => {
-                          if (event.key === 'Escape') { event.stopPropagation(); setFolderEditor(null) }
+                          if (isImeComposing(event)) return
+                          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setFolderEditor(null) }
                           if (event.key === 'Enter') {
                             props.onUpdateProjectOrganization(item.id, { folders: folderEditor.value.split(',').map(folder => folder.trim()).filter(Boolean) })
                             setFolderEditor(null)
@@ -1248,9 +1250,11 @@ export default function TransportBar(props: Props) {
             }}
             onBlur={commitSignatureEdit}
             onKeyDown={event => {
-              if (signatureEdit === null) return
+              if (signatureEdit === null || isImeComposing(event)) return
               if (event.key === 'Enter') commitSignatureEdit()
               if (event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
                 setSignatureEdit(null)
                 setSignatureEditError('')
               }
