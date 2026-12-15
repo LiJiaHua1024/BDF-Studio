@@ -42,7 +42,7 @@ import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds
 import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
 import { DawCheckbox, DawSelect, MetronomeIcon } from './daw'
-import { DesktopWindowBrand, DesktopWindowControls, OpenAceMark } from './DesktopWindowChrome'
+import { BdfStudioMark, DesktopWindowBrand, DesktopWindowControls } from './DesktopWindowChrome'
 import { CompactLoudnessMeter } from './LoudnessMeter'
 import LatencyCalibrationWizard, { qualityLabelKey, type LatencyCalibrationMeasurement } from './LatencyCalibrationWizard'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
@@ -1009,7 +1009,7 @@ export default function TransportBar(props: Props) {
           <DesktopWindowBrand title={`BDF Studio — ${props.project.title}`} />
         ) : (
           <div className="brand v2-brand" title={t('BDF Studio (Local)')}>
-            <OpenAceMark size={22} className="brand-mark-icon" />
+            <BdfStudioMark size={22} className="brand-mark-icon" />
           </div>
         )}
         <DawSelect

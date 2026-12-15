@@ -3,9 +3,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from openace.core.midi_clips import create_midi_track
-from openace.core.models import AudioClip, MidiClip, MidiNote, Note, Project, Track, TrackType
-from openace.core.partial_clips import (
+from bdf_studio.core.midi_clips import create_midi_track
+from bdf_studio.core.models import AudioClip, MidiClip, MidiNote, Note, Project, Track, TrackType
+from bdf_studio.core.partial_clips import (
     cut_audio_clip_range,
     cut_midi_clip_range,
     delete_clip_time_range,
@@ -88,10 +88,10 @@ def test_midi_partial_piece_cut_and_split_preserves_polyphony():
 def test_project_range_delete_split_api_cli_and_mcp(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Partial range atoms")
@@ -142,10 +142,10 @@ def test_project_range_delete_split_api_cli_and_mcp(tmp_path, monkeypatch):
 def test_project_range_move_atoms(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     monkeypatch.setattr(app_module, "store", store)
@@ -252,10 +252,10 @@ def test_mixed_arrangement_range_move_api_cli_and_mcp(tmp_path, monkeypatch, cap
 
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Mixed move atoms")
@@ -329,10 +329,10 @@ def test_mixed_arrangement_range_duplicate_is_atomic_and_preserves_relative_posi
 def test_mixed_arrangement_range_duplicate_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     monkeypatch.setattr(app_module, "store", store)
@@ -490,10 +490,10 @@ def test_mixed_arrangement_range_paste_is_atomic_and_preserves_relative_position
 def test_mixed_arrangement_range_paste_api_cli_and_mcp(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     monkeypatch.setattr(app_module, "store", store)
@@ -610,10 +610,10 @@ def test_vertical_mixed_arrangement_move_api_cli_and_mcp(tmp_path, monkeypatch, 
 
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Vertical mixed move atoms")

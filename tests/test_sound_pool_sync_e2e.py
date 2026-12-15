@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.project_store import ProjectStore
-from openace.core.sound_pool import record_pool_entry
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.sound_pool import record_pool_entry
 from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -53,7 +53,7 @@ def test_sound_pool_external_rename_delete_invalidate_open_panel_without_reload(
     pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -66,10 +66,10 @@ def test_sound_pool_external_rename_delete_invalidate_open_panel_without_reload(
 
     port = _free_port()
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = str(port)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = str(port)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
     try:
         _wait_health(base)
@@ -98,10 +98,10 @@ def test_sound_pool_external_rename_delete_invalidate_open_panel_without_reload(
                 )
 
                 cli_env = os.environ.copy()
-                cli_env["OPENACE_DATA_DIR"] = str(data)
-                cli_env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+                cli_env["BDF_STUDIO_DATA_DIR"] = str(data)
+                cli_env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
                 delete = subprocess.run(
-                    [sys.executable, "-m", "openace.cli", "delete-sound-pool-entry", project.id, entry["id"]],
+                    [sys.executable, "-m", "bdf_studio.cli", "delete-sound-pool-entry", project.id, entry["id"]],
                     cwd=ROOT,
                     env=cli_env,
                     encoding="utf-8",
@@ -128,7 +128,7 @@ def test_cli_generated_sound_entry_appears_in_open_pool_without_reload(tmp_path)
     pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -137,10 +137,10 @@ def test_cli_generated_sound_entry_appears_in_open_pool_without_reload(tmp_path)
     project = store.create("Sound pool generation sync")
     port = _free_port()
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = str(port)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = str(port)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
     try:
         _wait_health(base)
@@ -157,10 +157,10 @@ def test_cli_generated_sound_entry_appears_in_open_pool_without_reload(tmp_path)
                 assert page.locator('[data-testid^="sound-pool-row-"]').count() == 0
 
                 cli_env = os.environ.copy()
-                cli_env["OPENACE_DATA_DIR"] = str(data)
-                cli_env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+                cli_env["BDF_STUDIO_DATA_DIR"] = str(data)
+                cli_env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
                 generated = subprocess.run(
-                    [sys.executable, "-m", "openace.cli", "sound-generate", project.id, "--start", "0", "--end", "1", "--prompt", "external soft impact"],
+                    [sys.executable, "-m", "bdf_studio.cli", "sound-generate", project.id, "--start", "0", "--end", "1", "--prompt", "external soft impact"],
                     cwd=ROOT,
                     env=cli_env,
                     encoding="utf-8",

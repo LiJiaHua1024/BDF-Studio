@@ -1,4 +1,4 @@
-.openace-mark {
+.bdf-mark {
   display: block;
   flex: none;
   filter: drop-shadow(0 2px 7px rgba(37, 64, 160, 0.32));
@@ -12,7 +12,7 @@
   align-items: center;
   gap: 7px;
   padding: 0 5px 0 1px;
-  color: var(--oa-text-primary);
+  color: var(--bdf-text-primary);
   user-select: none;
   cursor: move;
 }
@@ -52,16 +52,16 @@
   align-items: center;
   justify-content: center;
   border: 1px solid transparent;
-  border-radius: var(--oa-radius-sm);
+  border-radius: var(--bdf-radius-sm);
   background: transparent;
-  color: var(--oa-text-secondary);
+  color: var(--bdf-text-secondary);
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
 
 .desktop-window-control:hover:not(:disabled) {
-  background: var(--oa-bg-control);
-  border-color: var(--oa-border-subtle);
-  color: var(--oa-text-primary);
+  background: var(--bdf-bg-control);
+  border-color: var(--bdf-border-subtle);
+  color: var(--bdf-text-primary);
 }
 
 .desktop-window-control-close:hover:not(:disabled) {
@@ -90,7 +90,7 @@
   padding: 0 6px 0 10px;
   background: #111216;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  color: var(--oa-text-primary);
+  color: var(--bdf-text-primary);
   overflow: hidden;
 }
 

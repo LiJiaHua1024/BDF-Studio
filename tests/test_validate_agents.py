@@ -9,8 +9,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openace.core.models import Note, Project, Track
-from openace.core.project_store import ProjectStore
+from bdf_studio.core.models import Note, Project, Track
+from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,10 +29,10 @@ def create_project(data):
 
 def run_cli(data, *args):
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     result = subprocess.run(
-        [sys.executable, "-m", "openace.cli", *args],
+        [sys.executable, "-m", "bdf_studio.cli", *args],
         cwd=ROOT,
         env=env,
         encoding="utf-8",
@@ -82,9 +82,9 @@ async def test_mcp_validate_project_roundtrip(tmp_path):
     data = tmp_path / "data"
     project, track, note = create_project(data)
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -103,7 +103,7 @@ def test_cli_validate_phoneme_mutation_synchronizes_open_editor_without_reload(t
     pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -111,10 +111,10 @@ def test_cli_validate_phoneme_mutation_synchronizes_open_editor_without_reload(t
     project, track, note = create_project(data)
     port = _free_port()
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = str(port)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = str(port)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
     try:
         _wait_health(base)

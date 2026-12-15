@@ -1,7 +1,7 @@
 import pytest
 
-from openace.core.editing import validate_project
-from openace.core.models import Note, Project, Track, VocalClip
+from bdf_studio.core.editing import validate_project
+from bdf_studio.core.models import Note, Project, Track, VocalClip
 
 
 def project_with_notes(first_duration=480, second_start=480):

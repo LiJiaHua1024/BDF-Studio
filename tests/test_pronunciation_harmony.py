@@ -5,13 +5,13 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from openace.core.harmony import (
+from bdf_studio.core.harmony import (
     MAX_HARMONY_DELAY_TICKS,
     chord_event_at_tick,
     create_harmony_track,
     shift_harmony_pitch,
 )
-from openace.core.models import (
+from bdf_studio.core.models import (
     ChordClip,
     ChordEvent,
     EnvelopePoint,
@@ -22,14 +22,14 @@ from openace.core.models import (
     UnisonVoice,
     ensure_track_vocal_clip_integrity,
 )
-from openace.core.project_store import ProjectStore
-from openace.core.pronunciation import (
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.pronunciation import (
     PronunciationError,
     apply_pronunciation_override,
     pronunciation_candidates,
     reset_pronunciation_override,
 )
-from openace.core.render_fingerprint import vocal_render_input_hash
+from bdf_studio.core.render_fingerprint import vocal_render_input_hash
 
 
 def make_note_project(title="pronunciation"):
@@ -42,7 +42,7 @@ def make_note_project(title="pronunciation"):
 def test_bundled_soulx_phoneset_snapshot_matches_documented_upstream_copy():
     from pathlib import Path
 
-    payload = (Path(__file__).resolve().parents[1] / "openace/resources/soulx_phone_set.json").read_bytes()
+    payload = (Path(__file__).resolve().parents[1] / "bdf_studio/resources/soulx_phone_set.json").read_bytes()
     assert hashlib.sha256(payload).hexdigest() == "1f28c4fdf8e9b68af42ef706b92b7fa86eb857555610ba271d84148776d5c3b8"
     assert len(json.loads(payload)) == 2820
 
@@ -121,7 +121,7 @@ def test_apply_and_reset_pronunciation_override_updates_timed_token_and_fingerpr
 
 
 def test_syllable_override_is_exactly_representable_in_soulx_score_tokens():
-    from openace.engines.soulx import _soulx_tokens_for_note
+    from bdf_studio.engines.soulx import _soulx_tokens_for_note
 
     project, track, note = make_note_project()
     apply_pronunciation_override(project, track.id, note.id, "hang2")
@@ -134,7 +134,7 @@ def test_syllable_override_is_exactly_representable_in_soulx_score_tokens():
 
 
 def test_mandarin_umlaut_lyrics_use_soulx_upstream_u_colon_tokens():
-    from openace.engines.soulx import lyric_to_soulx_tokens
+    from bdf_studio.engines.soulx import lyric_to_soulx_tokens
 
     phoneset = {"<SP>", "zh_nu:3", "zh_lu:4", "zh_lu:e4"}
     assert lyric_to_soulx_tokens("女绿略", "zh", phoneset) == ["zh_nu:3", "zh_lu:4", "zh_lu:e4"]
@@ -325,7 +325,7 @@ def test_harmony_validation_is_bounded_and_atomic():
 
 
 def test_cli_parser_registers_pronunciation_and_harmony_atoms():
-    import openace.cli as cli
+    import bdf_studio.cli as cli
 
     parser = cli.build_parser()
     harmony = parser.parse_args(["harmony", "project1", "track1", "third_up", "--delay-ticks", "12", "--volume", "0.5"])
@@ -339,9 +339,9 @@ def test_cli_parser_registers_pronunciation_and_harmony_atoms():
 
 
 def test_api_pronunciation_and_harmony_round_trip(tmp_path, monkeypatch):
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("agent harmony")

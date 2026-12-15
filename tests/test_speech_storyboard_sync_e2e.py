@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openace.core.project_store import ProjectStore
+from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,7 +50,7 @@ def test_speech_storyboard_external_replacement_invalidate_open_panel_without_re
     pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -59,10 +59,10 @@ def test_speech_storyboard_external_replacement_invalidate_open_panel_without_re
     project = store.create("Speech storyboard sync")
     port = _free_port()
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = str(port)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = str(port)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
     first_rows = [{"voice": "en_US-lessac-medium", "text": "external storyboard row", "speed": 1.25, "pitch": 2.0, "pause_after_ms": 240.0}]
     second_rows = [
@@ -92,10 +92,10 @@ def test_speech_storyboard_external_replacement_invalidate_open_panel_without_re
                 )
 
                 cli_env = os.environ.copy()
-                cli_env["OPENACE_DATA_DIR"] = str(data)
-                cli_env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+                cli_env["BDF_STUDIO_DATA_DIR"] = str(data)
+                cli_env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
                 replaced = subprocess.run(
-                    [sys.executable, "-m", "openace.cli", "set-speech-storyboard", project.id, "--rows-json", json.dumps(second_rows, ensure_ascii=False)],
+                    [sys.executable, "-m", "bdf_studio.cli", "set-speech-storyboard", project.id, "--rows-json", json.dumps(second_rows, ensure_ascii=False)],
                     cwd=ROOT,
                     env=cli_env,
                     encoding="utf-8",

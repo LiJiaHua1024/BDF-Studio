@@ -4,11 +4,11 @@ import sys
 import threading
 import time
 
-from openace.engines.vram import VRAMManager
+from bdf_studio.engines.vram import VRAMManager
 
 
 def test_vram_acquire_waits_instead_of_overlapping_in_process(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_VRAM_LOCK_PATH", str(tmp_path / "vram.lock"))
+    monkeypatch.setenv("BDF_STUDIO_VRAM_LOCK_PATH", str(tmp_path / "vram.lock"))
     manager = VRAMManager()
     active = 0
     max_active = 0
@@ -38,7 +38,7 @@ def test_vram_lock_serializes_independent_processes(tmp_path):
     code = """
 import time
 from pathlib import Path
-from openace.engines.vram import VRAMManager
+from bdf_studio.engines.vram import VRAMManager
 name = __import__('sys').argv[1]
 log = Path(__import__('sys').argv[2])
 with VRAMManager().acquire(name, 1.0):
@@ -47,7 +47,7 @@ with VRAMManager().acquire(name, 1.0):
     with log.open('a') as fh: fh.write(f'end {name} {time.time()}\\n')
 """
     env = os.environ.copy()
-    env["OPENACE_VRAM_LOCK_PATH"] = str(lock)
+    env["BDF_STUDIO_VRAM_LOCK_PATH"] = str(lock)
     processes = [
         subprocess.Popen([sys.executable, "-c", code, f"p{index}", str(log)], env=env)
         for index in range(2)
@@ -67,7 +67,7 @@ with VRAMManager().acquire(name, 1.0):
 def test_nvidia_smi_query_parses_memory_without_cuda_context(monkeypatch):
     from types import SimpleNamespace
 
-    import openace.engines.vram as vram
+    import bdf_studio.engines.vram as vram
 
     monkeypatch.setattr(vram.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
     calls = []
@@ -83,7 +83,7 @@ def test_nvidia_smi_query_parses_memory_without_cuda_context(monkeypatch):
 
 
 def test_available_vram_prefers_nvidia_smi(monkeypatch):
-    import openace.engines.vram as vram
+    import bdf_studio.engines.vram as vram
 
     monkeypatch.setattr(vram, "query_cuda_visible_nvidia_gpu", lambda: {"name": "GPU", "total_gb": 12.0, "free_gb": 4.5})
     assert VRAMManager().available_gb() == 4.5
@@ -129,7 +129,7 @@ def test_empty_cache_does_not_initialize_parent_cuda_context(monkeypatch):
 def test_cuda_visible_numeric_mapping_controls_nvidia_smi_selector(monkeypatch):
     from types import SimpleNamespace
 
-    import openace.engines.vram as vram
+    import bdf_studio.engines.vram as vram
 
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,0")
     monkeypatch.setattr(vram.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
@@ -150,7 +150,7 @@ def test_cuda_visible_numeric_mapping_controls_nvidia_smi_selector(monkeypatch):
 def test_cuda_visible_uuid_and_empty_mapping_are_truthful(monkeypatch):
     from types import SimpleNamespace
 
-    import openace.engines.vram as vram
+    import bdf_studio.engines.vram as vram
 
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-test-uuid")
     monkeypatch.setattr(vram.shutil, "which", lambda name: "/usr/bin/nvidia-smi")

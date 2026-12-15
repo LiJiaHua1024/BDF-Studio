@@ -1,9 +1,9 @@
 import mido
 import pytest
 
-from openace.core.models import EnvelopePoint, Note, Project, Track, Vibrato
-from openace.exporters.midi_lrc import export_midi
-from openace.importers.midi import import_midi
+from bdf_studio.core.models import EnvelopePoint, Note, Project, Track, Vibrato
+from bdf_studio.exporters.midi_lrc import export_midi
+from bdf_studio.importers.midi import import_midi
 
 
 def expressive_project():

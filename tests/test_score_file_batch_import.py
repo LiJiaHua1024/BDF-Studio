@@ -6,13 +6,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import openace.mcp_server as mcp_module
-import openace.server.app as app_module
-from openace.core.models import Project, Track, TrackType
-from openace.core.project_store import ProjectStore
-from openace.core.score_batch_imports import place_imported_score_file_batch
-from openace.importers.musicxml import import_musicxml
-from openace.importers.ufdata import import_ufdata
+import bdf_studio.mcp_server as mcp_module
+import bdf_studio.server.app as app_module
+from bdf_studio.core.models import Project, Track, TrackType
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.score_batch_imports import place_imported_score_file_batch
+from bdf_studio.importers.musicxml import import_musicxml
+from bdf_studio.importers.ufdata import import_ufdata
 from tests.test_ufdata import SAMPLE
 from tests.test_vocal_midi_drag_import import write_overlap_midi
 from tests.test_vocal_musicxml_drag_import import write_mixed_musicxml, write_vocal_musicxml
@@ -153,9 +153,9 @@ def test_import_score_files_cli_and_mcp(tmp_path, monkeypatch):
     cli_store = ProjectStore(tmp_path / "cli-data" / "projects")
     cli_project = Project(title="CLI batch", ppq=480)
     cli_store.save(cli_project)
-    env = dict(**__import__("os").environ, OPENACE_DATA_DIR=str(tmp_path / "cli-data"))
+    env = dict(**__import__("os").environ, BDF_STUDIO_DATA_DIR=str(tmp_path / "cli-data"))
     completed = subprocess.run(
-        [sys.executable, "-m", "openace.cli", "import-score-files", cli_project.id, str(xml_path), str(ufdata_path), "--start-ticks", "480"],
+        [sys.executable, "-m", "bdf_studio.cli", "import-score-files", cli_project.id, str(xml_path), str(ufdata_path), "--start-ticks", "480"],
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
         capture_output=True,

@@ -1,6 +1,6 @@
 export const EDITORS_ZH_CN: Record<string, string> = {
   // AutomationLane
-  'system clipboard contains invalid OpenACE automation data; paste was not changed': '系统剪贴板包含无效的 OpenACE 自动化数据，未修改当前粘贴内容',
+  'system clipboard contains invalid BDF Studio automation data; paste was not changed': '系统剪贴板包含无效的 BDF Studio 自动化数据，未修改当前粘贴内容',
   'Select a vocal track': '请先选择一条人声轨道',
   'Breath & Phoneme': '呼吸与音素',
   'phonemes generated on validate/render': '将在校验或渲染时生成音素',
@@ -47,8 +47,8 @@ export const EDITORS_ZH_CN: Record<string, string> = {
   'Delete points inside selected automation range': '删除选区内的自动化节点',
 
   // GeneralMidiEditor
-  'system clipboard contains malformed OpenACE MIDI data; paste was not changed': '系统剪贴板包含格式错误的 OpenACE MIDI 数据，未修改当前粘贴内容',
-  'system clipboard contains invalid OpenACE MIDI data; paste was not changed': '系统剪贴板包含无效的 OpenACE MIDI 数据，未修改当前粘贴内容',
+  'system clipboard contains malformed BDF Studio MIDI data; paste was not changed': '系统剪贴板包含格式错误的 BDF Studio MIDI 数据，未修改当前粘贴内容',
+  'system clipboard contains invalid BDF Studio MIDI data; paste was not changed': '系统剪贴板包含无效的 BDF Studio MIDI 数据，未修改当前粘贴内容',
   'copy notes or controller anchors first': '请先复制音符或控制器锚点',
   'copy notes first': '请先复制音符',
   'open a MIDI clip first': '请先打开一个 MIDI 片段',
@@ -143,8 +143,8 @@ export const EDITORS_ZH_CN: Record<string, string> = {
   'Paste anchors at playhead': '在指针处粘贴锚点',
 
   // PianoRoll
-  'system clipboard contains malformed OpenACE note data; paste was not changed': '系统剪贴板包含格式错误的 OpenACE 音符数据，未修改当前粘贴内容',
-  'system clipboard contains invalid OpenACE note data; paste was not changed': '系统剪贴板包含无效的 OpenACE 音符数据，未修改当前粘贴内容',
+  'system clipboard contains malformed BDF Studio note data; paste was not changed': '系统剪贴板包含格式错误的 BDF Studio 音符数据，未修改当前粘贴内容',
+  'system clipboard contains invalid BDF Studio note data; paste was not changed': '系统剪贴板包含无效的 BDF Studio 音符数据，未修改当前粘贴内容',
   "Mandarin lyrics contain unsupported character '{char}'": '普通话歌词包含不支持的字符「{char}」',
   "Cantonese lyrics contain unsupported character '{char}'": '粤语歌词包含不支持的字符「{char}」',
   'Japanese script is not supported in mixed Mandarin/English mode': '中英混唱模式暂不支持日语假名/字符',
@@ -267,8 +267,8 @@ export const EDITORS_ZH_CN: Record<string, string> = {
   'move vocal range': '移动人声选区',
   'repaint region': '重绘区间',
   'Click inside the musical canvas to place the armed voice': '请在右侧轨道画布区域内点击以放置所选音色',
-  'system clipboard contains malformed OpenACE arrangement data; paste was not changed': '系统剪贴板中的 OpenACE 编排数据格式错误；未执行粘贴',
-  'system clipboard contains invalid OpenACE arrangement data; paste was not changed': '系统剪贴板中的 OpenACE 编排数据无效；未执行粘贴',
+  'system clipboard contains malformed BDF Studio arrangement data; paste was not changed': '系统剪贴板中的 BDF Studio 编排数据格式错误；未执行粘贴',
+  'system clipboard contains invalid BDF Studio arrangement data; paste was not changed': '系统剪贴板中的 BDF Studio 编排数据无效；未执行粘贴',
   'copy an arrangement clip or selected part first': '请先复制编排片段或所选区段',
   'vocal clip paste target must be a vocal track': '人声片段粘贴目标必须是人声轨',
   'audio paste target must be an audio or accompaniment track': '音频粘贴目标必须是音频轨或伴奏轨',

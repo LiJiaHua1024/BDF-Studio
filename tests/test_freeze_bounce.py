@@ -9,11 +9,11 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.bounce import bounce_track_in_place
-from openace.core.editing import update_track
-from openace.core.freeze import frozen_track_is_fresh
-from openace.core.freeze_ops import freeze_track, unfreeze_track
-from openace.core.models import (
+from bdf_studio.core.bounce import bounce_track_in_place
+from bdf_studio.core.editing import update_track
+from bdf_studio.core.freeze import frozen_track_is_fresh
+from bdf_studio.core.freeze_ops import freeze_track, unfreeze_track
+from bdf_studio.core.models import (
     AudioClip,
     BusTrack,
     EffectInstance,
@@ -27,7 +27,7 @@ from openace.core.models import (
     TrackType,
     VocalClip,
 )
-from openace.exporters.master import export_master_wav, export_stems_zip
+from bdf_studio.exporters.master import export_master_wav, export_stems_zip
 
 
 def midi_project(note_pitch=69):
@@ -48,7 +48,7 @@ def capture_master(project, output_path, monkeypatch, sample_rate=48000):
         captured["samples"] = samples.copy()
         return path
 
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
     export_master_wav(project, output_path, sample_rate=sample_rate)
     return captured["samples"]
 
@@ -93,12 +93,12 @@ def test_freeze_bakes_effects_once_and_mixer_remains_live(tmp_path, monkeypatch)
 
 
 def test_dry_mono_midi_freeze_preserves_center_pan_level_in_master_export(tmp_path, monkeypatch):
-    from openace.engines.fluidsynth import FluidSynthUnavailable
+    from bdf_studio.engines.fluidsynth import FluidSynthUnavailable
 
     def unavailable(*_args, **_kwargs):
         raise FluidSynthUnavailable("forced fallback")
 
-    monkeypatch.setattr("openace.engines.fluidsynth.render_midi_clip", unavailable)
+    monkeypatch.setattr("bdf_studio.engines.fluidsynth.render_midi_clip", unavailable)
     project, track = midi_project()
     before = capture_master(project, tmp_path / "mono-before.wav", monkeypatch)
     freeze_track(project, track.id, tmp_path / "freeze-cache")
@@ -200,7 +200,7 @@ def test_vocal_freeze_and_bounce_require_fresh_neural_render(tmp_path):
 
 
 def test_vocal_selected_clip_and_ai_track_freeze_with_fresh_neural_renders(tmp_path):
-    from openace.core.render_fingerprint import (
+    from bdf_studio.core.render_fingerprint import (
         instrument_render_input_hash,
         vocal_render_input_hash,
     )
@@ -366,8 +366,8 @@ def test_bounce_selected_clip_rejects_overlap(tmp_path):
 
 
 def test_frozen_track_template_assets_reanchor_hash_on_save_and_instantiate(tmp_path):
-    from openace.core.project_store import ProjectStore
-    from openace.core.templates import LocalTemplateLibrary
+    from bdf_studio.core.project_store import ProjectStore
+    from bdf_studio.core.templates import LocalTemplateLibrary
 
     project, track = midi_project()
     freeze_track(project, track.id, tmp_path / "freeze-cache")
@@ -395,8 +395,8 @@ def test_frozen_track_template_assets_reanchor_hash_on_save_and_instantiate(tmp_
 def test_freeze_bounce_http_api_and_atomic_validation(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     uploads = tmp_path / "uploads"
     uploads.mkdir()
@@ -460,9 +460,9 @@ async def test_freeze_endpoint_publishes_project_and_media_events(tmp_path, monk
 
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
-    from openace.server.events import event_bus
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
+    from bdf_studio.server.events import event_bus
 
     uploads = tmp_path / "uploads"
     uploads.mkdir()
@@ -497,11 +497,11 @@ async def test_freeze_endpoint_publishes_project_and_media_events(tmp_path, monk
 
 def test_freeze_and_bounce_cli_mcp_surface(tmp_path):
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "data")
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
 
     def cli(*args):
-        result = subprocess.run([sys.executable, "-m", "openace.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", capture_output=True)
+        result = subprocess.run([sys.executable, "-m", "bdf_studio.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", capture_output=True)
         assert result.returncode == 0, result.stderr + result.stdout
         return json.loads(result.stdout)
 
@@ -516,8 +516,8 @@ def test_freeze_and_bounce_cli_mcp_surface(tmp_path):
     bounced = cli("bounce-in-place", project["id"], track["id"], "--clip", clip["id"], "--destination", "replace")
     assert bounced["track"]["clips"][0]["duration_ticks"] == 960
 
-    import openace.mcp_server as mcp
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.mcp_server as mcp
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "mcp-projects")
     monkeypatch = pytest.MonkeyPatch()

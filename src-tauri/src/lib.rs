@@ -156,7 +156,7 @@ fn find_repo_root_fallback() -> Option<PathBuf> {
         }
     }
     for dir in candidates {
-        if dir.join("openace").join("server").join("app.py").is_file() {
+        if dir.join("bdf_studio").join("server").join("app.py").is_file() {
             return Some(dir);
         }
     }
@@ -164,9 +164,12 @@ fn find_repo_root_fallback() -> Option<PathBuf> {
 }
 
 fn resolve_runtime_paths(app: &AppHandle) -> Result<RuntimePaths, String> {
-    let data_dir = match std::env::var_os("OPENACE_DATA_DIR") {
-        Some(custom) if !custom.is_empty() => PathBuf::from(custom),
-        _ => {
+    let data_dir = match std::env::var_os("BDF_STUDIO_DATA_DIR")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("OPENACE_DATA_DIR").filter(|v| !v.is_empty()))
+    {
+        Some(custom) => PathBuf::from(custom),
+        None => {
             let local_base = app
                 .path()
                 .app_local_data_dir()
@@ -188,7 +191,7 @@ fn resolve_runtime_paths(app: &AppHandle) -> Result<RuntimePaths, String> {
             let bundled_python = runtime_dir.join("python").join("bin").join("python3");
 
             let bundled_app = runtime_dir.join("app");
-            if bundled_python.is_file() && bundled_app.join("openace").is_dir() {
+            if bundled_python.is_file() && bundled_app.join("bdf_studio").is_dir() {
                 let ffmpeg_dir = runtime_dir.join("ffmpeg").join("bin");
                 return Ok(RuntimePaths {
                     python_exe: bundled_python,
@@ -342,13 +345,13 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
 
         let mut cmd = Command::new(&paths.python_exe);
         cmd.current_dir(&paths.app_root)
-            .args(["-m", "openace.server.app", "--host", "127.0.0.1", "--port", &port.to_string()])
+            .args(["-m", "bdf_studio.server.app", "--host", "127.0.0.1", "--port", &port.to_string()])
             .env("PYTHONPATH", &paths.app_root)
-            .env("OPENACE_PORT", port.to_string())
-            .env("OPENACE_HOST", "127.0.0.1")
-            .env("OPENACE_DATA_DIR", &paths.data_dir)
-            .env("OPENACE_FRONTEND_DIST", paths.app_root.join("frontend").join("dist"))
-            .env("OPENACE_DESKTOP_SHELL", "tauri")
+            .env("BDF_STUDIO_PORT", port.to_string())
+            .env("BDF_STUDIO_HOST", "127.0.0.1")
+            .env("BDF_STUDIO_DATA_DIR", &paths.data_dir)
+            .env("BDF_STUDIO_FRONTEND_DIST", paths.app_root.join("frontend").join("dist"))
+            .env("BDF_STUDIO_DESKTOP_SHELL", "tauri")
             .env("PYTHONUTF8", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .env("PYTHONUNBUFFERED", "1")

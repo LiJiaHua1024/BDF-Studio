@@ -42,7 +42,7 @@ jobs:
           STAGE="dist_release/BDFStudio-${TAG}"
           rm -rf dist_release
           mkdir -p "${STAGE}/frontend"
-          cp -R openace "${STAGE}/"
+          cp -R bdf_studio "${STAGE}/"
           cp -R frontend/dist "${STAGE}/frontend/dist"
           cp -R scripts "${STAGE}/"
           cp -R skills "${STAGE}/"

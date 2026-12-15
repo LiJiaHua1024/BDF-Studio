@@ -49,20 +49,20 @@ def wait_project_state(base: str, project_id: str, predicate, timeout=8.0):
 
 def start_server(tmp_path: Path, *, fixture: bool) -> tuple[subprocess.Popen, str]:
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "data")
     if fixture:
-        env["OPENACE_CI_PLUGIN_FIXTURE"] = "1"
+        env["BDF_STUDIO_CI_PLUGIN_FIXTURE"] = "1"
     else:
-        env.pop("OPENACE_CI_PLUGIN_FIXTURE", None)
-        env.pop("OPENACE_PLUGIN_PATHS", None)
+        env.pop("BDF_STUDIO_CI_PLUGIN_FIXTURE", None)
+        env.pop("BDF_STUDIO_PLUGIN_PATHS", None)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    env["OPENACE_PORT"] = str(port)
+    env["BDF_STUDIO_PORT"] = str(port)
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     stdout = open(ARTIFACTS / f"server-{port}.stdout.log", "w")
     stderr = open(ARTIFACTS / f"server-{port}.stderr.log", "w")
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=stdout, stderr=stderr)
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=stdout, stderr=stderr)
     return server, f"http://127.0.0.1:{port}"
 
 
@@ -98,7 +98,7 @@ def open_plugin_browser(page):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_m51_missing_optional_host_browser_guidance(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     server, base = start_server(tmp_path, fixture=False)
@@ -135,7 +135,7 @@ def test_m51_missing_optional_host_browser_guidance(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_m51_fixture_plugin_scan_mount_parameters_undo_and_persistence(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 

@@ -2,14 +2,14 @@ import asyncio
 
 import pytest
 
-from openace.core.models import RenderJobStatus, RenderMode
-from openace.core.project_store import ProjectStore
-from openace.server.render_service import RenderService
+from bdf_studio.core.models import RenderJobStatus, RenderMode
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.server.render_service import RenderService
 
 
 @pytest.mark.asyncio
 async def test_server_render_queue_serializes_jobs_fifo(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Queue proof")
     service = RenderService(store, tmp_path / "renders")
@@ -49,7 +49,7 @@ async def test_server_render_queue_serializes_jobs_fifo(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_server_render_queue_continues_after_unexpected_runner_failure(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Queue failure proof")
     service = RenderService(store, tmp_path / "renders")

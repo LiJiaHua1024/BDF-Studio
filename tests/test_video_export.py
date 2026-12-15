@@ -5,11 +5,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from openace.core.audio import read_audio
-from openace.core.models import Project
-from openace.core.video import import_video_clip
-from openace.exporters.master import embedded_video_audio_audible, export_master_wav
-from openace.exporters.video import (
+from bdf_studio.core.audio import read_audio
+from bdf_studio.core.models import Project
+from bdf_studio.core.video import import_video_clip
+from bdf_studio.exporters.master import embedded_video_audio_audible, export_master_wav
+from bdf_studio.exporters.video import (
     VideoExportSettings,
     export_project_video,
     validate_video_export_settings,
@@ -92,8 +92,8 @@ def test_export_project_video_range_codecs_and_black_padding(tmp_path):
 
 
 def test_rest_mp4_export_rerenders_current_master_instead_of_reusing_stale_wav(tmp_path, monkeypatch):
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Fresh karaoke")
@@ -159,9 +159,9 @@ def test_export_video_validation_webm_and_explicit_range(tmp_path):
 
 def test_export_video_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     fixture = make_fixture_video(tmp_path / "api-video.mp4", duration=0.5)
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
-    import openace.mcp_server as mcp_module
-    import openace.server.app as app_module
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path / "data"))
+    import bdf_studio.mcp_server as mcp_module
+    import bdf_studio.server.app as app_module
     store_root = tmp_path / "stores"
     monkeypatch.setattr(app_module.store, "root", store_root)
     monkeypatch.setattr(mcp_module.store, "root", store_root)
@@ -183,10 +183,10 @@ def test_export_video_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     bad = client.get(f"/api/projects/{project_id}/export/video", params={"file_type": "mp4", "video_codec": "vp9"})
     assert bad.status_code == 422
 
-    from openace import cli
+    from bdf_studio import cli
     cli_project = Project(title="CLI video export")
     monkeypatch.setattr(cli, "DATA", tmp_path / "cli-data")
-    from openace.core.project_store import ProjectStore
+    from bdf_studio.core.project_store import ProjectStore
     store = ProjectStore(cli.DATA / "projects")
     import_video_clip(cli_project, fixture, tmp_path / "cli-media", 0)
     store.save(cli_project)

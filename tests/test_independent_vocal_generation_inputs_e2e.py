@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.audio import read_audio
+from bdf_studio.core.audio import read_audio
 from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,14 +40,14 @@ def wait_job(base: str, job_id: str, timeout: float = 12.0):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_vocal2bgm_ui_uses_independent_clips_after_disable_without_rerender(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
-    env["OPENACE_PORT"] = "8881"
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "data")
+    env["BDF_STUDIO_PORT"] = "8881"
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8881"
     try:
         wait_health(base)

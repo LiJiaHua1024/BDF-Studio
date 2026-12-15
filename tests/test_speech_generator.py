@@ -8,17 +8,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from openace.core.audio import read_audio, true_peak_db
-from openace.core.models import RenderMode
-from openace.core.project_store import ProjectStore
-from openace.core.speech import CURATED_PIPER_VOICES, parse_speech_script
-from openace.server.render_service import RenderService
+from bdf_studio.core.audio import read_audio, true_peak_db
+from bdf_studio.core.models import RenderMode
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.speech import CURATED_PIPER_VOICES, parse_speech_script
+from bdf_studio.server.render_service import RenderService
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def make_service(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("speech-generator-test")
     project.bpm = 120
@@ -51,7 +51,7 @@ def test_speech_script_parser_and_validation():
 def test_piper_true_peak_ceiling_rewrites_only_hot_pcm(tmp_path):
     import soundfile as sf
 
-    from openace.engines.speech import apply_true_peak_ceiling
+    from bdf_studio.engines.speech import apply_true_peak_ceiling
 
     hot = tmp_path / "hot.wav"
     sf.write(str(hot), np.ones((4410, 1), dtype=np.float32), 44100, subtype="PCM_24")
@@ -129,9 +129,9 @@ def test_speech_generator_fixture_integration_validation_and_recovery(tmp_path, 
 def test_speech_generator_endpoint_rejects_irrelevant_and_unknown_fields(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
+    import bdf_studio.server.app as app_module
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     service = RenderService(store, tmp_path / "renders")
     monkeypatch.setattr(app_module, "store", store)
@@ -167,11 +167,11 @@ def test_speech_generator_endpoint_rejects_irrelevant_and_unknown_fields(tmp_pat
 def test_speech_generator_cli_and_mcp(tmp_path, monkeypatch):
     store, service, project = make_service(tmp_path, monkeypatch)
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     cli = subprocess.run(
         [
-            sys.executable, "-m", "openace.cli", "speech-generate", project.id,
+            sys.executable, "-m", "bdf_studio.cli", "speech-generate", project.id,
             "--start-ticks", "480", "--script", "A cli spoken line.", "--voice", "en_US-lessac-medium",
             "--speed", "1.25", "--pitch", "2", "--loudness", "0.75",
         ],
@@ -197,9 +197,9 @@ async def test_speech_generator_mcp_tool(tmp_path):
     from mcp.client.stdio import stdio_client
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -221,9 +221,9 @@ async def test_speech_generator_mcp_tool(tmp_path):
             assert clip["label"] == "Generated speech"
 
 
-@pytest.mark.skipif(os.environ.get("OPENACE_TEST_REAL_PIPER") != "1", reason="real Piper validation downloads open voice weights")
+@pytest.mark.skipif(os.environ.get("BDF_STUDIO_TEST_REAL_PIPER") != "1", reason="real Piper validation downloads open voice weights")
 def test_real_piper_multispeaker_when_enabled(tmp_path):
-    from openace.engines.speech import PiperSpeechEngine
+    from bdf_studio.engines.speech import PiperSpeechEngine
 
     output = tmp_path / "real-speech.wav"
     PiperSpeechEngine(tmp_path / "voices").synthesize(

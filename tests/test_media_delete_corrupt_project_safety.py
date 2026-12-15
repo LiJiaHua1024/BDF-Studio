@@ -8,10 +8,10 @@ import numpy as np
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-import openace.mcp_server as mcp_server
-import openace.server.app as app_module
-from openace.core.media_library import delete_media_file
-from openace.core.project_store import ProjectStore
+import bdf_studio.mcp_server as mcp_server
+import bdf_studio.server.app as app_module
+from bdf_studio.core.media_library import delete_media_file
+from bdf_studio.core.project_store import ProjectStore
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -82,9 +82,9 @@ def test_cli_media_delete_fails_closed_when_project_usage_is_unknown(tmp_path):
     media = make_media(tmp_path / "uploads" / "take.wav")
     store = ProjectStore(tmp_path / "projects")
     corrupt_project(store)
-    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
+    env = dict(os.environ, BDF_STUDIO_DATA_DIR=str(tmp_path), BDF_STUDIO_CI_SYNTH_FIXTURE="1")
     result = subprocess.run(
-        [sys.executable, "-m", "openace.cli", "delete-media", media.name],
+        [sys.executable, "-m", "bdf_studio.cli", "delete-media", media.name],
         cwd=ROOT,
         env=env,
         encoding="utf-8",

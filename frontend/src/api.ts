@@ -33,7 +33,7 @@ function json(init?: object) {
 function desktopJsonHeaders(token?: string | null): HeadersInit {
   return {
     'Content-Type': 'application/json',
-    ...(token ? { 'x-openace-desktop-token': token } : {}),
+    ...(token ? { 'x-bdf-studio-desktop-token': token } : {}),
   }
 }
 

@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-import openace.mcp_server as mcp_server
-from openace.core.models import TimedLyric
-from openace.core.project_store import ProjectStore
+import bdf_studio.mcp_server as mcp_server
+from bdf_studio.core.models import TimedLyric
+from bdf_studio.core.project_store import ProjectStore
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,8 +48,8 @@ def test_mcp_media_list_place_and_safe_delete(tmp_path, monkeypatch):
 
 def test_cli_media_list_place_and_delete(tmp_path):
     media = make_media(tmp_path / "uploads" / "clip_cli_media.wav")
-    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
-    cmd = [sys.executable, "-m", "openace.cli"]
+    env = dict(os.environ, BDF_STUDIO_DATA_DIR=str(tmp_path), BDF_STUDIO_CI_SYNTH_FIXTURE="1")
+    cmd = [sys.executable, "-m", "bdf_studio.cli"]
     listing = subprocess.run(cmd + ["list-media"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert listing.returncode == 0, listing.stderr
     assert json.loads(listing.stdout)[0]["file_name"] == media.name
@@ -77,8 +77,8 @@ def test_mcp_and_cli_media_rename_alias_roundtrip(tmp_path, monkeypatch):
     assert renamed["file_name"] == media.name
     assert json.loads(mcp_server.list_media_files())[0]["name"] == "Agent vocal take"
 
-    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
-    cmd = [sys.executable, "-m", "openace.cli"]
+    env = dict(os.environ, BDF_STUDIO_DATA_DIR=str(tmp_path), BDF_STUDIO_CI_SYNTH_FIXTURE="1")
+    cmd = [sys.executable, "-m", "bdf_studio.cli"]
     cli_renamed = subprocess.run(cmd + ["rename-media", media.name, "CLI take"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert cli_renamed.returncode == 0, cli_renamed.stderr
     assert json.loads(cli_renamed.stdout)["name"] == "CLI take"
@@ -95,7 +95,7 @@ def test_mcp_ripple_delete_range_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_server, "store", store)
     project = store.create("MCP ripple")
     track = project.tracks[0]
-    from openace.core.models import Note
+    from bdf_studio.core.models import Note
     track.add_note(Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你"))
     track.add_note(Note(start_ticks=1440, duration_ticks=480, pitch=62, lyric="好"))
     store.save(project)
@@ -130,8 +130,8 @@ def test_mcp_and_cli_audio_clip_process_atoms(tmp_path, monkeypatch):
     assert processed["media"]["file_name"].endswith("_normalize.wav")
     assert store.get(project.id).tracks[-1].clips[0].path == processed["clip"]["path"]
 
-    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
-    cmd = [sys.executable, "-m", "openace.cli"]
+    env = dict(os.environ, BDF_STUDIO_DATA_DIR=str(tmp_path), BDF_STUDIO_CI_SYNTH_FIXTURE="1")
+    cmd = [sys.executable, "-m", "bdf_studio.cli"]
     cli = subprocess.run(
         cmd + ["process-clip", project.id, track_id, clip_id, "formant_shift", "--formant-semitones", "2"],
         cwd=ROOT, env=env, encoding="utf-8", capture_output=True,
@@ -182,8 +182,8 @@ def test_mcp_and_cli_clip_warp_atoms(tmp_path, monkeypatch):
     assert set_start["clip"]["warp_source"]["offset_ticks"] > 0
     assert any(item.get("operation") == "set_clip_start" for item in set_start["clip"]["processing_history"])
 
-    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
-    cmd = [sys.executable, "-m", "openace.cli"]
+    env = dict(os.environ, BDF_STUDIO_DATA_DIR=str(tmp_path), BDF_STUDIO_CI_SYNTH_FIXTURE="1")
+    cmd = [sys.executable, "-m", "bdf_studio.cli"]
     cli = subprocess.run(cmd + ["warp-clip", project.id, track_id, clip_id, "--disabled"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert cli.returncode == 0, cli.stderr
     restored = json.loads(cli.stdout)["clip"]
@@ -212,8 +212,8 @@ def test_mcp_and_cli_single_marker_slide_atoms(tmp_path, monkeypatch):
     payload = json.loads(mcp_server.warp_clip(project.id, track_id, clip_id, slide=0.2))
     assert payload["clip"]["warp_slide_seconds"] == pytest.approx(0.2)
     assert payload["clip"]["duration_ticks"] == placed["clip"]["duration_ticks"]
-    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
-    cli = subprocess.run([sys.executable, "-m", "openace.cli", "warp-clip", project.id, track_id, clip_id, "--slide", "-0.1"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
+    env = dict(os.environ, BDF_STUDIO_DATA_DIR=str(tmp_path), BDF_STUDIO_CI_SYNTH_FIXTURE="1")
+    cli = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "warp-clip", project.id, track_id, clip_id, "--slide", "-0.1"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert cli.returncode == 0, cli.stderr
     assert json.loads(cli.stdout)["clip"]["warp_slide_seconds"] == pytest.approx(-0.1)
 
@@ -247,8 +247,8 @@ def test_mcp_and_cli_clip_sync_project_warp_atoms(tmp_path, monkeypatch):
     assert markers[2]["target_seconds"] == pytest.approx(3.0, abs=0.002)
     assert payload["clip"]["warp_active"] is True
 
-    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
-    cmd = [sys.executable, "-m", "openace.cli"]
+    env = dict(os.environ, BDF_STUDIO_DATA_DIR=str(tmp_path), BDF_STUDIO_CI_SYNTH_FIXTURE="1")
+    cmd = [sys.executable, "-m", "bdf_studio.cli"]
     cli = subprocess.run(cmd + ["warp-clip", project.id, track_id, clip_id, "--sync-project"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert cli.returncode == 0, cli.stderr
     assert json.loads(cli.stdout)["clip"]["warp_markers"][1]["target_seconds"] == pytest.approx(1.0, abs=0.002)
@@ -271,7 +271,7 @@ def test_mcp_and_cli_clip_vocal_to_midi_atoms(tmp_path, monkeypatch):
     clip_id = placed["clip"]["id"]
 
     # MCP exercises the real extraction path but monkeypatches ASR at the importer boundary.
-    import openace.importers.audio as audio_importer
+    import bdf_studio.importers.audio as audio_importer
     monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: ([{"text": "ah", "start": 0.0, "end": 0.9}], "en"))
     result = json.loads(asyncio.run(mcp_server.clip_vocal_to_midi(project.id, track_id, clip_id)))
     assert result["track"]["type"] == "vocal"
@@ -291,12 +291,12 @@ def test_mcp_and_cli_clip_vocal_to_midi_atoms(tmp_path, monkeypatch):
     shim = tmp_path / "shim"
     shim.mkdir()
     (shim / "sitecustomize.py").write_text(
-        "import openace.importers.audio as a\n"
+        "import bdf_studio.importers.audio as a\n"
         "a.transcribe_lyric_words=lambda path: (_ for _ in ()).throw(RuntimeError('cli test asr'))\n"
     )
-    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1", PYTHONPATH=str(shim) + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    env = dict(os.environ, BDF_STUDIO_DATA_DIR=str(tmp_path), BDF_STUDIO_CI_SYNTH_FIXTURE="1", PYTHONPATH=str(shim) + os.pathsep + os.environ.get("PYTHONPATH", ""))
     cli = subprocess.run(
-        [sys.executable, "-m", "openace.cli", "clip-vocal-to-midi", project.id, track_id, clip_id],
+        [sys.executable, "-m", "bdf_studio.cli", "clip-vocal-to-midi", project.id, track_id, clip_id],
         cwd=ROOT, env=env, encoding="utf-8", capture_output=True, timeout=60,
     )
     assert cli.returncode == 0, cli.stderr
@@ -330,9 +330,9 @@ def test_mcp_and_cli_manual_clip_bpm_atoms(tmp_path, monkeypatch):
         raise AssertionError("invalid MCP BPM accepted")
     except ValueError:
         pass
-    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
+    env = dict(os.environ, BDF_STUDIO_DATA_DIR=str(tmp_path), BDF_STUDIO_CI_SYNTH_FIXTURE="1")
     cli = subprocess.run(
-        [sys.executable, "-m", "openace.cli", "set-clip-bpm", project.id, track_id, clip_id, "--clear"],
+        [sys.executable, "-m", "bdf_studio.cli", "set-clip-bpm", project.id, track_id, clip_id, "--clear"],
         cwd=ROOT, env=env, encoding="utf-8", capture_output=True, timeout=30,
     )
     assert cli.returncode == 0, cli.stderr

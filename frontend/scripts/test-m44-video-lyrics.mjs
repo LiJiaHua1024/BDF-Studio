@@ -13,8 +13,8 @@ const api = read('../src/api.ts')
 const css = read('../src/styles/inspector-modals.css') + read('../src/styles/v2-studio.css')
 const zhInspector = read('../src/i18n/zhCN/studioInspector.ts')
 const zhShell = read('../src/i18n/zhCN/shell.ts')
-const master = read('../../openace/exporters/master.py')
-const exporter = read('../../openace/exporters/video.py')
+const master = read('../../bdf_studio/exporters/master.py')
+const exporter = read('../../bdf_studio/exporters/video.py')
 
 test('video transform schema, monitor preview, lane/monitor controls, and ffmpeg export are wired', () => {
   for (const field of ['scale?: number', 'offset_x?: number', 'offset_y?: number', 'fade_in_ms?: number', 'fade_out_ms?: number']) {

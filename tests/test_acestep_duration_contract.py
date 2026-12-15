@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from openace.engines.acestep import fit_audio_duration
+from bdf_studio.engines.acestep import fit_audio_duration
 
 
 def _write_wav(path: Path, seconds: float, sample_rate: int = 8000) -> None:

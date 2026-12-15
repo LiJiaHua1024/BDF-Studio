@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from openace.core.platform_utils import (  # noqa: E402
+from bdf_studio.core.platform_utils import (  # noqa: E402
     ffmpeg_install_hint,
     find_git,
     find_nvidia_smi,
@@ -23,7 +23,7 @@ from openace.core.platform_utils import (  # noqa: E402
     utf8_subprocess_env,
     windows_msvc_install_hint,
 )
-from openace.engines.downloader import (  # noqa: E402
+from bdf_studio.engines.downloader import (  # noqa: E402
     download_hf,
     ensure_acestep_source,
     ensure_soulx_source,
@@ -260,8 +260,8 @@ def pip_install(requirements: Path, mirror: str = "") -> None:
 
 # Pinned to the torch build ACE-Step pins for win32; bleeding-edge torch has shipped
 # broken Windows CUDA wheels before. Env vars allow emergency overrides.
-WINDOWS_TORCH_PIN = os.environ.get("OPENACE_WINDOWS_TORCH_PIN", "torch==2.7.1+cu128")
-WINDOWS_TORCHAUDIO_PIN = os.environ.get("OPENACE_WINDOWS_TORCHAUDIO_PIN", "torchaudio==2.7.1+cu128")
+WINDOWS_TORCH_PIN = os.environ.get("BDF_STUDIO_WINDOWS_TORCH_PIN", os.environ.get("OPENACE_WINDOWS_TORCH_PIN", "torch==2.7.1+cu128"))
+WINDOWS_TORCHAUDIO_PIN = os.environ.get("BDF_STUDIO_WINDOWS_TORCHAUDIO_PIN", os.environ.get("OPENACE_WINDOWS_TORCHAUDIO_PIN", "torchaudio==2.7.1+cu128"))
 
 
 def _warn_if_windows_commit_limit_low() -> None:
@@ -607,7 +607,7 @@ def _ensure_scientific_abi_or_repair(pypi_mirror: str = "") -> None:
     if not ok_after:
         raise RuntimeError(
             f"NumPy/SciPy binary compatibility check failed ({detail_after}). "
-            "Close OpenACE completely and re-run start.bat so locked Windows .pyd files can be repaired automatically."
+            "Close BDF Studio completely and re-run start.bat so locked Windows .pyd files can be repaired automatically."
         )
 
 
@@ -628,12 +628,12 @@ def _ensure_nltk_g2p_data_subprocess() -> None:
 
 
 def _emit_step(index: int, total: int, message: str) -> None:
-    print(f"[OPENACE_STEP {index}/{total}] {message}", flush=True)
+    print(f"[BDF_STUDIO_STEP {index}/{total}] {message}", flush=True)
 
 
 def main() -> int:
     _warn_if_windows_commit_limit_low()
-    parser = argparse.ArgumentParser(description="Clone/download the real open-source OpenACE engines")
+    parser = argparse.ArgumentParser(description="Clone/download the real open-source BDF Studio engines")
     parser.add_argument(
         "--profile",
         choices=("vocal", "full"),
@@ -646,7 +646,7 @@ def main() -> int:
     parser.add_argument("--pypi-mirror", default=os.environ.get("PIP_INDEX_URL", ""))
     parser.add_argument(
         "--torch-index-url",
-        default=os.environ.get("OPENACE_TORCH_INDEX_URL", "https://download.pytorch.org/whl/cu128"),
+        default=os.environ.get("BDF_STUDIO_TORCH_INDEX_URL", os.environ.get("OPENACE_TORCH_INDEX_URL", "https://download.pytorch.org/whl/cu128")),
         help="PyTorch CUDA wheel index used on Windows NVIDIA GPUs when torch CUDA is absent",
     )
     parser.add_argument("--skip-cuda-torch", action="store_true", help="skip automatic Windows CUDA PyTorch wheel installation")

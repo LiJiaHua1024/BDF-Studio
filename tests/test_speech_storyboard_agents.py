@@ -8,10 +8,10 @@ import pytest
 
 def run_cli_raw(tmp_path, *args):
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     return subprocess.run(
-        [sys.executable, "-m", "openace.cli", *args],
+        [sys.executable, "-m", "bdf_studio.cli", *args],
         cwd=os.getcwd(),
         env=env,
         encoding="utf-8",
@@ -68,9 +68,9 @@ async def test_mcp_speech_storyboard_parse_lifecycle_and_exact_rows_generation(t
     from mcp.client.stdio import stdio_client
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -161,9 +161,9 @@ async def test_mcp_speech_single_line_preview_writes_exact_independent_wav(tmp_p
     from mcp.client.stdio import stdio_client
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -192,7 +192,7 @@ async def test_mcp_speech_single_line_preview_writes_exact_independent_wav(tmp_p
 
 
 def test_speech_storyboard_persistence_malformed_file_fails_closed(tmp_path):
-    from openace.core.speech_storyboard import (
+    from bdf_studio.core.speech_storyboard import (
         load_speech_storyboard_rows,
         save_speech_storyboard_rows,
         speech_storyboard_path,
@@ -210,13 +210,13 @@ def test_speech_storyboard_persistence_malformed_file_fails_closed(tmp_path):
 
 
 def test_empty_storyboard_is_durable_but_not_generatable(tmp_path):
-    from openace.core.models import RenderMode
-    from openace.core.project_store import ProjectStore
-    from openace.core.speech_storyboard import (
+    from bdf_studio.core.models import RenderMode
+    from bdf_studio.core.project_store import ProjectStore
+    from bdf_studio.core.speech_storyboard import (
         load_speech_storyboard_rows,
         save_speech_storyboard_rows,
     )
-    from openace.server.render_service import RenderService
+    from bdf_studio.server.render_service import RenderService
 
     data = tmp_path / "data"
     store = ProjectStore(data / "projects")

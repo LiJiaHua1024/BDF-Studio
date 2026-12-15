@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from openace.core.audio import normalize_loudness, resample_audio, resample_linear
+from bdf_studio.core.audio import normalize_loudness, resample_audio, resample_linear
 
 
 def _interior_spectrum_db(samples: np.ndarray, sample_rate: int) -> tuple[np.ndarray, np.ndarray]:

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from openace.core.models import (
+from bdf_studio.core.models import (
     Breath,
     EnvelopePoint,
     MidiClip,
@@ -16,8 +16,8 @@ from openace.core.models import (
     VocalClip,
     ensure_track_vocal_clip_integrity,
 )
-from openace.core.partial_clips import split_vocal_clip_at
-from openace.core.sample_library import LocalSampleLibrary
+from bdf_studio.core.partial_clips import split_vocal_clip_at
+from bdf_studio.core.sample_library import LocalSampleLibrary
 
 
 def midi_project():
@@ -256,8 +256,8 @@ def test_arrangement_sample_api_cli_and_mcp_surface(tmp_path, monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     project, track, _ = midi_project()
     store = ProjectStore(tmp_path / "api-projects")
@@ -279,15 +279,15 @@ def test_arrangement_sample_api_cli_and_mcp_surface(tmp_path, monkeypatch):
     assert response.status_code == 422
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "cli-data")
     cli_store = ProjectStore(tmp_path / "cli-data" / "projects")
     cli_store.save(project)
     root = Path(__file__).resolve().parent.parent
-    saved = subprocess.run([sys.executable, "-m", "openace.cli", "save-arrangement-sample", project.id, track.id, "--start-ticks", "240", "--end-ticks", "720", "--name", "CLI range"], cwd=root, env=env, encoding="utf-8", capture_output=True)
+    saved = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "save-arrangement-sample", project.id, track.id, "--start-ticks", "240", "--end-ticks", "720", "--name", "CLI range"], cwd=root, env=env, encoding="utf-8", capture_output=True)
     assert saved.returncode == 0, saved.stderr
     cli_meta = json.loads(saved.stdout)
     assert cli_meta["kind"] == "midi_arrangement"
-    listed = subprocess.run([sys.executable, "-m", "openace.cli", "list-samples", "--query", "CLI range"], cwd=root, env=env, encoding="utf-8", capture_output=True)
+    listed = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "list-samples", "--query", "CLI range"], cwd=root, env=env, encoding="utf-8", capture_output=True)
     assert listed.returncode == 0 and json.loads(listed.stdout)[0]["id"] == cli_meta["id"]
 
 
@@ -301,8 +301,8 @@ async def test_arrangement_sample_mcp_tool_registered(tmp_path):
     from mcp.client.stdio import stdio_client
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "mcp-data")
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "mcp-data")
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

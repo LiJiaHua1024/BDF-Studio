@@ -19,7 +19,7 @@ import VideoLane from './components/VideoLane'
 import VideoMonitor from './components/VideoMonitor'
 import { consumeDismissalPointerEvent, shouldConsumeDismissalTarget } from './hooks/useDismissibleLayer'
 import TransportBar from './components/TransportBar'
-import { OpenAceMark } from './components/DesktopWindowChrome'
+import { BdfStudioMark } from './components/DesktopWindowChrome'
 import FirstRunWelcomeCard from './components/FirstRunWelcomeCard'
 import ShortcutHelp from './components/ShortcutHelp'
 import { DawModal } from './components/daw'
@@ -1251,7 +1251,7 @@ export default function App() {
   useEffect(() => {
     if (!isDesktopWebView() || parseSubWindowParams(window.location.search).kind) return
     const target = window as any
-    target.__openaceCloseRequested = () => {
+    target.__bdfStudioCloseRequested = () => {
       if (!desktopHasUnsavedChanges()) {
         void finishDesktopClose('close')
         return true
@@ -1259,7 +1259,9 @@ export default function App() {
       setClosePrompt({ open: true, busy: false, error: '' })
       return true
     }
+    target.__openaceCloseRequested = target.__bdfStudioCloseRequested
     return () => {
+      if (target.__bdfStudioCloseRequested) delete target.__bdfStudioCloseRequested
       if (target.__openaceCloseRequested) delete target.__openaceCloseRequested
     }
   }, [desktopHasUnsavedChanges, finishDesktopClose])
@@ -1873,7 +1875,7 @@ export default function App() {
   }, [setProjectRef, applyLoopFromProject])
 
   const createNewProject = useCallback(
-    () => activateNewProject(() => api.createProject('Untitled OpenACE Project')),
+    () => activateNewProject(() => api.createProject('Untitled BDF Studio Project')),
     [activateNewProject],
   )
 
@@ -1905,7 +1907,7 @@ export default function App() {
   const startFirstRunBlank = useCallback(() => {
     void finishFirstRunAction('blank', async () => {
       if (isBlankDefaultProject(projectRef.current)) return projectRef.current
-      return activateNewProject(() => api.createProject('Untitled OpenACE Project'))
+      return activateNewProject(() => api.createProject('Untitled BDF Studio Project'))
     })
   }, [activateNewProject, finishFirstRunAction])
 
@@ -1919,7 +1921,7 @@ export default function App() {
       await finishFirstRunAction('flash', async () => {
         const active = isBlankDefaultProject(projectRef.current)
           ? projectRef.current
-          : await activateNewProject(() => api.createProject('Untitled OpenACE Project'))
+          : await activateNewProject(() => api.createProject('Untitled BDF Studio Project'))
         if (active) ok = true
         return active
       })
@@ -4512,7 +4514,7 @@ export default function App() {
   }, [updateProject])
 
   if (!project) {
-    return <div className="boot-screen"><OpenAceMark size={64} className="boot-mark" /><div>{t('Loading BDF Studio…')}</div>{error && <div className="error-banner">{error}</div>}</div>
+    return <div className="boot-screen"><BdfStudioMark size={64} className="boot-mark" /><div>{t('Loading BDF Studio…')}</div>{error && <div className="error-banner">{error}</div>}</div>
   }
 
   const coarsePlayheadTicks = playing ? Math.floor(playheadTicks / 480) * 480 : playheadTicks
@@ -4821,7 +4823,7 @@ export default function App() {
             return (
               <div
                 className="v2-clip-editor-window"
-                style={{ '--oa-clip-track-color': clipEditorTrack?.color || 'var(--oa-accent)' } as CSSProperties}
+                style={{ '--bdf-clip-track-color': clipEditorTrack?.color || 'var(--bdf-accent)' } as CSSProperties}
               >
                 {(clipEditorTrack?.type === 'midi' || clipEditorTrack?.type === 'ai_instrument') ? (
                   <GeneralMidiEditor
@@ -4964,7 +4966,7 @@ export default function App() {
           })() : (
             <div
               className="clip-editor-control-strip"
-              style={{ '--oa-clip-track-color': clipEditorTrack?.color || 'var(--oa-accent)' } as CSSProperties}
+              style={{ '--bdf-clip-track-color': clipEditorTrack?.color || 'var(--bdf-accent)' } as CSSProperties}
             >
               <button
                 type="button"

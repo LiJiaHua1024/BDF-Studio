@@ -10,10 +10,10 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.models import ChordClip, ChordEvent, Note, Project, Track
-from openace.core.phonemes import ensure_note_phonemes
-from openace.core.project_store import ProjectStore
-from openace.core.render_fingerprint import vocal_render_input_hash
+from bdf_studio.core.models import ChordClip, ChordEvent, Note, Project, Track
+from bdf_studio.core.phonemes import ensure_note_phonemes
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.render_fingerprint import vocal_render_input_hash
 from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -59,7 +59,7 @@ def wait_track_count(base: str, project_id: str, count: int, timeout=6.0):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_m22_pronunciation_quick_pick_and_harmony_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -89,10 +89,10 @@ def test_m22_pronunciation_quick_pick_and_harmony_browser(tmp_path):
     store.save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8863"
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8863"
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8863"
     results = {"console_errors": []}
     try:

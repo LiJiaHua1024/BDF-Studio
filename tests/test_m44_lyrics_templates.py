@@ -5,9 +5,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from openace.core.audio import write_wav
-from openace.core.models import Note, Project, Track, TrackType
-from openace.exporters.master import (
+from bdf_studio.core.audio import write_wav
+from bdf_studio.core.models import Note, Project, Track, TrackType
+from bdf_studio.exporters.master import (
     export_lyrics_video,
     karaoke_style_settings,
     karaoke_video_geometry,
@@ -137,8 +137,8 @@ def test_audio_reactive_template_pixels_differ_from_silence(tmp_path, effect):
 def test_cover_frame_rest_endpoint_uses_unpersisted_style_draft(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = lyric_project({"background_effect": "clean", "aspect_ratio": "16:9"})
@@ -169,8 +169,8 @@ def test_cover_frame_rest_endpoint_uses_unpersisted_style_draft(tmp_path, monkey
 def test_cover_frame_rest_endpoint_handles_empty_project(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = Project(title="Empty cover")

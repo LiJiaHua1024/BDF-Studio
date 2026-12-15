@@ -13,12 +13,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from openace import desktop
-from openace.core.desktop_state import DesktopStateStore
-from openace.core.models import Project, Track, TrackType
-from openace.core.project_store import ProjectStore
-from openace.server import app as server_app
-from openace.server.events import EventBus
+from bdf_studio import desktop
+from bdf_studio.core.desktop_state import DesktopStateStore
+from bdf_studio.core.models import Project, Track, TrackType
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.server import app as server_app
+from bdf_studio.server.events import EventBus
 from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -162,10 +162,10 @@ def test_desktop_window_manager_lifecycle_and_single_instance():
     bus.publish = record_publish  # type: ignore[method-assign]
     manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", bus, webview_module=fake_wv)
 
-    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    main_win = fake_wv.create_window(title="BDF Studio", url="http://127.0.0.1:8787/?desktop=1")
     manager.attach_main_window(main_win)
-    manager.set_title("OpenACE Studio — Demo")
-    assert main_win.title == "OpenACE Studio — Demo"
+    manager.set_title("BDF Studio — Demo")
+    assert main_win.title == "BDF Studio — Demo"
 
     caps = manager.capabilities()
     assert caps["desktop_mode"] is True
@@ -364,8 +364,8 @@ def test_native_frame_fallback_chrome_contract():
 def test_frameless_chrome_preference_defaults_on_and_honors_native_overrides():
     assert desktop.frameless_chrome_enabled(native_frame=False, environ={}) is True
     assert desktop.frameless_chrome_enabled(native_frame=True, environ={}) is False
-    assert desktop.frameless_chrome_enabled(native_frame=False, environ={"OPENACE_NATIVE_FRAME": "1"}) is False
-    assert desktop.frameless_chrome_enabled(native_frame=False, environ={"OPENACE_NATIVE_FRAME": "0"}) is True
+    assert desktop.frameless_chrome_enabled(native_frame=False, environ={"BDF_STUDIO_NATIVE_FRAME": "1"}) is False
+    assert desktop.frameless_chrome_enabled(native_frame=False, environ={"BDF_STUDIO_NATIVE_FRAME": "0"}) is True
 
 
 
@@ -373,9 +373,9 @@ def test_frameless_chrome_preference_defaults_on_and_honors_native_overrides():
 def test_restore_subwindows_preference_defaults_on_and_honors_opt_outs():
     assert desktop.restore_subwindows_enabled(disabled=False, environ={}) is True
     assert desktop.restore_subwindows_enabled(disabled=True, environ={}) is False
-    assert desktop.restore_subwindows_enabled(disabled=False, environ={"OPENACE_RESTORE_SUBWINDOWS": "0"}) is False
-    assert desktop.restore_subwindows_enabled(disabled=False, environ={"OPENACE_RESTORE_SUBWINDOWS": "false"}) is False
-    assert desktop.restore_subwindows_enabled(disabled=False, environ={"OPENACE_RESTORE_SUBWINDOWS": "1"}) is True
+    assert desktop.restore_subwindows_enabled(disabled=False, environ={"BDF_STUDIO_RESTORE_SUBWINDOWS": "0"}) is False
+    assert desktop.restore_subwindows_enabled(disabled=False, environ={"BDF_STUDIO_RESTORE_SUBWINDOWS": "false"}) is False
+    assert desktop.restore_subwindows_enabled(disabled=False, environ={"BDF_STUDIO_RESTORE_SUBWINDOWS": "1"}) is True
 
 
 def test_restore_open_subwindows_skips_after_shutdown_begins(tmp_path):
@@ -533,7 +533,7 @@ def test_navigation_restores_subwindows_only_after_health_and_main_navigation():
             "http://127.0.0.1:8899/?desktop=1&chrome=frameless",
             dead_thread,
             "http://127.0.0.1:8899",
-            "data/logs/openace.log",
+            "data/logs/bdf-studio.log",
             on_ready=lambda: events.append("restore"),
         )
     assert events == ["health", "load", "restore"]
@@ -558,10 +558,10 @@ def test_webview_start_kwargs_pass_desktop_icon_only_when_supported():
 
 
 def test_desktop_icon_resources_exist_and_have_valid_container_magic():
-    icons = ROOT / "openace" / "resources" / "icons"
-    svg = icons / "openace.svg"
-    png = icons / "openace.png"
-    ico = icons / "openace.ico"
+    icons = ROOT / "bdf_studio" / "resources" / "icons"
+    svg = icons / "bdf-studio-icon.svg"
+    png = icons / "bdf-studio-icon.png"
+    ico = icons / "bdf-studio-icon.ico"
     assert svg.exists()
     assert png.exists()
     assert ico.exists()
@@ -573,7 +573,7 @@ def test_desktop_icon_resources_exist_and_have_valid_container_magic():
 
 
 def test_desktop_main_window_creation_honors_frameless_default_and_native_fallback(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path / "data"))
 
     class _StartWebView(_FakeWebViewModule):
         def __init__(self) -> None:
@@ -651,8 +651,9 @@ def test_manager_creation_geometry_centers_saved_window_after_monitor_removal(tm
 
 
 def test_desktop_main_restores_saved_geometry_and_open_subwindows_after_navigation(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.delenv("OPENACE_RESTORE_SUBWINDOWS", raising=False)
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("BDF_STUDIO_RESTORE_SUBWINDOWS", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_RESTORE_SUBWINDOWS", raising=False)
     data_dir = tmp_path / "data"
     data_dir.mkdir(parents=True)
     project_id = "工程 proj 1"
@@ -736,7 +737,7 @@ def test_desktop_main_restores_saved_geometry_and_open_subwindows_after_navigati
 
 
 def test_desktop_main_prewindow_startup_failure_stays_visible_with_log_path(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path / "data"))
 
     class _ImmediateStartWebView(_FakeWebViewModule):
         def start(self, debug=False, icon=None):
@@ -755,15 +756,15 @@ def test_desktop_main_prewindow_startup_failure_stays_visible_with_log_path(tmp_
     main_window = fake_wv.created[0]
     assert "初始化失败" in main_window.kwargs["html"]
     assert "strict port &lt;busy&gt;" in main_window.kwargs["html"]
-    assert "openace.log" in main_window.kwargs["html"]
+    assert "bdf-studio.log" in main_window.kwargs["html"]
     assert main_window.loaded_urls == []
-    log_text = (tmp_path / "data" / "logs" / "openace.log").read_text(encoding="utf-8")
+    log_text = (tmp_path / "data" / "logs" / "bdf-studio.log").read_text(encoding="utf-8")
     assert "failed before the main window opened" in log_text
     assert "strict port <busy>" in log_text
 
 
 def test_desktop_main_splash_navigates_after_real_uvicorn_health(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path / "data"))
     port = _free_port()
 
     class _BlockingWebView(_FakeWebViewModule):
@@ -791,10 +792,10 @@ def test_desktop_main_splash_navigates_after_real_uvicorn_health(tmp_path, monke
     app_url = f"http://127.0.0.1:{port}/?desktop=1&chrome=frameless"
     assert "正在初始化本地引擎与界面" in main_window.kwargs["html"]
     assert main_window.loaded_urls == [app_url]
-    log_path = tmp_path / "data" / "logs" / "openace.log"
+    log_path = tmp_path / "data" / "logs" / "bdf-studio.log"
     assert log_path.exists()
     log_text = log_path.read_text(encoding="utf-8")
-    assert "OpenACE desktop launcher starting" in log_text
+    assert "BDF Studio desktop launcher starting" in log_text
     assert "Desktop backend healthy; navigated main window" in log_text
 
 
@@ -813,11 +814,11 @@ def test_splash_and_startup_error_pages_have_desktop_chrome_escape_hatch():
             "http://127.0.0.1:8899/?desktop=1&chrome=frameless",
             dead_thread,
             "http://127.0.0.1:8899",
-            "data/logs/openace.log",
+            "data/logs/bdf-studio.log",
         )
     assert "初始化失败" in fake_window.html
     assert "backend &lt;boom&gt;" in fake_window.html
-    assert "data/logs/openace.log" in fake_window.html
+    assert "data/logs/bdf-studio.log" in fake_window.html
     assert fake_window.loaded_urls == []
 
 
@@ -846,7 +847,7 @@ def test_navigation_waits_for_initial_splash_document_before_loading_app():
             "http://127.0.0.1:8899/?desktop=1&chrome=frameless",
             dead_thread,
             "http://127.0.0.1:8899",
-            "data/logs/openace.log",
+            "data/logs/bdf-studio.log",
         )
     assert loaded_event.timeout == 4.0
     assert sleeps == [0.12]
@@ -854,7 +855,7 @@ def test_navigation_waits_for_initial_splash_document_before_loading_app():
 
 
 def test_desktop_main_web_and_missing_webview_fallback(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path / "data"))
     with patch.object(server_app, "run") as run_server:
         assert desktop.main(["--web", "--host", "127.0.0.1", "--port", "8899"]) == 0
     run_server.assert_called_once_with(["--host", "127.0.0.1", "--port", "8899"])
@@ -895,7 +896,7 @@ def test_desktop_http_api_routes_without_and_with_manager():
             invalid = client.post("/api/desktop/windows/open", json={"kind": "unknown"})
             assert invalid.status_code == 422
 
-            titled = client.post("/api/desktop/title", json={"title": "OpenACE Studio — Song"})
+            titled = client.post("/api/desktop/title", json={"title": "BDF Studio — Song"})
             assert titled.status_code == 200
 
             closed = client.post("/api/desktop/windows/close", json={"kind": "mixer"})
@@ -941,7 +942,7 @@ def test_desktop_window_project_association_sync_persists_without_navigation(tmp
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_desktop_subwindow_routes_and_live_mixer_sync_e2e(tmp_path: Path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -953,11 +954,11 @@ def test_desktop_subwindow_routes_and_live_mixer_sync_e2e(tmp_path: Path):
 
     port = _free_port()
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
-    env["OPENACE_PORT"] = str(port)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "data")
+    env["BDF_STUDIO_PORT"] = str(port)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     server = subprocess.Popen(
-        [sys.executable, "-m", "openace.server.app"],
+        [sys.executable, "-m", "bdf_studio.server.app"],
         cwd=ROOT,
         env=env,
         stdout=subprocess.DEVNULL,
@@ -1068,7 +1069,7 @@ def test_windows_dark_titlebar_dwm_attributes_and_hook():
     # Hooks shown slot cleanly without crashing on headless / missing native handle.
     fake_wv = _FakeWebViewModule()
     manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
-    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    main_win = fake_wv.create_window(title="BDF Studio", url="http://127.0.0.1:8787/?desktop=1")
     manager.attach_main_window(main_win)
     manager.open_window("setup")
     child_win = fake_wv.created[-1]
@@ -1081,7 +1082,7 @@ def test_windows_dark_titlebar_dwm_attributes_and_hook():
 def test_native_file_dialog_bridge_and_manager_arguments():
     fake_wv = _FakeWebViewModule()
     manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
-    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    main_win = fake_wv.create_window(title="BDF Studio", url="http://127.0.0.1:8787/?desktop=1")
     manager.attach_main_window(main_win)
 
     main_win.file_dialog_result = ("/music/in.mid",)
@@ -1145,7 +1146,7 @@ def _wait_for(predicate, timeout=2.0):
 def test_main_window_close_is_cancelled_until_frontend_resolution():
     fake_wv = _FakeWebViewModule()
     manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
-    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    main_win = fake_wv.create_window(title="BDF Studio", url="http://127.0.0.1:8787/?desktop=1")
     manager.attach_main_window(main_win)
     main_win.evaluate_result = True
 
@@ -1175,7 +1176,7 @@ def test_main_window_close_is_cancelled_until_frontend_resolution():
 def test_failed_confirmed_close_restores_dirty_close_protection():
     fake_wv = _FakeWebViewModule()
     manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
-    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    main_win = fake_wv.create_window(title="BDF Studio", url="http://127.0.0.1:8787/?desktop=1")
     manager.attach_main_window(main_win)
     main_win.evaluate_result = True
 
@@ -1199,7 +1200,7 @@ def test_failed_confirmed_close_restores_dirty_close_protection():
 def test_main_window_close_falls_back_when_frontend_hook_is_missing():
     fake_wv = _FakeWebViewModule()
     manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
-    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    main_win = fake_wv.create_window(title="BDF Studio", url="http://127.0.0.1:8787/?desktop=1")
     manager.attach_main_window(main_win)
     main_win.evaluate_result = False
 
@@ -1211,7 +1212,7 @@ def test_main_window_close_falls_back_when_frontend_hook_is_missing():
 def test_close_fallback_does_not_overrule_cancel_during_hook_evaluation(monkeypatch):
     fake_wv = _FakeWebViewModule()
     manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
-    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    main_win = fake_wv.create_window(title="BDF Studio", url="http://127.0.0.1:8787/?desktop=1")
     manager.attach_main_window(main_win)
     started = threading.Event()
     release = threading.Event()
@@ -1233,7 +1234,7 @@ def test_close_fallback_does_not_overrule_cancel_during_hook_evaluation(monkeypa
 def test_retried_close_request_invalidates_stale_hook_fallback(monkeypatch):
     fake_wv = _FakeWebViewModule()
     manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
-    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    main_win = fake_wv.create_window(title="BDF Studio", url="http://127.0.0.1:8787/?desktop=1")
     manager.attach_main_window(main_win)
     started = threading.Event()
     release = threading.Event()
@@ -1261,7 +1262,7 @@ def test_retried_close_request_invalidates_stale_hook_fallback(monkeypatch):
 def test_frameless_main_close_button_uses_dirty_close_handshake_before_destroy():
     fake_wv = _FakeWebViewModule()
     manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
-    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    main_win = fake_wv.create_window(title="BDF Studio", url="http://127.0.0.1:8787/?desktop=1")
     main_win.evaluate_result = True
     manager.attach_main_window(main_win)
     bridge = desktop.DesktopBridge(manager)
@@ -1272,7 +1273,7 @@ def test_frameless_main_close_button_uses_dirty_close_handshake_before_destroy()
     assert result["close_requested"] is True
     assert main_win.destroyed == 0
     assert _wait_for(lambda: bool(main_win.evaluated_scripts))
-    assert "window.__openaceCloseRequested" in main_win.evaluated_scripts[0]
+    assert "window.__bdfStudioCloseRequested" in main_win.evaluated_scripts[0]
     resolved = bridge.resolve_close_request("close")
     assert resolved["closed"] is True
     assert main_win.destroyed == 1
@@ -1281,7 +1282,7 @@ def test_frameless_main_close_button_uses_dirty_close_handshake_before_destroy()
 def test_shutdown_does_not_start_new_close_prompt():
     fake_wv = _FakeWebViewModule()
     manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
-    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    main_win = fake_wv.create_window(title="BDF Studio", url="http://127.0.0.1:8787/?desktop=1")
     manager.attach_main_window(main_win)
     manager.shutdown()
     assert manager._handle_main_window_closing() is None

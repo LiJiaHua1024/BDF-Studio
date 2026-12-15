@@ -63,7 +63,7 @@ def test_no_flash_requirements_use_platform_tempdir(tmp_path: Path):
 def test_clone_or_update_skips_pull_when_downstream_patches_are_present(tmp_path: Path):
     from unittest.mock import Mock
 
-    from openace.engines.downloader import clone_or_update
+    from bdf_studio.engines.downloader import clone_or_update
 
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
@@ -73,7 +73,7 @@ def test_clone_or_update_skips_pull_when_downstream_patches_are_present(tmp_path
         calls.append(cmd)
         return Mock(stdout=" M patched.py\n")
 
-    with patch("openace.engines.downloader.subprocess.run", side_effect=fake_run):
+    with patch("bdf_studio.engines.downloader.subprocess.run", side_effect=fake_run):
         assert clone_or_update("https://example.invalid/repo.git", repo) == repo
 
     assert calls == [["git", "-C", str(repo), "status", "--porcelain"]]
@@ -82,7 +82,7 @@ def test_clone_or_update_skips_pull_when_downstream_patches_are_present(tmp_path
 def test_clone_or_update_pulls_clean_existing_repo(tmp_path: Path):
     from unittest.mock import Mock
 
-    from openace.engines.downloader import clone_or_update
+    from bdf_studio.engines.downloader import clone_or_update
 
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
@@ -92,7 +92,7 @@ def test_clone_or_update_pulls_clean_existing_repo(tmp_path: Path):
         calls.append(cmd)
         return Mock(stdout="")
 
-    with patch("openace.engines.downloader.subprocess.run", side_effect=fake_run):
+    with patch("bdf_studio.engines.downloader.subprocess.run", side_effect=fake_run):
         assert clone_or_update("https://example.invalid/repo.git", repo) == repo
 
     assert calls == [

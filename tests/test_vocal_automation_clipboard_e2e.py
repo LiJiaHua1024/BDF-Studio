@@ -42,13 +42,13 @@ def payload_when_ready(page):
 @pytest.mark.skipif(not (ROOT / 'frontend/dist/index.html').exists(), reason='frontend production build required')
 def test_vocal_automation_clipboard_system_reload_validation_browser(tmp_path):
     playwright = pytest.importorskip('playwright.sync_api')
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip('system Chrome not available')
     env = os.environ.copy()
-    env['OPENACE_DATA_DIR'] = str(tmp_path / 'data')
-    env['OPENACE_PORT'] = '8847'
-    server = subprocess.Popen([sys.executable, '-m', 'openace.server.app'], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env['BDF_STUDIO_DATA_DIR'] = str(tmp_path / 'data')
+    env['BDF_STUDIO_PORT'] = '8847'
+    server = subprocess.Popen([sys.executable, '-m', 'bdf_studio.server.app'], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = 'http://127.0.0.1:8847'
     try:
         wait_health(base)
@@ -141,7 +141,7 @@ def test_vocal_automation_clipboard_system_reload_validation_browser(tmp_path):
             page.evaluate("""() => navigator.clipboard.writeText(JSON.stringify({application:'openace',kind:'openace-vocal-automation-clipboard',version:1,clipboard:{lane:'dynamic',spanTicks:'bad',points:[]}}))""")
             page.locator('button[title*="Paste copied automation"]').click()
             page.wait_for_selector('.automation-clipboard-error', timeout=3000)
-            assert 'invalid OpenACE automation data' in page.locator('.automation-clipboard-error').inner_text()
+            assert 'invalid BDF Studio automation data' in page.locator('.automation-clipboard-error').inner_text()
             assert dynamic() == before
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / '01_automation_clipboard.png'), full_page=True)

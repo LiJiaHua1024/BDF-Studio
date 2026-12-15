@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from openace.core.breath import apply_breath_events, extract_breath_donor
-from openace.core.models import Breath, Note, Project, TempoPoint, Track
+from bdf_studio.core.breath import apply_breath_events, extract_breath_donor
+from bdf_studio.core.models import Breath, Note, Project, TempoPoint, Track
 
 
 def noise_reference(sr=24000, seconds=2.0, amplitude=0.08):

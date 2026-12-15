@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import { useI18n } from '../i18n'
 import type { BuiltinProjectTemplate } from '../types'
 import { builtinTemplateDescription, builtinTemplateName } from '../welcomeTemplates'
-import { OpenAceMark } from './DesktopWindowChrome'
+import { BdfStudioMark } from './DesktopWindowChrome'
 
 interface Props {
   open: boolean
@@ -32,7 +32,7 @@ export default function FirstRunWelcomeCard(props: Props) {
   return (
     <aside className="first-run-welcome" role="dialog" aria-modal="false" aria-labelledby="first-run-welcome-title">
       <div className="first-run-welcome-head">
-        <div className="first-run-welcome-brand"><OpenAceMark size={22} /><span>BDF Studio</span></div>
+        <div className="first-run-welcome-brand"><BdfStudioMark size={22} /><span>BDF Studio</span></div>
         <button type="button" className="first-run-welcome-close" aria-label={t('Close welcome guide')} title={t('Close welcome guide')} onClick={props.onDismiss}><X size={14} /></button>
       </div>
       <h2 id="first-run-welcome-title">{t('Start your first BDF Studio project')}</h2>

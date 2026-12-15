@@ -11,10 +11,10 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-import openace.mcp_server as mcp_module
-import openace.server.app as app_module
-import openace.server.render_service as render_service_module
-from openace.core.models import (
+import bdf_studio.mcp_server as mcp_module
+import bdf_studio.server.app as app_module
+import bdf_studio.server.render_service as render_service_module
+from bdf_studio.core.models import (
     AudioClip,
     Note,
     Project,
@@ -23,10 +23,10 @@ from openace.core.models import (
     Track,
     TrackType,
 )
-from openace.core.project_store import ProjectStore
-from openace.engines.acestep import ACEStepEngine
-from openace.engines.fixture import FixtureMusicEngine
-from openace.server.render_service import RenderService, derive_backing_reference_lyrics
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.engines.acestep import ACEStepEngine
+from bdf_studio.engines.fixture import FixtureMusicEngine
+from bdf_studio.server.render_service import RenderService, derive_backing_reference_lyrics
 
 
 def write_sine(path: Path, seconds: float = 8.0, sample_rate: int = 48000, frequency: float = 220.0) -> None:
@@ -78,7 +78,7 @@ class RecordingLayerEngine(FixtureMusicEngine):
 
 
 def test_add_layer_candidates_stay_unplaced_and_commit_is_exact_idempotent(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = make_project(store, tmp_path)
     service = RenderService(store, tmp_path / "renders")
@@ -162,7 +162,7 @@ def test_add_layer_candidates_stay_unplaced_and_commit_is_exact_idempotent(tmp_p
 
 
 def test_add_layer_preserves_sub_millisecond_selection_and_repaint_times(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = make_project(store, tmp_path)
     project.bpm = 97.0
@@ -206,7 +206,7 @@ def test_add_layer_preserves_sub_millisecond_selection_and_repaint_times(tmp_pat
 
 
 def test_add_layer_commit_measures_real_output_through_tempo_map(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = make_project(store, tmp_path)
     project.tempo_map = [TempoPoint(ticks=960, bpm=60.0)]
@@ -223,7 +223,7 @@ def test_add_layer_commit_measures_real_output_through_tempo_map(tmp_path, monke
 
 
 def test_add_layer_queued_candidate_cancellation_is_durable_and_non_mutating(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = make_project(store, tmp_path)
     service = RenderService(store, tmp_path / "renders")
@@ -239,7 +239,7 @@ def test_add_layer_queued_candidate_cancellation_is_durable_and_non_mutating(tmp
 
 
 def test_add_layer_commit_rejects_missing_or_corrupt_candidate_output_actionably(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = make_project(store, tmp_path)
     service = RenderService(store, tmp_path / "renders")
@@ -258,7 +258,7 @@ def test_add_layer_commit_rejects_missing_or_corrupt_candidate_output_actionably
 
 
 def test_add_layer_full_context_uses_repaint_region_and_crops_exact_selection(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = make_project(store, tmp_path, seconds=6.0, with_lyric=False)
     service = RenderService(store, tmp_path / "renders")
@@ -352,7 +352,7 @@ def test_backing_reference_lyrics_are_ordered_overlapping_nonempty_notes(tmp_pat
 
 
 def test_add_layer_validation_is_actionable_and_non_mutating(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = make_project(store, tmp_path)
     empty = store.create("add-layer-empty")
@@ -392,7 +392,7 @@ def test_add_layer_validation_is_actionable_and_non_mutating(tmp_path, monkeypat
 
 
 def test_add_layer_full_project_rendered_context_over_limit_is_rejected_without_jobs(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = make_project(store, tmp_path)
     service = RenderService(store, tmp_path / "renders")
@@ -426,7 +426,7 @@ def test_add_layer_full_project_rendered_context_over_limit_is_rejected_without_
 
 
 def test_add_layer_jobs_persist_candidate_metadata_across_service_restart(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = make_project(store, tmp_path)
     service = RenderService(store, tmp_path / "renders")
@@ -463,7 +463,7 @@ def make_client(tmp_path, monkeypatch):
 
 
 def test_add_layer_fastapi_batch_commit_and_validation(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     client, store, service = make_client(tmp_path, monkeypatch)
     project = make_project(store, tmp_path)
 
@@ -512,17 +512,17 @@ def test_add_layer_fastapi_batch_commit_and_validation(tmp_path, monkeypatch):
 
 
 def test_add_layer_cli_and_mcp_share_commit_atoms(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     data = tmp_path / "data"
     store = ProjectStore(data / "projects")
     project = make_project(store, tmp_path)
 
     env = os.environ.copy()
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    env["OPENACE_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
     generate = subprocess.run(
         [
-            sys.executable, "-m", "openace.cli", "add-layer-candidates", project.id,
+            sys.executable, "-m", "bdf_studio.cli", "add-layer-candidates", project.id,
             "--layer-type", "drums", "--caption", "tight dry drums",
             "--start-s", "0.0", "--end-s", "1.0", "--candidates", "1",
         ],
@@ -537,7 +537,7 @@ def test_add_layer_cli_and_mcp_share_commit_atoms(tmp_path, monkeypatch):
     assert generated["jobs"][0]["status"] == "completed"
 
     commit = subprocess.run(
-        [sys.executable, "-m", "openace.cli", "commit-add-layer", job_id],
+        [sys.executable, "-m", "bdf_studio.cli", "commit-add-layer", job_id],
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
         encoding="utf-8",

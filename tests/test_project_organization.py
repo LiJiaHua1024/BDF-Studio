@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
-import openace.server.app as app_module
-from openace.core.project_store import ProjectStore
+import bdf_studio.server.app as app_module
+from bdf_studio.core.project_store import ProjectStore
 
 
 def test_project_organization_pin_tags_and_duplicate_semantics(tmp_path, monkeypatch):
@@ -42,7 +42,7 @@ def test_project_organization_pin_tags_and_duplicate_semantics(tmp_path, monkeyp
 
 
 def test_mcp_organize_project_updates_metadata_without_touching_updated_at(tmp_path, monkeypatch):
-    import openace.mcp_server as mcp_server
+    import bdf_studio.mcp_server as mcp_server
 
     store = ProjectStore(tmp_path / "projects")
     monkeypatch.setattr(mcp_server, "store", store)

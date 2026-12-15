@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.engines.separation import DemucsStemSeparator
+from bdf_studio.engines.separation import DemucsStemSeparator
 
 
-@pytest.mark.skipif(os.environ.get("OPENACE_RUN_REAL_DEMUCS") != "1", reason="expensive optional real Demucs integration test")
+@pytest.mark.skipif(os.environ.get("BDF_STUDIO_RUN_REAL_DEMUCS") != "1", reason="expensive optional real Demucs integration test")
 def test_real_demucs_produces_distinct_nonzero_stems(tmp_path):
     sr = 44100
     t = np.arange(sr * 2) / sr

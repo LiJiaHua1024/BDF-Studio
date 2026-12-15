@@ -22,11 +22,11 @@ def unused_port() -> int:
 def start_server(tmp_path: Path, port: int):
     data = tmp_path / "data"
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = str(port)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = str(port)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     server = subprocess.Popen(
-        [sys.executable, "-m", "openace.server.app"],
+        [sys.executable, "-m", "bdf_studio.server.app"],
         cwd=ROOT,
         env=env,
         stdout=subprocess.DEVNULL,
@@ -111,7 +111,7 @@ def test_simultaneous_conflicting_note_mutations_keep_truthful_422(tmp_path):
 
 
 def test_project_mutation_serialization_scope_is_method_and_path_bounded():
-    from openace.server.app import should_serialize_project_mutation
+    from bdf_studio.server.app import should_serialize_project_mutation
 
     assert should_serialize_project_mutation("POST", "/api/projects/project_x/tracks/track_y/notes") is True
     assert should_serialize_project_mutation("PUT", "/api/projects/project_x") is True

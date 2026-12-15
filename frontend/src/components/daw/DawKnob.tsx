@@ -131,7 +131,7 @@ export function DawKnob(props: DawKnobProps) {
         <circle cx={cx} cy={cy} r={r - 3.5} fill="#141518" stroke="#363942" strokeWidth="1" />
         <path d={arcPath(cx, cy, r, startAngle, endAngle)} fill="none" stroke="#30333c" strokeWidth="1.9" strokeLinecap="round" />
         {hasArc && (
-          <path d={arcPath(cx, cy, r, arcLow, arcHigh)} fill="none" stroke="var(--oa-accent)" strokeWidth="2.1" strokeLinecap="round" />
+          <path d={arcPath(cx, cy, r, arcLow, arcHigh)} fill="none" stroke="var(--bdf-accent)" strokeWidth="2.1" strokeLinecap="round" />
         )}
         <line
           x1={pointerInner.x}

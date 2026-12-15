@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.models import (
+from bdf_studio.core.models import (
     AudioClip,
     EnvelopePoint,
     Project,
@@ -13,7 +13,7 @@ from openace.core.models import (
     TrackType,
     set_project_master_volume,
 )
-from openace.exporters.master import export_master_wav, export_stems_zip
+from bdf_studio.exporters.master import export_master_wav, export_stems_zip
 
 
 def test_export_stems_zip_preserves_track_separation_offsets_and_mixer_audibility(tmp_path):
@@ -68,7 +68,7 @@ def test_master_export_honors_solo_semantics(tmp_path, monkeypatch):
     def capture(samples, output_path, sample_rate):
         captured["samples"] = samples.copy()
         return output_path
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
     export_master_wav(project, tmp_path / "master.wav", sample_rate=sr)
     peak = float(np.max(np.abs(captured["samples"])))
     assert 0.09 < peak < 0.11
@@ -136,7 +136,7 @@ def test_master_and_stem_export_musical_range_slices_absolute_timeline(tmp_path,
     def capture(samples_out, output_path, sample_rate):
         captured["samples"] = samples_out.copy()
         return output_path
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
     export_master_wav(project, tmp_path / "range.wav", sample_rate=sr, start_ticks=240, end_ticks=720)
     ranged = captured["samples"]
     assert len(ranged) == sr // 2  # 240–720 ticks is 0.25–0.75s at 120 BPM
@@ -183,7 +183,7 @@ def test_master_volume_post_scales_export_and_validates_range(tmp_path, monkeypa
         captured["samples"] = samples.copy()
         sf.write(output_path, samples, sample_rate)
         return output_path
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
 
     project.metadata["master_volume"] = 0.5
     output = tmp_path / "half-master.wav"
@@ -213,8 +213,8 @@ def test_master_volume_http_and_cli_atoms(tmp_path, monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "http-projects")
     monkeypatch.setattr(app_module, "store", store)
@@ -228,10 +228,10 @@ def test_master_volume_http_and_cli_atoms(tmp_path, monkeypatch):
     assert rejected.status_code == 422
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "cli-data")
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     def cli(*args):
-        result = subprocess.run([sys.executable, "-m", "openace.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", capture_output=True)
+        result = subprocess.run([sys.executable, "-m", "bdf_studio.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", capture_output=True)
         assert result.returncode == 0, result.stderr + result.stdout
         return json.loads(result.stdout)
     cli_project = cli("create-project", "--title", "Master CLI")
@@ -240,7 +240,7 @@ def test_master_volume_http_and_cli_atoms(tmp_path, monkeypatch):
 
 
 def test_master_export_mutes_deactivated_vocal_clip_spans_in_stale_render(tmp_path, monkeypatch):
-    from openace.core.models import VocalClip
+    from bdf_studio.core.models import VocalClip
 
     sr = 24000
     render = tmp_path / "vocal-render.wav"
@@ -255,7 +255,7 @@ def test_master_export_mutes_deactivated_vocal_clip_spans_in_stale_render(tmp_pa
     def capture(samples, output_path, sample_rate):
         captured["samples"] = samples.copy()
         return output_path
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
     export_master_wav(project, output, sample_rate=sr)
     data = captured["samples"]
     if data.ndim == 1:

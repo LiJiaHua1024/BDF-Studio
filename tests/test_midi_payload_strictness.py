@@ -6,9 +6,9 @@ import sys
 import pytest
 from fastapi.testclient import TestClient
 
-import openace.server.app as app_module
-from openace.core.midi_clips import create_midi_clip, create_midi_track
-from openace.core.project_store import ProjectStore
+import bdf_studio.server.app as app_module
+from bdf_studio.core.midi_clips import create_midi_clip, create_midi_track
+from bdf_studio.core.project_store import ProjectStore
 
 
 def create_midi_fixture(data):
@@ -22,10 +22,10 @@ def create_midi_fixture(data):
 
 def run_cli_raw(data, *args):
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     return subprocess.run(
-        [sys.executable, "-m", "openace.cli", *args],
+        [sys.executable, "-m", "bdf_studio.cli", *args],
         cwd=os.getcwd(),
         env=env,
         encoding="utf-8",
@@ -100,9 +100,9 @@ async def test_mcp_midi_note_replacement_rejects_unknown_key_without_mutation(tm
     data = tmp_path / "data"
     project, _track, clip = create_midi_fixture(data)
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

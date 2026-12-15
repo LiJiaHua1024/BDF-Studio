@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from openace.core.models import (
+from bdf_studio.core.models import (
     Breath,
     EnvelopePoint,
     MidiClip,
@@ -15,8 +15,8 @@ from openace.core.models import (
     TrackType,
     VocalClip,
 )
-from openace.core.project_store import ProjectStore
-from openace.core.sample_library import LocalSampleLibrary
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.sample_library import LocalSampleLibrary
 
 
 def make_project():
@@ -118,7 +118,7 @@ def test_sample_validation_and_malformed_delete(tmp_path):
 def test_sample_api_cli_and_mcp(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
+    import bdf_studio.server.app as app_module
 
     project, midi_track, midi_clip, vocal_track, vocal_clip = make_project()
     store = ProjectStore(tmp_path / "api-projects")
@@ -158,24 +158,24 @@ def test_sample_api_cli_and_mcp(tmp_path, monkeypatch):
     assert saved.tracks[0].midi_clips[0].start_ticks == 960
     assert saved.tracks[1].vocal_clips[0].start_ticks == 1920
 
-    # CLI uses isolated OPENACE_DATA_DIR and the same core library semantics.
+    # CLI uses isolated BDF_STUDIO_DATA_DIR and the same core library semantics.
     import os
     import subprocess
     import sys
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "cli-data")
     cli_store = ProjectStore(tmp_path / "cli-data" / "projects")
     cli_store.save(project)
     cli_store.save(target_project)
     cli_library = LocalSampleLibrary(tmp_path / "cli-data" / "samples")
     cli_meta = cli_library.save_midi_sample(project, midi_clip.id, "CLI MIDI", tags=["cli"])
-    listed = subprocess.run([sys.executable, "-m", "openace.cli", "list-samples", "--query", "cli"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
+    listed = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "list-samples", "--query", "cli"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert listed.returncode == 0, listed.stderr
     assert json.loads(listed.stdout)[0]["id"] == cli_meta["id"]
-    inserted = subprocess.run([sys.executable, "-m", "openace.cli", "insert-sample", target_project.id, cli_meta["id"], midi_target.id, "--start-ticks", "480"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
+    inserted = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "insert-sample", target_project.id, cli_meta["id"], midi_target.id, "--start-ticks", "480"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert inserted.returncode == 0, inserted.stderr
     assert json.loads(inserted.stdout)["clip"]["start_ticks"] == 480
-    deleted = subprocess.run([sys.executable, "-m", "openace.cli", "delete-sample", cli_meta["id"]], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
+    deleted = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "delete-sample", cli_meta["id"]], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert deleted.returncode == 0, deleted.stderr
     assert json.loads(deleted.stdout)["ok"] is True
 
@@ -190,8 +190,8 @@ async def test_sample_mcp_tool(tmp_path):
     from mcp.client.stdio import stdio_client
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "mcp-data")
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "mcp-data")
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

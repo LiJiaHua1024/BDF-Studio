@@ -3,7 +3,7 @@ import threading
 import time
 from unittest.mock import patch
 
-from openace.core.desktop_state import (
+from bdf_studio.core.desktop_state import (
     DesktopStateStore,
     desktop_state_path,
     load_desktop_state,
@@ -18,7 +18,7 @@ SCREENS = [PRIMARY, LEFT_MONITOR]
 
 
 def test_desktop_state_path_uses_configured_data_dir(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "数据"))
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path / "数据"))
     assert desktop_state_path() == tmp_path / "数据" / "desktop_state.json"
 
 
@@ -75,7 +75,7 @@ def test_state_store_debounce_timer_writes_without_shutdown_flush(tmp_path):
 def test_state_store_write_failure_remains_dirty_until_flush_retry(tmp_path):
     path = tmp_path / "desktop_state.json"
     store = DesktopStateStore(path, debounce_seconds=0)
-    with patch("openace.core.desktop_state.atomic_write_text", side_effect=OSError("locked")):
+    with patch("bdf_studio.core.desktop_state.atomic_write_text", side_effect=OSError("locked")):
         store.record_window_geometry("main", {"x": 1, "y": 2, "width": 700, "height": 500})
     assert not path.exists()
     store.flush()
@@ -85,7 +85,7 @@ def test_state_store_write_failure_remains_dirty_until_flush_retry(tmp_path):
 def test_state_store_flush_waits_for_timer_write_already_in_flight(tmp_path, monkeypatch):
     path = tmp_path / "desktop_state.json"
     store = DesktopStateStore(path, debounce_seconds=0.02)
-    import openace.core.desktop_state as desktop_state_module
+    import bdf_studio.core.desktop_state as desktop_state_module
 
     real_write = desktop_state_module.atomic_write_text
     write_started = threading.Event()

@@ -1,0 +1,139 @@
+"""Non-blocking GitHub release update checks."""
+from __future__ import annotations
+
+import re
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+
+from bdf_studio import __version__
+
+GITHUB_RELEASES_API = "https://api.github.com/repos/LiJiaHua1024/BDF-Studio/releases/latest"
+GITHUB_RELEASES_PAGE = "https://github.com/LiJiaHua1024/BDF-Studio/releases"
+USER_AGENT = f"BDFStudio/{__version__} update-check"
+_VERSION_RE = re.compile(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?")
+
+
+def parse_version(value: str) -> tuple[int, int, int] | None:
+    match = _VERSION_RE.search(str(value or ""))
+    if not match:
+        return None
+    return tuple(int(part or 0) for part in match.groups())  # type: ignore[return-value]
+
+
+def version_is_newer(latest: str, current: str) -> bool:
+    latest_version = parse_version(latest)
+    current_version = parse_version(current)
+    return latest_version is not None and current_version is not None and latest_version > current_version
+
+
+def default_release_fetch(url: str, timeout: float) -> dict[str, Any]:
+    response = httpx.get(
+        url,
+        timeout=timeout,
+        follow_redirects=True,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": USER_AGENT,
+        },
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise ValueError("GitHub Releases API returned a non-object payload")
+    return payload
+
+
+class GitHubUpdateChecker:
+    """Thread-safe, explicitly triggered background release checker."""
+
+    def __init__(
+        self,
+        *,
+        current_version: str = __version__,
+        api_url: str = GITHUB_RELEASES_API,
+        fetcher: Callable[[str, float], dict[str, Any]] | None = None,
+        timeout_seconds: float = 5.0,
+        cache_seconds: float = 300.0,
+    ) -> None:
+        self.current_version = current_version
+        self.api_url = api_url
+        self.fetcher = fetcher or default_release_fetch
+        self.timeout_seconds = max(0.5, float(timeout_seconds))
+        self.cache_seconds = max(0.0, float(cache_seconds))
+        self._lock = threading.RLock()
+        self._state: dict[str, Any] = {
+            "status": "idle",
+            "current_version": current_version,
+            "latest_version": None,
+            "tag_name": None,
+            "html_url": None,
+            "checked_at": None,
+            "error": None,
+        }
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._state)
+
+    def start(self, *, force: bool = False) -> dict[str, Any]:
+        with self._lock:
+            status = self._state.get("status")
+            checked_at = float(self._state.get("checked_at") or 0.0)
+            fresh = checked_at and time.time() - checked_at < self.cache_seconds
+            if status == "checking" or (fresh and not force):
+                return dict(self._state)
+            self._state.update({
+                "status": "checking",
+                "error": None,
+            })
+        thread = threading.Thread(target=self._run, daemon=True, name="bdf-studio-update-check")
+        thread.start()
+        return self.status()
+
+    def _finish(self, updates: dict[str, Any]) -> None:
+        with self._lock:
+            self._state.update(updates)
+            self._state["checked_at"] = time.time()
+            self._state["current_version"] = self.current_version
+
+    def _run(self) -> None:
+        try:
+            payload = self.fetcher(self.api_url, self.timeout_seconds)
+            tag_name = str(payload.get("tag_name") or payload.get("name") or "").strip()
+            latest_version = parse_version(tag_name)
+            if latest_version is None:
+                raise ValueError("GitHub latest release did not contain a numeric tag")
+            html_url = str(payload.get("html_url") or "").strip() or GITHUB_RELEASES_PAGE
+            parsed_url = urlparse(html_url)
+            if not (
+                parsed_url.scheme == "https"
+                and parsed_url.netloc.lower() == "github.com"
+                and (
+                    parsed_url.path in {"/LiJiaHua1024/BDF-Studio/releases", "/LiJiaHua1024/OpenACE/releases"}
+                    or parsed_url.path.startswith("/LiJiaHua1024/BDF-Studio/releases/")
+                    or parsed_url.path.startswith("/LiJiaHua1024/OpenACE/releases/")
+                )
+            ):
+                html_url = GITHUB_RELEASES_PAGE
+            latest_text = ".".join(str(part) for part in latest_version)
+            newer = latest_version > (parse_version(self.current_version) or (0, 0, 0))
+            self._finish({
+                "status": "update_available" if newer else "current",
+                "latest_version": latest_text,
+                "tag_name": tag_name,
+                "html_url": html_url,
+                "error": None,
+            })
+        except Exception as exc:
+            self._finish({
+                "status": "unavailable",
+                "latest_version": None,
+                "tag_name": None,
+                "html_url": None,
+                "error": str(exc)[:240],
+            })

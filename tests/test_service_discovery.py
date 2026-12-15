@@ -1,7 +1,7 @@
 import json
 import urllib.request
 
-from openace.core.service_discovery import (
+from bdf_studio.core.service_discovery import (
     clear_loopback_discovery,
     loopback_server_base_url,
     write_loopback_discovery,
@@ -9,16 +9,17 @@ from openace.core.service_discovery import (
 
 
 def test_loopback_server_base_url_honors_openace_port(monkeypatch, tmp_path):
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("OPENACE_PORT", "8899")
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BDF_STUDIO_PORT", "8899")
     assert loopback_server_base_url() == "http://127.0.0.1:8899"
-    monkeypatch.setenv("OPENACE_PORT", "invalid")
+    monkeypatch.setenv("BDF_STUDIO_PORT", "invalid")
     assert loopback_server_base_url() == "http://127.0.0.1:8787"
 
 
 def test_loopback_server_base_url_uses_runtime_discovery_for_cli_port(monkeypatch, tmp_path):
-    monkeypatch.delenv("OPENACE_PORT", raising=False)
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("BDF_STUDIO_PORT", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_PORT", raising=False)
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
     assert write_loopback_discovery("127.0.0.1", 8898) is not None
     assert loopback_server_base_url() == "http://127.0.0.1:8898"
     clear_loopback_discovery()
@@ -26,15 +27,17 @@ def test_loopback_server_base_url_uses_runtime_discovery_for_cli_port(monkeypatc
 
 
 def test_loopback_discovery_ignores_non_loopback_bind(monkeypatch, tmp_path):
-    monkeypatch.delenv("OPENACE_PORT", raising=False)
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("BDF_STUDIO_PORT", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_PORT", raising=False)
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
     assert write_loopback_discovery("192.0.2.10", 8898) is None
     assert loopback_server_base_url() == "http://127.0.0.1:8787"
 
 
 def test_loopback_discovery_ignores_stale_pid(monkeypatch, tmp_path):
-    monkeypatch.delenv("OPENACE_PORT", raising=False)
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("BDF_STUDIO_PORT", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_PORT", raising=False)
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
     runtime = tmp_path / "runtime"
     runtime.mkdir()
     (runtime / "server.json").write_text(json.dumps({"pid": 99999999, "host": "127.0.0.1", "port": 8898}), encoding="utf-8")
@@ -42,11 +45,11 @@ def test_loopback_discovery_ignores_stale_pid(monkeypatch, tmp_path):
 
 
 def test_cli_and_mcp_cancel_requests_use_openace_port(monkeypatch, tmp_path):
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path))
-    import openace.cli as cli
-    import openace.mcp_server as mcp
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
 
-    monkeypatch.setenv("OPENACE_PORT", "8899")
+    monkeypatch.setenv("BDF_STUDIO_PORT", "8899")
     urls = []
 
     class FakeResponse:

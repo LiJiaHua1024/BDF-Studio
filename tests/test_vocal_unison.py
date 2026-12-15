@@ -8,22 +8,22 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-import openace.mcp_server as mcp_module
-from openace.core.audio import read_audio
-from openace.core.models import Note, RenderMode, Track
-from openace.core.project_store import ProjectStore
-from openace.core.render_fingerprint import vocal_render_input_hash
-from openace.core.unison import (
+import bdf_studio.mcp_server as mcp_module
+from bdf_studio.core.audio import read_audio
+from bdf_studio.core.models import Note, RenderMode, Track
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.render_fingerprint import vocal_render_input_hash
+from bdf_studio.core.unison import (
     add_unison_voice,
     configure_unison,
     duplicate_unison_voice,
     layer_positions,
     mix_unison_layers,
 )
-from openace.mcp_server import configure_vocal_unison, edit_vocal_unison
-from openace.server.app import app
-from openace.server.app import store as app_store
-from openace.server.render_service import RenderService
+from bdf_studio.mcp_server import configure_vocal_unison, edit_vocal_unison
+from bdf_studio.server.app import app
+from bdf_studio.server.app import store as app_store
+from bdf_studio.server.render_service import RenderService
 
 
 def make_project(tmp_path):
@@ -74,7 +74,7 @@ def test_unison_positions_and_mixing_are_centered_and_panned():
 
 
 def test_unison_render_independently_renders_and_mixes_layers(monkeypatch, tmp_path):
-    monkeypatch.setenv('OPENACE_CI_SYNTH_FIXTURE', '1')
+    monkeypatch.setenv('BDF_STUDIO_CI_SYNTH_FIXTURE', '1')
     store, project, track = make_project(tmp_path)
     configure_unison(project, track.id, enabled=True, offset_ms=12, spread=1.0)
     add_unison_voice(project, track.id, 'voice-b', '/tmp/ref-b.wav', 0.8)
@@ -109,7 +109,7 @@ def test_unison_render_independently_renders_and_mixes_layers(monkeypatch, tmp_p
 
 
 def test_unison_api_cli_mcp(tmp_path, monkeypatch):
-    monkeypatch.setenv('OPENACE_DATA_DIR', str(tmp_path / 'data'))
+    monkeypatch.setenv('BDF_STUDIO_DATA_DIR', str(tmp_path / 'data'))
     # API uses the process-global store; point it at this test's temporary root.
     monkeypatch.setattr(app_store, 'root', tmp_path / 'api-projects')
     client = TestClient(app)
@@ -127,18 +127,18 @@ def test_unison_api_cli_mcp(tmp_path, monkeypatch):
     assert duplicated.json()['id'] != row
 
     env = dict(__import__('os').environ)
-    env['OPENACE_DATA_DIR'] = str(tmp_path / 'data')
-    created_cli = subprocess.run([sys.executable, '-m', 'openace.cli', 'create-project', '--title', 'cli-unison'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    env['BDF_STUDIO_DATA_DIR'] = str(tmp_path / 'data')
+    created_cli = subprocess.run([sys.executable, '-m', 'bdf_studio.cli', 'create-project', '--title', 'cli-unison'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert created_cli.returncode == 0, created_cli.stdout + created_cli.stderr
     cli_project_id = json.loads(created_cli.stdout)['id']
-    added_track = subprocess.run([sys.executable, '-m', 'openace.cli', 'add-track', cli_project_id, '--name', 'Lead', '--type', 'vocal'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    added_track = subprocess.run([sys.executable, '-m', 'bdf_studio.cli', 'add-track', cli_project_id, '--name', 'Lead', '--type', 'vocal'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert added_track.returncode == 0, added_track.stdout + added_track.stderr
     cli_track_id = json.loads(added_track.stdout)['id']
-    cli = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison', cli_project_id, 'configure', '--track', cli_track_id, '--enabled', 'true', '--offset-ms', '22', '--spread', '0.7'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    cli = subprocess.run([sys.executable, '-m', 'bdf_studio.cli', 'unison', cli_project_id, 'configure', '--track', cli_track_id, '--enabled', 'true', '--offset-ms', '22', '--spread', '0.7'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     assert json.loads(cli.stdout)['unison_offset_ms'] == 22
 
-    monkeypatch.setenv('OPENACE_DATA_DIR', str(tmp_path / 'data'))
+    monkeypatch.setenv('BDF_STUDIO_DATA_DIR', str(tmp_path / 'data'))
     monkeypatch.setattr(mcp_module.store, 'root', tmp_path / 'data' / 'projects')
     payload = json.loads(configure_vocal_unison(cli_project_id, cli_track_id, enabled=True, offset_ms=15, spread=0.5))
     assert payload['unison_enabled'] is True
@@ -151,8 +151,8 @@ def test_unison_api_cli_mcp(tmp_path, monkeypatch):
 
 
 def test_unison_preset_library_snapshot_apply_and_validation(tmp_path):
-    from openace.core.unison import apply_unison_preset, unison_preset_snapshot
-    from openace.core.voice_library import VoiceLibrary
+    from bdf_studio.core.unison import apply_unison_preset, unison_preset_snapshot
+    from bdf_studio.core.voice_library import VoiceLibrary
 
     store, project, track = make_project(tmp_path)
     configure_unison(project, track.id, enabled=True, offset_ms=21, spread=0.72)
@@ -201,9 +201,9 @@ def test_unison_preset_library_snapshot_apply_and_validation(tmp_path):
 def test_unison_preset_api_cli_mcp(tmp_path, monkeypatch):
     import os
 
-    import openace.server.app as app_module
-    from openace.core.voice_library import VoiceLibrary
-    from openace.mcp_server import (
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.voice_library import VoiceLibrary
+    from bdf_studio.mcp_server import (
         apply_unison_preset_to_track,
         delete_unison_preset,
         list_unison_presets,
@@ -211,7 +211,7 @@ def test_unison_preset_api_cli_mcp(tmp_path, monkeypatch):
         update_unison_preset,
     )
 
-    monkeypatch.setenv('OPENACE_DATA_DIR', str(tmp_path / 'data'))
+    monkeypatch.setenv('BDF_STUDIO_DATA_DIR', str(tmp_path / 'data'))
     monkeypatch.setattr(app_store, 'root', tmp_path / 'api-projects')
     api_library = VoiceLibrary(tmp_path / 'api-voices')
     monkeypatch.setattr(app_module, 'voice_library', api_library)
@@ -236,23 +236,23 @@ def test_unison_preset_api_cli_mcp(tmp_path, monkeypatch):
     assert len(applied.json()['track']['unison_voices']) == 2
 
     env = dict(os.environ)
-    env['OPENACE_DATA_DIR'] = str(tmp_path / 'cli-data')
-    created_cli = subprocess.run([sys.executable, '-m', 'openace.cli', 'create-project', '--title', 'cli-unison-presets'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    env['BDF_STUDIO_DATA_DIR'] = str(tmp_path / 'cli-data')
+    created_cli = subprocess.run([sys.executable, '-m', 'bdf_studio.cli', 'create-project', '--title', 'cli-unison-presets'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     cli_project_id = json.loads(created_cli.stdout)['id']
-    added_track = subprocess.run([sys.executable, '-m', 'openace.cli', 'add-track', cli_project_id, '--name', 'Lead', '--type', 'vocal'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    added_track = subprocess.run([sys.executable, '-m', 'bdf_studio.cli', 'add-track', cli_project_id, '--name', 'Lead', '--type', 'vocal'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     cli_track_id = json.loads(added_track.stdout)['id']
-    configure = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison', cli_project_id, 'configure', '--track', cli_track_id, '--enabled', 'true', '--offset-ms', '17', '--spread', '0.7'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    configure = subprocess.run([sys.executable, '-m', 'bdf_studio.cli', 'unison', cli_project_id, 'configure', '--track', cli_track_id, '--enabled', 'true', '--offset-ms', '17', '--spread', '0.7'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert configure.returncode == 0, configure.stderr
-    save = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison-preset', 'save', '--project', cli_project_id, '--track', cli_track_id, '--name', 'CLI stack', '--tags', 'wide, choir', '--language', 'mixed'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    save = subprocess.run([sys.executable, '-m', 'bdf_studio.cli', 'unison-preset', 'save', '--project', cli_project_id, '--track', cli_track_id, '--name', 'CLI stack', '--tags', 'wide, choir', '--language', 'mixed'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert save.returncode == 0, save.stderr + save.stdout
     cli_preset = json.loads(save.stdout)
     assert cli_preset['tags'] == ['wide', 'choir']
-    listed = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison-preset', 'list'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    listed = subprocess.run([sys.executable, '-m', 'bdf_studio.cli', 'unison-preset', 'list'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert any(item['id'] == cli_preset['id'] for item in json.loads(listed.stdout))
-    apply = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison-preset', 'apply', '--project', cli_project_id, '--track', cli_track_id, '--preset-id', cli_preset['id']], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    apply = subprocess.run([sys.executable, '-m', 'bdf_studio.cli', 'unison-preset', 'apply', '--project', cli_project_id, '--track', cli_track_id, '--preset-id', cli_preset['id']], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert apply.returncode == 0, apply.stderr + apply.stdout
     assert json.loads(apply.stdout)['track']['unison_offset_ms'] == 17
-    update = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison-preset', 'update', '--preset-id', cli_preset['id'], '--name', 'CLI renamed'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
+    update = subprocess.run([sys.executable, '-m', 'bdf_studio.cli', 'unison-preset', 'update', '--preset-id', cli_preset['id'], '--name', 'CLI renamed'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert update.returncode == 0, update.stderr
     assert json.loads(update.stdout)['name'] == 'CLI renamed'
 
@@ -273,7 +273,7 @@ def test_unison_preset_api_cli_mcp(tmp_path, monkeypatch):
 
 
 def test_unison_preset_invalid_apply_rolls_back_and_frontend_contract(tmp_path):
-    from openace.core.unison import apply_unison_preset
+    from bdf_studio.core.unison import apply_unison_preset
 
     store, project, track = make_project(tmp_path)
     configure_unison(project, track.id, enabled=True, offset_ms=21, spread=0.72)

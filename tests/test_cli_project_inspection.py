@@ -6,10 +6,10 @@ import sys
 
 def run_cli(tmp_path, *args):
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     result = subprocess.run(
-        [sys.executable, "-m", "openace.cli", *args],
+        [sys.executable, "-m", "bdf_studio.cli", *args],
         cwd=os.getcwd(),
         env=env,
         encoding="utf-8",

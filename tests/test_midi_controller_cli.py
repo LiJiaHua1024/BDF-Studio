@@ -3,15 +3,15 @@ import os
 import subprocess
 import sys
 
-from openace.core.project_store import ProjectStore
+from bdf_studio.core.project_store import ProjectStore
 
 
 def run_cli_raw(data, *args):
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     return subprocess.run(
-        [sys.executable, "-m", "openace.cli", *args],
+        [sys.executable, "-m", "bdf_studio.cli", *args],
         cwd=os.getcwd(),
         env=env,
         encoding="utf-8",

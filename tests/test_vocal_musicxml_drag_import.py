@@ -7,13 +7,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import openace.mcp_server as mcp_module
-import openace.server.app as app_module
-from openace.core.models import Note, Project, Track, TrackType
-from openace.core.musicxml_imports import place_imported_musicxml_project
-from openace.core.project_store import ProjectStore
-from openace.core.vocal_imports import place_imported_vocal_midi_project
-from openace.importers.musicxml import import_musicxml
+import bdf_studio.mcp_server as mcp_module
+import bdf_studio.server.app as app_module
+from bdf_studio.core.models import Note, Project, Track, TrackType
+from bdf_studio.core.musicxml_imports import place_imported_musicxml_project
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.vocal_imports import place_imported_vocal_midi_project
+from bdf_studio.importers.musicxml import import_musicxml
 
 VOCAL_XML = '''<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
@@ -217,9 +217,9 @@ def test_import_vocal_musicxml_cli_and_mcp_atoms(tmp_path, monkeypatch):
     cli_target = cli_project.add_track(Track(name="Lead", type=TrackType.VOCAL, language="en"))
     cli_store.save(cli_project)
     env = dict(__import__("os").environ)
-    env["OPENACE_DATA_DIR"] = str(cli_data)
+    env["BDF_STUDIO_DATA_DIR"] = str(cli_data)
     cli = subprocess.run(
-        [sys.executable, "-m", "openace.cli", "import-musicxml-into-project", cli_project.id, str(path), "--track", cli_target.id, "--start-ticks", "960"],
+        [sys.executable, "-m", "bdf_studio.cli", "import-musicxml-into-project", cli_project.id, str(path), "--track", cli_target.id, "--start-ticks", "960"],
         cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8",
     )
     assert cli.returncode == 0, cli.stderr + cli.stdout
@@ -232,7 +232,7 @@ def test_import_vocal_musicxml_cli_and_mcp_atoms(tmp_path, monkeypatch):
     mixed_path = tmp_path / "mixed.musicxml"
     mixed_path.write_text(MIXED_XML, encoding="utf-8")
     cli_mixed = subprocess.run(
-        [sys.executable, "-m", "openace.cli", "import-musicxml-into-project", cli_project.id, str(mixed_path), "--track", cli_target.id, "--start-ticks", "4800"],
+        [sys.executable, "-m", "bdf_studio.cli", "import-musicxml-into-project", cli_project.id, str(mixed_path), "--track", cli_target.id, "--start-ticks", "4800"],
         cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8",
     )
     assert cli_mixed.returncode == 0, cli_mixed.stderr + cli_mixed.stdout

@@ -9,16 +9,16 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.audio import read_audio
-from openace.core.models import RenderMode
-from openace.core.project_store import ProjectStore
-from openace.server.render_service import RenderService, postprocess_generated_sound
+from bdf_studio.core.audio import read_audio
+from bdf_studio.core.models import RenderMode
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.server.render_service import RenderService, postprocess_generated_sound
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def make_service(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("sound-generator-test")
     project.bpm = 120
@@ -109,11 +109,11 @@ def test_sound_generator_reference_and_cli(tmp_path, monkeypatch):
         service.create_job(project.id, RenderMode.SOUND_GENERATE, source_audio=str(tmp_path / "missing.wav"), caption="missing", start_s=0.0, end_s=2.0)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     cli = subprocess.run(
         [
-            sys.executable, "-m", "openace.cli", "sound-generate", project.id,
+            sys.executable, "-m", "bdf_studio.cli", "sound-generate", project.id,
             "--start", "0.5", "--end", "2.0", "--prompt", "cold wind through trees",
             "--pitch", "2", "--loudness", "0.75",
         ],
@@ -173,9 +173,9 @@ async def test_sound_generator_mcp_tool(tmp_path):
     from mcp.client.stdio import stdio_client
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -200,11 +200,11 @@ async def test_sound_generator_mcp_tool(tmp_path):
 def test_sound_loop_ready_cli_agent_roundtrip(tmp_path, monkeypatch):
     store, _service, project = make_service(tmp_path, monkeypatch)
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     cli = subprocess.run(
         [
-            sys.executable, "-m", "openace.cli", "sound-generate", project.id,
+            sys.executable, "-m", "bdf_studio.cli", "sound-generate", project.id,
             "--start", "0", "--end", "1.2", "--prompt", "loopable vinyl texture",
             "--loop-ready", "--loop-crossfade-ms", "250",
         ],
@@ -232,9 +232,9 @@ async def test_sound_loop_ready_mcp_agent_roundtrip(tmp_path):
     from mcp.client.stdio import stdio_client
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

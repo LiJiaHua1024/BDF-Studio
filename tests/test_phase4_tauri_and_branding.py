@@ -7,8 +7,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from openace.core.fx_library import BUILTIN_EFFECTS
-from openace.core.models import EffectInstance, Project, Track
+from bdf_studio.core.fx_library import BUILTIN_EFFECTS
+from bdf_studio.core.models import EffectInstance, Project, Track
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TAURI_DIR = REPO_ROOT / "src-tauri"

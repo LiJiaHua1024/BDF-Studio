@@ -26,9 +26,11 @@ if not exist ".venv\Scripts\python.exe" (
   if errorlevel 1 goto :fail
 )
 
-".venv\Scripts\python.exe" -c "import fastapi, uvicorn, openace.server.app" >nul 2>&1
+".venv\Scripts\python.exe" -c "import fastapi, uvicorn, bdf_studio.server.app" >nul 2>&1
 if errorlevel 1 (
-  if "%OPENACE_INSTALL_DEV%"=="1" (
+  set "INSTALL_DEV=%BDF_STUDIO_INSTALL_DEV%"
+  if not defined INSTALL_DEV set "INSTALL_DEV=%OPENACE_INSTALL_DEV%"
+  if "%INSTALL_DEV%"=="1" (
     ".venv\Scripts\python.exe" -m pip install -e ".[dev]"
   ) else (
     ".venv\Scripts\python.exe" -m pip install -e .
@@ -74,18 +76,19 @@ if errorlevel 1 (
   if errorlevel 1 goto :fail
 )
 
-set "OPENACE_WEB_MODE=0"
-set "OPENACE_CONSOLE_MODE=0"
-if "%OPENACE_WEB%"=="1" set "OPENACE_WEB_MODE=1"
+set "BDF_STUDIO_WEB_MODE=0"
+set "BDF_STUDIO_CONSOLE_MODE=0"
+if "%BDF_STUDIO_WEB%"=="1" set "BDF_STUDIO_WEB_MODE=1"
+if "%OPENACE_WEB%"=="1" set "BDF_STUDIO_WEB_MODE=1"
 for %%A in (%*) do (
-  if /I "%%~A"=="--web" set "OPENACE_WEB_MODE=1"
-  if /I "%%~A"=="--open-browser" set "OPENACE_WEB_MODE=1"
-  if /I "%%~A"=="--console" set "OPENACE_CONSOLE_MODE=1"
-  if /I "%%~A"=="/console" set "OPENACE_CONSOLE_MODE=1"
+  if /I "%%~A"=="--web" set "BDF_STUDIO_WEB_MODE=1"
+  if /I "%%~A"=="--open-browser" set "BDF_STUDIO_WEB_MODE=1"
+  if /I "%%~A"=="--console" set "BDF_STUDIO_CONSOLE_MODE=1"
+  if /I "%%~A"=="/console" set "BDF_STUDIO_CONSOLE_MODE=1"
 )
 
-if "%OPENACE_WEB_MODE%"=="1" (
-  ".venv\Scripts\python.exe" -m openace.server.app %*
+if "%BDF_STUDIO_WEB_MODE%"=="1" (
+  ".venv\Scripts\python.exe" -m bdf_studio.server.app %*
   if errorlevel 1 goto :fail
   exit /b 0
 )
@@ -96,25 +99,27 @@ if errorlevel 1 (
   ".venv\Scripts\python.exe" -m pip install -e ".[desktop]" >nul 2>&1
 )
 
-if "%OPENACE_CONSOLE_MODE%"=="1" (
-  ".venv\Scripts\python.exe" -m openace.desktop --console %*
+if "%BDF_STUDIO_CONSOLE_MODE%"=="1" (
+  ".venv\Scripts\python.exe" -m bdf_studio.desktop --console %*
   if errorlevel 1 goto :fail
   exit /b 0
 )
 
 if exist ".venv\Scripts\pythonw.exe" (
   echo [BDF Studio] Starting desktop silently with pythonw.exe...
-  if defined OPENACE_DATA_DIR (
-    echo [BDF Studio] Runtime log: %OPENACE_DATA_DIR%\logs\openace.log
+  set "BDF_LOG_DATA=%BDF_STUDIO_DATA_DIR%"
+  if not defined BDF_LOG_DATA set "BDF_LOG_DATA=%OPENACE_DATA_DIR%"
+  if defined BDF_LOG_DATA (
+    echo [BDF Studio] Runtime log: %BDF_LOG_DATA%\logs\bdf-studio.log
   ) else (
-    echo [BDF Studio] Runtime log: %CD%\data\logs\openace.log
+    echo [BDF Studio] Runtime log: %CD%\data\logs\bdf-studio.log
   )
-  start "BDF Studio" /D "%CD%" ".venv\Scripts\pythonw.exe" -m openace.desktop %*
+  start "BDF Studio" /D "%CD%" ".venv\Scripts\pythonw.exe" -m bdf_studio.desktop %*
   exit /b 0
 )
 
 echo [BDF Studio] Warning: pythonw.exe was not found in .venv; using the console Python launcher.
-".venv\Scripts\python.exe" -m openace.desktop --console %*
+".venv\Scripts\python.exe" -m bdf_studio.desktop --console %*
 if errorlevel 1 goto :fail
 exit /b 0
 

@@ -2,10 +2,10 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.models import EnvelopePoint, Note, Project, Track
-from openace.core.pitch import pitch_curve_for_notes, pitch_envelope_state
-from openace.engines.fixture import FixtureVocalEngine
-from openace.engines.soulx import _f0_for_notes
+from bdf_studio.core.models import EnvelopePoint, Note, Project, Track
+from bdf_studio.core.pitch import pitch_curve_for_notes, pitch_envelope_state
+from bdf_studio.engines.fixture import FixtureVocalEngine
+from bdf_studio.engines.soulx import _f0_for_notes
 
 
 def _project_with_voiceless_automation():
@@ -58,7 +58,7 @@ def test_diagnostic_target_f0_keeps_voiceless_segments_nan_not_zero_hz():
 
 
 def test_fixture_voiceless_segments_remove_harmonic_output(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     project, track = _project_with_voiceless_automation()
     output = tmp_path / "voiceless.wav"
     FixtureVocalEngine().render_score(project, track, output)
@@ -97,7 +97,7 @@ def test_legacy_pitch_automation_without_absolute_points_is_unchanged():
 
 
 def test_invalid_absolute_pitch_project_validation_rejects_loudly():
-    from openace.core.editing import validate_project
+    from bdf_studio.core.editing import validate_project
 
     project = Project(bpm=120)
     track = project.add_track(Track(name="Lead"))

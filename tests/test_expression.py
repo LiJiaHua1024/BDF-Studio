@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from openace.core.expression import apply_dynamic_envelope, envelope_value
-from openace.core.models import EnvelopePoint, Project, Track
+from bdf_studio.core.expression import apply_dynamic_envelope, envelope_value
+from bdf_studio.core.models import EnvelopePoint, Project, Track
 
 
 def test_dynamic_envelope_interpolates_and_applies_gain():
@@ -51,8 +51,8 @@ def test_dynamic_envelope_prevents_output_clipping():
 
 
 def test_air_envelope_emphasizes_existing_high_frequency_content():
-    from openace.core.expression import apply_air_envelope
-    from openace.core.models import EnvelopePoint, Project, Track
+    from bdf_studio.core.expression import apply_air_envelope
+    from bdf_studio.core.models import EnvelopePoint, Project, Track
 
     sr = 48000
     t = np.arange(sr) / sr
@@ -68,8 +68,8 @@ def test_air_envelope_emphasizes_existing_high_frequency_content():
 
 
 def test_air_envelope_is_transparent_when_empty():
-    from openace.core.expression import apply_air_envelope
-    from openace.core.models import Project, Track
+    from bdf_studio.core.expression import apply_air_envelope
+    from bdf_studio.core.models import Project, Track
 
     audio = np.ones((128, 2), dtype=np.float32) * 0.1
     processed, applied = apply_air_envelope(audio, 48000, Project(), Track(name="Lead"))
@@ -80,7 +80,7 @@ def test_air_envelope_is_transparent_when_empty():
 def test_energy_envelope_increases_existing_harmonic_density():
     from scipy import signal
 
-    from openace.core.expression import apply_energy_envelope
+    from bdf_studio.core.expression import apply_energy_envelope
 
     sr = 48000
     t = np.arange(sr) / sr
@@ -98,7 +98,7 @@ def test_energy_envelope_increases_existing_harmonic_density():
 
 
 def test_tension_envelope_modulates_presence_band():
-    from openace.core.expression import apply_tension_envelope
+    from bdf_studio.core.expression import apply_tension_envelope
 
     sr = 48000
     t = np.arange(sr) / sr
@@ -114,7 +114,7 @@ def test_tension_envelope_modulates_presence_band():
 
 
 def test_empty_energy_and_tension_are_transparent():
-    from openace.core.expression import apply_energy_envelope, apply_tension_envelope
+    from bdf_studio.core.expression import apply_energy_envelope, apply_tension_envelope
 
     audio = np.ones((256, 2), dtype=np.float32) * 0.1
     for apply in (apply_energy_envelope, apply_tension_envelope):
@@ -126,7 +126,7 @@ def test_empty_energy_and_tension_are_transparent():
 def test_falsetto_envelope_tilts_spectrum_without_shifting_pitch():
     from scipy import signal
 
-    from openace.core.expression import apply_falsetto_envelope
+    from bdf_studio.core.expression import apply_falsetto_envelope
 
     sr = 48000
     t = np.arange(sr) / sr
@@ -157,7 +157,7 @@ def test_falsetto_envelope_tilts_spectrum_without_shifting_pitch():
 def test_negative_falsetto_increases_chest_tilt():
     from scipy import signal
 
-    from openace.core.expression import apply_falsetto_envelope
+    from bdf_studio.core.expression import apply_falsetto_envelope
 
     sr = 48000
     t = np.arange(sr) / sr
@@ -179,7 +179,7 @@ def test_negative_falsetto_increases_chest_tilt():
 
 
 def test_empty_falsetto_is_transparent():
-    from openace.core.expression import apply_falsetto_envelope
+    from bdf_studio.core.expression import apply_falsetto_envelope
 
     audio = np.ones((256, 2), dtype=np.float32) * 0.1
     processed, applied = apply_falsetto_envelope(audio, 48000, Project(), Track(name="Lead"))
@@ -188,8 +188,8 @@ def test_empty_falsetto_is_transparent():
 
 
 def test_note_velocity_changes_tempo_aligned_note_gain_without_clicks():
-    from openace.core.expression import apply_note_velocity, velocity_gain_db
-    from openace.core.models import Note
+    from bdf_studio.core.expression import apply_note_velocity, velocity_gain_db
+    from bdf_studio.core.models import Note
 
     sr = 48000
     project = Project(title="velocity", bpm=120)
@@ -211,8 +211,8 @@ def test_note_velocity_changes_tempo_aligned_note_gain_without_clicks():
 
 
 def test_default_velocity_90_is_transparent():
-    from openace.core.expression import apply_note_velocity
-    from openace.core.models import Note
+    from bdf_studio.core.expression import apply_note_velocity
+    from bdf_studio.core.models import Note
 
     project = Project(title="velocity-neutral", bpm=120)
     track = project.add_track(Track(name="Lead"))

@@ -7,15 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from openace.core.models import AudioClip, Note, RenderJobStatus, RenderMode, Track, TrackType
-from openace.core.project_store import ProjectStore
-from openace.engines.processes import (
+from bdf_studio.core.models import AudioClip, Note, RenderJobStatus, RenderMode, Track, TrackType
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.engines.processes import (
     CancellationToken,
     JobCancelled,
     run_cancellable,
     terminate_process_tree,
 )
-from openace.server.render_service import RenderService
+from bdf_studio.server.render_service import RenderService
 
 
 def test_cancellable_subprocess_is_terminated():
@@ -159,7 +159,7 @@ def test_render_service_cancels_running_engine_subprocess(tmp_path):
 def test_cancel_endpoint_and_conflict_states(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
+    import bdf_studio.server.app as app_module
 
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     monkeypatch.setattr(app_module, "render_service", service)
@@ -177,9 +177,9 @@ def test_cancel_endpoint_and_conflict_states(tmp_path, monkeypatch):
 def test_cli_cancel_queued_job_without_server(tmp_path, monkeypatch, capsys):
     from types import SimpleNamespace
 
-    import openace.cli as cli
+    import bdf_studio.cli as cli
 
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(cli, "DATA", tmp_path)
     monkeypatch.setattr(cli, "server_cancel_job", lambda job_id: None)
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
@@ -254,7 +254,7 @@ def test_job_persist_snapshot_does_not_walk_dict_while_create_inserts(tmp_path, 
 
 
 def test_vocal_completion_save_commit_wins_over_late_cancellation(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     project = service.store.create("cancel commit race")
     track = project.tracks[0]
@@ -280,7 +280,7 @@ def test_vocal_completion_save_commit_wins_over_late_cancellation(tmp_path, monk
 
 
 def test_vocal_completion_cancellation_before_integration_save_is_not_adopted(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     project = service.store.create("cancel before commit")
     track = project.tracks[0]
@@ -288,7 +288,7 @@ def test_vocal_completion_cancellation_before_integration_save_is_not_adopted(tm
     service.store.save(project)
     job = service.create_job(project.id, mode=RenderMode.SVS_SCORE, track_id=track.id)
 
-    import openace.server.render_service as render_service_module
+    import bdf_studio.server.render_service as render_service_module
 
     original_diagnostic = render_service_module.write_diagnostic
 
@@ -316,8 +316,8 @@ def _write_test_tone(path, seconds=1.0, sr=24000):
 
 
 def test_arrangement_ai_completion_save_commit_wins_over_late_cancellation(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
-    import openace.server.render_service as render_service_module
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
+    import bdf_studio.server.render_service as render_service_module
 
     scenarios = []
     for mode in (RenderMode.TEXT2MUSIC, RenderMode.SEPARATE, RenderMode.SVC):

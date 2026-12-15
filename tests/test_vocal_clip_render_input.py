@@ -1,7 +1,7 @@
 import pytest
 
-from openace.core.expression import envelope_value
-from openace.core.models import (
+from bdf_studio.core.expression import envelope_value
+from bdf_studio.core.models import (
     Breath,
     EnvelopePoint,
     Note,
@@ -11,7 +11,7 @@ from openace.core.models import (
     Track,
     VocalClip,
 )
-from openace.core.vocal_rendering import (
+from bdf_studio.core.vocal_rendering import (
     ClipLocalRenderUnsupported,
     breaths_outside_clip_render_spans,
     build_vocal_clip_render_input,

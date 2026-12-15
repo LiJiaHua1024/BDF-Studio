@@ -845,7 +845,7 @@ export const STUDIO_INSPECTOR_ZH_CN: Record<string, string> = {
   'Dismiss hotfolder hint': '关闭热目录提示',
   'Handoff clip written atomically: {name}': '交接片段已原子写入：{name}',
   'Handoff clip to DAW': '交接片段到 DAW',
-  'DAW handoff writes real local files atomically. Clip audio contains the exact visible source/proxy slice with clip gain, clip fades, and same-track overlap envelopes, but intentionally excludes track inserts, room effect, fader/pan, sends, bus, and master processing. MIDI retains project-timeline positions. HTML5 drag-out is host-dependent; copy path/Reveal are the truthful fallback.': 'OpenACE 会为外部 DAW 协作写入明确的工程/分轨/片段交接文件。音频片段交接只从当前源或已渲染 Warp 代理烘焙片段裁剪/增益/淡入淡出/自动重叠包络；不会烘焙轨道插入效果、Room Effect、推子/声像、发送、总线或主输出处理。已渲染人声复制要求真实存在的渲染 PCM。视频交接只复制源媒体，不烘焙裁剪/变换/时间线位置。MIDI 保留工程时间线位置。HTML5 拖出能力取决于宿主；复制路径/在文件夹中显示才是可靠回退。',
+  'DAW handoff writes real local files atomically. Clip audio contains the exact visible source/proxy slice with clip gain, clip fades, and same-track overlap envelopes, but intentionally excludes track inserts, room effect, fader/pan, sends, bus, and master processing. MIDI retains project-timeline positions. HTML5 drag-out is host-dependent; copy path/Reveal are the truthful fallback.': 'BDF Studio 会为外部 DAW 协作写入明确的工程/分轨/片段交接文件。音频片段交接只从当前源或已渲染 Warp 代理烘焙片段裁剪/增益/淡入淡出/自动重叠包络；不会烘焙轨道插入效果、Room Effect、推子/声像、发送、总线或主输出处理。已渲染人声复制要求真实存在的渲染 PCM。视频交接只复制源媒体，不烘焙裁剪/变换/时间线位置。MIDI 保留工程时间线位置。HTML5 拖出能力取决于宿主；复制路径/在文件夹中显示才是可靠回退。',
 
   // M5.2 MIDI Clock
   'Following': '跟随中',

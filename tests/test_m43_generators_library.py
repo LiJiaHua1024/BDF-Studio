@@ -8,31 +8,31 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.audio import read_audio
-from openace.core.models import AudioClip, RenderMode, Track, TrackType, VideoClip
-from openace.core.project_store import ProjectStore
-from openace.core.sample_library import LocalSampleLibrary
-from openace.core.sound_pool import (
+from bdf_studio.core.audio import read_audio
+from bdf_studio.core.models import AudioClip, RenderMode, Track, TrackType, VideoClip
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.sample_library import LocalSampleLibrary
+from bdf_studio.core.sound_pool import (
     delete_pool_entry,
     load_pool_index,
     pool_root,
     rename_pool_entry,
     resolve_pool_audio,
 )
-from openace.core.soundloop import (
+from bdf_studio.core.soundloop import (
     apply_loop_ready_crossfade,
     beat_quantized_duration_seconds,
     loop_boundary_step,
     validate_loop_crossfade_ms,
 )
-from openace.core.speech import storyboard_rows_from_script, validate_storyboard_rows
-from openace.server.render_service import RenderService
+from bdf_studio.core.speech import storyboard_rows_from_script, validate_storyboard_rows
+from bdf_studio.server.render_service import RenderService
 
-os.environ.setdefault("OPENACE_CI_SYNTH_FIXTURE", "1")
+os.environ.setdefault("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
 
 
 def make_service(tmp_path):
-    os.environ["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    os.environ["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     store = ProjectStore(tmp_path / "projects")
     project = store.create("m43-test")
     project.bpm = 120

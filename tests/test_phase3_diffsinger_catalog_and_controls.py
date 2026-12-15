@@ -12,27 +12,27 @@ import yaml
 from fastapi.testclient import TestClient
 from PIL import Image  # noqa: F401  (sanity check core runtime dependency)
 
-import openace.cli as cli_module
-import openace.mcp_server as mcp_module
-import openace.server.app as app_module
-from openace.core.diffsinger_library import DiffSingerLibrary
-from openace.core.models import EnvelopePoint, Note, Project, Track
-from openace.core.open_catalog import (
+import bdf_studio.cli as cli_module
+import bdf_studio.mcp_server as mcp_module
+import bdf_studio.server.app as app_module
+from bdf_studio.core.diffsinger_library import DiffSingerLibrary
+from bdf_studio.core.models import EnvelopePoint, Note, Project, Track
+from bdf_studio.core.open_catalog import (
     DIFFSINGER_CATALOG,
     SOUNDFONT_CATALOG,
     CatalogInstaller,
     validate_https_download_url,
     validate_soundfont_header,
 )
-from openace.core.project_store import ProjectStore
-from openace.core.render_fingerprint import vocal_render_input_hash
-from openace.engines import diffsinger as ds_mod
-from openace.engines import fluidsynth as fs_mod
-from openace.engines.diffsinger import DiffSingerEngine
-from openace.engines.vram import VRAMManager
-from openace.exporters.ustx import export_ustx
-from openace.importers.ustx import import_ustx
-from openace.server.render_service import RenderService
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.render_fingerprint import vocal_render_input_hash
+from bdf_studio.engines import diffsinger as ds_mod
+from bdf_studio.engines import fluidsynth as fs_mod
+from bdf_studio.engines.diffsinger import DiffSingerEngine
+from bdf_studio.engines.vram import VRAMManager
+from bdf_studio.exporters.ustx import export_ustx
+from bdf_studio.importers.ustx import import_ustx
+from bdf_studio.server.render_service import RenderService
 
 
 def _write_minimal_bank(root: Path, *, use_gender: bool = True) -> Path:
@@ -197,7 +197,7 @@ def test_open_catalog_listing_https_validation_sf2_checksum_and_locks(tmp_path, 
     sf2_path = Path(res["install_path"])
     assert sf2_path.is_file() and sf2_path.name == "GeneralUser_GS.sf2"
 
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(data_dir))
     assert fs_mod.find_gm_soundfont() == str(sf2_path)
 
     # Checksum mismatch rejects bad chiaki_v181 download cleanly
@@ -222,18 +222,19 @@ def test_diffsinger_gpu_providers_directml_options_and_cpu_fallback(tmp_path, mo
     engine = DiffSingerEngine(lib, vram=vram)
 
     monkeypatch.setattr(ds_mod.ort, "get_available_providers", lambda: ["CUDAExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"])
-    monkeypatch.delenv("OPENACE_DIFFSINGER_CPU", raising=False)
-    monkeypatch.setenv("OPENACE_DIFFSINGER_PROVIDER", "auto")
+    monkeypatch.delenv("BDF_STUDIO_DIFFSINGER_CPU", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_DIFFSINGER_CPU", raising=False)
+    monkeypatch.setenv("BDF_STUDIO_DIFFSINGER_PROVIDER", "auto")
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
     assert engine._providers() == ("CUDAExecutionProvider", "CPUExecutionProvider")
 
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
     assert engine._providers() == ("DmlExecutionProvider", "CPUExecutionProvider")
 
-    monkeypatch.setenv("OPENACE_DIFFSINGER_PROVIDER", "cpu")
+    monkeypatch.setenv("BDF_STUDIO_DIFFSINGER_PROVIDER", "cpu")
     assert engine._providers() == ("CPUExecutionProvider",)
 
-    monkeypatch.setenv("OPENACE_DIFFSINGER_PROVIDER", "dml")
+    monkeypatch.setenv("BDF_STUDIO_DIFFSINGER_PROVIDER", "dml")
     assert engine._providers() == ("DmlExecutionProvider", "CPUExecutionProvider")
 
     dml_opts = engine._make_session_options("DmlExecutionProvider")
@@ -352,7 +353,7 @@ def test_diffsinger_pitch_modulation_bake_partial_recalc_rest_cli_mcp(tmp_path, 
     tr.automation.pitch_cents = [EnvelopePoint(ticks=100, value=75.0, curve="linear", voiced=True)]
     store.save(proj)
 
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(data))
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(data))
     monkeypatch.setattr(app_module, "DATA", data)
     monkeypatch.setattr(app_module, "store", store)
     monkeypatch.setattr(app_module, "render_service", rs)

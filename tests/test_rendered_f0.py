@@ -4,12 +4,12 @@ import numpy as np
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-import openace.server.app as app_module
-from openace.core.diagnostics import write_f0_json
-from openace.core.models import Note
-from openace.core.project_store import ProjectStore
-from openace.core.render_fingerprint import vocal_render_input_hash
-from openace.server.render_service import RenderService
+import bdf_studio.server.app as app_module
+from bdf_studio.core.diagnostics import write_f0_json
+from bdf_studio.core.models import Note
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.render_fingerprint import vocal_render_input_hash
+from bdf_studio.server.render_service import RenderService
 
 
 def test_write_f0_json_serializes_unvoiced_frames_as_null(tmp_path):

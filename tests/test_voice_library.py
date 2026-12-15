@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.voice_library import PREMADE_VOICE_LICENSE, VoiceLibrary
+from bdf_studio.core.voice_library import PREMADE_VOICE_LICENSE, VoiceLibrary
 
 
 def custom_voice_items(library):
@@ -103,9 +103,9 @@ def test_voice_library_trim_rejects_invalid_ranges(tmp_path):
 
 
 def test_voice_delete_cleanup_rejects_or_unassigns_project_references(tmp_path):
-    from openace.core.models import Project, Track
-    from openace.core.project_store import ProjectStore
-    from openace.core.voice_operations import delete_voice_with_project_cleanup
+    from bdf_studio.core.models import Project, Track
+    from bdf_studio.core.project_store import ProjectStore
+    from bdf_studio.core.voice_operations import delete_voice_with_project_cleanup
 
     store = ProjectStore(tmp_path / "projects")
     library = VoiceLibrary(tmp_path / "voices")
@@ -173,7 +173,7 @@ def test_voice_library_likes_recents_are_persistent_validated_and_pruned(tmp_pat
     assert payload["likes"] == [custom.id, premade_id]
     assert [item["voice_id"] for item in payload["recent"]][:2] == [premade_id, custom.id]
     assert payload["recent"][0]["at"] >= payload["recent"][1]["at"]
-    assert "Local OpenACE voice-library state only" in payload["truth"]
+    assert "Local BDF Studio voice-library state only" in payload["truth"]
 
     reloaded = VoiceLibrary(tmp_path / "voices")
     assert reloaded.load_library_state()["likes"] == [custom.id, premade_id]
@@ -193,7 +193,7 @@ def test_voice_library_likes_recents_are_persistent_validated_and_pruned(tmp_pat
 def test_voice_api_serves_bundled_demo_and_keeps_it_immutable(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
+    import bdf_studio.server.app as app_module
 
     monkeypatch.setattr(app_module, "voice_library", VoiceLibrary(tmp_path / "voices"))
     client = TestClient(app_module.app)
@@ -233,8 +233,8 @@ def test_cli_and_mcp_voice_library_atoms_use_same_persistent_library(tmp_path, m
     import argparse
     import json
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
 
     monkeypatch.setattr(cli, "DATA", tmp_path)
     monkeypatch.setattr(mcp, "DATA", tmp_path)
@@ -282,9 +282,9 @@ def cli_json(func, args):
 
 
 def test_svc_transpose_options_validate_and_persist_in_render_job(tmp_path):
-    from openace.core.models import RenderMode
-    from openace.core.project_store import ProjectStore
-    from openace.server.render_service import RenderService
+    from bdf_studio.core.models import RenderMode
+    from bdf_studio.core.project_store import ProjectStore
+    from bdf_studio.server.render_service import RenderService
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("SVC transpose")
@@ -310,8 +310,8 @@ def test_svc_transpose_options_validate_and_persist_in_render_job(tmp_path):
 
 def test_fixture_svc_manual_pitch_shift_is_real_measurable_dsp(tmp_path, monkeypatch):
     pytest.importorskip("librosa")
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
-    from openace.engines.fixture import FixtureVocalEngine
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
+    from bdf_studio.engines.fixture import FixtureVocalEngine
 
     source = tmp_path / "source.wav"
     reference = tmp_path / "reference.wav"
@@ -332,7 +332,7 @@ def test_fixture_svc_manual_pitch_shift_is_real_measurable_dsp(tmp_path, monkeyp
 def test_project_save_is_atomic_for_concurrent_readers(tmp_path):
     import threading
 
-    from openace.core.models import Project, Track
+    from bdf_studio.core.models import Project, Track
 
     project = Project(title="Atomic persistence")
     project.add_track(Track(name="Lead"))

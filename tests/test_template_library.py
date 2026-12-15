@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-import openace.core.templates as template_module
-from openace.core.models import AudioClip, Project, Track, TrackType, UnisonVoice, VideoClip
-from openace.core.project_store import ProjectStore
-from openace.core.templates import (
+import bdf_studio.core.templates as template_module
+from bdf_studio.core.models import AudioClip, Project, Track, TrackType, UnisonVoice, VideoClip
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.templates import (
     TEMPLATE_ASSET_URI_PREFIX,
     TEMPLATE_PACKAGE_SUFFIX,
     LocalTemplateLibrary,
@@ -109,7 +109,7 @@ def test_template_validation_integrity_and_missing_media(tmp_path):
 def test_template_api_cli_and_mcp(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
+    import bdf_studio.server.app as app_module
 
     store = ProjectStore(tmp_path / "api-projects")
     library = LocalTemplateLibrary(tmp_path / "api-templates", tmp_path / "api-instances")
@@ -153,35 +153,35 @@ def test_template_api_cli_and_mcp(tmp_path, monkeypatch):
     import subprocess
     import sys
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "cli-data")
     store.create("CLI Source")
     # Reuse the already validated template id only to prove CLI list/instantiate behavior against isolated CLI data.
     cli_library = LocalTemplateLibrary(tmp_path / "cli-data" / "templates", tmp_path / "cli-data" / "template_instances")
     cli_metadata = cli_library.save_template(project, "CLI Template", tags=["cli"])
-    listed = subprocess.run([sys.executable, "-m", "openace.cli", "list-templates", "--query", "cli"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
+    listed = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "list-templates", "--query", "cli"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert listed.returncode == 0, listed.stderr
     assert json.loads(listed.stdout)[0]["id"] == cli_metadata["id"]
-    instantiated = subprocess.run([sys.executable, "-m", "openace.cli", "instantiate-template", cli_metadata["id"], "--title", "CLI Instance"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
+    instantiated = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "instantiate-template", cli_metadata["id"], "--title", "CLI Instance"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert instantiated.returncode == 0, instantiated.stderr
     cli_instance = json.loads(instantiated.stdout)
     assert cli_instance["title"] == "CLI Instance"
     package_target = tmp_path / "cli-package.openace-template.zip"
-    exported = subprocess.run([sys.executable, "-m", "openace.cli", "export-template", cli_metadata["id"], str(package_target)], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
+    exported = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "export-template", cli_metadata["id"], str(package_target)], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert exported.returncode == 0, exported.stderr
     assert json.loads(exported.stdout)["file_name"] == package_target.name
     assert package_target.is_file()
-    imported = subprocess.run([sys.executable, "-m", "openace.cli", "import-template", str(package_target)], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
+    imported = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "import-template", str(package_target)], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert imported.returncode == 0, imported.stderr
     imported_metadata = json.loads(imported.stdout)
     assert imported_metadata["imported_from_package"] is True
-    builtin_list = subprocess.run([sys.executable, "-m", "openace.cli", "list-builtin-templates"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
+    builtin_list = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "list-builtin-templates"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert builtin_list.returncode == 0, builtin_list.stderr
     assert len(json.loads(builtin_list.stdout)) == 4
-    builtin_created = subprocess.run([sys.executable, "-m", "openace.cli", "create-builtin-template", "pop-ballad-4x4", "--title", "CLI Ballad"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
+    builtin_created = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "create-builtin-template", "pop-ballad-4x4", "--title", "CLI Ballad"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert builtin_created.returncode == 0, builtin_created.stderr
     assert json.loads(builtin_created.stdout)["metadata"]["builtin_template_id"] == "pop-ballad-4x4"
 
-    deleted = subprocess.run([sys.executable, "-m", "openace.cli", "delete-template", cli_metadata["id"]], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
+    deleted = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "delete-template", cli_metadata["id"]], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert deleted.returncode == 0, deleted.stderr
     assert json.loads(deleted.stdout)["ok"] is True
     assert Path(cli_instance["tracks"][0]["clips"][0]["path"]).is_file()
@@ -197,8 +197,8 @@ async def test_template_mcp_tool(tmp_path):
     from mcp.client.stdio import stdio_client
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "mcp-data")
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "mcp-data")
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -430,7 +430,7 @@ def test_template_package_rejects_malicious_or_corrupt_members_without_partial_i
 def test_builtin_project_template_api_catalog_and_creation(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
+    import bdf_studio.server.app as app_module
 
     store = ProjectStore(tmp_path / "builtin-projects")
     monkeypatch.setattr(app_module, "store", store)

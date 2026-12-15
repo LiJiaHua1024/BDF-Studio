@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.effects import (
+from bdf_studio.core.effects import (
     _REVERB_PRESETS,
     apply_effect_chain,
     apply_little_reverb,
@@ -15,7 +15,7 @@ from openace.core.effects import (
     reverb_impulse_response,
     room_effect_tail_samples,
 )
-from openace.core.models import (
+from bdf_studio.core.models import (
     AudioClip,
     EffectInstance,
     EQ3Band,
@@ -28,7 +28,7 @@ from openace.core.models import (
     Track,
     TrackType,
 )
-from openace.exporters.master import (
+from bdf_studio.exporters.master import (
     _ffmpeg_loudness_measurement,
     export_master_wav,
     export_stems_zip,
@@ -210,7 +210,7 @@ def test_export_preserves_inter_clip_reverb_carryover_and_end_tail(tmp_path, mon
         captured["samples"] = samples.copy()
         return output_path
 
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
     export_master_wav(wet_project, tmp_path / "wet-master.wav", sample_rate=sr)
     master = captured["samples"]
     assert len(master) == len(wet_stem)
@@ -233,7 +233,7 @@ def test_export_room_midi_and_master_reverb_tails(tmp_path, monkeypatch):
         captured["samples"] = samples.copy()
         return output_path
 
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
 
     # Case A: Vocal Room Effect tail (no insert effects)
     room_project = Project(title="Room Tail", bpm=120, room_size="church_30")
@@ -306,7 +306,7 @@ def test_dry_and_bypassed_exports_keep_exact_duration(tmp_path, monkeypatch):
         captured["samples"] = samples.copy()
         return output_path
 
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
     stems_out = tmp_path / "exact-dry.zip"
     export_stems_zip(project, stems_out, sample_rate=sr)
     with zipfile.ZipFile(stems_out) as archive:
@@ -337,7 +337,7 @@ def test_range_export_captures_incoming_reverb_bleed_with_exact_bounds(tmp_path,
         captured["samples"] = samples.copy()
         return output_path
 
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
     export_master_wav(project, tmp_path / "range-master.wav", sample_rate=sr, start_ticks=480, end_ticks=960)
     ranged_master = captured["samples"]
     assert len(ranged_master) == sr // 2
@@ -446,6 +446,6 @@ def test_reverb_and_room_preserve_unity_mix_balance(tmp_path, monkeypatch):
         captured["samples"] = samples.copy()
         return output_path
 
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
     export_master_wav(project, tmp_path / "balanced-master.wav", sample_rate=sr)
     assert _rms(captured["samples"][:sr]) >= _rms(bgm_stem[:sr]) * 0.85

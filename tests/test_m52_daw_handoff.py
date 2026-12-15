@@ -12,14 +12,14 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.handoff import (
+from bdf_studio.core.handoff import (
     HandoffService,
     _validate_handoff_root_policy,
     export_handoff_package,
     prepare_clip_handoff,
     prepare_stems_handoff,
 )
-from openace.core.models import (
+from bdf_studio.core.models import (
     AudioClip,
     MidiClip,
     MidiNote,
@@ -227,7 +227,7 @@ def test_midi_clip_handoff_exports_real_clip_notes_and_rendered_vocal_requires_e
     assert Path(copied["primary_path"]).read_bytes() == rendered.read_bytes()
     assert "existing rendered PCM" in copied["truth_boundary"]
 
-    from openace.core.handoff import prepare_rendered_vocal_track
+    from bdf_studio.core.handoff import prepare_rendered_vocal_track
     with pytest.raises(ValueError, match="no completed render"):
         prepare_rendered_vocal_track(project, vocal_track.id, target)
     vocal_track.render_path = str(rendered)
@@ -240,7 +240,7 @@ def test_video_clip_handoff_copies_source_without_baking_timeline_transforms(tmp
     media = tmp_path / "source-video.mp4"
     media.write_bytes(b"real source media placeholder for copy semantics")
     project = Project(title="Video Handoff", bpm=120)
-    from openace.core.models import VideoClip
+    from bdf_studio.core.models import VideoClip
     project.video_track.clip = VideoClip(path=str(media), start_ticks=480, duration_ticks=960, scale=1.7, offset_x=0.2, fade_in_ms=500, label="Take")
     target = tmp_path / "handoff"
     target.mkdir()
@@ -337,8 +337,8 @@ def test_render_and_export_mirroring_are_stable_atomic_and_whitelisted(tmp_path)
 
 
 def test_render_mirror_failure_is_isolated_and_reported_as_handoff_event(tmp_path, monkeypatch):
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     handoff = tmp_path / "handoff"
     handoff.mkdir()
@@ -384,7 +384,7 @@ def test_cli_and_mcp_render_mirror_callbacks_emit_truthful_payloads(tmp_path, mo
     handoff.mkdir()
     output = write_tone(tmp_path / "agent-render.wav", seconds=0.08, amplitude=0.1)
 
-    import openace.cli as cli
+    import bdf_studio.cli as cli
     monkeypatch.setattr(cli, "DATA", tmp_path / "cli-data")
     cli_store, cli_service = cli.services()
     cli_handoff = cli.handoff_service()
@@ -400,8 +400,8 @@ def test_cli_and_mcp_render_mirror_callbacks_emit_truthful_payloads(tmp_path, mo
     cli_mirror = Path(cli_payload["handoff_mirror"]["artifact"]["primary_path"])
     assert cli_mirror.read_bytes() == output.read_bytes()
 
-    import openace.mcp_server as mcp_server
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.mcp_server as mcp_server
+    from bdf_studio.core.project_store import ProjectStore
     mcp_handoff_service = HandoffService(tmp_path / "mcp-render-data")
     mcp_handoff_service.update_settings({"enabled": True, "directory": str(handoff), "auto_mirror_renders": True})
     monkeypatch.setattr(mcp_server, "handoff_service", mcp_handoff_service)
@@ -451,8 +451,8 @@ def test_handoff_file_containment_rejects_outside_paths(tmp_path):
 def test_handoff_api_settings_package_clip_and_file_containment(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     service = HandoffService(tmp_path / "data")
     monkeypatch.setattr(app_module, "handoff_service", service)
@@ -497,7 +497,7 @@ def test_handoff_api_settings_package_clip_and_file_containment(tmp_path, monkey
 
 
 def test_desktop_folder_dialog_uses_pywebview_folder_mode(monkeypatch):
-    from openace.desktop import DesktopWindowManager
+    from bdf_studio.desktop import DesktopWindowManager
 
     manager = DesktopWindowManager.__new__(DesktopWindowManager)
     calls = []
@@ -508,7 +508,7 @@ def test_desktop_folder_dialog_uses_pywebview_folder_mode(monkeypatch):
             return ["/tmp/handoff"]
 
     with monkeypatch.context() as patch:
-        patch.setattr("openace.desktop._invoke_file_dialog_on_gui_thread", lambda *args, **kwargs: (False, None))
+        patch.setattr("bdf_studio.desktop._invoke_file_dialog_on_gui_thread", lambda *args, **kwargs: (False, None))
         result = DesktopWindowManager.open_folder_dialog(manager, {}, window=Window())
     assert result["ok"] is True and result["path"] == "/tmp/handoff"
     assert calls and calls[0][0] == 20
@@ -519,13 +519,13 @@ def test_handoff_cli_configure_status_scan_and_clip_atom(tmp_path):
     handoff = tmp_path / "cli handoff"
     handoff.mkdir()
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
     env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent)
     import subprocess
     import sys
 
     def run(*args):
-        completed = subprocess.run([sys.executable, "-m", "openace.cli", *args], cwd=Path(__file__).resolve().parent.parent, env=env, capture_output=True, text=True, timeout=30)
+        completed = subprocess.run([sys.executable, "-m", "bdf_studio.cli", *args], cwd=Path(__file__).resolve().parent.parent, env=env, capture_output=True, text=True, timeout=30)
         assert completed.returncode == 0, completed.stderr + completed.stdout
         return json.loads(completed.stdout)
 
@@ -542,7 +542,7 @@ def test_handoff_cli_configure_status_scan_and_clip_atom(tmp_path):
     second = run("handoff", "scan")
     assert second["detected"] and second["detected"][0]["path"] == str(incoming.resolve())
 
-    from openace.core.project_store import ProjectStore
+    from bdf_studio.core.project_store import ProjectStore
     store = ProjectStore(data / "projects")
     project = store.create("CLI Handoff")
     source = write_tone(tmp_path / "cli-source.wav", seconds=0.5, amplitude=0.1)
@@ -563,8 +563,8 @@ def test_handoff_cli_configure_status_scan_and_clip_atom(tmp_path):
 
 
 def test_handoff_mcp_status_configure_and_clip_atoms(tmp_path, monkeypatch):
-    import openace.mcp_server as mcp_server
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.mcp_server as mcp_server
+    from bdf_studio.core.project_store import ProjectStore
 
     service = HandoffService(tmp_path / "mcp-data")
     monkeypatch.setattr(mcp_server, "handoff_service", service)

@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from openace.core.platform_utils import utf8_subprocess_env  # noqa: E402
+from bdf_studio.core.platform_utils import utf8_subprocess_env  # noqa: E402
 
 
 def run(cmd, cwd=None, env=None):
@@ -51,7 +51,7 @@ class NvidiaMemoryTelemetry:
         self._thread.start()
 
     def _sample_loop(self):
-        from openace.engines.vram import query_cuda_visible_nvidia_gpu
+        from bdf_studio.engines.vram import query_cuda_visible_nvidia_gpu
 
         while not self._stop.is_set():
             gpu = query_cuda_visible_nvidia_gpu(self.index)
@@ -93,6 +93,7 @@ def main() -> int:
     parser.add_argument("--hf-endpoint", default=os.environ.get("HF_ENDPOINT", ""))
     args = parser.parse_args()
 
+    os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
     os.environ.pop("OPENACE_CI_SYNTH_FIXTURE", None)
     report = {"started_at": time.time(), "steps": []}
     artifacts = ROOT / "artifacts" / "local_gpu"
@@ -111,7 +112,7 @@ def main() -> int:
 
     gpu_info = None
     try:
-        from openace.engines.vram import query_cuda_visible_nvidia_gpu
+        from bdf_studio.engines.vram import query_cuda_visible_nvidia_gpu
 
         gpu_info = query_cuda_visible_nvidia_gpu(0)
         if gpu_info is None:
@@ -230,8 +231,8 @@ def main() -> int:
     # This validates note/phoneme/F0 metadata construction, reference preprocessing,
     # melody-control CLI construction, persistent preprocessing cache integration, VRAM
     # scheduling, and output placement exactly as workstation renders use them.
-    from openace.core.models import Note, Project, Track
-    from openace.engines.soulx import SoulXSingerEngine
+    from bdf_studio.core.models import Note, Project, Track
+    from bdf_studio.engines.soulx import SoulXSingerEngine
 
     project = Project(title="OpenACE local GPU acceptance", bpm=120)
     track = Track(name="GPU acceptance vocal", language="zh")
@@ -259,7 +260,7 @@ def main() -> int:
         svs_memory = svs_telemetry.stop()
     if not vocal_out.exists() or vocal_out.stat().st_size == 0:
         raise RuntimeError("OpenACE SoulX adapter did not produce a nonempty vocal wav")
-    from openace.core.diagnostics import vocal_alignment_measurements
+    from bdf_studio.core.diagnostics import vocal_alignment_measurements
 
     alignment = vocal_alignment_measurements(vocal_out, project, track.sorted_notes())
     if alignment["first_voiced_onset_s"] is None or alignment["pitch_transition_s"] is None:
@@ -303,7 +304,7 @@ def main() -> int:
     # Validate the production Vocal2BGM path rather than a separately handcrafted
     # upstream config. The real SoulX adapter output becomes ACE-Step's `complete`
     # source audio, so this stage covers cross-engine timing/format compatibility too.
-    from openace.engines.acestep import ACEStepEngine
+    from bdf_studio.engines.acestep import ACEStepEngine
 
     ace_progress_events = []
 
@@ -500,7 +501,7 @@ def main() -> int:
         "memory": text2music_memory,
     })
 
-    from openace.core.audio import integrated_loudness_lufs, read_audio, true_peak_db
+    from bdf_studio.core.audio import integrated_loudness_lufs, read_audio, true_peak_db
 
     audio_report = {}
     for name, path in {"soulx": vocal_out, "soulx_svc": svc_out, "acestep": bgm_out, "acestep_instrument_layer": layer_out, "acestep_extract": extract_out, "acestep_cover": cover_out, "acestep_repaint": repaint_out, "acestep_text2music": text2music_out}.items():
@@ -542,7 +543,7 @@ def main() -> int:
         import numpy as np
         import soundfile as sf
 
-        from openace.engines.separation import DemucsStemSeparator
+        from bdf_studio.engines.separation import DemucsStemSeparator
 
         vocal_audio, vocal_sr = read_audio(vocal_out)
         bgm_audio, bgm_sr = read_audio(bgm_out)

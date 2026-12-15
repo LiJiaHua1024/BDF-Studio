@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from openace.core.models import EnvelopePoint, Note, Project, Track, Vibrato
-from openace.engines.soulx import (
+from bdf_studio.core.models import EnvelopePoint, Note, Project, Track, Vibrato
+from bdf_studio.engines.soulx import (
     SoulXSingerEngine,
     build_soulx_target_metadata,
     continuation_seed_pair,
@@ -56,7 +56,7 @@ def test_plain_score_render_defaults_to_score_control_without_auto_transpose(tmp
         _write_generated_wav(save_dir / "generated.wav")
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr("openace.engines.soulx.run_cancellable", fake_run)
+    monkeypatch.setattr("bdf_studio.engines.soulx.run_cancellable", fake_run)
     output = engine.render_score(project, track, tmp_path / "out.wav", reference_voice=reference)
 
     import soundfile as sf
@@ -123,7 +123,7 @@ def test_pitch_edits_and_explicit_modes_select_soulx_control_mode(tmp_path, monk
         _write_generated_wav(save_dir / "generated.wav")
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr("openace.engines.soulx.run_cancellable", fake_run)
+    monkeypatch.setattr("bdf_studio.engines.soulx.run_cancellable", fake_run)
     project = Project(bpm=120, tracks=[with_cents])
     engine.render_score(project, with_cents, tmp_path / "melody.wav", reference_voice=reference)
     assert commands[-1][commands[-1].index("--control") + 1] == "melody"
@@ -148,7 +148,7 @@ def test_svc_preserves_source_absolute_pitch_without_auto_transpose(tmp_path, mo
         _write_generated_wav(save_dir / "generated.wav")
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr("openace.engines.soulx.run_cancellable", fake_run)
+    monkeypatch.setattr("bdf_studio.engines.soulx.run_cancellable", fake_run)
     engine.convert_voice(source, reference, tmp_path / "converted.wav")
 
     assert len(commands) == 1
@@ -162,7 +162,7 @@ def test_svc_preserves_source_absolute_pitch_without_auto_transpose(tmp_path, mo
 def test_reference_preprocess_cache_reuses_content_language_and_revision_key(tmp_path, monkeypatch):
     repo = _fake_repo(tmp_path)
     cache_root = tmp_path / "cache"
-    monkeypatch.setenv("OPENACE_SOULX_CACHE", str(cache_root))
+    monkeypatch.setenv("BDF_STUDIO_SOULX_CACHE", str(cache_root))
     engine = SoulXSingerEngine(repo_path=repo)
     reference = tmp_path / "reference.wav"
     reference.write_bytes(b"voice-bytes")
@@ -175,7 +175,7 @@ def test_reference_preprocess_cache_reuses_content_language_and_revision_key(tmp
         (save_dir / "metadata.json").write_text('[{"duration": "1", "phoneme": "zh_ni3"}]', encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr("openace.engines.soulx.run_cancellable", fake_run)
+    monkeypatch.setattr("bdf_studio.engines.soulx.run_cancellable", fake_run)
     first = engine.preprocess_reference(reference, tmp_path / "first", "Mandarin")
     second = engine.preprocess_reference(reference, tmp_path / "second", "Mandarin")
 
@@ -203,7 +203,7 @@ def test_reference_preprocess_cache_reuses_content_language_and_revision_key(tmp
 def test_svc_f0_preprocess_cache_reuses_identical_audio(tmp_path, monkeypatch):
     repo = _fake_repo(tmp_path)
     cache_root = tmp_path / "cache"
-    monkeypatch.setenv("OPENACE_SOULX_CACHE", str(cache_root))
+    monkeypatch.setenv("BDF_STUDIO_SOULX_CACHE", str(cache_root))
     engine = SoulXSingerEngine(repo_path=repo)
     audio = tmp_path / "vocal.wav"
     audio.write_bytes(b"same-audio")
@@ -216,7 +216,7 @@ def test_svc_f0_preprocess_cache_reuses_identical_audio(tmp_path, monkeypatch):
         np.save(save_dir / "vocal_f0.npy", np.array([0.0, 220.0], dtype=np.float32))
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr("openace.engines.soulx.run_cancellable", fake_run)
+    monkeypatch.setattr("bdf_studio.engines.soulx.run_cancellable", fake_run)
     first = engine._extract_f0_with_preprocess(audio, tmp_path / "first")
     second = engine._extract_f0_with_preprocess(audio, tmp_path / "second")
 
@@ -234,7 +234,7 @@ def test_svc_f0_preprocess_cache_reuses_identical_audio(tmp_path, monkeypatch):
 
 def test_repeated_score_render_reuses_reference_preprocess_cache(tmp_path, monkeypatch):
     repo = _fake_repo(tmp_path)
-    monkeypatch.setenv("OPENACE_SOULX_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("BDF_STUDIO_SOULX_CACHE", str(tmp_path / "cache"))
     engine = SoulXSingerEngine(repo_path=repo)
     project = Project(bpm=120)
     track = Track(name="Lead", language="zh")
@@ -256,7 +256,7 @@ def test_repeated_score_render_reuses_reference_preprocess_cache(tmp_path, monke
             _write_generated_wav(save_dir / "generated.wav")
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr("openace.engines.soulx.run_cancellable", fake_run)
+    monkeypatch.setattr("bdf_studio.engines.soulx.run_cancellable", fake_run)
     engine.render_score(project, track, tmp_path / "first.wav", reference_voice=reference)
     engine.render_score(project, track, tmp_path / "second.wav", reference_voice=reference)
 
@@ -268,7 +268,7 @@ def test_repeated_score_render_reuses_reference_preprocess_cache(tmp_path, monke
 
 def test_invalid_reference_cache_is_recomputed_and_cache_write_failure_is_nonfatal(tmp_path, monkeypatch):
     repo = _fake_repo(tmp_path)
-    monkeypatch.setenv("OPENACE_SOULX_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("BDF_STUDIO_SOULX_CACHE", str(tmp_path / "cache"))
     engine = SoulXSingerEngine(repo_path=repo)
     reference = tmp_path / "reference.wav"
     reference.write_bytes(b"voice-bytes")
@@ -281,7 +281,7 @@ def test_invalid_reference_cache_is_recomputed_and_cache_write_failure_is_nonfat
         (save_dir / "metadata.json").write_text('[{"duration": "1", "phoneme": "zh_ni3"}]', encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr("openace.engines.soulx.run_cancellable", fake_run)
+    monkeypatch.setattr("bdf_studio.engines.soulx.run_cancellable", fake_run)
     cached = engine.preprocess_reference(reference, tmp_path / "first", "Mandarin")
     cached.write_text("corrupt", encoding="utf-8")
     recomputed = engine.preprocess_reference(reference, tmp_path / "second", "Mandarin")
@@ -292,7 +292,7 @@ def test_invalid_reference_cache_is_recomputed_and_cache_write_failure_is_nonfat
     def broken_copy(source, destination):
         raise OSError("cache read-only")
 
-    monkeypatch.setattr("openace.engines.soulx._atomic_copy", broken_copy)
+    monkeypatch.setattr("bdf_studio.engines.soulx._atomic_copy", broken_copy)
     reference.write_bytes(b"uncacheable-voice")
     fallback_workdir = tmp_path / "fallback"
     fallback = engine.preprocess_reference(reference, fallback_workdir, "Mandarin")
@@ -335,7 +335,7 @@ def test_score_preprocess_and_inference_share_one_vram_reservation(tmp_path, mon
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(SoulXSingerEngine, "preprocess_reference", preprocess)
-    monkeypatch.setattr("openace.engines.soulx.run_cancellable", infer)
+    monkeypatch.setattr("bdf_studio.engines.soulx.run_cancellable", infer)
     engine.render_score(project, track, tmp_path / "out.wav", reference_voice=reference)
 
     assert events == ["vram-enter", "preprocess", "inference", "vram-exit"]
@@ -374,7 +374,7 @@ def test_svc_f0_extraction_and_inference_share_one_vram_reservation(tmp_path, mo
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(SoulXSingerEngine, "_extract_f0_with_preprocess", extract)
-    monkeypatch.setattr("openace.engines.soulx.run_cancellable", infer)
+    monkeypatch.setattr("bdf_studio.engines.soulx.run_cancellable", infer)
     engine.convert_voice(source, reference, tmp_path / "converted.wav")
 
     assert events == ["vram-enter", "f0:reference", "f0:source", "inference", "vram-exit"]
@@ -398,7 +398,7 @@ def test_svc_manual_and_auto_transpose_map_to_upstream_contract(tmp_path, monkey
         _write_generated_wav(save_dir / "generated.wav")
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr("openace.engines.soulx.run_cancellable", fake_run)
+    monkeypatch.setattr("bdf_studio.engines.soulx.run_cancellable", fake_run)
     engine.convert_voice(source, reference, tmp_path / "down.wav", pitch_shift=-3)
     engine.convert_voice(source, reference, tmp_path / "auto.wav", auto_shift=True)
 
@@ -452,7 +452,7 @@ def test_trim_score_preroll_can_keep_leading_consonant_audio(tmp_path):
     import numpy as np
     import soundfile as sf
 
-    from openace.engines.soulx import _trim_score_preroll
+    from bdf_studio.engines.soulx import _trim_score_preroll
 
     sr = 24000
     t = np.arange(int(0.5 * sr), dtype=np.float64) / sr

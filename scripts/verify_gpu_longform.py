@@ -30,14 +30,14 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from openace.core.audio import read_audio  # noqa: E402
-from openace.core.diagnostics import (  # noqa: E402
+from bdf_studio.core.audio import read_audio  # noqa: E402
+from bdf_studio.core.diagnostics import (  # noqa: E402
     extract_f0,
     rendered_vocal_acoustic_metrics,
     write_acoustic_metrics,
     write_diagnostic,
 )
-from openace.core.models import (  # noqa: E402
+from bdf_studio.core.models import (  # noqa: E402
     Breath,
     EffectInstance,
     EnvelopePoint,
@@ -54,9 +54,9 @@ from openace.core.models import (  # noqa: E402
     Vibrato,
     VocalClip,
 )
-from openace.core.platform_utils import utf8_subprocess_env  # noqa: E402
-from openace.exporters.master import _ffmpeg_loudness_measurement  # noqa: E402
-from openace.importers.audio import transcribe_lyric_words  # noqa: E402
+from bdf_studio.core.platform_utils import utf8_subprocess_env  # noqa: E402
+from bdf_studio.exporters.master import _ffmpeg_loudness_measurement  # noqa: E402
+from bdf_studio.importers.audio import transcribe_lyric_words  # noqa: E402
 
 PPQ = 480
 BAR = PPQ * 4
@@ -644,8 +644,8 @@ def asr_longform(path: Path) -> dict[str, Any]:
     expected = sorted(set(LYRICS))
     # Singing Mandarin is materially harder than speech; use the stronger local
     # Whisper model so intelligibility evidence is not dominated by small-model ASR noise.
-    os.environ.setdefault("OPENACE_WHISPER_MODEL", "medium")
-    model_name = os.environ["OPENACE_WHISPER_MODEL"]
+    os.environ.setdefault("BDF_STUDIO_WHISPER_MODEL", "medium")
+    model_name = os.environ["BDF_STUDIO_WHISPER_MODEL"]
     try:
         words, detected = transcribe_lyric_words(path, "zh")
         transcript = "".join(str(word.get("text", word.get("word", ""))) for word in words).replace(" ", "")
@@ -679,11 +679,11 @@ def start_server(work: Path, port: int) -> tuple[subprocess.Popen, Path]:
     data_dir.mkdir(parents=True, exist_ok=True)
     env = utf8_subprocess_env()
     env.pop("OPENACE_CI_SYNTH_FIXTURE", None)
-    env["OPENACE_DATA_DIR"] = str(data_dir)
+    env["BDF_STUDIO_DATA_DIR"] = str(data_dir)
     env["OPENACE_PORT"] = str(port)
     log_path = work / "openace_server.log"
     log = log_path.open("w", encoding="utf-8")
-    command = [sys.executable, "-m", "uvicorn", "openace.server.app:app", "--host", "127.0.0.1", "--port", str(port)]
+    command = [sys.executable, "-m", "uvicorn", "bdf_studio.server.app:app", "--host", "127.0.0.1", "--port", str(port)]
     process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
     return process, log_path
 
@@ -1092,8 +1092,9 @@ def main() -> int:
     parser.add_argument("--skip-memory-audit", action="store_true")
     parser.add_argument("--keep-work", action="store_true")
     args = parser.parse_args()
+    os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
     os.environ.pop("OPENACE_CI_SYNTH_FIXTURE", None)
-    if os.environ.get("OPENACE_CI_SYNTH_FIXTURE") == "1":
+    if (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE") or os.environ.get("OPENACE_CI_SYNTH_FIXTURE")) == "1":
         raise RuntimeError("fixture mode is forbidden for real GPU acceptance")
     WORK_OUT.mkdir(parents=True, exist_ok=True)
     DOCS_OUT.mkdir(parents=True, exist_ok=True)

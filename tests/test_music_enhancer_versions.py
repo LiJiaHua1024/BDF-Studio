@@ -10,14 +10,14 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-import openace.mcp_server as mcp_module
-import openace.server.app as app_module
-import openace.server.render_service as render_service_module
-from openace.core.enhance_replace import (
+import bdf_studio.mcp_server as mcp_module
+import bdf_studio.server.app as app_module
+import bdf_studio.server.render_service as render_service_module
+from bdf_studio.core.enhance_replace import (
     validate_replacement_snapshot,
 )
-from openace.core.keydetect import chromatogram, estimate_key_from_chroma, valid_user_keyscale
-from openace.core.models import (
+from bdf_studio.core.keydetect import chromatogram, estimate_key_from_chroma, valid_user_keyscale
+from bdf_studio.core.models import (
     AudioClip,
     ChordClip,
     ChordEvent,
@@ -28,9 +28,9 @@ from openace.core.models import (
     Track,
     TrackType,
 )
-from openace.core.project_store import ProjectStore
-from openace.engines.fixture import FixtureMusicEngine
-from openace.server.render_service import RenderService
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.engines.fixture import FixtureMusicEngine
+from bdf_studio.server.render_service import RenderService
 
 SR = 48000
 
@@ -126,7 +126,7 @@ def test_key_override_normalization_and_validation():
 
 
 def test_enhancement_injects_project_bpm_and_detected_key_without_mutation(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, _track, _clip = make_keyed_project(store, tmp_path)
     service = RenderService(store, tmp_path / "renders")
@@ -154,7 +154,7 @@ def test_enhancement_injects_project_bpm_and_detected_key_without_mutation(tmp_p
 
 
 def test_enhancement_key_override_and_low_confidence_omission(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, _track, _clip = make_keyed_project(store, tmp_path)
     service = RenderService(store, tmp_path / "renders")
@@ -177,10 +177,10 @@ def test_enhancement_key_override_and_low_confidence_omission(tmp_path, monkeypa
 
 
 def test_enhancement_tempo_map_bpm_at_selection_start(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, _track, _clip = make_project(store, tmp_path, seconds=12.0)
-    from openace.core.models import TempoPoint
+    from bdf_studio.core.models import TempoPoint
     # Tempo change to 90 BPM at 4 seconds.
     project.tempo_map = [TempoPoint(), TempoPoint(ticks=project.seconds_to_ticks(4.0), bpm=90.0)]
     store.save(project)
@@ -192,7 +192,7 @@ def test_enhancement_tempo_map_bpm_at_selection_start(tmp_path, monkeypatch):
 
 
 def test_new_track_commit_exact_idempotent_and_recreatable(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, _track, _clip = make_project(store, tmp_path)
     service = RenderService(store, tmp_path / "renders")
@@ -238,7 +238,7 @@ def test_new_track_commit_exact_idempotent_and_recreatable(tmp_path, monkeypatch
 
 
 def test_replace_commit_splits_and_deletes_exact_contributors(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, audio, audio_clip = make_project(store, tmp_path)
 
@@ -327,7 +327,7 @@ def test_replace_commit_splits_and_deletes_exact_contributors(tmp_path, monkeypa
 
 
 def test_replace_commit_rejects_drift_video_and_looped_chords(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, audio, audio_clip = make_project(store, tmp_path)
     service = RenderService(store, tmp_path / "renders")
@@ -367,7 +367,7 @@ def test_replace_commit_rejects_drift_video_and_looped_chords(tmp_path, monkeypa
 
 
 def test_analysis_preview_matches_generation_conditioning(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, _track, _clip = make_keyed_project(store, tmp_path)
     service = RenderService(store, tmp_path / "renders")
@@ -385,7 +385,7 @@ def test_analysis_preview_matches_generation_conditioning(tmp_path, monkeypatch)
 
 
 def test_enhancement_selection_limit_and_snapshot_content(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, _track, _clip = make_project(store, tmp_path)
     service = RenderService(store, tmp_path / "renders")
@@ -395,7 +395,7 @@ def test_enhancement_selection_limit_and_snapshot_content(tmp_path, monkeypatch)
 
 
 def test_enhancement_job_persists_conditioning_and_snapshot_across_service_restart(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, _track, _clip = make_project(store, tmp_path)
     service = RenderService(store, tmp_path / "renders")
@@ -434,8 +434,8 @@ def test_enhancement_job_persists_conditioning_and_snapshot_across_service_resta
 
 
 def test_enhancement_api_analysis_commit_and_mcp_cli_parity(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
     store = ProjectStore(tmp_path / "projects")
     service = RenderService(store, tmp_path / "renders")
     monkeypatch.setattr(app_module, "render_service", service)
@@ -474,10 +474,10 @@ def test_enhancement_api_analysis_commit_and_mcp_cli_parity(tmp_path, monkeypatc
 
     # CLI create+commit round trip through subprocess parity.
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     cli = subprocess.run(
-        [sys.executable, "-m", "openace.cli", "music-enhance", project.id, "--start", "1.0", "--end", "2.0", "--caption", "cli style", "--key", "G major"],
+        [sys.executable, "-m", "bdf_studio.cli", "music-enhance", project.id, "--start", "1.0", "--end", "2.0", "--caption", "cli style", "--key", "G major"],
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
         encoding="utf-8",
@@ -493,7 +493,7 @@ def test_enhancement_api_analysis_commit_and_mcp_cli_parity(tmp_path, monkeypatc
     assert not any(clip.created_by_job_id == cli_job["id"] for track in cli_project.tracks for clip in track.clips)
 
     commit = subprocess.run(
-        [sys.executable, "-m", "openace.cli", "commit-enhancement", cli_job["id"], "--placement", "new_track"],
+        [sys.executable, "-m", "bdf_studio.cli", "commit-enhancement", cli_job["id"], "--placement", "new_track"],
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
         encoding="utf-8",
@@ -506,8 +506,8 @@ def test_enhancement_api_analysis_commit_and_mcp_cli_parity(tmp_path, monkeypatc
 
 
 def test_enhancement_mcp_atoms(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
     store = ProjectStore(tmp_path / "projects")
     service = RenderService(store, tmp_path / "renders")
     monkeypatch.setattr(mcp_module, "render_service", service)
@@ -527,15 +527,15 @@ def test_enhancement_mcp_atoms(tmp_path, monkeypatch):
 
 
 def test_music_enhancement_analysis_cli_agent_roundtrip(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, _track, _clip = make_keyed_project(store, tmp_path)
     before = (tmp_path / "projects" / f"{project.id}.openace.json").read_bytes()
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     cli = subprocess.run(
-        [sys.executable, "-m", "openace.cli", "analyze-music-enhancement", project.id, "--start", "3.5", "--end", "5.5"],
+        [sys.executable, "-m", "bdf_studio.cli", "analyze-music-enhancement", project.id, "--start", "3.5", "--end", "5.5"],
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
         encoding="utf-8",
@@ -560,9 +560,9 @@ async def test_music_enhancement_analysis_mcp_agent_roundtrip(tmp_path):
     store = ProjectStore(tmp_path / "projects")
     project, _track, _clip = make_keyed_project(store, tmp_path)
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "openace.mcp_server", "--transport", "stdio"], env=env)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from openace.core.chords import (
+from bdf_studio.core.chords import (
     active_chord_at,
     chord_label,
     chord_pitch_classes,
@@ -20,8 +20,8 @@ from openace.core.chords import (
     set_chord_clip_loops,
     update_chord_event,
 )
-from openace.core.models import Project
-from openace.exporters.master import export_master_wav
+from bdf_studio.core.models import Project
+from bdf_studio.exporters.master import export_master_wav
 
 
 def test_chord_model_voicing_validation_and_expansion():
@@ -94,10 +94,10 @@ def test_chord_piano_render_and_master_export_are_real_audio(tmp_path):
 def test_chord_track_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Chord atoms")

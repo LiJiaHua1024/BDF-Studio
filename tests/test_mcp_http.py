@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from openace.engines.processes import popen_kwargs, terminate_process_tree
+from bdf_studio.engines.processes import popen_kwargs, terminate_process_tree
 
 
 def _free_port() -> int:
@@ -23,11 +23,11 @@ async def test_mcp_streamable_http_lists_tools(tmp_path):
     from mcp.client.streamable_http import streamablehttp_client
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     port = _free_port()
     proc = subprocess.Popen(
-        [sys.executable, "-m", "openace.mcp_server", "--transport", "streamable-http", "--port", str(port)],
+        [sys.executable, "-m", "bdf_studio.mcp_server", "--transport", "streamable-http", "--port", str(port)],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,

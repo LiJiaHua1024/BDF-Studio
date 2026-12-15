@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.audio import read_audio
-from openace.core.models import (
+from bdf_studio.core.audio import read_audio
+from bdf_studio.core.models import (
     AudioClip,
     Breath,
     EffectInstance,
@@ -25,26 +25,27 @@ from openace.core.models import (
     Track,
     TrackType,
 )
-from openace.core.project_store import ProjectStore
-from openace.core.render_fingerprint import vocal_render_input_hash
-from openace.engines.fixture import FixtureMusicEngine, FixtureVocalEngine
-from openace.exporters.master import render_master_range_input
-from openace.server.render_service import RenderService
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.render_fingerprint import vocal_render_input_hash
+from bdf_studio.engines.fixture import FixtureMusicEngine, FixtureVocalEngine
+from bdf_studio.exporters.master import render_master_range_input
+from bdf_studio.server.render_service import RenderService
 
 
 def test_fixture_engine_requires_explicit_environment(monkeypatch, tmp_path):
-    monkeypatch.delenv("OPENACE_CI_SYNTH_FIXTURE", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_CI_SYNTH_FIXTURE", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_CI_SYNTH_FIXTURE", raising=False)
     project_store = ProjectStore(tmp_path / "projects")
     project = project_store.create("fixture")
     track = project.add_track(Track(name="Lead"))
     track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
     project_store.save(project)
-    with pytest.raises(RuntimeError, match="OPENACE_CI_SYNTH_FIXTURE"):
+    with pytest.raises(RuntimeError, match="BDF_STUDIO_CI_SYNTH_FIXTURE"):
         FixtureVocalEngine().render_score(project, track, tmp_path / "x.wav")
 
 
 def test_explicit_ci_fixture_renders_wav_and_diagnostic(monkeypatch, tmp_path):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("fixture")
     track = project.add_track(Track(name="Lead"))
@@ -92,7 +93,7 @@ def test_explicit_ci_fixture_renders_wav_and_diagnostic(monkeypatch, tmp_path):
 
 
 def test_acoustic_metrics_truthfully_marks_same_pitch_contiguous_onset_ambiguous():
-    from openace.core.diagnostics import measure_note_onsets_from_f0
+    from bdf_studio.core.diagnostics import measure_note_onsets_from_f0
 
     store = ProjectStore(_tmp_path := Path("/tmp/openace_acoustic_unit"))
     project = store.create("acoustic-unit")
@@ -108,7 +109,7 @@ def test_acoustic_metrics_truthfully_marks_same_pitch_contiguous_onset_ambiguous
 
 
 def test_dynamic_automation_postprocesses_fixture_render(monkeypatch, tmp_path):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("fixture")
     track = project.add_track(Track(name="Lead"))
@@ -133,7 +134,7 @@ def test_dynamic_automation_postprocesses_fixture_render(monkeypatch, tmp_path):
 
 
 def test_acestep_vocal2bgm_uses_complete_task_not_cover():
-    source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
+    source = Path("bdf_studio/engines/acestep.py").read_text(encoding="utf-8")
     vocal_fn = source.split("def vocal_to_bgm", 1)[1].split("def instrument_layer", 1)[0]
     assert '"task_type": "complete"' in vocal_fn
     assert '"task_type": "cover"' not in vocal_fn
@@ -142,7 +143,7 @@ def test_acestep_vocal2bgm_uses_complete_task_not_cover():
 
 
 def test_acestep_complete_track_class_normalization_contract():
-    from openace.engines.acestep import normalize_complete_track_classes
+    from bdf_studio.engines.acestep import normalize_complete_track_classes
 
     assert normalize_complete_track_classes(None) == ["drums", "bass", "keyboard", "guitar"]
     assert normalize_complete_track_classes(" Drums, strings,drums ") == ["drums", "strings"]
@@ -156,7 +157,7 @@ def test_acestep_complete_track_class_normalization_contract():
 
 
 def test_acestep_lego_instrument_layer_contract():
-    from openace.engines.acestep import (
+    from bdf_studio.engines.acestep import (
         ACESTEP_INSTRUMENT_TRACK_NAMES,
         normalize_instrument_track_name,
     )
@@ -169,7 +170,7 @@ def test_acestep_lego_instrument_layer_contract():
     assert normalize_instrument_track_name(" Vocals ") == "vocals"
     with pytest.raises(ValueError, match="unsupported ACE-Step instrument layer"):
         normalize_instrument_track_name("kazoo")
-    source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
+    source = Path("bdf_studio/engines/acestep.py").read_text(encoding="utf-8")
     layer_fn = source.split("def instrument_layer", 1)[1].split("def repaint", 1)[0]
     assert '"task_type": "lego"' in layer_fn
     assert '"instruction": "Generate the " + track.upper() + " track based on the audio context:"' in layer_fn
@@ -180,7 +181,7 @@ def test_acestep_lego_instrument_layer_contract():
 
 
 def test_render_jobs_persist_and_interrupted_vocal_job_requeues(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("durable")
     track = project.tracks[0]
@@ -203,7 +204,7 @@ def test_render_jobs_persist_and_interrupted_vocal_job_requeues(tmp_path, monkey
 
 
 def test_unrecoverable_interrupted_music_job_fails_loudly(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("legacy-durable")
     service = RenderService(store, tmp_path / "renders")
@@ -220,7 +221,7 @@ def test_unrecoverable_interrupted_music_job_fails_loudly(tmp_path, monkeypatch)
 
 
 def test_music_job_recovery_parameters_are_durable(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("music-durable")
     accompaniment = project.add_track(Track(name="BGM", type=TrackType.ACCOMPANIMENT))
@@ -252,7 +253,7 @@ def test_music_job_recovery_parameters_are_durable(tmp_path, monkeypatch):
 
 
 def test_air_automation_postprocesses_fixture_render(monkeypatch, tmp_path):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("fixture")
     track = project.add_track(Track(name="Lead"))
@@ -267,7 +268,7 @@ def test_air_automation_postprocesses_fixture_render(monkeypatch, tmp_path):
     assert Path(result.output_path).exists()
 
 def test_energy_tension_automation_postprocesses_fixture_render(monkeypatch, tmp_path):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("fixture")
     track = project.add_track(Track(name="Lead"))
@@ -283,7 +284,7 @@ def test_energy_tension_automation_postprocesses_fixture_render(monkeypatch, tmp
     assert Path(result.output_path).exists()
 
 def test_falsetto_automation_postprocesses_fixture_render(monkeypatch, tmp_path):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("fixture")
     track = project.add_track(Track(name="Lead"))
@@ -301,7 +302,7 @@ def test_falsetto_automation_postprocesses_fixture_render(monkeypatch, tmp_path)
 def test_breath_event_postprocesses_fixture_render_with_real_reference_donor(monkeypatch, tmp_path):
     import soundfile as sf
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     reference = np.zeros(sr * 2, dtype=np.float32)
     rng = np.random.default_rng(11)
@@ -330,7 +331,7 @@ def test_breath_event_postprocesses_fixture_render_with_real_reference_donor(mon
     assert breath_rms < float(np.sqrt(np.mean(note_region**2)))
 
 def test_acestep_extract_stem_contract():
-    source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
+    source = Path("bdf_studio/engines/acestep.py").read_text(encoding="utf-8")
     extract_fn = source.split("def extract_stem", 1)[1].split("def cover_generate", 1)[0]
     assert '"task_type": "extract"' in extract_fn
     assert '"extract_track": track' in extract_fn
@@ -339,7 +340,7 @@ def test_acestep_extract_stem_contract():
 
 
 def test_extract_stem_generates_isolated_aligned_track(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     t = np.arange(sr * 2) / sr
     source = tmp_path / "song.wav"
@@ -368,7 +369,7 @@ def test_extract_stem_generates_isolated_aligned_track(tmp_path, monkeypatch):
 
 
 def test_extracted_stem_inherits_rebased_bpm_beats_but_not_warp(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     t = np.arange(sr * 4) / sr
     source = tmp_path / "song.wav"
@@ -399,7 +400,7 @@ def test_extracted_stem_inherits_rebased_bpm_beats_but_not_warp(tmp_path, monkey
 
 
 def test_acestep_repaint_conditioning_contract():
-    source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
+    source = Path("bdf_studio/engines/acestep.py").read_text(encoding="utf-8")
     repaint_fn = source.split("def repaint", 1)[1].split("def text_to_music", 1)[0]
     assert '"task_type": "repaint"' in repaint_fn
     assert '"repaint_mode": "balanced"' in repaint_fn
@@ -408,7 +409,7 @@ def test_acestep_repaint_conditioning_contract():
     assert '"lyrics": lyric_text or "[Instrumental]"' in repaint_fn
 
 def test_acestep_cover_contract():
-    source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
+    source = Path("bdf_studio/engines/acestep.py").read_text(encoding="utf-8")
     cover_fn = source.split("def cover_generate", 1)[1].split("def repaint", 1)[0]
     assert '"task_type": "cover"' in cover_fn
     assert '"audio_cover_strength": round(strength, 3)' in cover_fn
@@ -421,7 +422,7 @@ def test_acestep_cover_contract():
 def test_mcp_cover_and_music_enhance_conditioning_contract():
     import inspect
 
-    import openace.mcp_server as mcp_module
+    import bdf_studio.mcp_server as mcp_module
 
     cover_parameters = inspect.signature(mcp_module.cover_generate).parameters
     assert "lyrics" in cover_parameters
@@ -432,7 +433,7 @@ def test_mcp_cover_and_music_enhance_conditioning_contract():
 
 
 def test_cover_generates_full_length_aligned_lane(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     t = np.arange(sr * 2) / sr
     source = tmp_path / "song.wav"
@@ -466,7 +467,7 @@ def test_cover_generates_full_length_aligned_lane(tmp_path, monkeypatch):
 def test_svc_conversion_is_added_to_arrangement_with_provenance(monkeypatch, tmp_path):
     import soundfile as sf
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     t = np.arange(sr) / sr
     source = tmp_path / "take_one.wav"
@@ -480,7 +481,7 @@ def test_svc_conversion_is_added_to_arrangement_with_provenance(monkeypatch, tmp
     vocal.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
     store.save(project)
     monkeypatch.setattr(
-        "openace.importers.audio.transcribe_lyric_words",
+        "bdf_studio.importers.audio.transcribe_lyric_words",
         lambda _path: ([{"text": "你", "start": 0.1, "end": 0.4}, {"text": "好", "start": 0.45, "end": 0.8}], "zh"),
     )
     service = RenderService(store, tmp_path / "renders")
@@ -548,7 +549,7 @@ def test_svc_conversion_is_added_to_arrangement_with_provenance(monkeypatch, tmp
 def test_svc_transcription_failure_is_explicit_but_does_not_invent_lyrics(monkeypatch, tmp_path):
     import soundfile as sf
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     audio = np.zeros(sr, dtype=np.float32)
     source = tmp_path / "source.wav"
@@ -559,7 +560,7 @@ def test_svc_transcription_failure_is_explicit_but_does_not_invent_lyrics(monkey
     project = store.create("svc-asr-failure")
     store.save(project)
     monkeypatch.setattr(
-        "openace.importers.audio.transcribe_lyric_words",
+        "bdf_studio.importers.audio.transcribe_lyric_words",
         lambda _path: (_ for _ in ()).throw(RuntimeError("ASR unavailable")),
     )
     service = RenderService(store, tmp_path / "renders")
@@ -575,7 +576,7 @@ def test_svc_transcription_failure_is_explicit_but_does_not_invent_lyrics(monkey
 def test_fixture_stem_separation_adds_dry_wet_tracks_with_provenance(monkeypatch, tmp_path):
     import soundfile as sf
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     t = np.arange(sr) / sr
     source = tmp_path / "mixed_song.wav"
@@ -637,7 +638,7 @@ def test_fixture_stem_separation_adds_dry_wet_tracks_with_provenance(monkeypatch
 
 
 def test_acestep_bootstrap_syncs_checkpoint_model_code(tmp_path):
-    from openace.engines.downloader import sync_acestep_model_code
+    from bdf_studio.engines.downloader import sync_acestep_model_code
 
     repo = tmp_path / "ace"
     for variant, checkpoint in [("base", "acestep-v15-base"), ("turbo", "acestep-v15-turbo")]:
@@ -655,7 +656,7 @@ def test_acestep_bootstrap_syncs_checkpoint_model_code(tmp_path):
 
 
 def test_repaint_replacement_preserves_creation_and_records_update_provenance(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("repaint-provenance")
     source = tmp_path / "source.wav"
@@ -676,7 +677,7 @@ def test_repaint_replacement_preserves_creation_and_records_update_provenance(tm
 
 
 def test_repaint_maps_arrangement_selection_into_source_file_time_and_preserves_clip(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("repaint-source-mapping")
     project.bpm = 120
@@ -725,7 +726,7 @@ def test_repaint_maps_arrangement_selection_into_source_file_time_and_preserves_
 
 
 def test_repaint_requires_intersecting_arrangement_clip_and_honors_explicit_clip_id(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("repaint-targeting")
     source = tmp_path / "shared-source.wav"
@@ -747,7 +748,7 @@ def test_repaint_requires_intersecting_arrangement_clip_and_honors_explicit_clip
 
 
 def test_repaint_lyrics_and_consistency_are_persistent_engine_inputs(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("repaint-conditioning")
     source = tmp_path / "repaint-source.wav"
@@ -799,11 +800,11 @@ def test_repaint_lyrics_and_consistency_are_persistent_engine_inputs(tmp_path, m
     cli_track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=1920))
     store.save(cli_project)
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     cli = subprocess.run(
         [
-            sys.executable, "-m", "openace.cli", "repaint", cli_project.id, str(source),
+            sys.executable, "-m", "bdf_studio.cli", "repaint", cli_project.id, str(source),
             "--start", "0.5", "--end", "1.0", "--caption", "focused repaint",
             "--lyrics", "small lyric", "--repaint-strength", "0.75",
         ],
@@ -845,7 +846,7 @@ class RecordingMusicEngine(FixtureMusicEngine):
 
 
 def test_instrument_layer_generates_isolated_project_aligned_track(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("lego-layer")
     source = tmp_path / "source.wav"
@@ -908,7 +909,7 @@ def test_instrument_layer_generates_isolated_project_aligned_track(tmp_path, mon
 
 
 def test_time_selection_instrument_layer_maps_source_and_arrangement_position(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("selection-layer")
     source = tmp_path / "source.wav"
@@ -955,11 +956,11 @@ def test_time_selection_instrument_layer_maps_source_and_arrangement_position(tm
         service.create_job(project.id, RenderMode.INSTRUMENT_LAYER, source_audio=str(source), music_track="strings", end_s=1.0)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     cli = subprocess.run(
         [
-            sys.executable, "-m", "openace.cli", "instrument-layer", project.id,
+            sys.executable, "-m", "bdf_studio.cli", "instrument-layer", project.id,
             "--source-audio", str(source), "--music-track", "bass",
             "--start-s", "1.25", "--end-s", "1.75",
         ],
@@ -981,7 +982,7 @@ def test_time_selection_instrument_layer_maps_source_and_arrangement_position(tm
 
     vocal_cli = subprocess.run(
         [
-            sys.executable, "-m", "openace.cli", "instrument-layer", project.id,
+            sys.executable, "-m", "bdf_studio.cli", "instrument-layer", project.id,
             "--source-audio", str(source), "--music-track", "backing_vocals",
             "--lyrics", "啦啦啦",
         ],
@@ -997,7 +998,7 @@ def test_time_selection_instrument_layer_maps_source_and_arrangement_position(tm
 
     invalid_vocal_cli = subprocess.run(
         [
-            sys.executable, "-m", "openace.cli", "instrument-layer", project.id,
+            sys.executable, "-m", "bdf_studio.cli", "instrument-layer", project.id,
             "--source-audio", str(source), "--music-track", "backing_vocals",
         ],
         cwd=Path(__file__).resolve().parent.parent,
@@ -1058,7 +1059,7 @@ def test_music_enhancement_master_range_input_is_exact_without_loudness_normaliz
 
 
 def test_music_enhancement_master_selection_job_and_output(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("music-enhancer")
     source = tmp_path / "enhancer-source.wav"
@@ -1151,11 +1152,11 @@ def test_music_enhancement_master_selection_job_and_output(tmp_path, monkeypatch
         service.create_music_enhancement_job(project.id, 2.0, 3.0, "style", lyrics="x" * 4097)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     cli = subprocess.run(
         [
-            sys.executable, "-m", "openace.cli", "music-enhance", project.id,
+            sys.executable, "-m", "bdf_studio.cli", "music-enhance", project.id,
             "--start", "2.0", "--end", "2.5", "--caption", "brighter half second",
             "--lyrics", "tiny enhancement lyric", "--consistency", "0.65",
         ],
@@ -1174,7 +1175,7 @@ def test_music_enhancement_master_selection_job_and_output(tmp_path, monkeypatch
     cli_project = store.get(project.id)
     assert not any(clip.created_by_job_id == cli_job["id"] for track in cli_project.tracks for clip in track.clips), "CLI enhancement completion must stay uncommitted"
     commit_cli = subprocess.run(
-        [sys.executable, "-m", "openace.cli", "commit-enhancement", cli_job["id"], "--placement", "new_track"],
+        [sys.executable, "-m", "bdf_studio.cli", "commit-enhancement", cli_job["id"], "--placement", "new_track"],
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
         encoding="utf-8",
@@ -1189,7 +1190,7 @@ def test_music_enhancement_master_selection_job_and_output(tmp_path, monkeypatch
 
 
 def test_vocal2bgm_uses_selected_vocal_render_and_measured_source_duration(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("project-aware-bgm")
     track = project.add_track(Track(name="Lead", type=TrackType.VOCAL))
@@ -1217,7 +1218,7 @@ def test_vocal2bgm_uses_selected_vocal_render_and_measured_source_duration(tmp_p
 
 
 def test_vocal2bgm_extracts_trimmed_clip_segment_and_follows_clip_position(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("clip-aware-bgm")
     project.bpm = 120
@@ -1261,7 +1262,7 @@ def test_vocal2bgm_extracts_trimmed_clip_segment_and_follows_clip_position(tmp_p
 
 
 def test_vocal2bgm_rejects_ambiguous_duplicate_source_clips_without_clip_id(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("ambiguous-bgm")
     source = tmp_path / "source.wav"
@@ -1278,7 +1279,7 @@ def test_vocal2bgm_rejects_ambiguous_duplicate_source_clips_without_clip_id(tmp_
 
 
 def test_vocal2bgm_rejects_stale_selected_vocal_render(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("stale-bgm-input")
     track = project.add_track(Track(name="Lead", type=TrackType.VOCAL))
@@ -1302,7 +1303,7 @@ class RecordingVocalEngine(FixtureVocalEngine):
 
 
 def test_svc_extracts_trimmed_clip_segment_and_aligns_output_to_current_clip_position(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     source = tmp_path / "svc-source.wav"
     reference = tmp_path / "svc-reference.wav"
@@ -1316,7 +1317,7 @@ def test_svc_extracts_trimmed_clip_segment_and_aligns_output_to_current_clip_pos
     audio_track.clips.append(clip)
     store.save(project)
     monkeypatch.setattr(
-        "openace.importers.audio.transcribe_lyric_words",
+        "bdf_studio.importers.audio.transcribe_lyric_words",
         lambda _path: ([{"text": "word", "start": 0.2, "end": 0.6}], "en"),
     )
 
@@ -1360,7 +1361,7 @@ def test_svc_extracts_trimmed_clip_segment_and_aligns_output_to_current_clip_pos
 
 
 def test_svc_rejects_ambiguous_duplicate_source_clips_without_clip_id(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("ambiguous-svc")
     source = tmp_path / "source.wav"
@@ -1377,7 +1378,7 @@ def test_svc_rejects_ambiguous_duplicate_source_clips_without_clip_id(tmp_path, 
 
 
 def test_stem_separation_extracts_clip_segment_and_aligns_stems_to_current_position(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     t = np.arange(sr * 3) / sr
     source = tmp_path / "mixture.wav"
@@ -1390,7 +1391,7 @@ def test_stem_separation_extracts_clip_segment_and_aligns_stems_to_current_posit
     audio_track.clips.append(clip)
     store.save(project)
 
-    from openace.engines.fixture import fixture_separate_stems as real_fixture
+    from bdf_studio.engines.fixture import fixture_separate_stems as real_fixture
     seen = {}
 
     def moving_fixture(source_audio: Path, vocal_output: Path, accompaniment_output: Path, progress=None):
@@ -1400,7 +1401,7 @@ def test_stem_separation_extracts_clip_segment_and_aligns_stems_to_current_posit
         store.save(current)
         return real_fixture(source_audio, vocal_output, accompaniment_output, progress=progress)
 
-    monkeypatch.setattr("openace.server.render_service.fixture_separate_stems", moving_fixture)
+    monkeypatch.setattr("bdf_studio.server.render_service.fixture_separate_stems", moving_fixture)
     service = RenderService(store, tmp_path / "renders")
     job = service.create_job(project.id, RenderMode.SEPARATE, source_audio=str(source), clip_id=clip.id)
     assert job.source_start_s == pytest.approx(0.5)
@@ -1425,7 +1426,7 @@ def test_stem_separation_extracts_clip_segment_and_aligns_stems_to_current_posit
 
 
 def test_svc_creates_editable_score_track_aligned_to_clip(monkeypatch, tmp_path):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     source = tmp_path / "svc-source.wav"
     reference = tmp_path / "svc-reference.wav"
@@ -1437,9 +1438,9 @@ def test_svc_creates_editable_score_track_aligned_to_clip(monkeypatch, tmp_path)
     clip = AudioClip(path=str(source), start_ticks=960, duration_ticks=1920)
     audio_track.clips.append(clip)
     store.save(project)
-    monkeypatch.setattr("openace.importers.audio.transcribe_lyric_words", lambda _path: ([{"text": "hello", "start": 0.1, "end": 0.5}], "en"))
+    monkeypatch.setattr("bdf_studio.importers.audio.transcribe_lyric_words", lambda _path: ([{"text": "hello", "start": 0.1, "end": 0.5}], "en"))
     monkeypatch.setattr(
-        "openace.importers.audio.audio_to_midi_notes",
+        "bdf_studio.importers.audio.audio_to_midi_notes",
         lambda _path, _project: [Note(start_ticks=0, duration_ticks=480, pitch=60)],
     )
     service = RenderService(store, tmp_path / "renders")
@@ -1460,7 +1461,7 @@ def test_svc_creates_editable_score_track_aligned_to_clip(monkeypatch, tmp_path)
     assert provenance["editable_score_error"] is None
 
 def test_text2music_generates_instrumental_at_arrangement_position(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("text2music")
     project.bpm = 120
@@ -1495,7 +1496,7 @@ def test_text2music_generates_instrumental_at_arrangement_position(tmp_path, mon
 
 
 def test_text2music_passes_optional_lyrics_and_labels_generated_song(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("text2music-lyrics")
     store.save(project)
@@ -1530,7 +1531,7 @@ def test_text2music_passes_optional_lyrics_and_labels_generated_song(tmp_path, m
 
 
 def test_text2music_validation_and_recovery_contract(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("text2music-validation")
     store.save(project)
@@ -1548,7 +1549,7 @@ def test_text2music_validation_and_recovery_contract(tmp_path, monkeypatch):
     coro.close()
 
 def test_acestep_text2music_uses_instrumental_text2music_task_and_cancellation_contract():
-    source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
+    source = Path("bdf_studio/engines/acestep.py").read_text(encoding="utf-8")
     fn = source.split("def text_to_music", 1)[1]
     assert '"task_type": "text2music"' in fn
     assert '"instrumental": lyrics.strip().lower() == "[instrumental]"' in fn
@@ -1560,9 +1561,9 @@ def test_acestep_text2music_uses_instrumental_text2music_task_and_cancellation_c
 
 
 def test_vocal_render_excludes_notes_in_deactivated_clips(monkeypatch, tmp_path):
-    from openace.core.models import VocalClip
+    from bdf_studio.core.models import VocalClip
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("fixture-disabled-clips")
     track = project.add_track(Track(name="Lead"))
@@ -1597,9 +1598,9 @@ def test_vocal_render_excludes_notes_in_deactivated_clips(monkeypatch, tmp_path)
 
 
 def test_vocal_clip_local_automation_migration_and_render_input(monkeypatch, tmp_path):
-    from openace.core.models import EnvelopePoint, VocalClip
+    from bdf_studio.core.models import EnvelopePoint, VocalClip
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("fixture-clip-automation")
     track = project.add_track(Track(name="Lead"))
@@ -1639,9 +1640,9 @@ def test_vocal_clip_local_automation_migration_and_render_input(monkeypatch, tmp
     assert captured[0][2][1] == pytest.approx(100.0 + (300.0 - 100.0) * 360.0 / 1880.0)
 
 def test_cross_clip_melisma_seed_renders_clip_locally_and_invalidates_dependent_cache(monkeypatch, tmp_path):
-    from openace.core.models import VocalClip
+    from bdf_studio.core.models import VocalClip
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project = store.create("fixture-cross-clip-melisma")
     track = project.tracks[0]
@@ -1655,7 +1656,7 @@ def test_cross_clip_melisma_seed_renders_clip_locally_and_invalidates_dependent_
     source.clip_id = first_clip.id
     continuation.clip_id = second_clip.id
     independent.clip_id = third_clip.id
-    from openace.core.editing import validate_project
+    from bdf_studio.core.editing import validate_project
     validate_project(project)
     store.save(project)
 
@@ -1699,10 +1700,10 @@ def test_cross_clip_melisma_seed_renders_clip_locally_and_invalidates_dependent_
 
 
 def test_outside_shell_breath_renders_clip_locally_and_reuses_neural_clip_cache(monkeypatch, tmp_path):
-    from openace.core.editing import validate_project
-    from openace.core.models import VocalClip
+    from bdf_studio.core.editing import validate_project
+    from bdf_studio.core.models import VocalClip
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     reference = np.zeros(sr * 2, dtype=np.float32)
     rng = np.random.default_rng(31)
@@ -1756,9 +1757,9 @@ def test_outside_shell_breath_renders_clip_locally_and_reuses_neural_clip_cache(
 
 
 def test_trailing_outside_shell_breath_extends_assembled_output(monkeypatch, tmp_path):
-    from openace.core.models import VocalClip
+    from bdf_studio.core.models import VocalClip
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     reference = np.zeros(sr * 2, dtype=np.float32)
     rng = np.random.default_rng(32)
@@ -1802,9 +1803,9 @@ def test_trailing_outside_shell_breath_extends_assembled_output(monkeypatch, tmp
 
 
 def test_inactive_disabled_clip_breath_does_not_falsely_report_donor_failure(monkeypatch, tmp_path):
-    from openace.core.models import VocalClip
+    from bdf_studio.core.models import VocalClip
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     reference = np.zeros(sr * 2, dtype=np.float32)
     rng = np.random.default_rng(33)
@@ -1837,9 +1838,9 @@ def test_inactive_disabled_clip_breath_does_not_falsely_report_donor_failure(mon
 
 
 def test_donor_available_too_short_breath_reports_skip_not_donor_failure(monkeypatch, tmp_path):
-    from openace.core.models import VocalClip
+    from bdf_studio.core.models import VocalClip
 
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     sr = 24000
     reference = np.zeros(sr * 2, dtype=np.float32)
     rng = np.random.default_rng(34)

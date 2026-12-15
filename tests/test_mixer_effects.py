@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.effects import apply_effect_chain
-from openace.core.models import (
+from bdf_studio.core.effects import apply_effect_chain
+from bdf_studio.core.models import (
     AudioClip,
     CompressorSettings,
     DeEsserSettings,
@@ -18,7 +18,7 @@ from openace.core.models import (
     Track,
     TrackType,
 )
-from openace.exporters.master import export_master_wav, export_stems_zip
+from bdf_studio.exporters.master import export_master_wav, export_stems_zip
 
 
 def sine(path, frequency, sr=24000, seconds=1.0, amplitude=0.1):
@@ -96,7 +96,7 @@ def test_track_eq3_is_exported_in_stems_and_master_eq_in_master_only(tmp_path, m
     def capture(samples, output_path, sample_rate):
         captured["samples"] = samples.copy()
         return output_path
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
     export_master_wav(project, tmp_path / "fx-master.wav", sample_rate=sr)
     mastered = captured["samples"]
     assert float(np.sqrt(np.mean(mastered[steady] ** 2))) == pytest.approx(0.1 / np.sqrt(2) * 3.981, rel=0.04)
@@ -146,7 +146,7 @@ def test_little_compressor_validation_and_edit_patch():
     with pytest.raises(ValueError, match="makeup"):
         CompressorSettings(makeup_db=25)
 
-    from openace.core.editing import add_effect, update_effect
+    from bdf_studio.core.editing import add_effect, update_effect
     project = Project(title="Comp")
     track = project.add_track(Track(name="Comp", type=TrackType.VOCAL))
     effect = add_effect(project, "little_compressor", track.id)
@@ -184,7 +184,7 @@ def test_little_compressor_is_exported_in_stems_and_master_insert_chain(tmp_path
     def capture(samples, output_path, sample_rate):
         captured["samples"] = samples.copy()
         return output_path
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
     export_master_wav(project, tmp_path / "comp-master.wav", sample_rate=sr)
     mastered_peak = float(np.max(np.abs(captured["samples"][-4800:])))
     assert mastered_peak < steady_in * 0.35
@@ -211,7 +211,7 @@ def test_little_reverb_convolution_tail_wet_mix_and_validation():
     with pytest.raises(ValueError, match="preset"):
         ReverbSettings(preset="garage")
 
-    from openace.core.editing import add_effect, update_effect
+    from bdf_studio.core.editing import add_effect, update_effect
     project = Project(title="Reverb")
     track = project.add_track(Track(name="Space", type=TrackType.VOCAL))
     created = add_effect(project, "little_reverb", track.id)
@@ -281,7 +281,7 @@ def test_little_deesser_validation_edit_and_export(tmp_path):
     with pytest.raises(ValueError, match="crossover"):
         DeEsserSettings(frequency_hz=1500)
 
-    from openace.core.editing import add_effect, update_effect
+    from bdf_studio.core.editing import add_effect, update_effect
     project = Project(title="Deess")
     track = project.add_track(Track(name="Vocal", type=TrackType.VOCAL))
     effect = add_effect(project, "little_deesser", track.id)
@@ -334,7 +334,7 @@ def test_vocal_eq_presets_have_real_frequency_dependent_shapes_and_export(tmp_pa
     with pytest.raises(ValueError, match="preset"):
         EffectInstance(type="vocal_eq", vocal_eq={"preset": "airy"})
 
-    from openace.core.editing import add_effect, update_effect
+    from bdf_studio.core.editing import add_effect, update_effect
     project = Project(title="Vocal EQ")
     track = project.add_track(Track(name="Lead", type=TrackType.VOCAL))
     created = add_effect(project, "vocal_eq", track.id)
@@ -401,7 +401,7 @@ def test_little_limiter_validation_edit_and_export(tmp_path, monkeypatch):
 
     project = Project(title="Limiter")
     track = project.add_track(Track(name="Limiter track", type=TrackType.AUDIO))
-    from openace.core.editing import add_effect, update_effect
+    from bdf_studio.core.editing import add_effect, update_effect
     created = add_effect(project, "little_limiter", track.id)
     updated = update_effect(project, created.id, {"limiter": {"gain_db": 6, "ceiling_db": -3, "attack_ms": 2, "release_ms": 160}}, track.id)
     assert updated.little_limiter.ceiling_db == -3
@@ -429,7 +429,7 @@ def test_little_limiter_validation_edit_and_export(tmp_path, monkeypatch):
     def capture(samples, output_path, sample_rate):
         captured["samples"] = samples.copy()
         return output_path
-    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", capture)
     export_master_wav(export_project, tmp_path / "limited-master.wav", sample_rate=sr)
     assert np.max(np.abs(captured["samples"])) <= 10 ** (-6 / 20) + 1e-5
 
@@ -442,9 +442,9 @@ def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    import openace.mcp_server as mcp_server
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.mcp_server as mcp_server
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "http-projects")
     monkeypatch.setattr(app_module, "store", store)
@@ -483,10 +483,10 @@ def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     assert limiter_patch.json()["little_limiter"]["ceiling_db"] == -3
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "cli-data")
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     def cli(*args):
-        result = subprocess.run([sys.executable, "-m", "openace.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", capture_output=True)
+        result = subprocess.run([sys.executable, "-m", "bdf_studio.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", capture_output=True)
         assert result.returncode == 0, result.stderr + result.stdout
         return json.loads(result.stdout)
     cli_project = cli("create-project", "--title", "FX CLI")

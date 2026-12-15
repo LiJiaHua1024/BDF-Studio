@@ -6,11 +6,11 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from openace.core.models import Project, TimeSignature
-from openace.exporters.midi_lrc import export_midi
-from openace.exporters.svp import export_svp
-from openace.exporters.ustx import export_ustx
-from openace.exporters.vpr import export_vpr
+from bdf_studio.core.models import Project, TimeSignature
+from bdf_studio.exporters.midi_lrc import export_midi
+from bdf_studio.exporters.svp import export_svp
+from bdf_studio.exporters.ustx import export_ustx
+from bdf_studio.exporters.vpr import export_vpr
 
 
 def test_time_signature_schema_rejects_invalid_denominator_and_range():
@@ -43,9 +43,9 @@ def test_time_signature_serializes_to_all_project_formats(tmp_path):
 
 
 def test_sectioned_signature_measure_math_validation_and_serialization(tmp_path):
-    from openace.core.editing import set_signature_map
-    from openace.core.models import TimeSignaturePoint
-    from openace.importers.ustx import import_ustx
+    from bdf_studio.core.editing import set_signature_map
+    from bdf_studio.core.models import TimeSignaturePoint
+    from bdf_studio.importers.ustx import import_ustx
 
     project = Project(title="Sectioned Meter")
     points = set_signature_map(

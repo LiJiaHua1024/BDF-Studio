@@ -1,9 +1,9 @@
 import json
 from types import SimpleNamespace
 
-from openace.core.editing import create_vocal_doubles
-from openace.core.models import Note, Project, Track
-from openace.core.phonemes import ensure_note_phonemes
+from bdf_studio.core.editing import create_vocal_doubles
+from bdf_studio.core.models import Note, Project, Track
+from bdf_studio.core.phonemes import ensure_note_phonemes
 
 
 def test_vocal_doubles_create_humanized_editable_tracks():
@@ -80,10 +80,10 @@ def test_vocal_doubles_reject_invalid_source_and_range():
 def test_vocal_doubles_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("Doubles atoms")

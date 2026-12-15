@@ -21,15 +21,15 @@ def test_backend_restart_automatically_requeues_interrupted_vocal_job(tmp_path):
     base = f"http://127.0.0.1:{port}"
     env = os.environ.copy()
     env.update({
-        "OPENACE_DATA_DIR": str(tmp_path),
-        "OPENACE_CI_SYNTH_FIXTURE": "1",
-        "OPENACE_PORT": str(port),
+        "BDF_STUDIO_DATA_DIR": str(tmp_path),
+        "BDF_STUDIO_CI_SYNTH_FIXTURE": "1",
+        "BDF_STUDIO_PORT": str(port),
         "PYTHONPATH": str(ROOT) + os.pathsep + env.get("PYTHONPATH", ""),
     })
 
     def start_server():
         return subprocess.Popen(
-            [sys.executable, "-m", "openace.server.app"],
+            [sys.executable, "-m", "bdf_studio.server.app"],
             cwd=ROOT,
             env=env,
             stdout=subprocess.PIPE,

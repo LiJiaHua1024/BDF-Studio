@@ -5,14 +5,14 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from openace.core.models import Project
-from openace.core.video import (
+from bdf_studio.core.models import Project
+from bdf_studio.core.video import (
     import_video_clip,
     replace_video_clip,
     update_video_clip,
     validate_video_track,
 )
-from openace.exporters.video import VideoExportSettings, export_project_video
+from bdf_studio.exporters.video import VideoExportSettings, export_project_video
 from tests.test_video_export import ffprobe_json, frame_mean
 from tests.test_video_track import make_fixture_video
 
@@ -69,9 +69,9 @@ def test_video_clip_transform_schema_defaults_validation_and_replacement(tmp_pat
 
 def test_video_transform_api_cli_mcp_and_stale_snapshot_merge(tmp_path, monkeypatch, capsys):
     fixture = make_fixture_video(tmp_path / "api-transform.mp4", duration=0.5)
-    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
-    import openace.mcp_server as mcp_module
-    import openace.server.app as app_module
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path / "data"))
+    import bdf_studio.mcp_server as mcp_module
+    import bdf_studio.server.app as app_module
     store_root = tmp_path / "stores"
     monkeypatch.setattr(app_module.store, "root", store_root)
     monkeypatch.setattr(mcp_module.store, "root", store_root)
@@ -113,10 +113,10 @@ def test_video_transform_api_cli_mcp_and_stale_snapshot_merge(tmp_path, monkeypa
     assert merged_clip["offset_x"] == pytest.approx(0.25)
     assert merged_clip["fade_in_ms"] == 100
 
-    from openace import cli
+    from bdf_studio import cli
     cli_project = Project(title="CLI transform")
     monkeypatch.setattr(cli, "DATA", tmp_path / "cli-data")
-    from openace.core.project_store import ProjectStore
+    from bdf_studio.core.project_store import ProjectStore
     ProjectStore(cli.DATA / "projects").save(cli_project)
     cli.main(["video-track", cli_project.id, "import", "--path", str(fixture)])
     assert json.loads(capsys.readouterr().out)["scale"] == 1.0
@@ -212,7 +212,7 @@ def test_transform_offset_and_scale_have_exact_canvas_semantics(tmp_path):
 
 
 def test_export_video_transform_fades_and_stream_copy_boundary(tmp_path, monkeypatch):
-    import openace.exporters.video as video_module
+    import bdf_studio.exporters.video as video_module
 
     source = make_fixture_video(tmp_path / "copy-source.mp4", duration=0.8)
     project = Project(title="Transform export")

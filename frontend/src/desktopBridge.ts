@@ -434,7 +434,7 @@ export interface StudioSyncChannel {
 
 export function createStudioSyncChannel(): StudioSyncChannel {
   const ChannelClass = typeof BroadcastChannel !== 'undefined' ? BroadcastChannel : null
-  const channel = ChannelClass ? new ChannelClass('openace-studio-sync') : null
+  const channel = ChannelClass ? new ChannelClass('bdf-studio-sync') : null
   return {
     post(message: StudioSyncMessage) {
       try {

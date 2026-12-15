@@ -4,11 +4,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from openace.core import editing
-from openace.core.audio import write_wav
-from openace.core.effects import apply_room_effect
-from openace.core.models import AudioClip
-from openace.core.project_store import ProjectStore
+from bdf_studio.core import editing
+from bdf_studio.core.audio import write_wav
+from bdf_studio.core.effects import apply_room_effect
+from bdf_studio.core.models import AudioClip
+from bdf_studio.core.project_store import ProjectStore
 
 
 def test_room_effect_spatial_dsp_is_real_and_scoped():
@@ -38,9 +38,9 @@ def test_room_effect_spatial_dsp_is_real_and_scoped():
 def test_room_validation_http_cli_and_mcp_roundtrip(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    from openace.server import app as server_app
+    import bdf_studio.cli as cli
+    import bdf_studio.mcp_server as mcp
+    from bdf_studio.server import app as server_app
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("room")
@@ -75,7 +75,7 @@ def test_room_validation_http_cli_and_mcp_roundtrip(tmp_path, monkeypatch):
 
 
 def test_room_effect_is_integrated_in_export_track_buffers(tmp_path):
-    from openace.exporters.master import _track_audio_buffers
+    from bdf_studio.exporters.master import _track_audio_buffers
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("room export")

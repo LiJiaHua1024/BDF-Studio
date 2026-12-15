@@ -9,10 +9,10 @@ import httpx
 import numpy as np
 import pytest
 
-from openace.core.audio import write_wav
-from openace.core.models import AudioClip, Note, Project, Track, TrackType
-from openace.core.project_store import ProjectStore
-from openace.core.video import import_video_clip
+from bdf_studio.core.audio import write_wav
+from bdf_studio.core.models import AudioClip, Note, Project, Track, TrackType
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.video import import_video_clip
 from tests.browser_utils import default_browser_executable, open_studio_tab
 from tests.test_video_track import make_fixture_video
 
@@ -55,7 +55,7 @@ def wait_project_state(base: str, project_id: str, predicate, timeout=8.0):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_m44_video_transforms_and_dynamic_lyrics_browser_slice(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -78,13 +78,13 @@ def test_m44_video_transforms_and_dynamic_lyrics_browser_slice(tmp_path):
     ProjectStore(data / "projects").save(project)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8944"
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8944"
     artifacts = ROOT / "artifacts" / "e2e_screenshots" / "m44_video_lyrics"
     artifacts.mkdir(parents=True, exist_ok=True)
     server_stdout = open(artifacts / "server.stdout.log", "w")
     server_stderr = open(artifacts / "server.stderr.log", "w")
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=server_stdout, stderr=server_stderr)
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=server_stdout, stderr=server_stderr)
     base = "http://127.0.0.1:8944"
     try:
         wait_health(base)

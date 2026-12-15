@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.models import EnvelopePoint, Note, Project, Track
-from openace.engines.fixture import FixtureVocalEngine
+from bdf_studio.core.models import EnvelopePoint, Note, Project, Track
+from bdf_studio.engines.fixture import FixtureVocalEngine
 
 
 def _dominant_frequency(path, sr=24000):
@@ -16,7 +16,7 @@ def _dominant_frequency(path, sr=24000):
 
 
 def test_fixture_render_consumes_continuous_pitch_automation(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     project = Project(title="pitch automation fixture", bpm=120)
     track = Track(name="lead")
     track.add_note(Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="la"))

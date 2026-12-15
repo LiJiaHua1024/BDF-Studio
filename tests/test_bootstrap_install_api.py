@@ -12,12 +12,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from openace.core.models import Note, Project, RenderJobStatus, Track, TrackType
-from openace.core.project_store import ProjectStore
-from openace.core.render_fingerprint import vocal_render_input_hash
-from openace.server.bootstrap_manager import BootstrapInstallManager
-from openace.server.events import EventBus
-from openace.server.render_service import RenderService
+from bdf_studio.core.models import Note, Project, RenderJobStatus, Track, TrackType
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.render_fingerprint import vocal_render_input_hash
+from bdf_studio.server.bootstrap_manager import BootstrapInstallManager
+from bdf_studio.server.events import EventBus
+from bdf_studio.server.render_service import RenderService
 from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -79,8 +79,8 @@ def test_bootstrap_models_vocal_only_skips_acestep_and_emits_steps(tmp_path: Pat
         "Soul-AILab/SoulX-Singer-Preprocess",
     ]
     out = capsys.readouterr().out
-    assert "[OPENACE_STEP 1/3]" in out
-    assert "[OPENACE_STEP 3/3]" in out
+    assert "[BDF_STUDIO_STEP 1/3]" in out
+    assert "[BDF_STUDIO_STEP 3/3]" in out
 
 
 def test_bootstrap_install_manager_progress_conflict_failure_and_cancel(tmp_path: Path):
@@ -89,9 +89,9 @@ def test_bootstrap_install_manager_progress_conflict_failure_and_cancel(tmp_path
     def build_success_cmd(*, profile, use_china_mirror, install_deps, hf_endpoint, pypi_mirror):
         script = (
             "import sys, time\n"
-            "print('[OPENACE_STEP 1/2] Step one', flush=True)\n"
+            "print('[BDF_STUDIO_STEP 1/2] Step one', flush=True)\n"
             "time.sleep(0.05)\n"
-            "print('[OPENACE_STEP 2/2] Step two', flush=True)\n"
+            "print('[BDF_STUDIO_STEP 2/2] Step two', flush=True)\n"
             "print('done', flush=True)\n"
         )
         return [sys.executable, "-u", "-c", script]
@@ -113,7 +113,7 @@ def test_bootstrap_install_manager_progress_conflict_failure_and_cancel(tmp_path
     assert any("Step two" in line for line in state["logs"])
 
     def build_slow_cmd(**_kwargs):
-        return [sys.executable, "-u", "-c", "import time; print('[OPENACE_STEP 1/3] Working', flush=True); time.sleep(10)"]
+        return [sys.executable, "-u", "-c", "import time; print('[BDF_STUDIO_STEP 1/3] Working', flush=True); time.sleep(10)"]
 
     slow_manager = BootstrapInstallManager(tmp_path, bus, command_builder=build_slow_cmd)
     slow_manager.start(profile="vocal", install_deps=False)
@@ -139,11 +139,11 @@ def test_bootstrap_install_manager_progress_conflict_failure_and_cancel(tmp_path
 
 
 def test_system_install_http_routes_roundtrip(tmp_path: Path, monkeypatch):
-    from openace.server import app as server_app
+    from bdf_studio.server import app as server_app
 
     script = (
         "import sys\n"
-        "print('[OPENACE_STEP 1/1] Installed ok', flush=True)\n"
+        "print('[BDF_STUDIO_STEP 1/1] Installed ok', flush=True)\n"
     )
     local_manager = BootstrapInstallManager(
         tmp_path,
@@ -220,17 +220,17 @@ async def test_render_vocal_auto_resolves_bundled_demo_voice_without_breaking_fi
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_onboarding_guide_preview_and_click_outside_e2e(tmp_path: Path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
     port = _free_port()
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
-    env["OPENACE_PORT"] = str(port)
-    env.pop("OPENACE_CI_SYNTH_FIXTURE", None)
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "data")
+    env["BDF_STUDIO_PORT"] = str(port)
+    env.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
     server = subprocess.Popen(
-        [sys.executable, "-m", "openace.server.app"],
+        [sys.executable, "-m", "bdf_studio.server.app"],
         cwd=ROOT,
         env=env,
         stdout=subprocess.DEVNULL,
@@ -303,12 +303,12 @@ def test_onboarding_guide_preview_and_click_outside_e2e(tmp_path: Path):
 
 
 def test_bootstrap_install_manager_inherits_parent_env_and_enforces_utf8(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("OPENACE_TEST_INHERITED", "inherited-ok")
+    monkeypatch.setenv("BDF_STUDIO_TEST_INHERITED", "inherited-ok")
     bus = EventBus()
     script = (
         "import os\n"
         "print('|'.join([\n"
-        "  os.environ.get('OPENACE_TEST_INHERITED', ''),\n"
+        "  os.environ.get('BDF_STUDIO_TEST_INHERITED', ''),\n"
         "  '1' if os.environ.get('PATH') else '0',\n"
         "  os.environ.get('PYTHONUNBUFFERED', ''),\n"
         "  os.environ.get('PYTHONUTF8', ''),\n"
@@ -334,7 +334,7 @@ def test_bootstrap_install_manager_inherits_parent_env_and_enforces_utf8(tmp_pat
 
 
 def test_find_git_prefers_path_and_checks_windows_candidates(tmp_path: Path, monkeypatch):
-    from openace.core import platform_utils
+    from bdf_studio.core import platform_utils
 
     with patch.object(platform_utils.shutil, "which", return_value="/usr/bin/git"):
         assert platform_utils.find_git() == "git"
@@ -366,7 +366,7 @@ def test_clone_or_update_uses_github_zip_when_git_missing_and_rejects_zip_slip(t
     import io
     import zipfile
 
-    from openace.engines import downloader
+    from bdf_studio.engines import downloader
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
@@ -554,7 +554,7 @@ def test_scientific_abi_repair_recovers_or_raises_actionable_hint():
     with (
         patch.object(bootstrap, "_verify_scientific_abi_subprocess", return_value=(False, mismatch)),
         patch.object(bootstrap, "pip_install_packages"),
-        pytest.raises(RuntimeError, match="Close OpenACE completely and re-run start.bat"),
+        pytest.raises(RuntimeError, match="Close BDF Studio completely and re-run start.bat"),
     ):
         bootstrap._ensure_scientific_abi_or_repair("")
 

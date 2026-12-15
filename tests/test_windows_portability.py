@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _python_sources():
-    for base in (ROOT / "openace", ROOT / "scripts"):
+    for base in (ROOT / "bdf_studio", ROOT / "scripts"):
         yield from sorted(base.rglob("*.py"))
 
 
@@ -120,7 +120,7 @@ def test_tests_do_not_hardcode_linux_workspace_paths():
 
 
 def test_audio_file_imports_works_without_fcntl_and_uses_msvcrt(tmp_path: Path, monkeypatch):
-    import openace.core.audio_file_imports as afi
+    import bdf_studio.core.audio_file_imports as afi
 
     monkeypatch.setitem(sys.modules, "fcntl", None)
     reloaded = importlib.reload(afi)
@@ -137,10 +137,10 @@ def test_audio_file_imports_works_without_fcntl_and_uses_msvcrt(tmp_path: Path, 
 
     fake_msvcrt = SimpleNamespace(LK_NBLCK=6, LK_UNLCK=0, locking=fake_locking)
     monkeypatch.setitem(sys.modules, "msvcrt", fake_msvcrt)
-    monkeypatch.setattr("openace.core.platform_utils.is_windows", lambda: True)
-    monkeypatch.setattr("openace.core.platform_utils.time.sleep", lambda _s: None)
+    monkeypatch.setattr("bdf_studio.core.platform_utils.is_windows", lambda: True)
+    monkeypatch.setattr("bdf_studio.core.platform_utils.time.sleep", lambda _s: None)
 
-    from openace.core.platform_utils import exclusive_file_lock
+    from bdf_studio.core.platform_utils import exclusive_file_lock
 
     lock_file = tmp_path / "cache" / "lifecycle.lock"
     with exclusive_file_lock(lock_file):
@@ -154,7 +154,7 @@ def test_audio_file_imports_works_without_fcntl_and_uses_msvcrt(tmp_path: Path, 
 
 
 def test_atomic_replace_retries_transient_permission_error(tmp_path: Path, monkeypatch):
-    from openace.core.platform_utils import atomic_replace
+    from bdf_studio.core.platform_utils import atomic_replace
 
     src = tmp_path / "src.tmp"
     dst = tmp_path / "dst.json"
@@ -169,8 +169,8 @@ def test_atomic_replace_retries_transient_permission_error(tmp_path: Path, monke
             raise PermissionError(32, "WinError 32 sharing violation")
         return real_replace(a, b)
 
-    monkeypatch.setattr("openace.core.platform_utils.os.replace", flaky_replace)
-    monkeypatch.setattr("openace.core.platform_utils.time.sleep", lambda _s: None)
+    monkeypatch.setattr("bdf_studio.core.platform_utils.os.replace", flaky_replace)
+    monkeypatch.setattr("bdf_studio.core.platform_utils.time.sleep", lambda _s: None)
 
     atomic_replace(src, dst)
     assert attempts["count"] >= 1
@@ -182,7 +182,7 @@ def test_atomic_replace_retries_transient_permission_error(tmp_path: Path, monke
 def test_atomic_replace_windows_rename_fallback_for_open_destination(tmp_path: Path, monkeypatch):
     """When the destination stays open (os.replace permanently blocked), the Windows
     rename-aside fallback must still complete the atomic save with correct content."""
-    from openace.core.platform_utils import atomic_replace, is_windows
+    from bdf_studio.core.platform_utils import atomic_replace, is_windows
 
     src = tmp_path / "src.tmp"
     dst = tmp_path / "dst.json"
@@ -192,8 +192,8 @@ def test_atomic_replace_windows_rename_fallback_for_open_destination(tmp_path: P
     def blocked_replace(a, b):
         raise PermissionError(5, "WinError 5 Access is denied")
 
-    monkeypatch.setattr("openace.core.platform_utils.os.replace", blocked_replace)
-    monkeypatch.setattr("openace.core.platform_utils.time.sleep", lambda _s: None)
+    monkeypatch.setattr("bdf_studio.core.platform_utils.os.replace", blocked_replace)
+    monkeypatch.setattr("bdf_studio.core.platform_utils.time.sleep", lambda _s: None)
 
     if is_windows():
         atomic_replace(src, dst)
@@ -208,7 +208,7 @@ def test_atomic_replace_windows_rename_fallback_for_open_destination(tmp_path: P
 
 
 def test_sanitize_filename_component_handles_windows_hazards():
-    from openace.core.platform_utils import sanitize_filename_component
+    from bdf_studio.core.platform_utils import sanitize_filename_component
 
     assert sanitize_filename_component(r"C:\Users\张三\你好世界.wav", preserve_spaces=True) == "你好世界.wav"
     assert sanitize_filename_component("CON.wav", preserve_spaces=True) == "_CON.wav"
@@ -223,8 +223,8 @@ def test_sanitize_filename_component_handles_windows_hazards():
 
 
 def test_templates_detects_and_rewrites_windows_absolute_paths():
-    from openace.core.platform_utils import is_absolute_filesystem_path
-    from openace.core.templates import _safe_filename
+    from bdf_studio.core.platform_utils import is_absolute_filesystem_path
+    from bdf_studio.core.templates import _safe_filename
 
     assert is_absolute_filesystem_path(r"C:\Users\Alice\vocal.wav")
     assert is_absolute_filesystem_path("D:/Audio/bgm.wav")
@@ -241,14 +241,14 @@ def test_templates_detects_and_rewrites_windows_absolute_paths():
 
 
 def test_ffmpeg_filter_path_escapes_windows_drive_and_apostrophe():
-    from openace.core.platform_utils import ffmpeg_filter_path
+    from bdf_studio.core.platform_utils import ffmpeg_filter_path
 
     assert ffmpeg_filter_path(r"C:\Users\O'Connor\song.ass") == "C" + "\\" * 2 + ":/Users/O" + "\\" * 3 + "'Connor/song.ass"
     assert ffmpeg_filter_path("/tmp/demo/lyrics.ass") == "/tmp/demo/lyrics.ass"
 
 
 def test_default_karaoke_font_family_switches_per_os(monkeypatch):
-    from openace.core import platform_utils
+    from bdf_studio.core import platform_utils
 
     monkeypatch.setattr(platform_utils, "is_windows", lambda: True)
     assert platform_utils.default_karaoke_font_family() == "Microsoft YaHei"
@@ -259,7 +259,7 @@ def test_default_karaoke_font_family_switches_per_os(monkeypatch):
 
 
 def test_terminate_process_tree_uses_taskkill_on_windows(monkeypatch):
-    from openace.engines import processes
+    from bdf_studio.engines import processes
 
     monkeypatch.setattr(processes, "is_windows", lambda: True)
     fake_proc = Mock()
@@ -283,7 +283,7 @@ def test_terminate_process_tree_uses_taskkill_on_windows(monkeypatch):
 
 
 def test_preload_ctranslate2_cuda_libraries_windows_dll_dirs(tmp_path: Path, monkeypatch):
-    import openace.importers.audio as audio_importer
+    import bdf_studio.importers.audio as audio_importer
 
     site_pkg = tmp_path / "site-packages"
     ct_pkg = site_pkg / "ctranslate2"
@@ -316,7 +316,7 @@ def test_preload_ctranslate2_cuda_libraries_windows_dll_dirs(tmp_path: Path, mon
 
 
 def test_midi_ddsp_resolves_windows_scripts_exe(tmp_path: Path, monkeypatch):
-    import openace.engines.midi_ddsp as midi_ddsp_mod
+    import bdf_studio.engines.midi_ddsp as midi_ddsp_mod
 
     scripts_dir = tmp_path / "engines" / "midi-ddsp-venv" / "Scripts"
     scripts_dir.mkdir(parents=True)
@@ -327,7 +327,8 @@ def test_midi_ddsp_resolves_windows_scripts_exe(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(midi_ddsp_mod, "is_windows", lambda: True)
     monkeypatch.setattr(midi_ddsp_mod, "_repo_root", lambda: tmp_path)
-    monkeypatch.delenv("OPENACE_MIDI_DDSP_EXECUTABLE", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_MIDI_DDSP_EXECUTABLE", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_MIDI_DDSP_EXECUTABLE", raising=False)
 
     engine = midi_ddsp_mod.MidiDDSPEngine()
     assert engine.executable == str(exe_path)
@@ -428,7 +429,7 @@ def test_bootstrap_windows_cuda_torch_detection(monkeypatch):
 
 
 def test_find_nvidia_smi_windows_fallback_paths(tmp_path: Path, monkeypatch):
-    from openace.core import platform_utils
+    from bdf_studio.core import platform_utils
 
     sys32 = tmp_path / "Windows" / "System32"
     sys32.mkdir(parents=True)
@@ -456,12 +457,12 @@ def test_start_bat_and_start_ps1_contracts():
         "call npm run build",
         "if errorlevel 1",
         "Gyan.FFmpeg",
-        "-m openace.server.app",
-        "OPENACE_CONSOLE_MODE",
+        "-m bdf_studio.server.app",
+        "BDF_STUDIO_CONSOLE_MODE",
         "pythonw.exe",
         "--console",
         'start "BDF Studio"',
-        "-m openace.desktop %*",
+        "-m bdf_studio.desktop %*",
     ):
         assert token in bat, f"Missing expected token in start.bat: {token}"
 
@@ -475,7 +476,7 @@ def test_start_bat_and_start_ps1_contracts():
         "subtitles",
         "Gyan.FFmpeg",
         "bootstrap_models.py",
-        "openace.server.app",
+        "bdf_studio.server.app",
         "function Test-PythonCommand",
         "[switch]$NativeFrame",
         "--native-frame",
@@ -498,16 +499,16 @@ def test_start_bat_and_start_ps1_contracts():
 
 def test_project_load_uses_share_delete_read_on_windows():
     """Project readers must not block atomic replacement on Windows (FILE_SHARE_DELETE)."""
-    source = (ROOT / "openace" / "core" / "models.py").read_text(encoding="utf-8")
+    source = (ROOT / "bdf_studio" / "core" / "models.py").read_text(encoding="utf-8")
     assert "read_text_shared" in source
-    utils = (ROOT / "openace" / "core" / "platform_utils.py").read_text(encoding="utf-8")
+    utils = (ROOT / "bdf_studio" / "core" / "platform_utils.py").read_text(encoding="utf-8")
     assert "FILE_SHARE_DELETE" in utils or "share_read_write_delete" in utils
 
 
 def test_concurrent_atomic_save_and_shared_read_roundtrip(tmp_path):
     import threading
 
-    from openace.core.models import Project, Track
+    from bdf_studio.core.models import Project, Track
 
     project = Project(title="shared read")
     project.add_track(Track(name="Lead"))
@@ -539,7 +540,7 @@ def test_concurrent_atomic_save_and_shared_read_roundtrip(tmp_path):
 
 
 def test_atomic_replace_windows_rename_fallback_ignores_backup_unlink_error(tmp_path: Path, monkeypatch):
-    from openace.core.platform_utils import atomic_replace
+    from bdf_studio.core.platform_utils import atomic_replace
 
     src = tmp_path / "src.tmp"
     dst = tmp_path / "dst.json"
@@ -556,9 +557,9 @@ def test_atomic_replace_windows_rename_fallback_ignores_backup_unlink_error(tmp_
             raise PermissionError(32, "AV holds backup file")
         return real_unlink(self, *args, **kwargs)
 
-    monkeypatch.setattr("openace.core.platform_utils.is_windows", lambda: True)
-    monkeypatch.setattr("openace.core.platform_utils.os.replace", blocked_replace)
-    monkeypatch.setattr("openace.core.platform_utils.time.sleep", lambda _s: None)
+    monkeypatch.setattr("bdf_studio.core.platform_utils.is_windows", lambda: True)
+    monkeypatch.setattr("bdf_studio.core.platform_utils.os.replace", blocked_replace)
+    monkeypatch.setattr("bdf_studio.core.platform_utils.time.sleep", lambda _s: None)
     monkeypatch.setattr(Path, "unlink", protected_unlink)
 
     atomic_replace(src, dst)
@@ -628,9 +629,9 @@ def test_karaoke_export_bounds_gradient_duration_and_decouples_visualizer_input(
 
     import numpy as np
 
-    from openace.core.audio import write_wav
-    from openace.core.models import Note, Project, Track
-    from openace.exporters.master import export_lyrics_video
+    from bdf_studio.core.audio import write_wav
+    from bdf_studio.core.models import Note, Project, Track
+    from bdf_studio.exporters.master import export_lyrics_video
 
     project = Project(title="Karaoke Regression", bpm=120)
     track = Track(name="Lead")

@@ -4,69 +4,69 @@
   color-scheme: dark;
 
   /* 1. BDF Studio Midnight-Navy Elevation Ladder (harmonized with brand emblem) */
-  --oa-bg-void:          #070b12;
-  --oa-bg-canvas:        #0b111b;
-  --oa-bg-row-alt:       #0e1623;
-  --oa-bg-surface:       #111b2a;
-  --oa-bg-elevated:      #172336;
-  --oa-bg-control:       #1e2d44;
-  --oa-bg-control-hover: #263956;
-  --oa-bg-row-select:    rgba(0, 200, 255, 0.14);
+  --bdf-bg-void:          #070b12;
+  --bdf-bg-canvas:        #0b111b;
+  --bdf-bg-row-alt:       #0e1623;
+  --bdf-bg-surface:       #111b2a;
+  --bdf-bg-elevated:      #172336;
+  --bdf-bg-control:       #1e2d44;
+  --bdf-bg-control-hover: #263956;
+  --bdf-bg-row-select:    rgba(0, 200, 255, 0.14);
 
   /* 2. Hairline Borders & Grid Lines */
-  --oa-border-subtle:    rgba(232, 243, 255, 0.07);
-  --oa-border-default:   rgba(232, 243, 255, 0.12);
-  --oa-border-strong:    rgba(232, 243, 255, 0.21);
+  --bdf-border-subtle:    rgba(232, 243, 255, 0.07);
+  --bdf-border-default:   rgba(232, 243, 255, 0.12);
+  --bdf-border-strong:    rgba(232, 243, 255, 0.21);
 
   /* 3. Ice-White Text & Numeric Hierarchy */
-  --oa-text-primary:     #e8f3ff;
-  --oa-text-secondary:   #9fb7d0;
-  --oa-text-muted:       #5e7694;
-  --oa-font-sans:        Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
-  --oa-font-mono:        "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --bdf-text-primary:     #e8f3ff;
+  --bdf-text-secondary:   #9fb7d0;
+  --bdf-text-muted:       #5e7694;
+  --bdf-font-sans:        Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
+  --bdf-font-mono:        "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* 4. BDF Studio Electric-Cyan Accent & Semantic Status */
-  --oa-accent:           #0099d6;
-  --oa-accent-hover:     #00c8ff;
-  --oa-accent-active:    #268bff;
-  --oa-accent-bright:    #00f5ff;
-  --oa-accent-soft:      rgba(0, 200, 255, 0.16);
-  --oa-accent-border:    rgba(0, 200, 255, 0.50);
-  --oa-record:           #ef4444;
-  --oa-record-soft:      rgba(239, 68, 68, 0.18);
-  --oa-solo:             #f59e0b;
-  --oa-solo-soft:        rgba(245, 158, 11, 0.16);
-  --oa-meter-low:        #22c55e;
-  --oa-meter-mid:        #eab308;
-  --oa-meter-clip:       #ef4444;
-  --oa-success:          #22c55e;
-  --oa-danger:           #ef4444;
+  --bdf-accent:           #0099d6;
+  --bdf-accent-hover:     #00c8ff;
+  --bdf-accent-active:    #268bff;
+  --bdf-accent-bright:    #00f5ff;
+  --bdf-accent-soft:      rgba(0, 200, 255, 0.16);
+  --bdf-accent-border:    rgba(0, 200, 255, 0.50);
+  --bdf-record:           #ef4444;
+  --bdf-record-soft:      rgba(239, 68, 68, 0.18);
+  --bdf-solo:             #f59e0b;
+  --bdf-solo-soft:        rgba(245, 158, 11, 0.16);
+  --bdf-meter-low:        #22c55e;
+  --bdf-meter-mid:        #eab308;
+  --bdf-meter-clip:       #ef4444;
+  --bdf-success:          #22c55e;
+  --bdf-danger:           #ef4444;
 
   /* 5. Radii, Shadows & Glass */
-  --oa-radius-xs:        3px;
-  --oa-radius-sm:        4px;
-  --oa-radius-md:        6px;
-  --oa-radius-lg:        10px;
-  --oa-radius-xl:        12px;
-  --oa-radius-pill:      999px;
-  --oa-shadow-float:     0 18px 48px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.11);
-  --oa-shadow-menu:      0 12px 32px rgba(0, 0, 0, 0.74), 0 0 0 1px rgba(255, 255, 255, 0.16);
+  --bdf-radius-xs:        3px;
+  --bdf-radius-sm:        4px;
+  --bdf-radius-md:        6px;
+  --bdf-radius-lg:        10px;
+  --bdf-radius-xl:        12px;
+  --bdf-radius-pill:      999px;
+  --bdf-shadow-float:     0 18px 48px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.11);
+  --bdf-shadow-menu:      0 12px 32px rgba(0, 0, 0, 0.74), 0 0 0 1px rgba(255, 255, 255, 0.16);
 
   /* Legacy alias mappings for transitional selectors */
-  --bg:                  var(--oa-bg-void);
-  --panel:               var(--oa-bg-surface);
-  --panel-2:             var(--oa-bg-elevated);
-  --panel-3:             var(--oa-bg-control);
-  --border:              var(--oa-border-subtle);
-  --border-strong:       var(--oa-border-default);
-  --text:                var(--oa-text-primary);
-  --text-dim:            var(--oa-text-muted);
-  --accent:              var(--oa-accent);
-  --accent-strong:       var(--oa-accent-hover);
+  --bg:                  var(--bdf-bg-void);
+  --panel:               var(--bdf-bg-surface);
+  --panel-2:             var(--bdf-bg-elevated);
+  --panel-3:             var(--bdf-bg-control);
+  --border:              var(--bdf-border-subtle);
+  --border-strong:       var(--bdf-border-default);
+  --text:                var(--bdf-text-primary);
+  --text-dim:            var(--bdf-text-muted);
+  --accent:              var(--bdf-accent);
+  --accent-strong:       var(--bdf-accent-hover);
 
-  font-family: var(--oa-font-sans);
-  background: var(--oa-bg-void);
-  color: var(--oa-text-primary);
+  font-family: var(--bdf-font-sans);
+  background: var(--bdf-bg-void);
+  color: var(--bdf-text-primary);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }
@@ -80,8 +80,8 @@ html, body, #root {
   height: 100vh;
   margin: 0;
   overflow: hidden;
-  background: var(--oa-bg-void);
-  color: var(--oa-text-primary);
+  background: var(--bdf-bg-void);
+  color: var(--bdf-text-primary);
 }
 
 button, input, select, textarea {
@@ -102,13 +102,13 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px var(--oa-accent-soft);
+  box-shadow: 0 0 0 2px var(--bdf-accent-soft);
 }
 
 /* Slim dark DAW scrollbars across the workstation */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--oa-border-default) transparent;
+  scrollbar-color: var(--bdf-border-default) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -121,12 +121,12 @@ textarea:focus-visible {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--oa-border-default);
+  background: var(--bdf-border-default);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--oa-border-strong);
+  background: var(--bdf-border-strong);
 }
 
 ::-webkit-scrollbar-corner {
@@ -158,8 +158,8 @@ input[type="range"]:not(.oa-slider-native):not(.mixer-fader) {
 input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 999px;
-  background: var(--oa-bg-control);
-  border: 1px solid var(--oa-border-subtle);
+  background: var(--bdf-bg-control);
+  border: 1px solid var(--bdf-border-subtle);
 }
 
 input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-webkit-slider-thumb {
@@ -169,29 +169,29 @@ input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-webkit-slider-thu
   height: 11px;
   margin-top: -4.5px;
   border-radius: 3px;
-  background: var(--oa-text-primary);
-  border: 1px solid var(--oa-accent);
+  background: var(--bdf-text-primary);
+  border: 1px solid var(--bdf-accent);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
 }
 
 input[type="range"]:not(.oa-slider-native):not(.mixer-fader):hover::-webkit-slider-thumb {
   background: #ffffff;
-  border-color: var(--oa-accent-hover);
+  border-color: var(--bdf-accent-hover);
 }
 
 input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-moz-range-track {
   height: 4px;
   border-radius: 999px;
-  background: var(--oa-bg-control);
-  border: 1px solid var(--oa-border-subtle);
+  background: var(--bdf-bg-control);
+  border: 1px solid var(--bdf-border-subtle);
 }
 
 input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-moz-range-thumb {
   width: 11px;
   height: 11px;
   border-radius: 3px;
-  background: var(--oa-text-primary);
-  border: 1px solid var(--oa-accent);
+  background: var(--bdf-text-primary);
+  border: 1px solid var(--bdf-accent);
 }
 
 /* Clean baseline styling for any remaining checkboxes prior to full DawCheckbox sweep */
@@ -202,9 +202,9 @@ input[type="checkbox"]:not(.oa-checkbox-native) {
   height: 14px;
   flex: none;
   margin: 0;
-  border-radius: var(--oa-radius-xs);
-  border: 1px solid var(--oa-border-strong);
-  background: var(--oa-bg-void);
+  border-radius: var(--bdf-radius-xs);
+  border: 1px solid var(--bdf-border-strong);
+  background: var(--bdf-bg-void);
   display: inline-grid;
   place-content: center;
   cursor: pointer;
@@ -212,12 +212,12 @@ input[type="checkbox"]:not(.oa-checkbox-native) {
 }
 
 input[type="checkbox"]:not(.oa-checkbox-native):hover {
-  border-color: var(--oa-accent-hover);
+  border-color: var(--bdf-accent-hover);
 }
 
 input[type="checkbox"]:not(.oa-checkbox-native):checked {
-  background: var(--oa-accent);
-  border-color: var(--oa-accent-hover);
+  background: var(--bdf-accent);
+  border-color: var(--bdf-accent-hover);
 }
 
 input[type="checkbox"]:not(.oa-checkbox-native):checked::after {
@@ -231,14 +231,14 @@ input[type="checkbox"]:not(.oa-checkbox-native):checked::after {
 
 /* Clean dark pill baseline for any remaining select elements */
 select:not(.oa-select-native) {
-  background: var(--oa-bg-void);
-  color: var(--oa-text-primary);
-  border: 1px solid var(--oa-border-default);
-  border-radius: var(--oa-radius-sm);
+  background: var(--bdf-bg-void);
+  color: var(--bdf-text-primary);
+  border: 1px solid var(--bdf-border-default);
+  border-radius: var(--bdf-radius-sm);
   padding: 3px 8px;
 }
 
 select:not(.oa-select-native) option {
-  background: var(--oa-bg-elevated);
-  color: var(--oa-text-primary);
+  background: var(--bdf-bg-elevated);
+  color: var(--bdf-text-primary);
 }

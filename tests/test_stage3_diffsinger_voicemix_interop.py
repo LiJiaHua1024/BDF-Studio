@@ -10,10 +10,10 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-import openace.mcp_server as mcp_module
-import openace.server.app as app_module
-from openace.core.diffsinger_library import DiffSingerLibrary
-from openace.core.models import (
+import bdf_studio.mcp_server as mcp_module
+import bdf_studio.server.app as app_module
+from bdf_studio.core.diffsinger_library import DiffSingerLibrary
+from bdf_studio.core.models import (
     EnvelopePoint,
     Note,
     Phoneme,
@@ -27,14 +27,14 @@ from openace.core.models import (
     TrackType,
     Vibrato,
 )
-from openace.core.project_store import ProjectStore
-from openace.core.render_fingerprint import vocal_render_input_hash
-from openace.engines.diffsinger import DiffSingerEngine, validate_speaker_mix
-from openace.exporters.svp import export_svp
-from openace.exporters.ustx import export_ustx
-from openace.importers.svp import import_svp
-from openace.importers.ustx import import_ustx
-from openace.server.render_service import RenderService
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.render_fingerprint import vocal_render_input_hash
+from bdf_studio.engines.diffsinger import DiffSingerEngine, validate_speaker_mix
+from bdf_studio.exporters.svp import export_svp
+from bdf_studio.exporters.ustx import export_ustx
+from bdf_studio.importers.svp import import_svp
+from bdf_studio.importers.ustx import import_ustx
+from bdf_studio.server.render_service import RenderService
 from tests.test_diffsinger_engine import _StubSession, _write_fake_diffsinger_voicebank
 
 
@@ -398,7 +398,7 @@ def test_ustx_and_svp_full_roundtrip_and_invalid_svp(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cross_engine_full_chain_soulx_diffsinger_mcp_cli(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     data = tmp_path / "data"
     store = ProjectStore(data / "projects")
     proj = store.create("Cross Engine Showcase")
@@ -475,8 +475,8 @@ async def test_cross_engine_full_chain_soulx_diffsinger_mcp_cli(tmp_path, monkey
     assert len(imported_mcp["tracks"]) >= 2
 
     cli_svp = subprocess.run(
-        [sys.executable, "-m", "openace.cli", "import-svp", str(svp_out), "--title", "Cross CLI"],
-        env={**dict(**app_module.os.environ), "OPENACE_DATA_DIR": str(data)},
+        [sys.executable, "-m", "bdf_studio.cli", "import-svp", str(svp_out), "--title", "Cross CLI"],
+        env={**dict(**app_module.os.environ), "BDF_STUDIO_DATA_DIR": str(data)},
         capture_output=True,
         text=True,
         check=False,
@@ -488,7 +488,7 @@ async def test_cross_engine_full_chain_soulx_diffsinger_mcp_cli(tmp_path, monkey
         [
             sys.executable,
             "-m",
-            "openace.cli",
+            "bdf_studio.cli",
             "diffsinger",
             "voice-mix",
             proj.id,
@@ -496,7 +496,7 @@ async def test_cross_engine_full_chain_soulx_diffsinger_mcp_cli(tmp_path, monkey
             "--mix-json",
             '{"voice1": 4, "voice2": 1}',
         ],
-        env={**dict(**app_module.os.environ), "OPENACE_DATA_DIR": str(data)},
+        env={**dict(**app_module.os.environ), "BDF_STUDIO_DATA_DIR": str(data)},
         capture_output=True,
         text=True,
         check=False,

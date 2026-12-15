@@ -4,10 +4,10 @@ import time
 import numpy as np
 import soundfile as sf
 
-from openace.core.models import Note, RenderJobStatus, RenderMode
-from openace.core.project_store import ProjectStore
-from openace.core.render_fingerprint import vocal_render_input_hash
-from openace.server.render_service import RenderService
+from bdf_studio.core.models import Note, RenderJobStatus, RenderMode
+from bdf_studio.core.project_store import ProjectStore
+from bdf_studio.core.render_fingerprint import vocal_render_input_hash
+from bdf_studio.server.render_service import RenderService
 
 
 def test_vocal_render_completion_does_not_overwrite_concurrent_user_edits(tmp_path):

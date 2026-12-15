@@ -9,8 +9,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openace.core.models import Project, Track
-from openace.core.project_store import ProjectStore
+from bdf_studio.core.models import Project, Track
+from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -55,7 +55,7 @@ def fixture_video(path: Path, duration=1.4, frequency=440):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_video_track_browser_vertical_slice(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -67,13 +67,13 @@ def test_video_track_browser_vertical_slice(tmp_path):
     replacement = fixture_video(tmp_path / "replacement-video.webm", duration=1.0, frequency=660)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(data)
-    env["OPENACE_PORT"] = "8931"
+    env["BDF_STUDIO_DATA_DIR"] = str(data)
+    env["BDF_STUDIO_PORT"] = "8931"
     artifacts = ROOT / "artifacts" / "e2e_screenshots" / "video_track_e2e"
     artifacts.mkdir(parents=True, exist_ok=True)
     server_stdout = open(artifacts / "server.stdout.log", "w")
     server_stderr = open(artifacts / "server.stderr.log", "w")
-    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=server_stdout, stderr=server_stderr)
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=server_stdout, stderr=server_stderr)
     base = "http://127.0.0.1:8931"
     try:
         wait_health(base)

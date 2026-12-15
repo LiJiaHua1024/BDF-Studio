@@ -9,8 +9,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openace.core.models import Project, Track, TrackType
-from openace.core.project_store import ProjectStore
+from bdf_studio.core.models import Project, Track, TrackType
+from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,7 +43,7 @@ def _save_project(store: ProjectStore, title: str, track_name: str) -> Project:
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_restored_mixer_prefers_current_project_over_stale_url_project(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -53,11 +53,11 @@ def test_restored_mixer_prefers_current_project_over_stale_url_project(tmp_path)
 
     port = _free_port()
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
-    env["OPENACE_PORT"] = str(port)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "data")
+    env["BDF_STUDIO_PORT"] = str(port)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     server = subprocess.Popen(
-        [sys.executable, "-m", "openace.server.app"],
+        [sys.executable, "-m", "bdf_studio.server.app"],
         cwd=ROOT,
         env=env,
         stdout=subprocess.DEVNULL,
@@ -127,9 +127,9 @@ FAKE_DESKTOP_SERVER = r"""
 from types import SimpleNamespace
 import sys
 
-from openace.core.desktop_state import DesktopStateStore
-from openace.desktop import DesktopWindowManager
-from openace.server import app as server_app
+from bdf_studio.core.desktop_state import DesktopStateStore
+from bdf_studio.desktop import DesktopWindowManager
+from bdf_studio.server import app as server_app
 
 
 class EventSlot:
@@ -199,7 +199,7 @@ def _write_fake_desktop_server(tmp_path: Path) -> Path:
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_mixer_subwindow_reports_followed_project_to_desktop_state(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -212,9 +212,9 @@ def test_mixer_subwindow_reports_followed_project_to_desktop_state(tmp_path):
     script = _write_fake_desktop_server(tmp_path)
 
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
-    env["OPENACE_PORT"] = str(port)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "data")
+    env["BDF_STUDIO_PORT"] = str(port)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     server = subprocess.Popen(
         [sys.executable, str(script), base, str(state_path), stale.id, str(port)],
         cwd=ROOT,
@@ -277,7 +277,7 @@ DELAYED_PROJECT_SERVER = r"""
 import asyncio
 import sys
 
-from openace.server import app as server_app
+from bdf_studio.server import app as server_app
 
 port, slow_project_id, fast_project_id = sys.argv[1:4]
 
@@ -299,7 +299,7 @@ server_app.run(["--host", "127.0.0.1", "--port", port])
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_latest_project_switch_wins_over_slower_stale_subwindow_load(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -313,9 +313,9 @@ def test_latest_project_switch_wins_over_slower_stale_subwindow_load(tmp_path):
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
-    env["OPENACE_PORT"] = str(port)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "data")
+    env["BDF_STUDIO_PORT"] = str(port)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     server = subprocess.Popen(
         [sys.executable, str(script), str(port), slow.id, latest.id],
         cwd=ROOT,
@@ -374,9 +374,9 @@ from types import SimpleNamespace
 import sys
 import time
 
-from openace.core.desktop_state import DesktopStateStore
-from openace.desktop import DesktopWindowManager
-from openace.server import app as server_app
+from bdf_studio.core.desktop_state import DesktopStateStore
+from bdf_studio.desktop import DesktopWindowManager
+from bdf_studio.server import app as server_app
 
 
 class EventSlot:
@@ -450,7 +450,7 @@ server_app.run(["--host", "127.0.0.1", "--port", port])
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_latest_project_association_report_wins_over_slower_stale_post(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
@@ -465,9 +465,9 @@ def test_latest_project_association_report_wins_over_slower_stale_post(tmp_path)
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
-    env["OPENACE_PORT"] = str(port)
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "data")
+    env["BDF_STUDIO_PORT"] = str(port)
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     server = subprocess.Popen(
         [sys.executable, str(script), base, str(state_path), initial.id, str(port), slow.id],
         cwd=ROOT,

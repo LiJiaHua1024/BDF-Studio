@@ -63,12 +63,12 @@ function parseAutomationClipboardText(text: string): { clipboard: AutomationClip
   if (!text.includes(AUTOMATION_CLIPBOARD_KIND)) return { clipboard: null, error: '' }
   try {
     const parsed = JSON.parse(text)
-    if (parsed?.application !== 'openace' || parsed.kind !== AUTOMATION_CLIPBOARD_KIND || parsed.version !== 1) return { clipboard: null, error: tr('system clipboard contains invalid OpenACE automation data; paste was not changed') }
+    if (parsed?.application !== 'openace' || parsed.kind !== AUTOMATION_CLIPBOARD_KIND || parsed.version !== 1) return { clipboard: null, error: tr('system clipboard contains invalid BDF Studio automation data; paste was not changed') }
     const clipboard = validateAutomationClipboard(parsed.clipboard)
-    if (!clipboard) return { clipboard: null, error: tr('system clipboard contains invalid OpenACE automation data; paste was not changed') }
+    if (!clipboard) return { clipboard: null, error: tr('system clipboard contains invalid BDF Studio automation data; paste was not changed') }
     return { clipboard, error: '' }
   } catch {
-    return { clipboard: null, error: tr('system clipboard contains invalid OpenACE automation data; paste was not changed') }
+    return { clipboard: null, error: tr('system clipboard contains invalid BDF Studio automation data; paste was not changed') }
   }
 }
 

@@ -1,8 +1,8 @@
 import pytest
 
-from openace.core.editing import merge_notes
-from openace.core.models import Note, PitchPoint, Project, Track, Vibrato
-from openace.core.pitch import note_expression_cents
+from bdf_studio.core.editing import merge_notes
+from bdf_studio.core.models import Note, PitchPoint, Project, Track, Vibrato
+from bdf_studio.core.pitch import note_expression_cents
 
 
 def modulation_note(value: float) -> Note:

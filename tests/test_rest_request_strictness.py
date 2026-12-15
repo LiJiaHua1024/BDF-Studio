@@ -2,9 +2,9 @@ import inspect
 
 from fastapi.testclient import TestClient
 
-import openace.server.app as app_module
-from openace.core.models import VideoClip
-from openace.core.project_store import ProjectStore
+import bdf_studio.server.app as app_module
+from bdf_studio.core.models import VideoClip
+from bdf_studio.core.project_store import ProjectStore
 
 
 def client_for(tmp_path, monkeypatch):

@@ -232,11 +232,11 @@ function parseGmClipboardText(text: string): { snapshot: GeneralMidiClipboardSna
   try {
     parsed = JSON.parse(text)
   } catch {
-    return text.includes(GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND) ? { snapshot: null, error: tr('system clipboard contains malformed OpenACE MIDI data; paste was not changed') } : { snapshot: null, error: '' }
+    return text.includes(GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND) ? { snapshot: null, error: tr('system clipboard contains malformed BDF Studio MIDI data; paste was not changed') } : { snapshot: null, error: '' }
   }
   if (!parsed || typeof parsed !== 'object' || (parsed as Record<string, unknown>).kind !== GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND) return { snapshot: null, error: '' }
   const snapshot = validateGmClipboardSnapshot(parsed)
-  return snapshot ? { snapshot, error: '' } : { snapshot: null, error: tr('system clipboard contains invalid OpenACE MIDI data; paste was not changed') }
+  return snapshot ? { snapshot, error: '' } : { snapshot: null, error: tr('system clipboard contains invalid BDF Studio MIDI data; paste was not changed') }
 }
 
 function readStoredGmClipboard(): GeneralMidiClipboardSnapshot | null {

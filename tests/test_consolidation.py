@@ -3,9 +3,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from openace.core.audio import read_audio, write_wav
-from openace.core.consolidation import consolidate_project_clips, consolidate_track_clips
-from openace.core.models import (
+from bdf_studio.core.audio import read_audio, write_wav
+from bdf_studio.core.consolidation import consolidate_project_clips, consolidate_track_clips
+from bdf_studio.core.models import (
     AudioClip,
     EffectInstance,
     EQ3Band,
@@ -187,11 +187,11 @@ def test_consolidate_cli_and_http_endpoints(tmp_path, monkeypatch):
     media = tmp_path / "cli-src.wav"
     tone(media, 330)
     env = os.environ.copy()
-    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
-    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "data")
+    env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
 
     def cli(*args):
-        result = subprocess.run([sys.executable, "-m", "openace.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", capture_output=True)
+        result = subprocess.run([sys.executable, "-m", "bdf_studio.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", capture_output=True)
         assert result.returncode == 0, result.stderr + result.stdout
         return json.loads(result.stdout)
 
@@ -209,8 +209,8 @@ def test_consolidate_cli_and_http_endpoints(tmp_path, monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    import openace.server.app as app_module
-    from openace.core.project_store import ProjectStore
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.project_store import ProjectStore
 
     uploads = tmp_path / "api-uploads"
     uploads.mkdir()
@@ -247,7 +247,7 @@ def test_consolidate_cli_and_http_endpoints(tmp_path, monkeypatch):
     assert len(payload["results"]) == 2
     assert {row["track"]["id"] for row in payload["results"]} == {multi_a.id, multi_b.id}
 
-    import openace.mcp_server as mcp
+    import bdf_studio.mcp_server as mcp
 
     monkeypatch.setattr(mcp, "store", store)
     mcp_project = store.create("MCP multi consolidate")
