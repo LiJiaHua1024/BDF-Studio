@@ -31,7 +31,7 @@ import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
 import { tr, useI18n } from './i18n'
 import { videoTrack } from './video'
-import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
+import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, trackHasSingableNotes, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
 import { frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
 import { beginMidiClockTransport, clockReferenceTicks, correctiveMidiClockSeek, createMidiClockState, midiClockStatusSnapshot, observeMidiClockPulse, resetMidiClockTransport, songPositionTicks, stopMidiClockTransport, type MidiClockStatusSnapshot } from './midiClock'
 import { createStudioSyncChannel, desktopSessionToken, isDesktopWebView, openSubWindow, parseSubWindowParams, resolveDesktopClose, shouldSuppressDesktopShortcut, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
@@ -1061,6 +1061,8 @@ export default function App() {
   const [midiRecording, setMidiRecording] = useState(false)
   const [midiInputDevices, setMidiInputDevices] = useState<{ id: string; name: string }[]>([])
   const [midiClockEnabled, setMidiClockEnabled] = useState(() => window.localStorage.getItem('openace_midi_clock_enabled') === 'on')
+  const [midiAccessState, setMidiAccessState] = useState<'idle' | 'connecting' | 'connected' | 'denied'>('idle')
+  const [midiConnectRequested, setMidiConnectRequested] = useState(() => window.localStorage.getItem('openace_midi_clock_enabled') === 'on')
   const [midiClockInputId, setMidiClockInputId] = useState(() => window.localStorage.getItem('openace_midi_clock_input') || '')
   const [midiClockStatus, setMidiClockStatus] = useState<MidiClockStatusSnapshot>(() => midiClockStatusSnapshot(createMidiClockState()))
   const [handoffExternalAudioHint, setHandoffExternalAudioHint] = useState<{ fileName: string; path: string; receivedAt: number } | null>(null)
@@ -1672,6 +1674,18 @@ export default function App() {
       })
       return null
     }
+    if (!trackHasSingableNotes(track)) {
+      const hasNotes = activeVocalGuideNotes(track).length > 0
+      setRenderAlert({
+        message: t(
+          hasNotes
+            ? 'Vocal track notes have no lyrics yet — add lyrics or phonemes before AI rendering.'
+            : 'Vocal track has no notes in any active clip — draw notes in the piano roll first.',
+        ),
+        actionKind: 'open_jobs',
+      })
+      return null
+    }
     autoRenderAttemptsRef.current[track.id] = vocalRenderInputHash(current, track)
     const job = await api.renderVocal(current.id, track.id)
     handleJobCreated(job)
@@ -1684,7 +1698,10 @@ export default function App() {
     const timer = window.setTimeout(() => {
       void (async () => {
         for (const track of project.tracks) {
-          if (track.type !== 'vocal' || track.frozen || !track.notes.length) continue
+          if (track.type !== 'vocal' || track.frozen || !trackHasSingableNotes(track)) {
+            delete autoRenderAttemptsRef.current[track.id]
+            continue
+          }
           const fingerprint = vocalRenderInputHash(project, track)
           const stale = !track.render_path || vocalRenderIsStale(project, track)
           if (!stale || hasFreshIndependentVocalRender(project, track)) {
@@ -4209,10 +4226,31 @@ export default function App() {
     publishMidiClockStatus()
   }, [publishMidiClockStatus, transportReferenceSeconds])
 
+  const requestMidiDevices = useCallback(() => {
+    setMidiConnectRequested(true)
+  }, [])
+
   useEffect(() => {
     if (!(navigator as any).requestMIDIAccess) return
+    if (!midiConnectRequested) {
+      let permissionCancelled = false
+      const permissions = (navigator as any).permissions
+      if (permissions?.query) {
+        Promise.resolve(permissions.query({ name: 'midi' }))
+          .then((status: any) => {
+            if (!permissionCancelled && status?.state === 'granted') {
+              setMidiConnectRequested(true)
+            }
+          })
+          .catch(() => {})
+      }
+      return () => {
+        permissionCancelled = true
+      }
+    }
     let cancelled = false
     let access: any = null
+    setMidiAccessState(prev => (prev === 'connected' ? prev : 'connecting'))
     const refreshInputs = () => {
       if (!access) return
       const connected = Array.from(access.inputs.values()).map((input: any) => ({ id: String(input.id || ''), name: String(input.name || input.id || 'MIDI input') })).filter(input => input.id)
@@ -4247,9 +4285,15 @@ export default function App() {
     ;(navigator as any).requestMIDIAccess().then((midiAccess: any) => {
       if (cancelled) return
       access = midiAccess
+      setMidiAccessState('connected')
       attach()
       access.onstatechange = attach
-    }).catch(() => setMidiInputDevices([]))
+    }).catch(() => {
+      if (!cancelled) {
+        setMidiAccessState('denied')
+        setMidiInputDevices([])
+      }
+    })
     return () => {
       cancelled = true
       if (access) {
@@ -4257,7 +4301,7 @@ export default function App() {
         access.onstatechange = null
       }
     }
-  }, [handleMidiClockRealtime])
+  }, [handleMidiClockRealtime, midiConnectRequested])
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -4622,10 +4666,15 @@ export default function App() {
         recordingInputChannel={isAudioInputTrack(recordingArmTrack) ? audioInputChannelForTrack(recordingArmTrack?.id) : 0}
         onAudioInputRefresh={() => void refreshAudioInputDevices()}
         midiInputDevices={midiInputDevices}
+        midiAccessState={midiAccessState}
+        onConnectMidi={requestMidiDevices}
         midiClockEnabled={midiClockEnabled}
         midiClockInputId={midiClockInputId}
         midiClockStatus={midiClockStatus}
-        onMidiClockEnabledChange={setMidiClockEnabled}
+        onMidiClockEnabledChange={enabled => {
+          setMidiClockEnabled(enabled)
+          if (enabled) requestMidiDevices()
+        }}
         onMidiClockInputChange={setMidiClockInputId}
         midiRecording={midiRecording}
         onMidiRecordToggle={toggleMidiRecording}
@@ -4699,6 +4748,8 @@ export default function App() {
             getEqSpectrum={getEqSpectrum}
             audioInputDevices={audioInputDevices}
             midiInputDevices={midiInputDevices}
+            midiAccessState={midiAccessState}
+            onConnectMidi={requestMidiDevices}
             audioInputForTrack={audioInputForTrack}
             audioInputChannelForTrack={audioInputChannelForTrack}
             onAudioInputChange={setTrackAudioInput}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import importlib.util
+import os
 import platform
 import re
 import shutil
@@ -274,6 +275,48 @@ def _collect_ffmpeg_status() -> dict[str, Any]:
         "has_subtitles": has_subtitles,
         "install_hint": install_hint,
         "detail": detail,
+    }
+
+
+def _collect_windows_vc_redist_status(
+    *,
+    win: bool | None = None,
+    system_root: str | None = None,
+) -> dict[str, Any]:
+    """Check Microsoft Visual C++ 2015-2022 x64 Redistributable DLL presence on Windows."""
+    on_windows = is_windows() if win is None else bool(win)
+    if not on_windows:
+        return {
+            "status": "not_applicable",
+            "dll_path": None,
+            "detail": "MSVC C++ runtime check applies only to Windows hosts.",
+            "install_hint": "",
+        }
+    root_dir = Path(system_root or os.environ.get("SystemRoot") or r"C:\Windows")
+    sys32 = root_dir / "System32"
+    vc140_1 = sys32 / "vcruntime140_1.dll"
+    vc140 = sys32 / "vcruntime140.dll"
+    if vc140_1.is_file() and vc140.is_file():
+        return {
+            "status": "ok",
+            "dll_path": str(vc140_1),
+            "detail": f"Microsoft Visual C++ 2015-2022 Redistributable present ({vc140_1}).",
+            "install_hint": "",
+        }
+    hint = (
+        "Install Microsoft Visual C++ 2015-2022 Redistributable (x64): "
+        "https://aka.ms/vs/17/release/vc_redist.x64.exe "
+        "(or `winget install Microsoft.VCRedist.2015+.x64`)"
+    )
+    missing = [str(p) for p in (vc140, vc140_1) if not p.is_file()]
+    return {
+        "status": "missing",
+        "dll_path": str(vc140_1),
+        "detail": (
+            f"Missing Microsoft Visual C++ Redistributable runtime DLL(s): {', '.join(missing)}; "
+            "ONNX Runtime CUDA/DirectML and PyTorch native extensions may fail to load."
+        ),
+        "install_hint": hint,
     }
 
 
@@ -554,6 +597,7 @@ def collect_runtime_diagnostics(
     gpu = _collect_gpu_status()
     memory = _collect_memory_status()
     ffmpeg = _collect_ffmpeg_status()
+    vc_redist = _collect_windows_vc_redist_status()
     models = _collect_models_status(
         root,
         data,
@@ -596,6 +640,8 @@ def collect_runtime_diagnostics(
         )
     if gpu["status"] == "warning":
         warnings.append(str(gpu["detail"]))
+    if vc_redist["status"] == "missing":
+        warnings.append(str(vc_redist["detail"]))
     missing_core = [m["name"] for m in models[:3] if m["status"] != "ready"]
     if missing_core:
         warnings.append(
@@ -633,6 +679,7 @@ def collect_runtime_diagnostics(
         "gpu": gpu,
         "memory": memory,
         "ffmpeg": ffmpeg,
+        "vc_redist": vc_redist,
         "models": models,
         "diffsinger": _collect_diffsinger_status(data),
         "setup_commands": setup_commands,

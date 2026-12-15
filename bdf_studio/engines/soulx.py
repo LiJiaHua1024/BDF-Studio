@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -716,6 +717,31 @@ class SoulXSingerEngine:
             self.vram.register_eviction_hook("soulx-singer", lambda: self._evict_if_mode("svs"))
             self.vram.register_eviction_hook("soulx-singer-svc", lambda: self._evict_if_mode("svc"))
 
+    def _warm_resident_gb(self, mode: str) -> float:
+        """Return already-reserved SoulX VRAM when the warm worker already holds this model."""
+        if not self._should_use_warm_worker():
+            return 0.0
+        if self._worker.is_alive() and self._worker.current_mode == mode:
+            return 5.5
+        return 0.0
+
+    def _acquire_vram(self, family: str, estimated_gb: float, warm_mode: str):
+        resident_gb = self._warm_resident_gb(warm_mode)
+        if resident_gb > 0.0:
+            try:
+                sig = inspect.signature(self.vram.acquire)
+                if "already_resident_gb" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                ):
+                    return self.vram.acquire(
+                        family,
+                        estimated_gb=estimated_gb,
+                        already_resident_gb=resident_gb,
+                    )
+            except (TypeError, ValueError):
+                pass
+        return self.vram.acquire(family, estimated_gb=estimated_gb)
+
     def _evict_if_mode(self, mode: str) -> None:
         if self._worker.current_mode in {mode, None}:
             self._worker.unload()
@@ -830,7 +856,7 @@ class SoulXSingerEngine:
             target_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
             if progress:
                 progress(0.08, "waiting for SoulX-Singer VRAM slot")
-            with self.vram.acquire("soulx-singer", estimated_gb=5.5):
+            with self._acquire_vram("soulx-singer", 5.5, "svs"):
                 prompt_meta = self.preprocess_reference(effective_reference, tmpdir / "prompt", _metadata_language_for_track(track), cancellation, progress)
                 if progress:
                     progress(0.28, "preparing SoulX-Singer inference")
@@ -945,7 +971,7 @@ class SoulXSingerEngine:
             tmpdir = Path(tmp)
             if progress:
                 progress(0.08, "waiting for SoulX-Singer-SVC VRAM slot")
-            with self.vram.acquire("soulx-singer-svc", estimated_gb=5.5):
+            with self._acquire_vram("soulx-singer-svc", 5.5, "svc"):
                 if progress:
                     progress(0.12, "extracting reference-voice F0")
                 prompt_f0 = self._extract_f0_with_preprocess(effective_reference, tmpdir / "prompt", cancellation)

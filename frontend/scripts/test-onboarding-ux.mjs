@@ -13,6 +13,8 @@ execFileSync(process.execPath, [
   new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
   'src/vocalGuidePreview.ts',
   'src/hooks/useDismissibleLayer.ts',
+  'src/i18n/index.tsx',
+  '--jsx', 'react-jsx',
   '--outDir', outDir,
   '--module', 'commonjs',
   '--target', 'es2020',
@@ -22,6 +24,8 @@ execFileSync(process.execPath, [
 
 const {
   activeVocalGuideNotes,
+  noteHasSingableContent,
+  trackHasSingableNotes,
   vocalTrackUsesGuidePreview,
   preferredDefaultVoiceForTrack,
   classifyRenderFailure,
@@ -30,6 +34,12 @@ const {
 const {
   shouldDismissOnTarget,
 } = require(join(outDir, 'hooks', 'useDismissibleLayer.js'))
+
+const {
+  UI_LOCALE_STORAGE_KEY,
+  normalizeLocaleToken,
+  resolveInitialLocale,
+} = require(join(outDir, 'i18n', 'index.js'))
 
 function makeVocalTrack(overrides = {}) {
   return {
@@ -71,6 +81,15 @@ test('activeVocalGuideNotes skips disabled vocal_clips and sorts chronologically
   assert.equal(vocalTrackUsesGuidePreview(track, 0), true)
   assert.equal(vocalTrackUsesGuidePreview(track, 1), false)
   assert.equal(vocalTrackUsesGuidePreview({ ...track, type: 'midi' }, 0), false)
+  assert.equal(trackHasSingableNotes(track), true)
+  const blankTrack = makeVocalTrack({
+    notes: [
+      { id: 'b1', start_ticks: 0, duration_ticks: 480, pitch: 60, lyric: '', velocity: 90 },
+      { id: 'b2', start_ticks: 480, duration_ticks: 480, pitch: 62, lyric: '-', velocity: 90 },
+    ],
+  })
+  assert.equal(trackHasSingableNotes(blankTrack), false)
+  assert.equal(noteHasSingableContent({ lyric: '', phonemes: [{ symbol: 'la', duration_ms: 200, is_vowel: true }] }), true)
 })
 
 test('preferredDefaultVoiceForTrack picks matching bundled premade voice', () => {
@@ -97,6 +116,10 @@ test('classifyRenderFailure distinguishes missing engines, ffmpeg, and generic e
     'open_setup',
   )
   assert.equal(
+    classifyRenderFailure('vocal render requires at least one note with lyrics or phonemes').kind,
+    'blank_vocal_lyrics',
+  )
+  assert.equal(
     classifyRenderFailure('unexpected CUDA OOM error').actionKind,
     'open_jobs',
   )
@@ -118,4 +141,39 @@ test('shouldDismissOnTarget respects container boundaries and DawSelect/modal po
   assert.equal(shouldDismissOnTarget(portalOption, [container]), false)
   assert.equal(shouldDismissOnTarget(modalNode, [container]), false)
   assert.equal(shouldDismissOnTarget(outsideCanvas, [container]), true)
+})
+
+test('resolveInitialLocale prioritizes query/storage and auto-detects navigator language', () => {
+  assert.equal(normalizeLocaleToken('zh-Hans-CN'), 'zh-CN')
+  assert.equal(normalizeLocaleToken('zh-SG'), 'zh-CN')
+  assert.equal(normalizeLocaleToken('zh_CN'), 'zh-CN')
+  assert.equal(normalizeLocaleToken('en-GB'), 'en')
+
+  const originalWindow = globalThis.window
+  const makeWindow = (search, stored, nav) => {
+    const store = new Map(stored ? [[UI_LOCALE_STORAGE_KEY, stored]] : [])
+    return {
+      location: { search },
+      localStorage: { getItem: key => store.get(key) ?? null },
+      navigator: nav,
+    }
+  }
+  try {
+    globalThis.window = makeWindow('', null, { languages: ['zh-Hans-CN', 'en-US'], language: 'en-US' })
+    assert.equal(resolveInitialLocale(), 'zh-CN')
+
+    globalThis.window = makeWindow('', null, { languages: ['en-GB', 'zh-CN'], language: 'zh-CN' })
+    assert.equal(resolveInitialLocale(), 'en')
+
+    globalThis.window = makeWindow('', 'en', { languages: ['zh-CN'], language: 'zh-CN' })
+    assert.equal(resolveInitialLocale(), 'en')
+
+    globalThis.window = makeWindow('?lang=zh-CN', 'en', { languages: ['en-US'], language: 'en-US' })
+    assert.equal(resolveInitialLocale(), 'zh-CN')
+
+    globalThis.window = makeWindow('', null, { language: 'fr-FR' })
+    assert.equal(resolveInitialLocale(), 'en')
+  } finally {
+    globalThis.window = originalWindow
+  }
 })

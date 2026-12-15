@@ -38,6 +38,8 @@ interface Props {
   getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number }
   audioInputDevices?: MediaDeviceInfo[]
   midiInputDevices?: { id: string; name: string }[]
+  midiAccessState?: 'idle' | 'connecting' | 'connected' | 'denied'
+  onConnectMidi?(): void
   audioInputForTrack?(trackId: string): string
   audioInputChannelForTrack?(trackId: string): number
   onAudioInputChange?(trackId: string, deviceId: string): void
@@ -2180,6 +2182,22 @@ export default function MixerPanel(props: Props) {
                 )}
                 {(track.type === 'vocal' || track.type === 'midi' || track.type === 'ai_instrument') && (
                   <div className="mixer-input-inline midi-input" title={t('MIDI input source')}>
+                    {typeof navigator !== 'undefined' && Boolean((navigator as any).requestMIDIAccess) && props.midiAccessState !== 'connected' && (
+                      <button
+                        type="button"
+                        data-testid="mixer-midi-connect-button"
+                        className="mixer-midi-connect-button"
+                        disabled={props.midiAccessState === 'connecting'}
+                        title={t('Connect MIDI devices')}
+                        onClick={() => props.onConnectMidi?.()}
+                      >
+                        {props.midiAccessState === 'connecting'
+                          ? t('Connecting MIDI…')
+                          : props.midiAccessState === 'denied'
+                            ? t('MIDI permission denied')
+                            : t('Connect MIDI')}
+                      </button>
+                    )}
                     <DawSelect
                       compact
                       ariaLabel={t('{name} MIDI input device', { name: track.name })}

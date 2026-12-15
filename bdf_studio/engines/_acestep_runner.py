@@ -10,6 +10,89 @@ from pathlib import Path
 from typing import Any
 
 BASE_MODEL_TASKS = frozenset({"lego", "extract", "complete"})
+_VALID_ACESTEP_DTYPES = frozenset({"float32", "float16", "bfloat16"})
+
+
+def resolve_runner_cuda_dtype(device: str) -> str | None:
+    """Resolve an explicit or pre-Ampere-safe CUDA dtype inside the ACE-Step subprocess."""
+    raw = str(os.environ.get("ACESTEP_DTYPE") or "").strip().lower()
+    if raw in _VALID_ACESTEP_DTYPES:
+        return raw
+    if device not in {"auto", "cuda"}:
+        return None
+    try:
+        import torch
+
+        if torch.cuda.is_available() and torch.cuda.get_device_capability(0)[0] < 8:
+            os.environ["ACESTEP_DTYPE"] = "float32"
+            return "float32"
+    except Exception:
+        return None
+    return None
+
+
+def enforce_handler_dtype(
+    dit_handler: Any,
+    forced_dtype_name: str | None,
+    *,
+    cast_modules: bool = True,
+) -> bool:
+    """Ensure upstream ACE-Step DiT, VAE, and conditioning latents honor ``forced_dtype_name``.
+
+    Upstream ``InitServiceOrchestratorMixin`` ignores ``ACESTEP_DTYPE`` unless patched, and
+    ``MemoryUtilsMixin._get_vae_dtype`` still hardcodes ``torch.float16`` on pre-Ampere GPUs.
+    Enforcing the resolved dtype directly on the handler prevents silent fp16 corruption/NaNs.
+    """
+    normalized = str(forced_dtype_name or "").strip().lower()
+    if normalized not in _VALID_ACESTEP_DTYPES:
+        return False
+    import torch
+
+    dtype_map = {
+        "float32": torch.float32,
+        "float16": torch.float16,
+        "bfloat16": torch.bfloat16,
+    }
+    target_dtype = dtype_map[normalized]
+
+    def _forced_vae_dtype(device: str | None = None, _dt: torch.dtype = target_dtype) -> torch.dtype:
+        if device == "cpu" and _dt != torch.float32:
+            return torch.float32
+        return _dt
+
+    dit_handler._get_vae_dtype = _forced_vae_dtype
+    if not cast_modules:
+        return True
+
+    changed = getattr(dit_handler, "dtype", None) != target_dtype
+    dit_handler.dtype = target_dtype
+
+    for attr in ("model", "vae", "text_encoder"):
+        module = getattr(dit_handler, attr, None)
+        if module is None or not hasattr(module, "to"):
+            continue
+        params = module.parameters() if hasattr(module, "parameters") else ()
+        first_param = next(iter(params), None)
+        if first_param is None or (first_param.is_floating_point() and first_param.dtype != target_dtype):
+            module.to(dtype=target_dtype)
+            changed = True
+
+    silence_latent = getattr(dit_handler, "silence_latent", None)
+    if (
+        silence_latent is not None
+        and hasattr(silence_latent, "to")
+        and getattr(silence_latent, "dtype", None) != target_dtype
+    ):
+        dit_handler.silence_latent = silence_latent.to(dtype=target_dtype)
+        changed = True
+
+    if changed:
+        print(
+            f"[bdf_studio._acestep_runner] Enforced ACE-Step dtype={target_dtype} (DiT + VAE)",
+            file=sys.stderr,
+            flush=True,
+        )
+    return True
 
 
 def resolve_model_config_path(
@@ -78,6 +161,8 @@ def main(argv: list[str] | None = None) -> int:
     available = list(dit_handler.get_available_acestep_v15_models() or [])
     model_config = resolve_model_config_path(task_type, available, cfg.get("config_path"))
     device = str(cfg.get("device") or "auto")
+    forced_dtype = resolve_runner_cuda_dtype(device)
+    enforce_handler_dtype(dit_handler, forced_dtype, cast_modules=False)
     if cfg.get("use_flash_attention") is not None:
         use_flash_attention = bool(cfg["use_flash_attention"])
     else:
@@ -98,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(init_result, tuple) and len(init_result) >= 2 and not init_result[1]:
         print(f"ACE-Step initialization failed: {init_result[0]}", file=sys.stderr)
         return 1
+    enforce_handler_dtype(dit_handler, forced_dtype, cast_modules=True)
 
     params = build_generation_params(cfg, GenerationParams, TASK_INSTRUCTIONS)
     gen_config = build_generation_config(cfg, GenerationConfig)

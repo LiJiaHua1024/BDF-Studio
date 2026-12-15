@@ -415,3 +415,86 @@ def test_flash_cli_and_mcp_roundtrip(fake_flash, capsys):
         )
     )
     assert mcp_gen["track"]["type"] == "accompaniment"
+
+
+def test_flash_windows_hint_parallel_discovery_and_non_vocal_cover(tmp_path, monkeypatch):
+    import bdf_studio.engines.acemusic_flash as flash_mod
+    from bdf_studio.engines.acemusic_flash import windows_flash_start_hint
+
+    hint = windows_flash_start_hint()
+    assert "VLLM_DISABLE_COMPILE_CACHE" in hint
+    assert "VLLM_CACHE_ROOT" in hint
+    assert "TORCHINDUCTOR_CACHE_DIR" in hint
+
+    monkeypatch.setattr(flash_mod, "is_windows", lambda: True)
+    monkeypatch.setenv("BDF_STUDIO_ACEMUSIC_URL", "")
+    monkeypatch.setattr(flash_mod, "_is_acemusic_identity", lambda client, url: None)
+    offline_client = AceMusicFlashClient()
+    st = offline_client.status(force=True)
+    assert st["available"] is False
+    assert "VLLM_CACHE_ROOT" in st["windows_start_hint"]
+    assert "VLLM_CACHE_ROOT" in st["error"]
+    with pytest.raises(Exception, match="TORCHINDUCTOR_CACHE_DIR"):
+        offline_client._require_base_url()
+
+    # Parallel discovery must deterministically return the lowest matching port.
+    monkeypatch.setattr(
+        flash_mod,
+        "_is_acemusic_identity",
+        lambda client, url: {"service": "acemusic"} if url.endswith((":23770", ":23767")) else None,
+    )
+    assert offline_client.discover(force=True) == "http://127.0.0.1:23767"
+
+
+def test_flash_cover_accepts_non_vocal_audio_track_and_names_flash_lanes(fake_flash):
+    from bdf_studio.core.models import AudioClip
+    from bdf_studio.server.render_service import resolve_vocal2bgm_source
+
+    _daemon, store, service, _vram, tmp_path = fake_flash
+    proj = Project(title="Accomp Cover", bpm=120, ppq=480)
+    guitar_audio = proj.add_track(Track(name="Guitar Audio", type=TrackType.AUDIO))
+    src_wav = tmp_path / "guitar.wav"
+    src_wav.write_bytes(_make_wav_bytes(0.6))
+    guitar_clip = AudioClip(path=str(src_wav), start_ticks=0, duration_ticks=960)
+    guitar_audio.clips.append(guitar_clip)
+    store.save(proj)
+
+    rest = TestClient(server_app.app)
+    res_cover = rest.post(
+        f"/api/projects/{proj.id}/render/cover",
+        json={
+            "track_id": guitar_audio.id,
+            "caption": "Synthwave remix",
+            "music_backend": "flash",
+        },
+    )
+    assert res_cover.status_code == 200, res_cover.text
+    cover_job_id = res_cover.json()["id"]
+    completed_cover = asyncio.run(service.run_music_generation(cover_job_id, res_cover.json()["source_audio"], "Synthwave remix"))
+    assert completed_cover.status == "completed"
+    updated = store.get(proj.id)
+    cover_tracks = [t for t in updated.tracks if t.created_by_job_id == cover_job_id]
+    assert len(cover_tracks) == 1
+    assert cover_tracks[0].name == "Flash Cover"
+    assert cover_tracks[0].clips[0].label == "Flash cover"
+
+    t2m_job = service.create_job(proj.id, RenderMode.TEXT2MUSIC, caption="Ambient pad", duration_seconds=1.0, music_backend="flash")
+    completed_t2m = asyncio.run(service.run_music_generation(t2m_job.id, None, "Ambient pad"))
+    assert completed_t2m.status == "completed"
+    bgm_tracks = [t for t in store.get(proj.id).tracks if t.created_by_job_id == t2m_job.id]
+    assert len(bgm_tracks) == 1
+    assert bgm_tracks[0].name == "Flash BGM"
+
+    # Also confirm TrackType.ACCOMPANIMENT resolves cleanly when allow_any_track_audio=True.
+    accomp_proj = Project(title="Bed Cover", bpm=120, ppq=480)
+    accomp_track = accomp_proj.add_track(Track(name="Drum Bed", type=TrackType.ACCOMPANIMENT))
+    accomp_clip = AudioClip(path=str(src_wav), start_ticks=0, duration_ticks=960)
+    accomp_track.clips.append(accomp_clip)
+    resolved_src, *_rest = resolve_vocal2bgm_source(
+        accomp_proj,
+        None,
+        accomp_track.id,
+        None,
+        allow_any_track_audio=True,
+    )
+    assert resolved_src == str(src_wav)

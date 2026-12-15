@@ -453,6 +453,7 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'ACE-Step BGM/music engine is not installed — install the Full AI Suite in Setup.': '尚未安装 ACE-Step 伴奏/音乐引擎 — 请在「环境」面板安装完整 AI 套件。',
   'FFmpeg is missing — audio/vocal rendering needs FFmpeg installed.': '缺少 FFmpeg — 音视频与人声处理需要先安装 FFmpeg。',
   'Vocal track has no notes in any active clip — draw notes in the piano roll first.': '当前人声轨里还没有可演唱的音符 — 请先在下方钢琴卷帘里画出音符。',
+  'Vocal track notes have no lyrics yet — add lyrics or phonemes before AI rendering.': '当前人声轨音符还没有填写歌词或音素 — 请先补充歌词后再触发 AI 渲染。',
   'Render job failed: {error}': '渲染任务失败：{error}',
   'Install or render completed; press Play to hear AI vocals.': '处理已完成，按空格或点击播放即可试听。',
   'Pop out Video Monitor window': '独立窗口打开视频监视器',

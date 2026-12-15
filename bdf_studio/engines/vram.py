@@ -115,6 +115,23 @@ class VRAMManager:
         self._active: VRAMReservation | None = None
         self._last_engine: str | None = None
         self._eviction_hooks: dict[str, Callable[[], None]] = {}
+        self._external_vram_hints: dict[str, Callable[[], tuple[float, str]]] = {}
+
+    def register_external_vram_hint(
+        self,
+        name: str,
+        provider: Callable[[], tuple[float, str]],
+    ) -> None:
+        key = str(name or "").strip()
+        if not key:
+            raise ValueError("external VRAM hint name must not be empty")
+        with self._lock:
+            self._external_vram_hints[key] = provider
+
+    def unregister_external_vram_hint(self, name: str) -> None:
+        key = str(name or "").strip()
+        with self._lock:
+            self._external_vram_hints.pop(key, None)
 
     def register_eviction_hook(self, engine_family: str, callback: Callable[[], None]) -> None:
         key = str(engine_family or "").strip()
@@ -166,7 +183,13 @@ class VRAMManager:
         return self.budget_gb
 
     @contextmanager
-    def acquire(self, engine: str, estimated_gb: float) -> Iterator[VRAMReservation]:
+    def acquire(
+        self,
+        engine: str,
+        estimated_gb: float,
+        *,
+        already_resident_gb: float = 0.0,
+    ) -> Iterator[VRAMReservation]:
         """Reserve the GPU stage locally and across cooperating OpenACE processes.
 
         The lock is intentionally held for the whole engine subprocess lifetime. Waiting is
@@ -177,6 +200,7 @@ class VRAMManager:
             raise RuntimeError(
                 f"{engine} requires {estimated_gb:.1f}GB, above configured {self.budget_gb:.1f}GB budget"
             )
+        effective_need_gb = max(0.0, float(estimated_gb) - max(0.0, float(already_resident_gb or 0.0)))
         while True:
             with self._lock:
                 if self._active is None:
@@ -196,10 +220,26 @@ class VRAMManager:
             self.available_gb()
             handle = lock_path.open("a+b")
             _acquire_file_lock(handle)
-            if estimated_gb > self.available_gb() + 0.25:
+            avail = self.available_gb()
+            if effective_need_gb > avail + 0.25:
+                hint_notes: list[str] = []
+                with self._lock:
+                    providers = list(self._external_vram_hints.items())
+                for _hint_name, provider in providers:
+                    try:
+                        used_gb, desc = provider()
+                    except Exception:
+                        continue
+                    if float(used_gb or 0.0) > 0.0 and str(desc or "").strip():
+                        hint_notes.append(f"{str(desc).strip()} (~{float(used_gb):.1f}GB)")
+                suffix = (
+                    f" (detected external VRAM consumer: {', '.join(hint_notes)}; stop it or free VRAM and retry)"
+                    if hint_notes
+                    else ""
+                )
                 raise RuntimeError(
-                    f"insufficient free VRAM for {engine}: need {estimated_gb:.1f}GB, "
-                    f"available {self.available_gb():.1f}GB"
+                    f"insufficient free VRAM for {engine}: need {effective_need_gb:.1f}GB, "
+                    f"available {avail:.1f}GB{suffix}"
                 )
             yield reservation
         finally:

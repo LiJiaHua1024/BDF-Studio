@@ -255,7 +255,7 @@ def export_ustx(project: Project, output_path: Path) -> Path:
         voice_parts.append(
             {
                 "name": track.name,
-                "comment": f"OpenACE voice_id: {track.voice_id}",
+                "comment": f"BDF Studio voice_id: {track.voice_id} | lang={track.language} | engine={track.vocal_engine}",
                 "track_no": index,
                 "position": 0,
                 "duration": _part_duration(project, max_end, tick_scale),

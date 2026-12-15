@@ -732,3 +732,74 @@ def test_diffsinger_rest_cli_diagnostics_and_mcp_integration(tmp_path, monkeypat
         check=True,
     )
     assert "voicebanks" in json.loads(cli_out.stdout)
+
+
+def test_diffsinger_archive_import_preserves_filename_and_generic_fallback(tmp_path):
+    import io
+    import zipfile
+
+    from bdf_studio.core.diffsinger_library import DiffSingerLibrary
+
+    lib = DiffSingerLibrary(data_dir=tmp_path / "data")
+
+    def make_zip(char_name: str, nested_folder: str | None = None) -> bytes:
+        buf = io.BytesIO()
+        prefix = f"{nested_folder}/" if nested_folder else ""
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(f"{prefix}character.txt", f"name={char_name}\n")
+            zf.writestr(
+                f"{prefix}dsconfig.yaml",
+                "acoustic: acoustic.onnx\nphonemes: phonemes.txt\nsample_rate: 44100\nhop_size: 512\nnum_mel_bins: 128\n",
+            )
+            zf.writestr(f"{prefix}phonemes.txt", "a\nSP\nAP\n")
+            zf.writestr(f"{prefix}acoustic.onnx", "stub")
+        return buf.getvalue()
+
+    res_named = lib.import_archive_bytes("MySinger_v2.zip", make_zip("Sakura"))
+    assert Path(res_named["install_dir"]).name == "MySinger_v2"
+
+    # Generic upload/package names must fall back to character.txt or inner folder, never 'upload'
+    res_generic = lib.import_archive_bytes("package.zip", make_zip("CHiAKi_Lite", nested_folder="inner"))
+    assert Path(res_generic["install_dir"]).name == "CHiAKi_Lite"
+    assert "upload" not in Path(res_generic["install_dir"]).name.lower()
+
+
+def test_diffsinger_detects_silent_cuda_cpu_fallback_and_cached_status_probe(tmp_path, monkeypatch):
+    from pathlib import Path as _Path
+
+    import bdf_studio.engines.diffsinger as ds_mod
+    from bdf_studio.core.diffsinger_library import DiffSingerLibrary
+    from bdf_studio.engines.diffsinger import DiffSingerEngine
+
+    lib = DiffSingerLibrary(data_dir=tmp_path / "data")
+    engine = DiffSingerEngine(lib)
+    monkeypatch.setattr(ds_mod.ort, "get_available_providers", lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"])
+
+    class SilentFallbackSession:
+        def get_providers(self):
+            return ["CPUExecutionProvider"]
+
+    probe_calls = []
+
+    def fake_inference_session(model_or_bytes, **kwargs):
+        probe_calls.append(type(model_or_bytes))
+        return SilentFallbackSession()
+
+    monkeypatch.setattr(ds_mod.ort, "InferenceSession", fake_inference_session)
+    st1 = engine.status()
+    st2 = engine.status()
+    assert len(probe_calls) == 1  # cached until unload()
+    assert st1["gpu_accelerated"] is False
+    assert st1["active_provider"] == "CPUExecutionProvider"
+    assert "CUDAExecutionProvider unavailable at runtime" in st1["last_fallback_reason"]
+    assert st2["providers"] == ["CPUExecutionProvider"]
+
+    # After unload(), probe state resets and _get_session also detects silent fallback cleanly.
+    engine.unload()
+    onnx_file = tmp_path / "dummy.onnx"
+    onnx_file.write_bytes(b"stub")
+    sess = engine._get_session(_Path(onnx_file))
+    assert isinstance(sess, SilentFallbackSession)
+    st3 = engine.status()
+    assert st3["gpu_accelerated"] is False
+    assert "CUDAExecutionProvider unavailable at runtime" in st3["last_fallback_reason"]

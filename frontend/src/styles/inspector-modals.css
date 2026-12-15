@@ -1488,10 +1488,56 @@
   flex-wrap: wrap;
 }
 
+.enhancer-place-new-track-primary {
+  border-color: rgba(0, 200, 255, 0.55);
+  background: rgba(0, 200, 255, 0.16);
+}
+
 .enhancer-place-replace {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+.enhancer-replace-confirm-banner {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 168, 76, 0.45);
+  background: rgba(255, 168, 76, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.enhancer-replace-confirm-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #ffd79e;
+}
+
+.enhancer-replace-confirm-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.enhancer-place-replace-confirm {
+  border-color: rgba(255, 140, 92, 0.6);
+  background: rgba(255, 110, 74, 0.22);
+}
+
+.enhancer-place-replace-cancel {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 11px;
+  cursor: pointer;
 }
 
 @media (max-width: 560px) {

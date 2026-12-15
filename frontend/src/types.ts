@@ -776,6 +776,18 @@ export interface RenderJob {
   enhance_key_source?: string
   enhance_bpm?: number
   enhance_adopted_clip_id?: string | null
+  enhance_placement?: 'new_track' | 'replace' | ''
+  enhance_source_snapshot?: {
+    range_start_ticks?: number
+    range_end_ticks?: number
+    audio_clip_ids?: string[]
+    midi_clip_ids?: string[]
+    chord_clip_ids?: string[]
+    vocal_notes?: Record<string, string[]>
+    video_audio?: boolean
+    frozen_track_ids?: string[]
+    chord_looped_clip_ids?: string[]
+  }
   music_backend?: 'auto' | 'acestep' | 'flash'
   auto_extract_vocal_midi?: boolean
   expression_mode?: string

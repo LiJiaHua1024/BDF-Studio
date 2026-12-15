@@ -46,6 +46,13 @@ HEAD_FRAMES = 8
 TAIL_FRAMES = 8
 _LN10 = 2.302585092994046
 _LOG10E = 0.4342944819032518
+# Minimal valid ONNX IRv8 (opset 13) Identity(x)->y graph used to verify whether
+# CUDA/DirectML execution providers initialize cleanly before model load.
+_IDENTITY_PROBE_ONNX = (
+    b"\x08\x08B\x02\x10\r:;\n\x10\n\x01x\x12\x01y\"\x08Identity\x12\x05probe"
+    b"Z\x0f\n\x01x\x12\n\n\x08\x08\x01\x12\x04\n\x02\x08\x01"
+    b"b\x0f\n\x01y\x12\n\n\x08\x08\x01\x12\x04\n\x02\x08\x01"
+)
 
 
 @dataclass
@@ -222,7 +229,35 @@ class DiffSingerEngine:
         self._last_fallback_reason = ""
         self._failed_gpu_provider = ""
         self._active_providers: tuple[str, ...] = ()
+        self._probed_providers: tuple[str, ...] | None = None
         self.vram.register_eviction_hook("diffsinger", self.unload)
+
+    def _probe_provider_runtime(self, providers: tuple[str, ...]) -> None:
+        self._probed_providers = providers
+        if not providers or providers[0] == "CPUExecutionProvider":
+            return
+        try:
+            opts = self._make_session_options(providers[0])
+            session = ort.InferenceSession(_IDENTITY_PROBE_ONNX, sess_options=opts, providers=list(providers))
+        except (TypeError, AttributeError):
+            # Path-only fake InferenceSession stubs in tests do not accept raw bytes.
+            return
+        except Exception as exc:
+            logger.warning("DiffSinger %s runtime probe failed (%s); falling back to CPUExecutionProvider", providers[0], exc)
+            self._failed_gpu_provider = providers[0]
+            self._active_providers = ("CPUExecutionProvider",)
+            self._last_fallback_reason = f"{providers[0]} failed runtime probe: {exc}"
+            return
+        actual = tuple(session.get_providers()) if hasattr(session, "get_providers") else tuple(providers)
+        if providers[0] not in actual:
+            self._active_providers = actual or ("CPUExecutionProvider",)
+            reason = (
+                f"{providers[0]} unavailable at runtime (active: {', '.join(self._active_providers)}); "
+                "check CUDA/cuDNN runtime libraries or DirectML"
+            )
+            logger.warning("DiffSinger %s; falling back cleanly to %s", reason, self._active_providers)
+            self._failed_gpu_provider = providers[0]
+            self._last_fallback_reason = reason
 
     def _providers(self) -> tuple[str, ...]:
         if self.force_cpu or env_get("BDF_STUDIO_DIFFSINGER_CPU") == "1":
@@ -278,8 +313,20 @@ class DiffSingerEngine:
             opts = self._make_session_options(providers[0])
             try:
                 session = ort.InferenceSession(str(resolved), sess_options=opts, providers=list(providers))
-                if providers[0] != "CPUExecutionProvider":
-                    self._last_fallback_reason = ""
+                actual_providers = tuple(session.get_providers()) if hasattr(session, "get_providers") else tuple(providers)
+                if providers[0] != "CPUExecutionProvider" and providers[0] not in actual_providers:
+                    used_providers = actual_providers or ("CPUExecutionProvider",)
+                    reason = (
+                        f"{providers[0]} unavailable at runtime (active: {', '.join(used_providers)}); "
+                        "check CUDA/cuDNN runtime libraries or DirectML"
+                    )
+                    logger.warning("DiffSinger %s; falling back cleanly to %s", reason, used_providers)
+                    self._failed_gpu_provider = providers[0]
+                    self._last_fallback_reason = reason
+                else:
+                    used_providers = actual_providers or tuple(providers)
+                    if used_providers[0] != "CPUExecutionProvider":
+                        self._last_fallback_reason = ""
             except Exception as gpu_exc:
                 if providers == ("CPUExecutionProvider",):
                     raise
@@ -303,6 +350,8 @@ class DiffSingerEngine:
             count = len(self._sessions)
             self._sessions.clear()
             self._failed_gpu_provider = ""
+            self._active_providers = ()
+            self._probed_providers = None
         if count:
             gc.collect()
         return count
@@ -310,6 +359,15 @@ class DiffSingerEngine:
     def status(self) -> dict[str, Any]:
         with self._lock:
             providers = self._providers()
+            if (
+                not self._sessions
+                and not self._failed_gpu_provider
+                and providers
+                and providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider"}
+                and self._probed_providers != providers
+            ):
+                self._probe_provider_runtime(providers)
+                providers = self._providers()
             active = self._active_providers or providers
             loaded = [Path(k).name for k in self._sessions]
             available = list(ort.get_available_providers())

@@ -362,3 +362,83 @@ def test_generation_reserves_physically_measured_t4_cuda_memory(tmp_path, monkey
     assert str(Path(acestep_module.__file__).resolve().parents[2]) in pythonpath_entries
     assert acquired == [("ace-step-1.5", ACESTEP_CUDA_ESTIMATED_GB)]
     assert ACESTEP_CUDA_ESTIMATED_GB >= 10.0
+
+
+def test_acestep_runner_pre_ampere_float32_resolution_and_handler_casting(monkeypatch):
+    import os
+    import sys
+    from types import SimpleNamespace
+
+    from bdf_studio.engines import _acestep_runner as runner
+
+    class _FakeParam:
+        def __init__(self, dtype: str):
+            self.dtype = dtype
+
+        def is_floating_point(self) -> bool:
+            return True
+
+    class _FakeModule:
+        def __init__(self, dtype: str):
+            self._param = _FakeParam(dtype)
+
+        def parameters(self):
+            return [self._param]
+
+        def to(self, *, dtype: str):
+            self._param.dtype = dtype
+            return self
+
+    class _FakeTensor:
+        def __init__(self, dtype: str):
+            self.dtype = dtype
+
+        def to(self, *, dtype: str):
+            return _FakeTensor(dtype)
+
+    cap_box = {"cap": (7, 5)}
+    fake_torch = SimpleNamespace(
+        float32="torch.float32",
+        float16="torch.float16",
+        bfloat16="torch.bfloat16",
+        cuda=SimpleNamespace(
+            is_available=lambda: True,
+            get_device_capability=lambda idx=0: cap_box["cap"],
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    monkeypatch.delenv("ACESTEP_DTYPE", raising=False)
+    assert runner.resolve_runner_cuda_dtype("cuda") == "float32"
+    assert os.environ.get("ACESTEP_DTYPE") == "float32"
+
+    # Explicit override wins on any hardware.
+    monkeypatch.setenv("ACESTEP_DTYPE", "float16")
+    assert runner.resolve_runner_cuda_dtype("cuda") == "float16"
+
+    # Ampere+ does not force float32 when ACESTEP_DTYPE is unset.
+    monkeypatch.delenv("ACESTEP_DTYPE", raising=False)
+    cap_box["cap"] = (8, 6)
+    assert runner.resolve_runner_cuda_dtype("cuda") is None
+
+    # enforce_handler_dtype overrides _get_vae_dtype (even before module load) and casts modules to fp32.
+    pre_handler = SimpleNamespace(_get_vae_dtype=lambda device="cuda": fake_torch.float16)
+    assert runner.enforce_handler_dtype(pre_handler, "float32", cast_modules=False) is True
+    assert pre_handler._get_vae_dtype("cuda") == fake_torch.float32
+    assert pre_handler._get_vae_dtype("cpu") == fake_torch.float32
+
+    handler = SimpleNamespace(
+        dtype=fake_torch.float16,
+        _get_vae_dtype=lambda device="cuda": fake_torch.float16,
+        model=_FakeModule(fake_torch.float16),
+        vae=_FakeModule(fake_torch.float16),
+        text_encoder=_FakeModule(fake_torch.float16),
+        silence_latent=_FakeTensor(fake_torch.float16),
+    )
+    assert runner.enforce_handler_dtype(handler, "float32", cast_modules=True) is True
+    assert handler.dtype == fake_torch.float32
+    assert handler._get_vae_dtype("cuda") == fake_torch.float32
+    assert next(iter(handler.model.parameters())).dtype == fake_torch.float32
+    assert next(iter(handler.vae.parameters())).dtype == fake_torch.float32
+    assert next(iter(handler.text_encoder.parameters())).dtype == fake_torch.float32
+    assert handler.silence_latent.dtype == fake_torch.float32

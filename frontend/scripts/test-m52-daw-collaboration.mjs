@@ -94,3 +94,14 @@ test('handoff panel exposes copy/path/drag fallback and explicit hotfolder impor
   ]) assert.ok(panel.includes(pattern), `HandoffPanel missing ${pattern}`)
   assert.ok(packageJson.includes('test-m52-daw-collaboration.mjs'), 'package.json must run the M5.2 structural/pure test')
 })
+
+test('Web MIDI permission access is opt-in until user connects or already granted', () => {
+  const appSource = read('../src/App.tsx')
+  const transportSource = read('../src/components/TransportBar.tsx')
+  const mixerSource = read('../src/components/MixerPanel.tsx')
+
+  assert.ok(appSource.includes('midiConnectRequested'), 'App tracks explicit MIDI connect intent')
+  assert.ok(appSource.includes("permissions.query({ name: 'midi' })") || appSource.includes("permissions?.query"), 'App only probes permissions before explicit connect')
+  assert.ok(transportSource.includes('midi-connect-button'), 'Transport popover exposes explicit MIDI connect button')
+  assert.ok(mixerSource.includes('mixer-midi-connect-button'), 'Mixer strip exposes explicit MIDI connect button')
+})

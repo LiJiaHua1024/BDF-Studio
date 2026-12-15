@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -20,7 +21,12 @@ import soundfile as sf
 from bdf_studio.core.audio_editing import auto_analyze_long_clip_tempo
 from bdf_studio.core.audio_file_imports import probe_audio_file
 from bdf_studio.core.models import AudioClip, Project, RenderMode, Track, TrackType
-from bdf_studio.core.platform_utils import atomic_replace, env_get, sanitize_filename_component
+from bdf_studio.core.platform_utils import (
+    atomic_replace,
+    env_get,
+    is_windows,
+    sanitize_filename_component,
+)
 from bdf_studio.exporters.abc_score import project_to_abc
 
 DEFAULT_FLASH_HOST = "127.0.0.1"
@@ -43,6 +49,17 @@ class FlashUnavailableError(RuntimeError):
 
 class FlashRequestError(ValueError):
     """Raised when a Flash request violates upstream input bounds or is rejected with 4xx."""
+
+
+def windows_flash_start_hint() -> str:
+    """Return a PowerShell start command keeping vLLM/Inductor caches in short paths on Windows."""
+    return (
+        'Windows PowerShell short-cache workaround (avoids vLLM MAX_PATH errors): '
+        '$env:VLLM_DISABLE_COMPILE_CACHE="1"; '
+        '$env:VLLM_CACHE_ROOT="C:\\acemusic_cache\\vllm"; '
+        '$env:TORCHINDUCTOR_CACHE_DIR="C:\\acemusic_cache\\inductor"; '
+        'acemusic service start --staged'
+    )
 
 
 def _normalize_base_url(raw: str, *, allow_non_loopback: bool = False) -> str:
@@ -109,12 +126,21 @@ class AceMusicFlashClient:
                 if _is_acemusic_identity(client, self._cached_base_url) is not None:
                     return self._cached_base_url
 
-            for port in range(DEFAULT_FLASH_PORT_START, DEFAULT_FLASH_PORT_END + 1):
+            ports = list(range(DEFAULT_FLASH_PORT_START, DEFAULT_FLASH_PORT_END + 1))
+
+            def _probe(port: int) -> str | None:
                 candidate = f"http://{DEFAULT_FLASH_HOST}:{port}"
-                if _is_acemusic_identity(client, candidate) is not None:
-                    self._cached_base_url = candidate
-                    self._cached_at = time.monotonic()
-                    return candidate
+                with httpx.Client() as probe_client:
+                    if _is_acemusic_identity(probe_client, candidate) is not None:
+                        return candidate
+                return None
+
+            with ThreadPoolExecutor(max_workers=min(8, max(1, len(ports)))) as executor:
+                for hit in executor.map(_probe, ports):
+                    if hit is not None:
+                        self._cached_base_url = hit
+                        self._cached_at = time.monotonic()
+                        return hit
 
         self._cached_base_url = None
         return None
@@ -122,10 +148,13 @@ class AceMusicFlashClient:
     def _require_base_url(self) -> str:
         base_url = self.discover()
         if not base_url:
-            raise FlashUnavailableError(
+            msg = (
                 "Local ACE Music v1 Flash service was not detected on 127.0.0.1:23765–23784. "
                 f"Start `acemusic service start` (add `--staged` on 16 GB GPUs for Demucs headroom) or open the ACE Music app ({FLASH_RELEASES_URL})."
             )
+            if is_windows():
+                msg = f"{msg} {windows_flash_start_hint()}"
+            raise FlashUnavailableError(msg)
         return base_url
 
     def _request_json(
@@ -194,10 +223,13 @@ class AceMusicFlashClient:
             "error": "",
             "install_url": FLASH_RELEASES_URL,
             "license_notice": FLASH_LICENSE_NOTICE,
+            "windows_start_hint": windows_flash_start_hint() if is_windows() else "",
         }
         base_url = self.discover(force=force)
         if not base_url:
             base["error"] = "local acemusic service not running on 127.0.0.1:23765–23784 (use `acemusic service start --staged` on 16 GB GPUs)"
+            if is_windows():
+                base["error"] = f"{base['error']} — {windows_flash_start_hint()}"
             return base
 
         base["base_url"] = base_url

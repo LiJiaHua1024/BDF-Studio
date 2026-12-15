@@ -87,6 +87,8 @@ interface Props {
   recordingInputChannel?: number
   onAudioInputRefresh?(): void
   midiInputDevices?: { id: string; name: string }[]
+  midiAccessState?: 'idle' | 'connecting' | 'connected' | 'denied'
+  onConnectMidi?(): void
   midiClockEnabled?: boolean
   midiClockInputId?: string
   midiClockStatus?: MidiClockStatusSnapshot
@@ -1345,6 +1347,22 @@ export default function TransportBar(props: Props) {
                   <span>{t('drift {ms}ms', { ms: Math.round((midiClockState?.lastDriftSeconds || 0) * 1000) })}</span>
                 </div>
                 {!webMidiSupported && <p className="midi-clock-degraded">{t('Web MIDI is not available in this browser/host. MIDI Clock sync is disabled, but normal BDF Studio playback is unaffected.')}</p>}
+                {webMidiSupported && props.midiAccessState !== 'connected' && (
+                  <div className="midi-connect-row">
+                    <button
+                      type="button"
+                      data-testid="midi-connect-button"
+                      className="midi-connect-button"
+                      disabled={props.midiAccessState === 'connecting'}
+                      onClick={() => props.onConnectMidi?.()}
+                    >
+                      {props.midiAccessState === 'connecting' ? t('Connecting MIDI…') : t('Connect MIDI devices')}
+                    </button>
+                    {props.midiAccessState === 'denied' && (
+                      <span className="midi-clock-degraded">{t('MIDI permission denied')}</span>
+                    )}
+                  </div>
+                )}
                 {webMidiSupported && midiInputCount === 0 && <p className="midi-clock-degraded">{t('No MIDI inputs are currently visible. Connect or enable a clock source; normal BDF Studio playback remains unaffected.')}</p>}
                 <p>{t('BDF Studio follows MIDI Start/Continue/Stop, Song Position Pointer, and clock pulses. Project tempo data is never rewritten; long-term tempo differences are corrected by bounded seeks no more often than once every 1.2 seconds. Already-rendered audio is not time-stretched to the external tempo.')}</p>
               </div>

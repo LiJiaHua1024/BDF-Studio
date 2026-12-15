@@ -627,6 +627,27 @@ def _ensure_nltk_g2p_data_subprocess() -> None:
     run([sys.executable, "-c", code])
 
 
+def _check_windows_python_profile_compat(
+    profile: str,
+    install_deps: bool,
+    allow_py313: bool,
+    *,
+    win: bool | None = None,
+    version_info: tuple[int, ...] | None = None,
+) -> str | None:
+    """Block unsupported Windows Python 3.13+ full-suite wheel builds unless explicitly overridden."""
+    on_windows = is_windows() if win is None else bool(win)
+    ver = tuple(version_info) if version_info is not None else tuple(sys.version_info[:2])
+    if on_windows and profile == "full" and install_deps and not allow_py313 and ver >= (3, 13):
+        return (
+            f"Python {ver[0]}.{ver[1]} on Windows is not supported for `--profile full --install-deps` "
+            "(upstream ACE-Step dependencies such as nano-vllm lack prebuilt cp313 Windows wheels). "
+            "Use Python 3.11 or 3.12 (recommended), run `--profile vocal --install-deps` for SoulX-Singer + DiffSinger, "
+            "or pass `--allow-py313` to attempt source compilation anyway."
+        )
+    return None
+
+
 def _emit_step(index: int, total: int, message: str) -> None:
     print(f"[BDF_STUDIO_STEP {index}/{total}] {message}", flush=True)
 
@@ -642,6 +663,11 @@ def main() -> int:
     )
     parser.add_argument("--vocal-only", action="store_true", help="shortcut for --profile vocal")
     parser.add_argument("--install-deps", action="store_true", help="install upstream Python requirements")
+    parser.add_argument(
+        "--allow-py313",
+        action="store_true",
+        help="allow `--profile full --install-deps` on Windows Python 3.13+ (experimental source builds)",
+    )
     parser.add_argument("--hf-endpoint", default=os.environ.get("HF_ENDPOINT", ""), help="Hugging Face endpoint/mirror")
     parser.add_argument("--pypi-mirror", default=os.environ.get("PIP_INDEX_URL", ""))
     parser.add_argument(
@@ -653,6 +679,10 @@ def main() -> int:
     args = parser.parse_args()
 
     profile = "vocal" if (args.vocal_only or args.profile == "vocal") else "full"
+    compat_error = _check_windows_python_profile_compat(profile, args.install_deps, args.allow_py313)
+    if compat_error:
+        print(f"Error: {compat_error}", file=sys.stderr)
+        return 2
     total_steps = (4 if args.install_deps else 3) if profile == "vocal" else (7 if args.install_deps else 6)
     step = 0
 

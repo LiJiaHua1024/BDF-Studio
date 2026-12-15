@@ -651,6 +651,98 @@ def timed_phonemes(tokens: list[PhonemeToken], duration_ms: float) -> list[Phone
     return phonemes
 
 
+def build_timed_phonemes_from_symbols(
+    symbols: list[str],
+    duration_ms: float,
+    *,
+    offsets_ms: list[float | None] | None = None,
+    locked_flags: list[bool] | None = None,
+) -> list[Phoneme]:
+    """Build positive-duration Phoneme models from imported USTX/SVP phoneme symbols."""
+    cleaned = [str(symbol or "").strip() for symbol in symbols]
+    valid_indices = [idx for idx, sym in enumerate(cleaned) if sym]
+    if not valid_indices:
+        return []
+    syms = [cleaned[idx] for idx in valid_indices]
+    note_ms = max(20.0, float(duration_ms)) if math.isfinite(float(duration_ms)) else 250.0
+    raw_offsets = (
+        [offsets_ms[idx] if idx < len(offsets_ms) else None for idx in valid_indices]
+        if offsets_ms is not None
+        else [None] * len(syms)
+    )
+    raw_locked = (
+        [bool(locked_flags[idx]) if idx < len(locked_flags) else (raw_offsets[k] is not None) for k, idx in enumerate(valid_indices)]
+        if locked_flags is not None
+        else [offset is not None for offset in raw_offsets]
+    )
+    vowels = [_is_vowel(sym) for sym in syms]
+
+    if all(offset is None for offset in raw_offsets):
+        if any(vowels) and not any(sym.lower() == "la" for sym in syms):
+            tokens = [PhonemeToken(symbol=sym, is_vowel=is_v) for sym, is_v in zip(syms, vowels, strict=False)]
+            built = timed_phonemes(tokens, note_ms)
+            for phoneme, locked in zip(built, raw_locked, strict=False):
+                phoneme.locked = bool(locked)
+            return built
+        each = round(max(5.0, note_ms / len(syms)), 2)
+        return [
+            Phoneme(
+                symbol=sym,
+                start_ms=round(idx * each, 2),
+                duration_ms=each,
+                is_vowel=vowels[idx],
+                locked=raw_locked[idx],
+            )
+            for idx, sym in enumerate(syms)
+        ]
+
+    first_vowel = next((idx for idx, is_v in enumerate(vowels) if is_v), None)
+    starts: list[float] = []
+    n = len(syms)
+    for idx in range(n):
+        explicit = raw_offsets[idx]
+        prev = starts[-1] if starts else None
+        if explicit is not None and math.isfinite(float(explicit)):
+            val = float(explicit)
+            if prev is not None and val < prev + 5.0:
+                val = prev + 5.0
+            starts.append(val)
+            continue
+        next_idx = next((j for j in range(idx + 1, n) if raw_offsets[j] is not None and math.isfinite(float(raw_offsets[j]))), None)
+        next_val = float(raw_offsets[next_idx]) if next_idx is not None else None
+        if idx == first_vowel and (prev is None or prev <= -5.0) and (next_val is None or next_val >= 5.0):
+            starts.append(0.0)
+        elif prev is None:
+            if first_vowel is not None and idx < first_vowel and (next_val is None or next_val >= -15.0):
+                starts.append(-45.0)
+            else:
+                starts.append(0.0)
+        elif next_idx is not None and next_val is not None:
+            span = max(5.0 * (next_idx - idx + 1), next_val - prev)
+            starts.append(prev + span / (next_idx - idx + 1))
+        else:
+            remaining_end = max(prev + 20.0 * (n - idx), note_ms)
+            step = max(5.0, (remaining_end - prev) / (n - idx + 1))
+            starts.append(prev + step)
+
+    phonemes_out: list[Phoneme] = []
+    for idx, sym in enumerate(syms):
+        if idx + 1 < n:
+            dur = round(max(5.0, starts[idx + 1] - starts[idx]), 2)
+        else:
+            dur = round(max(20.0, note_ms - starts[idx]), 2)
+        phonemes_out.append(
+            Phoneme(
+                symbol=sym,
+                start_ms=round(starts[idx], 2),
+                duration_ms=dur,
+                is_vowel=vowels[idx],
+                locked=raw_locked[idx],
+            )
+        )
+    return phonemes_out
+
+
 def ensure_note_phonemes(
     note: Note,
     language: str,
