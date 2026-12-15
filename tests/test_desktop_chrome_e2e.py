@@ -322,7 +322,7 @@ def test_desktop_setup_update_hint_is_bilingual_and_nonblocking(tmp_path):
                 page.locator(".sys-update-check-btn").click()
                 page.wait_for_function("document.querySelector('.sys-update-card')?.textContent?.includes('0.3.0')", timeout=3000)
                 text = page.locator(".sys-update-card").inner_text()
-                assert "OpenACE 0.2.1" in text
+                assert "BDF Studio 0.2.1" in text
                 assert "发现新版本 0.3.0" in text
                 link = page.locator(".sys-update-card a", has_text="0.3.0")
                 assert link.get_attribute("href") == "https://github.com/LiJiaHua1024/OpenACE/releases/tag/v0.3.0"

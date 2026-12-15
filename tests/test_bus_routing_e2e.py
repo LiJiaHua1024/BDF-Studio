@@ -174,7 +174,7 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
             # add reverb and change its preset, verifying the durable project state.
             page.get_by_label("Reverb Bus bus insert effects", exact=True).click()
             page.wait_for_selector(".mixer-fx-drawer", timeout=3000)
-            page.get_by_title("Add Little Reverb", exact=True).click()
+            page.get_by_title("Add Studio Reverb", exact=True).click()
             wait_saved(
                 lambda item: any(effect.get("type") == "little_reverb" for effect in item["buses"][0].get("effects", [])),
                 "bus reverb insert",

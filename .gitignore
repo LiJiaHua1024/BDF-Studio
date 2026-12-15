@@ -33,3 +33,8 @@ artifacts/e2e_screenshots/arrangement_object_snap_qa/
 .DS_Store
 engines/midi-ddsp-venv/
 artifacts/e2e_screenshots/warp_cropped_coordinates_qa/
+src-tauri/target/
+src-tauri/resources/runtime/*
+!src-tauri/resources/runtime/.gitkeep
+dist_tauri/
+artifacts/e2e_screenshots/studio_smoke/

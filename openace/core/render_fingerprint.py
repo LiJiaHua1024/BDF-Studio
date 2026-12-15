@@ -69,6 +69,8 @@ def vocal_render_input_hash(project: Project, track: Track) -> str:
     automation = track.active_vocal_automation().model_dump(mode="json")
     automation.pop("volume", None)
     automation.pop("pan", None)
+    if not automation.get("gender"):
+        automation.pop("gender", None)
     # Missing and explicit null voicing both mean default voiced behavior. Omit the
     # key so legacy projects keep stable fingerprints and browser/server hashes agree.
     for lane_points in automation.values():

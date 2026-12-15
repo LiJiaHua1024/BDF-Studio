@@ -55,6 +55,10 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
             )
         except (OSError, subprocess.SubprocessError):
             pass
+        try:
+            process.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            pass
         if process.poll() is not None:
             return
     try:

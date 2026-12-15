@@ -501,7 +501,7 @@ export default function FlashScorePanel(props: Props) {
                   className="flash-abc-preview"
                   rows={5}
                   value={abcDraft}
-                  placeholder={t('ABC notation (L:1/16, chords, V: Vocal) exported from your OpenACE score…')}
+                  placeholder={t('ABC notation (L:1/16, chords, V: Vocal) exported from your BDF Studio score…')}
                   onChange={event => setAbcDraft(event.target.value)}
                 />
                 {abcMeta && (

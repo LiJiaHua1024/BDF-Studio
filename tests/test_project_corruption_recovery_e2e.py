@@ -63,7 +63,7 @@ def test_corrupt_project_file_is_visible_but_not_openable(tmp_path):
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base + "/?qa=project-corruption-recovery", wait_until="networkidle")
             page.wait_for_selector(".title-input", timeout=9000)
-            assert page.locator(".title-input").input_value() == "Untitled OpenACE Project"
+            assert page.locator(".title-input").input_value() == "Untitled BDF Studio Project"
             assert page.locator(".first-run-welcome").count() == 0, "a workspace with recoverable corrupt project data must not be treated as a first-time empty workspace"
 
             quick_values = page.locator("select.project-select option").evaluate_all("opts => opts.map(opt => opt.value)")
@@ -89,7 +89,7 @@ def test_corrupt_project_file_is_visible_but_not_openable(tmp_path):
                 arg=initial_project_id,
                 timeout=8000,
             )
-            assert page.locator(".title-input").input_value() == "Untitled OpenACE Project"
+            assert page.locator(".title-input").input_value() == "Untitled BDF Studio Project"
             assert page.locator(".project-manager-row.corrupt").count() == 1
             browser.close()
         results["console_errors"] = [error for error in errors if "/api/events" not in error and "favicon" not in error]

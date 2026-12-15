@@ -63,6 +63,9 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [flashBusy, setFlashBusy] = useState(false)
   const [soulxWorker, setSoulxWorker] = useState<SoulxWorkerStatus | null>(null)
   const [workerBusy, setWorkerBusy] = useState(false)
+  const [soundfontsInfo, setSoundfontsInfo] = useState<{ fluidsynth: any; catalog: import('../types').OpenCatalogItem[] } | null>(null)
+  const [sfBusy, setSfBusy] = useState('')
+  const [sfError, setSfError] = useState('')
   const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => {
     const saved = window.localStorage.getItem('openace.chinaMirror')
     if (saved === '1') return true
@@ -85,12 +88,36 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       props.onDiagnosticsUpdated?.(next)
       void api.flashStatus().then(setFlashStatus).catch(() => {})
       void api.soulxWorkerStatus().then(setSoulxWorker).catch(() => {})
+      void api.listSystemSoundFonts().then(setSoundfontsInfo).catch(() => {})
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setLoading(false)
     }
   }, [props.onDiagnosticsUpdated])
+
+  const handleInstallSoundFont = async (itemId: string) => {
+    setSfBusy(itemId)
+    setSfError('')
+    try {
+      await api.installSystemSoundFont({ item_id: itemId, wait: false })
+      const poll = window.setInterval(() => {
+        api.listSystemSoundFonts().then(info => {
+          setSoundfontsInfo(info)
+          const entry = info.catalog?.find(item => item.id === itemId)
+          const running = entry?.job?.state === 'downloading' || entry?.job?.state === 'verifying' || entry?.job?.state === 'installing'
+          if (!running) {
+            window.clearInterval(poll)
+            setSfBusy('')
+            if (entry?.job?.error) setSfError(entry.job.error)
+          }
+        }).catch(() => {})
+      }, 900)
+    } catch (err) {
+      setSfError(err instanceof Error ? err.message : String(err))
+      setSfBusy('')
+    }
+  }
 
   const handleWakeFlash = async () => {
     setFlashBusy(true)
@@ -302,7 +329,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
 
       {updateState && (
         <div className="sys-update-card" aria-live="polite">
-          <span>{t('OpenACE {version}', { version: updateState.current_version })}</span>
+          <span>{t('BDF Studio {version}', { version: updateState.current_version })}</span>
           {updateState.status === 'checking' && <span className="sys-diag-muted">{t('Checking for updates…')}</span>}
           {updateState.status === 'current' && <span className="sys-diag-muted">{t('You are up to date')}</span>}
           {updateState.status === 'update_available' && updateState.html_url && (
@@ -385,7 +412,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
             <div>{t('Installation complete! AI vocal rendering is now unlocked.')}</div>
             {effectiveInstall.restart_recommended && (
               <div className="sys-install-sub">
-                {t('PyTorch was newly installed—please restart OpenACE before first render so GPU drivers load cleanly.')}
+                {t('PyTorch was newly installed—please restart BDF Studio before first render so GPU drivers load cleanly.')}
               </div>
             )}
           </div>
@@ -569,6 +596,61 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           <div className="sys-diag-section">
             <div className="sys-diag-section-title">
               <Zap size={12} aria-hidden="true" />
+              <span>{t('GM SoundFonts & MIDI Preview')}</span>
+            </div>
+            <div className="sys-diag-model-list">
+              <div className="sys-diag-model-row">
+                <div className="sys-diag-model-top">
+                  <span className="sys-diag-model-name">
+                    <span className={`sys-diag-dot ${soundfontsInfo?.fluidsynth?.available ? 'is-ok' : 'is-warn'}`} aria-hidden="true" />
+                    {t('FluidSynth General MIDI')}
+                  </span>
+                  <span className={`sys-diag-status-chip ${soundfontsInfo?.fluidsynth?.available ? 'is-ready' : 'is-partial'}`}>
+                    {soundfontsInfo?.fluidsynth?.available ? t('Ready') : t('Install SF2')}
+                  </span>
+                </div>
+                <div className="sys-diag-sub">
+                  {soundfontsInfo?.fluidsynth?.soundfont_path
+                    ? `${t('Active SoundFont')}: ${soundfontsInfo.fluidsynth.soundfont_path}`
+                    : (soundfontsInfo?.fluidsynth?.detail || t('Install a lightweight open GM SoundFont (.sf2) for richer piano, guitar, and orchestral chord playback.'))}
+                </div>
+              </div>
+              {sfError && <div className="error-banner">{sfError}</div>}
+              {(soundfontsInfo?.catalog || []).map(item => {
+                const running = sfBusy === item.id || item.job?.state === 'downloading' || item.job?.state === 'verifying' || item.job?.state === 'installing'
+                const mb = Math.max(1, Math.round(item.size_bytes / (1024 * 1024)))
+                return (
+                  <div key={item.id} className="sys-diag-model-row">
+                    <div className="sys-diag-model-top">
+                      <span className="sys-diag-model-name">
+                        {locale === 'zh-CN' ? item.name_zh : item.name} ({mb} MB)
+                      </span>
+                      <div className="sys-diag-inline-actions">
+                        <span className="sys-diag-sub">{item.license}</span>
+                        {item.installed ? (
+                          <span className="sys-diag-status-chip is-ready">{t('Installed')}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="sys-diag-copy-btn"
+                            disabled={running}
+                            onClick={() => void handleInstallSoundFont(item.id)}
+                          >
+                            {running ? `${Math.round((item.job?.progress || 0.05) * 100)}%` : t('One-Click Install')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="sys-diag-sub">{locale === 'zh-CN' ? (item.notes_zh || item.notes) : item.notes}</div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="sys-diag-section">
+            <div className="sys-diag-section-title">
+              <Zap size={12} aria-hidden="true" />
               <span>{t('Runtime Accelerators')}</span>
             </div>
             <div className="sys-diag-model-list">
@@ -686,6 +768,23 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                   <code className="sys-diag-cmd-code">{entry.cmd}</code>
                 </div>
               ))}
+            </div>
+          </div>
+
+          <div className="sys-diag-section">
+            <div className="sys-diag-section-title">
+              <FileText size={12} aria-hidden="true" />
+              <span>{t('Open-Source Engines & Licenses')}</span>
+            </div>
+            <div className="sys-diag-cmd-list">
+              <div className="sys-diag-cmd-card">
+                <div className="sys-diag-cmd-head">
+                  <span>{t('Vocal, Music, MIDI & Desktop Attribution')}</span>
+                </div>
+                <div className="sys-diag-sub">
+                  {t('SoulX-Singer (Apache-2.0) · OpenUtau & DiffSinger ONNX / NSF-HiFiGAN (MIT) · CHiAKi DiffSinger Voicebank (CC0-1.0) · ACE-Step 1.5 & ACE Music v1 Flash (Apache-2.0) · MIDI-DDSP (Apache-2.0) · FluidSynth (LGPL-2.1) & GeneralUser GS / FluidR3_GM · Demucs (MIT) · ONNX Runtime & Tauri v2 (MIT / Apache-2.0).')}
+                </div>
+              </div>
             </div>
           </div>
         </>

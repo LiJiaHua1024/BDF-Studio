@@ -745,7 +745,7 @@ function undoSemanticSignature(project: Project): string {
     if ((track as any).created_by_job_id === undefined) (track as any).created_by_job_id = null
     if ((track as any).effects === undefined) (track as any).effects = []
     const automation = (track as any).automation || ((track as any).automation = {})
-    for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'volume', 'pan']) {
+    for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender', 'volume', 'pan']) {
       if (automation[lane] === undefined) automation[lane] = []
       for (const point of automation[lane] || []) if ((point as any).curve === undefined) (point as any).curve = 'linear'
     }
@@ -1288,7 +1288,7 @@ export default function App() {
         const remembered = rememberedId && loadableProjects.some(item => item.id === rememberedId) ? rememberedId : null
         if (loadableProjects.length) current = await api.getProject(remembered || loadableProjects[0].id)
         else {
-          current = await api.createProject('Untitled OpenACE Project')
+          current = await api.createProject('Untitled BDF Studio Project')
           projectSummaries = await api.listProjects()
         }
         if (!current.tracks.length) {
@@ -1392,7 +1392,7 @@ export default function App() {
           void (async () => {
             const list = await api.listProjects()
             const loadable = list.filter(item => !item.corrupt && item.openable !== false)
-            const next = loadable.length ? await api.getProject(loadable[0].id) : await api.createProject('Untitled OpenACE Project')
+            const next = loadable.length ? await api.getProject(loadable[0].id) : await api.createProject('Untitled BDF Studio Project')
             setProjectList(list.length ? list : [{ id: next.id, title: next.title }])
             setProjectRef(next)
             applyLoopFromProject(next)
@@ -1525,7 +1525,7 @@ export default function App() {
 
   useEffect(() => {
     if (!project?.title) return
-    updateNativeTitle(`OpenACE Studio — ${project.title}`, desktopCapabilities)
+    updateNativeTitle(`BDF Studio — ${project.title}`, desktopCapabilities)
   }, [project?.title, desktopCapabilities])
 
   useEffect(() => {
@@ -1978,7 +1978,7 @@ export default function App() {
       const loadable = list.filter(item => !item.corrupt && item.openable !== false)
       if (loadable.length) next = await api.getProject(loadable[0].id)
       else {
-        next = await api.createProject('Untitled OpenACE Project')
+        next = await api.createProject('Untitled BDF Studio Project')
         list = await api.listProjects()
       }
       setProjectList(list)
@@ -4512,7 +4512,7 @@ export default function App() {
   }, [updateProject])
 
   if (!project) {
-    return <div className="boot-screen"><OpenAceMark size={64} className="boot-mark" /><div>{t('Loading OpenACE Studio…')}</div>{error && <div className="error-banner">{error}</div>}</div>
+    return <div className="boot-screen"><OpenAceMark size={64} className="boot-mark" /><div>{t('Loading BDF Studio…')}</div>{error && <div className="error-banner">{error}</div>}</div>
   }
 
   const coarsePlayheadTicks = playing ? Math.floor(playheadTicks / 480) * 480 : playheadTicks
@@ -4790,7 +4790,7 @@ export default function App() {
                     type="button"
                     className="clip-editor-owner-hint v2-clip-title-btn"
                     disabled={clipEditorOwnerCandidates.length < 2}
-                    title={clipEditorOwnerCandidates.length > 1 ? t('Overlapping clips at the marker line: click to cycle the explicit OpenACE winner') : t('Active Clip Editor owner')}
+                    title={clipEditorOwnerCandidates.length > 1 ? t('Overlapping clips at the marker line: click to cycle the active editor clip') : t('Active Clip Editor owner')}
                     onClick={cycleClipEditorWinner}
                   >
                     <strong>{clipEditorWinner.clip.name || clipEditorWinner.clip.label || clipEditorWinner.track.name}</strong>
@@ -4979,7 +4979,7 @@ export default function App() {
                 {scoreEditorKind ? t('▴ Clip Editor') : markerAudioClip ? t('▴ Audio Editor') : t('— Clip Editor')}
               </button>
               {clipEditorWinner && (
-                <button type="button" className="clip-editor-owner-hint" disabled={clipEditorOwnerCandidates.length < 2} title={clipEditorOwnerCandidates.length > 1 ? t('Overlapping clips at the marker line: click to cycle the explicit OpenACE winner') : t('Clip Editor owner at the marker line')} onClick={cycleClipEditorWinner}>
+                <button type="button" className="clip-editor-owner-hint" disabled={clipEditorOwnerCandidates.length < 2} title={clipEditorOwnerCandidates.length > 1 ? t('Overlapping clips at the marker line: click to cycle the active editor clip') : t('Clip Editor owner at the marker line')} onClick={cycleClipEditorWinner}>
                   {t(clipEditorWinner.kind)} · {clipEditorWinner.track.name} · {clipEditorWinner.clip.name || clipEditorWinner.clip.label || t('clip')}{clipEditorOwnerCandidates.length > 1 ? ` · ${clipEditorWinnerIndex + 1}/${clipEditorOwnerCandidates.length}` : ''}
                 </button>
               )}
@@ -5166,7 +5166,7 @@ export default function App() {
           </>
         )}
       >
-        <p>{t('This project has unsaved changes. Save before closing OpenACE?')}</p>
+        <p>{t('This project has unsaved changes. Save before closing BDF Studio?')}</p>
         {closePrompt.error && <p className="inline-error" role="alert">{closePrompt.error}</p>}
       </DawModal>
       <ShortcutHelp open={shortcutHelpOpen} onClose={() => setShortcutHelpOpen(false)} />

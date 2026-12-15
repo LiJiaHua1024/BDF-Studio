@@ -52,7 +52,7 @@ MIN_PITCH = 0
 MAX_PITCH = 127
 
 
-AUTOMATION_LANES = ("pitch_cents", "dynamic", "air", "falsetto", "tension", "energy", "volume", "pan")
+AUTOMATION_LANES = ("pitch_cents", "dynamic", "air", "falsetto", "tension", "energy", "gender", "volume", "pan")
 
 
 def shifted_automation(automation: VocalAutomation, delay_ticks: int) -> VocalAutomation:

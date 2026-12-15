@@ -329,7 +329,7 @@ export default function LatencyCalibrationWizard(props: Props) {
             <Mic size={16} aria-hidden="true" />
             <div>
               <strong>{t('Place the microphone near the speakers')}</strong>
-              <p>{t('Keep the room quiet. OpenACE will play several short chirps and record them through the selected input; the microphone is never audibly monitored.')}</p>
+              <p>{t('Keep the room quiet. BDF Studio will play several short chirps and record them through the selected input; the microphone is never audibly monitored.')}</p>
             </div>
           </div>
           <div className="latency-calibration-step">

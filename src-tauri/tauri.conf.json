@@ -1,0 +1,70 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "BDF Studio",
+  "version": "0.5.0",
+  "identifier": "studio.bdf.workstation",
+  "build": {
+    "frontendDist": "splash"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "BDF Studio",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "backgroundColor": "#070b12",
+        "center": true,
+        "decorations": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": [
+      "resources/runtime/"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["ustx"],
+        "name": "OpenUtau Project",
+        "description": "OpenUtau Project (.ustx)",
+        "mimeType": "application/x-openutau-project"
+      },
+      {
+        "ext": ["svp"],
+        "name": "Synthesizer V Project",
+        "description": "Synthesizer V Project (.svp)",
+        "mimeType": "application/x-synthv-project"
+      },
+      {
+        "ext": ["bdfproj", "openace"],
+        "name": "BDF Studio Project",
+        "description": "BDF Studio Workstation Project",
+        "mimeType": "application/x-bdf-studio-project"
+      }
+    ],
+    "windows": {
+      "nsis": {
+        "displayLanguageSelector": false,
+        "languages": ["SimpChinese", "English"],
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico"
+      }
+    }
+  }
+}

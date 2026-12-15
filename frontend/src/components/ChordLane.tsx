@@ -119,7 +119,7 @@ export default function ChordLane(props: Props) {
             const cx = x + (chord.start_ticks / clip.duration_ticks) * cycleW
             const cw = Math.max(3, (chord.duration_ticks / clip.duration_ticks) * cycleW)
             const isSelected = selected?.clipId === clip.id && selected.chordId === chord.id
-            ctx.fillStyle = isSelected ? 'rgba(82, 116, 255, 0.28)' : 'rgba(255, 255, 255, 0.03)'
+            ctx.fillStyle = isSelected ? 'rgba(0, 200, 255, 0.28)' : 'rgba(255, 255, 255, 0.03)'
             ctx.fillRect(cx + 1, boxTop + topBarH + 1, Math.max(1, cw - 2), boxH - topBarH - 2)
             ctx.strokeStyle = isSelected ? '#ffffff' : 'rgba(255, 255, 255, 0.12)'
             ctx.strokeRect(Math.floor(cx) + .5, boxTop + topBarH + 1.5, Math.max(1, cw - 1), boxH - topBarH - 3)
@@ -555,7 +555,7 @@ export default function ChordLane(props: Props) {
               if (chord) chord.bass_pc = null
             }, false)}>{t('Root position')}</button>
           </div>}
-          <span className="chord-editor-hint">{t('OpenACE piano approximation · exact ACE voicings/instrument internals are undocumented')}</span>
+          <span className="chord-editor-hint">{t('Built-in piano chord preview & editable harmonic progression')}</span>
         </div>
       )}
     </div>

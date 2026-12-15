@@ -1,6 +1,8 @@
 """Quantitative integration tests for the optional FluidSynth GM backend."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -188,6 +190,14 @@ def test_windows_soundfont_candidates_include_appdata_and_default_paths(monkeypa
     monkeypatch.setenv("PROGRAMDATA", str(prog_data))
     candidates = fs_mod._soundfont_candidates()
     assert candidates[0] == custom
-    assert candidates[1] == local_app / "OpenACE" / "soundfonts" / "FluidR3_GM.sf2"
-    assert candidates[2] == prog_data / "OpenACE" / "soundfonts" / "FluidR3_GM.sf2"
-    assert str(candidates[3]).replace("\\", "/").endswith("C:/soundfonts/FluidR3_GM.sf2")
+    bdf_gs = local_app / "BDFStudio" / "soundfonts" / "GeneralUser_GS.sf2"
+    openace_r3 = local_app / "OpenACE" / "soundfonts" / "FluidR3_GM.sf2"
+    prog_r3 = prog_data / "OpenACE" / "soundfonts" / "FluidR3_GM.sf2"
+    c_fallback = Path("C:/soundfonts/FluidR3_GM.sf2")
+    assert bdf_gs in candidates
+    assert openace_r3 in candidates
+    assert prog_r3 in candidates
+    assert c_fallback in candidates
+    assert candidates.index(bdf_gs) < candidates.index(c_fallback)
+    assert candidates.index(openace_r3) < candidates.index(c_fallback)
+    assert candidates.index(prog_r3) < candidates.index(c_fallback)

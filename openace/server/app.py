@@ -270,6 +270,7 @@ from openace.engines.acemusic_flash import (
     start_flash_project_session,
 )
 from openace.engines.base import EngineUnavailable
+from openace.engines.fluidsynth import fluidsynth_status
 from openace.engines.plugins import PluginHostError, plugin_capabilities, scan_plugin_directories
 from openace.engines.vram import vram_manager
 from openace.exporters.abc_score import export_abc_file, project_to_abc
@@ -660,7 +661,7 @@ class BuiltinTemplateProjectCreateRequest(StrictRequestModel):
 
 
 class CreateProjectRequest(StrictRequestModel):
-    title: str = "Untitled OpenACE Project"
+    title: str = "Untitled BDF Studio Project"
 
 
 class TemplateSaveRequest(StrictRequestModel):
@@ -742,6 +743,29 @@ class DiffSingerImportPathRequest(StrictRequestModel):
 class DiffSingerPredictPitchRequest(StrictRequestModel):
     voicebank_id: str = ""
     steps: int = Field(default=12, ge=1, le=50)
+    start_ticks: int | None = Field(default=None, ge=0)
+    end_ticks: int | None = Field(default=None, ge=0)
+
+
+class DiffSingerBakePitchRequest(StrictRequestModel):
+    voicebank_id: str = ""
+    steps: int = Field(default=12, ge=1, le=50)
+    start_ticks: int | None = Field(default=None, ge=0)
+    end_ticks: int | None = Field(default=None, ge=0)
+    sample_step_ms: float = Field(default=40.0, ge=15.0, le=250.0)
+    recalculate: bool = False
+
+
+class DiffSingerCatalogInstallRequest(StrictRequestModel):
+    item_id: str = Field(min_length=1, max_length=128)
+    use_mirror: bool = False
+    include_recommended_vocoder: bool = True
+    wait: bool = True
+
+
+class SoundFontInstallRequest(StrictRequestModel):
+    item_id: str = Field(min_length=1, max_length=128)
+    wait: bool = True
 
 
 class DiffSingerVoiceMixRequest(StrictRequestModel):
@@ -1359,6 +1383,41 @@ def system_diagnostics() -> dict[str, Any]:
     return collect_runtime_diagnostics(data_dir=DATA)
 
 
+@app.get("/api/system/soundfonts")
+def list_system_soundfonts() -> dict[str, Any]:
+    return {
+        "fluidsynth": fluidsynth_status(),
+        "catalog": render_service.catalog_installer.list_soundfont_catalog(),
+    }
+
+
+@app.post("/api/system/soundfonts/install")
+async def install_system_soundfont(request: SoundFontInstallRequest) -> dict[str, Any]:
+    try:
+        item = render_service.catalog_installer.get_item(request.item_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if item.category != "gm_soundfont":
+        raise HTTPException(422, f"Item {request.item_id} is not a GM SoundFont catalog entry")
+
+    def _run() -> dict[str, Any]:
+        result = render_service.catalog_installer.install_item(request.item_id)
+        event_bus.publish("soundfont_library", {"action": "installed", "item_id": request.item_id})
+        return {**result, "fluidsynth": fluidsynth_status()}
+
+    if not request.wait:
+        threading.Thread(target=lambda: _safe_bg_catalog(_run), daemon=True).start()
+        return {"started": True, "item_id": request.item_id}
+    try:
+        return await asyncio.to_thread(_run)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(422, f"SoundFont installation failed: {exc}") from exc
+
+
 def _soulx_worker_status_payload() -> dict[str, Any]:
     engine = getattr(render_service, "vocal_engine", None)
     if engine is not None and hasattr(engine, "worker_status"):
@@ -1506,6 +1565,16 @@ def scan_external_plugins(request: PluginScanRequest) -> dict[str, Any]:
 def desktop_capabilities() -> dict[str, Any]:
     if _desktop_window_manager is not None:
         return _desktop_window_manager.capabilities()
+    if os.environ.get("OPENACE_DESKTOP_SHELL", "").strip().lower() == "tauri":
+        return {
+            "desktop_mode": True,
+            "backend": "tauri",
+            "supports_subwindows": True,
+            "frameless": False,
+            "window_chrome": "native",
+            "open_windows": [],
+            "available_kinds": ["mixer", "video", "setup", "jobs"],
+        }
     return {
         "desktop_mode": False,
         "backend": "browser",
@@ -4304,6 +4373,34 @@ async def predict_vocal_pitch(project_id: str, track_id: str, request: DiffSinge
             track_id,
             voicebank_id=request.voicebank_id,
             steps=request.steps,
+            start_ticks=request.start_ticks,
+            end_ticks=request.end_ticks,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ValueError, PhonemeError, EngineUnavailable) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/bake-predicted-pitch")
+async def bake_vocal_predicted_pitch(project_id: str, track_id: str, request: DiffSingerBakePitchRequest):
+    """Bake DiffSinger AI predicted pitch curve into editable pitch_cents points."""
+    project = get_project(project_id)
+    try:
+        project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    try:
+        return await asyncio.to_thread(
+            render_service.bake_predicted_pitch,
+            project_id,
+            track_id,
+            voicebank_id=request.voicebank_id,
+            steps=request.steps,
+            start_ticks=request.start_ticks,
+            end_ticks=request.end_ticks,
+            sample_step_ms=request.sample_step_ms,
+            recalculate=request.recalculate,
         )
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
@@ -4957,9 +5054,59 @@ def delete_voice(voice_id: str, unassign: bool = False):
     return {"ok": True, **result}
 
 
+def _safe_bg_catalog(fn) -> None:
+    try:
+        fn()
+    except Exception:
+        pass
+
+
 @app.get("/api/diffsinger/status")
 def diffsinger_status():
     return render_service.diffsinger_engine.status()
+
+
+@app.get("/api/diffsinger/catalog")
+def diffsinger_catalog():
+    return {
+        "items": render_service.catalog_installer.list_diffsinger_catalog(),
+    }
+
+
+@app.post("/api/diffsinger/catalog/install")
+async def install_diffsinger_catalog_item(request: DiffSingerCatalogInstallRequest):
+    try:
+        item = render_service.catalog_installer.get_item(request.item_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if item.category not in {"diffsinger_voicebank", "diffsinger_vocoder"}:
+        raise HTTPException(422, f"Item {request.item_id} is not a DiffSinger voicebank or vocoder")
+
+    def _run() -> dict[str, Any]:
+        primary = render_service.catalog_installer.install_item(request.item_id, use_mirror=request.use_mirror)
+        recommended = None
+        if request.include_recommended_vocoder and item.recommended_vocoder_id:
+            voc_entries = {e["id"]: e for e in render_service.catalog_installer.list_diffsinger_catalog()}
+            rec_entry = voc_entries.get(item.recommended_vocoder_id)
+            if rec_entry and not rec_entry.get("installed"):
+                recommended = render_service.catalog_installer.install_item(
+                    item.recommended_vocoder_id,
+                    use_mirror=request.use_mirror,
+                )
+        event_bus.publish("diffsinger_library", {"action": "installed_catalog", "item_id": request.item_id})
+        return {**primary, "recommended_vocoder": recommended}
+
+    if not request.wait:
+        threading.Thread(target=lambda: _safe_bg_catalog(_run), daemon=True).start()
+        return {"started": True, "item_id": request.item_id}
+    try:
+        return await asyncio.to_thread(_run)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(422, f"DiffSinger catalog install failed: {exc}") from exc
 
 
 @app.get("/api/diffsinger/voicebanks")
@@ -6042,7 +6189,8 @@ def lyrics_cover_frame(project_id: str, request: LyricsCoverPreviewRequest):
 
 
 def mount_frontend() -> None:
-    dist = ROOT / "frontend" / "dist"
+    custom = os.environ.get("OPENACE_FRONTEND_DIST", "").strip()
+    dist = Path(custom).expanduser() if custom else (ROOT / "frontend" / "dist")
     if dist.exists():
         app.mount("/", StaticFiles(directory=str(dist), html=True), name="frontend")
 

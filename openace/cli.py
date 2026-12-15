@@ -206,6 +206,7 @@ from openace.engines.acemusic_flash import (
     import_flash_session_to_project,
     start_flash_project_session,
 )
+from openace.engines.fluidsynth import fluidsynth_status
 from openace.engines.midi_ddsp import MidiDDSPEngine
 from openace.engines.vram import vram_manager
 from openace.exporters.abc_score import export_abc_file
@@ -2573,6 +2574,13 @@ def cmd_diffsinger(args) -> None:
             "status": service.diffsinger_engine.status(),
         })
         return
+    if action == "catalog":
+        emit({"items": service.catalog_installer.list_diffsinger_catalog()})
+        return
+    if action == "install":
+        res = service.catalog_installer.install_item(args.item_id, use_mirror=bool(args.use_mirror))
+        emit(res)
+        return
     if action == "import":
         emit(service.diffsinger_library.import_path(args.path, kind_hint=args.kind))
         return
@@ -2583,8 +2591,23 @@ def cmd_diffsinger(args) -> None:
                 args.track,
                 voicebank_id=args.voicebank_id,
                 steps=args.steps,
+                start_ticks=getattr(args, "start_ticks", None),
+                end_ticks=getattr(args, "end_ticks", None),
             )
         )
+        return
+    if action == "bake-pitch":
+        res = service.bake_predicted_pitch(
+            args.project,
+            args.track,
+            voicebank_id=args.voicebank_id,
+            steps=args.steps,
+            start_ticks=getattr(args, "start_ticks", None),
+            end_ticks=getattr(args, "end_ticks", None),
+            recalculate=bool(getattr(args, "recalculate", False)),
+        )
+        notify_web(_store.get(args.project))
+        emit({k: v for k, v in res.items() if k != "project"})
         return
     if action == "apply-phonemes":
         result = service.apply_predicted_phonemes(
@@ -2606,6 +2629,22 @@ def cmd_diffsinger(args) -> None:
         emit(track.model_dump(mode="json"))
         return
     raise ValueError(f"unsupported diffsinger action: {action}")
+
+
+def cmd_soundfont(args) -> None:
+    _store, service = services()
+    action = args.soundfont_action
+    if action == "list":
+        emit({
+            "fluidsynth": fluidsynth_status(),
+            "catalog": service.catalog_installer.list_soundfont_catalog(),
+        })
+        return
+    if action == "install":
+        res = service.catalog_installer.install_item(args.item_id)
+        emit({**res, "fluidsynth": fluidsynth_status()})
+        return
+    raise ValueError(f"unsupported soundfont action: {action}")
 
 
 def cmd_export_abc(args) -> None:
@@ -2694,7 +2733,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_get_project)
 
     p = sub.add_parser("create-project")
-    p.add_argument("--title", default="Untitled OpenACE Project")
+    p.add_argument("--title", default="Untitled BDF Studio Project")
     p.set_defaults(func=cmd_create_project)
 
     p = sub.add_parser("save-midi-sample")
@@ -3899,6 +3938,12 @@ def build_parser() -> argparse.ArgumentParser:
     ds_sub = p.add_subparsers(dest="diffsinger_action", required=True)
     dp = ds_sub.add_parser("list")
     dp.set_defaults(func=cmd_diffsinger)
+    dp = ds_sub.add_parser("catalog")
+    dp.set_defaults(func=cmd_diffsinger)
+    dp = ds_sub.add_parser("install")
+    dp.add_argument("item_id")
+    dp.add_argument("--use-mirror", action="store_true")
+    dp.set_defaults(func=cmd_diffsinger)
     dp = ds_sub.add_parser("import")
     dp.add_argument("path")
     dp.add_argument("--kind", choices=["auto", "voicebank", "vocoder"], default="auto")
@@ -3908,6 +3953,17 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("track")
     dp.add_argument("--voicebank-id", default="")
     dp.add_argument("--steps", type=int, default=12)
+    dp.add_argument("--start-ticks", type=int, default=None)
+    dp.add_argument("--end-ticks", type=int, default=None)
+    dp.set_defaults(func=cmd_diffsinger)
+    dp = ds_sub.add_parser("bake-pitch")
+    dp.add_argument("project")
+    dp.add_argument("track")
+    dp.add_argument("--voicebank-id", default="")
+    dp.add_argument("--steps", type=int, default=12)
+    dp.add_argument("--start-ticks", type=int, default=None)
+    dp.add_argument("--end-ticks", type=int, default=None)
+    dp.add_argument("--recalculate", action="store_true")
     dp.set_defaults(func=cmd_diffsinger)
     dp = ds_sub.add_parser("apply-phonemes")
     dp.add_argument("project")
@@ -3920,6 +3976,14 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("track")
     dp.add_argument("--mix-json", required=True)
     dp.set_defaults(func=cmd_diffsinger)
+
+    sf_p = sub.add_parser("soundfont", help="manage lightweight open GM SoundFonts (.sf2) for MIDI/chord playback")
+    sf_sub = sf_p.add_subparsers(dest="soundfont_action", required=True)
+    sp = sf_sub.add_parser("list")
+    sp.set_defaults(func=cmd_soundfont)
+    sp = sf_sub.add_parser("install")
+    sp.add_argument("item_id")
+    sp.set_defaults(func=cmd_soundfont)
 
     return parser
 

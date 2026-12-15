@@ -1,16 +1,16 @@
 [English](README.md) | **简体中文**
 
-# OpenACE
+# BDF Studio *（原 OpenACE）*
 
 [![CI](https://github.com/LiJiaHua1024/OpenACE/actions/workflows/ci.yml/badge.svg)](https://github.com/LiJiaHua1024/OpenACE/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/LiJiaHua1024/OpenACE)](https://github.com/LiJiaHua1024/OpenACE/releases)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**OpenACE** 是一个本地优先、开源的虚拟歌手与 AI 音乐制作 DAW 工作站，面向日常编曲与调声生产工作流打造——坚持完全洁净室设计，仓库内不打包任何商业闭源歌手声库、不夹带商业图标/字体资产、也不绑定任何云端 API Key。
+**BDF Studio**（由 **OpenACE** 品牌演进而来，完全向后兼容历史 OpenACE 工程 JSON、CLI 命令与本地浏览器配置）是一个本地优先、开源的虚拟歌手与 AI 音乐制作 DAW 工作站——坚持完全洁净室设计，仓库内不打包任何商业闭源歌手声库、不夹带商业图标/字体资产、也不绑定任何云端 API Key。
 
-- **V2.5 商业级深色工作站界面**：`1400×900@2x` 高分屏 3,000 音符下实测 `59.26 FPS` 播放 / `59.50 FPS` 密集滚动流畅体验，支持顶部 **EN / 中文** 一键实时切换界面语言（默认英文，支持 `?lang=zh` / `?lang=en` 与 `localStorage` 记忆）
-- **零样本参考声库架构**：人声核心对接开源 **SoulX-Singer**（Apache-2.0），代码、模型权重与歌手参考干声三者完全分离，无任何版权包袱
-- **无显卡也可完整编曲调音**：全套钢琴卷帘、普通话/粤语/英语歌词音素、和弦轨、Audio Warp、混音效果链与 `.ustx`/`.svp`/`.vpr`/`.ufdata`/`.mid`/MP4 导出均支持纯 CPU 运行
+- **Tauri v2 零黑框原生桌面端 + 深海午夜蓝界面**：Windows 端由 CI 自动打包 `BDFStudio-Setup-x64.exe`（NSIS 安装包内嵌独立 Python 3.12、纯 CPU 核心依赖、便携完整版 FFmpeg 与深色渐进启动页，双击零黑框运行），同时完整保留 `--web` / `openace-server` 浏览器与远程 Linux GPU 模式；支持顶部 **EN / 中文** 一键切换，`1400×900@2x` 实测 3,000 音符 `59.26 FPS` 播放 / `59.50 FPS` 流畅滚动
+- **OpenUtau DiffSinger + 零样本 SoulX-Singer 双内核与开箱目录**：支持软件内 HTTPS/SHA-256 安全一键安装合规开源 DiffSinger 声库、声码器与轻量 GM SoundFont 音色库，适配 ONNX Runtime GPU（NVIDIA `CUDA` 与 Windows `DirectML`，自动回退 CPU），接通神经 `Gender`（`GENC`）、一键 **Bake AI Pitch** 落盘微调与 `Modulation (5)` 曲线缩放
+- **无显卡也可完整编曲调音**：全套钢琴卷帘、普通话/粤语/日语/英语歌词音素、和弦轨、Audio Warp、混音效果链与 `.ustx`/`.svp`/`.vpr`/`.ufdata`/`.mid`/MP4 导出均支持纯 CPU 运行
 - **Agent 原生自动化**：内置原子 CLI（`openace-tool`）、MCP 服务（`openace-mcp`）以及实时 FastAPI SSE 浏览器无刷新同步
 
 ![OpenACE V2.5 全屏编排画布](docs/screenshots/01_canvas.png)
@@ -28,6 +28,12 @@
 |---|---|
 | ![FX Panel and Mixer](docs/screenshots/04_fx_room.png) | ![Studio Inspector Drawer](docs/screenshots/05_studio_drawer.png) |
 | 左侧 `296px` 推开式 `FX Panel`（`EQ3`、`VERB`、`EQV`、`COMP`、`DES`、`LIM` + 透视梯形 `Room Effect` 声场舞台）配合 `1:1` 行高同步混音条。 | 按需展开右侧抽屉（`Voice`、`Lyrics`、`AI`、`Library`、`Jobs`、`Export`），日常编曲让主画布保持全屏呼吸感。 |
+
+### Phase 3 & Phase 4：BDF Studio 品牌升级、Tauri v2 零黑框桌面版与 DiffSinger 开箱闭环（[docs/bdf_studio_phase3_phase4_validation/REPORT.md](docs/bdf_studio_phase3_phase4_validation/REPORT.md)）
+
+- **合规 DiffSinger 与 GM 音色库一键安装目录（`openace/core/open_catalog.py`）：** 在 Studio Setup、CLI 与 MCP 内置 HTTPS + SHA-256/`RIFF`/`sfbk` 安全校验流式安装器，一键拉取社区开源 DiffSinger 声库（`chiaki_v181`）、`nsf_hifigan` 声码器及 GM 音色库（`GeneralUser_GS.sf2` / `FluidR3_GM.sf2`），仓库零权重残留，并优先加载用户安装的 SoundFont。
+- **GPU 加速（`CUDA` / Windows `DirectML`）、神经 `Gender`、`Modulation (5)` 与 `AI Pitch` 落盘编辑：** `DiffSingerEngine` 通过 `VRAMManager` 互斥调度 `CUDAExecutionProvider` 与 Windows `DmlExecutionProvider` 并自动回退 CPU；打通神经 `Gender`（`GENC`）通道至表现力曲线、`.ustx`、`renderFingerprint` 与 REST/CLI/MCP；支持一键将 AI Pitch **Bake 落盘** 为可编辑曲线、选区重算及按 `Modulation (5)` 缩放起伏幅度。
+- **Tauri v2 零黑框原生壳与开源许可署名：** `src-tauri/` 以 WebView2 静默拉起本地 FastAPI Sidecar（`CREATE_NO_WINDOW`），配合深海午夜蓝 `#070B12`–`#1E2D44` / 冰白 `#E8F3FF` / 青蓝渐变 `#00F5FF`–`#268BFF` 启动页与工作站主题；效果器显示名独立重命名为 `Vocal Comp`、`Studio Reverb`、`De-Esser`、`Master Limiter`（兼容旧工程 `little_*` 键名），并保留 `--web` 模式与系统诊断抽屉内的 **Open-Source Engines & Licenses（开源引擎与许可致谢）** 面板。
 
 ### v0.5.0 DiffSinger ONNX 精准合成、日语解锁、VoiceMix 与音素边界拖拽
 
@@ -147,7 +153,9 @@ OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/openace-server
 
 #### Windows 10 / 11
 
-> **免装 Node.js 懒人方案**：普通 Windows 用户可直接到 [GitHub Releases](https://github.com/LiJiaHua1024/OpenACE/releases) 下载 `OpenACE-*-windows-prebuilt-ui.zip` 解压，直接双击 `start.bat` 或运行 `start.ps1`——包内已含编译好的 `frontend/dist` 前端界面，**无需安装 Node.js**，默认以独立深色原生桌面窗口启动（传 `--web` / `-Web` 可退回浏览器模式），进入软件后在 Setup 抽屉即可一键点击安装 AI 人声引擎。
+> **推荐方案（免环境依赖、零黑框双击安装 `BDFStudio-Setup-x64.exe`）：** 直接从 [GitHub Actions CI](https://github.com/LiJiaHua1024/OpenACE/actions)（及后续 Release）下载 **`BDFStudio-Setup-x64-windows`** 构建产物并安装 `BDFStudio-Setup-x64.exe`——内嵌独立便携 Python 3.12、纯 CPU 核心依赖、完整版便携 FFmpeg 与文件关联（`.ustx`/`.svp`/`.bdfproj`/`.openace`），打开即见深色启动页与折叠技术日志，全程绝不弹出黑框。
+>
+> **便携预构建解压方案：** 如需纯解压/开发部署，也可解压 `*-windows-prebuilt-ui.zip` 后运行 `start.bat` 或 `start.ps1`（加 `--web` / `-Web` 切换纯浏览器网页模式）。
 
 ```powershell
 # 推荐先安装完整版 FFmpeg（自带 librubberband + libass），安装后重开终端使其生效

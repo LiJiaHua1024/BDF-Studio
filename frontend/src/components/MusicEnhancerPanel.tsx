@@ -242,7 +242,7 @@ export default function MusicEnhancerPanel(props: Props) {
         {!selectionValid && (
           <p className="add-layer-warning"><AlertTriangle size={13} aria-hidden="true" />{t('Alt-drag on the arrangement to select a range before enhancing.')}</p>
         )}
-        <p className="hint enhancer-truth-hint">{t('Bounded local ACE-Step cover workflow. The whole audible selection mixture is enhanced as one piece; ACE cloud enhancer internals are not claimed.')}</p>
+        <p className="hint enhancer-truth-hint">{t('Local ACE-Step audio remix & cover generation across the audible selection range.')}</p>
       </section>
 
       <section className="add-layer-form-section" aria-label={t('Enhancement settings')}>

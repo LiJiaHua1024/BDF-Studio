@@ -489,6 +489,7 @@ export default function PianoRoll(props: Props) {
   const [predictedF0, setPredictedF0] = useState<DiffSingerPredictedF0 | null>(null)
   const [showPhonemeStrip, setShowPhonemeStrip] = useState(() => window.localStorage.getItem('openace_show_phoneme_strip') !== 'off')
   const [syncingPhonemes, setSyncingPhonemes] = useState(false)
+  const [bakingAiPitch, setBakingAiPitch] = useState(false)
   const pianoPhonemeDragRef = useRef<{
     noteId: string
     edge: 'start' | 'between' | 'end'
@@ -756,7 +757,7 @@ export default function PianoRoll(props: Props) {
       for (const pitch of rowPitches) {
         const y = yForPitch(pitch)
         if (y < RULER_HEIGHT - view.rowHeight || y > velocityTop) continue
-        ctx.fillStyle = blackKey(pitch) ? '#131418' : '#18191e'
+        ctx.fillStyle = blackKey(pitch) ? '#0e1623' : '#18191e'
         ctx.fillRect(KEY_WIDTH, y, width - KEY_WIDTH, view.rowHeight)
         const rowY = Math.floor(y) + 0.5
         if (pitch % 12 === 0) cRowYs.push(rowY)
@@ -900,7 +901,7 @@ export default function PianoRoll(props: Props) {
 
       ctx.fillStyle = '#15161a'
       ctx.fillRect(0, velocityTop, KEY_WIDTH, VELOCITY_HEIGHT)
-      ctx.fillStyle = '#111215'
+      ctx.fillStyle = '#0b111b'
       ctx.fillRect(KEY_WIDTH, velocityTop, width - KEY_WIDTH, VELOCITY_HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
       ctx.beginPath()
@@ -941,7 +942,7 @@ export default function PianoRoll(props: Props) {
         }
         const drawDenseLabels = visibleNoteCount <= 220
         const denseView = visibleNoteCount > 220
-        const trackNoteColor = props.track.color || '#5274ff'
+        const trackNoteColor = props.track.color || '#0099d6'
         const selectedNoteColor = shadeColor(trackNoteColor, 0.22)
         const lyricColor = noteTextColor(trackNoteColor)
         const velBarColor = colorAlpha(trackNoteColor, 0.50)
@@ -3074,6 +3075,58 @@ export default function PianoRoll(props: Props) {
     }
   }
 
+  async function bakeOrRecalcAiPitch(recalculate: boolean) {
+    if (!props.track || props.track.type !== 'vocal' || !editorNotes.length || bakingAiPitch) return
+    const track = props.track
+    const selectedNotes = selectedNoteIds.length
+      ? editorNotes.filter(note => selectedSet.has(note.id))
+      : []
+    const startTicks = selectedNotes.length ? Math.min(...selectedNotes.map(n => n.start_ticks)) : null
+    const endTicks = selectedNotes.length ? Math.max(...selectedNotes.map(n => n.start_ticks + n.duration_ticks)) : null
+    setBakingAiPitch(true)
+    setSplitError(null)
+    try {
+      await api.saveProject(props.project)
+      if (recalculate) {
+        const pred = await api.predictDiffSingerPitch(props.project.id, track.id, {
+          voicebank_id: track.diffsinger_voicebank_id || '',
+          steps: Math.max(1, Math.min(50, Math.round(track.diffsinger_steps ?? 12))),
+          start_ticks: startTicks,
+          end_ticks: endTicks,
+        })
+        setPredictedF0(pred)
+        window.dispatchEvent(new CustomEvent('openace:predicted-f0-updated', {
+          detail: { projectId: props.project.id, trackId: track.id, payload: pred },
+        }))
+        setPitchReadout(
+          startTicks !== null && endTicks !== null
+            ? t('Recalculated selection AI pitch ({count} frames)', { count: pred.times.length })
+            : t('AI pitch predicted ({count} frames)', { count: pred.times.length }),
+        )
+      } else {
+        const result = await api.bakeDiffSingerPitch(props.project.id, track.id, {
+          voicebank_id: track.diffsinger_voicebank_id || '',
+          steps: Math.max(1, Math.min(50, Math.round(track.diffsinger_steps ?? 12))),
+          start_ticks: startTicks,
+          end_ticks: endTicks,
+          recalculate: false,
+        })
+        props.updateProject(
+          project => adoptServerNoteMutation(project, result.project, track.id),
+          false,
+          true,
+          `bake-ai-pitch:${track.id}`,
+        )
+        setPitchReadout(t('Baked {count} editable AI pitch points', { count: result.baked_points }))
+      }
+      window.setTimeout(() => setPitchReadout(null), 2400)
+    } catch (error) {
+      setSplitError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBakingAiPitch(false)
+    }
+  }
+
   function nudgeSelection(direction: 'left' | 'right' | 'up' | 'down', octave = false) {
     if (!props.track || !selectedNoteIds.length) return
     const notes = editorNotes.filter(note => selectedSet.has(note.id))
@@ -3303,7 +3356,7 @@ export default function PianoRoll(props: Props) {
               disabled={!selectedNoteIds.length}
               value={selectedNoteIds.length === 1 ? (editorNotes.find(note => note.id === selectedNoteIds[0])?.language || '') : ''}
               onChange={value => setSelectedNoteLanguage(value)}
-              title={t('ACE-style per-note lyric language; blank inherits the track language')}
+              title={t('Per-note lyric language; blank inherits the track language')}
               options={[
                 { value: '', label: t('Track Lang') },
                 { value: 'zh', label: t('Mandarin') },
@@ -3363,6 +3416,24 @@ export default function PianoRoll(props: Props) {
                 title={t('Populate per-phoneme boundaries from DiffSinger duration predictor')}
               >
                 {syncingPhonemes ? t('Syncing…') : t('Sync AI Phonemes')}
+              </button>
+              <button
+                type="button"
+                className="tool v2-ghost-text-btn"
+                disabled={!editorNotes.length || bakingAiPitch}
+                onClick={() => void bakeOrRecalcAiPitch(false)}
+                title={t('Bake DiffSinger AI pitch into editable pitch curve points (scoped to selected notes if any)')}
+              >
+                {bakingAiPitch ? t('Baking…') : t('Bake AI Pitch')}
+              </button>
+              <button
+                type="button"
+                className="tool v2-ghost-text-btn"
+                disabled={!editorNotes.length || bakingAiPitch}
+                onClick={() => void bakeOrRecalcAiPitch(true)}
+                title={t('Recalculate DiffSinger AI pitch preview for selected notes or full track')}
+              >
+                {selectedNoteIds.length ? t('Recalc Selection') : t('AI Pitch')}
               </button>
             </>
           )}

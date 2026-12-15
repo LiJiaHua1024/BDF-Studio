@@ -460,7 +460,7 @@ def test_start_bat_and_start_ps1_contracts():
         "OPENACE_CONSOLE_MODE",
         "pythonw.exe",
         "--console",
-        'start "OpenACE Studio"',
+        'start "BDF Studio"',
         "-m openace.desktop %*",
     ):
         assert token in bat, f"Missing expected token in start.bat: {token}"

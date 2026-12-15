@@ -11,8 +11,10 @@ function automationHasPoints(automation: unknown): boolean {
   return Object.values(automation as Record<string, unknown>).some(arrayHasItems)
 }
 
+const BLANK_STARTER_TITLES = new Set(['Untitled BDF Studio Project', 'Untitled OpenACE Project'])
+
 export function isBlankDefaultProject(project: Project | null | undefined): boolean {
-  if (!project || project.title !== 'Untitled OpenACE Project') return false
+  if (!project || !BLANK_STARTER_TITLES.has(project.title)) return false
   if (arrayHasItems(project.chord_track?.clips) || project.video_track?.clip || arrayHasItems(project.master_effects)) return false
   if (!Array.isArray(project.tracks) || project.tracks.length !== 1) return false
   const track = project.tracks[0]

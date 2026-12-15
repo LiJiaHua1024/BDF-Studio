@@ -117,13 +117,13 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             assert modal_box and modal_box["x"] >= 0 and modal_box["y"] >= 0 and modal_box["x"] + modal_box["width"] <= 1400 and modal_box["y"] + modal_box["height"] <= 900
             page.wait_for_selector(".fx-library-card[data-effect-key]")
             assert page.locator(".fx-library-card[data-effect-key]").count() == 6
-            assert page.locator(".fx-library-card[data-chain-id]").count() == 4
+            assert page.locator(".fx-library-card[data-chain-id]").count() == 5
             vendor_text = page.locator(".fx-library-vendors").inner_text()
-            assert "OpenACE" in vendor_text and "6" in vendor_text and "FX Chain" in vendor_text and "4" in vendor_text
+            assert "BDF Studio" in vendor_text and "6" in vendor_text and "FX Chain" in vendor_text and "5" in vendor_text
             page.screenshot(path=str(ARTIFACTS / "01_fx_library_all.png"))
 
             search = page.get_by_label("Search FX library")
-            search.fill("compressor")
+            search.fill("comp")
             page.wait_for_timeout(150)
             assert page.locator(".fx-library-card[data-effect-key]").count() == 1
             assert page.locator(".fx-library-card[data-effect-key]").first.get_attribute("data-effect-key") == "little_compressor"
@@ -138,7 +138,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.get_by_label("FX type filter").select_option(label="All types")
             page.locator(".fx-library-tabs button", has_text="FX Chain").click()
             assert page.locator(".fx-library-card[data-effect-key]").count() == 0
-            assert page.locator(".fx-library-card[data-chain-id]").count() == 4
+            assert page.locator(".fx-library-card[data-chain-id]").count() == 5
             assert "Vocal Cleanup" in page.locator(".fx-library-results").inner_text()
             page.locator(".fx-library-tabs button", has_text="All").click()
 
@@ -161,7 +161,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.wait_for_timeout(250)
             insert_effect("little_deesser")
             page.wait_for_timeout(250)
-            wait_fx_names(["Limiter", "De-Esser"])
+            wait_fx_names(["Master Limiter", "De-Esser"])
             open_library()
             page.locator(".fx-library-tabs button", has_text="Recent").click()
             assert page.locator(".fx-library-card[data-effect-key]").first.get_attribute("data-effect-key") == "little_deesser"
@@ -173,20 +173,20 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.locator('.fx-library-card[data-chain-id="openace_vocal_cleanup"] .fx-card-main').click()
             page.wait_for_selector(".fx-library-modal", state="detached")
             page.wait_for_timeout(250)
-            wait_fx_names(["Limiter", "De-Esser", "De-Esser", "Little Comp", "EQ 3"])
+            wait_fx_names(["Master Limiter", "De-Esser", "De-Esser", "Vocal Comp", "EQ 3"])
             page.screenshot(path=str(ARTIFACTS / "04_premade_chain_applied.png"))
 
             page.keyboard.press("Control+z")
             page.wait_for_timeout(350)
-            wait_fx_names(["Limiter", "De-Esser"])
+            wait_fx_names(["Master Limiter", "De-Esser"])
             page.keyboard.press("Control+y")
             page.wait_for_timeout(350)
-            wait_fx_names(["Limiter", "De-Esser", "De-Esser", "Little Comp", "EQ 3"])
+            wait_fx_names(["Master Limiter", "De-Esser", "De-Esser", "Vocal Comp", "EQ 3"])
             save_wait()
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".track-card")
             open_track_fx()
-            wait_fx_names(["Limiter", "De-Esser", "De-Esser", "Little Comp", "EQ 3"])
+            wait_fx_names(["Master Limiter", "De-Esser", "De-Esser", "Vocal Comp", "EQ 3"])
             open_library()
             assert page.locator('.fx-library-card[data-effect-key="eq3"] .fx-like.active').count() == 1
             close_library()
@@ -197,7 +197,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.locator('.fx-library-card[data-chain-id="openace_vocal_cleanup"] .fx-card-main').click()
             page.wait_for_selector(".fx-library-modal", state="detached")
             page.wait_for_timeout(250)
-            wait_fx_names(["De-Esser", "Little Comp", "EQ 3"])
+            wait_fx_names(["De-Esser", "Vocal Comp", "EQ 3"])
             save_wait()
             saved = httpx.get(f"{base}/api/projects/{project_id}").json()
             track_ids = [effect["id"] for effect in saved["tracks"][0]["effects"]]
@@ -240,7 +240,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.locator('.fx-library-card[data-chain-id="' + user_chain["id"] + '"] .fx-card-main').click()
             page.wait_for_selector(".fx-library-modal", state="detached")
             page.wait_for_timeout(250)
-            wait_fx_names(["Limiter", "De-Esser", "De-Esser", "Little Comp", "EQ 3", "De-Esser", "Little Comp"])
+            wait_fx_names(["Master Limiter", "De-Esser", "De-Esser", "Vocal Comp", "EQ 3", "De-Esser", "Vocal Comp"])
             save_wait()
             saved = httpx.get(f"{base}/api/projects/{project_id}").json()
             assert len(saved["tracks"][0]["effects"]) == 7
@@ -269,7 +269,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.wait_for_timeout(600)
             assert "Renamed QA Chain" not in page.locator(".fx-library-results").inner_text()
             close_library()
-            wait_fx_names(["Limiter", "De-Esser", "De-Esser", "Little Comp", "EQ 3", "De-Esser", "Little Comp"])
+            wait_fx_names(["Master Limiter", "De-Esser", "De-Esser", "Vocal Comp", "EQ 3", "De-Esser", "Vocal Comp"])
             library = httpx.get(f"{base}/api/fx-library").json()
             assert all(item["id"] != user_chain["id"] for item in library["chains"])
 

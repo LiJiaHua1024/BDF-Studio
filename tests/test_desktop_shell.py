@@ -609,7 +609,7 @@ def test_desktop_main_window_creation_honors_frameless_default_and_native_fallba
     assert frameless_main.kwargs["easy_drag"] is False
     assert "正在初始化本地引擎与界面" in frameless_main.kwargs["html"]
     assert frameless_main.loaded_urls == ["http://127.0.0.1:8899/?desktop=1&chrome=frameless"]
-    assert Path(frameless_wv.start_calls[0]["icon"]).name in {"openace.png", "openace.ico"}
+    assert Path(frameless_wv.start_calls[0]["icon"]).name in {"bdf-studio-icon.png", "bdf-studio-icon.ico"}
 
     native_wv = _StartWebView()
     run_main(native_wv, ["--port", "8899", "--native-frame"])

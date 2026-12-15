@@ -47,10 +47,10 @@ function emptySyncedLoudnessReading(): LoudnessReading {
 }
 
 const WINDOW_TITLE_KEYS: Record<SubWindowKind, string> = {
-  mixer: 'OpenACE Mixer',
-  video: 'OpenACE Video Monitor',
-  setup: 'OpenACE AI Engine Setup',
-  jobs: 'OpenACE Render Jobs',
+  mixer: 'BDF Studio Mixer',
+  video: 'BDF Studio Video Monitor',
+  setup: 'BDF Studio AI Engine Setup',
+  jobs: 'BDF Studio Render Jobs',
 }
 
 export default function SubWindowApp(props: Props) {
@@ -155,7 +155,7 @@ export default function SubWindowApp(props: Props) {
       lastUndoableEditRef.current = { key: '', time: 0 }
       return
     }
-    const created = await api.createProject('Untitled OpenACE Project')
+    const created = await api.createProject('Untitled BDF Studio Project')
     if (!isCurrentLoad()) return
     setProjectRef(created)
     reportDesktopProject(created.id)
@@ -686,7 +686,7 @@ export default function SubWindowApp(props: Props) {
 
       {(props.kind === 'mixer' || props.kind === 'video') && !project && (
         <div className="oa-subwindow-empty">
-          <div className="empty-state">{t('Loading OpenACE Studio…')}</div>
+          <div className="empty-state">{t('Loading BDF Studio…')}</div>
         </div>
       )}
     </div>

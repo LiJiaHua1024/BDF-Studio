@@ -770,8 +770,8 @@
 }
 
 .shortcut-row.customized {
-  border-color: rgba(82, 116, 255, 0.35);
-  background: rgba(82, 116, 255, 0.055);
+  border-color: rgba(0, 200, 255, 0.35);
+  background: rgba(0, 200, 255, 0.055);
 }
 
 .shortcut-row-main {
@@ -821,7 +821,7 @@
 .shortcut-bindings em {
   padding: 2px 5px;
   border-radius: 999px;
-  background: rgba(82, 116, 255, 0.16);
+  background: rgba(0, 200, 255, 0.16);
   color: #aab8ff;
   font-size: 8px;
   font-style: normal;
@@ -867,7 +867,7 @@
   padding: 2px 2px 2px 8px;
   border: 1px solid var(--oa-accent-border);
   border-radius: var(--oa-radius-sm);
-  background: rgba(82, 116, 255, 0.12);
+  background: rgba(0, 200, 255, 0.12);
   outline: none;
 }
 
@@ -1348,7 +1348,7 @@
 
 .enhancer-preset-chip:hover {
   opacity: 1;
-  border-color: var(--oa-accent, #5274ff);
+  border-color: var(--oa-accent, #0099d6);
 }
 
 .enhancer-consistency-slider {
@@ -1413,7 +1413,7 @@
 }
 
 .enhancer-compare-button:hover {
-  border-color: var(--oa-accent, #5274ff);
+  border-color: var(--oa-accent, #0099d6);
 }
 
 .enhancer-ab-player {
@@ -1458,7 +1458,7 @@
 
 .enhancer-ab-side.active {
   opacity: 1;
-  background: var(--oa-accent-soft, rgba(82, 116, 255, 0.22));
+  background: var(--oa-accent-soft, rgba(0, 200, 255, 0.22));
 }
 
 .enhancer-ab-a.active {

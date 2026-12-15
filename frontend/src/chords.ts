@@ -4,7 +4,7 @@ import { barTicks, ticksToSeconds, tickDurationSeconds } from './tempo'
 export const CHORD_QUALITY_INTERVALS: Record<string, number[]> = {
   major: [0, 4, 7], minor: [0, 3, 7], dominant7: [0, 4, 7, 10], major7: [0, 4, 7, 11], minor7: [0, 3, 7, 10],
   diminished: [0, 3, 6], augmented: [0, 4, 8], sus2: [0, 2, 7], sus4: [0, 5, 7],
-  // Common-harmony OpenACE extension; ACE does not publish its complete proprietary quality catalog.
+  // Extended chord qualities supported by BDF Studio.
   major6: [0, 4, 7, 9], minor6: [0, 3, 7, 9], half_diminished7: [0, 3, 6, 10], diminished7: [0, 3, 6, 9],
   dominant7sus4: [0, 5, 7, 10], add9: [0, 4, 7, 14], minor_add9: [0, 3, 7, 14],
   dominant9: [0, 4, 7, 10, 14], major9: [0, 4, 7, 11, 14], minor9: [0, 3, 7, 10, 14],

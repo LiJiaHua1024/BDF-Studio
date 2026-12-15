@@ -171,7 +171,7 @@
 .transport-bar .import-menu-button.active,
 .transport-bar .export-drawer-button.active,
 .transport-bar .studio-drawer-toggle.active {
-  background: rgba(82, 116, 255, 0.20);
+  background: rgba(0, 200, 255, 0.20);
   color: #ffffff;
 }
 
@@ -184,7 +184,7 @@
 }
 
 .transport-bar .play-button.playing {
-  background: rgba(82, 116, 255, 0.24);
+  background: rgba(0, 200, 255, 0.24);
   color: #ffffff;
 }
 
@@ -419,7 +419,7 @@
 }
 
 .studio-drawer-pin.active {
-  background: rgba(82, 116, 255, 0.22);
+  background: rgba(0, 200, 255, 0.22);
   color: #9bb1ff;
 }
 
@@ -523,7 +523,7 @@
 }
 
 .oa-dock-icon-btn.active {
-  background: rgba(82, 116, 255, 0.24);
+  background: rgba(0, 200, 255, 0.24);
   color: #ffffff;
 }
 
@@ -548,8 +548,8 @@
 }
 
 .oa-dock-pill.active {
-  background: rgba(82, 116, 255, 0.24);
-  border-color: rgba(82, 116, 255, 0.55);
+  background: rgba(0, 200, 255, 0.24);
+  border-color: rgba(0, 200, 255, 0.55);
   color: #ffffff;
 }
 
@@ -696,8 +696,8 @@
 }
 
 .rail-square-btn.active {
-  background: rgba(82, 116, 255, 0.16);
-  border-color: rgba(82, 116, 255, 0.30);
+  background: rgba(0, 200, 255, 0.16);
+  border-color: rgba(0, 200, 255, 0.30);
   color: #8ea5ff;
 }
 
@@ -734,12 +734,12 @@
 }
 
 .track-list.v2-track-rail .track-card.selected {
-  background: rgba(82, 116, 255, 0.14);
+  background: rgba(0, 200, 255, 0.14);
   box-shadow: inset 2px 0 0 var(--oa-accent);
 }
 
 .track-list.v2-track-rail .track-card.multi-selected:not(.selected) {
-  background: rgba(82, 116, 255, 0.07);
+  background: rgba(0, 200, 255, 0.07);
 }
 
 .track-corner-index {
@@ -777,7 +777,7 @@
   height: 30px;
   min-width: 30px;
   border-radius: 50%;
-  border: 1.5px solid #5274ff;
+  border: 1.5px solid #0099d6;
   background: #1b1d23;
   color: #e2e6ef;
   padding: 0;
@@ -960,7 +960,7 @@
 }
 
 .mixer-panel.v2-mixer-panel .v2-mixer-head .toggle.active {
-  background: rgba(82, 116, 255, 0.22);
+  background: rgba(0, 200, 255, 0.22);
   color: #ffffff;
 }
 
@@ -987,7 +987,7 @@
   box-sizing: border-box;
   border-radius: 5px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  background: #191b20;
+  background: #172336;
   display: grid;
   grid-template-columns: 42px minmax(0, 1fr) auto;
   align-items: center;
@@ -1174,7 +1174,7 @@
 }
 
 .mixer-panel.v2-mixer-panel .mixer-strips-inner > .mixer-strip.selected {
-  background: rgba(82, 116, 255, 0.09);
+  background: rgba(0, 200, 255, 0.09);
   box-shadow: none;
 }
 
@@ -1221,7 +1221,7 @@
 }
 
 .mixer-panel.v2-mixer-panel .v2-mixer-row2 .toggle.active {
-  background: rgba(82, 116, 255, 0.24);
+  background: rgba(0, 200, 255, 0.24);
   color: #ffffff;
 }
 
@@ -1300,7 +1300,7 @@
 .mixer-loudness-footer .loudness-panel {
   margin: 0;
   padding: 6px 8px;
-  background: #141519;
+  background: #0e1623;
 }
 
 /* === 7. ACE 2.0 Left-Docked FX Panel & Perspective Trapezoid Room Effect === */
@@ -1357,7 +1357,7 @@
   padding: 10px;
   border-radius: 9px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  background: #191b20;
+  background: #172336;
   box-shadow: none;
   display: flex;
   flex-direction: column;
@@ -1407,7 +1407,7 @@
 }
 
 .fx-card-power.active {
-  color: #5274ff;
+  color: #0099d6;
 }
 
 .fx-basic-row {
@@ -1441,7 +1441,7 @@
 }
 
 .fx-basic-badge.active {
-  border-color: rgba(82, 116, 255, 0.55);
+  border-color: rgba(0, 200, 255, 0.55);
   color: #ffffff;
 }
 
@@ -1473,7 +1473,7 @@
   flex: 1 1 auto;
   height: 28px;
   border-radius: 6px;
-  background: #131418;
+  background: #0e1623;
   border: 1px solid rgba(255, 255, 255, 0.07);
   display: flex;
   align-items: center;
@@ -1523,7 +1523,7 @@
 }
 
 .fx-quick-tile:hover {
-  border-color: rgba(82, 116, 255, 0.5);
+  border-color: rgba(0, 200, 255, 0.5);
   background: #1b1d24;
   color: #ffffff;
 }
@@ -1940,7 +1940,7 @@
 
 .v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group .tool.active,
 .v2-clip-editor-window .general-midi-toolbar .tool-group button.active {
-  background: #5274ff;
+  background: #0099d6;
   color: #ffffff;
   box-shadow: none;
 }
@@ -2081,7 +2081,7 @@
 .v2-gm-clip-name:focus {
   outline: none;
   background: #0f1014;
-  border-color: rgba(82, 116, 255, 0.5);
+  border-color: rgba(0, 200, 255, 0.5);
 }
 
 .v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool:hover:not(:disabled),
@@ -2108,7 +2108,7 @@
 }
 
 .v2-clip-editor-window .general-midi-toolbar button.active {
-  background: #5274ff;
+  background: #0099d6;
   color: #ffffff;
   border: 0;
   box-shadow: none;
@@ -2147,7 +2147,7 @@
   height: 158px;
   min-height: 158px;
   flex: none;
-  background: #111215;
+  background: #0b111b;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
   flex-direction: column;
@@ -2188,7 +2188,7 @@
   min-height: 36px;
   max-height: 36px;
   padding: 0 12px;
-  background: #141519;
+  background: #0e1623;
   border: 0;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   display: grid;
@@ -2287,7 +2287,7 @@
 }
 
 .automation-header.v2-auto-bottom-bar .v2-auto-tools .tool.active {
-  background: rgba(82, 116, 255, 0.24);
+  background: rgba(0, 200, 255, 0.24);
   color: #ffffff;
 }
 
@@ -2674,7 +2674,7 @@
   z-index: 6;
   height: 15px;
   padding: 0 5px;
-  border: 1px solid rgba(82, 116, 255, 0.45);
+  border: 1px solid rgba(0, 200, 255, 0.45);
   border-radius: 4px;
   background: #1b2236;
   color: #dfe6ff;
@@ -2734,7 +2734,7 @@
 }
 
 .v2-audio-warp-card .oa-segmented-item.active {
-  background: #5274ff;
+  background: #0099d6;
   color: #ffffff;
   font-weight: 600;
 }
@@ -2790,7 +2790,7 @@
   border: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 0;
-  background: #141519;
+  background: #0e1623;
   color: #8c929e;
   font-size: 9.5px;
   font-family: var(--oa-font-mono);
@@ -2983,8 +2983,8 @@
 .studio-drawer-overlay .instrument-chip.active,
 .studio-drawer-overlay .bgm-track-chip.active,
 .studio-drawer-overlay .karaoke-template-row button.active {
-  background: rgba(82, 116, 255, 0.22);
-  border-color: rgba(82, 116, 255, 0.55);
+  background: rgba(0, 200, 255, 0.22);
+  border-color: rgba(0, 200, 255, 0.55);
   color: #ffffff;
 }
 
@@ -3025,8 +3025,8 @@
 }
 
 .track-list.v2-track-rail .voice-library-tabs button.active {
-  background: rgba(82, 116, 255, 0.24);
-  border-color: rgba(82, 116, 255, 0.55);
+  background: rgba(0, 200, 255, 0.24);
+  border-color: rgba(0, 200, 255, 0.55);
   color: #ffffff;
 }
 
@@ -3043,13 +3043,13 @@
 }
 
 .track-list.v2-track-rail .voice-library-card.armed {
-  border-color: #5274ff;
-  box-shadow: 0 0 0 1px rgba(82, 116, 255, 0.28);
+  border-color: #0099d6;
+  box-shadow: 0 0 0 1px rgba(0, 200, 255, 0.28);
 }
 
 .track-list.v2-track-rail .voice-like,
 .track-list.v2-track-rail .voice-info-toggle {
-  background: #141519;
+  background: #0e1623;
   border-color: rgba(255, 255, 255, 0.10);
   color: #8c929e;
 }
@@ -3158,7 +3158,7 @@
 }
 
 .sys-diag-pill.is-info {
-  border-color: rgba(82, 116, 255, 0.40);
+  border-color: rgba(0, 200, 255, 0.40);
   color: #9bb1ff;
 }
 
@@ -3319,7 +3319,7 @@
   display: block;
   padding: 5px 7px;
   border-radius: 5px;
-  background: #111215;
+  background: #0b111b;
   border: 1px solid rgba(255, 255, 255, 0.06);
   color: #cdd5e4;
   font-size: 10.5px;
@@ -3370,7 +3370,7 @@
   padding: 10px;
   border-radius: 8px;
   background: #1a1d24;
-  border: 1px solid rgba(82, 116, 255, 0.28);
+  border: 1px solid rgba(0, 200, 255, 0.28);
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
@@ -3407,7 +3407,7 @@
 }
 
 .sys-install-mirror-toggle input {
-  accent-color: #5274ff;
+  accent-color: #0099d6;
 }
 
 .sys-install-actions {
@@ -3436,14 +3436,14 @@
 }
 
 .sys-install-btn.is-primary {
-  background: rgba(82, 116, 255, 0.24);
-  border-color: rgba(82, 116, 255, 0.6);
+  background: rgba(0, 200, 255, 0.24);
+  border-color: rgba(0, 200, 255, 0.6);
   color: #ffffff;
 }
 
 .sys-install-btn:hover:not(:disabled) {
-  border-color: rgba(130, 160, 255, 0.8);
-  background: rgba(82, 116, 255, 0.3);
+  border-color: rgba(0, 245, 255, 0.8);
+  background: rgba(0, 200, 255, 0.3);
 }
 
 .sys-install-btn:disabled {
@@ -3495,7 +3495,7 @@
 
 .sys-install-progress > div {
   height: 100%;
-  background: linear-gradient(90deg, #5274ff, #38bdf8);
+  background: linear-gradient(90deg, #00c8ff, #268bff);
   transition: width 0.25s ease;
 }
 
@@ -3734,8 +3734,8 @@
 }
 
 .v2-vocal-status-pill.is-action {
-  border-color: rgba(82, 116, 255, 0.55);
-  background: rgba(82, 116, 255, 0.22);
+  border-color: rgba(0, 200, 255, 0.55);
+  background: rgba(0, 200, 255, 0.22);
   color: #ffffff;
 }
 
@@ -3806,7 +3806,7 @@
   padding: 11px 12px;
   border-radius: 12px;
   background: rgba(21, 23, 29, 0.94);
-  border: 1px solid rgba(82, 116, 255, 0.42);
+  border: 1px solid rgba(0, 200, 255, 0.42);
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(12px);
   display: flex;
@@ -3853,7 +3853,7 @@
 }
 
 .oa-setup-nudge-actions button.is-primary {
-  background: #5274ff;
+  background: #0099d6;
   border-color: #6b89ff;
   color: #ffffff;
 }
@@ -4316,7 +4316,7 @@
   padding: 10px;
   border-radius: 9px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  background: #191b20;
+  background: #172336;
   display: flex;
   flex-direction: column;
   gap: 9px;

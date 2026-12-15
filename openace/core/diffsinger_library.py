@@ -490,6 +490,7 @@ class DiffSingerLibrary:
             "use_breathiness_embed": bool(cfg.get("useBreathinessEmbed", cfg.get("use_breathiness_embed", False))),
             "use_tension_embed": bool(cfg.get("useTensionEmbed", cfg.get("use_tension_embed", False))),
             "use_voicing_embed": bool(cfg.get("useVoicingEmbed", cfg.get("use_voicing_embed", False))),
+            "use_key_shift_embed": bool(cfg.get("useKeyShiftEmbed", cfg.get("use_key_shift_embed", False))),
             "use_continuous_acceleration": bool(
                 cfg.get("useContinuousAcceleration", cfg.get("use_continuous_acceleration", False))
             ),

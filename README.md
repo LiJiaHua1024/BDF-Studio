@@ -1,15 +1,15 @@
 **English** | [简体中文](README.zh-CN.md)
 
-# OpenACE
+# BDF Studio *(formerly OpenACE)*
 
 [![CI](https://github.com/LiJiaHua1024/OpenACE/actions/workflows/ci.yml/badge.svg)](https://github.com/LiJiaHua1024/OpenACE/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/LiJiaHua1024/OpenACE)](https://github.com/LiJiaHua1024/OpenACE/releases)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**OpenACE** is a local-first, open-source virtual singer & AI music production DAW workstation inspired by the daily workflow of ACE Studio—built cleanly with zero bundled proprietary voicebanks, zero commercial visual/font assets, and zero cloud API-key lock-in.
+**BDF Studio** (evolved cleanly from **OpenACE**, maintaining full backward compatibility with legacy OpenACE project JSON, CLI commands, and local profiles) is a local-first, open-source virtual singer & AI music production DAW workstation—built cleanly with zero bundled proprietary voicebanks, zero commercial visual/font assets, and zero cloud API-key lock-in.
 
-- **Clean-room V2.5 dark workstation UI** (`59.26 FPS` playback / `59.50 FPS` scroll at `1400×900@2x` with 3,000 notes) with built-in **EN / 简体中文** live UI switching (`?lang=zh` / `?lang=en` & `localStorage['openace_ui_locale']`)
-- **Zero-shot voice architecture** powered by open **SoulX-Singer** (Apache-2.0), keeping code, model weights, and voice references cleanly separated
+- **Tauri v2 zero-console native desktop shell + Ocean Midnight UI:** Ships a double-click Windows NSIS installer (`BDFStudio-Setup-x64.exe` with embedded Python 3.12 runtime, pure-CPU core dependencies, and portable FFmpeg) featuring a dark splash progress screen and collapsed technical logs, while preserving `--web` / `openace-server` mode for Linux/remote GPU workflows, built-in **EN / 简体中文** switching, and `59.26 FPS` playback / `59.50 FPS` scroll at `1400×900@2x` with 3,000 notes
+- **Open DiffSinger & Zero-Shot SoulX voice architecture:** Supports curated in-app HTTPS/SHA-256 OpenUtau DiffSinger voicebank + `nsf_hifigan` + GM SoundFont installation alongside **SoulX-Singer** (Apache-2.0), ONNX Runtime GPU acceleration (`CUDAExecutionProvider` / Windows `DmlExecutionProvider` with CPU fallback), neural `Gender` (`GENC`), editable **Bake AI Pitch**, and `Modulation (5)` scaling—keeping code, model weights, and voice references cleanly separated
 - **Full CPU DAW editing & cross-software export** (`.ustx`, `.svp`, `.vpr`, `.ufdata`, `.mid` + `.lrc`, MusicXML, WAV, lyric MP4) even without a GPU
 - **Agent-native automation** via CLI (`openace-tool`), MCP (`openace-mcp`), and real-time FastAPI SSE UI sync
 
@@ -28,6 +28,12 @@
 |---|---|
 | ![FX Panel and Mixer](docs/screenshots/04_fx_room.png) | ![Studio Inspector Drawer](docs/screenshots/05_studio_drawer.png) |
 | Left-docked `FX Panel` (`Basic Effects`: `EQ3`, `VERB`, `EQV`, `COMP`, `DES`, `LIM` + perspective `Room Effect`) paired with `1:1` scroll-synced stereo faders. | On-demand inspector drawer (`Voice`, `Lyrics`, `AI`, `Library`, `Jobs`, `Export`) leaving the full arrangement canvas uncluttered at rest. |
+
+### Phase 3 & Phase 4 — BDF Studio Identity, Tauri v2 Desktop Shell & DiffSinger OOBE (`docs/bdf_studio_phase3_phase4_validation/REPORT.md`)
+
+- **Curated DiffSinger & GM SoundFont Installer (`openace/core/open_catalog.py`):** Install community OpenUtau DiffSinger banks (`chiaki_v181`), `nsf_hifigan` vocoders, and GM SoundFonts (`GeneralUser_GS.sf2`, `FluidR3_GM.sf2`) inside Studio Setup, CLI, or MCP over verified HTTPS + SHA-256/`RIFF`/`sfbk` validation with zero weights bundled in git, and FluidSynth configured to prioritize user-downloaded SoundFonts first.
+- **GPU DiffSinger (`CUDA` / Windows `DirectML`), Neural `Gender`, `Modulation (5)` & Editable `AI Pitch` Bake:** `DiffSingerEngine` dispatches ONNX Runtime sessions across CUDA, Windows DirectML, and CPU fallback inside `VRAMManager`; exposes neural `Gender` (`GENC`) end-to-end (automation, `.ustx`, fingerprints, REST/CLI/MCP); and supports one-click **Bake to Pitch Curve**, partial-selection recalc, and `Modulation (5)` scaling of AI Pitch curves.
+- **Tauri v2 Zero-Console Shell & Brand Compliance:** `src-tauri/` hosts WebView2 and a silent FastAPI sidecar (`CREATE_NO_WINDOW`) behind an Ocean Midnight (`#070B12`–`#1E2D44`) / Cyan-Blue (`#00F5FF`–`#268BFF`) splash & workstation palette, with original FX display names (`Vocal Comp`, `Studio Reverb`, `De-Esser`, `Master Limiter` preserving legacy `little_*` JSON keys), `--web` mode preserved, and an in-app **Open-Source Engines & Licenses** disclosure (`SoulX-Singer`, `ACE-Step`, `ACE Music v1 Flash`, `OpenUtau DiffSinger`, `Piper`, `Demucs`, `FluidSynth`).
 
 ### v0.5.0 DiffSinger ONNX SVS, Japanese, VoiceMix, Phoneme Drag & Flash v2
 
@@ -147,7 +153,9 @@ OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/openace-server
 
 #### Windows 10 / 11
 
-> **Zero-Node Quick Option:** Download `OpenACE-*-windows-prebuilt-ui.zip` from [GitHub Releases](https://github.com/LiJiaHua1024/OpenACE/releases), extract it, and double-click `start.bat` (or run `start.ps1`)—the web UI is compiled so **Node.js is not required**. OpenACE launches as a native dark desktop window by default (`--web` / `-Web` falls back to browser mode), and AI engines can be installed directly inside the Setup drawer with one click (**Install AI Vocal**).
+> **Recommended Zero-Prerequisite Desktop Installer (`BDFStudio-Setup-x64.exe`):** Download the `BDFStudio-Setup-x64-windows` artifact from [GitHub Actions CI](https://github.com/LiJiaHua1024/OpenACE/actions) (or future Releases) and run `BDFStudio-Setup-x64.exe`—zero Python, zero Node.js, and zero console windows (`Tauri v2` + WebView2 + embedded Python 3.12 runtime + portable FFmpeg + `.ustx`/`.svp`/`.bdfproj`/`.openace` associations).
+>
+> **Portable Prebuilt UI Bundle Option:** Alternatively extract `OpenACE-*-windows-prebuilt-ui.zip` / `BDFStudio-*-windows-prebuilt-ui.zip` and double-click `start.bat` (or `start.ps1`)—passes `--web` / `-Web` when you want browser mode.
 
 ```powershell
 # Recommended: install full FFmpeg (includes librubberband + libass) and restart terminal

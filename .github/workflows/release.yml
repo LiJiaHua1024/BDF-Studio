@@ -15,9 +15,11 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  release-bundles:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.stage.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,7 +39,7 @@ jobs:
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          STAGE="dist_release/OpenACE-${TAG}"
+          STAGE="dist_release/BDFStudio-${TAG}"
           rm -rf dist_release
           mkdir -p "${STAGE}/frontend"
           cp -R openace "${STAGE}/"
@@ -50,16 +52,14 @@ jobs:
           chmod +x "${STAGE}/start.sh"
 
           test -f "${STAGE}/frontend/dist/index.html"
-          test -f "${STAGE}/openace/resources/premade_voices/soulx_demo_zh_prompt.mp3"
           test -f "${STAGE}/start.bat"
           test -f "${STAGE}/start.ps1"
           test -x "${STAGE}/start.sh"
           test -f "${STAGE}/LICENSE"
 
           mkdir -p release_assets
-          (cd dist_release && zip -rq "../release_assets/OpenACE-${TAG}-windows-prebuilt-ui.zip" "OpenACE-${TAG}")
-          (cd dist_release && tar -czf "../release_assets/OpenACE-${TAG}-unix-prebuilt-ui.tar.gz" "OpenACE-${TAG}")
-          (cd release_assets && sha256sum "OpenACE-${TAG}-windows-prebuilt-ui.zip" "OpenACE-${TAG}-unix-prebuilt-ui.tar.gz" > SHA256SUMS.txt)
+          (cd dist_release && zip -rq "../release_assets/BDFStudio-${TAG}-windows-prebuilt-ui.zip" "BDFStudio-${TAG}")
+          (cd dist_release && tar -czf "../release_assets/BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" "BDFStudio-${TAG}")
           ls -lh release_assets
       - name: Extract changelog release notes
         run: |
@@ -71,31 +71,104 @@ jobs:
           ver = tag.lstrip("v")
           text = Path("CHANGELOG.md").read_text(encoding="utf-8")
           m = re.search(rf"(?ms)^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text)
-          body = m.group(1).strip() if m else f"Release {tag} with prebuilt frontend UI bundles for Windows and Linux/macOS."
+          body = m.group(1).strip() if m else f"Release {tag} of BDF Studio."
           notes = (
               f"{body}\n\n"
-              f"### Prebuilt UI Bundles (Zero Node.js Required)\n"
-              f"- **Windows**: `OpenACE-{tag}-windows-prebuilt-ui.zip` — extract and run `start.bat` or `start.ps1`.\n"
-              f"- **Linux / macOS**: `OpenACE-{tag}-unix-prebuilt-ui.tar.gz` — extract and run `./start.sh`.\n"
+              f"### Desktop Installer (Zero Prerequisites, Zero Console)\n"
+              f"- **Windows**: `BDFStudio-Setup-x64.exe` — double-click NSIS installer with embedded Python runtime & portable FFmpeg.\n\n"
+              f"### Prebuilt UI Portable Bundles (Zero Node.js Required)\n"
+              f"- **Windows**: `BDFStudio-{tag}-windows-prebuilt-ui.zip` — extract and run `start.bat` or `start.ps1`.\n"
+              f"- **Linux / macOS**: `BDFStudio-{tag}-unix-prebuilt-ui.tar.gz` — extract and run `./start.sh`.\n"
           )
-          Path("release_notes.md").write_text(notes, encoding="utf-8")
+          Path("release_assets/release_notes.md").write_text(notes, encoding="utf-8")
           EOF
-      - name: Publish or update GitHub Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-prebuilt-bundles
+          path: release_assets/*
+
+  build-tauri-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+      - name: Build production frontend bundle
+        working-directory: frontend
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build
+      - name: Install full FFmpeg with librubberband and libass
+        shell: pwsh
+        run: choco install ffmpeg-full -y --no-progress
+      - name: Stage embedded Python, CPU deps, and portable FFmpeg
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/stage_tauri_windows_runtime.py
+      - name: Install Tauri CLI v2 and build NSIS installer
+        shell: pwsh
+        run: |
+          $cliDir = Join-Path $env:RUNNER_TEMP "tauri-cli"
+          New-Item -ItemType Directory -Force -Path $cliDir | Out-Null
+          npm --prefix $cliDir install --no-save @tauri-apps/cli@2
+          $tauriBin = Join-Path $cliDir "node_modules\.bin\tauri.cmd"
+          & $tauriBin build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage installer artifact
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "src-tauri\target\release\bundle\nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $exe) { throw "NSIS installer executable not found" }
+          New-Item -ItemType Directory -Force -Path "release_tauri" | Out-Null
+          Copy-Item -Path $exe.FullName -Destination "release_tauri\BDFStudio-Setup-x64.exe" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-tauri-windows
+          path: release_tauri/BDFStudio-Setup-x64.exe
+
+  publish:
+    needs: [release-bundles, build-tauri-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all_release_assets
+          merge-multiple: true
+      - name: Compute SHA256SUMS and publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release-bundles.outputs.tag }}
         run: |
-          TAG="${{ steps.stage.outputs.tag }}"
+          cd all_release_assets
+          NOTES="release_notes.md"
+          rm -f SHA256SUMS.txt
+          sha256sum "BDFStudio-Setup-x64.exe" "BDFStudio-${TAG}-windows-prebuilt-ui.zip" "BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" > SHA256SUMS.txt
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" \
-              "release_assets/OpenACE-${TAG}-windows-prebuilt-ui.zip" \
-              "release_assets/OpenACE-${TAG}-unix-prebuilt-ui.tar.gz" \
-              "release_assets/SHA256SUMS.txt" \
+              "BDFStudio-Setup-x64.exe" \
+              "BDFStudio-${TAG}-windows-prebuilt-ui.zip" \
+              "BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" \
+              "SHA256SUMS.txt" \
               --clobber
           else
             gh release create "${TAG}" \
-              "release_assets/OpenACE-${TAG}-windows-prebuilt-ui.zip" \
-              "release_assets/OpenACE-${TAG}-unix-prebuilt-ui.tar.gz" \
-              "release_assets/SHA256SUMS.txt" \
-              --title "OpenACE ${TAG}" \
-              --notes-file release_notes.md
+              "BDFStudio-Setup-x64.exe" \
+              "BDFStudio-${TAG}-windows-prebuilt-ui.zip" \
+              "BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" \
+              "SHA256SUMS.txt" \
+              --title "BDF Studio ${TAG}" \
+              --notes-file "${NOTES}"
           fi

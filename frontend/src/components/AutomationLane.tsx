@@ -21,12 +21,12 @@ function colorAlpha(color: string, alpha: number) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
-type LaneKey = 'pitch_cents' | 'dynamic' | 'air' | 'falsetto' | 'tension' | 'energy' | 'volume' | 'pan'
+type LaneKey = 'pitch_cents' | 'dynamic' | 'air' | 'falsetto' | 'tension' | 'energy' | 'gender' | 'volume' | 'pan'
 type Tab = 'breath' | 'dynamic' | 'advanced' | 'pitch'
 
 const AUTOMATION_CLIPBOARD_STORAGE_KEY = 'openace-vocal-automation-clipboard-v1'
 const AUTOMATION_CLIPBOARD_KIND = 'openace-vocal-automation-clipboard'
-const VALID_AUTOMATION_LANES = new Set<LaneKey>(['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'volume', 'pan'])
+const VALID_AUTOMATION_LANES = new Set<LaneKey>(['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender', 'volume', 'pan'])
 const VALID_AUTOMATION_CURVES = new Set(['linear', 'step'])
 
 type AutomationClipboard = { lane: LaneKey; spanTicks: number; points: { deltaTicks: number; value: number; curve: string; voiced?: boolean }[] }
@@ -301,7 +301,7 @@ function AutomationLane(props: Props) {
       ctx.scale(dpr, dpr)
       const width = rect.width
       const height = rect.height
-      ctx.fillStyle = '#111215'
+      ctx.fillStyle = '#0b111b'
       ctx.fillRect(0, 0, width, height)
       const barTicks = musicalBarTicks(props.project, props.timeline.scrollTicks)
       const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq + barTicks
@@ -335,7 +335,7 @@ function AutomationLane(props: Props) {
         for (const x of barXs) { ctx.moveTo(x, 0); ctx.lineTo(x, height) }
         ctx.stroke()
       }
-      ctx.fillStyle = '#141519'
+      ctx.fillStyle = '#0e1623'
       ctx.fillRect(0, 0, KEY_WIDTH, height)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'
       ctx.beginPath(); ctx.moveTo(KEY_WIDTH - .5, 0); ctx.lineTo(KEY_WIDTH - .5, height); ctx.stroke()
@@ -417,14 +417,14 @@ function AutomationLane(props: Props) {
           }
         }
       } else {
-        const trackColor = props.track.color || '#5274ff'
+        const trackColor = props.track.color || '#0099d6'
         const points = pointsFor(props.track, lane)
         if (selection && selection.end > selection.start) {
           const sx = xForTick(selection.start)
           const ex = xForTick(selection.end)
-          ctx.fillStyle = 'rgba(82, 116, 255, 0.16)'
+          ctx.fillStyle = 'rgba(0, 200, 255, 0.16)'
           ctx.fillRect(sx, 0, ex - sx, height)
-          ctx.strokeStyle = 'rgba(130, 160, 255, 0.72)'
+          ctx.strokeStyle = 'rgba(0, 245, 255, 0.72)'
           ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, height); ctx.moveTo(ex, 0); ctx.lineTo(ex, height); ctx.stroke()
         }
         const neutral = yForLaneValue(laneFallbackValue(), height)
@@ -1044,6 +1044,7 @@ function AutomationLane(props: Props) {
           {advancedButton('falsetto', t('Falsetto'))}
           {advancedButton('tension', t('Tension'))}
           {advancedButton('energy', t('Energy'))}
+          {advancedButton('gender', t('Gender'))}
           {advancedButton('volume', t('Volume'))}
           {advancedButton('pan', t('Pan'))}
         </div>

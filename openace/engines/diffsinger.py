@@ -9,6 +9,7 @@ acoustic synthesis (acoustic.onnx), and neural vocoding (nsf_hifigan / vocoder.o
 from __future__ import annotations
 
 import gc
+import logging
 import math
 import os
 import threading
@@ -38,6 +39,8 @@ from .diffsinger_phonemes import (
 )
 from .processes import CancellationToken, JobCancelled
 from .vram import VRAMManager, vram_manager
+
+logger = logging.getLogger(__name__)
 
 HEAD_FRAMES = 8
 TAIL_FRAMES = 8
@@ -216,15 +219,41 @@ class DiffSingerEngine:
         self._sessions: dict[str, _SessionCacheEntry] = {}
         self._renders_completed = 0
         self._session_hits = 0
+        self._last_fallback_reason = ""
+        self._failed_gpu_provider = ""
+        self._active_providers: tuple[str, ...] = ()
         self.vram.register_eviction_hook("diffsinger", self.unload)
 
     def _providers(self) -> tuple[str, ...]:
         if self.force_cpu or os.environ.get("OPENACE_DIFFSINGER_CPU") == "1":
             return ("CPUExecutionProvider",)
+        pref = str(os.environ.get("OPENACE_DIFFSINGER_PROVIDER", "auto") or "auto").strip().lower()
         avail = set(ort.get_available_providers())
-        if "CUDAExecutionProvider" in avail and os.environ.get("CUDA_VISIBLE_DEVICES") != "":
+        cuda_ok = "CUDAExecutionProvider" in avail and os.environ.get("CUDA_VISIBLE_DEVICES") != "" and self._failed_gpu_provider != "CUDAExecutionProvider"
+        dml_ok = "DmlExecutionProvider" in avail and self._failed_gpu_provider != "DmlExecutionProvider"
+        if pref == "cpu":
+            return ("CPUExecutionProvider",)
+        if pref == "cuda":
+            return ("CUDAExecutionProvider", "CPUExecutionProvider") if cuda_ok else ("CPUExecutionProvider",)
+        if pref in {"dml", "directml"}:
+            return ("DmlExecutionProvider", "CPUExecutionProvider") if dml_ok else ("CPUExecutionProvider",)
+        if cuda_ok:
             return ("CUDAExecutionProvider", "CPUExecutionProvider")
+        if dml_ok:
+            return ("DmlExecutionProvider", "CPUExecutionProvider")
         return ("CPUExecutionProvider",)
+
+    def _make_session_options(self, primary_provider: str) -> ort.SessionOptions:
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = max(1, min(4, os.cpu_count() or 2))
+        opts.inter_op_num_threads = 1
+        opts.log_severity_level = 3
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        if primary_provider == "DmlExecutionProvider":
+            # Windows DirectML requires sequential execution without memory pattern optimization.
+            opts.enable_mem_pattern = False
+            opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        return opts
 
     def _get_session(self, model_path: Path | str) -> ort.InferenceSession:
         resolved = Path(model_path).expanduser().resolve()
@@ -241,19 +270,30 @@ class DiffSingerEngine:
                 and existing.providers == providers
             ):
                 self._session_hits += 1
+                self._active_providers = existing.providers
                 return existing.session
-            if providers[0] == "CUDAExecutionProvider":
+            if providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider"}:
                 self.vram.evict_other_engines(keep_family="diffsinger")
-            opts = ort.SessionOptions()
-            opts.intra_op_num_threads = max(1, min(4, os.cpu_count() or 2))
-            opts.inter_op_num_threads = 1
-            opts.log_severity_level = 3
-            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            session = ort.InferenceSession(str(resolved), sess_options=opts, providers=list(providers))
+            used_providers = providers
+            opts = self._make_session_options(providers[0])
+            try:
+                session = ort.InferenceSession(str(resolved), sess_options=opts, providers=list(providers))
+                if providers[0] != "CPUExecutionProvider":
+                    self._last_fallback_reason = ""
+            except Exception as gpu_exc:
+                if providers == ("CPUExecutionProvider",):
+                    raise
+                logger.warning("DiffSinger %s failed (%s); falling back cleanly to CPUExecutionProvider", providers[0], gpu_exc)
+                self._failed_gpu_provider = providers[0]
+                self._last_fallback_reason = f"{providers[0]} failed: {gpu_exc}"
+                used_providers = ("CPUExecutionProvider",)
+                cpu_opts = self._make_session_options("CPUExecutionProvider")
+                session = ort.InferenceSession(str(resolved), sess_options=cpu_opts, providers=["CPUExecutionProvider"])
+            self._active_providers = used_providers
             self._sessions[cache_key] = _SessionCacheEntry(
                 path=cache_key,
                 mtime_ns=stat.st_mtime_ns,
-                providers=providers,
+                providers=used_providers,
                 session=session,
             )
             return session
@@ -262,6 +302,7 @@ class DiffSingerEngine:
         with self._lock:
             count = len(self._sessions)
             self._sessions.clear()
+            self._failed_gpu_provider = ""
         if count:
             gc.collect()
         return count
@@ -269,13 +310,23 @@ class DiffSingerEngine:
     def status(self) -> dict[str, Any]:
         with self._lock:
             providers = self._providers()
+            active = self._active_providers or providers
             loaded = [Path(k).name for k in self._sessions]
+            available = list(ort.get_available_providers())
+            pref = str(os.environ.get("OPENACE_DIFFSINGER_PROVIDER", "auto") or "auto").strip().lower()
+            fallback_reason = self._last_fallback_reason
+        gpu_active = any(p in {"CUDAExecutionProvider", "DmlExecutionProvider"} for p in active)
         return {
             "loaded_count": len(loaded),
             "loaded_models": loaded,
             "session_hits": self._session_hits,
             "renders_completed": self._renders_completed,
             "providers": list(providers),
+            "active_provider": active[0] if active else "CPUExecutionProvider",
+            "available_providers": available,
+            "gpu_accelerated": gpu_active,
+            "provider_preference": pref,
+            "last_fallback_reason": fallback_reason,
             "voicebanks": len(self.library.list_voicebanks()),
             "vocoders": len(self.library.list_vocoders()),
         }
@@ -819,6 +870,33 @@ class DiffSingerEngine:
             preds[key] = np.asarray(val, dtype=np.float32).reshape(-1)
         return preds
 
+    def _apply_note_pitch_modulation(
+        self,
+        project: Project,
+        track: Track,
+        origin_ms: float,
+        frame_ms: float,
+        total_frames: int,
+        pred_midi: np.ndarray,
+    ) -> np.ndarray:
+        """Scale DiffSinger AI pitch contour deviations around written note pitches via Moderation/Modulation."""
+        notes = sorted(track.active_vocal_notes(), key=lambda n: (n.start_ticks, n.pitch, n.id))
+        note_spans = [
+            (n, float(project.ticks_to_seconds(n.start_ticks) * 1000.0), float(project.ticks_to_seconds(n.end_ticks) * 1000.0))
+            for n in notes
+        ]
+        out = pred_midi.astype(np.float32).copy()
+        for i in range(min(total_frames, len(out))):
+            abs_ms = origin_ms + i * frame_ms
+            for note, ns, ne in note_spans:
+                if ns <= abs_ms <= ne:
+                    mod = max(0.0, min(2.0, float(getattr(note, "pitch_modulation", 1.0))))
+                    if abs(mod - 1.0) > 1e-6:
+                        base_pitch = float(note.pitch)
+                        out[i] = base_pitch + mod * (float(out[i]) - base_pitch)
+                    break
+        return out
+
     def _compose_expression_pitch(
         self,
         project: Project,
@@ -829,7 +907,7 @@ class DiffSingerEngine:
         predicted_midi: np.ndarray,
         resolved_notes: list[ResolvedNotePhonemes],
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Combine predicted AI pitch with explicit user bends/vibrato & pitch shifts."""
+        """Combine predicted AI pitch with Modulation scaling, user bends/vibrato & pitch shifts."""
         notes = sorted(track.active_vocal_notes(), key=lambda n: (n.start_ticks, n.pitch, n.id))
         control_mode = getattr(track, "vocal_control_mode", "auto") or "auto"
         frame_midis = predicted_midi.copy()
@@ -840,6 +918,8 @@ class DiffSingerEngine:
                 active = next((rn for rn in resolved_notes if rn.start_ms <= t_ms <= rn.end_ms and not rn.is_rest), None)
                 if active is not None:
                     frame_midis[i] = float(active.midi)
+        else:
+            frame_midis = self._apply_note_pitch_modulation(project, track, origin_ms, frame_ms, total_frames, frame_midis)
 
         note_by_id = {n.id: n for n in notes}
         note_spans = [
@@ -917,6 +997,7 @@ class DiffSingerEngine:
         pred_midi = self._predict_pitch_curve(
             vb, resources, segments, resolved_notes, origin_ms, frame_ms, total_frames, steps, speaker_mix
         )
+        pred_midi = self._apply_note_pitch_modulation(project, track, origin_ms, frame_ms, total_frames, pred_midi)
         times: list[float] = []
         f0_hz: list[float] = []
         midi_out: list[float] = []
@@ -1037,6 +1118,7 @@ class DiffSingerEngine:
         tension_vals = _sample_automation_frames(list(eff_auto.tension), project, frame_times_s, 0.5)
         energy_vals = _sample_automation_frames(list(eff_auto.energy), project, frame_times_s, 0.5)
         falsetto_vals = _sample_automation_frames(list(eff_auto.falsetto), project, frame_times_s, 0.5)
+        gender_vals = _sample_automation_frames(list(getattr(eff_auto, "gender", []) or []), project, frame_times_s, 0.5)
 
         acoustic_sess = self._get_session(vb.acoustic_path)
         a_names = _session_input_names(acoustic_sess)
@@ -1055,12 +1137,27 @@ class DiffSingerEngine:
         if "spk_embed" in a_names:
             vec = self._speaker_vector(vb, "acoustic", speaker_mix, hidden)
             acoustic_inputs["spk_embed"] = np.broadcast_to(vec, (1, total_frames, hidden)).copy()
+        neural_channels: list[str] = []
         if "gender" in a_names:
-            acoustic_inputs["gender"] = np.zeros((1, total_frames), dtype=np.float32)
+            raw_shift_range = (
+                (vb.raw_config.get("augmentation_args") or {})
+                .get("random_pitch_shifting", {})
+                .get("range")
+                or [-12.0, 12.0]
+            )
+            r_min = float(raw_shift_range[0]) if len(raw_shift_range) >= 1 else -12.0
+            r_max = float(raw_shift_range[1]) if len(raw_shift_range) >= 2 else 12.0
+            pos_scale = 0.0 if abs(r_max) < 1e-6 else (12.0 / r_max / 100.0)
+            neg_scale = 0.0 if abs(r_min) < 1e-6 else (-12.0 / r_min / 100.0)
+            genc = (gender_vals - 0.5) * 200.0
+            # OpenUtau GENC convention: positive GENC shifts formants down (deeper voice),
+            # negative GENC shifts formants up (brighter/higher formant).
+            gender_tensor = np.where(genc < 0.0, -genc * pos_scale, -genc * neg_scale)
+            acoustic_inputs["gender"] = np.clip(gender_tensor, -1.0, 1.0).reshape(1, total_frames).astype(np.float32)
+            neural_channels.append("gender")
         if "velocity" in a_names:
             acoustic_inputs["velocity"] = np.ones((1, total_frames), dtype=np.float32)
 
-        neural_channels: list[str] = []
         if "breathiness" in a_names:
             base_b = var_preds.get("breathiness", np.zeros(total_frames, dtype=np.float32))
             if len(base_b) != total_frames:

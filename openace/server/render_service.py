@@ -29,7 +29,12 @@ from openace.core.diagnostics import (
     write_f0_json,
 )
 from openace.core.diffsinger_library import DiffSingerLibrary
-from openace.core.editing import update_track as update_track_operation
+from openace.core.editing import (
+    set_automation_lane as set_automation_lane_operation,
+)
+from openace.core.editing import (
+    update_track as update_track_operation,
+)
 from openace.core.enhance_replace import (
     apply_enhancement_replacement,
     snapshot_contributing_sources,
@@ -48,6 +53,7 @@ from openace.core.instruments import AI_INSTRUMENTS
 from openace.core.keydetect import detect_audio_key, valid_user_keyscale
 from openace.core.models import (
     AudioClip,
+    EnvelopePoint,
     Note,
     Phoneme,
     Project,
@@ -59,6 +65,7 @@ from openace.core.models import (
     TrackType,
     new_id,
 )
+from openace.core.open_catalog import CatalogInstaller
 from openace.core.platform_utils import (
     atomic_replace,
     atomic_write_text,
@@ -555,6 +562,7 @@ class RenderService:
         self.flash_client = flash_client if flash_client is not None else AceMusicFlashClient()
         self.diffsinger_library = DiffSingerLibrary(self.render_root.parent)
         self.diffsinger_engine = DiffSingerEngine(self.diffsinger_library, vram=vram_manager)
+        self.catalog_installer = CatalogInstaller(self.render_root.parent, self.diffsinger_library)
         if fixture_enabled():
             self.vocal_engine = FixtureVocalEngine()
             self.music_engine = FixtureMusicEngine()
@@ -1635,6 +1643,8 @@ class RenderService:
         *,
         voicebank_id: str = "",
         steps: int = 12,
+        start_ticks: int | None = None,
+        end_ticks: int | None = None,
     ) -> dict:
         project = self.store.get(project_id)
         track = project.track(track_id)
@@ -1647,8 +1657,165 @@ class RenderService:
         out_dir = self.render_root / project_id
         out_dir.mkdir(parents=True, exist_ok=True)
         pred_path = out_dir / f"predicted_f0_{track_id}.json"
+
+        if start_ticks is not None and end_ticks is not None and int(end_ticks) > int(start_ticks) and pred_path.is_file():
+            try:
+                existing = json.loads(read_text_shared(pred_path, encoding="utf-8"))
+                start_s = float(project.ticks_to_seconds(int(start_ticks)))
+                end_s = float(project.ticks_to_seconds(int(end_ticks)))
+                kept: list[tuple[float, float, float]] = [
+                    (float(t), float(f), float(m))
+                    for t, f, m in zip(
+                        existing.get("times") or [],
+                        existing.get("f0_hz") or [],
+                        existing.get("pitch_midi") or [],
+                        strict=False,
+                    )
+                    if not (start_s <= float(t) <= end_s)
+                ]
+                fresh: list[tuple[float, float, float]] = [
+                    (float(t), float(f), float(m))
+                    for t, f, m in zip(
+                        pred.get("times") or [],
+                        pred.get("f0_hz") or [],
+                        pred.get("pitch_midi") or [],
+                        strict=False,
+                    )
+                    if start_s <= float(t) <= end_s
+                ]
+                merged = sorted(kept + fresh, key=lambda row: row[0])
+                if merged:
+                    pred["times"] = [row[0] for row in merged]
+                    pred["f0_hz"] = [row[1] for row in merged]
+                    pred["pitch_midi"] = [row[2] for row in merged]
+                pred["recalculated_range"] = {
+                    "start_ticks": int(start_ticks),
+                    "end_ticks": int(end_ticks),
+                }
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+
         atomic_write_text(pred_path, json.dumps(pred, ensure_ascii=False))
         return {**pred, "path": str(pred_path)}
+
+    def bake_predicted_pitch(
+        self,
+        project_id: str,
+        track_id: str,
+        *,
+        voicebank_id: str = "",
+        steps: int = 12,
+        start_ticks: int | None = None,
+        end_ticks: int | None = None,
+        sample_step_ms: float = 40.0,
+        recalculate: bool = False,
+    ) -> dict:
+        """Bake DiffSinger AI predicted F0 frames into editable pitch_cents EnvelopePoints."""
+        project = self.store.get(project_id)
+        track = project.track(track_id)
+        if track.type != TrackType.VOCAL:
+            raise ValueError("AI Pitch bake is only supported on vocal tracks")
+
+        pred: dict | None = None
+        if not recalculate:
+            try:
+                pred = self.predicted_f0_payload(project_id, track_id)
+            except KeyError:
+                pred = None
+        if pred is None:
+            pred = self.predict_vocal_ai_pitch(
+                project_id,
+                track_id,
+                voicebank_id=voicebank_id,
+                steps=steps,
+                start_ticks=start_ticks,
+                end_ticks=end_ticks,
+            )
+
+        times = [float(v) for v in (pred.get("times") or [])]
+        midis = [float(v) for v in (pred.get("pitch_midi") or [])]
+        if not times or len(times) != len(midis):
+            f0s = [float(v) for v in (pred.get("f0_hz") or [])]
+            if not times or len(times) != len(f0s):
+                raise ValueError("Predicted AI pitch curve contains no usable frames")
+            midis = [69.0 + 12.0 * math.log2(max(1.0, hz) / 440.0) for hz in f0s]
+
+        notes = sorted(track.active_vocal_notes(), key=lambda n: (n.start_ticks, n.pitch, n.id))
+        if not notes:
+            raise ValueError("Track has no vocal notes to anchor baked AI pitch points")
+
+        sel_start = int(start_ticks) if start_ticks is not None else min(int(n.start_ticks) for n in notes)
+        sel_end = int(end_ticks) if end_ticks is not None else max(int(n.end_ticks) for n in notes)
+        if sel_end <= sel_start:
+            raise ValueError("Bake range end_ticks must be greater than start_ticks")
+
+        start_s = float(project.ticks_to_seconds(sel_start))
+        end_s = float(project.ticks_to_seconds(sel_end))
+        scoped = [(t, m) for t, m in zip(times, midis, strict=False) if start_s <= t <= end_s and math.isfinite(m)]
+        if not scoped:
+            raise ValueError("No predicted AI pitch frames fell within the requested tick range")
+
+        step_s = max(0.015, float(sample_step_ms) / 1000.0)
+        # Keep range endpoints, periodic samples (~40 ms), and local extrema cleanly.
+        decimated: list[tuple[float, float]] = [scoped[0]]
+        last_kept_t = scoped[0][0]
+        for idx in range(1, len(scoped) - 1):
+            t_cur, m_cur = scoped[idx]
+            prev_m = scoped[idx - 1][1]
+            next_m = scoped[idx + 1][1]
+            is_extremum = (m_cur > prev_m and m_cur > next_m) or (m_cur < prev_m and m_cur < next_m)
+            if (t_cur - last_kept_t) >= step_s or (is_extremum and abs(m_cur - decimated[-1][1]) >= 0.08):
+                decimated.append((t_cur, m_cur))
+                last_kept_t = t_cur
+        if len(scoped) > 1 and scoped[-1][0] > decimated[-1][0]:
+            decimated.append(scoped[-1])
+
+        def reference_note_pitch(tick_val: float) -> float:
+            for n in notes:
+                if int(n.start_ticks) <= tick_val <= int(n.end_ticks):
+                    return float(n.pitch)
+            nearest = min(notes, key=lambda n: min(abs(tick_val - n.start_ticks), abs(tick_val - n.end_ticks)))
+            return float(nearest.pitch)
+
+        baked_by_tick: dict[int, EnvelopePoint] = {}
+        for t_s, midi_val in decimated:
+            tick = max(0, int(round(project.seconds_to_ticks_float(max(0.0, t_s)))))
+            if not (sel_start <= tick <= sel_end):
+                continue
+            midi_clamped = round(max(0.0, min(127.0, float(midi_val))), 3)
+            cents = max(-600.0, min(600.0, (midi_clamped - reference_note_pitch(tick)) * 100.0))
+            baked_by_tick[tick] = EnvelopePoint(
+                ticks=tick,
+                value=round(cents, 2),
+                curve="linear",
+                voiced=True,
+                absolute_pitch=midi_clamped,
+            )
+
+        baked_list = sorted(baked_by_tick.values(), key=lambda pt: pt.ticks)
+        if not baked_list:
+            raise ValueError("No editable pitch points could be generated inside the selected range")
+
+        existing_points = [
+            pt.model_copy(deep=True)
+            for pt in track.active_vocal_automation().pitch_cents
+            if not (sel_start <= int(pt.ticks) <= sel_end)
+        ]
+        merged_payload = [
+            pt.model_dump(mode="json")
+            for pt in sorted(existing_points + baked_list, key=lambda item: item.ticks)
+        ]
+        set_automation_lane_operation(project, track_id, "pitch_cents", merged_payload)
+        self.store.save(project)
+        self._publish_project(project)
+        return {
+            "project": project.model_dump(mode="json"),
+            "track": project.track(track_id).model_dump(mode="json"),
+            "baked_points": len(baked_list),
+            "range_start_ticks": sel_start,
+            "range_end_ticks": sel_end,
+            "voicebank_id": str(pred.get("voicebank_id") or voicebank_id),
+        }
 
     def predicted_f0_payload(self, project_id: str, track_id: str) -> dict:
         project = self.store.get(project_id)

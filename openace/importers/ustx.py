@@ -156,6 +156,7 @@ def _import_curves(raw_curves, part_position: int) -> dict[str, list[EnvelopePoi
     tension: list[EnvelopePoint] = []
     energy: list[EnvelopePoint] = []
     falsetto: list[EnvelopePoint] = []
+    gender: list[EnvelopePoint] = []
     for curve in _array(raw_curves, "curves"):
         curve = _mapping(curve, "curve")
         abbr = str(curve.get("abbr") or "").strip().lower()
@@ -177,6 +178,8 @@ def _import_curves(raw_curves, part_position: int) -> dict[str, list[EnvelopePoi
             elif abbr == "voic":
                 voic = _clamp(val_y, 0.0, 100.0)
                 falsetto.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + (100.0 - voic) / 200.0, 0.0, 1.0)))
+            elif abbr in {"genc", "gen"}:
+                gender.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + val_y / 200.0, 0.0, 1.0)))
     return {
         "dynamic": dynamic,
         "pitch_cents": pitch,
@@ -184,6 +187,7 @@ def _import_curves(raw_curves, part_position: int) -> dict[str, list[EnvelopePoi
         "tension": tension,
         "energy": energy,
         "falsetto": falsetto,
+        "gender": gender,
     }
 
 
@@ -276,6 +280,7 @@ def import_ustx(path: Path, title: str | None = None) -> Project:
             track.automation.tension.extend(curves["tension"])
             track.automation.energy.extend(curves["energy"])
             track.automation.falsetto.extend(curves["falsetto"])
+            track.automation.gender.extend(curves["gender"])
         track.notes.sort(key=lambda note: (note.start_ticks, note.pitch))
         track.automation.dynamic.sort(key=lambda point: point.ticks)
         track.automation.pitch_cents.sort(key=lambda point: point.ticks)
@@ -283,6 +288,7 @@ def import_ustx(path: Path, title: str | None = None) -> Project:
         track.automation.tension.sort(key=lambda point: point.ticks)
         track.automation.energy.sort(key=lambda point: point.ticks)
         track.automation.falsetto.sort(key=lambda point: point.ticks)
+        track.automation.gender.sort(key=lambda point: point.ticks)
         all_lyrics = "".join(n.lyric or "" for n in track.notes)
         has_kana = any("\u3040" <= ch <= "\u30ff" for ch in all_lyrics)
         has_han = any("\u3400" <= ch <= "\u9fff" for ch in all_lyrics)

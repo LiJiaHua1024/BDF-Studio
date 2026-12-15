@@ -32,10 +32,10 @@ export default function FirstRunWelcomeCard(props: Props) {
   return (
     <aside className="first-run-welcome" role="dialog" aria-modal="false" aria-labelledby="first-run-welcome-title">
       <div className="first-run-welcome-head">
-        <div className="first-run-welcome-brand"><OpenAceMark size={22} /><span>OpenACE</span></div>
+        <div className="first-run-welcome-brand"><OpenAceMark size={22} /><span>BDF Studio</span></div>
         <button type="button" className="first-run-welcome-close" aria-label={t('Close welcome guide')} title={t('Close welcome guide')} onClick={props.onDismiss}><X size={14} /></button>
       </div>
-      <h2 id="first-run-welcome-title">{t('Start your first OpenACE project')}</h2>
+      <h2 id="first-run-welcome-title">{t('Start your first BDF Studio project')}</h2>
       <p>{t('Choose a clean starting point. These original starter templates stay local and fully editable.')}</p>
       <div className="first-run-primary-actions">
         <button type="button" className="oa-btn primary" disabled={busy} onClick={props.onDemo}>{props.busy === 'demo' ? t('Working…') : t('Open Studio Demo')}</button>
@@ -56,7 +56,7 @@ export default function FirstRunWelcomeCard(props: Props) {
           )
         })}
       </div>
-      <div className="first-run-license">{t('Original starter templates · CC0-style OpenACE content · no community/cloud service')}</div>
+      <div className="first-run-license">{t('Original starter templates · CC0-style BDF Studio content · offline local workflow')}</div>
       {props.error && <div className="inline-error" role="alert">{props.error}</div>}
     </aside>
   )

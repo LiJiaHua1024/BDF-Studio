@@ -1000,7 +1000,7 @@ export default function GeneralMidiEditor(props: Props) {
         const pitch = pitchForRow(row)
         if (!Number.isFinite(pitch) || pitch < MIN_PITCH) break
         const y = RULER_HEIGHT + row * rowHeight
-        ctx.fillStyle = blackKey(pitch) ? '#131418' : '#18191e'
+        ctx.fillStyle = blackKey(pitch) ? '#0e1623' : '#18191e'
         ctx.fillRect(KEY_WIDTH, y, width - KEY_WIDTH, rowHeight)
         const rowY = Math.floor(y) + 0.5
         ctx.strokeStyle = pitch % 12 === 0 ? 'rgba(255, 255, 255, 0.10)' : 'rgba(255, 255, 255, 0.035)'
@@ -1069,7 +1069,7 @@ export default function GeneralMidiEditor(props: Props) {
         }
       }
       ctx.setLineDash([])
-      ctx.fillStyle = '#111215'
+      ctx.fillStyle = '#0b111b'
       ctx.fillRect(KEY_WIDTH, noteAreaBottom, width - KEY_WIDTH, height - noteAreaBottom)
       ctx.fillStyle = '#15161a'
       ctx.fillRect(0, noteAreaBottom, KEY_WIDTH, height - noteAreaBottom)
@@ -1874,7 +1874,7 @@ export default function GeneralMidiEditor(props: Props) {
             compact
             selectClassName="articulation-select"
             ariaLabel={t('Articulation')}
-            title={t('Assign articulation to selected notes. OpenACE renders glissando/scoop as bounded continuous q_pitch contours through its custom MIDI-DDSP driver, keeps arp-fall as a stepped note series, uses deterministic performance transforms for the other bounded subset, and fails loudly if the custom driver cannot honor continuous pitch. Smart is unchanged upstream-neutral default, not fake intelligence.')}
+            title={t('Assign articulation to selected notes. Glissando and scoop render as continuous pitch contours through MIDI-DDSP, arp-fall stays a stepped note series, and other articulations apply deterministic note transforms.')}
             disabled={!selectedNoteIds.length}
             value={selectedArticulation}
             onChange={value => setSelectedArticulation(value as NonNullable<MidiNote['articulation']>)}
@@ -1895,7 +1895,7 @@ export default function GeneralMidiEditor(props: Props) {
         {!clip && <button className="primary" onClick={() => props.onCreateClip(props.track.id, props.playheadTicks)}>{t('Create clip at playhead')}</button>}
         {clip && <input aria-label={t('MIDI clip name')} className="v2-gm-clip-name" value={clip.name} onChange={event => mutateClip(mutable => { mutable.name = event.target.value }, false)} />}
         {clipboardError && <span className="midi-clipboard-error" role="alert">{clipboardError}</span>}
-        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? t('Overlaps render as independent monophonic voice lanes · ') : ''}${t('MIDI-DDSP open render · continuous glissando/scoop + per-note vibrato/brightness/volume/attack via custom driver · stepped arp-fall input transform · no Growl/Split-tones/ACE parity')}` : t('OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes')}</span>
+        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? t('Overlaps render as independent monophonic voice lanes · ') : ''}${t('MIDI-DDSP open render · continuous glissando/scoop + per-note vibrato/brightness/volume/attack · stepped arp-fall transform')}` : t('BDF Studio piano preview · clip-local polyphonic MIDI · no vocal lyrics/phonemes')}</span>
         <div className="v2-toolbar-right">
           {clip && (
             <div ref={actionsWrapRef} className="v2-editor-actions-wrap">

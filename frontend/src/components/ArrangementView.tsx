@@ -308,7 +308,7 @@ function validClipboardEnvelopePoint(value: unknown) {
 function validClipboardWholeVocalAutomation(value: unknown) {
   if (value === undefined) return true
   if (!isClipboardObject(value)) return false
-  return ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy'].every(lane => (
+  return ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender'].every(lane => (
     value[lane] === undefined || (Array.isArray(value[lane]) && value[lane].every(validClipboardEnvelopePoint))
   ))
 }
@@ -1014,16 +1014,16 @@ export default function ArrangementView(props: Props) {
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
       const height = rect.height
-      ctx.fillStyle = '#111214'; ctx.fillRect(0, 0, width, height)
+      ctx.fillStyle = '#0b111b'; ctx.fillRect(0, 0, width, height)
       const barTicks = musicalBarTicks(props.project, scrollTicks)
       const endTicks = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + barTicks
 
       props.project.tracks.forEach((track, index) => {
         const y = RULER_HEIGHT + index * ROW_HEIGHT
-        ctx.fillStyle = index % 2 ? '#111214' : '#131418'
+        ctx.fillStyle = index % 2 ? '#0b111b' : '#0e1623'
         ctx.fillRect(0, y, width, ROW_HEIGHT)
         if (track.id === props.selectedTrackId) {
-          ctx.fillStyle = 'rgba(82, 116, 255, 0.095)'; ctx.fillRect(0, y, width, ROW_HEIGHT)
+          ctx.fillStyle = 'rgba(0, 200, 255, 0.095)'; ctx.fillRect(0, y, width, ROW_HEIGHT)
         }
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)'
         ctx.beginPath(); ctx.moveTo(0, Math.floor(y) + 0.5); ctx.lineTo(width, Math.floor(y) + 0.5); ctx.stroke()
@@ -1066,14 +1066,14 @@ export default function ArrangementView(props: Props) {
         const hasFx = (track.effects || []).length > 0
         const frozenActive = frozenTrackIsFresh(props.project, track)
         const frozenCacheId = track.frozen?.audio_clip_id || null
-        ctx.fillStyle = track.solo ? 'rgba(245, 158, 11, 0.20)' : '#191b20'
+        ctx.fillStyle = track.solo ? 'rgba(245, 158, 11, 0.20)' : '#172336'
         ctx.beginPath(); ctx.roundRect(21, y + 13, 22, 15, 4); ctx.fill()
         ctx.fillStyle = track.solo ? '#fde68a' : '#5f6573'
         ctx.font = '700 8.5px Inter, system-ui, sans-serif'
         ctx.textAlign = 'center'
         ctx.fillText('S', 32, y + 23.5)
 
-        ctx.fillStyle = hasFx ? 'rgba(82, 116, 255, 0.24)' : '#191b20'
+        ctx.fillStyle = hasFx ? 'rgba(0, 200, 255, 0.24)' : '#172336'
         ctx.beginPath(); ctx.roundRect(21, y + 33, 22, 15, 4); ctx.fill()
         ctx.fillStyle = hasFx ? '#eef1f6' : '#5f6573'
         ctx.fillText('FX', 32, y + 43.5)
@@ -2158,7 +2158,7 @@ export default function ArrangementView(props: Props) {
         const noteOriginals: Record<string, number> = {}
         for (const note of track.notes) if (note.clip_id === vocalClip.id) noteOriginals[note.id] = note.start_ticks
         const automationOriginals: Record<string, number[]> = {}
-        for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy']) {
+        for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender']) {
           automationOriginals[lane] = (((vocalClip.automation as any)?.[lane] || []) as { ticks: number }[]).map(point => point.ticks)
         }
         dragRef.current = {
@@ -2555,7 +2555,7 @@ export default function ArrangementView(props: Props) {
           if (drag.clipAssignments) drag.clipAssignments[clip.id] = destination.id
         }
         clip.start_ticks = Math.max(0, drag.originalStart + allowedDelta)
-        for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy']) {
+        for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender']) {
           const points = ((clip.automation as any)?.[lane] || []) as { ticks: number }[]
           const originals = drag.automationOriginals?.[lane] || []
           points.forEach((point, index) => {

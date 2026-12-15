@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BDF Studio</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-void: #070b12;
+      --bg-card: #0e1623;
+      --border: rgba(0, 200, 255, 0.24);
+      --text: #e8f3ff;
+      --text-muted: #9fb7d0;
+      --cyan: #00c8ff;
+      --cyan-deep: #268bff;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 25%, #132238 0%, var(--bg-void) 70%);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+    .splash-card {
+      width: min(520px, 90vw);
+      background: rgba(14, 22, 35, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px 28px 24px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    .brand-row svg {
+      width: 56px;
+      height: 56px;
+      flex: none;
+    }
+    h1 {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+    .subtitle {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+    .status-text {
+      font-size: 13px;
+      color: var(--text);
+      margin-bottom: 10px;
+      min-height: 20px;
+    }
+    .progress-track {
+      height: 6px;
+      width: 100%;
+      background: #172336;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-bottom: 16px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 28%;
+      background: linear-gradient(90deg, #00f5ff, var(--cyan), var(--cyan-deep));
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+    .error-box {
+      display: none;
+      margin-bottom: 14px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .error-box.visible { display: block; }
+    .actions-row {
+      display: none;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .actions-row.visible { display: flex; }
+    button {
+      background: #1e2d44;
+      color: var(--text);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.primary {
+      background: linear-gradient(90deg, #00a8e8, var(--cyan-deep));
+      border-color: rgba(0, 200, 255, 0.55);
+      color: #ffffff;
+      font-weight: 600;
+    }
+    details {
+      margin-top: 6px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      padding-top: 10px;
+    }
+    summary {
+      font-size: 12px;
+      color: var(--text-muted);
+      cursor: pointer;
+      outline: none;
+    }
+    pre {
+      margin-top: 8px;
+      max-height: 150px;
+      overflow: auto;
+      background: #070b12;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 11px;
+      line-height: 1.45;
+      color: #9fb7d0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: pre-wrap;
+      word-break: break-all;
+      user-select: text;
+    }
+  </style>
+</head>
+<body>
+  <main class="splash-card">
+    <div class="brand-row">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" aria-hidden="true">
+        <defs>
+          <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#132238" />
+            <stop offset="100%" stop-color="#070B12" />
+          </linearGradient>
+          <linearGradient id="bdfCyan" gradientUnits="userSpaceOnUse" x1="254" y1="106" x2="382" y2="406">
+            <stop offset="0%" stop-color="#00F5FF" />
+            <stop offset="50%" stop-color="#00C8FF" />
+            <stop offset="100%" stop-color="#268BFF" />
+          </linearGradient>
+        </defs>
+        <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bgGrad)" stroke="#00C8FF" stroke-opacity="0.28" stroke-width="4" />
+        <rect x="128" y="106" width="76" height="300" rx="16" fill="#080B10" stroke="#E8F3FF" stroke-width="11" />
+        <line x1="128" y1="156" x2="204" y2="156" stroke="#E8F3FF" stroke-width="6.5" />
+        <line x1="128" y1="206" x2="204" y2="206" stroke="#E8F3FF" stroke-width="6.5" />
+        <line x1="128" y1="256" x2="204" y2="256" stroke="#E8F3FF" stroke-width="6.5" />
+        <line x1="128" y1="306" x2="204" y2="306" stroke="#E8F3FF" stroke-width="6.5" />
+        <line x1="128" y1="356" x2="204" y2="356" stroke="#E8F3FF" stroke-width="6.5" />
+        <g fill="none" stroke="url(#bdfCyan)" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round">
+          <path d="M 270 122 L 308 122 A 74 67 0 0 1 308 256 L 270 256" />
+          <path d="M 308 256 A 74 67 0 0 1 308 390 L 270 390" />
+          <circle cx="254" cy="122" r="16" />
+          <circle cx="254" cy="256" r="16" />
+          <circle cx="254" cy="390" r="16" />
+        </g>
+      </svg>
+      <div>
+        <h1>BDF Studio</h1>
+        <div class="subtitle">AI 歌声合成与编曲工作站 · AI Singing &amp; Vocal Workstation</div>
+      </div>
+    </div>
+
+    <div id="status-text" class="status-text">正在静默初始化本地声音引擎… / Starting local audio engine…</div>
+    <div class="progress-track">
+      <div id="progress-fill" class="progress-fill"></div>
+    </div>
+
+    <div id="error-box" class="error-box"></div>
+    <div id="actions-row" class="actions-row">
+      <button id="retry-btn" class="primary" type="button">重试启动 / Retry</button>
+      <button id="logs-dir-btn" type="button">打开日志目录 / Open Log Folder</button>
+    </div>
+
+    <details>
+      <summary>查看技术日志 / View Technical Logs（默认静默折叠）</summary>
+      <pre id="tech-logs">Initializing BDF Studio runtime…</pre>
+    </details>
+  </main>
+
+  <script>
+    const statusEl = document.getElementById('status-text');
+    const progressEl = document.getElementById('progress-fill');
+    const errorEl = document.getElementById('error-box');
+    const actionsEl = document.getElementById('actions-row');
+    const logsEl = document.getElementById('tech-logs');
+    const retryBtn = document.getElementById('retry-btn');
+    const logsDirBtn = document.getElementById('logs-dir-btn');
+
+    function invoke(cmd, args) {
+      const api = window.__TAURI__ && window.__TAURI__.core ? window.__TAURI__.core : window.__TAURI_INTERNALS__;
+      return api ? api.invoke(cmd, args || {}) : Promise.reject(new Error('Tauri IPC unavailable'));
+    }
+
+    async function pollState() {
+      try {
+        const status = await invoke('get_backend_status');
+        if (status) {
+          statusEl.textContent = status.message || statusEl.textContent;
+          const pct = Math.max(8, Math.min(100, Math.round((status.progress || 0.25) * 100)));
+          progressEl.style.width = pct + '%';
+          if (status.error) {
+            errorEl.textContent = status.error;
+            errorEl.classList.add('visible');
+            actionsEl.classList.add('visible');
+          } else {
+            errorEl.classList.remove('visible');
+            actionsEl.classList.remove('visible');
+          }
+        }
+        const logs = await invoke('get_startup_logs');
+        if (Array.isArray(logs) && logs.length) {
+          logsEl.textContent = logs.join('\n');
+          logsEl.scrollTop = logsEl.scrollHeight;
+        }
+      } catch (_err) {
+        // Keep polling gently during startup.
+      }
+    }
+
+    retryBtn.addEventListener('click', () => {
+      errorEl.classList.remove('visible');
+      actionsEl.classList.remove('visible');
+      invoke('retry_backend_start').catch(() => {});
+    });
+
+    logsDirBtn.addEventListener('click', () => {
+      invoke('open_startup_log_dir').catch(() => {});
+    });
+
+    pollState();
+    window.setInterval(pollState, 350);
+  </script>
+</body>
+</html>

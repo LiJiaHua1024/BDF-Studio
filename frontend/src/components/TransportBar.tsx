@@ -866,7 +866,7 @@ export default function TransportBar(props: Props) {
       if (isDesktopWebView()) {
         const dialog = await saveDesktopFileDialog({
           save_filename: `${item.name || 'template'}.openace-template.zip`,
-          file_types: ['OpenACE template packages (*.zip)'],
+          file_types: ['BDF Studio template packages (*.zip)'],
         })
         if (dialog) {
           if (!dialog.ok) throw new Error(dialog.error || t('Native save dialog failed'))
@@ -910,7 +910,7 @@ export default function TransportBar(props: Props) {
       templatePackageInputRef.current?.click()
       return
     }
-    const dialog = await openDesktopFileDialog({ file_types: ['OpenACE template packages (*.zip)'], allow_multiple: false })
+    const dialog = await openDesktopFileDialog({ file_types: ['BDF Studio template packages (*.zip)'], allow_multiple: false })
     if (!dialog) {
       templatePackageInputRef.current?.click()
       return
@@ -1006,9 +1006,9 @@ export default function TransportBar(props: Props) {
     <header className={`transport-bar ${framelessDesktopChrome ? 'is-frameless-desktop' : ''}`.trim()}>
       <div className="transport-group transport-left">
         {framelessDesktopChrome ? (
-          <DesktopWindowBrand title={`OpenACE Studio — ${props.project.title}`} />
+          <DesktopWindowBrand title={`BDF Studio — ${props.project.title}`} />
         ) : (
-          <div className="brand v2-brand" title={t('OpenACE Studio (Local)')}>
+          <div className="brand v2-brand" title={t('BDF Studio (Local)')}>
             <OpenAceMark size={22} className="brand-mark-icon" />
           </div>
         )}
@@ -1340,9 +1340,9 @@ export default function TransportBar(props: Props) {
                   <span>{t('{count} corrective seek(s)', { count: midiClockState?.corrections || 0 })}</span>
                   <span>{t('drift {ms}ms', { ms: Math.round((midiClockState?.lastDriftSeconds || 0) * 1000) })}</span>
                 </div>
-                {!webMidiSupported && <p className="midi-clock-degraded">{t('Web MIDI is not available in this browser/host. MIDI Clock sync is disabled, but normal OpenACE playback is unaffected.')}</p>}
-                {webMidiSupported && midiInputCount === 0 && <p className="midi-clock-degraded">{t('No MIDI inputs are currently visible. Connect or enable a clock source; normal OpenACE playback remains unaffected.')}</p>}
-                <p>{t('OpenACE follows MIDI Start/Continue/Stop, Song Position Pointer, and clock pulses. Project tempo data is never rewritten; long-term tempo differences are corrected by bounded seeks no more often than once every 1.2 seconds. Already-rendered audio is not time-stretched to the external tempo.')}</p>
+                {!webMidiSupported && <p className="midi-clock-degraded">{t('Web MIDI is not available in this browser/host. MIDI Clock sync is disabled, but normal BDF Studio playback is unaffected.')}</p>}
+                {webMidiSupported && midiInputCount === 0 && <p className="midi-clock-degraded">{t('No MIDI inputs are currently visible. Connect or enable a clock source; normal BDF Studio playback remains unaffected.')}</p>}
+                <p>{t('BDF Studio follows MIDI Start/Continue/Stop, Song Position Pointer, and clock pulses. Project tempo data is never rewritten; long-term tempo differences are corrected by bounded seeks no more often than once every 1.2 seconds. Already-rendered audio is not time-stretched to the external tempo.')}</p>
               </div>
             </>
           )}
@@ -1411,9 +1411,9 @@ export default function TransportBar(props: Props) {
                 {latencyCalibrationMeasurement && <p className="latency-acoustic-detail" aria-label={t('Acoustic latency measurement detail')}>{t('Last acoustic measurement: {applied}ms applied ({measured}ms measured, {quality} {confidence}/100).', { applied: latencyCalibrationMeasurement.appliedMs, measured: latencyCalibrationMeasurement.latencyMs.toFixed(1), quality: t(qualityLabelKey(latencyCalibrationMeasurement.quality)), confidence: latencyCalibrationMeasurement.confidence })}</p>}
                 {latencyEstimateError && <p className="latency-estimate-error" role="alert">{latencyEstimateError}</p>}
                 <p>{t('Positive compensation trims that many milliseconds from the start of captured audio and shifts recorded MIDI notes earlier by the same amount, moving recorded transients/onsets earlier.')}</p>
-                <p>{t('Auto-estimate is bounded to browser-reported input latency plus output/base latency for the currently selected input device; it is not an acoustic loopback measurement or ACE proprietary calibration.')}</p>
-                <p>{t('Pre-count plays forced clicks first, then recording and playback begin at the marker; ACE’s documentation does not specify pre-roll playback during count-in.')}</p>
-                <p>{t('Automatic punch uses the current loop range as punch locators, crops the real captured PCM to that range, and stops capture at punch-out while playback continues. This locator reuse is an explicit OpenACE interpretation because ACE does not document independent punch-marker internals.')}</p>
+                <p>{t('Auto-estimate uses browser-reported input latency plus output/base latency for the selected input device. Use Loopback Test for physical acoustic round-trip measurement.')}</p>
+                <p>{t('Pre-count plays clicks before recording and playback begin at the marker.')}</p>
+                <p>{t('Automatic punch uses the active loop range as punch locators, crops captured PCM to that range, and stops capture at punch-out while playback continues.')}</p>
               </div>
             </>
           )}

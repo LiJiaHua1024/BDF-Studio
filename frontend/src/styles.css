@@ -1068,7 +1068,7 @@
 .audio-editor-dock:not(:empty) {
   height: 238px;
   border-top: 1px solid #222528;
-  background: #0b0c0e;
+  background: #070b12;
   overflow: hidden;
 }
 .audio-clip-editor {
@@ -1076,7 +1076,7 @@
   min-height: 0;
   padding: 8px 12px;
   border: 0;
-  background: #0b0c0e;
+  background: #070b12;
   color: #dce5fa;
   font-size: 11px;
   overflow-y: auto;
@@ -1869,7 +1869,7 @@
   box-shadow: none;
 }
 .editor-toolbar, .automation-header, .automation-panel, .tempo-lane, .arrangement-view, .piano-roll-shell, .general-midi-editor {
-  background: #0b0c0e;
+  background: #070b12;
   border-color: #222528;
 }
 .piano-context-menu, .track-context-menu, .tempo-context-menu {
@@ -2029,7 +2029,7 @@
 .visually-hidden-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 /* Obsolete import/transport compact overrides removed; handled by styles/transport.css */
 
-/* Lane-aligned ACE-style track headers */
+/* Lane-aligned compact track headers */
 .tracks-scroll { padding: 0 4px 8px; gap: 0; }
 .track-card {
   position: relative;
