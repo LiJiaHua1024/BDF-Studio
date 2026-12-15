@@ -509,6 +509,17 @@ class SoulXWorkerManager:
             thread.join(timeout=0.1)
         return "\n".join(self._stderr_tail)[-2000:]
 
+    @staticmethod
+    def _close_process_pipes(proc: subprocess.Popen) -> None:
+        for stream_name in ("stdin", "stdout", "stderr"):
+            stream = getattr(proc, stream_name, None)
+            if stream is None:
+                continue
+            try:
+                stream.close()
+            except Exception:
+                pass
+
     def _kill_for_cancellation(self, proc: subprocess.Popen) -> None:
         with self._state_lock:
             self._cancel_idle_timer_locked()
@@ -516,7 +527,10 @@ class SoulXWorkerManager:
                 self._proc = None
                 self._current_mode = None
                 self._model_path = None
-        terminate_process_tree(proc)
+        try:
+            terminate_process_tree(proc)
+        finally:
+            self._close_process_pipes(proc)
 
     def unload(self) -> bool:
         with self._state_lock:
@@ -537,21 +551,7 @@ class SoulXWorkerManager:
                 pass
         if proc.poll() is None:
             terminate_process_tree(proc)
-        try:
-            if proc.stdin is not None:
-                proc.stdin.close()
-        except Exception:
-            pass
-        try:
-            if proc.stdout is not None:
-                proc.stdout.close()
-        except Exception:
-            pass
-        try:
-            if proc.stderr is not None:
-                proc.stderr.close()
-        except Exception:
-            pass
+        self._close_process_pipes(proc)
         return True
 
     def finish_activity(self) -> None:
