@@ -148,6 +148,7 @@ from bdf_studio.core.midi_clips import (
 )
 from bdf_studio.core.mixed_file_imports import place_imported_mixed_file_batch
 from bdf_studio.core.models import (
+    CLIP_VOCAL_CONTROL_LANES,
     AudioClip,
     Note,
     Project,
@@ -155,6 +156,7 @@ from bdf_studio.core.models import (
     Track,
     TrackType,
     effective_note_language,
+    ensure_track_vocal_clip_integrity,
     new_id,
     set_project_master_volume,
     set_project_room_size,
@@ -731,7 +733,8 @@ class CreateTrackRequest(StrictRequestModel):
     diffsinger_voicebank_id: str = ""
     diffsinger_vocoder_id: str = ""
     diffsinger_speaker_mix: dict[str, float] = Field(default_factory=dict)
-    diffsinger_steps: int = Field(default=20, ge=1, le=200)
+    diffsinger_steps: int | None = Field(default=None, ge=1, le=200)
+    diffsinger_quality: Literal["draft", "balanced", "hq"] | None = None
     diffsinger_depth: float = Field(default=1.0, ge=0.0, le=1.0)
     diffsinger_language: str = ""
 
@@ -1440,6 +1443,41 @@ def _soulx_worker_status_payload() -> dict[str, Any]:
 @app.get("/api/system/soulx-worker")
 def system_soulx_worker_status() -> dict[str, Any]:
     return _soulx_worker_status_payload()
+
+
+def _acestep_worker_status_payload() -> dict[str, Any]:
+    engine = getattr(render_service, "music_engine", None)
+    if engine is not None and hasattr(engine, "worker_status"):
+        return dict(engine.worker_status())
+    return {
+        "alive": False,
+        "enabled": False,
+        "pid": None,
+        "model_config": None,
+        "renders_completed": 0,
+        "warm_hits": 0,
+        "idle_timeout_s": 0.0,
+        "last_used_at": None,
+        "device": "fixture",
+    }
+
+
+@app.get("/api/system/acestep-worker")
+def system_acestep_worker_status() -> dict[str, Any]:
+    return _acestep_worker_status_payload()
+
+
+@app.post("/api/system/acestep-worker/unload")
+def system_acestep_worker_unload() -> dict[str, Any]:
+    engine = getattr(render_service, "music_engine", None)
+    unloaded = False
+    if engine is not None and hasattr(engine, "unload_worker"):
+        unloaded = bool(engine.unload_worker())
+    evicted = vram_manager.evict_all()
+    return {
+        "unloaded": bool(unloaded or evicted),
+        "status": _acestep_worker_status_payload(),
+    }
 
 
 @app.post("/api/system/soulx-worker/unload")
@@ -2379,6 +2417,34 @@ def merge_atomic_video_composer_state(current: Project, incoming: Project) -> Pr
     return incoming
 
 
+def _merge_track_level_vocal_automation_for_put(current: Project | None, incoming: Project) -> None:
+    """Propagate edited track-level vocal automation into durable clip lanes on PUT."""
+    current_tracks = {track.id: track for track in (current.tracks if current is not None else [])}
+    for track in incoming.tracks:
+        if track.type != TrackType.VOCAL or not track.vocal_clips:
+            continue
+        cur_track = current_tracks.get(track.id)
+        cur_clips = {clip.id: clip for clip in (cur_track.vocal_clips if cur_track is not None else [])}
+        for lane in CLIP_VOCAL_CONTROL_LANES:
+            incoming_track_pts = list(getattr(track.automation, lane) or [])
+            if not incoming_track_pts:
+                continue
+            clips_unchanged = True
+            for clip in track.vocal_clips:
+                cur_clip = cur_clips.get(clip.id)
+                cur_pts = list(getattr(cur_clip.automation, lane) or []) if cur_clip is not None else []
+                inc_pts = list(getattr(clip.automation, lane) or [])
+                if [(int(p.ticks), float(p.value), str(p.curve)) for p in inc_pts] != [
+                    (int(p.ticks), float(p.value), str(p.curve)) for p in cur_pts
+                ]:
+                    clips_unchanged = False
+                    break
+            if clips_unchanged:
+                for clip in track.vocal_clips:
+                    setattr(clip.automation, lane, [])
+        ensure_track_vocal_clip_integrity(track, incoming.ppq, prefer_track_points=True)
+
+
 @app.put("/api/projects/{project_id}")
 def update_project(project_id: str, payload: dict[str, Any]):
     # Validate the complete project graph before saving. This endpoint is used by the
@@ -2403,13 +2469,14 @@ def update_project(project_id: str, payload: dict[str, Any]):
             project = merge_atomic_video_state(current, project)
         project = merge_atomic_video_composer_state(current, project)
         project = merge_unacknowledged_render_outputs(current, project)
+        _merge_track_level_vocal_automation_for_put(current, project)
         try:
             retarget_warp_markers_for_tempo_change(current, project, UPLOADS)
         except ValueError as exc:
             raise HTTPException(422, f"tempo-following warp re-render failed: {exc}") from exc
         validate_project_editing_invariants(project)
     except KeyError:
-        pass
+        _merge_track_level_vocal_automation_for_put(None, project)
     store.save(project)
     publish_project(project)
     return project.model_dump(mode="json")
@@ -2785,6 +2852,12 @@ def delete_project(project_id: str):
 def create_track(project_id: str, request: CreateTrackRequest):
     project = get_project(project_id)
     try:
+        from bdf_studio.engines.diffsinger import resolve_diffsinger_quality_steps
+
+        resolved_steps = resolve_diffsinger_quality_steps(
+            quality=request.diffsinger_quality,
+            steps=request.diffsinger_steps,
+        )
         track = project.add_track(
             Track(
                 name=request.name,
@@ -2795,7 +2868,7 @@ def create_track(project_id: str, request: CreateTrackRequest):
                 diffsinger_voicebank_id=request.diffsinger_voicebank_id,
                 diffsinger_vocoder_id=request.diffsinger_vocoder_id,
                 diffsinger_speaker_mix=dict(request.diffsinger_speaker_mix),
-                diffsinger_steps=request.diffsinger_steps,
+                diffsinger_steps=resolved_steps,
                 diffsinger_depth=request.diffsinger_depth,
                 diffsinger_language=request.diffsinger_language,
             )
@@ -2899,30 +2972,30 @@ def patch_video_track(project_id: str, request: VideoTrackConfigRequest):
 
 @app.post("/api/projects/{project_id}/video-track/import")
 async def import_video_track_clip(project_id: str, file: Annotated[UploadFile, File(...)], start_ticks: int = Form(0)):
-    project = get_project(project_id)
-    temporary = _uploaded_video_temp(file)
+    project = await asyncio.to_thread(get_project, project_id)
+    temporary = await asyncio.to_thread(_uploaded_video_temp, file)
     try:
-        clip = import_video_clip(project, temporary, UPLOADS, start_ticks, Path(file.filename or "").stem, move_source=True)
+        clip = await asyncio.to_thread(import_video_clip, project, temporary, UPLOADS, start_ticks, Path(file.filename or "").stem, move_source=True)
     except Exception as exc:
         raise _video_error(exc) from exc
     finally:
         temporary.unlink(missing_ok=True)
-    store.save(project)
+    await asyncio.to_thread(store.save, project)
     publish_project(project)
     return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
 
 
 @app.post("/api/projects/{project_id}/video-track/replace")
 async def replace_video_track_clip(project_id: str, file: Annotated[UploadFile, File(...)]):
-    project = get_project(project_id)
-    temporary = _uploaded_video_temp(file)
+    project = await asyncio.to_thread(get_project, project_id)
+    temporary = await asyncio.to_thread(_uploaded_video_temp, file)
     try:
-        clip = replace_video_clip(project, temporary, UPLOADS, Path(file.filename or "").stem, move_source=True)
+        clip = await asyncio.to_thread(replace_video_clip, project, temporary, UPLOADS, Path(file.filename or "").stem, move_source=True)
     except Exception as exc:
         raise _video_error(exc) from exc
     finally:
         temporary.unlink(missing_ok=True)
-    store.save(project)
+    await asyncio.to_thread(store.save, project)
     publish_project(project)
     return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
 
@@ -2982,12 +3055,13 @@ def create_video_composer_chat_session(project_id: str, request: VideoComposerSe
 
 @app.post("/api/projects/{project_id}/video-composer/sessions/{session_id}/generate-music")
 async def generate_video_composer_music(project_id: str, session_id: str, request: VideoComposerGenerateRequest):
-    project = get_project(project_id)
+    project = await asyncio.to_thread(get_project, project_id)
     try:
         existing_session = get_video_composer_session(project, session_id)
         prior_prompts = [message.get("text", "") for message in existing_session.get("messages", []) if message.get("role") == "user"]
         prepared = await asyncio.to_thread(prepare_video_music_scoring, project, request.prompt, request.use_loop, prior_prompts, request.backend)
-        job = render_service.create_job(
+        job = await asyncio.to_thread(
+            render_service.create_job,
             project_id,
             RenderMode.TEXT2MUSIC,
             caption=prepared["caption"],
@@ -3000,7 +3074,7 @@ async def generate_video_composer_music(project_id: str, session_id: str, reques
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     record_video_composer_generation(project, session_id, request.prompt, prepared, job.id)
-    store.save(project)
+    await asyncio.to_thread(store.save, project)
     publish_project(project)
     render_service.enqueue_job(job.id)
     return {
@@ -4480,57 +4554,44 @@ def update_note_phoneme_timings_endpoint(
         raise HTTPException(422, str(exc)) from exc
 
 
-@app.post("/api/projects/{project_id}/render/vocal")
-async def render_vocal(project_id: str, request: RenderRequest):
-    if not request.track_id:
-        raise HTTPException(400, "track_id is required")
-    get_project(project_id)
+async def _create_and_enqueue_job(project_id: str, mode: RenderMode, *args, **kwargs) -> dict[str, Any]:
+    """Run synchronous job creation & disk persistence off the FastAPI event loop."""
+    await asyncio.to_thread(get_project, project_id)
     try:
-        job = render_service.create_job(project_id, RenderMode.SVS_SCORE, request.track_id, lyrics=request.lyrics, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
+        job = await asyncio.to_thread(render_service.create_job, project_id, mode, *args, **kwargs)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
     return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/vocal")
+async def render_vocal(project_id: str, request: RenderRequest):
+    if not request.track_id:
+        raise HTTPException(400, "track_id is required")
+    return await _create_and_enqueue_job(project_id, RenderMode.SVS_SCORE, request.track_id, lyrics=request.lyrics, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
 
 
 @app.post("/api/projects/{project_id}/render/instrument")
 async def render_instrument(project_id: str, request: RenderRequest):
     if not request.track_id:
         raise HTTPException(400, "track_id is required")
-    get_project(project_id)
-    try:
-        job = render_service.create_job(project_id, RenderMode.INSTRUMENT_RENDER, request.track_id, lyrics=request.lyrics, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    render_service.enqueue_job(job.id)
-    return job.model_dump(mode="json")
+    return await _create_and_enqueue_job(project_id, RenderMode.INSTRUMENT_RENDER, request.track_id, lyrics=request.lyrics, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
 
 
 @app.post("/api/projects/{project_id}/render/vocal2bgm")
 async def render_vocal2bgm(project_id: str, request: RenderRequest):
-    get_project(project_id)
-    try:
-        job = render_service.create_job(project_id, RenderMode.VOCAL2BGM, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, music_track_classes=request.music_track_classes, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    render_service.enqueue_job(job.id)
-    return job.model_dump(mode="json")
+    return await _create_and_enqueue_job(project_id, RenderMode.VOCAL2BGM, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, music_track_classes=request.music_track_classes, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
 
 
 @app.post("/api/projects/{project_id}/render/instrument-layer")
 async def render_instrument_layer(project_id: str, request: RenderRequest):
-    get_project(project_id)
-    try:
-        job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, start_s=request.start_s, end_s=request.end_s, clip_id=request.clip_id, music_track=request.music_track, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    render_service.enqueue_job(job.id)
-    return job.model_dump(mode="json")
+    return await _create_and_enqueue_job(project_id, RenderMode.INSTRUMENT_LAYER, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, start_s=request.start_s, end_s=request.end_s, clip_id=request.clip_id, music_track=request.music_track, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
 
 
 @app.post("/api/projects/{project_id}/render/add-layer/candidates")
 async def render_add_layer_candidates(project_id: str, request: AddLayerCandidatesRequest):
-    get_project(project_id)
+    await asyncio.to_thread(get_project, project_id)
     try:
         jobs = await render_service.create_add_layer_candidate_jobs_async(
             project_id,
@@ -4573,29 +4634,17 @@ async def commit_add_layer_candidate(project_id: str, job_id: str):
 
 @app.post("/api/projects/{project_id}/render/extract-stem")
 async def render_extract_stem(project_id: str, request: RenderRequest):
-    get_project(project_id)
-    try:
-        job = render_service.create_job(project_id, RenderMode.EXTRACT_STEM, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, music_track=request.music_track, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    render_service.enqueue_job(job.id)
-    return job.model_dump(mode="json")
+    return await _create_and_enqueue_job(project_id, RenderMode.EXTRACT_STEM, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, music_track=request.music_track, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
 
 
 @app.post("/api/projects/{project_id}/render/cover")
 async def render_cover(project_id: str, request: RenderRequest):
-    get_project(project_id)
-    try:
-        job = render_service.create_job(project_id, RenderMode.COVER, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength, music_backend=request.music_backend)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    render_service.enqueue_job(job.id)
-    return job.model_dump(mode="json")
+    return await _create_and_enqueue_job(project_id, RenderMode.COVER, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength, music_backend=request.music_backend)
 
 
 @app.post("/api/projects/{project_id}/render/music-enhance")
 async def render_music_enhance(project_id: str, request: RenderRequest):
-    get_project(project_id)
+    await asyncio.to_thread(get_project, project_id)
     if request.start_s is None or request.end_s is None:
         raise HTTPException(422, "music enhancement requires start_s and end_s")
     if request.repaint_strength is not None:
@@ -4611,7 +4660,7 @@ async def render_music_enhance(project_id: str, request: RenderRequest):
 @app.post("/api/projects/{project_id}/render/music-enhance/analyze")
 async def analyze_music_enhancement(project_id: str, request: RenderRequest):
     """Read-only preview of the exact BPM/key conditioning generation would inject."""
-    get_project(project_id)
+    await asyncio.to_thread(get_project, project_id)
     if request.start_s is None or request.end_s is None:
         raise HTTPException(422, "music enhancement analysis requires start_s and end_s")
     try:
@@ -4623,8 +4672,8 @@ async def analyze_music_enhancement(project_id: str, request: RenderRequest):
 
 @app.post("/api/projects/{project_id}/render/music-enhance/{job_id}/commit")
 async def commit_music_enhancement(project_id: str, job_id: str, payload: dict[str, Any] | None = None):
-    get_project(project_id)
-    job = render_service.jobs.get(job_id)
+    await asyncio.to_thread(get_project, project_id)
+    job = render_service.get_job_snapshot(job_id)
     if job is None or job.project_id != project_id:
         raise HTTPException(404, f"render job not found: {job_id}")
     placement = str((payload or {}).get("placement") or "new_track")
@@ -4643,26 +4692,20 @@ async def commit_music_enhancement(project_id: str, job_id: str, payload: dict[s
 
 @app.post("/api/projects/{project_id}/render/sound-generate")
 async def render_sound_generate(project_id: str, request: RenderRequest):
-    get_project(project_id)
     if request.start_s is None or request.end_s is None:
         raise HTTPException(422, "sound generation requires start_s and end_s")
-    try:
-        job = render_service.create_job(
-            project_id,
-            RenderMode.SOUND_GENERATE,
-            source_audio=request.source_audio,
-            caption=request.caption,
-            start_s=float(request.start_s),
-            end_s=float(request.end_s),
-            sound_pitch_shift=request.sound_pitch_shift,
-            sound_loudness=request.sound_loudness,
-            sound_loop_ready=request.sound_loop_ready,
-            sound_loop_crossfade_ms=request.sound_loop_crossfade_ms,
-        )
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    render_service.enqueue_job(job.id)
-    return job.model_dump(mode="json")
+    return await _create_and_enqueue_job(
+        project_id,
+        RenderMode.SOUND_GENERATE,
+        source_audio=request.source_audio,
+        caption=request.caption,
+        start_s=float(request.start_s),
+        end_s=float(request.end_s),
+        sound_pitch_shift=request.sound_pitch_shift,
+        sound_loudness=request.sound_loudness,
+        sound_loop_ready=request.sound_loop_ready,
+        sound_loop_crossfade_ms=request.sound_loop_crossfade_ms,
+    )
 
 
 @app.get("/api/projects/{project_id}/sound-pool")
@@ -4755,29 +4798,23 @@ def place_sound_pool_entry(project_id: str, entry_id: str, payload: SoundPoolPla
 
 @app.post("/api/projects/{project_id}/render/speech-generate")
 async def render_speech_generate(project_id: str, request: RenderRequest):
-    get_project(project_id)
     allowed_fields = {"caption", "arrangement_start_ticks", "speech_voice", "speech_speed", "speech_pitch", "speech_loudness", "speech_rows"}
     wrong_fields = sorted(request.model_fields_set - allowed_fields)
     if wrong_fields:
         raise HTTPException(422, "speech generation does not use render fields: " + ", ".join(wrong_fields))
     if request.arrangement_start_ticks is None:
         raise HTTPException(422, "speech generation requires arrangement_start_ticks")
-    try:
-        job = render_service.create_job(
-            project_id,
-            RenderMode.SPEECH_GENERATE,
-            caption=request.caption,
-            arrangement_start_ticks=int(request.arrangement_start_ticks),
-            speech_rows=request.speech_rows,
-            speech_voice=request.speech_voice,
-            speech_speed=request.speech_speed,
-            speech_pitch=request.speech_pitch,
-            speech_loudness=request.speech_loudness,
-        )
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    render_service.enqueue_job(job.id)
-    return job.model_dump(mode="json")
+    return await _create_and_enqueue_job(
+        project_id,
+        RenderMode.SPEECH_GENERATE,
+        caption=request.caption,
+        arrangement_start_ticks=int(request.arrangement_start_ticks),
+        speech_rows=request.speech_rows,
+        speech_voice=request.speech_voice,
+        speech_speed=request.speech_speed,
+        speech_pitch=request.speech_pitch,
+        speech_loudness=request.speech_loudness,
+    )
 
 
 class SpeechParseRequest(StrictRequestModel):
@@ -4866,56 +4903,32 @@ def speech_storyboard_put(project_id: str, payload: SpeechStoryboardRequest) -> 
 
 @app.post("/api/projects/{project_id}/render/text2music")
 async def render_text2music(project_id: str, request: RenderRequest):
-    get_project(project_id)
-    try:
-        job = render_service.create_job(
-            project_id,
-            RenderMode.TEXT2MUSIC,
-            caption=request.caption,
-            lyrics=request.lyrics,
-            duration_seconds=request.duration_seconds,
-            arrangement_start_ticks=request.arrangement_start_ticks,
-            cover_strength=request.cover_strength,
-            repaint_strength=request.repaint_strength,
-            music_backend=request.music_backend,
-        )
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    render_service.enqueue_job(job.id)
-    return job.model_dump(mode="json")
+    return await _create_and_enqueue_job(
+        project_id,
+        RenderMode.TEXT2MUSIC,
+        caption=request.caption,
+        lyrics=request.lyrics,
+        duration_seconds=request.duration_seconds,
+        arrangement_start_ticks=request.arrangement_start_ticks,
+        cover_strength=request.cover_strength,
+        repaint_strength=request.repaint_strength,
+        music_backend=request.music_backend,
+    )
 
 
 @app.post("/api/projects/{project_id}/render/repaint")
 async def render_repaint(project_id: str, request: RenderRequest):
-    get_project(project_id)
-    try:
-        job = render_service.create_job(project_id, RenderMode.REPAINT, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, start_s=request.start_s, end_s=request.end_s, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    render_service.enqueue_job(job.id)
-    return job.model_dump(mode="json")
+    return await _create_and_enqueue_job(project_id, RenderMode.REPAINT, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, start_s=request.start_s, end_s=request.end_s, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
 
 
 @app.post("/api/projects/{project_id}/render/separate")
 async def render_separation(project_id: str, request: RenderRequest):
-    get_project(project_id)
-    try:
-        job = render_service.create_job(project_id, RenderMode.SEPARATE, request.track_id, source_audio=request.source_audio, lyrics=request.lyrics, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    render_service.enqueue_job(job.id)
-    return job.model_dump(mode="json")
+    return await _create_and_enqueue_job(project_id, RenderMode.SEPARATE, request.track_id, source_audio=request.source_audio, lyrics=request.lyrics, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
 
 
 @app.post("/api/projects/{project_id}/render/svc")
 async def render_svc(project_id: str, request: RenderRequest):
-    get_project(project_id)
-    try:
-        job = render_service.create_job(project_id, RenderMode.SVC, request.track_id, source_audio=request.source_audio, reference_voice=request.reference_voice, lyrics=request.lyrics, clip_id=request.clip_id, pitch_shift=request.pitch_shift, auto_shift=request.auto_shift, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    render_service.enqueue_job(job.id)
-    return job.model_dump(mode="json")
+    return await _create_and_enqueue_job(project_id, RenderMode.SVC, request.track_id, source_audio=request.source_audio, reference_voice=request.reference_voice, lyrics=request.lyrics, clip_id=request.clip_id, pitch_shift=request.pitch_shift, auto_shift=request.auto_shift, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
 
 
 @app.post("/api/jobs/{job_id}/cancel")
@@ -4930,14 +4943,15 @@ def cancel_job(job_id: str):
 
 @app.get("/api/jobs/{job_id}")
 def read_job(job_id: str):
-    if job_id not in render_service.jobs:
+    job = render_service.get_job_snapshot(job_id)
+    if job is None:
         raise HTTPException(404, "job not found")
-    return render_service.jobs[job_id].model_dump(mode="json")
+    return job.model_dump(mode="json")
 
 
 @app.get("/api/jobs")
 def list_jobs():
-    return [job.model_dump(mode="json") for job in sorted(render_service.jobs.values(), key=lambda j: j.created_at, reverse=True)]
+    return [job.model_dump(mode="json") for job in sorted(render_service.snapshot_jobs(), key=lambda j: j.created_at, reverse=True)]
 
 
 class VoiceRenameRequest(StrictRequestModel):
@@ -5000,7 +5014,7 @@ def update_voice_recent(voice_id: str):
 @app.post("/api/voices")
 async def create_voice(file: Annotated[UploadFile, File(...)]):
     try:
-        voice = voice_library.create(file.filename or "reference.wav", file.file)
+        voice = await asyncio.to_thread(voice_library.create, file.filename or "reference.wav", file.file)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     event_bus.publish("voice_library", {"action": "created", "voice": voice.model_dump(mode="json")})
@@ -5153,7 +5167,8 @@ async def import_diffsinger_archive(
             raise HTTPException(422, "DiffSinger archive upload exceeds 2 GiB limit")
         chunks.append(chunk)
     try:
-        result = render_service.diffsinger_library.import_archive_bytes(
+        result = await asyncio.to_thread(
+            render_service.diffsinger_library.import_archive_bytes,
             file.filename or "package.zip",
             b"".join(chunks),
             kind_hint=kind,
@@ -5610,7 +5625,7 @@ def warp_clip(project_id: str, track_id: str, clip_id: str, request: AudioClipWa
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/clips/{clip_id}/vocal-to-midi")
 async def vocal_clip_to_midi(project_id: str, track_id: str, clip_id: str):
-    project = get_project(project_id)
+    project = await asyncio.to_thread(get_project, project_id)
     try:
         source_track = project.track(track_id)
     except KeyError as exc:
@@ -5623,7 +5638,7 @@ async def vocal_clip_to_midi(project_id: str, track_id: str, clip_id: str):
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(422, str(exc)) from exc
     validate_project_editing_invariants(project)
-    store.save(project)
+    await asyncio.to_thread(store.save, project)
     publish_project(project)
     return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "provenance": provenance}
 
@@ -6048,6 +6063,12 @@ def wake_flash_service():
     return flash_client.wake(vram=vram_manager)
 
 
+@app.post("/api/flash/shutdown")
+def shutdown_flash_service():
+    result = flash_client.shutdown_service(timeout_s=10.0)
+    return {**result, "status": flash_client.status(force=True)}
+
+
 @app.post("/api/projects/{project_id}/export/abc")
 def export_project_abc_endpoint(project_id: str, request: FlashAbcExportRequest):
     project = get_project(project_id)
@@ -6215,7 +6236,7 @@ def run(argv: list[str] | None = None) -> None:
         timer.start()
     write_loopback_discovery(args.host, args.port)
     try:
-        uvicorn.run("bdf_studio.server.app:app", host=args.host, port=args.port, reload=False)
+        uvicorn.run("bdf_studio.server.app:app", host=args.host, port=args.port, reload=False, timeout_keep_alive=30)
     finally:
         clear_loopback_discovery()
 

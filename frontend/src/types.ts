@@ -739,6 +739,7 @@ export interface RenderJob {
     onset?: { measured_count?: number; unmeasured_count?: number; median_abs_error_ms?: number | null; max_abs_error_ms?: number | null }
     pitch?: { measured_frame_count?: number; median_abs_error_cents?: number | null; p95_abs_error_cents?: number | null }
   } | null
+  stage_timings_ms?: Record<string, number>
   error?: string | null
   engine?: string | null
   fixture?: boolean

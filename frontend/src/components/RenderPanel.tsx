@@ -2014,6 +2014,25 @@ function RenderPanel(props: Props) {
                           ]}
                         />
                       </label>
+                      <div className="field-label">
+                        <span>{t('Render quality preset')}</span>
+                        <div className="oa-segmented" role="group" aria-label={t('DiffSinger quality preset')}>
+                          {[
+                            { id: 'draft', steps: 8, label: t('Draft (8)') },
+                            { id: 'balanced', steps: 12, label: t('Balanced (12)') },
+                            { id: 'hq', steps: 20, label: t('HQ (20)') },
+                          ].map(preset => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              className={`oa-segmented-item ${currentSteps === preset.steps ? 'active' : ''}`}
+                              onClick={() => props.onPatchTrack(props.track!.id, { diffsinger_steps: preset.steps })}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                       <label className="unison-slider">{t('Diffusion steps')} {currentSteps}
                         <DawSlider
                           ariaLabel={t('DiffSinger steps')}

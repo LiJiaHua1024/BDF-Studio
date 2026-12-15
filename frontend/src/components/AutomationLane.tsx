@@ -147,6 +147,20 @@ function AutomationLane(props: Props) {
   function pointsFor(track: Track, key: LaneKey): EnvelopePoint[] {
     const clip = props.clipId ? (track.vocal_clips || []).find(item => item.id === props.clipId) : undefined
     if (clip && key !== 'volume' && key !== 'pan') return ((clip.automation as any)?.[key] || [])
+    if (!clip && track.type === 'vocal' && key !== 'volume' && key !== 'pan') {
+      const byTick = new Map<number, EnvelopePoint>()
+      for (const pt of ((track.automation as any)?.[key] || []) as EnvelopePoint[]) byTick.set(pt.ticks, pt)
+      const sortedClips = [...(track.vocal_clips || [])].sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+      for (const vc of sortedClips) {
+        if (vc.disabled) continue
+        const cStart = Number(vc.start_ticks)
+        const cEnd = cStart + Number(vc.duration_ticks)
+        for (const pt of ((vc.automation as any)?.[key] || []) as EnvelopePoint[]) {
+          if (pt.ticks >= cStart && pt.ticks <= cEnd) byTick.set(pt.ticks, pt)
+        }
+      }
+      return Array.from(byTick.values()).sort((a, b) => a.ticks - b.ticks)
+    }
     return (track.automation as any)[key] || []
   }
 

@@ -61,6 +61,7 @@ export const api = {
   unloadSoulxWorker: () => request<{ unloaded: boolean; status: SoulxWorkerStatus }>('/api/system/soulx-worker/unload', { method: 'POST' }),
   flashStatus: () => request<FlashStatus>('/api/flash/status'),
   flashWake: () => request<FlashStatus>('/api/flash/wake', { method: 'POST' }),
+  flashShutdown: () => request<{ ok: boolean; released: boolean; was_running: boolean; method: string; message: string; status: FlashStatus }>('/api/flash/shutdown', { method: 'POST' }),
   exportProjectAbc: (projectId: string, body: { track_id?: string | null; include_chords?: boolean; include_ins?: boolean } = {}) =>
     request<FlashAbcExport>(`/api/projects/${projectId}/export/abc`, json({ method: 'POST', body: JSON.stringify(body) })),
   createFlashSession: (

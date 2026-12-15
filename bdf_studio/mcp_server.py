@@ -2619,6 +2619,7 @@ def set_track_vocal_engine(
     diffsinger_language: str = "",
     diffsinger_steps: int | None = None,
     diffsinger_depth: float | None = None,
+    diffsinger_quality: str | None = None,
 ) -> str:
     """Configure a vocal track's synthesis engine routing (auto/soulx/diffsinger) and DiffSinger parameters."""
     project = store.get(project_id)
@@ -2628,6 +2629,8 @@ def set_track_vocal_engine(
         "diffsinger_vocoder_id": diffsinger_vocoder_id,
         "diffsinger_language": diffsinger_language,
     }
+    if diffsinger_quality is not None:
+        patch["diffsinger_quality"] = diffsinger_quality
     if diffsinger_steps is not None:
         patch["diffsinger_steps"] = diffsinger_steps
     if diffsinger_depth is not None:

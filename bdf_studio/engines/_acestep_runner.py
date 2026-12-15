@@ -6,6 +6,7 @@ import dataclasses
 import json
 import os
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -176,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
         config_path=model_config,
         device=device,
         use_flash_attention=use_flash_attention,
-        compile_model=False,
+        compile_model=str(os.environ.get("BDF_STUDIO_ACESTEP_COMPILE") or "0").strip().lower() in {"1", "true", "yes", "on"},
         offload_to_cpu=bool(cfg.get("offload_to_cpu", True)),
         offload_dit_to_cpu=bool(cfg.get("offload_dit_to_cpu", True)),
     )
@@ -185,9 +186,25 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     enforce_handler_dtype(dit_handler, forced_dtype, cast_modules=True)
 
+    try:
+        import torch  # type: ignore
+
+        if torch.cuda.is_available() and device in {"auto", "cuda"}:
+            if hasattr(torch.backends, "cudnn") and hasattr(torch.backends.cudnn, "benchmark"):
+                torch.backends.cudnn.benchmark = True
+            if torch.cuda.get_device_capability(0)[0] >= 8:
+                if hasattr(torch.backends, "cuda") and hasattr(torch.backends.cuda, "matmul"):
+                    torch.backends.cuda.matmul.allow_tf32 = True
+                if hasattr(torch.backends, "cudnn"):
+                    torch.backends.cudnn.allow_tf32 = True
+        infer_ctx = torch.inference_mode() if hasattr(torch, "inference_mode") else nullcontext()
+    except Exception:
+        infer_ctx = nullcontext()
+
     params = build_generation_params(cfg, GenerationParams, TASK_INSTRUCTIONS)
     gen_config = build_generation_config(cfg, GenerationConfig)
-    result = generate_music(dit_handler, None, params, gen_config, save_dir=str(cfg["save_dir"]))
+    with infer_ctx:
+        result = generate_music(dit_handler, None, params, gen_config, save_dir=str(cfg["save_dir"]))
     if not getattr(result, "success", False):
         error = (
             getattr(result, "error", None)

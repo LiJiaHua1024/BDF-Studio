@@ -14,6 +14,7 @@ import time
 import weakref
 from collections import deque
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -33,7 +34,10 @@ DEFAULT_SOULX_REQUEST_TIMEOUT_S = 900.0
 # use this bounded grace period rather than either premature eviction or no timeout.
 POST_REQUEST_GRACE_S = 30.0
 WORKER_BACKEND_ENV = "BDF_STUDIO_SOULX_WORKER_BACKEND"
+SOULX_PRECISION_ENV = "BDF_STUDIO_SOULX_PRECISION"
+SOULX_COMPILE_ENV = "BDF_STUDIO_SOULX_COMPILE"
 MOCK_DELAY_ENV = "BDF_STUDIO_SOULX_MOCK_DELAY_S"
+MOCK_FORCE_SILENCE_ENV = "BDF_STUDIO_SOULX_MOCK_SILENCE_ONCE"
 
 
 class SoulXWorkerProtocolError(RuntimeError):
@@ -59,6 +63,111 @@ def _release_torch_cache() -> None:
             torch.cuda.ipc_collect()
     except Exception:
         pass
+
+
+def _probe_cuda_sm_major(device: str) -> tuple[bool, int | None]:
+    if str(device or "").strip().lower() == "cpu":
+        return False, None
+    try:
+        import torch  # type: ignore
+
+        if not torch.cuda.is_available():
+            return False, None
+        cap = torch.cuda.get_device_capability(0)
+        return True, int(cap[0])
+    except Exception:
+        return False, None
+
+
+def _configure_torch_runtime(device: str) -> dict[str, Any]:
+    """Enable lossless TensorCore TF32 / cuDNN tuning for SoulX CUDA inference."""
+    cuda_ok, sm_major = _probe_cuda_sm_major(device)
+    state: dict[str, Any] = {"cuda": cuda_ok, "sm_major": sm_major, "tf32": False, "cudnn_benchmark": False}
+    if not cuda_ok:
+        return state
+    try:
+        import torch  # type: ignore
+
+        if hasattr(torch.backends, "cudnn") and hasattr(torch.backends.cudnn, "benchmark"):
+            torch.backends.cudnn.benchmark = True
+            state["cudnn_benchmark"] = True
+        if sm_major is not None and sm_major >= 8:
+            if hasattr(torch.backends, "cuda") and hasattr(torch.backends.cuda, "matmul"):
+                torch.backends.cuda.matmul.allow_tf32 = True
+            if hasattr(torch.backends, "cudnn"):
+                torch.backends.cudnn.allow_tf32 = True
+            if hasattr(torch, "set_float32_matmul_precision"):
+                torch.set_float32_matmul_precision("high")
+            state["tf32"] = True
+    except Exception:
+        pass
+    return state
+
+
+def resolve_soulx_precision(
+    device: str,
+    raw_precision: str | None = None,
+    *,
+    is_cuda_available: bool | None = None,
+    sm_major: int | None = None,
+) -> tuple[str, bool]:
+    """Resolve SoulX precision policy.
+
+    ``auto`` conservatively selects ``fp32`` so vocal F0/vocoder clarity never
+    suffers from implicit half-precision quantization unless explicitly opted in.
+    """
+    raw = str(raw_precision if raw_precision is not None else env_get(SOULX_PRECISION_ENV, "auto") or "auto").strip().lower()
+    if raw in {"", "auto", "fp32", "float32"}:
+        return "fp32", False
+    if is_cuda_available is None or sm_major is None:
+        probed_ok, probed_major = _probe_cuda_sm_major(device)
+        if is_cuda_available is None:
+            is_cuda_available = probed_ok
+        if sm_major is None:
+            sm_major = probed_major
+    if not is_cuda_available or str(device or "").strip().lower() == "cpu":
+        return "fp32", False
+    if raw in {"bf16", "bfloat16"}:
+        if sm_major is not None and sm_major < 8:
+            return "fp32", False
+        return "bf16", False
+    if raw in {"fp16", "float16"}:
+        return "fp16", True
+    return "fp32", False
+
+
+def _protect_vocoder_fp32(model: Any) -> None:
+    """Keep vocoder submodules in fp32 when mixed precision is active."""
+    for attr in ("vocoder", "hifigan", "mel2wav", "decoder_vocoder"):
+        sub = getattr(model, attr, None)
+        if sub is not None and hasattr(sub, "float"):
+            try:
+                sub.float()
+            except Exception:
+                pass
+
+
+def _maybe_compile_soulx_model(model: Any) -> Any:
+    if str(env_get(SOULX_COMPILE_ENV, "0") or "0").strip().lower() not in {"1", "true", "yes", "on"}:
+        return model
+    try:
+        import torch  # type: ignore
+
+        if hasattr(torch, "compile"):
+            return torch.compile(model)
+    except Exception:
+        pass
+    return model
+
+
+def _generated_wav_is_usable(path: Path) -> bool:
+    try:
+        data, _ = sf.read(str(path), always_2d=True)
+    except Exception:
+        return False
+    if data.size == 0 or not np.isfinite(data).all():
+        return False
+    return float(np.max(np.abs(data))) >= 1e-4
 
 
 def _mock_duration_and_pitch(payload: dict[str, Any], op: str) -> tuple[float, int]:
@@ -93,12 +202,17 @@ def _run_mock_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
     model_path = str(payload.get("model_path") or "")
     config_path = str(payload.get("config_path") or "")
     device = str(payload.get("device") or "cpu")
+    precision = str(payload.get("precision") or env_get(SOULX_PRECISION_ENV, "auto") or "auto").strip().lower() or "auto"
+    if precision == "auto":
+        precision = "fp32"
     warm_hit = (
         cache.get("mode") == mode
         and cache.get("model_path") == model_path
         and cache.get("config_path") == config_path
         and cache.get("device") == device
+        and cache.get("precision") == precision
     )
+    load_t0 = time.perf_counter()
     if not warm_hit:
         cache.update(
             {
@@ -106,35 +220,62 @@ def _run_mock_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
                 "model_path": model_path,
                 "config_path": config_path,
                 "device": device,
+                "precision": precision,
                 "model": f"mock-{mode}",
             }
         )
+    load_ms = 0.0 if warm_hit else round((time.perf_counter() - load_t0) * 1000.0 + 0.5, 2)
 
+    infer_t0 = time.perf_counter()
     duration_s, midi_pitch = _mock_duration_and_pitch(payload, op)
     sr = 24000
     frames = max(240, int(round(duration_s * sr)))
-    freq = 440.0 * (2.0 ** ((max(24, min(96, midi_pitch)) - 69) / 12.0))
     t = np.arange(frames, dtype=np.float32) / float(sr)
+    freq = 440.0 * (2.0 ** ((max(24, min(96, midi_pitch)) - 69) / 12.0))
+    precision_fallback = ""
+    if (
+        precision in {"fp16", "bf16"}
+        and env_get(MOCK_FORCE_SILENCE_ENV, "") == "1"
+        and not cache.get("_mock_fallback_used")
+    ):
+        cache["_mock_fallback_used"] = True
+        precision = "fp32"
+        precision_fallback = "fp32"
+        cache["precision"] = "fp32"
     audio = (0.18 * np.sin(2.0 * math.pi * freq * t)).astype(np.float32)
     save_dir = Path(str(payload["save_dir"]))
     save_dir.mkdir(parents=True, exist_ok=True)
     generated = save_dir / "generated.wav"
     sf.write(str(generated), audio, sr)
+    infer_ms = round((time.perf_counter() - infer_t0) * 1000.0, 2)
     return {
         "ok": True,
         "output_path": str(generated),
         "warm_hit": warm_hit,
         "mode": mode,
+        "precision": precision,
+        "precision_fallback": precision_fallback,
+        "stage_timings_ms": {"load_ms": load_ms, "infer_ms": infer_ms},
         "pid": os.getpid(),
     }
 
 
-def _ensure_real_model(payload: dict[str, Any], op: str, cache: dict[str, Any]):
+def _ensure_real_model(
+    payload: dict[str, Any],
+    op: str,
+    cache: dict[str, Any],
+    *,
+    force_fp32: bool = False,
+):
     repo = Path(str(payload["repo"])).resolve()
     mode = "svs" if op == "render_score" else "svc"
     model_path = str(payload["model_path"])
     config_path = str(payload.get("config_path") or "soulxsinger/config/soulxsinger.yaml")
     device = str(payload.get("device") or "cuda")
+    if force_fp32:
+        precision, use_fp16 = ("fp32", False)
+    else:
+        precision, use_fp16 = resolve_soulx_precision(device, payload.get("precision"))
 
     if str(repo) not in sys.path:
         sys.path.insert(0, str(repo))
@@ -142,10 +283,12 @@ def _ensure_real_model(payload: dict[str, Any], op: str, cache: dict[str, Any]):
         os.chdir(repo)
 
     warm_hit = (
-        cache.get("mode") == mode
+        not force_fp32
+        and cache.get("mode") == mode
         and cache.get("model_path") == model_path
         and cache.get("config_path") == config_path
         and cache.get("device") == device
+        and cache.get("precision") == precision
         and cache.get("model") is not None
     )
     module_name = "cli.inference" if mode == "svs" else "cli.inference_svc"
@@ -157,52 +300,64 @@ def _ensure_real_model(payload: dict[str, Any], op: str, cache: dict[str, Any]):
     except (ImportError, AttributeError) as exc:
         raise _ProtocolFallbackError(f"incompatible upstream entrypoint {module_name}: {exc}") from exc
 
+    load_t0 = time.perf_counter()
     if not warm_hit:
         cache["model"] = None
         cache["config"] = None
         _release_torch_cache()
+        _configure_torch_runtime(device)
         config = load_config(config_path)
         model = build_model(
             model_path=model_path,
             config=config,
             device=device,
-            use_fp16=False,
+            use_fp16=use_fp16,
         )
+        if use_fp16:
+            _protect_vocoder_fp32(model)
+        model = _maybe_compile_soulx_model(model)
         cache.update(
             {
                 "mode": mode,
                 "model_path": model_path,
                 "config_path": config_path,
                 "device": device,
+                "precision": precision,
+                "use_fp16": use_fp16,
                 "config": config,
                 "model": model,
             }
         )
-    return mod, cache["config"], cache["model"], warm_hit
+        load_ms = round((time.perf_counter() - load_t0) * 1000.0, 2)
+    else:
+        load_ms = 0.0
+        _configure_torch_runtime(device)
+    return mod, cache["config"], cache["model"], warm_hit, precision, bool(cache.get("use_fp16", False)), load_ms
 
 
 def _run_real_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, Any]:
     op = str(payload.get("op") or "")
-    mod, config, model, warm_hit = _ensure_real_model(payload, op, cache)
+    mod, config, model, warm_hit, precision, use_fp16, load_ms = _ensure_real_model(payload, op, cache)
     save_dir = Path(str(payload["save_dir"]))
     save_dir.mkdir(parents=True, exist_ok=True)
-    if op == "render_score":
-        args = SimpleNamespace(
-            device=str(payload.get("device") or "cuda"),
-            model_path=str(payload["model_path"]),
-            config=str(payload.get("config_path") or "soulxsinger/config/soulxsinger.yaml"),
-            prompt_wav_path=str(payload["prompt_wav_path"]),
-            prompt_metadata_path=str(payload["prompt_metadata_path"]),
-            target_metadata_path=str(payload["target_metadata_path"]),
-            phoneset_path=str(payload.get("phoneset_path") or "soulxsinger/utils/phoneme/phone_set.json"),
-            save_dir=str(save_dir),
-            pitch_shift=int(payload.get("pitch_shift") or 0),
-            auto_shift=bool(payload.get("auto_shift", False)),
-            control=str(payload.get("control") or "score"),
-            use_fp16=False,
-        )
-    else:
-        args = SimpleNamespace(
+
+    def _build_args(flag_fp16: bool) -> SimpleNamespace:
+        if op == "render_score":
+            return SimpleNamespace(
+                device=str(payload.get("device") or "cuda"),
+                model_path=str(payload["model_path"]),
+                config=str(payload.get("config_path") or "soulxsinger/config/soulxsinger.yaml"),
+                prompt_wav_path=str(payload["prompt_wav_path"]),
+                prompt_metadata_path=str(payload["prompt_metadata_path"]),
+                target_metadata_path=str(payload["target_metadata_path"]),
+                phoneset_path=str(payload.get("phoneset_path") or "soulxsinger/utils/phoneme/phone_set.json"),
+                save_dir=str(save_dir),
+                pitch_shift=int(payload.get("pitch_shift") or 0),
+                auto_shift=bool(payload.get("auto_shift", False)),
+                control=str(payload.get("control") or "score"),
+                use_fp16=flag_fp16,
+            )
+        return SimpleNamespace(
             device=str(payload.get("device") or "cuda"),
             model_path=str(payload["model_path"]),
             config=str(payload.get("config_path") or "soulxsinger/config/soulxsinger.yaml"),
@@ -213,10 +368,42 @@ def _run_real_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
             save_dir=str(save_dir),
             pitch_shift=int(payload.get("pitch_shift") or 0),
             auto_shift=bool(payload.get("auto_shift", False)),
-            use_fp16=False,
+            use_fp16=flag_fp16,
         )
 
-    mod.process(args, config, model)
+    def _invoke(target_mod, target_cfg, target_model, target_precision: str, target_fp16: bool) -> None:
+        try:
+            import torch  # type: ignore
+
+            infer_ctx = torch.inference_mode() if hasattr(torch, "inference_mode") else nullcontext()
+            if target_precision == "bf16" and hasattr(torch, "autocast"):
+                autocast_ctx = torch.autocast("cuda", dtype=torch.bfloat16)
+            else:
+                autocast_ctx = nullcontext()
+        except Exception:
+            infer_ctx = nullcontext()
+            autocast_ctx = nullcontext()
+
+        args = _build_args(target_fp16)
+        with infer_ctx, autocast_ctx:
+            target_mod.process(args, target_cfg, target_model)
+
+    infer_t0 = time.perf_counter()
+    precision_fallback = ""
+    try:
+        _invoke(mod, config, model, precision, use_fp16)
+        generated = save_dir / "generated.wav"
+        if not generated.exists() or (precision != "fp32" and not _generated_wav_is_usable(generated)):
+            raise RuntimeError("mixed precision produced missing, non-finite, or silent vocal output")
+    except Exception:
+        if precision == "fp32":
+            raise
+        mod, config, model, _warm, precision, use_fp16, reload_ms = _ensure_real_model(payload, op, cache, force_fp32=True)
+        load_ms = round(load_ms + reload_ms, 2)
+        precision_fallback = "fp32"
+        _invoke(mod, config, model, "fp32", False)
+
+    infer_ms = round((time.perf_counter() - infer_t0) * 1000.0, 2)
     generated = save_dir / "generated.wav"
     if not generated.exists():
         raise RuntimeError(f"SoulX worker finished without writing {generated}")
@@ -225,6 +412,9 @@ def _run_real_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
         "output_path": str(generated),
         "warm_hit": warm_hit,
         "mode": cache.get("mode"),
+        "precision": precision,
+        "precision_fallback": precision_fallback,
+        "stage_timings_ms": {"load_ms": load_ms, "infer_ms": infer_ms},
         "pid": os.getpid(),
     }
 
@@ -305,6 +495,9 @@ class SoulXWorkerManager:
         self._renders_completed: int = 0
         self._warm_hits: int = 0
         self._last_used_at: float | None = None
+        self._last_precision: str = "fp32"
+        self._last_precision_fallback: str = ""
+        self._last_stage_timings_ms: dict[str, float] = {}
         self._idle_timer: threading.Timer | None = None
         self._stderr_tail: deque[str] = deque(maxlen=200)
         self._stderr_thread: threading.Thread | None = None
@@ -500,6 +693,10 @@ class SoulXWorkerManager:
                 self._last_used_at = time.time()
                 if response.get("mode"):
                     self._current_mode = str(response["mode"])
+                if response.get("precision"):
+                    self._last_precision = str(response["precision"])
+                self._last_precision_fallback = str(response.get("precision_fallback") or "")
+                self._last_stage_timings_ms = dict(response.get("stage_timings_ms") or {})
                 self._schedule_idle_timer_locked(delay_s=max(self.idle_timeout_s, POST_REQUEST_GRACE_S))
             return response
 
@@ -575,6 +772,9 @@ class SoulXWorkerManager:
                 "idle_timeout_s": self.idle_timeout_s,
                 "last_used_at": self._last_used_at,
                 "device": self.device,
+                "last_precision": self._last_precision,
+                "last_precision_fallback": self._last_precision_fallback,
+                "last_stage_timings_ms": dict(self._last_stage_timings_ms),
             }
 
 

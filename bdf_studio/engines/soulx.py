@@ -712,6 +712,7 @@ class SoulXSingerEngine:
         self.device = device
         self.vram = vram or VRAMManager()
         self._warm_worker_override = warm_worker
+        self.last_stage_timings_ms: dict[str, float] = {}
         self._worker = SoulXWorkerManager(self.repo, device=self.device, idle_timeout_s=idle_timeout_s)
         if hasattr(self.vram, "register_eviction_hook"):
             self.vram.register_eviction_hook("soulx-singer", lambda: self._evict_if_mode("svs"))
@@ -898,7 +899,7 @@ class SoulXSingerEngine:
                 used_warm = False
                 if self._should_use_warm_worker():
                     try:
-                        self._worker.request(
+                        reply = self._worker.request(
                             {
                                 "op": "render_score",
                                 "repo": str(self.repo),
@@ -916,6 +917,7 @@ class SoulXSingerEngine:
                             },
                             cancellation=cancellation,
                         )
+                        self.last_stage_timings_ms = dict(reply.get("stage_timings_ms") or {})
                         used_warm = True
                     except SoulXWorkerProtocolError as exc:
                         logger.warning("SoulX warm worker failed during SVS; falling back to CLI: %s", exc)
@@ -1015,7 +1017,7 @@ class SoulXSingerEngine:
                 used_warm = False
                 if self._should_use_warm_worker():
                     try:
-                        self._worker.request(
+                        reply = self._worker.request(
                             {
                                 "op": "convert_voice",
                                 "repo": str(self.repo),
@@ -1032,6 +1034,7 @@ class SoulXSingerEngine:
                             },
                             cancellation=cancellation,
                         )
+                        self.last_stage_timings_ms = dict(reply.get("stage_timings_ms") or {})
                         used_warm = True
                     except SoulXWorkerProtocolError as exc:
                         logger.warning("SoulX warm worker failed during SVC; falling back to CLI: %s", exc)

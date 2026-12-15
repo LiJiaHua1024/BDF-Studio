@@ -1,0 +1,734 @@
+"""Persistent resident GPU worker and host lifecycle manager for ACE-Step 1.5."""
+from __future__ import annotations
+
+import atexit
+import gc
+import json
+import math
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+import weakref
+from collections import deque
+from collections.abc import Callable
+from contextlib import nullcontext
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import soundfile as sf
+
+from bdf_studio.core.platform_utils import env_get, utf8_subprocess_env
+
+from ._acestep_runner import (
+    build_generation_config,
+    build_generation_params,
+    enforce_handler_dtype,
+    resolve_model_config_path,
+    resolve_runner_cuda_dtype,
+)
+from .base import EngineUnavailable
+from .processes import CancellationToken, JobCancelled, popen_kwargs, terminate_process_tree
+
+DEFAULT_ACESTEP_IDLE_TIMEOUT_S = 300.0
+DEFAULT_ACESTEP_REQUEST_TIMEOUT_S = 900.0
+POST_REQUEST_GRACE_S = 30.0
+ACESTEP_WORKER_BACKEND_ENV = "BDF_STUDIO_ACESTEP_WORKER_BACKEND"
+ACESTEP_PRECISION_ENV = "BDF_STUDIO_ACESTEP_PRECISION"
+ACESTEP_COMPILE_ENV = "BDF_STUDIO_ACESTEP_COMPILE"
+ACESTEP_MOCK_DELAY_ENV = "BDF_STUDIO_ACESTEP_MOCK_DELAY_S"
+ACESTEP_MOCK_FORCE_NAN_ENV = "BDF_STUDIO_ACESTEP_MOCK_NAN_ONCE"
+
+
+class AceStepWorkerProtocolError(RuntimeError):
+    """Raised when the resident ACE-Step worker crashes or cannot handle the protocol."""
+
+
+class _ProtocolFallbackError(RuntimeError):
+    """Raised when the real worker cannot import or invoke upstream entrypoints."""
+
+
+def _emit_protocol(stream, payload: dict[str, Any]) -> None:
+    stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    stream.flush()
+
+
+def _release_torch_cache() -> None:
+    gc.collect()
+    try:
+        import torch  # type: ignore
+
+        if torch.cuda.is_available() and torch.cuda.is_initialized():
+            torch.cuda.empty_cache()
+            torch.cuda.ipc_collect()
+    except Exception:
+        pass
+
+
+def _probe_cuda_sm_major(device: str) -> tuple[bool, int | None]:
+    if device not in {"auto", "cuda"}:
+        return False, None
+    try:
+        import torch  # type: ignore
+
+        if not torch.cuda.is_available():
+            return False, None
+        cap = torch.cuda.get_device_capability(0)
+        return True, int(cap[0])
+    except Exception:
+        return False, None
+
+
+def _configure_acestep_torch_runtime(device: str) -> dict[str, Any]:
+    """Enable lossless TensorCore TF32 / cuDNN tuning when running on CUDA."""
+    cuda_ok, sm_major = _probe_cuda_sm_major(device)
+    state: dict[str, Any] = {"cuda": cuda_ok, "sm_major": sm_major, "tf32": False, "cudnn_benchmark": False}
+    if not cuda_ok:
+        return state
+    try:
+        import torch  # type: ignore
+
+        if hasattr(torch.backends, "cudnn") and hasattr(torch.backends.cudnn, "benchmark"):
+            torch.backends.cudnn.benchmark = True
+            state["cudnn_benchmark"] = True
+        if sm_major is not None and sm_major >= 8:
+            if hasattr(torch.backends, "cuda") and hasattr(torch.backends.cuda, "matmul"):
+                torch.backends.cuda.matmul.allow_tf32 = True
+            if hasattr(torch.backends, "cudnn"):
+                torch.backends.cudnn.allow_tf32 = True
+            if hasattr(torch, "set_float32_matmul_precision"):
+                torch.set_float32_matmul_precision("high")
+            state["tf32"] = True
+    except Exception:
+        pass
+    return state
+
+
+def resolve_acestep_precision(
+    device: str,
+    raw_precision: str | None = None,
+    *,
+    is_cuda_available: bool | None = None,
+    sm_major: int | None = None,
+) -> tuple[str | None, str]:
+    """Resolve an ACE-Step dtype policy without enabling unsafe precision on pre-Ampere GPUs."""
+    raw = str(raw_precision if raw_precision is not None else env_get(ACESTEP_PRECISION_ENV, "auto") or "auto").strip().lower()
+    if raw in {"fp32", "float32"}:
+        return "float32", "fp32"
+    if raw in {"fp16", "float16"}:
+        return "float16", "fp16"
+    if raw in {"bf16", "bfloat16"}:
+        if sm_major is not None and sm_major < 8:
+            return "float32", "fp32"
+        return "bfloat16", "bf16"
+
+    if device == "cpu":
+        return "float32", "fp32"
+    if is_cuda_available is None or sm_major is None:
+        probed_ok, probed_major = _probe_cuda_sm_major(device)
+        if is_cuda_available is None:
+            is_cuda_available = probed_ok
+        if sm_major is None:
+            sm_major = probed_major
+    forced_env = resolve_runner_cuda_dtype(device)
+    if forced_env in {"float32", "float16", "bfloat16"}:
+        short = {"float32": "fp32", "float16": "fp16", "bfloat16": "bf16"}[forced_env]
+        return forced_env, short
+    if is_cuda_available and sm_major is not None and sm_major < 8:
+        return "float32", "fp32"
+    return None, "auto"
+
+
+def _looks_like_nan_or_overflow_error(message: str) -> bool:
+    lower = str(message or "").lower()
+    return any(token in lower for token in ("nan", "inf", "overflow", "non-finite"))
+
+
+def _audio_file_is_finite(path: Path) -> bool:
+    try:
+        data, _ = sf.read(str(path), always_2d=True)
+    except Exception:
+        return False
+    return bool(data.size > 0 and np.isfinite(data).all())
+
+
+def _mock_generate(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, Any]:
+    delay = float(env_get(ACESTEP_MOCK_DELAY_ENV, "0") or 0.0)
+    if delay > 0.0:
+        deadline = time.monotonic() + delay
+        while time.monotonic() < deadline:
+            time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+
+    cfg = dict(payload.get("config") or {})
+    task_type = str(cfg.get("task_type") or "text2music")
+    model_config = str(cfg.get("config_path") or ("acestep-v15-base" if task_type in {"lego", "extract", "complete"} else "acestep-v15-turbo"))
+    device = str(cfg.get("device") or "cpu")
+    precision = str(env_get(ACESTEP_PRECISION_ENV, "auto") or "auto").strip().lower() or "auto"
+    key = (model_config, device, precision)
+    warm_hit = cache.get("key") == key and cache.get("handler") is not None
+    load_t0 = time.perf_counter()
+    if not warm_hit:
+        cache["key"] = key
+        cache["handler"] = f"mock-acestep-{model_config}"
+    load_ms = 0.0 if warm_hit else round((time.perf_counter() - load_t0) * 1000.0 + 0.5, 2)
+
+    gen_t0 = time.perf_counter()
+    precision_fallback = ""
+    if env_get(ACESTEP_MOCK_FORCE_NAN_ENV, "") == "1" and not cache.get("_nan_triggered"):
+        cache["_nan_triggered"] = True
+        precision = "fp32"
+        precision_fallback = "float32"
+        cache["key"] = (model_config, device, "fp32")
+
+    save_dir = Path(str(cfg["save_dir"]))
+    save_dir.mkdir(parents=True, exist_ok=True)
+    generated = save_dir / "generated.wav"
+    sr = 48000
+    dur_s = float(cfg.get("duration") or 0.0)
+    if dur_s <= 0.0 and cfg.get("src_audio"):
+        try:
+            info = sf.info(str(cfg["src_audio"]))
+            dur_s = max(0.5, info.frames / float(info.samplerate))
+        except Exception:
+            dur_s = 2.0
+    if dur_s <= 0.0:
+        dur_s = 2.0
+    dur_s = min(dur_s, 10.0)
+    frames = max(480, int(round(dur_s * sr)))
+    t = np.arange(frames, dtype=np.float32) / float(sr)
+    wave = (0.16 * np.sin(2.0 * math.pi * 220.0 * t)).astype(np.float32)
+    stereo = np.stack([wave, wave], axis=1)
+    sf.write(str(generated), stereo, sr, subtype="PCM_24")
+    generate_ms = round((time.perf_counter() - gen_t0) * 1000.0, 2)
+    return {
+        "ok": True,
+        "output_path": str(generated),
+        "output_paths": [str(generated)],
+        "warm_hit": warm_hit,
+        "model_config": model_config,
+        "precision": precision,
+        "precision_fallback": precision_fallback,
+        "stage_timings_ms": {"load_ms": load_ms, "generate_ms": generate_ms},
+        "pid": os.getpid(),
+    }
+
+
+def _ensure_real_handler(cfg: dict[str, Any], cache: dict[str, Any]):
+    try:
+        from acestep.constants import TASK_INSTRUCTIONS
+        from acestep.handler import AceStepHandler
+        from acestep.inference import GenerationConfig, GenerationParams, generate_music
+    except (ImportError, AttributeError) as exc:
+        raise _ProtocolFallbackError(f"incompatible upstream acestep entrypoint: {exc}") from exc
+
+    task_type = str(cfg.get("task_type") or "text2music")
+    device = str(cfg.get("device") or "auto")
+    offload_to_cpu = bool(cfg.get("offload_to_cpu", True))
+    offload_dit_to_cpu = bool(cfg.get("offload_dit_to_cpu", True))
+    compile_model = str(env_get(ACESTEP_COMPILE_ENV, "0") or "0").strip().lower() in {"1", "true", "yes", "on"}
+    cuda_ok, sm_major = _probe_cuda_sm_major(device)
+    forced_dtype, precision_label = resolve_acestep_precision(
+        device,
+        cfg.get("precision"),
+        is_cuda_available=cuda_ok,
+        sm_major=sm_major,
+    )
+    requested_cfg = cfg.get("config_path")
+
+    probe_handler = cache.get("probe_handler")
+    if probe_handler is None:
+        probe_handler = AceStepHandler()
+        cache["probe_handler"] = probe_handler
+    available = list(probe_handler.get_available_acestep_v15_models() or [])
+    model_config = resolve_model_config_path(task_type, available, requested_cfg)
+
+    key = (model_config, device, offload_to_cpu, offload_dit_to_cpu, precision_label, compile_model)
+    warm_hit = cache.get("key") == key and cache.get("handler") is not None
+    load_t0 = time.perf_counter()
+    if not warm_hit:
+        cache["handler"] = None
+        _release_torch_cache()
+        _configure_acestep_torch_runtime(device)
+        dit_handler = AceStepHandler()
+        enforce_handler_dtype(dit_handler, forced_dtype, cast_modules=False)
+        if cfg.get("use_flash_attention") is not None:
+            use_flash_attention = bool(cfg["use_flash_attention"])
+        else:
+            try:
+                use_flash_attention = bool(dit_handler.is_flash_attention_available(device))
+            except Exception:
+                use_flash_attention = False
+        init_result = dit_handler.initialize_service(
+            project_root=str(cfg.get("project_root") or os.getcwd()),
+            config_path=model_config,
+            device=device,
+            use_flash_attention=use_flash_attention,
+            compile_model=compile_model,
+            offload_to_cpu=offload_to_cpu,
+            offload_dit_to_cpu=offload_dit_to_cpu,
+        )
+        if isinstance(init_result, tuple) and len(init_result) >= 2 and not init_result[1]:
+            raise RuntimeError(f"ACE-Step initialization failed: {init_result[0]}")
+        enforce_handler_dtype(dit_handler, forced_dtype, cast_modules=True)
+        cache.update({
+            "key": key,
+            "handler": dit_handler,
+            "model_config": model_config,
+            "forced_dtype": forced_dtype,
+            "precision_label": precision_label,
+        })
+        load_ms = round((time.perf_counter() - load_t0) * 1000.0, 2)
+    else:
+        load_ms = 0.0
+        _configure_acestep_torch_runtime(device)
+
+    return (
+        cache["handler"],
+        TASK_INSTRUCTIONS,
+        GenerationConfig,
+        GenerationParams,
+        generate_music,
+        warm_hit,
+        model_config,
+        load_ms,
+        cache.get("forced_dtype"),
+        str(cache.get("precision_label") or precision_label),
+        key,
+    )
+
+
+def _extract_audio_paths(result: Any) -> list[str]:
+    paths: list[str] = []
+    for audio in getattr(result, "audios", None) or []:
+        path = audio.get("path") if isinstance(audio, dict) else getattr(audio, "path", None)
+        if path:
+            paths.append(str(path))
+    return paths
+
+
+def _run_real_generate(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, Any]:
+    cfg = dict(payload.get("config") or {})
+    (
+        dit_handler,
+        task_instructions,
+        gen_config_cls,
+        params_cls,
+        generate_music,
+        warm_hit,
+        model_config,
+        load_ms,
+        forced_dtype,
+        precision_label,
+        key,
+    ) = _ensure_real_handler(cfg, cache)
+
+    try:
+        import torch  # type: ignore
+
+        infer_ctx = torch.inference_mode() if hasattr(torch, "inference_mode") else nullcontext()
+    except Exception:
+        infer_ctx = nullcontext()
+
+    save_dir = str(cfg["save_dir"])
+    params = build_generation_params(cfg, params_cls, task_instructions)
+    gen_config = build_generation_config(cfg, gen_config_cls)
+    precision_fallback = ""
+    gen_t0 = time.perf_counter()
+
+    with infer_ctx:
+        result = generate_music(dit_handler, None, params, gen_config, save_dir=save_dir)
+    error_msg = str(
+        getattr(result, "error", None)
+        or getattr(result, "status_message", None)
+        or "ACE-Step generation failed"
+    )
+    audio_paths = _extract_audio_paths(result) if getattr(result, "success", False) else []
+    non_finite_output = bool(audio_paths and not _audio_file_is_finite(Path(audio_paths[0])))
+    nan_error = (not getattr(result, "success", False)) and _looks_like_nan_or_overflow_error(error_msg)
+
+    if (nan_error or non_finite_output) and forced_dtype != "float32":
+        enforce_handler_dtype(dit_handler, "float32", cast_modules=True)
+        cache["forced_dtype"] = "float32"
+        cache["precision_label"] = "fp32"
+        cache["key"] = (key[0], key[1], key[2], key[3], "fp32", key[5])
+        precision_label = "fp32"
+        precision_fallback = "float32"
+        with infer_ctx:
+            result = generate_music(dit_handler, None, params, gen_config, save_dir=save_dir)
+        audio_paths = _extract_audio_paths(result) if getattr(result, "success", False) else []
+        error_msg = str(
+            getattr(result, "error", None)
+            or getattr(result, "status_message", None)
+            or "ACE-Step generation failed"
+        )
+
+    if not getattr(result, "success", False):
+        raise RuntimeError(error_msg)
+    if not audio_paths or not Path(audio_paths[0]).exists():
+        raise RuntimeError("ACE-Step generation succeeded without producing audio files")
+    if not _audio_file_is_finite(Path(audio_paths[0])):
+        raise RuntimeError("ACE-Step generated non-finite audio samples")
+
+    generate_ms = round((time.perf_counter() - gen_t0) * 1000.0, 2)
+    return {
+        "ok": True,
+        "output_path": audio_paths[0],
+        "output_paths": audio_paths,
+        "warm_hit": warm_hit,
+        "model_config": model_config,
+        "precision": precision_label,
+        "precision_fallback": precision_fallback,
+        "stage_timings_ms": {"load_ms": load_ms, "generate_ms": generate_ms},
+        "pid": os.getpid(),
+    }
+
+
+def _worker_main() -> int:
+    protocol_out = sys.stdout
+    sys.stdout = sys.stderr
+    backend = (env_get(ACESTEP_WORKER_BACKEND_ENV, "real") or "real").strip().lower() or "real"
+    cache: dict[str, Any] = {
+        "key": None,
+        "handler": None,
+        "probe_handler": None,
+        "model_config": None,
+        "forced_dtype": None,
+        "precision_label": "auto",
+    }
+
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            payload = json.loads(line)
+            if not isinstance(payload, dict):
+                raise ValueError("worker request must be a JSON object")
+            op = str(payload.get("op") or "").strip()
+            if op == "ping":
+                _emit_protocol(
+                    protocol_out,
+                    {
+                        "ok": True,
+                        "op": "ping",
+                        "pid": os.getpid(),
+                        "model_config": cache.get("model_config"),
+                    },
+                )
+                continue
+            if op == "shutdown":
+                cache["handler"] = None
+                cache["probe_handler"] = None
+                cache["key"] = None
+                cache["model_config"] = None
+                _release_torch_cache()
+                _emit_protocol(protocol_out, {"ok": True, "op": "shutdown", "pid": os.getpid()})
+                break
+            if op != "generate":
+                raise ValueError(f"unsupported ACE-Step worker op: {op!r}")
+            if backend == "mock":
+                reply = _mock_generate(payload, cache)
+            else:
+                reply = _run_real_generate(payload, cache)
+            _emit_protocol(protocol_out, reply)
+        except _ProtocolFallbackError as exc:
+            _emit_protocol(protocol_out, {"ok": False, "error": str(exc), "protocol_fallback": True})
+        except Exception as exc:
+            _emit_protocol(protocol_out, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+    return 0
+
+
+class AceStepWorkerManager:
+    """Host-side lifecycle manager for one persistent resident ACE-Step worker subprocess."""
+
+    def __init__(
+        self,
+        repo: Path,
+        device: str = "auto",
+        *,
+        idle_timeout_s: float | None = None,
+        on_start: Callable[[], None] | None = None,
+    ):
+        self.repo = Path(repo).resolve()
+        self.device = device
+        self._on_start = on_start
+        if idle_timeout_s is None:
+            raw_idle = env_get("BDF_STUDIO_ACESTEP_IDLE_TIMEOUT_S")
+            self.idle_timeout_s = float(raw_idle) if raw_idle is not None else DEFAULT_ACESTEP_IDLE_TIMEOUT_S
+        else:
+            self.idle_timeout_s = float(idle_timeout_s)
+        self._state_lock = threading.RLock()
+        self._request_lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._model_config: str | None = None
+        self._renders_completed: int = 0
+        self._warm_hits: int = 0
+        self._last_used_at: float | None = None
+        self._last_precision: str = "auto"
+        self._last_precision_fallback: str = ""
+        self._last_stage_timings_ms: dict[str, float] = {}
+        self._idle_timer: threading.Timer | None = None
+        self._stderr_tail: deque[str] = deque(maxlen=200)
+        self._stderr_thread: threading.Thread | None = None
+
+        self_ref = weakref.ref(self)
+        atexit.register(lambda ref=self_ref: (mgr := ref()) is not None and mgr.unload())
+
+    def is_alive(self) -> bool:
+        with self._state_lock:
+            return self._proc is not None and self._proc.poll() is None
+
+    def _cancel_idle_timer_locked(self) -> None:
+        if self._idle_timer is not None:
+            self._idle_timer.cancel()
+            self._idle_timer = None
+
+    def _schedule_idle_timer_locked(self, delay_s: float | None = None) -> None:
+        self._cancel_idle_timer_locked()
+        if self.idle_timeout_s <= 0:
+            return
+        timer = threading.Timer(self.idle_timeout_s if delay_s is None else delay_s, self.unload)
+        timer.daemon = True
+        timer.start()
+        self._idle_timer = timer
+
+    def _spawn_locked(self) -> subprocess.Popen:
+        if self._on_start is not None:
+            self._on_start()
+        app_root = str(Path(__file__).resolve().parents[2])
+        env = utf8_subprocess_env()
+        extra_paths = [str(self.repo), app_root]
+        existing = env.get("PYTHONPATH", "")
+        if existing:
+            extra_paths.append(existing)
+        env["PYTHONPATH"] = os.pathsep.join(extra_paths)
+
+        cmd = [sys.executable, "-m", "bdf_studio.engines.acestep_worker"]
+        cwd = str(self.repo) if self.repo.is_dir() else None
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            **popen_kwargs(),
+        )
+        self._proc = proc
+        self._model_config = None
+        tail: deque[str] = deque(maxlen=200)
+        self._stderr_tail = tail
+        self._stderr_thread = self._start_stderr_reader(proc, tail)
+        return proc
+
+    @staticmethod
+    def _start_stderr_reader(proc: subprocess.Popen, tail: deque[str]) -> threading.Thread | None:
+        if proc.stderr is None:
+            return None
+
+        def _consume() -> None:
+            try:
+                assert proc.stderr is not None
+                for line in proc.stderr:
+                    tail.append(line.rstrip("\r\n"))
+            except Exception:
+                pass
+
+        thread = threading.Thread(target=_consume, daemon=True)
+        thread.start()
+        return thread
+
+    def _ensure_process(self) -> subprocess.Popen:
+        with self._state_lock:
+            self._cancel_idle_timer_locked()
+            if self._proc is None or self._proc.poll() is not None:
+                return self._spawn_locked()
+            return self._proc
+
+    def request(
+        self,
+        payload: dict[str, Any],
+        *,
+        cancellation: CancellationToken | None = None,
+        timeout_s: float = DEFAULT_ACESTEP_REQUEST_TIMEOUT_S,
+    ) -> dict[str, Any]:
+        if cancellation is not None and cancellation.cancelled:
+            raise JobCancelled("ACE-Step worker render cancelled")
+
+        line_text = json.dumps(payload, ensure_ascii=False) + "\n"
+        with self._request_lock:
+            proc = self._ensure_process()
+            if proc.stdin is None or proc.stdout is None:
+                self.unload()
+                raise AceStepWorkerProtocolError("ACE-Step worker pipes are unavailable")
+
+            result_queue: queue.Queue[tuple[str | None, BaseException | None]] = queue.Queue(maxsize=1)
+
+            def _read_reply() -> None:
+                try:
+                    assert proc.stdout is not None
+                    reply_line = proc.stdout.readline()
+                    result_queue.put((reply_line, None))
+                except BaseException as exc:
+                    result_queue.put((None, exc))
+
+            try:
+                proc.stdin.write(line_text)
+                proc.stdin.flush()
+            except Exception as exc:
+                self.unload()
+                raise AceStepWorkerProtocolError(f"failed writing request to ACE-Step worker: {exc}") from exc
+
+            reader = threading.Thread(target=_read_reply, daemon=True)
+            reader.start()
+
+            deadline = time.monotonic() + float(timeout_s)
+            raw_reply: str | None = None
+            while True:
+                if cancellation is not None and cancellation.cancelled:
+                    self._kill_for_cancellation(proc)
+                    raise JobCancelled("ACE-Step worker render cancelled")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._kill_for_cancellation(proc)
+                    raise AceStepWorkerProtocolError(f"ACE-Step worker timed out after {timeout_s:.0f}s")
+                try:
+                    reply_line, read_exc = result_queue.get(timeout=min(0.05, remaining))
+                    if read_exc is not None:
+                        self.unload()
+                        raise AceStepWorkerProtocolError(f"ACE-Step worker read failed: {read_exc}") from read_exc
+                    raw_reply = reply_line
+                    break
+                except queue.Empty:
+                    if proc.poll() is not None and result_queue.empty():
+                        try:
+                            reply_line, _ = result_queue.get(timeout=0.1)
+                            raw_reply = reply_line
+                            break
+                        except queue.Empty:
+                            raw_reply = ""
+                            break
+
+            if not raw_reply or not raw_reply.strip():
+                stderr_tail = self._drain_stderr_tail(proc)
+                self.unload()
+                raise AceStepWorkerProtocolError(f"ACE-Step worker exited unexpectedly: {stderr_tail}")
+
+            try:
+                response = json.loads(raw_reply)
+            except ValueError as exc:
+                stderr_tail = self._drain_stderr_tail(proc)
+                self.unload()
+                raise AceStepWorkerProtocolError(f"ACE-Step worker returned malformed JSON: {exc}; {stderr_tail}") from exc
+
+            if not isinstance(response, dict):
+                self.unload()
+                raise AceStepWorkerProtocolError("ACE-Step worker returned non-object response")
+
+            if not response.get("ok"):
+                if response.get("protocol_fallback"):
+                    self.unload()
+                    raise AceStepWorkerProtocolError(
+                        str(response.get("error") or "ACE-Step worker protocol fallback requested")
+                    )
+                with self._state_lock:
+                    self._schedule_idle_timer_locked(delay_s=max(self.idle_timeout_s, POST_REQUEST_GRACE_S))
+                raise EngineUnavailable(str(response.get("error") or "ACE-Step worker inference failed"))
+
+            with self._state_lock:
+                self._renders_completed += 1
+                if response.get("warm_hit"):
+                    self._warm_hits += 1
+                self._last_used_at = time.time()
+                if response.get("model_config"):
+                    self._model_config = str(response["model_config"])
+                if response.get("precision"):
+                    self._last_precision = str(response["precision"])
+                self._last_precision_fallback = str(response.get("precision_fallback") or "")
+                self._last_stage_timings_ms = dict(response.get("stage_timings_ms") or {})
+                self._schedule_idle_timer_locked(delay_s=max(self.idle_timeout_s, POST_REQUEST_GRACE_S))
+            return response
+
+    def _drain_stderr_tail(self, proc: subprocess.Popen) -> str:
+        thread = self._stderr_thread
+        if thread is not None and proc.poll() is not None:
+            thread.join(timeout=0.1)
+        return "\n".join(self._stderr_tail)[-2000:]
+
+    @staticmethod
+    def _close_process_pipes(proc: subprocess.Popen) -> None:
+        for stream_name in ("stdin", "stdout", "stderr"):
+            stream = getattr(proc, stream_name, None)
+            if stream is None:
+                continue
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    def _kill_for_cancellation(self, proc: subprocess.Popen) -> None:
+        with self._state_lock:
+            self._cancel_idle_timer_locked()
+            if self._proc is proc:
+                self._proc = None
+                self._model_config = None
+        try:
+            terminate_process_tree(proc)
+        finally:
+            self._close_process_pipes(proc)
+
+    def unload(self) -> bool:
+        with self._state_lock:
+            self._cancel_idle_timer_locked()
+            proc = self._proc
+            self._proc = None
+            self._model_config = None
+        if proc is None:
+            return False
+        if proc.poll() is None:
+            try:
+                if proc.stdin is not None:
+                    proc.stdin.write(json.dumps({"op": "shutdown"}) + "\n")
+                    proc.stdin.flush()
+                proc.wait(timeout=3.0)
+            except Exception:
+                pass
+        if proc.poll() is None:
+            terminate_process_tree(proc)
+        self._close_process_pipes(proc)
+        return True
+
+    def finish_activity(self) -> None:
+        """Mark host-side output adoption complete and start the normal idle clock."""
+        with self._state_lock:
+            if self._proc is None or self._proc.poll() is not None:
+                return
+            self._last_used_at = time.time()
+            self._schedule_idle_timer_locked()
+
+    def status(self) -> dict[str, Any]:
+        with self._state_lock:
+            alive = self._proc is not None and self._proc.poll() is None
+            return {
+                "alive": alive,
+                "pid": self._proc.pid if alive and self._proc is not None else None,
+                "model_config": self._model_config if alive else None,
+                "renders_completed": self._renders_completed,
+                "warm_hits": self._warm_hits,
+                "idle_timeout_s": self.idle_timeout_s,
+                "last_used_at": self._last_used_at,
+                "device": self.device,
+                "last_precision": self._last_precision,
+                "last_precision_fallback": self._last_precision_fallback,
+                "last_stage_timings_ms": dict(self._last_stage_timings_ms),
+            }
+
+
+if __name__ == "__main__":
+    raise SystemExit(_worker_main())

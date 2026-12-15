@@ -98,7 +98,7 @@ def validate_project(project: Project) -> None:
 
 _TRACK_PATCH_FIELDS = {
     "name", "color", "language", "mute", "solo", "volume", "pan",
-    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer", "instrument_name", "instrument_backend", "voice_id", "reference_voice_path", "vocal_control_mode", "vocal_pitch_shift", "vocal_auto_shift", "vocal_engine", "diffsinger_voicebank_id", "diffsinger_vocoder_id", "diffsinger_speaker_mix", "diffsinger_steps", "diffsinger_depth", "diffsinger_language", "output_target", "sends", "automation",
+    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer", "instrument_name", "instrument_backend", "voice_id", "reference_voice_path", "vocal_control_mode", "vocal_pitch_shift", "vocal_auto_shift", "vocal_engine", "diffsinger_voicebank_id", "diffsinger_vocoder_id", "diffsinger_speaker_mix", "diffsinger_steps", "diffsinger_quality", "diffsinger_depth", "diffsinger_language", "output_target", "sends", "automation",
 }
 _AUTOMATION_UNIT_LANES = frozenset({"dynamic", "air", "falsetto", "tension", "energy", "gender"})
 _ALL_AUTOMATION_LANES = _AUTOMATION_UNIT_LANES | frozenset({"pitch_cents", "volume", "pan"})
@@ -286,12 +286,30 @@ def update_track(project: Project, track_id: str, patch: dict[str, Any]) -> Trac
                 value = int(value)
                 if not 1 <= value <= 200:
                     raise ValueError("diffsinger_steps must be between 1 and 200")
+            elif key == "diffsinger_quality":
+                from bdf_studio.engines.diffsinger import resolve_diffsinger_quality_steps
+
+                if "diffsinger_steps" not in patch or patch.get("diffsinger_steps") is None:
+                    track.diffsinger_steps = resolve_diffsinger_quality_steps(quality=str(value))
+                else:
+                    resolve_diffsinger_quality_steps(quality=str(value))
+                continue
             elif key == "diffsinger_depth":
                 value = float(value)
                 if not math.isfinite(value) or not 0.0 <= value <= 1.0:
                     raise ValueError("diffsinger_depth must be between 0.0 and 1.0")
             elif key == "automation":
-                value = _validated_automation_patch(track.automation, value)
+                validated = _validated_automation_patch(track.automation, value)
+                if track.type == TrackType.VOCAL and isinstance(value, dict):
+                    raw_lanes = set(value.keys())
+                    track.automation.volume = list(validated.volume)
+                    track.automation.pan = list(validated.pan)
+                    for lane in CLIP_VOCAL_CONTROL_LANES:
+                        if lane in raw_lanes:
+                            pts = [pt.model_dump(mode="python") for pt in getattr(validated, lane)]
+                            set_automation_lane(project, track.id, lane, pts)
+                    continue
+                value = validated
             setattr(track, key, value)
         validate_project(project)
     except Exception:

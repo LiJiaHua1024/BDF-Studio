@@ -379,8 +379,8 @@ function lyricLanguageProblem(text: string, language: string): string {
     const invalid = firstInvalid(char => cjk(char) || latin(char))
     if (invalid) return tr("mixed-language lyrics contain unsupported character '{char}'", { char: invalid })
   } else if (['ja', 'jp', 'japanese'].includes(lower)) {
-    const kanaOrLatin = (char: string) => /[\u3040-\u30ff]/u.test(char) || latin(char)
-    const invalid = firstInvalid(kanaOrLatin)
+    const kanaKanjiOrLatin = (char: string) => /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff々ー]/u.test(char) || latin(char)
+    const invalid = firstInvalid(kanaKanjiOrLatin)
     if (invalid) return tr("Japanese lyrics contain unsupported character '{char}'", { char: invalid })
   } else if (['en', 'en-us', 'en-gb', 'english'].includes(lower) && value !== '-' && value !== '_' && !/[A-Za-z]/u.test(value)) {
     return tr("no English words found in '{value}'", { value })
@@ -3609,6 +3609,10 @@ export default function PianoRoll(props: Props) {
             onBlur={() => { if (skipLyricBlurCommitRef.current) return; commitLyric() }}
             onKeyDown={e => {
               if (isImeComposing(e)) return
+              if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+                e.preventDefault()
+                return
+              }
               if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commitLyric() }
               if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setLyricEditError(''); setEditing(null) }
               if (e.key === 'Tab') { e.preventDefault(); skipLyricBlurCommitRef.current = true; window.setTimeout(() => { skipLyricBlurCommitRef.current = false }, 80); commitLyric(e.shiftKey ? -1 : 1) }

@@ -148,12 +148,22 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
     end = int(snapshot["range_end_ticks"])
     audio_ids = set(snapshot.get("audio_clip_ids") or [])
     midi_ids = set(snapshot.get("midi_clip_ids") or [])
-    min_sliver_ticks = max(96, int(project.seconds_to_ticks(0.10)))
+    min_sliver_ticks = max(96, int(project.seconds_to_ticks(0.15)))
     for track in project.tracks:
         next_audio = []
         for clip in track.clips:
             if clip.id in audio_ids:
-                orig_duration = max(1, int(clip.duration_ticks))
+                raw_dur_ticks = clip.duration_ticks
+                if raw_dur_ticks is None:
+                    try:
+                        import soundfile as sf
+
+                        info = sf.info(str(clip.path))
+                        sec = max(0.0, info.frames / float(max(1, info.samplerate)))
+                        raw_dur_ticks = max(1, int(project.seconds_to_ticks_from(int(clip.start_ticks), sec)))
+                    except Exception:
+                        raw_dur_ticks = 1
+                orig_duration = max(1, int(raw_dur_ticks))
                 clip_start = int(clip.start_ticks)
                 clip_end = clip_start + orig_duration
                 overlap_ticks = max(0, min(clip_end, end) - max(clip_start, start))

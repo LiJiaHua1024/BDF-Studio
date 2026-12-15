@@ -1662,7 +1662,7 @@ def _main_inner(args: argparse.Namespace, log_path: Path) -> int:
         manager = build_manager(base_url)
         server_app.set_desktop_window_manager(manager)
 
-        config = uvicorn.Config(server_app.app, host=args.host, port=listen_port, log_level="warning")
+        config = uvicorn.Config(server_app.app, host=args.host, port=listen_port, log_level="warning", timeout_keep_alive=30)
         server = uvicorn.Server(config)
         server_thread = threading.Thread(target=server.run, daemon=True, name="bdf-desktop-server")
         server_thread.start()

@@ -57,6 +57,7 @@ export default function FlashScorePanel(props: Props) {
   const [status, setStatus] = useState<FlashStatus | null>(null)
   const [statusLoading, setStatusLoading] = useState(false)
   const [waking, setWaking] = useState(false)
+  const [releasingVram, setReleasingVram] = useState(false)
   const [mode, setMode] = useState<'score' | 'prompt'>('score')
   const [caption, setCaption] = useState(FLASH_STYLE_PRESETS[0].caption)
   const [selectedTrackId, setSelectedTrackId] = useState('')
@@ -253,6 +254,24 @@ export default function FlashScorePanel(props: Props) {
     }
   }
 
+  const handleReleaseVram = async () => {
+    setReleasingVram(true)
+    setSessionError('')
+    try {
+      const res = await api.flashShutdown()
+      if (res.status) setStatus(res.status)
+      if (res.released) {
+        setImportedSummary(t('Released ACE Music Flash GPU memory so ACE-Step / SoulX can run cleanly.'))
+      } else if (res.message) {
+        setSessionError(res.message)
+      }
+    } catch (error) {
+      setSessionError(responseErrorMessage(error))
+    } finally {
+      setReleasingVram(false)
+    }
+  }
+
   const startGeneration = async () => {
     const parsedDur = durationOverride.trim() ? Number(durationOverride) : null
     const err = validateFlashForm({ caption, lyrics: lyricsDraft, duration: parsedDur })
@@ -410,6 +429,16 @@ export default function FlashScorePanel(props: Props) {
             >
               {waking ? t('Waking…') : t('Wake GPU')}
             </button>
+            {status?.available && (
+              <button
+                type="button"
+                className="add-layer-small-button"
+                disabled={releasingVram || Boolean(status?.busy)}
+                onClick={() => void handleReleaseVram()}
+              >
+                {releasingVram ? t('Releasing…') : t('Release Flash VRAM')}
+              </button>
+            )}
             {status?.install_url && (
               <a className="flash-install-link" href={status.install_url} target="_blank" rel="noreferrer">
                 {t('Install / Releases')}
