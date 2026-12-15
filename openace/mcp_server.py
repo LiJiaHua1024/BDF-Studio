@@ -432,7 +432,7 @@ def dumps(value) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2, default=str)
 
 
-def create_project(title: str = "Untitled OpenACE Project") -> str:
+def create_project(title: str = "Untitled BDF Studio Project") -> str:
     project = store.create(title)
     notify_web(project)
     return dumps(project.model_dump(mode="json"))
@@ -2638,6 +2638,8 @@ async def predict_diffsinger_pitch(
     track_id: str,
     voicebank_id: str = "",
     steps: int = 12,
+    start_ticks: int | None = None,
+    end_ticks: int | None = None,
 ) -> str:
     """Run DiffSinger linguistic + duration + pitch ONNX predictors for an AI pitch preview curve."""
     result = await asyncio.to_thread(
@@ -2646,8 +2648,63 @@ async def predict_diffsinger_pitch(
         track_id,
         voicebank_id=voicebank_id,
         steps=steps,
+        start_ticks=start_ticks,
+        end_ticks=end_ticks,
     )
     return dumps(result)
+
+
+async def bake_diffsinger_pitch(
+    project_id: str,
+    track_id: str,
+    voicebank_id: str = "",
+    steps: int = 12,
+    start_ticks: int | None = None,
+    end_ticks: int | None = None,
+    recalculate: bool = False,
+) -> str:
+    """Bake DiffSinger AI pitch prediction into editable pitch_cents points for fine tuning."""
+    result = await asyncio.to_thread(
+        render_service.bake_predicted_pitch,
+        project_id,
+        track_id,
+        voicebank_id=voicebank_id,
+        steps=steps,
+        start_ticks=start_ticks,
+        end_ticks=end_ticks,
+        recalculate=recalculate,
+    )
+    notify_web(store.get(project_id))
+    return dumps({k: v for k, v in result.items() if k != "project"})
+
+
+def list_diffsinger_catalog() -> str:
+    """List curated downloadable open-source DiffSinger voicebanks and nsf_hifigan vocoders."""
+    return dumps({"items": render_service.catalog_installer.list_diffsinger_catalog()})
+
+
+async def install_diffsinger_catalog_item(item_id: str, use_mirror: bool = False) -> str:
+    """Download, verify SHA-256, and install an open-source DiffSinger catalog voicebank or vocoder."""
+    result = await asyncio.to_thread(render_service.catalog_installer.install_item, item_id, use_mirror=use_mirror)
+    return dumps(result)
+
+
+def list_soundfont_catalog() -> str:
+    """List FluidSynth GM status and curated lightweight open SoundFont (.sf2) packages."""
+    from openace.engines.fluidsynth import fluidsynth_status
+
+    return dumps({
+        "fluidsynth": fluidsynth_status(),
+        "catalog": render_service.catalog_installer.list_soundfont_catalog(),
+    })
+
+
+async def install_soundfont_catalog_item(item_id: str) -> str:
+    """Download, verify RIFF/sfbk header, and install a curated open GM SoundFont (.sf2)."""
+    from openace.engines.fluidsynth import fluidsynth_status
+
+    result = await asyncio.to_thread(render_service.catalog_installer.install_item, item_id)
+    return dumps({**result, "fluidsynth": fluidsynth_status()})
 
 
 def set_diffsinger_voice_mix(
@@ -2987,11 +3044,16 @@ def build_mcp_server():
     mcp.tool()(flash_generate_from_score)
     mcp.tool()(flash_import_session)
     mcp.tool()(list_diffsinger_voicebanks)
+    mcp.tool()(list_diffsinger_catalog)
+    mcp.tool()(install_diffsinger_catalog_item)
     mcp.tool()(import_diffsinger_voicebank)
     mcp.tool()(set_track_vocal_engine)
     mcp.tool()(predict_diffsinger_pitch)
+    mcp.tool()(bake_diffsinger_pitch)
     mcp.tool()(set_diffsinger_voice_mix)
     mcp.tool()(apply_diffsinger_predicted_phonemes)
+    mcp.tool()(list_soundfont_catalog)
+    mcp.tool()(install_soundfont_catalog_item)
     mcp.tool()(import_svp_project)
     mcp.tool()(system_diagnostics)
     return mcp

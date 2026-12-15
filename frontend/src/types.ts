@@ -66,6 +66,7 @@ export interface VocalAutomation {
   falsetto: EnvelopePoint[]
   tension: EnvelopePoint[]
   energy: EnvelopePoint[]
+  gender?: EnvelopePoint[]
   volume: EnvelopePoint[]
   pan: EnvelopePoint[]
 }
@@ -1123,5 +1124,34 @@ export interface DiffSingerPredictedF0 {
     is_vowel: boolean
   }[]
   path?: string
+}
+
+export interface OpenCatalogItem {
+  id: string
+  category: 'diffsinger_voicebank' | 'diffsinger_vocoder' | 'gm_soundfont'
+  name: string
+  name_zh: string
+  version: string
+  size_bytes: number
+  url: string
+  mirror_url?: string
+  sha256?: string
+  filename?: string
+  license: string
+  license_url?: string
+  languages?: string[]
+  recommended_vocoder_id?: string
+  notes?: string
+  notes_zh?: string
+  installed: boolean
+  install_path?: string
+  job?: {
+    state: string
+    progress: number
+    downloaded_bytes?: number
+    total_bytes?: number
+    message?: string
+    error?: string
+  }
 }
 

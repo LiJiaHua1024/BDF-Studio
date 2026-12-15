@@ -82,13 +82,30 @@ def _soundfont_candidates() -> list[Path]:
     configured = os.environ.get("OPENACE_FLUIDSYNTH_SF2", "").strip()
     if configured:
         candidates.append(Path(configured).expanduser())
+    data_dir = os.environ.get("OPENACE_DATA_DIR", "").strip()
+    search_roots: list[Path] = []
+    if data_dir:
+        search_roots.append(Path(data_dir).expanduser() / "soundfonts")
     if is_windows():
         local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
         program_data = os.environ.get("PROGRAMDATA", "").strip()
         if local_app_data:
-            candidates.append(Path(local_app_data) / "OpenACE" / "soundfonts" / "FluidR3_GM.sf2")
+            search_roots.append(Path(local_app_data) / "BDFStudio" / "soundfonts")
+            search_roots.append(Path(local_app_data) / "OpenACE" / "soundfonts")
         if program_data:
-            candidates.append(Path(program_data) / "OpenACE" / "soundfonts" / "FluidR3_GM.sf2")
+            search_roots.append(Path(program_data) / "BDFStudio" / "soundfonts")
+            search_roots.append(Path(program_data) / "OpenACE" / "soundfonts")
+    for root in search_roots:
+        for preferred in ("GeneralUser_GS.sf2", "FluidR3_GM.sf2"):
+            candidates.append(root / preferred)
+        try:
+            if root.is_dir():
+                for sf in sorted(root.glob("*.sf2")):
+                    if sf not in candidates:
+                        candidates.append(sf)
+        except OSError:
+            pass
+    if is_windows():
         candidates.append(Path("C:/soundfonts/FluidR3_GM.sf2"))
     candidates.extend(
         Path(item)
@@ -131,7 +148,10 @@ def fluidsynth_status() -> dict[str, Any]:
     elif lib is None:
         detail = "FluidSynth shared library is not installed; MIDI export uses the documented fallback synth."
     else:
-        detail = "FluidSynth is installed, but no GM SF2 SoundFont was found; MIDI export uses the documented fallback synth."
+        detail = (
+            "FluidSynth shared library is installed, but no GM SF2 SoundFont was found. "
+            "Install GeneralUser GS or FluidR3 GM in System Diagnostics (or set OPENACE_FLUIDSYNTH_SF2)."
+        )
     return {
         "available": available,
         "library_installed": lib is not None,

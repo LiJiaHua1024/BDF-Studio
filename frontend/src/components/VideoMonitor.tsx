@@ -225,7 +225,7 @@ export default function VideoMonitor(props: Props) {
             <DawSelect
               compact
               ariaLabel={t('Video composer mode')}
-              title={t('OpenACE currently exposes only real ACE-Step or Flash music scoring; third-party sound-effect generation is not faked')}
+              title={t('Generates background scores with local ACE-Step 1.5 or ACE Music v1 Flash')}
               value="music"
               onChange={() => {}}
               options={[
@@ -256,7 +256,7 @@ export default function VideoMonitor(props: Props) {
           <div className="video-composer-range">
             <span>{rangeText}</span>
             <DawCheckbox
-              title={t('OpenACE uses the visible loop/time range as the documented selected range; ACE does not document exact selection boundaries')}
+              title={t('Uses the active loop or timeline range as the scoring region')}
               inputClassName="video-composer-loop-toggle"
               checked={useLoop && Boolean(props.loopRange)}
               disabled={!props.loopRange}
@@ -265,7 +265,7 @@ export default function VideoMonitor(props: Props) {
             />
           </div>
           <div className="video-composer-messages" ref={messagesRef}>
-            {(activeSession?.messages || []).length === 0 && <div className="video-composer-empty">{t('Describe the cue. Generation uses measurable local brightness/color/motion signals plus real ACE-Step text2music; semantic frame understanding and third-party sound effects are not faked.')}</div>}
+            {(activeSession?.messages || []).length === 0 && <div className="video-composer-empty">{t('Describe the musical cue. Video Composer analyzes visual brightness, color, and motion cues alongside your prompt to generate a matching score.')}</div>}
             {(activeSession?.messages || []).map(message => {
               const job = message.job_id ? props.jobs.find(item => item.id === message.job_id) : undefined
               return (

@@ -75,7 +75,7 @@ $PyLauncher = Resolve-Python310
 $VenvPython = Join-Path $Root ".venv\Scripts\python.exe"
 
 if (-not (Test-Path $VenvPython)) {
-    Write-Host "[OpenACE] Creating .venv..."
+    Write-Host "[BDF Studio] Creating .venv..."
     if ($PyLauncher.Length -gt 1) {
         & $PyLauncher[0] $PyLauncher[1] -m venv .venv
     } else {
@@ -87,13 +87,13 @@ if (-not (Test-Path $VenvPython)) {
 $HasBaseDeps = Test-PythonCommand -PythonExe $VenvPython -Code "import fastapi, huggingface_hub, openace.server.app"
 
 if (-not $HasBaseDeps) {
-    Write-Host "[OpenACE] Installing OpenACE base package (.)..."
+    Write-Host "[BDF Studio] Installing OpenACE base package (.)..."
     & $VenvPython -m pip install -e .
     if ($LASTEXITCODE -ne 0) { throw "pip install -e . failed" }
 }
 
 if ($WithGpu) {
-    Write-Host "[OpenACE] Bootstrapping GPU engines, CUDA PyTorch, and weights..."
+    Write-Host "[BDF Studio] Bootstrapping GPU engines, CUDA PyTorch, and weights..."
     $BootstrapArgs = @("scripts/bootstrap_models.py", "--install-deps")
     if ($HfEndpoint) {
         $BootstrapArgs += @("--hf-endpoint", $HfEndpoint)
@@ -102,13 +102,13 @@ if ($WithGpu) {
     if ($LASTEXITCODE -ne 0) { throw "scripts/bootstrap_models.py failed" }
 
     if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import demucs, faster_whisper, librosa")) {
-        Write-Host "[OpenACE] Ensuring .[gpu] dependencies..."
+        Write-Host "[BDF Studio] Ensuring .[gpu] dependencies..."
         & $VenvPython -m pip install -e ".[gpu]"
         if ($LASTEXITCODE -ne 0) { throw "pip install -e .[gpu] failed" }
     }
 } elseif ($WithAudio) {
     if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import librosa, faster_whisper")) {
-        Write-Host "[OpenACE] Installing OpenACE audio extras (.[audio])..."
+        Write-Host "[BDF Studio] Installing OpenACE audio extras (.[audio])..."
         & $VenvPython -m pip install -e ".[audio]"
         if ($LASTEXITCODE -ne 0) { throw "pip install -e .[audio] failed" }
     }
@@ -149,13 +149,13 @@ if (-not $Ffmpeg) {
 }
 
 if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import sys, numpy, scipy.stats; sys.exit(1 if numpy.__version__.startswith('1.') else 0)")) {
-    Write-Host "[OpenACE] Repairing NumPy 2.x / SciPy binary compatibility..."
+    Write-Host "[BDF Studio] Repairing NumPy 2.x / SciPy binary compatibility..."
     & $VenvPython -m pip install --upgrade "numpy>=2.0,<2.6" "scipy>=1.15.3" "numba>=0.63.1"
     if ($LASTEXITCODE -ne 0) { throw "NumPy/SciPy repair failed" }
 }
 
 if ($InstallShortcut) {
-    Write-Host "[OpenACE] Installing per-user desktop and Start Menu shortcuts..."
+    Write-Host "[BDF Studio] Installing per-user desktop and Start Menu shortcuts..."
     $ShortcutArgs = @(
         "scripts/install_desktop_shortcut.py",
         "--host", $BindHost,
@@ -177,7 +177,7 @@ if ($UseWebMode) {
 }
 
 if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import webview")) {
-    Write-Host "[OpenACE] Installing desktop WebView shell (pywebview)..."
+    Write-Host "[BDF Studio] Installing desktop WebView shell (pywebview)..."
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
@@ -207,13 +207,13 @@ $VenvPythonW = Join-Path $Root ".venv\Scripts\pythonw.exe"
 $LogDataDir = if ($env:OPENACE_DATA_DIR) { $env:OPENACE_DATA_DIR } else { Join-Path $Root "data" }
 $RuntimeLogPath = Join-Path $LogDataDir "logs\openace.log"
 if (Test-Path $VenvPythonW) {
-    Write-Host "[OpenACE] Starting desktop silently with pythonw.exe..."
+    Write-Host "[BDF Studio] Starting desktop silently with pythonw.exe..."
     $process = Start-Process -FilePath $VenvPythonW -ArgumentList $DesktopArgs -WorkingDirectory $Root -PassThru
     Start-Sleep -Milliseconds 800
     if ($process.HasExited) {
-        throw "OpenACE desktop exited during startup (code $($process.ExitCode)). Inspect $RuntimeLogPath or rerun with -Console."
+        throw "BDF Studio exited during startup (code $($process.ExitCode)). Inspect $RuntimeLogPath or rerun with -Console."
     }
-    Write-Host "[OpenACE] Desktop is running in the background. Runtime log: $RuntimeLogPath"
+    Write-Host "[BDF Studio] Desktop is running in the background. Runtime log: $RuntimeLogPath"
     exit 0
 }
 

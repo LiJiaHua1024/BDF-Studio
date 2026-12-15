@@ -1,9 +1,6 @@
 """Local shared FX-library state and saved insert-chain presets.
 
-This is OpenACE-authored library metadata, not a copy of ACE Studio proprietary
-preset content. User presets live under the OpenACE data directory so they are
-shared by projects, matching ACE's local-library behavior as closely as a
-browser-based workstation truthfully can.
+User presets live under the workstation data directory so they can be shared across projects.
 """
 from __future__ import annotations
 
@@ -18,12 +15,12 @@ from .platform_utils import atomic_write_text, read_text_shared
 
 EFFECT_TYPES = ("eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter")
 BUILTIN_EFFECTS = [
-    {"key": "eq3", "name": "EQ 3", "vendor": "OpenACE", "category": "EQ"},
-    {"key": "little_compressor", "name": "Little Compressor", "vendor": "OpenACE", "category": "Dynamics"},
-    {"key": "little_reverb", "name": "Little Reverb", "vendor": "OpenACE", "category": "Reverb"},
-    {"key": "little_deesser", "name": "Little De-Esser", "vendor": "OpenACE", "category": "Dynamics"},
-    {"key": "vocal_eq", "name": "Vocal EQ", "vendor": "OpenACE", "category": "EQ"},
-    {"key": "little_limiter", "name": "Little Limiter", "vendor": "OpenACE", "category": "Dynamics"},
+    {"key": "eq3", "name": "EQ 3", "vendor": "BDF Studio", "category": "EQ"},
+    {"key": "little_compressor", "name": "Vocal Comp", "vendor": "BDF Studio", "category": "Dynamics"},
+    {"key": "little_reverb", "name": "Studio Reverb", "vendor": "BDF Studio", "category": "Reverb"},
+    {"key": "little_deesser", "name": "De-Esser", "vendor": "BDF Studio", "category": "Dynamics"},
+    {"key": "vocal_eq", "name": "Vocal EQ", "vendor": "BDF Studio", "category": "EQ"},
+    {"key": "little_limiter", "name": "Master Limiter", "vendor": "BDF Studio", "category": "Dynamics"},
 ]
 
 
@@ -45,14 +42,14 @@ def _premade_effect(kind: str, patch: dict[str, Any] | None = None) -> dict[str,
 
 
 def premade_chain_presets() -> list[dict[str, Any]]:
-    """Truthful OpenACE starting-point chains, explicitly not ACE proprietary presets."""
+    """Built-in BDF Studio starting-point insert chains."""
     return [
         {
             "id": "openace_vocal_cleanup",
             "name": "Vocal Cleanup",
-            "vendor": "OpenACE",
+            "vendor": "BDF Studio",
             "source": "openace",
-            "description": "OpenACE starting point: controlled sibilance into gentle compression and presence EQ.",
+            "description": "Balanced starter chain: controlled sibilance into gentle compression and presence EQ.",
             "effects": [
                 _premade_effect("little_deesser", {"little_deesser": {"threshold_db": -32.0, "frequency_hz": 6200.0}}),
                 _premade_effect("little_compressor", {"little_compressor": {"threshold_db": -22.0, "ratio": 2.5, "makeup_db": 1.5}}),
@@ -62,9 +59,9 @@ def premade_chain_presets() -> list[dict[str, Any]]:
         {
             "id": "openace_vocal_space",
             "name": "Vocal Space",
-            "vendor": "OpenACE",
+            "vendor": "BDF Studio",
             "source": "openace",
-            "description": "OpenACE starting point: vocal control before a restrained hall space.",
+            "description": "Balanced starter chain: vocal control before a restrained hall space.",
             "effects": [
                 _premade_effect("little_deesser"),
                 _premade_effect("little_compressor", {"little_compressor": {"threshold_db": -20.0, "ratio": 3.0}}),
@@ -74,9 +71,9 @@ def premade_chain_presets() -> list[dict[str, Any]]:
         {
             "id": "openace_backing_glue",
             "name": "Backing Vocal Glue",
-            "vendor": "OpenACE",
+            "vendor": "BDF Studio",
             "source": "openace",
-            "description": "OpenACE starting point: backing-vocal EQ with glue compression and a small room.",
+            "description": "Balanced starter chain: backing-vocal EQ with glue compression and a small room.",
             "effects": [
                 _premade_effect("vocal_eq", {"vocal_eq": {"preset": "backing"}}),
                 _premade_effect("little_compressor", {"little_compressor": {"threshold_db": -24.0, "ratio": 2.0}}),
@@ -86,17 +83,17 @@ def premade_chain_presets() -> list[dict[str, Any]]:
         {
             "id": "openace_master_safety",
             "name": "Master Safety",
-            "vendor": "OpenACE",
+            "vendor": "BDF Studio",
             "source": "openace",
-            "description": "OpenACE starting point: transparent hard-ceiling protection for a master bus.",
+            "description": "Balanced starter chain: transparent hard-ceiling protection for a master bus.",
             "effects": [_premade_effect("little_limiter", {"little_limiter": {"gain_db": 0.0, "ceiling_db": -0.3}})],
         },
         {
             "id": "openace_vocal_polish",
             "name": "Vocal Polish",
-            "vendor": "OpenACE",
+            "vendor": "BDF Studio",
             "source": "openace",
-            "description": "OpenACE starting point: gentle vocal presence, de-essing, compression, and subtle room ambiance.",
+            "description": "Balanced starter chain: gentle vocal presence, de-essing, compression, and subtle room ambiance.",
             "effects": [
                 _premade_effect("vocal_eq", {"vocal_eq": {"preset": "lead"}}),
                 _premade_effect("little_deesser", {"little_deesser": {"threshold_db": -30.0, "frequency_hz": 6500.0}}),
@@ -263,7 +260,7 @@ def get_chain_preset(root: Path, chain_id: str) -> dict[str, Any]:
 def rename_user_chain(root: Path, chain_id: str, name: str) -> dict[str, Any]:
     chain = get_chain_preset(root, chain_id)
     if chain.get("source") != "user":
-        raise ValueError("premade OpenACE FX chains cannot be renamed")
+        raise ValueError("premade BDF Studio FX chains cannot be renamed")
     chain = dict(chain)
     chain["name"] = validate_chain_name(name)
     chain["updated_at"] = time.time()
@@ -274,7 +271,7 @@ def rename_user_chain(root: Path, chain_id: str, name: str) -> dict[str, Any]:
 def delete_user_chain(root: Path, chain_id: str) -> None:
     chain = get_chain_preset(root, chain_id)
     if chain.get("source") != "user":
-        raise ValueError("premade OpenACE FX chains cannot be deleted")
+        raise ValueError("premade BDF Studio FX chains cannot be deleted")
     user_chain_path(root, chain["id"]).unlink(missing_ok=True)
 
 
@@ -285,7 +282,7 @@ def library_payload(root: Path) -> dict[str, Any]:
         "likes": state["likes"],
         "recent": state["recent"],
         "chains": premade_chain_presets() + list_user_chains(root),
-        "truth": "OpenACE built-in/library metadata and OpenACE-authored starting-point chains; ACE proprietary presets are not copied, optional native effect hosting is truthful rather than approximated, and native realtime/editor-window behavior is not faked.",
+        "truth": "Built-in BDF Studio FX processors and starter insert chains.",
         "path": str(Path(root).resolve()),
     }
 

@@ -21,9 +21,9 @@ test('sound generator loop controls and duration presets are wired', () => {
   assert.match(renderPanel, /4 beats/)
   assert.match(renderPanel, /16 beats/)
   assert.match(renderPanel, /bpmAt\(props\.project, soundPositionTicks\)/)
-  // truthful prompt-weight absence copy, no placebo control
-  assert.match(renderPanel, /Prompt weighting is not offered/)
-  assert.ok(zh.includes('不提供提示词权重控制'), 'zh-CN prompt-weight copy')
+  // direct ACE-Step 1.5 turbo text2music synthesis copy
+  assert.match(renderPanel, /Direct ACE-Step 1\.5 turbo text2music prompt synthesis\./)
+  assert.ok(zh.includes('直连 ACE-Step 1.5 Turbo 文本生成音频合成'), 'zh-CN prompt-weight copy')
   assert.ok(zh.includes('无缝循环输出'), 'zh-CN loop copy')
   assert.ok(css.includes('.sound-preset-chip'), 'preset chip css')
   assert.ok(css.includes('.sound-loop-toggle'), 'loop toggle css')

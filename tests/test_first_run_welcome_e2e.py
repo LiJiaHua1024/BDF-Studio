@@ -59,7 +59,7 @@ def test_first_run_template_wizard_browser(tmp_path):
             assert "Chinese Pentatonic Arrangement" in text
             assert "Electronic Four-on-the-Floor" in text
             assert "SATB A Cappella" in text
-            assert "no community/cloud service" in text
+            assert "offline local workflow" in text
             page.screenshot(path=str(ARTIFACTS / "01_first_run_english.png"), full_page=True)
 
             page.locator(".first-run-welcome-close").click()
@@ -75,7 +75,7 @@ def test_first_run_template_wizard_browser(tmp_path):
             page.get_by_role("button", name="Start blank project").click()
             page.wait_for_timeout(500)
             assert page.locator(".first-run-welcome").count() == 0
-            assert page.locator(".title-input").input_value() == "Untitled OpenACE Project"
+            assert page.locator(".title-input").input_value() == "Untitled BDF Studio Project"
             blank_projects = httpx.get(f"{base}/api/projects", timeout=3).json()
             assert len(blank_projects) == 1, "blank choice must reuse the auto-created untouched blank project rather than spamming duplicates"
             page.reload(wait_until="networkidle")
@@ -87,7 +87,7 @@ def test_first_run_template_wizard_browser(tmp_path):
             card = page.locator(".first-run-welcome")
             card.wait_for(timeout=8000)
             zh_text = card.inner_text()
-            assert "开始你的第一个 OpenACE 工程" in zh_text
+            assert "开始你的第一个 BDF Studio 工程" in zh_text
             assert "流行抒情 4/4" in zh_text
             assert "国风五声编配" in zh_text
             assert "电子四拍" in zh_text
@@ -106,7 +106,7 @@ def test_first_run_template_wizard_browser(tmp_path):
             assert created["metadata"]["community_template"] is False
             assert sum(len(track.get("notes", [])) for track in created["tracks"]) == 18
             assert len(created["chord_track"]["clips"]) == 1
-            assert any(item["title"] == "Untitled OpenACE Project" for item in projects), "the untouched blank project must not be destructively replaced"
+            assert any(item["title"] == "Untitled BDF Studio Project" for item in projects), "the untouched blank project must not be destructively replaced"
             page.screenshot(path=str(ARTIFACTS / "03_builtin_template_project.png"), full_page=True)
             overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             assert overflow <= 1

@@ -162,7 +162,7 @@ def _copy_mixdown_chain(source: Track, destination: Track) -> None:
     destination.room_x = source.room_x
     destination.room_distance = source.room_distance
     destination.automation = source.automation.model_copy(deep=True)
-    for lane in ("pitch_cents", "dynamic", "air", "falsetto", "tension", "energy"):
+    for lane in ("pitch_cents", "dynamic", "air", "falsetto", "tension", "energy", "gender"):
         setattr(destination.automation, lane, [])
 
 

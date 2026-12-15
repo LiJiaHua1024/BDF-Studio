@@ -1,0 +1,825 @@
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const MAX_LOG_LINES: usize = 300;
+
+#[derive(Clone, Serialize)]
+struct BackendStatusPayload {
+    ready: bool,
+    progress: f32,
+    message: String,
+    error: String,
+    port: u16,
+    base_url: String,
+}
+
+#[derive(Clone, Serialize)]
+struct WindowControlResult {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    minimized: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    maximized: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    frameless: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    closed: Option<bool>,
+}
+
+#[derive(Clone, Serialize)]
+struct FileDialogResultPayload {
+    ok: bool,
+    canceled: bool,
+    paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+struct RevealResultPayload {
+    ok: bool,
+    path: String,
+    mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Clone, Deserialize, Default)]
+#[serde(default)]
+struct FileDialogRequestPayload {
+    directory: Option<String>,
+    allow_multiple: Option<bool>,
+    save_filename: Option<String>,
+    file_types: Option<Vec<String>>,
+}
+
+struct RuntimePaths {
+    python_exe: PathBuf,
+    app_root: PathBuf,
+    ffmpeg_bin: Option<PathBuf>,
+    data_dir: PathBuf,
+    log_dir: PathBuf,
+}
+
+struct SharedState {
+    status: Mutex<BackendStatusPayload>,
+    logs: Mutex<VecDeque<String>>,
+    child: Mutex<Option<Child>>,
+    data_dir: Mutex<Option<PathBuf>>,
+    log_dir: Mutex<Option<PathBuf>>,
+    generation: Mutex<u64>,
+    open_file_arg: Mutex<Option<String>>,
+}
+
+impl Default for SharedState {
+    fn default() -> Self {
+        Self {
+            status: Mutex::new(BackendStatusPayload {
+                ready: false,
+                progress: 0.15,
+                message: "正在初始化本地引擎… / Starting local engine…".to_string(),
+                error: String::new(),
+                port: 0,
+                base_url: String::new(),
+            }),
+            logs: Mutex::new(VecDeque::with_capacity(MAX_LOG_LINES)),
+            child: Mutex::new(None),
+            data_dir: Mutex::new(None),
+            log_dir: Mutex::new(None),
+            generation: Mutex::new(0),
+            open_file_arg: Mutex::new(None),
+        }
+    }
+}
+
+fn push_log(shared: &SharedState, line: impl AsRef<str>, log_file: Option<&Path>) {
+    let text = line.as_ref().trim_end_matches(&['\r', '\n'][..]).to_string();
+    if text.is_empty() {
+        return;
+    }
+    if let Ok(mut queue) = shared.logs.lock() {
+        if queue.len() >= MAX_LOG_LINES {
+            queue.pop_front();
+        }
+        queue.push_back(text.clone());
+    }
+    if let Some(path) = log_file {
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{text}");
+        }
+    }
+}
+
+fn pick_free_port() -> u16 {
+    if let Ok(listener) = TcpListener::bind("127.0.0.1:0") {
+        if let Ok(addr) = listener.local_addr() {
+            return addr.port();
+        }
+    }
+    8787
+}
+
+fn find_repo_root_fallback() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cur = exe.parent().map(Path::to_path_buf);
+        for _ in 0..6 {
+            if let Some(dir) = cur {
+                candidates.push(dir.clone());
+                cur = dir.parent().map(Path::to_path_buf);
+            } else {
+                break;
+            }
+        }
+    }
+    for dir in candidates {
+        if dir.join("openace").join("server").join("app.py").is_file() {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+fn resolve_runtime_paths(app: &AppHandle) -> Result<RuntimePaths, String> {
+    let data_dir = match std::env::var_os("OPENACE_DATA_DIR") {
+        Some(custom) if !custom.is_empty() => PathBuf::from(custom),
+        _ => {
+            let local_base = app
+                .path()
+                .app_local_data_dir()
+                .map_err(|e| format!("Failed to resolve AppData dir: {e}"))?;
+            local_base.join("BDFStudioData")
+        }
+    };
+    let log_dir = data_dir.join("logs");
+    let _ = fs::create_dir_all(&log_dir);
+
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        for runtime_dir in [
+            resource_dir.join("resources").join("runtime"),
+            resource_dir.join("runtime"),
+        ] {
+            #[cfg(target_os = "windows")]
+            let bundled_python = runtime_dir.join("python").join("python.exe");
+            #[cfg(not(target_os = "windows"))]
+            let bundled_python = runtime_dir.join("python").join("bin").join("python3");
+
+            let bundled_app = runtime_dir.join("app");
+            if bundled_python.is_file() && bundled_app.join("openace").is_dir() {
+                let ffmpeg_dir = runtime_dir.join("ffmpeg").join("bin");
+                return Ok(RuntimePaths {
+                    python_exe: bundled_python,
+                    app_root: bundled_app,
+                    ffmpeg_bin: ffmpeg_dir.is_dir().then_some(ffmpeg_dir),
+                    data_dir,
+                    log_dir,
+                });
+            }
+        }
+    }
+
+    if let Some(repo_root) = find_repo_root_fallback() {
+        #[cfg(target_os = "windows")]
+        let venv_python = repo_root.join(".venv").join("Scripts").join("python.exe");
+        #[cfg(not(target_os = "windows"))]
+        let venv_python = repo_root.join(".venv").join("bin").join("python");
+
+        let python_exe = if venv_python.is_file() {
+            venv_python
+        } else {
+            #[cfg(target_os = "windows")]
+            {
+                PathBuf::from("python")
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                PathBuf::from("python3")
+            }
+        };
+        return Ok(RuntimePaths {
+            python_exe,
+            app_root: repo_root,
+            ffmpeg_bin: None,
+            data_dir,
+            log_dir,
+        });
+    }
+
+    Err("Embedded Python runtime was not found. Reinstall BDF Studio using BDFStudio-Setup-x64.exe.".to_string())
+}
+
+fn kill_child_process(shared: &SharedState) {
+    let mut guard = match shared.child.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    if let Some(mut child) = guard.take() {
+        let pid = child.id();
+        #[cfg(target_os = "windows")]
+        {
+            let mut tk = Command::new("taskkill");
+            tk.args(["/PID", &pid.to_string(), "/T", "/F"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW);
+            let _ = tk.status();
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = pid;
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+fn probe_health(port: u16) -> bool {
+    let addr = format!("127.0.0.1:{port}");
+    let Ok(mut stream) = TcpStream::connect_timeout(
+        &match addr.parse() {
+            Ok(a) => a,
+            Err(_) => return false,
+        },
+        Duration::from_millis(250),
+    ) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+    let req = format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 512];
+    match stream.read(&mut buf) {
+        Ok(n) if n > 0 => {
+            let head = String::from_utf8_lossy(&buf[..n]);
+            head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
+        }
+        _ => false,
+    }
+}
+
+fn set_status(shared: &SharedState, ready: bool, progress: f32, message: &str, error: &str, port: u16) {
+    if let Ok(mut st) = shared.status.lock() {
+        st.ready = ready;
+        st.progress = progress;
+        st.message = message.to_string();
+        st.error = error.to_string();
+        st.port = port;
+        st.base_url = if port > 0 {
+            format!("http://127.0.0.1:{port}")
+        } else {
+            String::new()
+        };
+    }
+}
+
+fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
+    thread::spawn(move || {
+        let generation = match shared.generation.lock() {
+            Ok(mut g) => {
+                *g += 1;
+                *g
+            }
+            Err(_) => return,
+        };
+
+        kill_child_process(&shared);
+        set_status(&shared, false, 0.12, "正在准备声音工作站环境… / Preparing audio workstation…", "", 0);
+
+        let paths = match resolve_runtime_paths(&app) {
+            Ok(p) => p,
+            Err(err) => {
+                set_status(&shared, false, 0.12, "无法找到本地引擎运行时 / Runtime missing", &err, 0);
+                return;
+            }
+        };
+
+        if let Ok(mut d) = shared.data_dir.lock() {
+            *d = Some(paths.data_dir.clone());
+        }
+        if let Ok(mut l) = shared.log_dir.lock() {
+            *l = Some(paths.log_dir.clone());
+        }
+
+        let log_file = paths.log_dir.join("desktop_sidecar.log");
+        push_log(
+            &shared,
+            format!(
+                "[BDF Studio] Starting sidecar python={} app_root={} data_dir={}",
+                paths.python_exe.display(),
+                paths.app_root.display(),
+                paths.data_dir.display()
+            ),
+            Some(&log_file),
+        );
+
+        let port = pick_free_port();
+        set_status(&shared, false, 0.35, "正在静默拉起本地音频引擎… / Starting local audio engine…", "", port);
+
+        let mut cmd = Command::new(&paths.python_exe);
+        cmd.current_dir(&paths.app_root)
+            .args(["-m", "openace.server.app", "--host", "127.0.0.1", "--port", &port.to_string()])
+            .env("PYTHONPATH", &paths.app_root)
+            .env("OPENACE_PORT", port.to_string())
+            .env("OPENACE_HOST", "127.0.0.1")
+            .env("OPENACE_DATA_DIR", &paths.data_dir)
+            .env("OPENACE_FRONTEND_DIST", paths.app_root.join("frontend").join("dist"))
+            .env("OPENACE_DESKTOP_SHELL", "tauri")
+            .env("PYTHONUTF8", "1")
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUNBUFFERED", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        if let Some(ff_bin) = &paths.ffmpeg_bin {
+            let prev = std::env::var_os("PATH").unwrap_or_default();
+            let mut joined = std::ffi::OsString::from(ff_bin.as_os_str());
+            #[cfg(target_os = "windows")]
+            joined.push(";");
+            #[cfg(not(target_os = "windows"))]
+            joined.push(":");
+            joined.push(prev);
+            cmd.env("PATH", joined);
+        }
+
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(err) => {
+                let msg = format!("Failed to spawn BDF Studio sidecar: {err}");
+                push_log(&shared, &msg, Some(&log_file));
+                set_status(&shared, false, 0.35, "本地引擎启动失败 / Engine launch failed", &msg, port);
+                return;
+            }
+        };
+
+        if let Some(stdout) = child.stdout.take() {
+            let s_clone = Arc::clone(&shared);
+            let log_clone = log_file.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    push_log(&s_clone, line, Some(&log_clone));
+                }
+            });
+        }
+        if let Some(stderr) = child.stderr.take() {
+            let s_clone = Arc::clone(&shared);
+            let log_clone = log_file.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    push_log(&s_clone, line, Some(&log_clone));
+                }
+            });
+        }
+
+        if let Ok(mut guard) = shared.child.lock() {
+            *guard = Some(child);
+        }
+
+        let start = Instant::now();
+        let timeout = Duration::from_secs(60);
+        while start.elapsed() < timeout {
+            if shared.generation.lock().map(|g| *g != generation).unwrap_or(true) {
+                return;
+            }
+            if let Ok(mut guard) = shared.child.lock() {
+                if let Some(c) = guard.as_mut() {
+                    if let Ok(Some(exit_status)) = c.try_wait() {
+                        let tail = shared
+                            .logs
+                            .lock()
+                            .map(|q| q.iter().rev().take(6).cloned().collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | "))
+                            .unwrap_or_default();
+                        let err = format!("Sidecar exited early ({exit_status}). {tail}");
+                        push_log(&shared, &err, Some(&log_file));
+                        set_status(&shared, false, 0.5, "引擎意外退出 / Sidecar exited", &err, port);
+                        return;
+                    }
+                }
+            }
+            if probe_health(port) {
+                set_status(&shared, true, 1.0, "工作站已就绪，正在进入 BDF Studio… / Ready!", "", port);
+                let target_str = format!("http://127.0.0.1:{port}/?desktop=1&shell=tauri");
+                if let Ok(url) = tauri::Url::parse(&target_str) {
+                    if let Some(main_win) = app.get_webview_window("main") {
+                        let _ = main_win.navigate(url);
+                    }
+                }
+                return;
+            }
+            let frac = 0.42 + 0.50 * (start.elapsed().as_secs_f32() / 15.0).min(1.0);
+            set_status(&shared, false, frac, "正在加载工作站模块… / Loading workstation modules…", "", port);
+            thread::sleep(Duration::from_millis(250));
+        }
+
+        let timeout_msg = "Timed out waiting 60s for local BDF Studio engine health check.";
+        push_log(&shared, timeout_msg, Some(&log_file));
+        set_status(&shared, false, 0.9, "启动超时，可展开技术日志排查 / Startup timed out", timeout_msg, port);
+    });
+}
+
+fn parse_filter_extensions(patterns: &[String]) -> Vec<String> {
+    let mut exts: Vec<String> = Vec::new();
+    for raw in patterns {
+        let mut cursor = raw.as_str();
+        while let Some(idx) = cursor.find("*.") {
+            let rest = &cursor[idx + 2..];
+            let token_len = rest
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+                .unwrap_or(rest.len());
+            let ext = &rest[..token_len];
+            if !ext.is_empty() && !exts.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
+                exts.push(ext.to_ascii_lowercase());
+            }
+            cursor = &rest[token_len..];
+        }
+    }
+    exts
+}
+
+fn subwindow_spec(kind: &str) -> (&'static str, f64, f64) {
+    match kind {
+        "mixer" => ("BDF Studio Mixer", 980.0, 560.0),
+        "video" => ("BDF Studio Video Monitor", 860.0, 620.0),
+        "setup" => ("BDF Studio AI Engine Setup", 560.0, 680.0),
+        "jobs" => ("BDF Studio Render Jobs", 540.0, 620.0),
+        _ => ("BDF Studio", 800.0, 600.0),
+    }
+}
+
+#[tauri::command]
+fn get_backend_status(state: State<'_, Arc<SharedState>>) -> BackendStatusPayload {
+    state
+        .status
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_else(|_| BackendStatusPayload {
+            ready: false,
+            progress: 0.0,
+            message: "State unavailable".to_string(),
+            error: "Internal state lock error".to_string(),
+            port: 0,
+            base_url: String::new(),
+        })
+}
+
+#[tauri::command]
+fn get_startup_logs(state: State<'_, Arc<SharedState>>) -> Vec<String> {
+    state
+        .logs
+        .lock()
+        .map(|q| q.iter().cloned().collect())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn retry_backend_start(app: AppHandle, state: State<'_, Arc<SharedState>>) {
+    spawn_backend_supervisor(app, Arc::clone(state.inner()));
+}
+
+#[tauri::command]
+async fn open_startup_log_dir(app: AppHandle, state: State<'_, Arc<SharedState>>) -> Result<(), String> {
+    let dir = state
+        .log_dir
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .ok_or_else(|| "Log directory unavailable".to_string())?;
+    app.opener()
+        .open_path(dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn take_initial_open_file(state: State<'_, Arc<SharedState>>) -> Option<String> {
+    state.open_file_arg.lock().ok().and_then(|mut g| g.take())
+}
+
+#[tauri::command]
+fn desktop_window_state(window: tauri::WebviewWindow) -> WindowControlResult {
+    let minimized = window.is_minimized().ok();
+    let maximized = window.is_maximized().ok();
+    WindowControlResult {
+        ok: true,
+        error: None,
+        minimized,
+        maximized,
+        frameless: Some(false),
+        closed: Some(false),
+    }
+}
+
+#[tauri::command]
+fn desktop_minimize(window: tauri::WebviewWindow) -> WindowControlResult {
+    if let Err(err) = window.minimize() {
+        return WindowControlResult {
+            ok: false,
+            error: Some(err.to_string()),
+            minimized: None,
+            maximized: None,
+            frameless: Some(false),
+            closed: None,
+        };
+    }
+    WindowControlResult {
+        ok: true,
+        error: None,
+        minimized: Some(true),
+        maximized: window.is_maximized().ok(),
+        frameless: Some(false),
+        closed: Some(false),
+    }
+}
+
+#[tauri::command]
+fn desktop_toggle_maximize(window: tauri::WebviewWindow) -> WindowControlResult {
+    let was_max = window.is_maximized().unwrap_or(false);
+    let res = if was_max { window.unmaximize() } else { window.maximize() };
+    if let Err(err) = res {
+        return WindowControlResult {
+            ok: false,
+            error: Some(err.to_string()),
+            minimized: None,
+            maximized: Some(was_max),
+            frameless: Some(false),
+            closed: None,
+        };
+    }
+    WindowControlResult {
+        ok: true,
+        error: None,
+        minimized: Some(false),
+        maximized: Some(!was_max),
+        frameless: Some(false),
+        closed: Some(false),
+    }
+}
+
+#[tauri::command]
+fn desktop_close(window: tauri::WebviewWindow) -> WindowControlResult {
+    let _ = window.close();
+    WindowControlResult {
+        ok: true,
+        error: None,
+        minimized: None,
+        maximized: None,
+        frameless: Some(false),
+        closed: Some(true),
+    }
+}
+
+#[tauri::command]
+fn desktop_set_title(window: tauri::WebviewWindow, title: String) -> Result<(), String> {
+    window.set_title(&title).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn desktop_open_subwindow(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    kind: String,
+    project_id: Option<String>,
+) -> Result<bool, String> {
+    let label = format!("sub_{}", kind.trim().to_ascii_lowercase());
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(true);
+    }
+    let port = state.status.lock().map(|s| s.port).unwrap_or(0);
+    if port == 0 {
+        return Err("Backend port is not ready yet".to_string());
+    }
+    let (title, width, height) = subwindow_spec(&kind);
+    let mut url_str = format!("http://127.0.0.1:{port}/?desktop=1&shell=tauri&window={kind}");
+    if let Some(pid) = project_id.filter(|p| !p.trim().is_empty()) {
+        url_str.push_str(&format!("&project={pid}"));
+    }
+    let url = tauri::Url::parse(&url_str).map_err(|e| e.to_string())?;
+    WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
+        .title(title)
+        .inner_size(width, height)
+        .center()
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+async fn desktop_close_subwindow(app: AppHandle, kind: String) -> Result<(), String> {
+    let label = format!("sub_{}", kind.trim().to_ascii_lowercase());
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn desktop_open_file_dialog(app: AppHandle, payload: FileDialogRequestPayload) -> FileDialogResultPayload {
+    let mut dialog = app.dialog().file();
+    if let Some(dir) = payload.directory.as_deref().filter(|d| !d.trim().is_empty()) {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(types) = payload.file_types.as_deref() {
+        let exts = parse_filter_extensions(types);
+        if !exts.is_empty() {
+            let ext_refs: Vec<&str> = exts.iter().map(String::as_str).collect();
+            dialog = dialog.add_filter("Supported Files", &ext_refs);
+        }
+    }
+    if payload.allow_multiple.unwrap_or(false) {
+        let selected = dialog.blocking_pick_files();
+        let paths: Vec<String> = selected
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| p.to_string())
+            .collect();
+        return FileDialogResultPayload {
+            ok: true,
+            canceled: paths.is_empty(),
+            path: paths.first().cloned(),
+            paths,
+            error: None,
+        };
+    }
+    let selected = dialog.blocking_pick_file().map(|p| p.to_string());
+    let paths = selected.iter().cloned().collect::<Vec<_>>();
+    FileDialogResultPayload {
+        ok: true,
+        canceled: paths.is_empty(),
+        path: selected,
+        paths,
+        error: None,
+    }
+}
+
+#[tauri::command]
+async fn desktop_open_folder_dialog(app: AppHandle, payload: FileDialogRequestPayload) -> FileDialogResultPayload {
+    let mut dialog = app.dialog().file();
+    if let Some(dir) = payload.directory.as_deref().filter(|d| !d.trim().is_empty()) {
+        dialog = dialog.set_directory(dir);
+    }
+    let selected = dialog.blocking_pick_folder().map(|p| p.to_string());
+    let paths = selected.iter().cloned().collect::<Vec<_>>();
+    FileDialogResultPayload {
+        ok: true,
+        canceled: paths.is_empty(),
+        path: selected,
+        paths,
+        error: None,
+    }
+}
+
+#[tauri::command]
+async fn desktop_save_file_dialog(app: AppHandle, payload: FileDialogRequestPayload) -> FileDialogResultPayload {
+    let mut dialog = app.dialog().file();
+    if let Some(dir) = payload.directory.as_deref().filter(|d| !d.trim().is_empty()) {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(name) = payload.save_filename.as_deref().filter(|n| !n.trim().is_empty()) {
+        dialog = dialog.set_file_name(name);
+    }
+    if let Some(types) = payload.file_types.as_deref() {
+        let exts = parse_filter_extensions(types);
+        if !exts.is_empty() {
+            let ext_refs: Vec<&str> = exts.iter().map(String::as_str).collect();
+            dialog = dialog.add_filter("Export Files", &ext_refs);
+        }
+    }
+    let selected = dialog.blocking_save_file().map(|p| p.to_string());
+    let paths = selected.iter().cloned().collect::<Vec<_>>();
+    FileDialogResultPayload {
+        ok: true,
+        canceled: paths.is_empty(),
+        path: selected,
+        paths,
+        error: None,
+    }
+}
+
+#[tauri::command]
+async fn desktop_reveal_path(app: AppHandle, path: String) -> RevealResultPayload {
+    let target = PathBuf::from(&path);
+    if target.is_dir() {
+        match app.opener().open_path(path.as_str(), None::<&str>) {
+            Ok(()) => RevealResultPayload {
+                ok: true,
+                path,
+                mode: "folder".to_string(),
+                error: None,
+            },
+            Err(err) => RevealResultPayload {
+                ok: false,
+                path,
+                mode: "folder".to_string(),
+                error: Some(err.to_string()),
+            },
+        }
+    } else {
+        match app.opener().reveal_item_in_dir(&target) {
+            Ok(()) => RevealResultPayload {
+                ok: true,
+                path,
+                mode: "select".to_string(),
+                error: None,
+            },
+            Err(err) => RevealResultPayload {
+                ok: false,
+                path,
+                mode: "select".to_string(),
+                error: Some(err.to_string()),
+            },
+        }
+    }
+}
+
+#[tauri::command]
+async fn desktop_resolve_close(app: AppHandle, action: String) -> Result<serde_json::Value, String> {
+    let normalized = action.trim().to_ascii_lowercase();
+    match normalized.as_str() {
+        "cancel" => Ok(serde_json::json!({ "ok": true, "cancelled": true })),
+        "close" | "exit" | "exit_without_saving" | "discard" => {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.close();
+            }
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        _ => Ok(serde_json::json!({ "ok": false, "error": format!("unsupported close action: {action}") })),
+    }
+}
+
+pub fn run() {
+    let shared = Arc::new(SharedState::default());
+    if let Some(arg) = std::env::args().nth(1) {
+        if !arg.starts_with('-') && Path::new(&arg).exists() {
+            if let Ok(mut g) = shared.open_file_arg.lock() {
+                *g = Some(arg);
+            }
+        }
+    }
+
+    let app = tauri::Builder::default()
+        .manage(Arc::clone(&shared))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            get_backend_status,
+            get_startup_logs,
+            retry_backend_start,
+            open_startup_log_dir,
+            take_initial_open_file,
+            desktop_window_state,
+            desktop_minimize,
+            desktop_toggle_maximize,
+            desktop_close,
+            desktop_set_title,
+            desktop_open_subwindow,
+            desktop_close_subwindow,
+            desktop_open_file_dialog,
+            desktop_open_folder_dialog,
+            desktop_save_file_dialog,
+            desktop_reveal_path,
+            desktop_resolve_close,
+        ])
+        .setup(|app| {
+            let state = app.state::<Arc<SharedState>>();
+            spawn_backend_supervisor(app.handle().clone(), Arc::clone(state.inner()));
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building BDF Studio desktop application");
+
+    let exit_shared = Arc::clone(&shared);
+    app.run(move |_app_handle, event| {
+        if let RunEvent::Exit = event {
+            kill_child_process(&exit_shared);
+        }
+    });
+}

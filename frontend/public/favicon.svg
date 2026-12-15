@@ -1,19 +1,65 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="OpenACE">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="oa-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#171a21"/>
-      <stop offset="0.58" stop-color="#11141c"/>
-      <stop offset="1" stop-color="#18224a"/>
+    <clipPath id="squircleClip">
+      <rect x="24" y="24" width="464" height="464" rx="108" />
+    </clipPath>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#132238" />
+      <stop offset="100%" stop-color="#070B12" />
     </linearGradient>
-    <linearGradient id="oa-wave" x1="14" y1="40" x2="51" y2="20" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#4f72ff"/>
-      <stop offset="0.55" stop-color="#78a2ff"/>
-      <stop offset="1" stop-color="#52e0c4"/>
+    <linearGradient id="edgeHighlight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#B8E4FF" stop-opacity="0.20" />
+      <stop offset="100%" stop-color="#B8E4FF" stop-opacity="0.02" />
     </linearGradient>
+    <clipPath id="pianoClip">
+      <rect x="128" y="106" width="76" height="300" rx="16" />
+    </clipPath>
+    <linearGradient id="bdfCyan" gradientUnits="userSpaceOnUse" x1="254" y1="106" x2="382" y2="406">
+      <stop offset="0%" stop-color="#00F5FF" />
+      <stop offset="50%" stop-color="#00C8FF" />
+      <stop offset="100%" stop-color="#268BFF" />
+    </linearGradient>
+    <filter id="neonBloom" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur" />
+      <feComponentTransfer in="blur" result="softBlur">
+        <feFuncA type="linear" slope="0.45" />
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="softBlur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
   </defs>
-  <rect x="2.5" y="2.5" width="59" height="59" rx="16" fill="url(#oa-bg)" stroke="#425071" stroke-width="2"/>
-  <rect x="7" y="7" width="50" height="50" rx="12" fill="none" stroke="#ffffff" stroke-opacity="0.055"/>
-  <path d="M15 39.5C19.5 29 22.5 20.5 27 20.5C31.8 20.5 33.5 34 38.4 34C43 34 44.7 25.5 49.5 25.5" fill="none" stroke="url(#oa-wave)" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M19 44.5H45" stroke="#e9efff" stroke-opacity="0.42" stroke-width="2.4" stroke-linecap="round"/>
-  <circle cx="47.5" cy="17.5" r="3.2" fill="#52e0c4" fill-opacity="0.92"/>
+  <g>
+    <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bgGrad)" />
+    <rect x="25" y="25" width="462" height="462" rx="107" fill="none" stroke="url(#edgeHighlight)" stroke-width="2" />
+  </g>
+
+  <!-- 左侧竖排钢琴键（6白4黑，2+2严格骑缝） -->
+  <g>
+    <rect x="128" y="106" width="76" height="300" rx="16" fill="#080B10" />
+    <g clip-path="url(#pianoClip)">
+      <!-- 5条白键分割线 -->
+      <line x1="128" y1="156" x2="204" y2="156" stroke="#E8F3FF" stroke-width="6.5" />
+      <line x1="128" y1="206" x2="204" y2="206" stroke="#E8F3FF" stroke-width="6.5" />
+      <line x1="128" y1="256" x2="204" y2="256" stroke="#E8F3FF" stroke-width="6.5" />
+      <line x1="128" y1="306" x2="204" y2="306" stroke="#E8F3FF" stroke-width="6.5" />
+      <line x1="128" y1="356" x2="204" y2="356" stroke="#E8F3FF" stroke-width="6.5" />
+      <!-- 4个骑缝黑键 -->
+      <path d="M 128 145 L 165 145 Q 170 145 170 150 L 170 162 Q 170 167 165 167 L 128 167 Z" fill="#E8F3FF" />
+      <path d="M 128 195 L 165 195 Q 170 195 170 200 L 170 212 Q 170 217 165 217 L 128 217 Z" fill="#E8F3FF" />
+      <path d="M 128 295 L 165 295 Q 170 295 170 300 L 170 312 Q 170 317 165 317 L 128 317 Z" fill="#E8F3FF" />
+      <path d="M 128 345 L 165 345 Q 170 345 170 350 L 170 362 Q 170 367 165 367 L 128 367 Z" fill="#E8F3FF" />
+    </g>
+    <rect x="128" y="106" width="76" height="300" rx="16" fill="none" stroke="#E8F3FF" stroke-width="11" />
+  </g>
+
+  <!-- 右侧青蓝双弧与三个严格同轴空心圆环 -->
+  <g filter="url(#neonBloom)" fill="none" stroke="url(#bdfCyan)" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round">
+    <path d="M 270 122 L 308 122 A 74 67 0 0 1 308 256 L 270 256" />
+    <path d="M 308 256 A 74 67 0 0 1 308 390 L 270 390" />
+    <circle cx="254" cy="122" r="16" />
+    <circle cx="254" cy="256" r="16" />
+    <circle cx="254" cy="390" r="16" />
+  </g>
 </svg>

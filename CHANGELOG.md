@@ -1,6 +1,21 @@
 # Changelog
 
-All notable changes to OpenACE are documented in this file.
+All notable changes to **BDF Studio** (formerly OpenACE) are documented in this file.
+
+## [Unreleased]
+
+### Phase 3 — DiffSinger OOBE, GPU Providers, Neural Gender & AI Pitch Workflow
+- **Curated DiffSinger & GM SoundFont Catalog Installer (`openace/core/open_catalog.py`):** Added an HTTPS/SHA-256/`RIFF`/`sfbk`-verified in-app streaming installer for vetted open DiffSinger banks/vocoders (`chiaki_v181`, `chiaki_vocoder_2026_12_1`, `openvpi_pc_nsf_hifigan_2025_02`, `openvpi_nsf_hifigan_2024_02`) and GM SoundFonts (`generaluser_gs_1471`, `fluidr3_gm`), exposed across Studio Setup, REST, `openace-tool`, and `openace-mcp` with zero weights bundled in git.
+- **ONNX Runtime GPU Execution & `VRAMManager` Dispatch (`openace/engines/diffsinger.py`):** Added NVIDIA `CUDAExecutionProvider` and Windows `DmlExecutionProvider` execution paths with serialized `VRAMManager` eviction and automatic `CPUExecutionProvider` fallback.
+- **Neural `Gender` (`GENC`), `Modulation (5)` Scaling & Editable `AI Pitch` Bake:** Wired neural `gender` conditioning end-to-end across DiffSinger inference, clip/track automation, Python/TypeScript render fingerprints, `.ustx` `genc` import/export, REST, CLI, and MCP; upgraded AI Pitch prediction with one-click **Bake to Pitch Curve**, partial-selection recalculation, and `Modulation (5)` scaling for DiffSinger predicted curves; fixed FluidSynth `.sf2` search priority so user-installed SoundFonts resolve before system fallbacks.
+
+### Phase 4A — Tauri v2 Zero-Console Shell & Windows NSIS Installer
+- **Tauri v2 Desktop Wrapper (`src-tauri/`):** Added native Rust + WebView2 wrapper managing a silent local FastAPI sidecar (`CREATE_NO_WINDOW`), dark `#070b12` startup Splash with collapsed technical logs, OS file associations (`.ustx`, `.svp`, `.bdfproj`, `.openace`), dual-mode `desktopBridge.ts` (Tauri `invoke` + pywebview/Web fallback), and full preservation of `--web` remote GPU server mode.
+- **Multi-Size Brand Assets & CI Installer Pipeline:** Generated 21 brand icon assets via `scripts/generate_brand_icons.py`; added `scripts/stage_tauri_windows_runtime.py` and the `build-tauri-windows` GitHub Actions job building **`BDFStudio-Setup-x64.exe`** (`BDFStudio-Setup-x64-windows` artifact) with embedded Python 3.12, pure-CPU core dependencies, and portable FFmpeg (`librubberband` + `libass`).
+
+### Phase 4B — BDF Studio Rebrand, Palette Reskin & Compliance
+- **Icon-Aligned Theme & Identity:** Reskinned UI tokens, HTML canvas styling, launchers, bilingual `zh-CN` i18n, and templates to **BDF Studio** (`#070B12`–`#1E2D44`, `#E8F3FF`, `#00F5FF`/`#00C8FF`/`#268BFF`) while keeping existing DAW layout and full backward compatibility with OpenACE project JSON, `localStorage` keys, clipboard headers, and legacy `little_*` FX JSON identifiers.
+- **Original FX Display Names, Creator Copy & License Attribution:** Renamed displayed FX units (`Vocal Comp`, `Studio Reverb`, `De-Esser`, `Master Limiter`), rewrote internal developer disclaimers across panels into natural creator-facing copy, and added the **Open-Source Engines & Licenses** section inside System Diagnostics.
 
 ## [0.5.0] - 2026-12-14
 

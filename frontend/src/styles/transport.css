@@ -611,8 +611,8 @@
   height: 24px;
   padding: 0 8px;
   border-radius: 5px;
-  border: 1px solid rgba(82, 116, 255, 0.45);
-  background: rgba(82, 116, 255, 0.16);
+  border: 1px solid rgba(0, 200, 255, 0.45);
+  background: rgba(0, 200, 255, 0.16);
   color: #dce5ff;
   display: inline-flex;
   align-items: center;
@@ -623,7 +623,7 @@
 }
 
 .studio-demo-button:hover {
-  background: rgba(82, 116, 255, 0.28);
+  background: rgba(0, 200, 255, 0.28);
   border-color: rgba(110, 140, 255, 0.72);
 }
 

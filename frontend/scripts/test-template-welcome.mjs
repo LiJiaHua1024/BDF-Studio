@@ -29,7 +29,7 @@ const {
 
 function blankProject() {
   return {
-    title: 'Untitled OpenACE Project',
+    title: 'Untitled BDF Studio Project',
     chord_track: { clips: [] },
     video_track: { clip: null },
     master_effects: [],
@@ -51,6 +51,7 @@ function blankProject() {
 
 test('blank default project detection is strict and content-aware', () => {
   assert.equal(isBlankDefaultProject(blankProject()), true)
+  assert.equal(isBlankDefaultProject({ ...blankProject(), title: 'Untitled OpenACE Project' }), true)
   assert.equal(isBlankDefaultProject({ ...blankProject(), title: 'Renamed' }), false)
   const withNote = blankProject()
   withNote.tracks[0].notes.push({ id: 'n' })

@@ -63,10 +63,45 @@ export function shouldSuppressDesktopShortcut(event: {
   return false
 }
 
+type TauriInvokeFn = <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>
+
+function readTauriInvoke(): TauriInvokeFn | null {
+  if (typeof window === 'undefined') return null
+  const w = window as any
+  const coreInvoke = w.__TAURI__?.core?.invoke
+  if (typeof coreInvoke === 'function') return coreInvoke as TauriInvokeFn
+  const internalInvoke = w.__TAURI_INTERNALS__?.invoke
+  if (typeof internalInvoke === 'function') return internalInvoke as TauriInvokeFn
+  return null
+}
+
+async function invokeTauriCommand<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
+  const invoke = readTauriInvoke()
+  if (!invoke) return null
+  try {
+    return await invoke<T>(cmd, args)
+  } catch {
+    return null
+  }
+}
+
+export function isTauriDesktop(): boolean {
+  if (typeof window === 'undefined') return false
+  if (readTauriInvoke() !== null) return true
+  const params = new URLSearchParams(window.location.search.startsWith('?') ? window.location.search.slice(1) : window.location.search)
+  return params.get('shell') === 'tauri'
+}
+
 export function isDesktopWebView(): boolean {
   if (typeof window === 'undefined') return false
+  if (isTauriDesktop()) return true
   if (parseSubWindowParams(window.location.search).isDesktop) return true
   return Boolean((window as any).pywebview?.api)
+}
+
+export async function takeInitialDesktopOpenFile(): Promise<string | null> {
+  const res = await invokeTauriCommand<string | null>('take_initial_open_file')
+  return res || null
 }
 
 const BROWSER_POPUP_SIZES: Record<SubWindowKind, string> = {
@@ -82,6 +117,18 @@ export async function openSubWindow(
   capabilities?: DesktopCapabilities | null,
 ): Promise<boolean> {
   if (typeof window === 'undefined') return false
+  const tauriInvoke = readTauriInvoke()
+  if (tauriInvoke) {
+    try {
+      const opened = await tauriInvoke<boolean>('desktop_open_subwindow', {
+        kind,
+        projectId: projectId || null,
+      })
+      if (opened) return true
+    } catch {
+      // Fall through cleanly.
+    }
+  }
   const pywebviewApi = (window as any).pywebview?.api
   if (pywebviewApi && typeof pywebviewApi.open_window === 'function') {
     try {
@@ -100,12 +147,21 @@ export async function openSubWindow(
     }
   }
   const url = subWindowUrl(kind, projectId, false)
-  const opened = window.open(url, `openace_${kind}`, BROWSER_POPUP_SIZES[kind])
+  const opened = window.open(url, `bdfstudio_${kind}`, BROWSER_POPUP_SIZES[kind])
   return Boolean(opened)
 }
 
 export async function closeSubWindow(kind: SubWindowKind): Promise<void> {
   if (typeof window === 'undefined') return
+  const tauriInvoke = readTauriInvoke()
+  if (tauriInvoke) {
+    try {
+      await tauriInvoke('desktop_close_subwindow', { kind })
+      return
+    } catch {
+      // Fall through cleanly.
+    }
+  }
   const pywebviewApi = (window as any).pywebview?.api
   if (pywebviewApi && typeof pywebviewApi.close_window === 'function') {
     try {
@@ -134,6 +190,15 @@ export function updateNativeTitle(
     document.title = title
   }
   if (typeof window === 'undefined') return
+  const tauriInvoke = readTauriInvoke()
+  if (tauriInvoke) {
+    try {
+      void Promise.resolve(tauriInvoke('desktop_set_title', { title })).catch(() => {})
+      return
+    } catch {
+      // Fall through cleanly.
+    }
+  }
   const pywebviewApi = (window as any).pywebview?.api
   if (pywebviewApi && typeof pywebviewApi.set_title === 'function') {
     try {
@@ -224,6 +289,16 @@ async function invokePyWebViewMethod<T>(method: string, ...args: unknown[]): Pro
 async function invokeCurrentWindowControl(
   method: 'current_window_state' | 'minimize_current_window' | 'toggle_maximize_current_window' | 'close_current_window',
 ): Promise<DesktopWindowControlResult | null> {
+  const tauriCmd =
+    method === 'current_window_state'
+      ? 'desktop_window_state'
+      : method === 'minimize_current_window'
+        ? 'desktop_minimize'
+        : method === 'toggle_maximize_current_window'
+          ? 'desktop_toggle_maximize'
+          : 'desktop_close'
+  const tauriRes = await invokeTauriCommand<DesktopWindowControlResult>(tauriCmd)
+  if (tauriRes) return tauriRes
   return invokePyWebViewMethod<DesktopWindowControlResult>(method)
 }
 
@@ -253,6 +328,14 @@ export async function closeCurrentDesktopWindow(): Promise<DesktopWindowControlR
 }
 
 async function desktopFileDialog(kind: 'open' | 'folder' | 'save', payload: DesktopFileDialogPayload): Promise<DesktopFileDialogResult | null> {
+  const tauriCmd =
+    kind === 'open'
+      ? 'desktop_open_file_dialog'
+      : kind === 'folder'
+        ? 'desktop_open_folder_dialog'
+        : 'desktop_save_file_dialog'
+  const tauriRes = await invokeTauriCommand<DesktopFileDialogResult>(tauriCmd, { payload })
+  if (tauriRes) return tauriRes
   const directMethod = kind === 'open' ? 'open_file_dialog' : kind === 'folder' ? 'open_folder_dialog' : 'save_file_dialog'
   const direct = await invokePyWebViewMethod<DesktopFileDialogResult>(directMethod, payload)
   if (direct) return direct
@@ -281,6 +364,8 @@ export function saveDesktopFileDialog(payload: DesktopFileDialogPayload): Promis
 }
 
 export async function revealDesktopPath(path: string): Promise<{ ok: boolean; path?: string; mode?: string; error?: string } | null> {
+  const tauriRes = await invokeTauriCommand<{ ok: boolean; path?: string; mode?: string; error?: string }>('desktop_reveal_path', { path })
+  if (tauriRes) return tauriRes
   const direct = await invokePyWebViewMethod<{ ok: boolean; path?: string; mode?: string; error?: string }>('reveal_path', path)
   if (direct) return direct
   if (!isDesktopWebView()) return null
@@ -292,6 +377,8 @@ export async function revealDesktopPath(path: string): Promise<{ ok: boolean; pa
 }
 
 export async function resolveDesktopClose(action: 'close' | 'exit' | 'cancel'): Promise<{ ok: boolean; error?: string } | null> {
+  const tauriRes = await invokeTauriCommand<{ ok: boolean; error?: string }>('desktop_resolve_close', { action })
+  if (tauriRes) return tauriRes
   const direct = await invokePyWebViewMethod<{ ok: boolean; error?: string }>('resolve_close_request', action)
   if (direct) return direct
   if (!isDesktopWebView()) return null

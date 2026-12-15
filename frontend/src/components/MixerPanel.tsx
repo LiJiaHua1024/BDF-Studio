@@ -607,7 +607,7 @@ function FxLibraryModal(props: {
         <div className="fx-library-body">
           <nav className="fx-library-vendors" aria-label={t('FX vendors')}>
             <button className={vendor === 'all' ? 'active' : ''} onClick={() => setVendor('all')}><span>{t('All')}</span><em>{effects.length + chains.length}</em></button>
-            <button className={vendor === 'OpenACE' ? 'active' : ''} onClick={() => setVendor('OpenACE')}><span>OpenACE</span><em>{effects.length}</em></button>
+            <button className={vendor === 'BDF Studio' ? 'active' : ''} onClick={() => setVendor('BDF Studio')}><span>BDF Studio</span><em>{effects.length}</em></button>
             <button className={vendor === 'chains' ? 'active' : ''} onClick={() => { setVendor('all'); setTab('chains') }}><span>{t('FX Chain')}</span><em>{chains.length}</em></button>
           </nav>
           <div className="fx-library-results">
@@ -715,7 +715,7 @@ function FxLibraryModal(props: {
             )}
           </div>
         </div>
-        <footer className="fx-library-truth">{t('OpenACE-authored built-ins/starting-point chains. User chains are stored locally in')} <code>{props.library?.path || 'data/fx_library'}</code>. {t('Type filtering of built-ins is an explicit OpenACE extension; ACE proprietary presets are not copied, and native plugin realtime/editor-window behavior is not faked.')}</footer>
+        <footer className="fx-library-truth">{t('BDF Studio built-in effects and starting-point chains. User chains are stored locally in')} <code>{props.library?.path || 'data/fx_library'}</code>. {t('Built-in DSP and offline host plug-ins run locally.')}</footer>
       </section>
     </div>
   )
@@ -1125,7 +1125,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
           <button
             type="button"
             className={`fx-basic-badge ${verbEffect?.active ? 'active' : ''}`}
-            title={verbEffect ? t('Toggle Reverb') : t('Add Little Reverb')}
+            title={verbEffect ? t('Toggle Reverb') : t('Add Studio Reverb')}
             onClick={() => {
               if (verbEffect) patchEffect(verbEffect.id, { active: !verbEffect.active })
               else props.onChange([...props.effects, defaultReverb()])
@@ -1177,7 +1177,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
             <span className="fx-tile-code"><span>EQ</span><em>V</em></span>
             <span className="fx-tile-plus">+</span>
           </button>
-          <button type="button" className="fx-quick-tile" title={t('Insert Little Compressor')} onClick={() => props.onChange([...props.effects, effectFactories.little_compressor()])}>
+          <button type="button" className="fx-quick-tile" title={t('Insert Vocal Comp')} onClick={() => props.onChange([...props.effects, effectFactories.little_compressor()])}>
             <span className="fx-tile-code"><span>CO</span><em>MP</em></span>
             <span className="fx-tile-plus">+</span>
           </button>
@@ -1264,7 +1264,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
               >
                 {collapsedFx[effect.id] ? <ChevronRight size={11} aria-hidden="true" /> : <ChevronDown size={11} aria-hidden="true" />}
               </button>
-              <span className="fx-name">{effect.type === 'external_plugin' ? (effect.external_plugin?.name || t('Native Plugin')) : t(effect.type === 'little_compressor' ? 'Little Comp' : effect.type === 'little_reverb' ? 'Little Reverb' : effect.type === 'little_deesser' ? 'De-Esser' : effect.type === 'vocal_eq' ? 'Vocal EQ' : effect.type === 'little_limiter' ? 'Limiter' : 'EQ 3')}</span>
+              <span className="fx-name">{effect.type === 'external_plugin' ? (effect.external_plugin?.name || t('Native Plugin')) : t(effect.type === 'little_compressor' ? 'Vocal Comp' : effect.type === 'little_reverb' ? 'Studio Reverb' : effect.type === 'little_deesser' ? 'De-Esser' : effect.type === 'vocal_eq' ? 'Vocal EQ' : effect.type === 'little_limiter' ? 'Master Limiter' : 'EQ 3')}</span>
               <button type="button" className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} title={t('Bypass — keep settings but skip processing')} onClick={event => { event.stopPropagation(); patchEffect(effect.id, { bypassed: !effect.bypassed }) }}>{t('Byp')}</button>
               <button type="button" className="fx-mini" disabled={index === 0} title={t('Move earlier in series')} onClick={event => { event.stopPropagation(); move(index, -1) }}>
                 <ArrowUp size={10} aria-hidden="true" />
@@ -1516,7 +1516,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
       })()}
       <details className="fx-truth-details">
         <summary>{t('DSP notes')}</summary>
-        <div className="fx-truth-note">{t('Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q is not exposed as a fake control. Native plug-ins are honestly bypassed in WebAudio realtime preview and rendered only by the optional offline host; no substitute DSP is faked. Reverb spaces, Vocal EQ curves, and fixed de-esser ratio/envelope internals are explicit OpenACE approximations, not ACE proprietary DSP. Limiter uses a nominal 5ms lookahead (quantized to whole samples) with exact delay compensation; its meter is live output/reduction history, not certified loudness.')}</div>
+        <div className="fx-truth-note">{t('Shelf filters use WebAudio/export slopes and compressor uses a smooth internal knee. Native plug-ins run during offline host render. Reverb spaces, Vocal EQ curves, and de-esser processing run inside BDF Studio DSP; Master Limiter uses a 5ms lookahead with delay compensation and live output/reduction metering.')}</div>
       </details>
     </div>
   )
@@ -1878,7 +1878,7 @@ function RoomEffectPanel(props: {
           <strong>{posYMeters}m</strong>
         </div>
       </div>
-      <div className="room-effect-truth">{t('OpenACE spatial approximation; not ACE proprietary room DSP.')}</div>
+      <div className="room-effect-truth">{t('BDF Studio 3D spatial room reverb.')}</div>
     </section>
   )
 }

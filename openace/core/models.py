@@ -132,14 +132,14 @@ class EnvelopePoint(BaseModel):
     absolute_pitch: float | None = None
 
 
-CLIP_VOCAL_CONTROL_LANES = ("pitch_cents", "dynamic", "air", "falsetto", "tension", "energy")
+CLIP_VOCAL_CONTROL_LANES = ("pitch_cents", "dynamic", "air", "falsetto", "tension", "energy", "gender")
 
 
 class VocalAutomation(BaseModel):
-    """ACE-style continuous performance automation.
+    """Continuous vocal performance automation lanes.
 
-    Values are normalized except pitch deviation, which is cents.
-    Empty lanes mean AI/auto mode rather than a silently invented default.
+    Values are normalized [0, 1] (0.5 neutral) except pitch_cents (cents),
+    volume (linear gain [0, 2]), and pan ([-1, 1]). Empty lanes keep auto mode.
     """
 
     pitch_cents: list[EnvelopePoint] = Field(default_factory=list)
@@ -148,6 +148,7 @@ class VocalAutomation(BaseModel):
     falsetto: list[EnvelopePoint] = Field(default_factory=list)
     tension: list[EnvelopePoint] = Field(default_factory=list)
     energy: list[EnvelopePoint] = Field(default_factory=list)
+    gender: list[EnvelopePoint] = Field(default_factory=list)
     volume: list[EnvelopePoint] = Field(default_factory=list)
     pan: list[EnvelopePoint] = Field(default_factory=list)
 
@@ -1194,7 +1195,7 @@ class Project(BaseModel):
 
     id: str = Field(default_factory=lambda: new_id("project"))
     schema_version: int = 1
-    title: str = "Untitled OpenACE Project"
+    title: str = "Untitled BDF Studio Project"
     ppq: int = PPQ
     bpm: float = Field(default=120.0, ge=1.0, le=360.0)
     tempo_map: list[TempoPoint] = Field(default_factory=lambda: [TempoPoint()])

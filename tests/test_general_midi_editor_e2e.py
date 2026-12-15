@@ -40,7 +40,8 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
         project = httpx.post(f"{base}/api/projects", json={"title": "General MIDI QA"}).json()
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            context = browser.new_context(viewport={"width": 1400, "height": 900}, permissions=["clipboard-read", "clipboard-write"])
+            page = context.new_page()
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
@@ -66,7 +67,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             midi_track = next(track for track in state["tracks"] if track["type"] == "midi")
             assert len(midi_track["midi_clips"]) == 1
             page.wait_for_selector(".general-midi-editor")
-            assert "OpenACE piano approximation" in page.locator(".midi-editor-truth").inner_text()
+            assert "BDF Studio piano preview" in page.locator(".midi-editor-truth").inner_text()
 
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
@@ -176,6 +177,8 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.wait_for_timeout(250)
             copy_button = open_midi_clip_actions(page).get_by_role("button", name="Copy anchors")
             assert copy_button.is_enabled()
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(120)
             state = httpx.get(f"{base}/api/projects/{project['id']}").json()
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
             initial_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
@@ -381,7 +384,8 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
         project = httpx.post(f"{base}/api/projects", json={"title": "MIDI multi lane QA"}).json()
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            context = browser.new_context(viewport={"width": 1400, "height": 900}, permissions=["clipboard-read", "clipboard-write"])
+            page = context.new_page()
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")

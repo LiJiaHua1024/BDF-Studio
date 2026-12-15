@@ -22,11 +22,17 @@ const {
   parseSubWindowParams,
   parseDesktopChromeMode,
   isFramelessDesktopChrome,
+  isTauriDesktop,
+  isDesktopWebView,
+  openSubWindow,
+  closeSubWindow,
+  updateNativeTitle,
   getCurrentDesktopWindowState,
   minimizeCurrentDesktopWindow,
   toggleMaximizeCurrentDesktopWindow,
   closeCurrentDesktopWindow,
   openDesktopFileDialog,
+  openDesktopFolderDialog,
   saveDesktopFileDialog,
   revealDesktopPath,
   resolveDesktopClose,
@@ -192,4 +198,51 @@ test('shouldSuppressDesktopShortcut blocks accidental browser reloads/prints whi
   assert.equal(shouldSuppressDesktopShortcut({ key: 'r', ctrlKey: true, altKey: true }), false)
   assert.equal(shouldSuppressDesktopShortcut({ key: ' ' }), false)
   assert.equal(shouldSuppressDesktopShortcut({ key: 'z', ctrlKey: true }), false)
+})
+
+test('Tauri v2 IPC invoke path handles dialogs, window controls, title, subwindows, and reveal', async () => {
+  const calls = []
+  global.window = {
+    location: { search: '?desktop=1&shell=tauri' },
+    __TAURI__: {
+      core: {
+        invoke: async (cmd, args) => {
+          calls.push([cmd, args])
+          if (cmd === 'desktop_window_state') return { ok: true, minimized: false, maximized: false, frameless: false }
+          if (cmd === 'desktop_minimize') return { ok: true, minimized: true, maximized: false, frameless: false }
+          if (cmd === 'desktop_toggle_maximize') return { ok: true, minimized: false, maximized: true, frameless: false }
+          if (cmd === 'desktop_close') return { ok: true, closed: true }
+          if (cmd === 'desktop_open_subwindow') return true
+          if (cmd === 'desktop_open_file_dialog') return { ok: true, canceled: false, paths: ['C:\\Music\\demo.ustx'], path: 'C:\\Music\\demo.ustx' }
+          if (cmd === 'desktop_open_folder_dialog') return { ok: true, canceled: false, paths: ['C:\\Music'], path: 'C:\\Music' }
+          if (cmd === 'desktop_save_file_dialog') return { ok: true, canceled: false, paths: ['C:\\Music\\out.wav'], path: 'C:\\Music\\out.wav' }
+          if (cmd === 'desktop_reveal_path') return { ok: true, path: args.path, mode: 'select' }
+          if (cmd === 'desktop_resolve_close') return { ok: true }
+          return null
+        },
+      },
+    },
+  }
+  global.document = { title: '' }
+  try {
+    assert.equal(isTauriDesktop(), true)
+    assert.equal(isDesktopWebView(), true)
+    assert.equal((await getCurrentDesktopWindowState()).frameless, false)
+    assert.equal((await minimizeCurrentDesktopWindow()).minimized, true)
+    assert.equal((await toggleMaximizeCurrentDesktopWindow()).maximized, true)
+    assert.equal(await openSubWindow('mixer', 'proj_1'), true)
+    await closeSubWindow('mixer')
+    updateNativeTitle('BDF Studio — Demo')
+    assert.equal(global.document.title, 'BDF Studio — Demo')
+    assert.equal((await openDesktopFileDialog({ file_types: ['OpenUtau (*.ustx)'] })).path, 'C:\\Music\\demo.ustx')
+    assert.equal((await openDesktopFolderDialog({ directory: 'C:\\Music' })).path, 'C:\\Music')
+    assert.equal((await saveDesktopFileDialog({ save_filename: 'out.wav' })).path, 'C:\\Music\\out.wav')
+    assert.equal((await revealDesktopPath('C:\\Music\\out.wav')).mode, 'select')
+    assert.equal((await resolveDesktopClose('exit')).ok, true)
+    assert.equal((await closeCurrentDesktopWindow()).closed, true)
+    assert.equal(calls.some(c => c[0] === 'desktop_set_title' && c[1].title === 'BDF Studio — Demo'), true)
+  } finally {
+    delete global.window
+    delete global.document
+  }
 })

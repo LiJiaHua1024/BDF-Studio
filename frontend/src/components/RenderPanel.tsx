@@ -202,8 +202,11 @@ function RenderPanel(props: Props) {
   const [voices, setVoices] = useState<VoiceProfile[]>([])
   const [dsVoicebanks, setDsVoicebanks] = useState<DiffSingerVoicebank[]>([])
   const [dsVocoders, setDsVocoders] = useState<DiffSingerVocoder[]>([])
+  const [dsCatalog, setDsCatalog] = useState<import('../types').OpenCatalogItem[]>([])
+  const [dsRuntimeStatus, setDsRuntimeStatus] = useState<{ active_provider?: string; gpu_accelerated?: boolean; available_providers?: string[] } | null>(null)
+  const [dsCatalogMirror, setDsCatalogMirror] = useState(() => locale === 'zh-CN')
   const [dsNotice, setDsNotice] = useState('')
-  const [dsBusy, setDsBusy] = useState<'import' | 'predict' | null>(null)
+  const [dsBusy, setDsBusy] = useState<'import' | 'predict' | 'bake' | string | null>(null)
   const [unisonPresets, setUnisonPresets] = useState<UnisonPreset[]>([])
   const [instrumentUnisonPresets, setInstrumentUnisonPresets] = useState<InstrumentUnisonPreset[]>([])
   const [presetName, setPresetName] = useState('')
@@ -274,6 +277,8 @@ function RenderPanel(props: Props) {
       api.listVoices().then(setVoices).catch(() => {})
       api.listDiffSingerVoicebanks?.().then(setDsVoicebanks).catch(() => {})
       api.listDiffSingerVocoders?.().then(setDsVocoders).catch(() => {})
+      api.listDiffSingerCatalog?.().then(res => setDsCatalog(res.items || [])).catch(() => {})
+      api.diffsingerStatus?.().then(setDsRuntimeStatus).catch(() => {})
       api.instruments().then(setInstrumentCatalog).catch(() => setInstrumentCatalog(null))
       api.listUnisonPresets().then(setUnisonPresets).catch(() => {})
       api.listInstrumentUnisonPresets().then(setInstrumentUnisonPresets).catch(() => {})
@@ -369,7 +374,7 @@ function RenderPanel(props: Props) {
     setError('')
     try {
       await api.applyFxChain(props.project.id, 'openace_vocal_polish', props.track.id)
-      setPolishNotice(t('Applied OpenACE Vocal Polish FX chain'))
+      setPolishNotice(t('Applied BDF Studio Vocal Polish FX chain'))
     } catch (e: any) {
       setError(readableError(e))
     } finally {
@@ -457,6 +462,67 @@ function RenderPanel(props: Props) {
     } catch (e: any) {
       setError(readableError(e))
     } finally {
+      setDsBusy(null)
+    }
+  }
+
+  async function bakeDiffSingerAiPitch() {
+    if (!props.track) return
+    setError('')
+    setDsNotice('')
+    setDsBusy('bake')
+    try {
+      await api.saveProject(props.project)
+      const result = await api.bakeDiffSingerPitch(props.project.id, props.track.id, {
+        voicebank_id: props.track.diffsinger_voicebank_id || '',
+        steps: Math.max(1, Math.min(50, Math.round(props.track.diffsinger_steps ?? 12))),
+        recalculate: false,
+      })
+      props.updateProject(project => {
+        const index = project.tracks.findIndex(item => item.id === result.track.id)
+        if (index >= 0) project.tracks[index] = result.track
+      }, false)
+      setDsNotice(t('Baked {count} editable AI pitch points', { count: result.baked_points }))
+    } catch (e: any) {
+      setError(readableError(e))
+    } finally {
+      setDsBusy(null)
+    }
+  }
+
+  async function installDiffSingerCatalogPackage(itemId: string) {
+    setError('')
+    setDsNotice('')
+    setDsBusy(`catalog:${itemId}`)
+    try {
+      await api.installDiffSingerCatalogItem({
+        item_id: itemId,
+        use_mirror: dsCatalogMirror,
+        include_recommended_vocoder: true,
+        wait: false,
+      })
+      setDsNotice(t('Started downloading open-source DiffSinger package…'))
+      const pollTimer = window.setInterval(() => {
+        api.listDiffSingerCatalog().then(res => {
+          const items = res.items || []
+          setDsCatalog(items)
+          const active = items.some(entry => entry.job?.state === 'downloading' || entry.job?.state === 'verifying' || entry.job?.state === 'installing')
+          if (!active) {
+            window.clearInterval(pollTimer)
+            setDsBusy(null)
+            api.listDiffSingerVoicebanks().then(setDsVoicebanks).catch(() => {})
+            api.listDiffSingerVocoders().then(setDsVocoders).catch(() => {})
+            const finished = items.find(entry => entry.id === itemId)
+            if (finished?.installed) {
+              setDsNotice(t('Installed DiffSinger catalog package: {name}', { name: locale === 'zh-CN' ? finished.name_zh : finished.name }))
+            } else if (finished?.job?.error) {
+              setError(finished.job.error)
+            }
+          }
+        }).catch(() => {})
+      }, 1000)
+    } catch (e: any) {
+      setError(readableError(e))
       setDsBusy(null)
     }
   }
@@ -1403,7 +1469,7 @@ function RenderPanel(props: Props) {
   }
 
   function desktopExportFilename(fmt: string) {
-    const stem = (props.project.title || 'openace').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'openace'
+    const stem = (props.project.title || 'bdf-studio').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'bdf-studio'
     if (fmt === 'video') return `${stem}_video${desktopExportExtension(fmt)}`
     if (fmt === 'stems') return `${stem}_stems.zip`
     return `${stem}${desktopExportExtension(fmt)}`
@@ -1760,7 +1826,7 @@ function RenderPanel(props: Props) {
               />
               {props.track.unison_enabled && (
                 <>
-                  <div className="unison-hint">{t('Independent voice layers. ACE does not document exact Offset/Spread distributions or internals; OpenACE uses centered bounded approximations.')}</div>
+                  <div className="unison-hint">{t('Independent layered voices with stereo Offset and Spread controls.')}</div>
                   <label className="unison-slider">{t('Offset')} {(props.track.unison_offset_ms ?? 12).toFixed(0)}ms
                     <DawSlider ariaLabel={t('Unison offset')} min={0} max={50} step={1} defaultValue={12} value={props.track.unison_offset_ms ?? 12} showValue={false} onChange={value => patchUnison(track => { track.unison_offset_ms = value })} />
                   </label>
@@ -1793,7 +1859,7 @@ function RenderPanel(props: Props) {
               )}
               <div className="unison-preset-library" aria-label={t('Voice Library Unison presets')}>
                     <div className="unison-preset-tab"><span>{t('Voice Library')}</span><strong>{t('Unison')}</strong><em>{t('local')}</em></div>
-                    <div className="unison-hint">{t('Custom presets are stored locally with name/tags/language. ACE cloud/account synchronization and exact preset schema are undocumented and are not faked.')}</div>
+                    <div className="unison-hint">{t('Custom presets are stored locally with name, tags, and language metadata.')}</div>
                     <div className="unison-preset-save-grid">
                       <input aria-label={t('Unison preset name')} placeholder={t('Preset name')} value={presetName} onChange={event => setPresetName(event.target.value)} />
                       <input aria-label={t('Unison preset tags')} placeholder={t('tags, comma-separated')} value={presetTags} onChange={event => setPresetTags(event.target.value)} />
@@ -1864,6 +1930,7 @@ function RenderPanel(props: Props) {
                 caps.use_tension_embed ? 'Tension' : null,
                 caps.use_energy_embed ? 'Energy' : null,
                 caps.use_voicing_embed ? 'Falsetto' : null,
+                caps.use_key_shift_embed ? 'Gender' : null,
               ].filter(Boolean) as string[]
               const maxDepth = Math.max(0.05, Math.min(1, Number(caps.use_variable_depth ? (caps.max_depth || 1) : 1)))
               const currentSteps = Math.max(1, Math.min(100, Math.round(props.track!.diffsinger_steps ?? 20)))
@@ -2044,15 +2111,74 @@ function RenderPanel(props: Props) {
                       {t('Import .zip / .ouvb / .oudep')}
                     </button>
                     {showDsControls && (
-                      <button
-                        type="button"
-                        disabled={!props.track!.notes.length || dsBusy === 'predict'}
-                        onClick={() => void predictDiffSingerAiPitch()}
-                      >
-                        {dsBusy === 'predict' ? t('Predicting…') : t('Predict AI Pitch')}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          disabled={!props.track!.notes.length || dsBusy === 'predict'}
+                          onClick={() => void predictDiffSingerAiPitch()}
+                        >
+                          {dsBusy === 'predict' ? t('Predicting…') : t('Predict AI Pitch')}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!props.track!.notes.length || dsBusy === 'bake'}
+                          onClick={() => void bakeDiffSingerAiPitch()}
+                        >
+                          {dsBusy === 'bake' ? t('Baking…') : t('Bake AI Pitch')}
+                        </button>
+                      </>
                     )}
                   </div>
+                  {dsRuntimeStatus && (
+                    <div className="unison-hint">
+                      {t('ONNX Runtime: {provider}', {
+                        provider: dsRuntimeStatus.active_provider || dsRuntimeStatus.available_providers?.[0] || 'CPUExecutionProvider',
+                      })}
+                      {dsRuntimeStatus.gpu_accelerated ? ` (${t('GPU Accelerated')})` : ` (${t('CPU Fallback Ready')})`}
+                    </div>
+                  )}
+                  {dsCatalog.length > 0 && (
+                    <div className="ds-voicemix-box">
+                      <div className="ds-voicemix-header">
+                        <span className="field-label">{t('Open DiffSinger Catalog (One-Click)')}</span>
+                        <label className="export-toggle">
+                          <input
+                            type="checkbox"
+                            checked={dsCatalogMirror}
+                            onChange={e => setDsCatalogMirror(e.target.checked)}
+                          />
+                          <span>{t('Mirror')}</span>
+                        </label>
+                      </div>
+                      {dsCatalog.filter(item => item.category === 'diffsinger_voicebank' || !item.installed).slice(0, 3).map(item => {
+                        const jobState = item.job?.state || 'idle'
+                        const active = jobState === 'downloading' || jobState === 'verifying' || jobState === 'installing' || dsBusy === `catalog:${item.id}`
+                        const mb = Math.max(1, Math.round(item.size_bytes / (1024 * 1024)))
+                        return (
+                          <div key={item.id} className="ds-voicemix-row">
+                            <div className="ds-voicemix-meta">
+                              <span>{locale === 'zh-CN' ? item.name_zh : item.name} ({mb} MB)</span>
+                              {item.installed ? (
+                                <span className="vocal-assist-pill">{t('Installed')}</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="tiny-button"
+                                  disabled={active}
+                                  onClick={() => void installDiffSingerCatalogPackage(item.id)}
+                                >
+                                  {active ? `${Math.round((item.job?.progress || 0.05) * 100)}%` : t('One-Click Install')}
+                                </button>
+                              )}
+                            </div>
+                            <div className="unison-hint">
+                              {locale === 'zh-CN' ? (item.notes_zh || item.notes) : item.notes} · {item.license}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
                   {dsNotice && <div className="batch-lyric-warning">{dsNotice}</div>}
                 </div>
               )
@@ -2149,7 +2275,7 @@ function RenderPanel(props: Props) {
             <strong>{props.track.name}</strong>
             <span>{props.track.type === 'midi' || props.track.type === 'ai_instrument' ? t('{clips} MIDI clips · {notes} notes', { clips: (props.track.midi_clips || []).length, notes: (props.track.midi_clips || []).reduce((count, clip) => count + (clip.notes || []).length, 0) }) : t('{clips} audio clips', { clips: (props.track.clips || []).length })}</span>
           </div>
-          {props.track.type === 'midi' && <div className="unison-hint">{t('Non-source MIDI tracks use the transparent OpenACE piano-like playback approximation. Vocal voice, lyric, and vocal-render controls are intentionally hidden for this track type.')}</div>}
+          {props.track.type === 'midi' && <div className="unison-hint">{t('Standard MIDI tracks play back with the built-in piano synthesizer. Vocal voice, lyric, and vocal-render controls are intentionally hidden for this track type.')}</div>}
           {props.track.type === 'ai_instrument' && (
             <>
               {!props.track.instrument_unison_enabled && (
@@ -2172,7 +2298,7 @@ function RenderPanel(props: Props) {
                 />
                 {props.track.instrument_unison_enabled && (
                   <>
-                    <div className="unison-hint">{t('Independent open-instrument layers. ACE does not document exact Offset/Spread distributions or internals; OpenACE uses centered bounded approximations.')}</div>
+                    <div className="unison-hint">{t('Independent instrument layers synthesized and mixed with stereo Offset and Spread controls.')}</div>
                     <label className="unison-slider">{t('Offset')} {(props.track.instrument_unison_offset_ms ?? 12).toFixed(0)}ms
                       <DawSlider ariaLabel={t('Instrument unison offset')} min={0} max={50} step={1} defaultValue={12} value={props.track.instrument_unison_offset_ms ?? 12} showValue={false} onChange={value => patchUnison(track => { track.instrument_unison_offset_ms = value })} />
                     </label>
@@ -2200,7 +2326,7 @@ function RenderPanel(props: Props) {
                 )}
                 <div className="unison-preset-library instrument-unison-preset-library" aria-label={t('Instrument Library Unison presets')}>
                   <div className="unison-preset-tab"><span>{t('Instrument Library')}</span><strong>{t('Unison')}</strong><em>{t('local')}</em></div>
-                  <div className="unison-hint">{t('Custom presets are stored locally with name/tags. ACE cloud synchronization and proprietary premade presets are absent and not faked.')}</div>
+                  <div className="unison-hint">{t('Custom presets are stored locally with name and tags.')}</div>
                   <div className="unison-preset-save-grid instrument-preset-grid">
                     <input aria-label={t('Instrument unison preset name')} placeholder={t('Preset name')} value={presetName} onChange={event => setPresetName(event.target.value)} />
                     <input aria-label={t('Instrument unison preset tags')} placeholder={t('tags, comma-separated')} value={presetTags} onChange={event => setPresetTags(event.target.value)} />
@@ -2227,7 +2353,7 @@ function RenderPanel(props: Props) {
               <button className="render-button" disabled={busy === 'instrument' || !(props.track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)} onClick={renderInstrumentManually}>
                 {busy === 'instrument' ? t('Rendering…') : t('Render instrument')}
               </button>
-              <div className="unison-hint">{t("Uses optional Apache-2.0 MIDI-DDSP/URMP at 16kHz. This is an open neural-instrument approximation, not ACE Studio proprietary instrument parity. Unison layers are synthesized independently and mixed with explicit bounded Offset/Spread approximations. Vibrato/brightness/volume/attack expression uses OpenACE's custom MIDI-DDSP driver; the upstream stock CLI cannot consume it and authored vibrato/brightness/volume/attack fails loudly instead of being silently ignored.")} {instrumentCatalog?.available === false ? t('Backend unavailable: {error}', { error: instrumentCatalog.availability_error }) : ''}</div>
+              <div className="unison-hint">{t('Uses Apache-2.0 MIDI-DDSP/URMP at 16kHz for expressive neural instrument synthesis (vibrato, brightness, volume, attack, and continuous pitch contours).')} {instrumentCatalog?.available === false ? t('Backend unavailable: {error}', { error: instrumentCatalog.availability_error }) : ''}</div>
             </>
           )}
         </section>
@@ -2461,10 +2587,10 @@ function RenderPanel(props: Props) {
               selectClassName="sound-model-select"
               ariaLabel={t('Sound generator model')}
               disabled
-              title={t('Only the local open ACE-Step approximation is available; proprietary SeedAudio/ElevenLabs models are not bundled or faked')}
+              title={t('Local open ACE-Step audio generation engine')}
               value="openace-acestep"
               onChange={() => {}}
-              options={[{ value: 'openace-acestep', label: t('OpenACE ACE-Step approximation') }]}
+              options={[{ value: 'openace-acestep', label: t('BDF Studio ACE-Step') }]}
             />
           </label>
           <textarea
@@ -2567,7 +2693,7 @@ function RenderPanel(props: Props) {
               </label>
             )}
           </div>
-          <div className="hint sound-weight-note">{t('Prompt weighting is not offered because upstream ACE-Step exposes no such input and its turbo model ignores guidance scale; no placebo control is shown.')}</div>
+          <div className="hint sound-weight-note">{t('Direct ACE-Step 1.5 turbo text2music prompt synthesis.')}</div>
           <button
             disabled={!soundGenerationSelection || !soundPrompt.trim() || soundDurationSeconds < 1 || soundDurationSeconds > 120 || busy === 'sound-generate'}
             className="wide-action secondary sound-generate-button"
@@ -2683,7 +2809,7 @@ function RenderPanel(props: Props) {
       <>
       <section id="inspector-library" className="side-section sample-library-section">
         <div className="panel-title">{t('Sample clips')}</div>
-        <div className="hint">{t('Local editable MIDI/vocal sample library. No ACE community catalog, cloud download, or fake audio preview is claimed.')}</div>
+        <div className="hint">{t('Local editable MIDI and vocal phrase sample library.')}</div>
         <label className="field-label">{t('Source clip on selected track')}
           <DawSelect
             compact
@@ -2922,9 +3048,9 @@ function RenderPanel(props: Props) {
             ]}
           />
         </label>
-        {exportRangeMode === 'loop' && playbackLoop && <div className="export-range-hint">{t('Audio/stem exports use loop ticks {start}–{end}. MIDI/UFDATA use the same ticks as an explicit OpenACE score-range interpretation (overlapping notes/clips are cut and shifted to zero); other karaoke/project interchange formats remain full-length. Export Video has its own range control below.', { start: playbackLoop.start, end: playbackLoop.end })}</div>}
+        {exportRangeMode === 'loop' && playbackLoop && <div className="export-range-hint">{t('Audio, stem, MIDI, and UFDATA exports follow loop ticks {start}–{end} (overlapping score clips are trimmed and aligned to zero). Other interchange formats remain full-length; Export Video uses Video Range below.', { start: playbackLoop.start, end: playbackLoop.end })}</div>}
         {exportRangeMode === 'loop' && !playbackLoop && <div className="export-range-hint warning">{t('No valid playback loop range is saved in this project.')}</div>}
-        {exportRangeMode === 'arrangement' && arrangementScoreRange && <div className="export-range-hint">{t("MIDI/UFDATA export ticks {start}–{end} from the arrangement marquee selection, restricted to its {count} selected score track(s). Overlapping notes/clips are cut and shifted to zero under OpenACE's documented interpretation; audio, karaoke, and project interchange exports remain full-length because ACE does not document exact selection semantics for them.", { start: arrangementScoreRange.start, end: arrangementScoreRange.end, count: props.arrangementScoreSelection?.trackIds.length || 0 })}</div>}
+        {exportRangeMode === 'arrangement' && arrangementScoreRange && <div className="export-range-hint">{t('MIDI/UFDATA export ticks {start}–{end} from the arrangement marquee selection across {count} selected score track(s); overlapping notes/clips are trimmed and aligned to zero.', { start: arrangementScoreRange.start, end: arrangementScoreRange.end, count: props.arrangementScoreSelection?.trackIds.length || 0 })}</div>}
         {exportRangeMode === 'arrangement' && !arrangementScoreRange && <div className="export-range-hint warning">{t('No active arrangement score selection. Drag a marquee across vocal or MIDI score clips first.')}</div>}
         <div className="handoff-export-section">
           <HandoffPanel project={props.project} playheadTicks={props.playheadTicks} />
@@ -3055,7 +3181,7 @@ function RenderPanel(props: Props) {
             ) : (
               <a className="export-button video-export-button" href={exportVideoHref()}>{t('EXPORT VIDEO')}</a>
             )}
-            <div className="export-range-hint">{t('OpenACE interpretation: export audio is the transport/master mix, including embedded video audio unless detached or solo/muted out; Video Range starts at the clip boundary, and larger ranges use black frames outside the single video segment.')}</div>
+            <div className="export-range-hint">{t('Export audio mixes the active transport and master output (including video audio unless detached or muted). Video Range starts at the clip boundary.')}</div>
           </div>
         )}
         <div className="karaoke-style-editor">

@@ -43,7 +43,7 @@ from openace.core.phonemes import (
 from openace.core.routing import cleanup_bus_references, validate_project_routing
 from openace.core.timing import validate_absolute_beat_anchor
 
-AUTOMATION_KEYS = {"pitch_cents", "dynamic", "air", "falsetto", "tension", "energy", "volume", "pan"}
+AUTOMATION_KEYS = {"pitch_cents", "dynamic", "air", "falsetto", "tension", "energy", "gender", "volume", "pan"}
 
 
 def validate_project_summary(project: Project) -> tuple[dict[str, Any], bool]:

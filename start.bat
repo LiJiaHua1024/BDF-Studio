@@ -16,12 +16,12 @@ if not errorlevel 1 (
 )
 
 if not defined PY_CMD (
-  echo [OpenACE] Python 3.10 or newer is required on PATH or via the py launcher.
+  echo [BDF Studio] Python 3.10 or newer is required on PATH or via the py launcher.
   goto :fail
 )
 
 if not exist ".venv\Scripts\python.exe" (
-  echo [OpenACE] Creating virtual environment .venv...
+  echo [BDF Studio] Creating virtual environment .venv...
   %PY_CMD% -m venv .venv
   if errorlevel 1 goto :fail
 )
@@ -39,7 +39,7 @@ if errorlevel 1 (
 if not exist "frontend\dist\index.html" (
   where npm >nul 2>&1
   if errorlevel 1 (
-    echo [OpenACE] Node.js 18+ and npm are required to build frontend\dist.
+    echo [BDF Studio] Node.js 18+ and npm are required to build frontend\dist.
     goto :fail
   )
   if not exist "frontend\node_modules" (
@@ -62,14 +62,14 @@ if not exist "frontend\dist\index.html" (
 
 where ffmpeg >nul 2>&1
 if errorlevel 1 (
-  echo [OpenACE] Warning: ffmpeg was not found on PATH.
-  echo [OpenACE] Audio Warp, WAV loudness export, and karaoke MP4 export need full FFmpeg:
-  echo [OpenACE]   winget install Gyan.FFmpeg
+  echo [BDF Studio] Warning: ffmpeg was not found on PATH.
+  echo [BDF Studio] Audio Warp, WAV loudness export, and karaoke MP4 export need full FFmpeg:
+  echo [BDF Studio]   winget install Gyan.FFmpeg
 )
 
 ".venv\Scripts\python.exe" -c "import sys, numpy, scipy.stats; sys.exit(1 if numpy.__version__.startswith('1.') else 0)" >nul 2>&1
 if errorlevel 1 (
-  echo [OpenACE] Repairing NumPy 2.x / SciPy binary compatibility...
+  echo [BDF Studio] Repairing NumPy 2.x / SciPy binary compatibility...
   ".venv\Scripts\python.exe" -m pip install --upgrade "numpy>=2.0,<2.6" "scipy>=1.15.3" "numba>=0.63.1"
   if errorlevel 1 goto :fail
 )
@@ -92,7 +92,7 @@ if "%OPENACE_WEB_MODE%"=="1" (
 
 ".venv\Scripts\python.exe" -c "import webview" >nul 2>&1
 if errorlevel 1 (
-  echo [OpenACE] Installing desktop WebView shell ^(pywebview^)...
+  echo [BDF Studio] Installing desktop WebView shell ^(pywebview^)...
   ".venv\Scripts\python.exe" -m pip install -e ".[desktop]" >nul 2>&1
 )
 
@@ -103,22 +103,22 @@ if "%OPENACE_CONSOLE_MODE%"=="1" (
 )
 
 if exist ".venv\Scripts\pythonw.exe" (
-  echo [OpenACE] Starting desktop silently with pythonw.exe...
+  echo [BDF Studio] Starting desktop silently with pythonw.exe...
   if defined OPENACE_DATA_DIR (
-    echo [OpenACE] Runtime log: %OPENACE_DATA_DIR%\logs\openace.log
+    echo [BDF Studio] Runtime log: %OPENACE_DATA_DIR%\logs\openace.log
   ) else (
-    echo [OpenACE] Runtime log: %CD%\data\logs\openace.log
+    echo [BDF Studio] Runtime log: %CD%\data\logs\openace.log
   )
-  start "OpenACE Studio" /D "%CD%" ".venv\Scripts\pythonw.exe" -m openace.desktop %*
+  start "BDF Studio" /D "%CD%" ".venv\Scripts\pythonw.exe" -m openace.desktop %*
   exit /b 0
 )
 
-echo [OpenACE] Warning: pythonw.exe was not found in .venv; using the console Python launcher.
+echo [BDF Studio] Warning: pythonw.exe was not found in .venv; using the console Python launcher.
 ".venv\Scripts\python.exe" -m openace.desktop --console %*
 if errorlevel 1 goto :fail
 exit /b 0
 
 :fail
-echo [OpenACE] Startup failed with error code %errorlevel%.
+echo [BDF Studio] Startup failed with error code %errorlevel%.
 pause
 exit /b 1

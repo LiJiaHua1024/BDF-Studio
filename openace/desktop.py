@@ -36,25 +36,25 @@ from openace.server import app as server_app
 
 SUBWINDOW_SPECS: dict[str, dict[str, Any]] = {
     "mixer": {
-        "title": "OpenACE Mixer",
+        "title": "BDF Studio Mixer",
         "width": 980,
         "height": 560,
         "min_size": (680, 420),
     },
     "video": {
-        "title": "OpenACE Video Monitor",
+        "title": "BDF Studio Video Monitor",
         "width": 860,
         "height": 620,
         "min_size": (560, 420),
     },
     "setup": {
-        "title": "OpenACE AI Engine Setup",
+        "title": "BDF Studio AI Engine Setup",
         "width": 560,
         "height": 680,
         "min_size": (440, 520),
     },
     "jobs": {
-        "title": "OpenACE Render Jobs",
+        "title": "BDF Studio Render Jobs",
         "width": 540,
         "height": 620,
         "min_size": (420, 420),
@@ -66,27 +66,29 @@ _DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 _DWMWA_BORDER_COLOR = 34
 _DWMWA_CAPTION_COLOR = 35
 _DWMWA_TEXT_COLOR = 36
-# Win32 COLORREF uses 0x00BBGGRR byte order (#101115 -> 0x00151110).
-_DARK_CAPTION_COLORREF = 0x00151110
-_DARK_TEXT_COLORREF = 0x00E8ECF0
-_DARK_BORDER_COLORREF = 0x002E2623
+# Win32 COLORREF uses 0x00BBGGRR byte order (#0B111B -> 0x001B110B).
+_DARK_CAPTION_COLORREF = 0x001B110B
+_DARK_TEXT_COLORREF = 0x00FFF3E8
+_DARK_BORDER_COLORREF = 0x00442D1E
 _SWP_FRAMECHANGED_FLAGS = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020
 
 logger = logging.getLogger("openace.desktop")
 
 
 def desktop_icon_svg_markup() -> str:
-    """Return the bundled clean-room OpenACE SVG for embedding in the local splash page."""
-    icon = Path(__file__).resolve().parent / "resources" / "icons" / "openace.svg"
-    try:
-        return icon.read_text(encoding="utf-8")
-    except OSError:
-        return (
-            '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" aria-hidden="true">'
-            '<rect x="3" y="3" width="58" height="58" rx="16" fill="#151923" stroke="#425071" stroke-width="2"/>'
-            '<path d="M15 39C20 27 23 21 27 21C32 21 34 34 39 34C44 34 45 26 50 26" fill="none" stroke="#6f96ff" stroke-width="5" stroke-linecap="round"/>'
-            '</svg>'
-        )
+    """Return the bundled BDF Studio SVG emblem for embedding in the local splash page."""
+    icons = Path(__file__).resolve().parent / "resources" / "icons"
+    for name in ("bdf-studio-icon.svg", "openace.svg"):
+        icon = icons / name
+        try:
+            return icon.read_text(encoding="utf-8")
+        except OSError:
+            continue
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" aria-hidden="true">'
+        '<rect x="3" y="3" width="58" height="58" rx="16" fill="#0B111B" stroke="#00C8FF" stroke-width="2"/>'
+        '</svg>'
+    )
 
 
 def _splash_page(
@@ -116,15 +118,15 @@ def _splash_page(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenACE Studio</title>
+<title>BDF Studio</title>
 <style>
 html, body {{
   margin: 0;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #101115;
-  color: #e8edf8;
+  background: #070b12;
+  color: #e8f3ff;
   font-family: "Inter", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
 }}
 .openace-splash {{
@@ -423,9 +425,13 @@ def _read_live_window_geometry(window: Any) -> dict[str, int]:
 
 
 def desktop_icon_path() -> Path | None:
-    """Return the best bundled OpenACE icon for the current desktop platform."""
+    """Return the best bundled BDF Studio icon for the current desktop platform."""
     icons = Path(__file__).resolve().parent / "resources" / "icons"
-    candidates = ("openace.ico", "openace.png") if os.name == "nt" else ("openace.png", "openace.ico")
+    candidates = (
+        ("bdf-studio-icon.ico", "bdf-studio-icon.png", "openace.ico", "openace.png")
+        if os.name == "nt"
+        else ("bdf-studio-icon.png", "bdf-studio-icon.ico", "openace.png", "openace.ico")
+    )
     for name in candidates:
         candidate = icons / name
         if candidate.exists():
@@ -1582,7 +1588,7 @@ class DesktopWindowManager:
             self._publish_windows()
 
     def set_title(self, title: str) -> dict[str, Any]:
-        clean = str(title or "OpenACE Studio").strip() or "OpenACE Studio"
+        clean = str(title or "BDF Studio").strip() or "BDF Studio"
         with self._lock:
             main_win = self._main_window
         if main_win is not None:
@@ -1676,7 +1682,7 @@ def _main_inner(args: argparse.Namespace, log_path: Path) -> int:
             min_height=680,
         )
         main_window = manager.create_window(
-            title="OpenACE Studio",
+            title="BDF Studio",
             html=initial_html,
             width=main_geometry["width"],
             height=main_geometry["height"],
@@ -1684,7 +1690,7 @@ def _main_inner(args: argparse.Namespace, log_path: Path) -> int:
             y=main_geometry["y"],
             maximized=main_geometry["maximized"],
             min_size=(1060, 680),
-            background_color="#101115",
+            background_color="#070b12",
         )
         manager.attach_main_window(main_window, initial_geometry=main_geometry)
         if startup_error is None and server_thread is not None:

@@ -13,44 +13,47 @@ const WINDOW_STATE_EVENT = 'openace:desktop-window-state'
 
 export function OpenAceMark({ size = 24, className = '' }: { size?: number; className?: string }) {
   const rawId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
-  const bgId = `oa-bg-${rawId}`
-  const waveId = `oa-wave-${rawId}`
+  const bgId = `bdf-bg-${rawId}`
+  const cyanId = `bdf-cyan-${rawId}`
   return (
     <svg
-      className={`openace-mark ${className}`.trim()}
+      className={`openace-mark bdf-studio-mark ${className}`.trim()}
       width={size}
       height={size}
-      viewBox="0 0 64 64"
+      viewBox="0 0 512 512"
       aria-hidden="true"
       focusable="false"
     >
       <defs>
-        <linearGradient id={bgId} x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#171a21" />
-          <stop offset="0.58" stopColor="#11141c" />
-          <stop offset="1" stopColor="#18224a" />
+        <linearGradient id={bgId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#132238" />
+          <stop offset="100%" stopColor="#070B12" />
         </linearGradient>
-        <linearGradient id={waveId} x1="14" y1="40" x2="51" y2="20" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#4f72ff" />
-          <stop offset="0.55" stopColor="#78a2ff" />
-          <stop offset="1" stopColor="#52e0c4" />
+        <linearGradient id={cyanId} gradientUnits="userSpaceOnUse" x1="254" y1="106" x2="382" y2="406">
+          <stop offset="0%" stopColor="#00F5FF" />
+          <stop offset="50%" stopColor="#00C8FF" />
+          <stop offset="100%" stopColor="#268BFF" />
         </linearGradient>
       </defs>
-      <rect x="2.5" y="2.5" width="59" height="59" rx="16" fill={`url(#${bgId})`} stroke="#425071" strokeWidth="2" />
-      <rect x="7" y="7" width="50" height="50" rx="12" fill="none" stroke="#ffffff" strokeOpacity="0.055" />
-      <path
-        d="M15 39.5C19.5 29 22.5 20.5 27 20.5C31.8 20.5 33.5 34 38.4 34C43 34 44.7 25.5 49.5 25.5"
-        fill="none"
-        stroke={`url(#${waveId})`}
-        strokeWidth="4.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M19 44.5H45" stroke="#e9efff" strokeOpacity="0.42" strokeWidth="2.4" strokeLinecap="round" />
-      <circle cx="47.5" cy="17.5" r="3.2" fill="#52e0c4" fillOpacity="0.92" />
+      <rect x="24" y="24" width="464" height="464" rx="108" fill={`url(#${bgId})`} stroke="#00C8FF" strokeOpacity="0.28" strokeWidth="6" />
+      <rect x="128" y="106" width="76" height="300" rx="16" fill="#080B10" stroke="#E8F3FF" strokeWidth="12" />
+      <line x1="128" y1="156" x2="204" y2="156" stroke="#E8F3FF" strokeWidth="7" />
+      <line x1="128" y1="206" x2="204" y2="206" stroke="#E8F3FF" strokeWidth="7" />
+      <line x1="128" y1="256" x2="204" y2="256" stroke="#E8F3FF" strokeWidth="7" />
+      <line x1="128" y1="306" x2="204" y2="306" stroke="#E8F3FF" strokeWidth="7" />
+      <line x1="128" y1="356" x2="204" y2="356" stroke="#E8F3FF" strokeWidth="7" />
+      <g fill="none" stroke={`url(#${cyanId})`} strokeWidth="14" strokeLinecap="butt" strokeLinejoin="round">
+        <path d="M 270 122 L 308 122 A 74 67 0 0 1 308 256 L 270 256" />
+        <path d="M 308 256 A 74 67 0 0 1 308 390 L 270 390" />
+        <circle cx="254" cy="122" r="18" />
+        <circle cx="254" cy="256" r="18" />
+        <circle cx="254" cy="390" r="18" />
+      </g>
     </svg>
   )
 }
+
+export const BdfStudioMark = OpenAceMark
 
 function WindowControlGlyph({ kind }: { kind: 'minimize' | 'maximize' | 'restore' | 'close' }) {
   return (

@@ -134,6 +134,10 @@ def _part_curves(track, tick_scale: float) -> list[dict[str, object]]:
         curve = _curve(auto.falsetto, lambda value: 100.0 - max(0.0, (max(0.0, min(1.0, value)) - 0.5) * 200.0), tick_scale)
         curve["abbr"] = "voic"
         curves.append(curve)
+    if getattr(auto, "gender", None):
+        curve = _curve(auto.gender, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 200.0, tick_scale)
+        curve["abbr"] = "genc"
+        curves.append(curve)
     return curves
 
 

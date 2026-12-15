@@ -57,18 +57,21 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
   for (const clip of (((track as any).vocal_clips || []) as any[]).filter(clip => !clip.disabled)) {
     const clipStart = Number(clip.start_ticks)
     const clipEnd = clipStart + Number(clip.duration_ticks)
-    for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'volume', 'pan']) {
+    for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender', 'volume', 'pan']) {
+      if (lane === 'gender' && !(automation.gender?.length) && !(((clip.automation || {})[lane])?.length)) continue
       automation[lane] = [
         ...(automation[lane] || []),
         ...(((clip.automation || {})[lane] || []) as any[]).filter(point => Number(point.ticks) >= clipStart && Number(point.ticks) < clipEnd),
       ]
     }
   }
-  for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'volume', 'pan']) {
+  for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender', 'volume', 'pan']) {
+    if (lane === 'gender' && !(automation.gender?.length)) continue
     automation[lane] = [...(automation[lane] || [])].sort((a: any, b: any) => Number(a.ticks) - Number(b.ticks))
   }
   delete automation.volume
   delete automation.pan
+  if (!automation.gender?.length) delete automation.gender
   for (const key of Object.keys(automation)) {
     automation[key] = (automation[key] || []).map((point: any) => {
       const copy = { ...point }
@@ -256,7 +259,7 @@ export function vocalClipRenderInputHash(project: Project, track: Track, clip: V
   const exactTempoPoints = expandedExactTempoMap(normalizedTempoPoints, tempoTickScale, start)
   if (!exactTempoPoints) return null
   const tempoPoints = exactTempoPoints
-  const lanes = ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy']
+  const lanes = ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender']
   const automation: any = { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] }
   for (const lane of lanes) {
     const legacyPoints = [...(((track.automation as any) || {})[lane] || [])]
@@ -264,10 +267,13 @@ export function vocalClipRenderInputHash(project: Project, track: Track, clip: V
     if (new Set(legacyTicks).size !== legacyTicks.length) return null
     const rawClipPoints = [...((((clip.automation as any) || {})[lane]) || [])]
       .filter((point: any) => Number(point.ticks) >= start && Number(point.ticks) < end)
-    automation[lane] = localizedEnvelopeSegment([
+    const merged = localizedEnvelopeSegment([
       ...legacyPoints.map((point: any) => ({ ...point })),
       ...rawClipPoints.map((point: any) => ({ ...point })),
     ], start, end).map((point: any) => ({ ...point, ticks: Math.trunc(Number(point.ticks)) * tempoTickScale }))
+    if (lane !== 'gender' || merged.length > 0) {
+      automation[lane] = merged
+    }
   }
   const localTrack: Track = {
     ...track,

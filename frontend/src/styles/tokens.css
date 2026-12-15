@@ -1,36 +1,37 @@
-/* OpenACE Clean-Room Design Tokens & Base Workstation Reset (Apache-2.0) */
+/* BDF Studio Clean-Room Design Tokens & Base Workstation Reset (Apache-2.0) */
 
 :root {
   color-scheme: dark;
 
-  /* 1. Neutral Velvet Carbon Elevation Ladder (ACE 2.0 Calm Commercial DAW) */
-  --oa-bg-void:          #0b0c0e;
-  --oa-bg-canvas:        #111214;
-  --oa-bg-row-alt:       #141518;
-  --oa-bg-surface:       #17181b;
-  --oa-bg-elevated:      #1e2024;
-  --oa-bg-control:       #26282e;
-  --oa-bg-control-hover: #2f323a;
-  --oa-bg-row-select:    rgba(82, 116, 255, 0.13);
+  /* 1. BDF Studio Midnight-Navy Elevation Ladder (harmonized with brand emblem) */
+  --oa-bg-void:          #070b12;
+  --oa-bg-canvas:        #0b111b;
+  --oa-bg-row-alt:       #0e1623;
+  --oa-bg-surface:       #111b2a;
+  --oa-bg-elevated:      #172336;
+  --oa-bg-control:       #1e2d44;
+  --oa-bg-control-hover: #263956;
+  --oa-bg-row-select:    rgba(0, 200, 255, 0.14);
 
   /* 2. Hairline Borders & Grid Lines */
-  --oa-border-subtle:    rgba(255, 255, 255, 0.06);
-  --oa-border-default:   rgba(255, 255, 255, 0.11);
-  --oa-border-strong:    rgba(255, 255, 255, 0.19);
+  --oa-border-subtle:    rgba(232, 243, 255, 0.07);
+  --oa-border-default:   rgba(232, 243, 255, 0.12);
+  --oa-border-strong:    rgba(232, 243, 255, 0.21);
 
-  /* 3. Text & Numeric Hierarchy */
-  --oa-text-primary:     #eceef2;
-  --oa-text-secondary:   #a8adb8;
-  --oa-text-muted:       #636773;
+  /* 3. Ice-White Text & Numeric Hierarchy */
+  --oa-text-primary:     #e8f3ff;
+  --oa-text-secondary:   #9fb7d0;
+  --oa-text-muted:       #5e7694;
   --oa-font-sans:        Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
   --oa-font-mono:        "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* 4. OpenACE Brand Accent & Semantic Status */
-  --oa-accent:           #5274ff;
-  --oa-accent-hover:     #6d8cff;
-  --oa-accent-active:    #3d5ef0;
-  --oa-accent-soft:      rgba(82, 116, 255, 0.16);
-  --oa-accent-border:    rgba(82, 116, 255, 0.50);
+  /* 4. BDF Studio Electric-Cyan Accent & Semantic Status */
+  --oa-accent:           #0099d6;
+  --oa-accent-hover:     #00c8ff;
+  --oa-accent-active:    #268bff;
+  --oa-accent-bright:    #00f5ff;
+  --oa-accent-soft:      rgba(0, 200, 255, 0.16);
+  --oa-accent-border:    rgba(0, 200, 255, 0.50);
   --oa-record:           #ef4444;
   --oa-record-soft:      rgba(239, 68, 68, 0.18);
   --oa-solo:             #f59e0b;

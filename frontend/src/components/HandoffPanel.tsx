@@ -262,7 +262,7 @@ function HandoffPanel(props: Props) {
   return (
     <section className="side-section handoff-panel" data-testid="handoff-panel">
       <div className="panel-title">{t('DAW Handoff')}</div>
-      <p className="handoff-intro">{t('Write explicit project/stem/clip packages to a bounded folder for another DAW. Watching only reports stable external audio; OpenACE never imports hotfolder audio automatically.')}</p>
+      <p className="handoff-intro">{t('Write explicit project, stem, or clip packages to a folder for another DAW. Watching reports stable external audio without automatic hotfolder import.')}</p>
 
       <label className="handoff-toggle-row">
         <input data-testid="handoff-enabled-toggle" type="checkbox" checked={Boolean(settings?.enabled)} disabled={busy === 'settings'} onChange={event => void toggleEnabled(event.target.checked)} />

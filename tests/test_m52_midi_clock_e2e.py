@@ -122,7 +122,7 @@ def test_m52_midi_clock_start_spp_tempo_correction_and_stop(tmp_path):
                 page.get_by_test_id("midi-clock-control").click()
                 page.wait_for_selector(".midi-clock-popover", timeout=4000)
                 assert "No MIDI inputs are currently visible" in page.locator(".midi-clock-popover").inner_text()
-                assert "normal OpenACE playback remains unaffected" in page.locator(".midi-clock-popover").inner_text()
+                assert "normal BDF Studio playback remains unaffected" in page.locator(".midi-clock-popover").inner_text()
                 page.evaluate("() => window.__connectFakeMidiInput()")
                 page.get_by_test_id("midi-clock-enabled-toggle").check()
                 page.get_by_test_id("midi-clock-input-select").select_option("fake-clock")

@@ -161,3 +161,72 @@ jobs:
         run: python -m pytest tests/test_windows_portability.py -v
       - name: Run full non-E2E test suite
         run: python -m pytest --ignore-glob=tests/*_e2e.py -o addopts="" -q --timeout=180 --durations=15
+
+  build-tauri-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+      - name: Build production frontend bundle
+        working-directory: frontend
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build
+      - name: Install full FFmpeg with librubberband and libass
+        shell: pwsh
+        run: |
+          choco install ffmpeg-full -y --no-progress
+      - name: Stage embedded Python, CPU deps, and portable FFmpeg
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/stage_tauri_windows_runtime.py
+      - name: Install Tauri CLI v2 and build NSIS installer
+        shell: pwsh
+        run: |
+          $cliDir = Join-Path $env:RUNNER_TEMP "tauri-cli"
+          New-Item -ItemType Directory -Force -Path $cliDir | Out-Null
+          npm --prefix $cliDir install --no-save @tauri-apps/cli@2
+          $tauriBin = Join-Path $cliDir "node_modules\.bin\tauri.cmd"
+          & $tauriBin build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package and verify BDFStudio-Setup-x64.exe
+        shell: pwsh
+        run: |
+          $nsisDir = "src-tauri\target\release\bundle\nsis"
+          $exe = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $exe) {
+            throw "NSIS installer executable not found in $nsisDir"
+          }
+          New-Item -ItemType Directory -Force -Path "dist_tauri" | Out-Null
+          $outExe = "dist_tauri\BDFStudio-Setup-x64.exe"
+          Copy-Item -Path $exe.FullName -Destination $outExe -Force
+          $size = (Get-Item $outExe).Length
+          if ($size -lt 10MB) {
+            throw "Built installer $outExe is unexpectedly small ($size bytes)"
+          }
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $outExe).Hash.ToLowerInvariant()
+          Set-Content -Path "dist_tauri\SHA256SUMS.txt" -Value "$hash  BDFStudio-Setup-x64.exe" -Encoding UTF8
+          Write-Host "Built $outExe ($size bytes, sha256=$hash)"
+      - name: Upload BDFStudio-Setup-x64.exe Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BDFStudio-Setup-x64-windows
+          path: |
+            dist_tauri/BDFStudio-Setup-x64.exe
+            dist_tauri/SHA256SUMS.txt
+          if-no-files-found: error

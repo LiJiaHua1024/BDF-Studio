@@ -48,7 +48,7 @@ class ProjectStore:
         safe = "".join(ch for ch in project_id if ch.isalnum() or ch in {"_", "-"})
         return self.root / f"{safe}.openace.json"
 
-    def create(self, title: str = "Untitled OpenACE Project") -> Project:
+    def create(self, title: str = "Untitled BDF Studio Project") -> Project:
         project = Project(title=title)
         project.add_track(Track(name="Lead Vocal", color="#7367ff"))
         self.save(project)

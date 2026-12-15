@@ -695,7 +695,7 @@ function TrackList(props: Props) {
             <Music2 size={13} aria-hidden="true" />
             <span>{t('+ MIDI')}</span>
           </button>
-          <button type="button" className="rail-menu-item" title={t('Create an open MIDI-DDSP AI instrument track (not ACE proprietary parity)')} onClick={() => { props.onAddTrack('ai_instrument'); setAddMenuOpen(false) }}>
+          <button type="button" className="rail-menu-item" title={t('Create an open MIDI-DDSP AI instrument track')} onClick={() => { props.onAddTrack('ai_instrument'); setAddMenuOpen(false) }}>
             <Sparkles size={13} aria-hidden="true" />
             <span>{t('+ AI')}</span>
           </button>
@@ -896,10 +896,10 @@ function TrackList(props: Props) {
           </div>
           {voiceLibraryError && <div className="error-text">{voiceLibraryError}</div>}
           {!voiceLibraryError && !visibleLibraryVoices.length && (
-            <div className="voice-library-empty">{normalizedVoiceQuery || voiceLanguageFilter !== 'all' || voiceQualityFilter !== 'all' ? t('No voices match the truthful local metadata filters.') : voiceLibraryTab === 'likes' ? t('No liked voices yet. Use the heart on a real voice card.') : voiceLibraryTab === 'recent' ? t('No recent voice use yet. Assign or place a voice in a project.') : voiceLibraryTab === 'premade' ? t('Bundled open demo references are missing; reinstall OpenACE resources.') : voiceLibraryTab === 'custom' ? t('No custom reference voices yet. Upload or trim one in the vocal inspector, then drag it onto the canvas.') : t('No voices available.')}</div>
+            <div className="voice-library-empty">{normalizedVoiceQuery || voiceLanguageFilter !== 'all' || voiceQualityFilter !== 'all' ? t('No voices match the truthful local metadata filters.') : voiceLibraryTab === 'likes' ? t('No liked voices yet. Use the heart on a real voice card.') : voiceLibraryTab === 'recent' ? t('No recent voice use yet. Assign or place a voice in a project.') : voiceLibraryTab === 'premade' ? t('Bundled open demo references are missing; reinstall BDF Studio resources.') : voiceLibraryTab === 'custom' ? t('No custom reference voices yet. Upload or trim one in the vocal inspector, then drag it onto the canvas.') : t('No voices available.')}</div>
           )}
           {visibleLibraryVoices.map(renderVoiceLibraryCard)}
-          <div className="voice-library-note">{t('Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas/lane for the same result, or onto a vocal track header to replace its voice. Likes/Recent are local usage metadata recorded only after real assignment or placement. Bundled entries are Apache-2.0 SoulX demo references, not ACE Studio proprietary premade voices. Cloned/community/blended/cloud sources and unavailable ACE singer attributes are absent and not faked.')}</div>
+          <div className="voice-library-note">{t('Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas or a vocal track header to assign. Likes and Recent track local usage after assignment; bundled presets use Apache-2.0 SoulX demo references.')}</div>
         </div>
       )}
       {menu && menuTrack && (
@@ -979,7 +979,7 @@ function TrackList(props: Props) {
                 <X size={13} aria-hidden="true" />
               </button>
             </div>
-            <p className="hint">{t('Creates editable humanized vocal tracks. ACE does not document exact count, panning, or random distributions; OpenACE uses deterministic ±50%/±75% pan placement as an explicit interpretation.')}</p>
+            <p className="hint">{t('Creates editable humanized vocal tracks with deterministic ±50% / ±75% stereo pan placement.')}</p>
             <div className="doubles-field">
               <span className="doubles-field-label">{t('Double tracks')}</span>
               <input aria-label={t('Double track count')} type="number" min="1" max="4" value={doublesCount} onChange={event => setDoublesCount(Math.max(1, Math.min(4, Number(event.target.value) || 1)))} />
@@ -992,7 +992,7 @@ function TrackList(props: Props) {
               <span className="doubles-field-label">{t('Variation')}</span>
               <DawCheckbox checked={doublesRandomPitch} onChange={setDoublesRandomPitch} label={t('Randomize user-drawn pitch')} />
             </div>
-            <p className="hint">{t('Humanizes note position/duration and consonant durations while preserving first-vowel anchors. VoiceMix randomization is not exposed because OpenACE has no upstream voice-blending interface.')}</p>
+            <p className="hint">{t('Humanizes note timing, duration, and consonant durations while preserving first-vowel anchors.')}</p>
             {doublesError && <div className="error-text">{doublesError}</div>}
             <div className="dialog-actions">
               <button type="button" disabled={doublesBusy} onClick={() => setDoublesTrackId(null)}>{t('Cancel')}</button>
@@ -1048,7 +1048,7 @@ function TrackList(props: Props) {
                 />
               </label>
             </div>
-            <p className="hint">{t('This is a deterministic OpenACE chord-scale writing aid, not a hidden ACE/AI arranger. Generated notes, lyrics, phonemes, timing, volume, and clips remain fully editable.')}</p>
+            <p className="hint">{t('Deterministic chord-scale writing aid. Generated notes, lyrics, phonemes, timing, volume, and clips remain fully editable.')}</p>
             {harmonyError && <div className="error-text">{harmonyError}</div>}
             <div className="dialog-actions">
               <button type="button" disabled={harmonyBusy} onClick={() => setHarmonyTrackId(null)}>{t('Cancel')}</button>
