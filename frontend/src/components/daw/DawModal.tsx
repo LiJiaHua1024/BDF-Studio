@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import type { ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { useI18n } from '../../i18n'
+import { isImeComposing } from '../../shortcuts'
 import { useDismissibleLayer } from '../../hooks/useDismissibleLayer'
 
 export interface DawModalProps {
@@ -38,6 +39,7 @@ export function DawModal(props: DawModalProps) {
         style={props.width ? { width: props.width } : undefined}
         onClick={event => event.stopPropagation()}
         onKeyDown={event => {
+          if (isImeComposing(event)) return
           if (event.key !== 'Escape') event.stopPropagation()
         }}
       >

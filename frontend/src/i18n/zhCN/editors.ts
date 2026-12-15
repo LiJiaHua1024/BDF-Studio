@@ -417,4 +417,5 @@ export const EDITORS_ZH_CN: Record<string, string> = {
   '{left}/{right} · {ms} ms (locked)': '{left}/{right} · {ms} ms（已锁定）',
   '{symbol} start · {ms} ms (locked)': '{symbol} 起点 · {ms} ms（已锁定）',
   '{symbol} end · {ms} ms (locked)': '{symbol} 终点 · {ms} ms（已锁定）',
+  'Enter lyrics; each CJK character maps to the next note, - extends the note, _ leaves a blank lyric': '输入整句歌词；每个汉字分配到下一个音符，- 表示延音，_ 表示空歌词',
 }

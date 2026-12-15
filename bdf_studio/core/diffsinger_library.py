@@ -112,8 +112,15 @@ def _extract_languages(config_dir: Path, root_dir: Path, cfg: dict[str, Any]) ->
                             langs.append(code)
             except (OSError, ValueError):
                 pass
-    # Also discover dsdict-<lang>.yaml / dsvariance or dsmain/dsdict-<lang>.yaml
-    for folder in (config_dir, root_dir):
+    # Also discover dsdict-<lang>.yaml in config_dir, dsdur, or vb_root
+    seen_folders: set[Path] = set()
+    for folder in (config_dir, config_dir / "dsdur", root_dir, root_dir / "dsdur"):
+        if not folder.is_dir():
+            continue
+        resolved_folder = folder.resolve()
+        if resolved_folder in seen_folders:
+            continue
+        seen_folders.add(resolved_folder)
         for p in sorted(folder.glob("dsdict*.yaml")):
             stem = p.stem.lower()
             if stem.startswith("dsdict-"):
@@ -404,7 +411,7 @@ class DiffSingerLibrary:
         display_name = str(char_meta.get("name") or vb_root.name).strip()
         if rel.parts and len(rel.parts) > 1:
             sub = config_dir.name
-            if sub.lower() not in {"dsmain", "main", "."} and sub.lower() not in display_name.lower():
+            if sub.lower() not in {"dsmain", "main", "configs", "."} and sub.lower() not in display_name.lower():
                 display_name = f"{display_name} ({sub})"
 
         acoustic_p = _resolve_relative_path(config_dir, cfg.get("acoustic"))
@@ -427,7 +434,14 @@ class DiffSingerLibrary:
         # Handle split subbank directories (dsdur/dsconfig.yaml, dspitch/dsconfig.yaml, dsvariance/dsconfig.yaml)
         module_configs: dict[str, dict[str, Any]] = {}
         for sub_name, attr in (("dsdur", "dur"), ("dsvariance", "variance"), ("dspitch", "pitch")):
-            sub_cfg_file = vb_root / sub_name / "dsconfig.yaml"
+            sub_cfg_file = next(
+                (
+                    cand
+                    for cand in (config_dir / sub_name / "dsconfig.yaml", vb_root / sub_name / "dsconfig.yaml")
+                    if cand.is_file()
+                ),
+                vb_root / sub_name / "dsconfig.yaml",
+            )
             if sub_cfg_file.is_file():
                 try:
                     sub_cfg = _read_yaml_file(sub_cfg_file)
@@ -465,16 +479,22 @@ class DiffSingerLibrary:
         bundled_vocoder_id: str | None = None
         voc_ref = str(cfg.get("vocoder") or "").strip()
         if voc_ref:
-            # Resolve relative to config_dir (inside vb_root or voicebanks_dir)
-            voc_candidate = _resolve_relative_path(config_dir, voc_ref)
-            if voc_candidate is None and (config_dir / voc_ref).exists():
-                voc_candidate = (config_dir / voc_ref).resolve()
-            if voc_candidate is not None and voc_candidate.is_dir():
+            # Resolve relative to config_dir (inside vb_root or voicebanks_dir), or bundled dsvocoder/
+            voc_candidates: list[Path | None] = [
+                _resolve_relative_path(config_dir, voc_ref),
+                (config_dir / voc_ref).resolve() if (config_dir / voc_ref).exists() else None,
+                config_dir / "dsvocoder",
+                vb_root / "dsvocoder",
+            ]
+            for voc_candidate in voc_candidates:
+                if voc_candidate is None or not voc_candidate.is_dir():
+                    continue
                 voc_cfg = voc_candidate / "vocoder.yaml"
                 if voc_cfg.is_file():
                     info = self._parse_vocoder_config(voc_cfg, self.voicebanks_dir, source="bundled")
                     if info and info.ready:
                         bundled_vocoder_id = info.id
+                        break
 
         speakers, speaker_emb_paths = _extract_speakers(config_dir, cfg)
         languages = _extract_languages(config_dir, vb_root, cfg)
@@ -593,7 +613,8 @@ class DiffSingerLibrary:
                 ok, _ = is_vocoder_compatible(voicebank, bundled)
                 if ok:
                     return bundled
-        for voc in vocoders:
+        ordered = [v for v in vocoders if v.source == "standalone"] + [v for v in vocoders if v.source != "standalone"]
+        for voc in ordered:
             ok, _ = is_vocoder_compatible(voicebank, voc)
             if ok:
                 return voc

@@ -207,14 +207,286 @@ def _load_phonemes_table(path: Path) -> dict[str, int]:
     return {line.strip(): idx for idx, line in enumerate(lines) if line.strip()}
 
 
+_DEFAULT_EAGER_MAX_BYTES = 256 * 1024
+_YAML_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+
+
 def _load_yaml_str_mode(path: Path) -> dict[str, Any]:
     # BaseLoader prevents PyYAML 1.1 from turning unquoted 'no'/'on' into booleans
     raw = path.read_text(encoding="utf-8")
-    loaded = yaml.load(raw, Loader=yaml.BaseLoader)
+    loaded = yaml.load(raw, Loader=_YAML_LOADER)
     return dict(loaded) if isinstance(loaded, dict) else {}
 
 
+def _parse_scalar_value(raw: str) -> str | None:
+    text = raw.strip()
+    if not text:
+        return ""
+    if text[0] in "{[&*|!>%":
+        return None
+    if text[0] == "'":
+        end = text.rfind("'")
+        if end <= 0:
+            return None
+        tail = text[end + 1 :].strip()
+        if tail and not tail.startswith("#"):
+            return None
+        return text[1:end].replace("''", "'")
+    if text[0] == '"':
+        end = text.rfind('"')
+        if end <= 0:
+            return None
+        tail = text[end + 1 :].strip()
+        if tail and not tail.startswith("#"):
+            return None
+        inner = text[1:end]
+        if "\\" not in inner:
+            return inner
+        try:
+            decoded = json.loads(text[: end + 1])
+            return str(decoded)
+        except ValueError:
+            return None
+    comment_idx = text.find(" #")
+    if comment_idx >= 0:
+        text = text[:comment_idx].strip()
+    if text in {"null", "Null", "NULL", "~"}:
+        return ""
+    if any(ch in text for ch in ("{", "[", "&", "*")):
+        return None
+    return text
+
+
+def _split_yaml_kv(text: str) -> tuple[str, str] | None:
+    idx = text.find(":")
+    if idx <= 0:
+        return None
+    key = text[:idx].strip().strip("'\"")
+    rest = text[idx + 1 :].strip()
+    if not key or not all(ch.isalnum() or ch in "_-" for ch in key):
+        return None
+    return key, rest
+
+
+def _merge_dsdict_fast(resources: DsPhonemeResources, lang_key: str, dsdict_path: Path) -> bool:
+    """Stream-parse standard OpenUtau block-YAML dsdict files with low memory overhead."""
+    phoneme_to_id = resources.phoneme_to_id
+    sym_types: dict[str, str] = {}
+    new_entries: list[tuple[str, list[str]]] = []
+    new_reps: list[tuple[str, str]] = []
+
+    section: str | None = None
+    cur_sym: str | None = None
+    cur_type: str | None = None
+    cur_grapheme: str | None = None
+    cur_phones: list[str] | None = None
+    in_phonemes = False
+    entry_indent = -1
+    phonemes_indent = -1
+    cur_from: str | None = None
+    cur_to: str | None = None
+
+    def _flush_symbol() -> None:
+        nonlocal cur_sym, cur_type
+        if cur_sym and cur_type:
+            sym_types.setdefault(cur_sym, cur_type.lower())
+        cur_sym = None
+        cur_type = None
+
+    def _flush_entry() -> None:
+        nonlocal cur_grapheme, cur_phones, in_phonemes, phonemes_indent
+        if cur_grapheme and cur_phones:
+            if all(p in phoneme_to_id for p in cur_phones):
+                new_entries.append((cur_grapheme, cur_phones))
+        cur_grapheme = None
+        cur_phones = None
+        in_phonemes = False
+        phonemes_indent = -1
+
+    def _flush_rep() -> None:
+        nonlocal cur_from, cur_to
+        if cur_from and cur_to:
+            new_reps.append((cur_from, cur_to))
+        cur_from = None
+        cur_to = None
+
+    def _flush_all() -> None:
+        _flush_symbol()
+        _flush_entry()
+        _flush_rep()
+
+    with dsdict_path.open("r", encoding="utf-8", errors="strict") as handle:
+        for raw_line in handle:
+            line = raw_line.rstrip("\r\n")
+            stripped = line.lstrip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            indent = len(line) - len(stripped)
+            if stripped.startswith(("---", "...", "%", "<<:")) or stripped[0] in "{[&*|!>":
+                return False
+            if stripped.startswith("- ") and stripped[2:].lstrip()[:1] in "{[&*|!>":
+                return False
+
+            if indent == 0 and not stripped.startswith("-"):
+                kv = _split_yaml_kv(stripped)
+                if kv is None:
+                    return False
+                top_key, top_rest = kv
+                if top_rest and not top_rest.startswith("#"):
+                    return False
+                if top_key in {"symbols", "entries", "replacements"}:
+                    _flush_all()
+                    section = top_key
+                    entry_indent = -1
+                    continue
+                return False
+
+            if section is None:
+                return False
+
+            if section == "symbols":
+                if stripped.startswith("- "):
+                    _flush_symbol()
+                    item_rest = stripped[2:].strip()
+                    if not item_rest:
+                        continue
+                    kv = _split_yaml_kv(item_rest)
+                    if kv is None:
+                        return False
+                    k, v = kv
+                    val = _parse_scalar_value(v)
+                    if val is None:
+                        return False
+                    if k == "symbol":
+                        cur_sym = val
+                    elif k == "type":
+                        cur_type = val
+                elif stripped == "-":
+                    _flush_symbol()
+                else:
+                    kv = _split_yaml_kv(stripped)
+                    if kv is None:
+                        return False
+                    k, v = kv
+                    val = _parse_scalar_value(v)
+                    if val is None:
+                        return False
+                    if k == "symbol":
+                        cur_sym = val
+                    elif k == "type":
+                        cur_type = val
+                continue
+
+            if section == "entries":
+                is_seq_item = stripped.startswith("- ") or stripped == "-"
+                if is_seq_item:
+                    item_rest = stripped[2:].strip() if stripped.startswith("- ") else ""
+                    item_kv = _split_yaml_kv(item_rest) if item_rest else None
+                    is_new_entry = (
+                        entry_indent < 0
+                        or indent <= entry_indent
+                        or (item_kv is not None and item_kv[0] in {"grapheme", "phonemes"})
+                    )
+                    if is_new_entry and not (in_phonemes and indent > phonemes_indent):
+                        _flush_entry()
+                        if entry_indent < 0:
+                            entry_indent = indent
+                        if item_kv is not None:
+                            k, v = item_kv
+                            if k == "grapheme":
+                                val = _parse_scalar_value(v)
+                                if val is None:
+                                    return False
+                                cur_grapheme = val
+                            elif k == "phonemes":
+                                if v and not v.startswith("#"):
+                                    return False
+                                cur_phones = []
+                                in_phonemes = True
+                                phonemes_indent = indent
+                            elif _parse_scalar_value(v) is None:
+                                return False
+                        continue
+                    if in_phonemes:
+                        if not item_rest or item_rest.startswith("#"):
+                            continue
+                        val = _parse_scalar_value(item_rest)
+                        if val is None:
+                            return False
+                        if cur_phones is not None and val:
+                            cur_phones.append(val)
+                        continue
+                    return False
+
+                kv = _split_yaml_kv(stripped)
+                if kv is None:
+                    return False
+                k, v = kv
+                if k == "grapheme":
+                    in_phonemes = False
+                    val = _parse_scalar_value(v)
+                    if val is None:
+                        return False
+                    cur_grapheme = val
+                elif k == "phonemes":
+                    if v and not v.startswith("#"):
+                        return False
+                    cur_phones = []
+                    in_phonemes = True
+                    phonemes_indent = indent
+                else:
+                    in_phonemes = False
+                    if _parse_scalar_value(v) is None:
+                        return False
+                continue
+
+            if section == "replacements":
+                if stripped.startswith("- ") or stripped == "-":
+                    _flush_rep()
+                    item_rest = stripped[2:].strip() if stripped.startswith("- ") else ""
+                    if not item_rest:
+                        continue
+                    kv = _split_yaml_kv(item_rest)
+                    if kv is None:
+                        return False
+                    k, v = kv
+                    val = _parse_scalar_value(v)
+                    if val is None:
+                        return False
+                    if k == "from":
+                        cur_from = val
+                    elif k == "to":
+                        cur_to = val
+                else:
+                    kv = _split_yaml_kv(stripped)
+                    if kv is None:
+                        return False
+                    k, v = kv
+                    val = _parse_scalar_value(v)
+                    if val is None:
+                        return False
+                    if k == "from":
+                        cur_from = val
+                    elif k == "to":
+                        cur_to = val
+                continue
+
+    _flush_all()
+    for sym, stype in sym_types.items():
+        resources.symbol_types.setdefault(sym, stype)
+    entries = resources.entries_by_lang.setdefault(lang_key, {})
+    for key, valid in new_entries:
+        entries.setdefault(key, valid)
+        entries.setdefault(key.lower(), valid)
+    reps = resources.replacements_by_lang.setdefault(lang_key, {})
+    for frm, to in new_reps:
+        reps[frm] = to
+    return True
+
+
 def _merge_dsdict(resources: DsPhonemeResources, lang_key: str, dsdict_path: Path) -> None:
+    if _merge_dsdict_fast(resources, lang_key, dsdict_path):
+        return
     data = _load_yaml_str_mode(dsdict_path)
     for item in data.get("symbols") or []:
         if isinstance(item, dict):
@@ -300,7 +572,25 @@ def load_voicebank_phoneme_resources(voicebank: DiffSingerVoicebank, phonemes_pa
     )
     resources.symbol_types["SP"] = "vowel"
     resources.symbol_types["AP"] = "vowel"
-    resources.ensure_language_loaded("default")
+    has_specific_langs = any(k != "default" for k in pending)
+    if not has_specific_langs:
+        resources.ensure_language_loaded("default")
+    else:
+        deferred_default: list[Path] = []
+        for p in pending.get("default", ()):
+            try:
+                size = p.stat().st_size
+            except OSError:
+                size = 0
+            if size <= _DEFAULT_EAGER_MAX_BYTES:
+                _merge_dsdict(resources, "default", p)
+            else:
+                deferred_default.append(p)
+        if deferred_default:
+            pending["default"] = deferred_default
+        else:
+            pending.pop("default", None)
+            resources._loaded_langs.add("default")
 
     with _RESOURCES_LOCK:
         existing = _RESOURCES_CACHE.get(cache_key)
@@ -312,7 +602,10 @@ def load_voicebank_phoneme_resources(voicebank: DiffSingerVoicebank, phonemes_pa
 
 def _resolve_mandarin_char(char: str, resources: DsPhonemeResources) -> list[str]:
     resources.ensure_language_loaded("zh")
-    entries = resources.entries_by_lang.get("zh") or resources.entries_by_lang.get("default") or {}
+    entries = resources.entries_by_lang.get("zh") or {}
+    if not entries:
+        resources.ensure_language_loaded("default")
+        entries = resources.entries_by_lang.get("default") or {}
     if char in entries:
         return list(entries[char])
     pinyin = lazy_pinyin(char, style=Style.NORMAL, errors=lambda _: [])
@@ -321,6 +614,8 @@ def _resolve_mandarin_char(char: str, resources: DsPhonemeResources) -> list[str
     syl = pinyin[0].lower().replace("u:", "v").replace("ü", "v")
     if syl in entries:
         return list(entries[syl])
+    if f"zh/{syl}" in entries:
+        return list(entries[f"zh/{syl}"])
     # Fallback via OpenACE Mandarin split -> normalize against zh/ prefix
     from bdf_studio.core.phonemes import mandarin_tokens
     resolved: list[str] = []
@@ -335,7 +630,10 @@ def _resolve_mandarin_char(char: str, resources: DsPhonemeResources) -> list[str
 
 def _resolve_japanese_text(text: str, resources: DsPhonemeResources) -> list[str]:
     resources.ensure_language_loaded("ja")
-    entries = resources.entries_by_lang.get("ja") or resources.entries_by_lang.get("default") or {}
+    entries = resources.entries_by_lang.get("ja") or {}
+    if not entries:
+        resources.ensure_language_loaded("default")
+        entries = resources.entries_by_lang.get("default") or {}
     cleaned = text.strip()
     if cleaned in entries:
         return list(entries[cleaned])
@@ -363,7 +661,10 @@ def _resolve_japanese_text(text: str, resources: DsPhonemeResources) -> list[str
 
 def _resolve_english_word(word: str, resources: DsPhonemeResources) -> list[str]:
     resources.ensure_language_loaded("en")
-    entries = resources.entries_by_lang.get("en") or resources.entries_by_lang.get("default") or {}
+    entries = resources.entries_by_lang.get("en") or {}
+    if not entries:
+        resources.ensure_language_loaded("default")
+        entries = resources.entries_by_lang.get("default") or {}
     cleaned = re.sub(r"^[^A-Za-z']+|[^A-Za-z']+$", "", word).lower()
     if not cleaned:
         return []

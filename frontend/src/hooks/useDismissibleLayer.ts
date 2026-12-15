@@ -83,7 +83,13 @@ function onDocumentPointerDown(event: PointerEvent): void {
   layer.onClose('pointer')
 }
 
+function isImeComposingEvent(event: KeyboardEvent): boolean {
+  const legacyKeyCode = (event as KeyboardEvent & { keyCode?: number }).keyCode
+  return Boolean(event.isComposing || event.key === 'Process' || legacyKeyCode === 229)
+}
+
 function onWindowKeyDown(event: KeyboardEvent): void {
+  if (isImeComposingEvent(event)) return
   if (event.key !== 'Escape' || event.defaultPrevented) return
   const layer = topmostLayer()
   if (!layer) return

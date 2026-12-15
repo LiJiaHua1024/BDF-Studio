@@ -15,6 +15,7 @@ import type { StudioDrawerTab } from './StudioDock'
 import SystemDiagnosticsPanel from './SystemDiagnosticsPanel'
 import HandoffPanel from './HandoffPanel'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, revealDesktopPath, saveDesktopFileDialog } from '../desktopBridge'
+import { isImeComposing } from '../shortcuts'
 
 interface Props {
   project: Project
@@ -1914,11 +1915,15 @@ function RenderPanel(props: Props) {
               const configuredEngine = props.track!.vocal_engine || 'auto'
               const effectiveLang = (props.track!.diffsinger_language || props.track!.language || 'zh').toLowerCase()
               const readyVbs = dsVoicebanks.filter(vb => vb.ready)
+              const soulxInstalled = Boolean(props.diagnostics?.fixture_mode || props.diagnostics?.models?.find(m => m.id === 'soulx_singer')?.status === 'ready')
+              const diffsingerReadyForAuto = Boolean(readyVbs.length > 0 && dsVocoders.length > 0) || Boolean(props.diagnostics?.diffsinger?.ready)
               const effectiveEngine = configuredEngine === 'diffsinger'
                 ? 'diffsinger'
                 : configuredEngine === 'soulx'
                   ? 'soulx'
-                  : (props.track!.diffsinger_voicebank_id || (['ja', 'jp', 'japanese'].includes(effectiveLang) && readyVbs.length > 0))
+                  : (props.track!.diffsinger_voicebank_id
+                      || (['ja', 'jp', 'japanese'].includes(effectiveLang) && readyVbs.length > 0)
+                      || (props.diagnostics && !soulxInstalled && diffsingerReadyForAuto))
                     ? 'diffsinger'
                     : 'soulx'
               const selectedVb = dsVoicebanks.find(vb => vb.id === (props.track!.diffsinger_voicebank_id || ''))
@@ -2147,7 +2152,8 @@ function RenderPanel(props: Props) {
                           label={t('Mirror')}
                         />
                       </div>
-                      {dsCatalog.filter(item => item.category === 'diffsinger_voicebank' || !item.installed).slice(0, 3).map(item => {
+                      <div className="ds-catalog-list">
+                      {dsCatalog.filter(item => item.category === 'diffsinger_voicebank' || !item.installed).map(item => {
                         const jobState = item.job?.state || 'idle'
                         const active = jobState === 'downloading' || jobState === 'verifying' || jobState === 'installing' || dsBusy === `catalog:${item.id}`
                         const mb = Math.max(1, Math.round(item.size_bytes / (1024 * 1024)))
@@ -2174,6 +2180,7 @@ function RenderPanel(props: Props) {
                           </div>
                         )
                       })}
+                      </div>
                     </div>
                   )}
                   {dsNotice && <div className="batch-lyric-warning">{dsNotice}</div>}
@@ -2390,7 +2397,7 @@ function RenderPanel(props: Props) {
                           defaultValue={note.lyric}
                           placeholder={t('missing')}
                           onBlur={event => commitLyric(note, event.target.value)}
-                          onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur() }}
+                          onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') (event.target as HTMLInputElement).blur() }}
                         />
                         <span className="lyric-phonemes">{note.phonemes.map(item => item.symbol).join(' ')}</span>
                       </div>
@@ -2416,7 +2423,7 @@ function RenderPanel(props: Props) {
               <div className="clip-lyrics-list">
                 {clip.transcribed_lyrics!.map((word, index) => (
                   <div className="clip-lyric-row" key={`${clip.id}:${index}:${word.text}:${word.start}:${word.end}`}>
-                    <input className="clip-lyric-text" defaultValue={word.text} onBlur={event => updateClipLyric(clip.id, index, { text: event.target.value.trim() })} onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur() }} />
+                    <input className="clip-lyric-text" defaultValue={word.text} onBlur={event => updateClipLyric(clip.id, index, { text: event.target.value.trim() })} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') (event.target as HTMLInputElement).blur() }} />
                     <input className="clip-lyric-time" type="number" step="0.01" min="0" defaultValue={word.start} onBlur={event => updateClipLyric(clip.id, index, { start: Number(event.target.value) })} />
                     <input className="clip-lyric-time" type="number" step="0.01" min="0" defaultValue={word.end} onBlur={event => updateClipLyric(clip.id, index, { end: Number(event.target.value) })} />
                     <button title={t('Add word after')} onClick={() => addClipLyric(clip.id, index)}><Plus size={11} aria-hidden="true" /></button>

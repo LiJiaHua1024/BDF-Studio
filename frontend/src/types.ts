@@ -875,6 +875,14 @@ export interface RuntimeDiagnostics {
     detail: string
   }
   models: RuntimeModelStatus[]
+  diffsinger?: {
+    ready: boolean
+    voicebanks_count: number
+    vocoders_count: number
+    voicebanks: { id: string; name: string; languages: string[]; ready: boolean }[]
+    vocoders: { id: string; name: string; source: string; ready: boolean }[]
+    error?: string
+  }
   setup_commands: {
     official: string
     china_mirror: string

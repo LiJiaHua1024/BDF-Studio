@@ -6,7 +6,7 @@ import { barTicks as musicalBarTicks, isBeatStart, isMeasureStart, tickDurationS
 import { zoomTimelineAt } from '../timelineZoom'
 import { vocalAutomationTargetForLane } from '../vocalAutomation'
 import { DawKnob, DawSelect, DawSlider } from './daw'
-import { matchesShortcut } from '../shortcuts'
+import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
 
 const KEY_WIDTH = 64
 
@@ -909,6 +909,7 @@ function AutomationLane(props: Props) {
 
   useEffect(() => {
     const onCopyKey = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
       if (!matchesShortcut(event, 'arrangement.copy')) return

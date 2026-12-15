@@ -3,7 +3,7 @@ import { useI18n } from '../i18n'
 import { barForTick, normalizedSignatureMap, signatureAtBar, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import type { Project, TimelineState } from '../types'
-import { matchesShortcut } from '../shortcuts'
+import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
 
 const HEIGHT = 42
 const LABEL_WIDTH = 64
@@ -182,6 +182,7 @@ export default function SignatureLane(props: Props) {
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (selectedBar === null) return
@@ -314,8 +315,9 @@ export default function SignatureLane(props: Props) {
             value={editing.numerator}
             onChange={event => setEditing({ ...editing, numerator: event.target.value })}
             onKeyDown={event => {
+              if (isImeComposing(event)) return
               if (event.key === 'Enter') commitEditing()
-              if (event.key === 'Escape') { setEditing(null); setEditError('') }
+              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditing(null); setEditError('') }
             }}
             onBlur={event => {
               if (!(event.relatedTarget as HTMLElement | null)?.closest('.signature-editor')) commitEditing()
@@ -331,8 +333,9 @@ export default function SignatureLane(props: Props) {
             value={editing.denominator}
             onChange={event => setEditing({ ...editing, denominator: event.target.value })}
             onKeyDown={event => {
+              if (isImeComposing(event)) return
               if (event.key === 'Enter') commitEditing()
-              if (event.key === 'Escape') { setEditing(null); setEditError('') }
+              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditing(null); setEditError('') }
             }}
             onBlur={event => {
               if (!(event.relatedTarget as HTMLElement | null)?.closest('.signature-editor')) commitEditing()

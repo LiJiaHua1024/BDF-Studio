@@ -431,6 +431,7 @@ export const SHELL_ZH_CN: Record<string, string> = {
   // Out-of-the-box setup nudge, live guide preview & render alerts
   'Live melody preview active · Install AI Vocal to sing': '已启用实时旋律试听 · 安装 AI 人声引擎后即可真人唱出',
   'AI vocal engine is not installed yet. You can draw notes and listen to the live melody preview right away, or install SoulX-Singer in one click.': '本机尚未安装 AI 人声引擎。你现在画音符按空格即可先听旋律试听，或点下方按钮一键安装 AI 唱腔。',
+  'AI vocal engine is not installed yet. Draw notes to hear the live melody preview right away, or install an open DiffSinger voicebank (CPU/GPU) or SoulX-Singer in one click.': '本机尚未安装 AI 人声引擎。你现在画音符按空格即可先听旋律试听，或点下方按钮一键安装开源 DiffSinger 声库（CPU/GPU 通用）或 SoulX-Singer。',
   'Use Preview': '先用试听',
   'Rendering AI…': 'AI 合成中…',
   'Rendering AI… {percent}%': 'AI 合成中… {percent}%',
@@ -447,6 +448,7 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Open Setup': '打开环境安装',
   'Dismiss': '关闭提示',
   'Vocal render requires the SoulX-Singer AI engine. Open Setup to install it in one click.': '渲染 AI 人声需要先安装 SoulX-Singer 引擎。请在「环境」面板一键安装。',
+  'Vocal render requires an installed DiffSinger voicebank + vocoder (CPU/GPU) or SoulX-Singer GPU engine. Open Setup to install in one click.': '渲染 AI 人声需要先安装 DiffSinger 声库与声码器（CPU/GPU 通用）或 SoulX-Singer GPU 引擎。请在「环境」面板一键安装。',
   'AI vocal engine not installed — click "Install AI Vocal" to install without leaving the app.': '尚未安装 AI 人声引擎 — 点击「一键安装 AI 人声」即可图形化安装，无需命令行。',
   'ACE-Step BGM/music engine is not installed — install the Full AI Suite in Setup.': '尚未安装 ACE-Step 伴奏/音乐引擎 — 请在「环境」面板安装完整 AI 套件。',
   'FFmpeg is missing — audio/vocal rendering needs FFmpeg installed.': '缺少 FFmpeg — 音视频与人声处理需要先安装 FFmpeg。',

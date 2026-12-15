@@ -36,7 +36,7 @@ import { frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
 import { beginMidiClockTransport, clockReferenceTicks, correctiveMidiClockSeek, createMidiClockState, midiClockStatusSnapshot, observeMidiClockPulse, resetMidiClockTransport, songPositionTicks, stopMidiClockTransport, type MidiClockStatusSnapshot } from './midiClock'
 import { createStudioSyncChannel, desktopSessionToken, isDesktopWebView, openSubWindow, parseSubWindowParams, resolveDesktopClose, shouldSuppressDesktopShortcut, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
 import { FIRST_RUN_WELCOME_DISMISSED_KEY, isBlankDefaultProject, shouldShowFirstRunTemplateWizard, builtinTemplateName } from './welcomeTemplates'
-import { formatChord, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from './shortcuts'
+import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from './shortcuts'
 import { useShortcutVersion } from './shortcutHooks'
 import { MASTER_OUTPUT_TARGET, activeSends, busTopology, planRoutingLatency, routingEdgeKey, routingOutputTarget } from './routing'
 
@@ -961,7 +961,12 @@ export default function App() {
   useEffect(() => {
     if (!renderAlert) return
     const onEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setRenderAlert(null)
+      if (isImeComposing(event) || event.defaultPrevented) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setRenderAlert(null)
+      }
     }
     window.addEventListener('keydown', onEscape)
     return () => window.removeEventListener('keydown', onEscape)
@@ -970,9 +975,12 @@ export default function App() {
   useEffect(() => {
     if (!studioDrawerTab) return
     const onEscape = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || event.defaultPrevented) return
       if (event.key !== 'Escape') return
       const target = event.target as HTMLElement | null
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable || target.closest('[role="dialog"]'))) return
+      event.preventDefault()
+      event.stopPropagation()
       setStudioDrawerTab(null)
     }
     window.addEventListener('keydown', onEscape)
@@ -1000,7 +1008,14 @@ export default function App() {
   }, [studioDrawerTab, drawerPinned])
   useEffect(() => {
     if (!voicePlacement) return
-    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') setVoicePlacement(null) }
+    const cancel = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || event.defaultPrevented) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setVoicePlacement(null)
+      }
+    }
     window.addEventListener('keydown', cancel)
     return () => window.removeEventListener('keydown', cancel)
   }, [voicePlacement])
@@ -1436,6 +1451,9 @@ export default function App() {
     source.addEventListener('voice_library', () => {
       api.listVoices().then(setDefaultVoices).catch(() => {})
     })
+    source.addEventListener('diffsinger_library', () => {
+      api.systemDiagnostics().then(setDiagnostics).catch(() => {})
+    })
     source.addEventListener('handoff', event => {
       try {
         const data = JSON.parse((event as MessageEvent).data)
@@ -1621,7 +1639,9 @@ export default function App() {
     prevInstallStatusRef.current = nextStatus
   }, [installState?.status])
 
-  const vocalEngineReady = Boolean(diagnostics?.fixture_mode || diagnostics?.models?.find(m => m.id === 'soulx_singer')?.status === 'ready')
+  const soulxReady = Boolean(diagnostics?.models?.find(m => m.id === 'soulx_singer')?.status === 'ready')
+  const diffsingerReady = Boolean(diagnostics?.diffsinger?.ready)
+  const vocalEngineReady = Boolean(diagnostics?.fixture_mode || soulxReady || diffsingerReady)
   const effectiveAutoRender = autoRenderPref === 'on' || (autoRenderPref === 'auto' && Boolean(diagnostics && !diagnostics.fixture_mode))
 
   const handleAutoRenderChange = useCallback((enabled: boolean) => {
@@ -1647,7 +1667,7 @@ export default function App() {
     if (diagnostics && !vocalEngineReady) {
       setStudioDrawerTab('system')
       setRenderAlert({
-        message: t('Vocal render requires the SoulX-Singer AI engine. Open Setup to install it in one click.'),
+        message: t('Vocal render requires an installed DiffSinger voicebank + vocoder (CPU/GPU) or SoulX-Singer GPU engine. Open Setup to install in one click.'),
         actionKind: 'install_vocal',
       })
       return null
@@ -4023,7 +4043,7 @@ export default function App() {
       return Boolean(target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (editableTarget(event) || isShortcutCaptureEvent(event)) return
+      if (isImeComposing(event) || editableTarget(event) || isShortcutCaptureEvent(event)) return
       const key = event.key.toLowerCase()
       if (matchesShortcut(event, 'transport.virtual-keyboard')) {
         event.preventDefault()
@@ -4241,6 +4261,7 @@ export default function App() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement
       const isUndoGesture = matchesShortcut(event, 'edit.undo')
       const isRedoGesture = matchesShortcut(event, 'edit.redo')
@@ -5077,7 +5098,7 @@ export default function App() {
             <Sparkles size={14} aria-hidden="true" />
             <strong>{t('Live melody preview active · Install AI Vocal to sing')}</strong>
           </div>
-          <p>{t('AI vocal engine is not installed yet. You can draw notes and listen to the live melody preview right away, or install SoulX-Singer in one click.')}</p>
+          <p>{t('AI vocal engine is not installed yet. Draw notes to hear the live melody preview right away, or install an open DiffSinger voicebank (CPU/GPU) or SoulX-Singer in one click.')}</p>
           <div className="oa-setup-nudge-actions">
             <button
               type="button"

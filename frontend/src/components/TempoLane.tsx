@@ -6,7 +6,7 @@ import type { Project, TimelineState } from '../types'
 import { gridStepTicks, snapTicksToStep } from '../types'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { DawSelect, PitchCurveIcon } from './daw'
-import { matchesShortcut } from '../shortcuts'
+import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
 
 const HEIGHT = 42
 const LABEL_WIDTH = 64
@@ -582,6 +582,7 @@ export default function TempoLane(props: Props) {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
       const key = event.key.toLowerCase()
@@ -627,8 +628,8 @@ export default function TempoLane(props: Props) {
       </div>
       {rangeOpen && (
         <div ref={rangePopoverRef} className="tempo-range-popover">
-          <label>{t('Min')}<input key={`min-${minimum}`} aria-label={t('Tempo display minimum')} type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={minimum} onBlur={event => writeDisplayLimit('tempo_display_min', Number(event.target.value))} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
-          <label>{t('Max')}<input key={`max-${maximum}`} aria-label={t('Tempo display maximum')} type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={maximum} onBlur={event => writeDisplayLimit('tempo_display_max', Number(event.target.value))} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
+          <label>{t('Min')}<input key={`min-${minimum}`} aria-label={t('Tempo display minimum')} type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={minimum} onBlur={event => writeDisplayLimit('tempo_display_min', Number(event.target.value))} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
+          <label>{t('Max')}<input key={`max-${maximum}`} aria-label={t('Tempo display maximum')} type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={maximum} onBlur={event => writeDisplayLimit('tempo_display_max', Number(event.target.value))} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
           <button onClick={resetDisplayLimits}>{t('Auto')}</button>
         </div>
       )}

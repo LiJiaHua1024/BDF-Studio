@@ -7,6 +7,7 @@ import LoudnessMeter from './LoudnessMeter'
 import { api } from '../api'
 import { tr, useI18n } from '../i18n'
 import { DawKnob, DawSelect, DawSlider } from './daw'
+import { isImeComposing } from '../shortcuts'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { MASTER_OUTPUT_TARGET, activeSends, routingOutputTarget, routingPatchCreatesCycle } from '../routing'
 
@@ -633,7 +634,7 @@ function FxLibraryModal(props: {
               <article className="fx-library-card chain" key={chain.id} data-chain-id={chain.id}>
                 {renamingId === chain.id ? (
                   <div className="fx-chain-rename">
-                    <input aria-label={t('Rename FX chain')} value={renameValue} onChange={event => setRenameValue(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { props.onRenameChain(chain, renameValue); setRenamingId(null) } if (event.key === 'Escape') { event.stopPropagation(); setRenamingId(null) } }} autoFocus />
+                    <input aria-label={t('Rename FX chain')} value={renameValue} onChange={event => setRenameValue(event.target.value)} onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter') { props.onRenameChain(chain, renameValue); setRenamingId(null) } if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRenamingId(null) } }} autoFocus />
                     <button onClick={() => { props.onRenameChain(chain, renameValue); setRenamingId(null) }}>{t('Save')}</button>
                     <button onClick={() => setRenamingId(null)}>{t('Cancel')}</button>
                   </div>
@@ -1480,7 +1481,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
               value={saveChainDraft.name}
               disabled={saveChainDraft.saving}
               onChange={event => setSaveChainDraft({ ...saveChainDraft, name: event.target.value, error: '' })}
-              onKeyDown={event => { if (event.key === 'Enter') saveSelectedChain(); if (event.key === 'Escape' && !saveChainDraft.saving) setSaveChainDraft(null) }}
+              onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter') saveSelectedChain(); if (event.key === 'Escape' && !saveChainDraft.saving) { event.preventDefault(); event.stopPropagation(); setSaveChainDraft(null) } }}
               autoFocus
             />
             {saveChainDraft.error && <div className="fx-library-error">{saveChainDraft.error}</div>}
@@ -1701,6 +1702,7 @@ function BusNameEditor(props: { bus: BusTrack; onPatchBus?(busId: string, patch:
         commit()
       }}
       onKeyDown={event => {
+        if (isImeComposing(event)) return
         if (event.key === 'Enter') {
           event.preventDefault()
           event.currentTarget.blur()

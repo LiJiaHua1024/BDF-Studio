@@ -1,6 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect } from 'react'
 import { useI18n } from '../i18n'
+import { isImeComposing } from '../shortcuts'
 import type { BuiltinProjectTemplate } from '../types'
 import { builtinTemplateDescription, builtinTemplateName } from '../welcomeTemplates'
 import { BdfStudioMark } from './DesktopWindowChrome'
@@ -22,7 +23,12 @@ export default function FirstRunWelcomeCard(props: Props) {
   useEffect(() => {
     if (!props.open) return
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') props.onDismiss()
+      if (isImeComposing(event) || event.defaultPrevented) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        props.onDismiss()
+      }
     }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)

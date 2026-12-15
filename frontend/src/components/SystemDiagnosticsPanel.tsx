@@ -67,6 +67,9 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [soundfontsInfo, setSoundfontsInfo] = useState<{ fluidsynth: any; catalog: import('../types').OpenCatalogItem[] } | null>(null)
   const [sfBusy, setSfBusy] = useState('')
   const [sfError, setSfError] = useState('')
+  const [dsCatalog, setDsCatalog] = useState<import('../types').OpenCatalogItem[]>([])
+  const [dsBusy, setDsBusy] = useState('')
+  const [dsError, setDsError] = useState('')
   const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => {
     const saved = window.localStorage.getItem('openace.chinaMirror')
     if (saved === '1') return true
@@ -74,6 +77,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     return locale === 'zh-CN'
   })
   const logRef = useRef<HTMLPreElement | null>(null)
+  const pollTimersRef = useRef<number[]>([])
   const prevInstallStatusRef = useRef<string | undefined>(undefined)
   const updateCheckGenerationRef = useRef(0)
   const updateCheckActiveRef = useRef(true)
@@ -90,12 +94,18 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       void api.flashStatus().then(setFlashStatus).catch(() => {})
       void api.soulxWorkerStatus().then(setSoulxWorker).catch(() => {})
       void api.listSystemSoundFonts().then(setSoundfontsInfo).catch(() => {})
+      void api.listDiffSingerCatalog?.().then(res => setDsCatalog(res.items || [])).catch(() => {})
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setLoading(false)
     }
   }, [props.onDiagnosticsUpdated])
+
+  useEffect(() => () => {
+    for (const id of pollTimersRef.current) window.clearInterval(id)
+    pollTimersRef.current = []
+  }, [])
 
   const handleInstallSoundFont = async (itemId: string) => {
     setSfBusy(itemId)
@@ -114,9 +124,41 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           }
         }).catch(() => {})
       }, 900)
+      pollTimersRef.current.push(poll)
     } catch (err) {
       setSfError(err instanceof Error ? err.message : String(err))
       setSfBusy('')
+    }
+  }
+
+  const handleInstallDiffSinger = async (itemId: string) => {
+    setDsBusy(itemId)
+    setDsError('')
+    try {
+      await api.installDiffSingerCatalogItem({
+        item_id: itemId,
+        use_mirror: useChinaMirror,
+        include_recommended_vocoder: true,
+        wait: false,
+      })
+      const poll = window.setInterval(() => {
+        api.listDiffSingerCatalog().then(res => {
+          const items = res.items || []
+          setDsCatalog(items)
+          const entry = items.find(item => item.id === itemId)
+          const running = entry?.job?.state === 'downloading' || entry?.job?.state === 'verifying' || entry?.job?.state === 'installing'
+          if (!running) {
+            window.clearInterval(poll)
+            setDsBusy('')
+            if (entry?.job?.error) setDsError(entry.job.error)
+            else if (entry?.installed) void refresh()
+          }
+        }).catch(() => {})
+      }, 900)
+      pollTimersRef.current.push(poll)
+    } catch (err) {
+      setDsError(err instanceof Error ? err.message : String(err))
+      setDsBusy('')
     }
   }
 
@@ -307,7 +349,9 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       ]
     : []
 
-  const vocalReady = Boolean(data?.models.find(m => m.id === 'soulx_singer')?.status === 'ready')
+  const soulxReady = Boolean(data?.models.find(m => m.id === 'soulx_singer')?.status === 'ready')
+  const diffsingerReady = Boolean(data?.diffsinger?.ready)
+  const vocalReady = Boolean(soulxReady || diffsingerReady)
   const musicReady = Boolean(data?.models.find(m => m.id === 'acestep_15')?.status === 'ready')
   const installRunning = effectiveInstall?.status === 'running'
   const installPercent = Math.round((effectiveInstall?.progress || 0) * 100)
@@ -595,6 +639,64 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           <div className="sys-diag-section">
             <div className="sys-diag-section-title">
               <Zap size={12} aria-hidden="true" />
+              <span>{t('Open DiffSinger Voicebanks (CPU / GPU Ready)')}</span>
+            </div>
+            <div className="sys-diag-model-list">
+              <div className="sys-diag-model-row">
+                <div className="sys-diag-model-top">
+                  <span className="sys-diag-model-name">
+                    <span className={`sys-diag-dot ${diffsingerReady ? 'is-ok' : 'is-warn'}`} aria-hidden="true" />
+                    {t('DiffSinger ONNX SVS')}
+                  </span>
+                  <span className={`sys-diag-status-chip ${diffsingerReady ? 'is-ready' : 'is-partial'}`}>
+                    {diffsingerReady ? t('Ready') : t('Install Voicebank')}
+                  </span>
+                </div>
+                <div className="sys-diag-sub">
+                  {diffsingerReady
+                    ? t('{banks} voicebank(s) · {vocoders} vocoder(s) ready for CPU/GPU vocal synthesis.', {
+                        banks: data.diffsinger?.voicebanks_count ?? 0,
+                        vocoders: data.diffsinger?.vocoders_count ?? 0,
+                      })
+                    : t('One-click install an open DiffSinger voicebank (and recommended vocoder) to synthesize vocals immediately on CPU or GPU.')}
+                </div>
+              </div>
+              {dsError && <div className="error-banner">{dsError}</div>}
+              {dsCatalog.filter(item => item.category === 'diffsinger_voicebank').map(item => {
+                const running = dsBusy === item.id || item.job?.state === 'downloading' || item.job?.state === 'verifying' || item.job?.state === 'installing'
+                const mb = Math.max(1, Math.round(item.size_bytes / (1024 * 1024)))
+                return (
+                  <div key={item.id} className="sys-diag-model-row">
+                    <div className="sys-diag-model-top">
+                      <span className="sys-diag-model-name">
+                        {locale === 'zh-CN' ? item.name_zh : item.name} ({mb} MB)
+                      </span>
+                      <div className="sys-diag-inline-actions">
+                        <span className="sys-diag-sub">{item.license}</span>
+                        {item.installed ? (
+                          <span className="sys-diag-status-chip is-ready">{t('Installed')}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="sys-diag-copy-btn"
+                            disabled={running}
+                            onClick={() => void handleInstallDiffSinger(item.id)}
+                          >
+                            {running ? `${Math.round((item.job?.progress || 0.05) * 100)}%` : t('One-Click Install')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="sys-diag-sub">{locale === 'zh-CN' ? (item.notes_zh || item.notes) : item.notes}</div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="sys-diag-section">
+            <div className="sys-diag-section-title">
+              <Zap size={12} aria-hidden="true" />
               <span>{t('GM SoundFonts & MIDI Preview')}</span>
             </div>
             <div className="sys-diag-model-list">
@@ -781,7 +883,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                   <span>{t('Vocal, Music, MIDI & Desktop Attribution')}</span>
                 </div>
                 <div className="sys-diag-sub">
-                  {t('SoulX-Singer (Apache-2.0) · OpenUtau & DiffSinger ONNX / NSF-HiFiGAN (MIT) · CHiAKi DiffSinger Voicebank (CC0-1.0) · ACE-Step 1.5 & ACE Music v1 Flash (Apache-2.0) · MIDI-DDSP (Apache-2.0) · FluidSynth (LGPL-2.1) & GeneralUser GS / FluidR3_GM · Demucs (MIT) · ONNX Runtime & Tauri v2 (MIT / Apache-2.0).')}
+                  {t('SoulX-Singer (Apache-2.0) · OpenUtau & DiffSinger ONNX / NSF-HiFiGAN (MIT) · CHiAKi DiffSinger (CHiAKi Terms) · Qixuan v2.7.0 · Keiro Revenant (LUNAI Project) · Nishiren DS · CHiAKi Vocoder (Apache-2.0) · OpenVPI NSF-HiFiGAN (CC BY-NC-SA 4.0) · ACE-Step 1.5 & ACE Music v1 Flash (Apache-2.0) · MIDI-DDSP (Apache-2.0) · FluidSynth (LGPL-2.1) & GeneralUser GS / FluidR3_GM · Demucs (MIT) · ONNX Runtime & Tauri v2 (MIT / Apache-2.0).')}
                 </div>
               </div>
             </div>

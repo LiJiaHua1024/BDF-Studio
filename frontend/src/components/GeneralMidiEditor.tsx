@@ -9,7 +9,7 @@ import { SCALE_ROOT_NAMES, scalePitchClasses, validScaleType } from '../scales'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import { tr, useI18n } from '../i18n'
-import { formatChord, matchesShortcut, shortcutBindings } from '../shortcuts'
+import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import AuditionKeyToggle from './AuditionKeyToggle'
@@ -1658,6 +1658,7 @@ export default function GeneralMidiEditor(props: Props) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
       const mod = event.ctrlKey || event.metaKey
@@ -1810,6 +1811,7 @@ export default function GeneralMidiEditor(props: Props) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || !clip) return
       if (matchesShortcut(event, 'midi.split-clip')) {

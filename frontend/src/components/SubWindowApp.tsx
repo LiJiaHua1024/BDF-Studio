@@ -23,7 +23,7 @@ import type {
   Track,
 } from '../types'
 import { videoTrack } from '../video'
-import { matchesShortcut } from '../shortcuts'
+import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
 import MixerPanel from './MixerPanel'
 import { DesktopWindowBrand, DesktopWindowControls } from './DesktopWindowChrome'
 import SystemDiagnosticsPanel from './SystemDiagnosticsPanel'
@@ -366,6 +366,7 @@ export default function SubWindowApp(props: Props) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
