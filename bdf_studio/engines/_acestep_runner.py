@@ -14,22 +14,80 @@ BASE_MODEL_TASKS = frozenset({"lego", "extract", "complete"})
 _VALID_ACESTEP_DTYPES = frozenset({"float32", "float16", "bfloat16"})
 
 
-def resolve_runner_cuda_dtype(device: str) -> str | None:
+def resolve_runner_cuda_dtype(device: str, requested_precision: str | None = None) -> str | None:
     """Resolve an explicit or pre-Ampere-safe CUDA dtype inside the ACE-Step subprocess."""
+    norm_device = str(device or "").strip().lower()
+    if norm_device == "cpu":
+        os.environ["ACESTEP_DTYPE"] = "float32"
+        return "float32"
+
     raw = str(os.environ.get("ACESTEP_DTYPE") or "").strip().lower()
     if raw in _VALID_ACESTEP_DTYPES:
         return raw
-    if device not in {"auto", "cuda"}:
+    if norm_device not in {"auto", "cuda"}:
         return None
+
+    pref_raw = str(
+        requested_precision
+        if requested_precision is not None
+        else (
+            os.environ.get("BDF_STUDIO_ACESTEP_PRECISION")
+            or os.environ.get("OPENACE_ACESTEP_PRECISION")
+            or ""
+        )
+    ).strip().lower()
+    pref_map = {
+        "fp32": "float32",
+        "float32": "float32",
+        "fp16": "float16",
+        "float16": "float16",
+        "bf16": "bfloat16",
+        "bfloat16": "bfloat16",
+    }
+    pref = pref_map.get(pref_raw)
+
     try:
         import torch
 
-        if torch.cuda.is_available() and torch.cuda.get_device_capability(0)[0] < 8:
-            os.environ["ACESTEP_DTYPE"] = "float32"
-            return "float32"
+        cuda_ok = bool(torch.cuda.is_available())
+        sm_major = int(torch.cuda.get_device_capability(0)[0]) if cuda_ok else None
     except Exception:
-        return None
+        cuda_ok = False
+        sm_major = None
+
+    if pref == "float32":
+        os.environ["ACESTEP_DTYPE"] = "float32"
+        return "float32"
+    if pref == "float16":
+        resolved = "float16" if cuda_ok else "float32"
+        os.environ["ACESTEP_DTYPE"] = resolved
+        return resolved
+    if pref == "bfloat16":
+        resolved = "bfloat16" if (cuda_ok and sm_major is not None and sm_major >= 8) else "float32"
+        os.environ["ACESTEP_DTYPE"] = resolved
+        return resolved
+
+    if cuda_ok and sm_major is not None and sm_major < 8:
+        os.environ["ACESTEP_DTYPE"] = "float32"
+        return "float32"
     return None
+
+
+def validate_generated_audio(path: Path, *, silent_threshold: float = 1e-6) -> None:
+    """Reject missing, empty, non-finite, or silent all-zero ACE-Step output WAVs."""
+    import numpy as np
+    import soundfile as sf
+
+    if not path.exists():
+        raise RuntimeError(f"ACE-Step output file missing: {path}")
+    try:
+        data, _ = sf.read(str(path), always_2d=True)
+    except Exception as exc:
+        raise RuntimeError(f"ACE-Step produced unreadable audio file {path.name}: {exc}") from exc
+    if data.size == 0 or not np.isfinite(data).all():
+        raise RuntimeError(f"ACE-Step generated non-finite or empty audio samples in {path.name}")
+    if float(np.max(np.abs(data))) <= silent_threshold:
+        raise RuntimeError(f"ACE-Step generated silent audio samples in {path.name}")
 
 
 def enforce_handler_dtype(
@@ -162,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     available = list(dit_handler.get_available_acestep_v15_models() or [])
     model_config = resolve_model_config_path(task_type, available, cfg.get("config_path"))
     device = str(cfg.get("device") or "auto")
-    forced_dtype = resolve_runner_cuda_dtype(device)
+    forced_dtype = resolve_runner_cuda_dtype(device, cfg.get("precision"))
     enforce_handler_dtype(dit_handler, forced_dtype, cast_modules=False)
     if cfg.get("use_flash_attention") is not None:
         use_flash_attention = bool(cfg["use_flash_attention"])
@@ -225,10 +283,22 @@ def main(argv: list[str] | None = None) -> int:
         print(error, file=sys.stderr)
         return 1
 
+    produced_paths: list[Path] = []
     for audio in getattr(result, "audios", None) or []:
         path = audio.get("path") if isinstance(audio, dict) else getattr(audio, "path", None)
         if path:
-            print(f"Generated: {path}")
+            produced_paths.append(Path(str(path)))
+    if not produced_paths:
+        print("ACE-Step generation succeeded without producing audio files", file=sys.stderr)
+        return 1
+    try:
+        for audio_path in produced_paths:
+            validate_generated_audio(audio_path)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    for audio_path in produced_paths:
+        print(f"Generated: {audio_path}")
     return 0
 
 

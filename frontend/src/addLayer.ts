@@ -9,6 +9,8 @@ export interface AddLayerCandidateGroup {
   jobs: RenderJob[]
 }
 
+export const ADD_LAYER_MAX_CONTEXT_SECONDS = 600
+
 export interface AddLayerFormInput {
   layerType: AddLayerType
   customInstrument: string
@@ -16,6 +18,7 @@ export interface AddLayerFormInput {
   lyrics: string
   selectionStart: number
   selectionEnd: number
+  useFullProjectContext?: boolean
 }
 
 export function layerTypeLabelKey(layerType: string): string {
@@ -57,13 +60,20 @@ export function formatAddLayerSeconds(seconds: number): string {
   return `${text}s`
 }
 
-export function addLayerSelectionValid(start: number, end: number): boolean {
+export function addLayerSelectionValid(start: number, end: number, useFullProjectContext = true): boolean {
   const seconds = end - start
-  return Number.isFinite(start) && Number.isFinite(end) && start >= 0 && seconds >= 1 && seconds <= 120
+  return (
+    Number.isFinite(start)
+    && Number.isFinite(end)
+    && start >= 0
+    && seconds >= 1
+    && seconds <= 120
+    && (!useFullProjectContext || end <= ADD_LAYER_MAX_CONTEXT_SECONDS)
+  )
 }
 
 export function validateAddLayerForm(input: AddLayerFormInput): string {
-  if (!addLayerSelectionValid(input.selectionStart, input.selectionEnd)) return 'Create an arrangement time selection of 1–120 seconds before generating a layer.'
+  if (!addLayerSelectionValid(input.selectionStart, input.selectionEnd, input.useFullProjectContext ?? true)) return 'Create an arrangement time selection of 1–120 seconds before generating a layer.'
   const caption = input.caption.trim()
   if (!caption) return 'Enter a short style description for the layer.'
   if (caption.length > 512) return 'Style description must be at most 512 characters.'

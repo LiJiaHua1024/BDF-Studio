@@ -12,7 +12,6 @@ import importlib
 import json
 import math
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -574,8 +573,8 @@ def _sanitized_scan_descriptor(raw: Any, expected_path: str | Path) -> dict[str,
 
 
 def _run_inspection_worker(command: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
-    if os.name != "posix":
-        return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    from bdf_studio.engines.processes import popen_kwargs, terminate_process_tree
+
     process = subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
@@ -583,17 +582,28 @@ def _run_inspection_worker(command: list[str], timeout: float) -> subprocess.Com
         text=True,
         encoding="utf-8",
         errors="replace",
-        start_new_session=True,
+        **popen_kwargs(),
     )
     try:
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        terminate_process_tree(process)
         try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError):
+            process.communicate(timeout=0.5)
+        except Exception:
             pass
-        process.kill()
-        process.communicate()
+        for stream_name in ("stdin", "stdout", "stderr"):
+            stream = getattr(process, stream_name, None)
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+        if process.poll() is None:
+            try:
+                process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                pass
         raise
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
@@ -847,11 +857,7 @@ def process_external_plugin_effect(effect, data: np.ndarray, sample_rate: int, *
         raise PluginHostError("external plugin effect is missing its settings snapshot")
     if settings.kind != "effect":
         raise PluginHostError(f"external plugin {settings.name} is not an audio effect; instrument inserts are not supported in M5.1")
-    host = _import_host_module()
-    if host is None:
-        raise PluginHostUnavailableError(
-            f"cannot render external plugin {settings.name}: optional pedalboard host is not installed; run {INSTALL_HINT}"
-        )
+    host = _require_host_module()
     plugin_path = Path(settings.path).expanduser()
     if not plugin_path.exists():
         raise PluginHostError(f"external plugin file is missing: {plugin_path}")

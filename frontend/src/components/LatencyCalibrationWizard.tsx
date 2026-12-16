@@ -74,7 +74,9 @@ export default function LatencyCalibrationWizard(props: Props) {
     runRef.current += 1
     cleanupRef.current?.()
     cleanupRef.current = null
+    startedAtRef.current = 0
     setProgress(0)
+    setPhase('prepare')
   }
 
   const close = () => {
@@ -89,13 +91,21 @@ export default function LatencyCalibrationWizard(props: Props) {
   }, [])
 
   useEffect(() => {
-    if (phase !== 'measuring') return
+    if (props.open) return
+    cancelMeasurement()
+    setError('')
+    setMeasurement(null)
+    setApplied(false)
+  }, [props.open])
+
+  useEffect(() => {
+    if (!props.open || phase !== 'measuring') return
     const timer = window.setInterval(() => {
       if (!startedAtRef.current) return
       setProgress(Math.min(96, ((performance.now() - startedAtRef.current) / (LATENCY_CALIBRATION_CAPTURE_SECONDS * 1000)) * 100))
     }, 100)
     return () => window.clearInterval(timer)
-  }, [phase])
+  }, [phase, props.open])
 
   async function startMeasurement() {
     setError('')

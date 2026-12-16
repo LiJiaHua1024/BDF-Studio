@@ -75,6 +75,10 @@ def apply_loop_ready_crossfade(audio: np.ndarray, sample_rate: int, loop_frames:
     total_loop = int(loop_frames)
     fade = loop_crossfade_frames(crossfade_ms, int(sample_rate), total_loop)
     required = total_loop + fade
+    # Allow a 1-frame rounding mismatch when extended duration was rounded independently from loop_frames + fade.
+    if samples.shape[0] == required - 1 and fade > 1:
+        fade -= 1
+        required = total_loop + fade
     if samples.shape[0] < required:
         raise ValueError("loop-ready crossfade requires generated audio longer than the loop by one crossfade length")
     t = np.linspace(0.0, math.pi / 2.0, fade, dtype=np.float32)

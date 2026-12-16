@@ -7,6 +7,7 @@ claimed.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -65,62 +66,84 @@ def validate_instrument_preset_fields(name: str, tags: list[str] | None, offset_
     return {"name": name, "tags": clean_tags, "offset_ms": offset_ms, "spread": spread, "layers": clean_layers}
 
 
+_ROOT_LOCK_GUARD = threading.Lock()
+_ROOT_LOCKS: dict[Path, threading.RLock] = {}
+
+
+def _lock_for_root(root: Path) -> threading.RLock:
+    resolved = Path(root).resolve(strict=False)
+    with _ROOT_LOCK_GUARD:
+        lock = _ROOT_LOCKS.get(resolved)
+        if lock is None:
+            lock = threading.RLock()
+            _ROOT_LOCKS[resolved] = lock
+        return lock
+
+
 class InstrumentLibrary:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.presets_path = self.root / "instrument_unison_presets.json"
+        self._lock = _lock_for_root(self.root)
 
     def _load(self) -> list[InstrumentUnisonPreset]:
-        if not self.presets_path.exists():
-            return []
-        try:
-            return [InstrumentUnisonPreset.model_validate(item) for item in json.loads(read_text_shared(self.presets_path, encoding="utf-8"))]
-        except Exception:
-            return []
+        with self._lock:
+            if not self.presets_path.exists():
+                return []
+            try:
+                return [InstrumentUnisonPreset.model_validate(item) for item in json.loads(read_text_shared(self.presets_path, encoding="utf-8"))]
+            except Exception:
+                return []
 
     def _save(self, presets: list[InstrumentUnisonPreset]) -> None:
-        atomic_write_text(
-            self.presets_path,
-            json.dumps([preset.model_dump(mode="json") for preset in presets], ensure_ascii=False, indent=2),
-        )
+        with self._lock:
+            atomic_write_text(
+                self.presets_path,
+                json.dumps([preset.model_dump(mode="json") for preset in presets], ensure_ascii=False, indent=2),
+            )
 
     def list_presets(self) -> list[InstrumentUnisonPreset]:
-        return sorted(self._load(), key=lambda preset: preset.updated_at, reverse=True)
+        with self._lock:
+            return sorted(self._load(), key=lambda preset: preset.updated_at, reverse=True)
 
     def get_preset(self, preset_id: str) -> InstrumentUnisonPreset:
-        for preset in self._load():
-            if preset.id == preset_id:
-                return preset
+        with self._lock:
+            for preset in self._load():
+                if preset.id == preset_id:
+                    return preset
         raise KeyError(f"instrument unison preset not found: {preset_id}")
 
     def save_preset(self, name: str, tags: list[str] | None, offset_ms: float, spread: float, layers: list[dict]) -> InstrumentUnisonPreset:
         fields = validate_instrument_preset_fields(name, tags, offset_ms, spread, layers)
         now = time.time()
         preset = InstrumentUnisonPreset(id=new_id("instrumentunisonpreset"), created_at=now, updated_at=now, **fields)
-        presets = self._load()
-        presets.append(preset)
-        self._save(presets)
-        return preset
+        with self._lock:
+            presets = self._load()
+            presets.append(preset)
+            self._save(presets)
+            return preset
 
     def update_preset(self, preset_id: str, name: str | None = None, tags: list[str] | None = None) -> InstrumentUnisonPreset:
-        presets = self._load()
-        for index, preset in enumerate(presets):
-            if preset.id != preset_id:
-                continue
-            candidate = preset.model_copy(update={"name": preset.name if name is None else name, "tags": preset.tags if tags is None else tags, "updated_at": time.time()})
-            fields = validate_instrument_preset_fields(candidate.name, candidate.tags, candidate.offset_ms, candidate.spread, [layer.model_dump(mode="json") for layer in candidate.layers])
-            candidate = candidate.model_copy(update=fields)
-            presets[index] = candidate
-            self._save(presets)
-            return candidate
+        with self._lock:
+            presets = self._load()
+            for index, preset in enumerate(presets):
+                if preset.id != preset_id:
+                    continue
+                candidate = preset.model_copy(update={"name": preset.name if name is None else name, "tags": preset.tags if tags is None else tags, "updated_at": time.time()})
+                fields = validate_instrument_preset_fields(candidate.name, candidate.tags, candidate.offset_ms, candidate.spread, [layer.model_dump(mode="json") for layer in candidate.layers])
+                candidate = candidate.model_copy(update=fields)
+                presets[index] = candidate
+                self._save(presets)
+                return candidate
         raise KeyError(f"instrument unison preset not found: {preset_id}")
 
     def delete_preset(self, preset_id: str) -> InstrumentUnisonPreset:
-        presets = self._load()
-        for index, preset in enumerate(presets):
-            if preset.id == preset_id:
-                presets.pop(index)
-                self._save(presets)
-                return preset
+        with self._lock:
+            presets = self._load()
+            for index, preset in enumerate(presets):
+                if preset.id == preset_id:
+                    presets.pop(index)
+                    self._save(presets)
+                    return preset
         raise KeyError(f"instrument unison preset not found: {preset_id}")

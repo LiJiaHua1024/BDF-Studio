@@ -132,6 +132,8 @@ export default function TempoLane(props: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number; tick: number } | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const [hoverHandleTick, setHoverHandleTick] = useState<number | null>(null)
+  const [tempoNotice, setTempoNotice] = useState('')
+  const [tickDraft, setTickDraft] = useState('')
   useDismissibleLayer(rangeOpen, () => setRangeOpen(false), [rangeToggleRef, rangePopoverRef])
   useDismissibleLayer(Boolean(menu), () => setMenu(null), menuRef)
   const ppq = props.project.ppq
@@ -512,6 +514,11 @@ export default function TempoLane(props: Props) {
     ? { ticks: 0, bpm: props.project.bpm, curve: 'step' as CurveKind, curve_mid_bpm: null }
     : sortedPositivePoints(props.project).find(point => point.ticks === selectedTick) || null
 
+  useEffect(() => {
+    setTickDraft(selectedPoint ? String(selectedPoint.ticks) : '')
+    setTempoNotice('')
+  }, [selectedPoint?.ticks])
+
   function copySelectedPoints() {
     if (!positiveSelectedPoints.length) return
     const baseTick = positiveSelectedPoints[0].ticks
@@ -522,8 +529,18 @@ export default function TempoLane(props: Props) {
   function pasteCopiedPoints() {
     const clipboard = clipboardRef.current
     if (!clipboard.length) return
+    const existingTicks = new Set(sortedPositivePoints(props.project).map(point => point.ticks))
     const baseTargetTick = Math.max(minimumPointStep, snap(props.playheadTicks))
-    const pasted = clipboard.map(item => ({ ticks: Math.max(minimumPointStep, baseTargetTick + item.deltaTicks), bpm: clampBpm(item.bpm), curve: item.curve, curve_mid_bpm: item.curveMid ?? null }))
+    let shift = 0
+    while (clipboard.some(item => existingTicks.has(Math.max(minimumPointStep, baseTargetTick + item.deltaTicks) + shift))) {
+      shift += 1
+    }
+    const pasted = clipboard.map(item => ({
+      ticks: Math.max(minimumPointStep, baseTargetTick + item.deltaTicks) + shift,
+      bpm: clampBpm(item.bpm),
+      curve: item.curve,
+      curve_mid_bpm: item.curveMid ?? null,
+    }))
     const pastedTicks = pasted.map(point => point.ticks)
     props.updateProject(project => {
       const next = sortedPositivePoints(project).filter(point => !pastedTicks.includes(point.ticks))
@@ -532,6 +549,7 @@ export default function TempoLane(props: Props) {
     }, false)
     setSelectedTicks(pastedTicks)
     selectionAnchorRef.current = pastedTicks[pastedTicks.length - 1] ?? null
+    setTempoNotice(shift > 0 ? t('Offset pasted tempo points by +{ticks}t to avoid overwriting existing points', { ticks: shift }) : '')
   }
 
   function editSelectedCurve(curve: CurveKind) {
@@ -544,7 +562,16 @@ export default function TempoLane(props: Props) {
   function editSelected(ticks: number, bpm: number) {
     if (!selectedPoint) return
     const originalTick = selectedPoint.ticks
-    const nextTick = Math.max(minimumPointStep, snap(ticks))
+    const nextTick = originalTick === 0 ? 0 : Math.max(minimumPointStep, snap(ticks))
+    if (originalTick !== 0 && nextTick !== originalTick) {
+      const collision = sortedPositivePoints(props.project).some(point => point.ticks === nextTick)
+      if (collision) {
+        setTempoNotice(t('A tempo point already exists at tick {tick}; choose a different tick', { tick: nextTick }))
+        setTickDraft(String(originalTick))
+        return
+      }
+    }
+    setTempoNotice('')
     props.updateProject(project => {
       if (selectedPoint.ticks === 0) project.bpm = clampBpm(bpm)
       else upsertPoint(project, selectedPoint.ticks, nextTick, clampBpm(bpm), selectedPoint.curve, selectedPoint.curve_mid_bpm ?? null)
@@ -552,6 +579,7 @@ export default function TempoLane(props: Props) {
     if (originalTick !== 0) {
       setSelectedTicks(current => current.map(tick => tick === originalTick ? nextTick : tick))
       selectionAnchorRef.current = nextTick
+      setTickDraft(String(nextTick))
     }
   }
 
@@ -650,7 +678,17 @@ export default function TempoLane(props: Props) {
       )}
       {selectedPoint && (
         <div className={`tempo-editor ${editorOnLeft ? 'left' : ''}`}>
-          <label>{t('Tick')}<input type="number" min={selectedPoint.ticks === 0 ? 0 : minimumPointStep} step={minimumPointStep} value={selectedPoint.ticks} disabled={selectedPoint.ticks === 0} onChange={event => editSelected(Number(event.target.value) || selectedPoint.ticks, selectedPoint.bpm)} /></label>
+          <label>{t('Tick')}<input type="number" min={selectedPoint.ticks === 0 ? 0 : minimumPointStep} step={minimumPointStep} value={selectedPoint.ticks === 0 ? 0 : tickDraft} disabled={selectedPoint.ticks === 0} onChange={event => { setTickDraft(event.target.value); setTempoNotice('') }} onBlur={() => {
+            if (!selectedPoint || selectedPoint.ticks === 0) return
+            const parsed = Number(tickDraft.trim())
+            if (!tickDraft.trim() || !Number.isFinite(parsed)) {
+              setTickDraft(String(selectedPoint.ticks))
+              return
+            }
+            editSelected(parsed, selectedPoint.bpm)
+          }} onKeyDown={event => {
+            if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
+          }} /></label>
           <label>BPM<input type="number" min={MIN_BPM} max={MAX_BPM} step="0.1" value={selectedPoint.bpm} onChange={event => editSelected(selectedPoint.ticks, Number(event.target.value) || selectedPoint.bpm)} /></label>
           {selectedPoint.ticks > 0 && (
             <label>{t('Curve')}<DawSelect compact ariaLabel={t('Tempo point curve')} value={selectedPoint.curve || 'step'} options={[{ value: 'step', label: t('step') }, { value: 'linear', label: t('linear') }]} onChange={val => editSelectedCurve(val as CurveKind)} /></label>
@@ -659,6 +697,7 @@ export default function TempoLane(props: Props) {
           {positiveSelectedPoints.length > 0 && <button onClick={copySelectedPoints}>{positiveSelectedPoints.length > 1 ? t('Copy {count}', { count: positiveSelectedPoints.length }) : t('Copy')}</button>}
           {positiveSelectedPoints.length > 0 && <button disabled={!clipboardRef.current.length && clipboardVersion >= 0} onClick={pasteCopiedPoints}>{t('Paste at playhead')}</button>}
           {positiveSelectedPoints.length > 0 && <button onClick={deleteSelectedPoints}>{positiveSelectedPoints.length > 1 ? t('Delete {count}', { count: positiveSelectedPoints.length }) : t('Delete')}</button>}
+          {tempoNotice && <div className="tempo-notice" role="status" onClick={() => setTempoNotice('')}>{tempoNotice}</div>}
         </div>
       )}
     </div>

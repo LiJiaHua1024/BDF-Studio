@@ -7,7 +7,7 @@ and an explicit scale fallback otherwise, then writes ordinary editable vocal no
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, Literal
 
 from bdf_studio.core.chords import validate_chord_track
 from bdf_studio.core.editing import validate_project
@@ -122,19 +122,13 @@ def chord_event_at_tick(project: Project, ticks: int) -> ChordEvent | None:
     return None
 
 
-def shift_harmony_pitch(
+def _shift_harmony_pitch_detail(
     pitch: int,
     mode: str,
     chord: ChordEvent | None = None,
     scale_root: int = 0,
     scale_type: str = "major",
-) -> int:
-    """Shift one MIDI pitch using chord-scale context or an explicit scale fallback.
-
-    Scale membership preserves diatonic third/fifth quality. Melody notes outside the
-    active seven-note collection use bounded chromatic intervals rather than guessing
-    an enharmonic degree. Octaves are exact in every mode.
-    """
+) -> tuple[int, int]:
     spec = HARMONY_MODES.get(str(mode or ""))
     if spec is None:
         choices = ", ".join(HARMONY_MODES)
@@ -143,8 +137,7 @@ def shift_harmony_pitch(
     if not MIN_PITCH <= source <= MAX_PITCH:
         raise ValueError("source harmony pitch must be a valid MIDI pitch 0–127")
     if mode.startswith("octave"):
-        shifted = source + int(spec["direction"]) * int(spec["chromatic"])
-        return max(MIN_PITCH, min(MAX_PITCH, shifted))
+        return source, source + int(spec["direction"]) * int(spec["chromatic"])
 
     if chord is not None:
         root, active_scale = _scale_for_chord(chord)
@@ -167,7 +160,40 @@ def shift_harmony_pitch(
             shifted = source + chromatic_delta
     else:
         shifted = source + chromatic_delta
-    return max(MIN_PITCH, min(MAX_PITCH, shifted))
+    return source, shifted
+
+
+def shift_harmony_pitch(
+    pitch: int,
+    mode: str,
+    chord: ChordEvent | None = None,
+    scale_root: int = 0,
+    scale_type: str = "major",
+    *,
+    out_of_range: Literal["fold", "clamp", "raise"] = "fold",
+) -> int:
+    """Shift one MIDI pitch using chord-scale context or an explicit scale fallback.
+
+    Scale membership preserves diatonic third/fifth quality. Melody notes outside the
+    active seven-note collection use bounded chromatic intervals rather than guessing
+    an enharmonic degree. Octaves are exact in every mode. Out-of-range shifts default
+    to octave folding so pitch class and harmonic interval remain intact.
+    """
+    _source, shifted = _shift_harmony_pitch_detail(pitch, mode, chord, scale_root, scale_type)
+    if MIN_PITCH <= shifted <= MAX_PITCH:
+        return shifted
+    if out_of_range == "raise":
+        raise ValueError(f"shifted harmony pitch {shifted} is outside valid MIDI range {MIN_PITCH}–{MAX_PITCH}")
+    if out_of_range == "clamp":
+        return max(MIN_PITCH, min(MAX_PITCH, shifted))
+    if out_of_range != "fold":
+        raise ValueError(f"unsupported out_of_range policy: {out_of_range}")
+    folded = shifted
+    while folded > MAX_PITCH:
+        folded -= 12
+    while folded < MIN_PITCH:
+        folded += 12
+    return max(MIN_PITCH, min(MAX_PITCH, folded))
 
 
 def create_harmony_track(
@@ -224,6 +250,13 @@ def create_harmony_track(
         vocal_control_mode=source.vocal_control_mode,
         vocal_pitch_shift=source.vocal_pitch_shift,
         vocal_auto_shift=source.vocal_auto_shift,
+        vocal_engine=source.vocal_engine,
+        diffsinger_voicebank_id=source.diffsinger_voicebank_id,
+        diffsinger_vocoder_id=source.diffsinger_vocoder_id,
+        diffsinger_speaker_mix=dict(source.diffsinger_speaker_mix or {}),
+        diffsinger_steps=source.diffsinger_steps,
+        diffsinger_depth=source.diffsinger_depth,
+        diffsinger_language=source.diffsinger_language,
     )
     for voice in harmony.unison_voices:
         voice.id = new_id("unisonvoice")
@@ -245,13 +278,22 @@ def create_harmony_track(
         clip_id_map[clip.id] = copied.id
         harmony.vocal_clips.append(copied)
 
+    folded_notes: list[dict[str, Any]] = []
     for original in source.sorted_notes():
         note = original.model_copy(deep=True)
         note.id = new_id("note")
         note.start_ticks = max(0, int(original.start_ticks) + delay)
         midpoint = int(original.start_ticks) + max(1, int(original.duration_ticks)) // 2
         chord = chord_event_at_tick(project, midpoint)
-        note.pitch = shift_harmony_pitch(int(original.pitch), mode, chord, int(scale_root), scale_type)
+        _src, raw_shifted = _shift_harmony_pitch_detail(int(original.pitch), mode, chord, int(scale_root), scale_type)
+        note.pitch = shift_harmony_pitch(int(original.pitch), mode, chord, int(scale_root), scale_type, out_of_range="fold")
+        if raw_shifted != note.pitch:
+            folded_notes.append({
+                "note_id": note.id,
+                "source_pitch": int(original.pitch),
+                "unfolded_pitch": int(raw_shifted),
+                "folded_pitch": int(note.pitch),
+            })
         note.clip_id = clip_id_map.get(original.clip_id or "")
         harmony.notes.append(note)
 
@@ -266,10 +308,25 @@ def create_harmony_track(
 
     index = project.tracks.index(source)
     project.tracks.insert(index + 1, harmony)
+    had_warnings = "harmony_warnings" in project.metadata
+    if folded_notes:
+        warnings_map = project.metadata.setdefault("harmony_warnings", {})
+        if isinstance(warnings_map, dict):
+            warnings_map[harmony.id] = {
+                "source_track_id": source.id,
+                "mode": mode,
+                "policy": "octave_fold",
+                "folded_note_count": len(folded_notes),
+                "details": folded_notes[:20],
+            }
     try:
         validate_project(project)
     except Exception:
         project.tracks.remove(harmony)
+        if not had_warnings:
+            project.metadata.pop("harmony_warnings", None)
+        elif isinstance(project.metadata.get("harmony_warnings"), dict):
+            project.metadata["harmony_warnings"].pop(harmony.id, None)
         raise
     project.touch()
     return harmony

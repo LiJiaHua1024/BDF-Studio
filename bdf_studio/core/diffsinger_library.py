@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -15,7 +16,13 @@ from typing import Any
 
 import yaml
 
-from bdf_studio.core.platform_utils import env_get, sanitize_filename_component
+from bdf_studio.core.platform_utils import (
+    env_get,
+    is_absolute_filesystem_path,
+    sanitize_filename_component,
+)
+
+logger = logging.getLogger(__name__)
 
 ENV_VOICEBANKS_DIR = "BDF_STUDIO_DIFFSINGER_DIR"
 ENV_VOCODERS_DIR = "BDF_STUDIO_DIFFSINGER_VOCODER_DIR"
@@ -87,33 +94,74 @@ def _parse_character_metadata(vb_dir: Path, config_dir: Path) -> dict[str, Any]:
     return meta
 
 
-def _resolve_relative_path(base_dir: Path, raw: Any) -> Path | None:
-    text = str(raw or "").strip().replace("\\", "/")
-    if not text:
-        return None
+def _resolve_relative_path_checked(
+    base_dir: Path,
+    raw: Any,
+    *,
+    boundary_dir: Path | None = None,
+) -> tuple[Path | None, bool]:
+    raw_str = str(raw or "").strip()
+    if not raw_str:
+        return None, False
+    text = raw_str.replace("\\", "/")
+    if (
+        any(ch in text for ch in ("\0", "\r", "\n"))
+        or is_absolute_filesystem_path(raw_str)
+        or is_absolute_filesystem_path(text)
+        or text.startswith("/")
+        or Path(text).is_absolute()
+        or (len(text) >= 2 and text[0].isascii() and text[0].isalpha() and text[1] == ":")
+    ):
+        logger.warning("Rejected absolute DiffSinger config path reference: %r", raw)
+        return None, True
+    limit_dir = (boundary_dir if boundary_dir is not None else base_dir).resolve()
     candidate = (base_dir / text).resolve()
-    try:
-        candidate.relative_to(base_dir.resolve())
-    except ValueError:
-        return candidate if candidate.exists() else None
-    return candidate
+    if not candidate.is_relative_to(limit_dir):
+        logger.warning("Rejected out-of-bounds DiffSinger config path reference %r (boundary=%s)", raw, limit_dir)
+        return None, True
+    return candidate, False
+
+
+def _resolve_relative_path(
+    base_dir: Path,
+    raw: Any,
+    *,
+    boundary_dir: Path | None = None,
+) -> Path | None:
+    resolved, _rejected = _resolve_relative_path_checked(base_dir, raw, boundary_dir=boundary_dir)
+    return resolved
 
 
 def _extract_languages(config_dir: Path, root_dir: Path, cfg: dict[str, Any]) -> list[str]:
     langs: list[str] = []
     lang_ref = str(cfg.get("languages") or "languages.json").strip()
-    for folder in (config_dir, root_dir):
-        lang_file = _resolve_relative_path(folder, lang_ref) or (folder / "languages.json")
-        if lang_file is not None and lang_file.is_file():
-            try:
-                data = json.loads(lang_file.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    for key in data:
-                        code = str(key).strip().lower()
-                        if code and code not in langs:
-                            langs.append(code)
-            except (OSError, ValueError):
-                pass
+    search_folders: list[Path] = [config_dir]
+    if root_dir.resolve() != config_dir.resolve():
+        search_folders.append(root_dir)
+
+    lang_file: Path | None = None
+    for folder in search_folders:
+        cand = _resolve_relative_path(folder, lang_ref, boundary_dir=root_dir)
+        if cand is not None and cand.is_file():
+            lang_file = cand
+            break
+    if lang_file is None:
+        for folder in search_folders:
+            fallback = folder / "languages.json"
+            if fallback.is_file():
+                lang_file = fallback
+                break
+
+    if lang_file is not None and lang_file.is_file():
+        try:
+            data = json.loads(lang_file.read_bytes().decode("utf-8-sig"))
+            if isinstance(data, dict):
+                for key in data:
+                    code = str(key).strip().lower()
+                    if code and code not in langs:
+                        langs.append(code)
+        except (OSError, UnicodeDecodeError, ValueError):
+            pass
     # Also discover dsdict-<lang>.yaml in config_dir, dsdur, or vb_root
     seen_folders: set[Path] = set()
     for folder in (config_dir, config_dir / "dsdur", root_dir, root_dir / "dsdur"):
@@ -138,17 +186,26 @@ def _extract_languages(config_dir: Path, root_dir: Path, cfg: dict[str, Any]) ->
     return langs
 
 
-def _extract_speakers(config_dir: Path, cfg: dict[str, Any]) -> tuple[list[str], list[str]]:
+def _extract_speakers(
+    config_dir: Path,
+    cfg: dict[str, Any],
+    *,
+    boundary_dir: Path | None = None,
+) -> tuple[list[str], list[str]]:
     raw = cfg.get("speakers")
     if not isinstance(raw, list):
         return [], []
     names: list[str] = []
     emb_paths: list[str] = []
+    limit_dir = boundary_dir if boundary_dir is not None else config_dir
     for entry in raw:
         stem = str(entry or "").strip().replace("\\", "/")
         if not stem:
             continue
-        emb_file = _resolve_relative_path(config_dir, f"{stem}.emb") or _resolve_relative_path(config_dir, stem)
+        emb_file = (
+            _resolve_relative_path(config_dir, f"{stem}.emb", boundary_dir=limit_dir)
+            or _resolve_relative_path(config_dir, stem, boundary_dir=limit_dir)
+        )
         display = Path(stem).name
         if emb_file is not None and emb_file.is_file():
             names.append(display)
@@ -440,16 +497,22 @@ class DiffSingerLibrary:
     def _parse_vocoder_config(self, cfg_path: Path, base_dir: Path, *, source: str = "standalone") -> DiffSingerVocoderInfo | None:
         cfg = _read_yaml_file(cfg_path)
         model_rel = str(cfg.get("model") or "").strip()
-        model_path = _resolve_relative_path(cfg_path.parent, model_rel) if model_rel else None
-        if model_path is None:
-            onnx_files = sorted(cfg_path.parent.glob("*.onnx"))
-            model_path = onnx_files[0] if onnx_files else None
-        ready = model_path is not None and model_path.is_file()
         try:
             rel = cfg_path.parent.resolve().relative_to(base_dir.resolve())
             vid = rel.as_posix() if rel.parts else cfg_path.parent.name
+            pkg_root = (base_dir / rel.parts[0]).resolve() if rel.parts else cfg_path.parent.resolve()
         except ValueError:
             vid = f"bundled:{cfg_path.parent.name}"
+            pkg_root = cfg_path.parent.resolve()
+        model_path, model_rejected = (
+            _resolve_relative_path_checked(cfg_path.parent, model_rel, boundary_dir=pkg_root)
+            if model_rel
+            else (None, False)
+        )
+        if model_path is None and not model_rejected:
+            onnx_files = sorted(cfg_path.parent.glob("*.onnx"))
+            model_path = onnx_files[0] if onnx_files else None
+        ready = model_path is not None and model_path.is_file()
         vid = re.sub(r"[^A-Za-z0-9_.:/-]+", "-", vid).strip("/") or cfg_path.parent.name
         name = str(cfg.get("name") or cfg_path.parent.name).strip()
         return DiffSingerVocoderInfo(
@@ -484,7 +547,11 @@ class DiffSingerLibrary:
                 if resolved in seen_paths:
                     continue
                 seen_paths.add(resolved)
-                info = self._parse_vocoder_config(cfg_path, self.vocoders_dir, source="standalone")
+                try:
+                    info = self._parse_vocoder_config(cfg_path, self.vocoders_dir, source="standalone")
+                except (ValueError, TypeError, OSError) as exc:
+                    logger.warning("Skipping malformed DiffSinger vocoder config %s: %s", cfg_path, exc)
+                    continue
                 if info is not None and info.ready:
                     vocoders.append(info)
         if self.voicebanks_dir.exists():
@@ -493,7 +560,11 @@ class DiffSingerLibrary:
                 if resolved in seen_paths:
                     continue
                 seen_paths.add(resolved)
-                info = self._parse_vocoder_config(cfg_path, self.voicebanks_dir, source="bundled")
+                try:
+                    info = self._parse_vocoder_config(cfg_path, self.voicebanks_dir, source="bundled")
+                except (ValueError, TypeError, OSError) as exc:
+                    logger.warning("Skipping malformed bundled DiffSinger vocoder config %s: %s", cfg_path, exc)
+                    continue
                 if info is not None and info.ready:
                     vocoders.append(info)
         result = sorted(vocoders, key=lambda v: v.name.lower())
@@ -520,22 +591,33 @@ class DiffSingerLibrary:
             if sub.lower() not in {"dsmain", "main", "configs", "."} and sub.lower() not in display_name.lower():
                 display_name = f"{display_name} ({sub})"
 
-        acoustic_p = _resolve_relative_path(config_dir, cfg.get("acoustic"))
-        if acoustic_p is None:
+        warnings: list[str] = []
+        acoustic_p, acoustic_rejected = _resolve_relative_path_checked(
+            config_dir, cfg.get("acoustic"), boundary_dir=vb_root
+        )
+        if acoustic_rejected:
+            warnings.append("rejected out-of-bounds acoustic path reference")
+        elif acoustic_p is None:
             candidate = config_dir / "acoustic.onnx"
             acoustic_p = candidate if candidate.is_file() else None
         phonemes_rel = cfg.get("phonemes")
-        phonemes_p = _resolve_relative_path(config_dir, phonemes_rel) if phonemes_rel else None
-        if phonemes_p is None:
+        phonemes_p, phonemes_rejected = (
+            _resolve_relative_path_checked(config_dir, phonemes_rel, boundary_dir=vb_root)
+            if phonemes_rel
+            else (None, False)
+        )
+        if phonemes_rejected:
+            warnings.append("rejected out-of-bounds phonemes path reference")
+        elif phonemes_p is None:
             for fallback in ("phonemes.txt", "phonemes.json"):
                 if (config_dir / fallback).is_file():
                     phonemes_p = config_dir / fallback
                     break
 
-        dur_p = _resolve_relative_path(config_dir, cfg.get("dur"))
-        ling_p = _resolve_relative_path(config_dir, cfg.get("linguistic"))
-        pitch_p = _resolve_relative_path(config_dir, cfg.get("pitch"))
-        var_p = _resolve_relative_path(config_dir, cfg.get("variance"))
+        dur_p = _resolve_relative_path(config_dir, cfg.get("dur"), boundary_dir=vb_root)
+        ling_p = _resolve_relative_path(config_dir, cfg.get("linguistic"), boundary_dir=vb_root)
+        pitch_p = _resolve_relative_path(config_dir, cfg.get("pitch"), boundary_dir=vb_root)
+        var_p = _resolve_relative_path(config_dir, cfg.get("variance"), boundary_dir=vb_root)
 
         # Handle split subbank directories (dsdur/dsconfig.yaml, dspitch/dsconfig.yaml, dsvariance/dsconfig.yaml)
         module_configs: dict[str, dict[str, Any]] = {}
@@ -551,11 +633,12 @@ class DiffSingerLibrary:
             if sub_cfg_file.is_file():
                 try:
                     sub_cfg = _read_yaml_file(sub_cfg_file)
-                except ValueError:
-                    sub_cfg = {}
-                sub_speakers, sub_emb_paths = _extract_speakers(sub_cfg_file.parent, sub_cfg)
-                sub_phonemes = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("phonemes"))
-                sub_langs = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("languages"))
+                except (ValueError, OSError) as exc:
+                    warnings.append(f"malformed {sub_name}/dsconfig.yaml ignored: {exc}")
+                    continue
+                sub_speakers, sub_emb_paths = _extract_speakers(sub_cfg_file.parent, sub_cfg, boundary_dir=vb_root)
+                sub_phonemes = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("phonemes"), boundary_dir=vb_root)
+                sub_langs = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("languages"), boundary_dir=vb_root)
                 module_configs[attr] = {
                     "config_dir": str(sub_cfg_file.parent),
                     "config_path": str(sub_cfg_file),
@@ -566,19 +649,19 @@ class DiffSingerLibrary:
                     "raw_config": sub_cfg,
                 }
                 if attr == "dur" and dur_p is None and sub_cfg.get("dur"):
-                    dur_p = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("dur"))
+                    dur_p = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("dur"), boundary_dir=vb_root)
                     if ling_p is None and sub_cfg.get("linguistic"):
-                        ling_p = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("linguistic"))
+                        ling_p = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("linguistic"), boundary_dir=vb_root)
                     module_configs[attr]["linguistic_path"] = str(ling_p or "")
                     module_configs[attr]["model_path"] = str(dur_p or "")
                 elif attr == "pitch" and pitch_p is None and sub_cfg.get("pitch"):
-                    pitch_p = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("pitch"))
-                    p_ling = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("linguistic"))
+                    pitch_p = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("pitch"), boundary_dir=vb_root)
+                    p_ling = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("linguistic"), boundary_dir=vb_root)
                     module_configs[attr]["linguistic_path"] = str(p_ling or ling_p or "")
                     module_configs[attr]["model_path"] = str(pitch_p or "")
                 elif attr == "variance" and var_p is None and sub_cfg.get("variance"):
-                    var_p = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("variance"))
-                    v_ling = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("linguistic"))
+                    var_p = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("variance"), boundary_dir=vb_root)
+                    v_ling = _resolve_relative_path(sub_cfg_file.parent, sub_cfg.get("linguistic"), boundary_dir=vb_root)
                     module_configs[attr]["linguistic_path"] = str(v_ling or ling_p or "")
                     module_configs[attr]["model_path"] = str(var_p or "")
 
@@ -586,23 +669,33 @@ class DiffSingerLibrary:
         voc_ref = str(cfg.get("vocoder") or "").strip()
         if voc_ref:
             # Resolve relative to config_dir (inside vb_root or voicebanks_dir), or bundled dsvocoder/
-            voc_candidates: list[Path | None] = [
-                _resolve_relative_path(config_dir, voc_ref),
-                (config_dir / voc_ref).resolve() if (config_dir / voc_ref).exists() else None,
-                config_dir / "dsvocoder",
-                vb_root / "dsvocoder",
-            ]
+            resolved_voc_ref, voc_ref_rejected = _resolve_relative_path_checked(
+                config_dir, voc_ref, boundary_dir=vb_root
+            )
+            if voc_ref_rejected:
+                warnings.append("rejected out-of-bounds bundled vocoder path reference")
+                voc_candidates: list[Path | None] = []
+            else:
+                voc_candidates = [
+                    resolved_voc_ref,
+                    config_dir / "dsvocoder",
+                    vb_root / "dsvocoder",
+                ]
             for voc_candidate in voc_candidates:
                 if voc_candidate is None or not voc_candidate.is_dir():
                     continue
                 voc_cfg = voc_candidate / "vocoder.yaml"
                 if voc_cfg.is_file():
-                    info = self._parse_vocoder_config(voc_cfg, self.voicebanks_dir, source="bundled")
+                    try:
+                        info = self._parse_vocoder_config(voc_cfg, self.voicebanks_dir, source="bundled")
+                    except (ValueError, TypeError, OSError) as exc:
+                        warnings.append(f"invalid bundled vocoder config ({voc_cfg.name}): {exc}")
+                        info = None
                     if info and info.ready:
                         bundled_vocoder_id = info.id
                         break
 
-        speakers, speaker_emb_paths = _extract_speakers(config_dir, cfg)
+        speakers, speaker_emb_paths = _extract_speakers(config_dir, cfg, boundary_dir=vb_root)
         languages = _extract_languages(config_dir, vb_root, cfg)
 
         variance_caps = {
@@ -623,7 +716,6 @@ class DiffSingerLibrary:
             "max_depth": float(cfg.get("max_depth", 1.0) or 1.0),
         }
 
-        warnings: list[str] = []
         if acoustic_p is None or not acoustic_p.is_file():
             warnings.append("acoustic.onnx model file missing")
         if phonemes_p is None or not phonemes_p.is_file():
@@ -695,13 +787,18 @@ class DiffSingerLibrary:
             # Skip helper predictor subbanks when a primary acoustic dsconfig exists at sibling level
             parent_name = cfg_path.parent.name.lower()
             if parent_name in {"dsdur", "dspitch", "dsvariance"}:
-                cfg_data = _read_yaml_file(cfg_path)
+                try:
+                    cfg_data = _read_yaml_file(cfg_path)
+                except (ValueError, OSError) as exc:
+                    logger.warning("Skipping malformed DiffSinger helper subbank config %s: %s", cfg_path, exc)
+                    continue
                 if not cfg_data.get("acoustic"):
                     continue
             seen_cfgs.add(resolved)
             try:
                 banks.append(self._parse_voicebank_config(cfg_path))
-            except ValueError:
+            except (ValueError, TypeError, OSError) as exc:
+                logger.warning("Skipping malformed DiffSinger voicebank config %s: %s", cfg_path, exc)
                 continue
         result = sorted(banks, key=lambda b: b.name.lower())
         watched = self._watched_voicebank_files(result)
@@ -829,14 +926,40 @@ class DiffSingerLibrary:
         if not has_ds and not has_voc:
             raise ValueError("Package contains neither dsconfig.yaml nor vocoder.yaml")
 
-        if (kind_hint == "vocoder" or (has_voc and not has_ds)):
-            dest = self._unique_target_dir(self.vocoders_dir, name_hint)
-            shutil.copytree(content_root, dest)
+        is_vocoder = kind_hint == "vocoder" or (has_voc and not has_ds)
+        target_root = self.vocoders_dir if is_vocoder else self.voicebanks_dir
+        dest = self._unique_target_dir(target_root, name_hint)
+        src_resolved = content_root.resolve()
+        dest_resolved = dest.resolve()
+        target_root_resolved = target_root.resolve()
+        if (
+            dest_resolved == src_resolved
+            or dest_resolved.is_relative_to(src_resolved)
+            or target_root_resolved == src_resolved
+            or target_root_resolved.is_relative_to(src_resolved)
+        ):
+            raise ValueError(
+                "Refusing recursive DiffSinger import: source directory contains or equals the library directory"
+            )
+
+        if is_vocoder:
+            try:
+                shutil.copytree(content_root, dest)
+                imported_vocoders = []
+                for p in _find_subbank_configs(dest, "vocoder.yaml"):
+                    try:
+                        info = self._parse_vocoder_config(p, self.vocoders_dir, source="standalone")
+                    except (ValueError, TypeError, OSError) as exc:
+                        raise ValueError(f"Invalid vocoder config {p.name}: {exc}") from exc
+                    if info is not None:
+                        imported_vocoders.append(info.to_dict())
+                if not imported_vocoders:
+                    raise ValueError("Package contains no valid vocoder.yaml configurations")
+            except Exception:
+                shutil.rmtree(dest, ignore_errors=True)
+                self.invalidate_cache()
+                raise
             self.invalidate_cache()
-            imported_vocoders = [
-                self._parse_vocoder_config(p, self.vocoders_dir, source="standalone").to_dict()
-                for p in _find_subbank_configs(dest, "vocoder.yaml")
-            ]
             return {
                 "kind": "vocoder",
                 "install_dir": str(dest),
@@ -844,22 +967,41 @@ class DiffSingerLibrary:
                 "vocoders": imported_vocoders,
             }
 
-        dest = self._unique_target_dir(self.voicebanks_dir, name_hint)
-        shutil.copytree(content_root, dest)
+        try:
+            shutil.copytree(content_root, dest)
+            vb_list: list[dict[str, Any]] = []
+            last_error: Exception | None = None
+            for cfg in _find_subbank_configs(dest, "dsconfig.yaml"):
+                parent_name = cfg.parent.name.lower()
+                if parent_name in {"dsdur", "dspitch", "dsvariance"}:
+                    try:
+                        sub_data = _read_yaml_file(cfg)
+                    except (ValueError, OSError) as exc:
+                        raise ValueError(f"Invalid helper subbank config {cfg.name}: {exc}") from exc
+                    if not sub_data.get("acoustic"):
+                        continue
+                try:
+                    vb_list.append(self._parse_voicebank_config(cfg).to_dict())
+                except (ValueError, TypeError, OSError) as exc:
+                    last_error = exc
+                    continue
+            if not vb_list:
+                if last_error is not None:
+                    raise ValueError(f"Invalid DiffSinger voicebank config: {last_error}") from last_error
+                raise ValueError("Package contains no valid DiffSinger voicebank dsconfig.yaml configurations")
+            bundled_vocoders = []
+            for p in _find_subbank_configs(dest, "vocoder.yaml"):
+                try:
+                    voc_info = self._parse_vocoder_config(p, self.voicebanks_dir, source="bundled")
+                except (ValueError, TypeError, OSError) as exc:
+                    raise ValueError(f"Invalid bundled vocoder config {p.name}: {exc}") from exc
+                if voc_info is not None:
+                    bundled_vocoders.append(voc_info.to_dict())
+        except Exception:
+            shutil.rmtree(dest, ignore_errors=True)
+            self.invalidate_cache()
+            raise
         self.invalidate_cache()
-        vb_list: list[dict[str, Any]] = []
-        for cfg in _find_subbank_configs(dest, "dsconfig.yaml"):
-            parent_name = cfg.parent.name.lower()
-            if parent_name in {"dsdur", "dspitch", "dsvariance"} and not _read_yaml_file(cfg).get("acoustic"):
-                continue
-            try:
-                vb_list.append(self._parse_voicebank_config(cfg).to_dict())
-            except ValueError:
-                continue
-        bundled_vocoders = [
-            self._parse_vocoder_config(p, self.voicebanks_dir, source="bundled").to_dict()
-            for p in _find_subbank_configs(dest, "vocoder.yaml")
-        ]
         return {
             "kind": "voicebank",
             "install_dir": str(dest),
@@ -869,7 +1011,7 @@ class DiffSingerLibrary:
 
     def delete_voicebank(self, voicebank_id: str) -> bool:
         vb = self.get_voicebank(voicebank_id)
-        target = Path(vb.root_dir).resolve()
+        target = Path(vb.config_dir or vb.root_dir).resolve()
         root_resolved = self.voicebanks_dir.resolve()
         try:
             target.relative_to(root_resolved)
@@ -878,6 +1020,26 @@ class DiffSingerLibrary:
         if target == root_resolved:
             raise ValueError("refusing to delete DiffSinger voicebanks root directory")
         shutil.rmtree(target)
+        parent = target.parent
+        while parent != root_resolved and parent.is_relative_to(root_resolved):
+            if not parent.exists():
+                parent = parent.parent
+                continue
+            try:
+                has_entries = any(parent.iterdir())
+            except OSError:
+                break
+            if (
+                has_entries
+                or _find_subbank_configs(parent, "dsconfig.yaml")
+                or _find_subbank_configs(parent, "vocoder.yaml")
+            ):
+                break
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+            parent = parent.parent
         self.invalidate_cache()
         return True
 

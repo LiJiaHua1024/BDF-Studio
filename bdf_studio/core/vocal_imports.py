@@ -41,20 +41,25 @@ def _copy_imported_pitch_automation(
     if len(clip_ids) != 1 or None in clip_ids:
         raise ValueError("imported vocal notes did not receive one durable clip owner")
     clip = next(item for item in destination.vocal_clips if item.id == pasted[0].clip_id)
-    points = [
-        EnvelopePoint(
-            ticks=arrangement_zero_ticks + max(0, int(round(point.ticks * scale))),
+    clip_end_limit = max(int(clip.start_ticks), int(clip.end_ticks) - 1)
+    by_tick: dict[int, EnvelopePoint] = {}
+    for point in sorted(source.automation.pitch_cents, key=lambda item: item.ticks):
+        tick = arrangement_zero_ticks + max(0, int(round(point.ticks * scale)))
+        if tick == int(clip.end_ticks):
+            tick = clip_end_limit
+        if not (clip.start_ticks <= tick < clip.end_ticks):
+            raise ValueError("imported pitch automation falls outside the destination vocal clip shell")
+        by_tick[tick] = EnvelopePoint(
+            ticks=tick,
             value=point.value,
             curve=point.curve,
+            voiced=point.voiced,
             absolute_pitch=point.absolute_pitch,
         )
-        for point in sorted(source.automation.pitch_cents, key=lambda item: item.ticks)
-    ]
+    points = [by_tick[tick] for tick in sorted(by_tick)]
     existing = {int(point.ticks) for point in clip.automation.pitch_cents}
     if any(point.ticks in existing for point in points):
         raise ValueError("imported pitch automation conflicts with existing clip Vocal Control at the destination")
-    if any(not (clip.start_ticks <= point.ticks < clip.end_ticks) for point in points):
-        raise ValueError("imported pitch automation falls outside the destination vocal clip shell")
     clip.automation.pitch_cents.extend(points)
     clip.automation.pitch_cents.sort(key=lambda item: item.ticks)
 
@@ -149,7 +154,12 @@ def place_imported_vocal_midi_project(
                 max(note.end_ticks for note in source.notes),
                 _automation_end_ticks(source),
             )
-            scaled_end = max(1, int(round(source_end * scale)))
+            max_note_end = max((note.end_ticks - start_ticks for note in pasted), default=1)
+            max_auto_end = max(
+                (max(0, int(round(point.ticks * scale))) + 1 for point in source.automation.pitch_cents),
+                default=0,
+            )
+            scaled_end = max(1, int(round(source_end * scale)), max_note_end, max_auto_end)
             _expand_new_import_clip(destination, clip_id, start_ticks, start_ticks + scaled_end)
         _copy_imported_pitch_automation(source, destination, pasted, scale, start_ticks)
         touched.append(destination)

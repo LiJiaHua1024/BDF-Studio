@@ -11,6 +11,7 @@
   --bdf-bg-elevated:      #172336;
   --bdf-bg-control:       #1e2d44;
   --bdf-bg-control-hover: #263956;
+  --bdf-bg-hover:         var(--bdf-bg-control-hover);
   --bdf-bg-row-select:    rgba(0, 200, 255, 0.14);
 
   /* 2. Hairline Borders & Grid Lines */

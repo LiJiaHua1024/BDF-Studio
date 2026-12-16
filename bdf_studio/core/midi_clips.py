@@ -479,20 +479,23 @@ def split_midi_clip(project: Project, clip_id: str, split_ticks: int) -> tuple[M
     end = clip.end_ticks
     if split_ticks <= clip.start_ticks or split_ticks >= end:
         raise ValueError("MIDI clip split point must be inside the clip")
-    original_notes = list(visible_midi_notes(clip))
     left_duration = split_ticks - clip.start_ticks
     right_duration = end - split_ticks
     left_notes: list[MidiNote] = []
     right_notes: list[MidiNote] = []
-    for note in original_notes:
-        note_end = note.end_ticks
-        if note.start_ticks < left_duration:
+    for note in clip.notes:
+        note_start = max(0, int(note.start_ticks))
+        note_end = int(note.end_ticks)
+        if note_end <= note_start:
+            continue
+        if note_start < left_duration:
             left_notes.append(note.model_copy(update={
                 "id": new_id("midinote"),
-                "duration_ticks": min(note_end, left_duration) - note.start_ticks,
+                "start_ticks": note_start,
+                "duration_ticks": min(note_end, left_duration) - note_start,
             }))
         if note_end > left_duration:
-            right_start = max(0, note.start_ticks - left_duration)
+            right_start = max(0, note_start - left_duration)
             right_end = note_end - left_duration
             right_notes.append(note.model_copy(update={
                 "id": new_id("midinote"),
@@ -511,7 +514,20 @@ def split_midi_clip(project: Project, clip_id: str, split_ticks: int) -> tuple[M
     right.fade_in_ticks = 0
     right.fade_out_ticks = min(clip.fade_out_ticks, right_duration)
     left_curves = slice_controller_curves(clip.controller_curves, 0, left_duration)
-    right_curves = slice_controller_curves(clip.controller_curves, left_duration, clip.duration_ticks)
+    max_curve_tick = max(
+        [clip.duration_ticks]
+        + [int(point.tick) for points in (clip.controller_curves or {}).values() for point in points]
+    )
+    right_curves = slice_controller_curves(clip.controller_curves, left_duration, max_curve_tick)
+    if max_curve_tick > clip.duration_ticks:
+        # Ensure the visible right trim edge also carries an explicit anchor for playback/export.
+        for key, raw_points in (clip.controller_curves or {}).items():
+            normalized_key = normalize_controller_key(key)
+            if normalized_key in right_curves and raw_points:
+                edge_val = int(round(control_value_at(raw_points, clip.duration_ticks, normalized_key)))
+                merged = [pt for pt in right_curves[normalized_key] if pt.tick != right_duration]
+                merged.append(MidiControlPoint(tick=right_duration, value=edge_val))
+                right_curves[normalized_key] = sorted(merged, key=lambda item: (item.tick, item.id))
     right.controller_curves = right_curves
     try:
         clip.duration_ticks = left_duration

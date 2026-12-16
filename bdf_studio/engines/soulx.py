@@ -34,7 +34,12 @@ from bdf_studio.core.timing import validate_absolute_beat_anchor
 from .base import EngineUnavailable
 from .downloader import external_dir
 from .processes import CancellationToken, run_cancellable
-from .soulx_worker import WORKER_BACKEND_ENV, SoulXWorkerManager, SoulXWorkerProtocolError
+from .soulx_worker import (
+    WORKER_BACKEND_ENV,
+    SoulXWorkerManager,
+    SoulXWorkerProtocolError,
+    resolve_soulx_precision,
+)
 from .vram import VRAMManager
 
 logger = logging.getLogger(__name__)
@@ -145,15 +150,15 @@ def _valid_reference_metadata_cache(path: Path) -> bool:
 def _valid_f0_cache(path: Path) -> bool:
     try:
         values = np.load(path, allow_pickle=False)
-    except (OSError, ValueError):
+    except (OSError, ValueError, EOFError):
         return False
-    return isinstance(values, np.ndarray) and values.size > 0
+    return isinstance(values, np.ndarray) and values.size > 0 and bool(np.isfinite(values).all())
 
 
 def _cache_hit(path: Path, validator) -> bool:
     try:
         return path.exists() and validator(path)
-    except OSError:
+    except (OSError, ValueError, EOFError):
         return False
 
 
@@ -667,8 +672,11 @@ def prepare_normalized_reference(
     digest = hashlib.sha256(key_payload.encode("utf-8")).hexdigest()
     root = Path(cache_root) if cache_root is not None else _cache_root()
     cached = root / "normalized-reference" / f"{digest}.wav"
-    if cached.exists() and cached.stat().st_size > 44:
-        return cached
+    try:
+        if cached.exists() and cached.stat().st_size > 44:
+            return cached
+    except OSError:
+        pass
 
     filtered = arr
     if filtered.shape[0] > 24 and int(sr) >= 200:
@@ -688,14 +696,20 @@ def prepare_normalized_reference(
         gain = min(gain, 0.891 / post_peak)
     normalized = np.clip(filtered * np.float32(gain), -0.891, 0.891).astype(np.float32)
 
-    cached.parent.mkdir(parents=True, exist_ok=True)
     temporary = cached.with_name(f".{cached.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     try:
+        cached.parent.mkdir(parents=True, exist_ok=True)
         sf.write(str(temporary), normalized, int(sr), format="WAV", subtype="PCM_24")
         atomic_replace(temporary, cached)
+        return cached
+    except (OSError, RuntimeError, sf.LibsndfileError) as exc:
+        logger.warning("Failed writing normalized reference cache %s (%s); using original reference", cached, exc)
+        return src
     finally:
-        temporary.unlink(missing_ok=True)
-    return cached
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 class SoulXSingerEngine:
@@ -726,22 +740,26 @@ class SoulXSingerEngine:
             return 5.5
         return 0.0
 
-    def _acquire_vram(self, family: str, estimated_gb: float, warm_mode: str):
+    def _acquire_vram(
+        self,
+        family: str,
+        estimated_gb: float,
+        warm_mode: str,
+        *,
+        cancellation: CancellationToken | None = None,
+    ):
         resident_gb = self._warm_resident_gb(warm_mode)
-        if resident_gb > 0.0:
-            try:
-                sig = inspect.signature(self.vram.acquire)
-                if "already_resident_gb" in sig.parameters or any(
-                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-                ):
-                    return self.vram.acquire(
-                        family,
-                        estimated_gb=estimated_gb,
-                        already_resident_gb=resident_gb,
-                    )
-            except (TypeError, ValueError):
-                pass
-        return self.vram.acquire(family, estimated_gb=estimated_gb)
+        kwargs: dict[str, Any] = {"estimated_gb": estimated_gb}
+        try:
+            sig = inspect.signature(self.vram.acquire)
+            has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            if resident_gb > 0.0 and ("already_resident_gb" in sig.parameters or has_var_kw):
+                kwargs["already_resident_gb"] = resident_gb
+            if cancellation is not None and ("cancel_check" in sig.parameters or has_var_kw):
+                kwargs["cancel_check"] = lambda: cancellation.cancelled
+        except (TypeError, ValueError):
+            pass
+        return self.vram.acquire(family, **kwargs)
 
     def _evict_if_mode(self, mode: str) -> None:
         if self._worker.current_mode in {mode, None}:
@@ -857,7 +875,7 @@ class SoulXSingerEngine:
             target_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
             if progress:
                 progress(0.08, "waiting for SoulX-Singer VRAM slot")
-            with self._acquire_vram("soulx-singer", 5.5, "svs"):
+            with self._acquire_vram("soulx-singer", 5.5, "svs", cancellation=cancellation):
                 prompt_meta = self.preprocess_reference(effective_reference, tmpdir / "prompt", _metadata_language_for_track(track), cancellation, progress)
                 if progress:
                     progress(0.28, "preparing SoulX-Singer inference")
@@ -865,8 +883,9 @@ class SoulXSingerEngine:
                 env = utf8_subprocess_env()
                 env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
                 control_mode = resolve_soulx_control_mode(track)
-                # Keep upstream's FP32 default: FP16 measurably degrades dense-F0
-                # melody adherence on Turing-class GPUs even though inference completes.
+                precision_label, use_fp16 = resolve_soulx_precision(self.device)
+                # Keep upstream's FP32 default unless policy enables FP16 on CUDA: FP16
+                # measurably degrades dense-F0 melody adherence on Turing-class GPUs.
                 cmd = [
                     sys.executable,
                     "-m",
@@ -894,6 +913,8 @@ class SoulXSingerEngine:
                 ]
                 if auto_shift:
                     cmd.append("--auto_shift")
+                if use_fp16:
+                    cmd.append("--fp16")
                 if progress:
                     progress(0.34, "running SoulX-Singer inference")
                 used_warm = False
@@ -904,6 +925,7 @@ class SoulXSingerEngine:
                                 "op": "render_score",
                                 "repo": str(self.repo),
                                 "device": self.device,
+                                "precision": precision_label,
                                 "model_path": str(model),
                                 "config_path": "soulxsinger/config/soulxsinger.yaml",
                                 "prompt_wav_path": str(effective_reference),
@@ -973,7 +995,7 @@ class SoulXSingerEngine:
             tmpdir = Path(tmp)
             if progress:
                 progress(0.08, "waiting for SoulX-Singer-SVC VRAM slot")
-            with self._acquire_vram("soulx-singer-svc", 5.5, "svc"):
+            with self._acquire_vram("soulx-singer-svc", 5.5, "svc", cancellation=cancellation):
                 if progress:
                     progress(0.12, "extracting reference-voice F0")
                 prompt_f0 = self._extract_f0_with_preprocess(effective_reference, tmpdir / "prompt", cancellation)
@@ -985,6 +1007,7 @@ class SoulXSingerEngine:
                 save_dir = tmpdir / "generated"
                 env = utf8_subprocess_env()
                 env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
+                precision_label, use_fp16 = resolve_soulx_precision(self.device)
                 # Match SVS precision: exact source/reference F0 conditioning is part
                 # of the conversion contract and is not an optional quality tradeoff.
                 cmd = [
@@ -1012,6 +1035,8 @@ class SoulXSingerEngine:
                 ]
                 if effective_auto_shift:
                     cmd.append("--auto_shift")
+                if use_fp16:
+                    cmd.append("--fp16")
                 if progress:
                     progress(0.46, "running SoulX-Singer-SVC inference")
                 used_warm = False
@@ -1022,6 +1047,7 @@ class SoulXSingerEngine:
                                 "op": "convert_voice",
                                 "repo": str(self.repo),
                                 "device": self.device,
+                                "precision": precision_label,
                                 "model_path": str(model),
                                 "config_path": "soulxsinger/config/soulxsinger.yaml",
                                 "prompt_wav_path": str(effective_reference),

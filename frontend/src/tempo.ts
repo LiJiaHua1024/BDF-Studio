@@ -209,8 +209,15 @@ export function normalizedSignatureMap(project: TempoProject): SignaturePoint[] 
   return [initial, ...Array.from(deduped.values()).sort((a, b) => a.bar - b.bar)]
 }
 
+export function pythonRound(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  const floor = Math.floor(value)
+  if (value - floor === 0.5) return floor % 2 === 0 ? floor : floor + 1
+  return Math.round(value)
+}
+
 function signatureBarTicks(project: TempoProject, signature: SignaturePoint): number {
-  return Math.max(1, Math.round(project.ppq * 4 / Math.max(1, signature.denominator) * Math.max(1, signature.numerator)))
+  return Math.max(1, pythonRound(project.ppq * 4 / Math.max(1, signature.denominator) * Math.max(1, signature.numerator)))
 }
 
 export function signatureAtBar(project: TempoProject, bar: number): SignaturePoint {
@@ -224,7 +231,7 @@ export function signatureAtBar(project: TempoProject, bar: number): SignaturePoi
 }
 
 export function ticksForBar(project: TempoProject, bar: number): number {
-  const targetBar = Math.max(0, Math.round(bar))
+  const targetBar = Math.max(0, pythonRound(bar))
   const points = normalizedSignatureMap(project)
   let elapsed = 0
   let currentBar = 0
@@ -235,7 +242,7 @@ export function ticksForBar(project: TempoProject, bar: number): number {
     currentBar = point.bar
     current = point
   }
-  return Math.round(elapsed + (targetBar - currentBar) * signatureBarTicks(project, current))
+  return pythonRound(elapsed + (targetBar - currentBar) * signatureBarTicks(project, current))
 }
 
 export function barForTick(project: TempoProject, ticks: number): number {
@@ -291,5 +298,5 @@ export function beatUnitTicks(project: TempoProject, ticks = 0): number {
 
 export function barTicks(project: TempoProject, ticks = 0): number {
   const signature = signatureAtTick(project, ticks)
-  return Math.max(1, signature.numerator) * beatUnitTicks(project, ticks)
+  return signatureBarTicks(project, signature)
 }

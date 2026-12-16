@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type SpeechStoryboardRowPayload } from '../api'
 import { useI18n } from '../i18n'
+import { isImeComposing } from '../shortcuts'
 
 export interface SpeechVoiceOption {
   id: string
@@ -18,6 +19,98 @@ interface Props {
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 
+function readableError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error)
+  const match = raw.match(/^\d+:\s*(.*)$/s)
+  if (!match) return raw
+  try {
+    const parsed = JSON.parse(match[1])
+    return String(parsed.detail || parsed.error || raw)
+  } catch {
+    return match[1] || raw
+  }
+}
+
+function isIntermediateNumericInput(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return true
+  if (trimmed === '-' || trimmed === '+' || trimmed === '.' || trimmed === '-.' || trimmed === '+.') return true
+  if (trimmed === '-0' || trimmed === '-0.') return true
+  return /[.\eE+-]$/.test(trimmed)
+}
+
+function StoryboardNumericInput(props: {
+  value: number
+  min: number
+  max: number
+  step: number
+  integer?: boolean
+  onCommit(value: number): void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const [focused, setFocused] = useState(false)
+
+  useEffect(() => {
+    if (!focused) setDraft(null)
+  }, [props.value, focused])
+
+  const normalize = (rawVal: number) => {
+    const bounded = clamp(rawVal, props.min, props.max)
+    return props.integer ? Math.round(bounded) : bounded
+  }
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={draft ?? String(props.value)}
+      onFocus={() => {
+        setFocused(true)
+        setDraft(String(props.value))
+      }}
+      onChange={event => {
+        const raw = event.target.value
+        setDraft(raw)
+        if (isIntermediateNumericInput(raw)) return
+        const parsed = Number(raw.trim())
+        if (Number.isFinite(parsed) && parsed >= props.min && parsed <= props.max) {
+          props.onCommit(props.integer ? Math.round(parsed) : parsed)
+        }
+      }}
+      onBlur={() => {
+        setFocused(false)
+        if (draft !== null) {
+          const trimmed = draft.trim()
+          if (trimmed !== '') {
+            const parsed = Number(trimmed)
+            if (Number.isFinite(parsed)) {
+              props.onCommit(normalize(parsed))
+            }
+          }
+        }
+        setDraft(null)
+      }}
+      onKeyDown={event => {
+        if (isImeComposing(event.nativeEvent)) return
+        if (event.key === 'Enter') {
+          event.currentTarget.blur()
+          return
+        }
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          event.preventDefault()
+          const current = draft !== null && Number.isFinite(Number(draft.trim())) ? Number(draft.trim()) : props.value
+          const delta = event.key === 'ArrowUp' ? props.step : -props.step
+          const next = normalize(Number((current + delta).toFixed(6)))
+          setDraft(String(next))
+          props.onCommit(next)
+        }
+      }}
+    />
+  )
+}
+
+type SaveState = 'idle' | 'saving' | 'saved' | 'draft' | 'error'
+
 /** Multi-row speech storyboard table: per-line voice/speed/pitch/pause, single-line re-render audition, durable per-project state. */
 export default function SpeechStoryboard(props: Props) {
   const { t } = useI18n()
@@ -26,59 +119,249 @@ export default function SpeechStoryboard(props: Props) {
   const [error, setError] = useState('')
   const [auditioning, setAuditioning] = useState(-1)
   const [loaded, setLoaded] = useState(false)
+  const [saveState, setSaveState] = useState<SaveState>('idle')
+  const [saveError, setSaveError] = useState('')
+  const [draftNotice, setDraftNotice] = useState('')
+
+  const mountedRef = useRef(true)
+  const activeProjectIdRef = useRef(props.projectId)
+  activeProjectIdRef.current = props.projectId
+  const prevProjectIdRef = useRef(props.projectId)
+
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const objectUrlRef = useRef('')
+  const auditionSeqRef = useRef(0)
+  const auditioningRef = useRef(-1)
+
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingSaveRef = useRef<{ projectId: string; rows: SpeechStoryboardRowPayload[]; revision: number } | null>(null)
+  const localRevisionRef = useRef(0)
+  const lastSavedRevisionRef = useRef(0)
+  const inFlightPutCountRef = useRef(0)
+  const putSeqRef = useRef(0)
+  const getSeqRef = useRef(0)
+
   const rowsLatest = useRef<SpeechStoryboardRowPayload[]>([])
+  const rowsRefProp = useRef(props.rowsRef)
+  rowsRefProp.current = props.rowsRef
+  const onRowsChangeProp = useRef(props.onRowsChange)
+  onRowsChangeProp.current = props.onRowsChange
 
-  const publish = useCallback((next: SpeechStoryboardRowPayload[]) => {
-    rowsLatest.current = next
-    setRows(next)
-    if (props.rowsRef) props.rowsRef.current = next
-    props.onRowsChange?.(next)
-    if (saveTimer.current) clearTimeout(saveTimer.current)
-    saveTimer.current = setTimeout(() => {
-      api.speechStoryboardPut(props.projectId, rowsLatest.current).catch(() => {})
-    }, 600)
-  }, [props])
-
-  useEffect(() => {
-    let cancelled = false
-    api.speechStoryboardGet(props.projectId).then(result => {
-      if (!cancelled) {
-        rowsLatest.current = result.rows
-        setRows(result.rows)
-        if (props.rowsRef) props.rowsRef.current = result.rows
-        props.onRowsChange?.(result.rows)
-        setLoaded(true)
+  const validateDraft = useCallback((candidate: SpeechStoryboardRowPayload[]): { valid: boolean; kind?: 'too_many_speakers' | 'blank_text'; message?: string } => {
+    const distinctVoices = new Set(candidate.map(row => row.voice).filter(Boolean))
+    if (distinctVoices.size > 4) {
+      return {
+        valid: false,
+        kind: 'too_many_speakers',
+        message: t('Speech generation supports at most 4 speakers per storyboard'),
       }
-    }).catch(() => { if (!cancelled) setLoaded(true) })
-    return () => { cancelled = true }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.projectId, props.refreshToken])
+    }
+    const blankIndex = candidate.findIndex(row => !row.text.trim())
+    if (blankIndex >= 0) {
+      return {
+        valid: false,
+        kind: 'blank_text',
+        message: t('Fill in line {index} to save storyboard', { index: blankIndex + 1 }),
+      }
+    }
+    return { valid: true }
+  }, [t])
 
-  useEffect(() => () => {
-    audioRef.current?.pause()
-    if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
-    if (saveTimer.current) clearTimeout(saveTimer.current)
+  const executePut = useCallback(async (projectId: string, snapshot: SpeechStoryboardRowPayload[], revision: number) => {
+    const putSeq = ++putSeqRef.current
+    inFlightPutCountRef.current += 1
+    try {
+      await api.speechStoryboardPut(projectId, snapshot)
+      if (!mountedRef.current || activeProjectIdRef.current !== projectId) return
+      lastSavedRevisionRef.current = Math.max(lastSavedRevisionRef.current, revision)
+      if (localRevisionRef.current === revision && !pendingSaveRef.current && putSeq === putSeqRef.current) {
+        setSaveState(snapshot.length ? 'saved' : 'idle')
+        setSaveError('')
+        setError('')
+      }
+    } catch (exc) {
+      if (!mountedRef.current || activeProjectIdRef.current !== projectId) return
+      const msg = readableError(exc)
+      setSaveState('error')
+      setSaveError(msg)
+      setError(msg)
+    } finally {
+      inFlightPutCountRef.current = Math.max(0, inFlightPutCountRef.current - 1)
+    }
   }, [])
 
+  const flushPendingSave = useCallback(() => {
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+    const pending = pendingSaveRef.current
+    pendingSaveRef.current = null
+    if (pending) {
+      void executePut(pending.projectId, pending.rows, pending.revision)
+    }
+  }, [executePut])
+
   const stopAudition = useCallback(() => {
-    audioRef.current?.pause()
+    auditionSeqRef.current += 1
+    const audio = audioRef.current
     audioRef.current = null
-    if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
-    objectUrlRef.current = ''
+    if (audio) {
+      audio.onended = null
+      audio.onerror = null
+      audio.pause()
+    }
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current)
+      objectUrlRef.current = ''
+    }
+    auditioningRef.current = -1
     setAuditioning(-1)
   }, [])
 
+  const publish = useCallback((next: SpeechStoryboardRowPayload[], options?: { immediate?: boolean }) => {
+    const projectId = activeProjectIdRef.current
+    const revision = ++localRevisionRef.current
+    rowsLatest.current = next
+    setRows(next)
+    if (rowsRefProp.current) rowsRefProp.current.current = next
+    onRowsChangeProp.current?.(next)
+
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+    pendingSaveRef.current = null
+
+    const validation = validateDraft(next)
+    if (!validation.valid) {
+      setSaveState('draft')
+      setSaveError('')
+      setDraftNotice(validation.message || '')
+      if (validation.kind === 'too_many_speakers') {
+        setError(validation.message || '')
+      } else {
+        setError('')
+      }
+      return
+    }
+
+    setDraftNotice('')
+    setSaveError('')
+    setError('')
+    setSaveState('saving')
+    const snapshot = next.map(row => ({ ...row }))
+    if (options?.immediate) {
+      void executePut(projectId, snapshot, revision)
+      return
+    }
+    pendingSaveRef.current = { projectId, rows: snapshot, revision }
+    saveTimer.current = setTimeout(() => {
+      saveTimer.current = null
+      const pending = pendingSaveRef.current
+      if (!pending || pending.projectId !== projectId || pending.revision !== revision) return
+      pendingSaveRef.current = null
+      void executePut(pending.projectId, pending.rows, pending.revision)
+    }, 600)
+  }, [executePut, validateDraft])
+
+  useEffect(() => {
+    const projectChanged = prevProjectIdRef.current !== props.projectId
+    if (projectChanged) {
+      flushPendingSave()
+      prevProjectIdRef.current = props.projectId
+      auditionSeqRef.current += 1
+      const audio = audioRef.current
+      audioRef.current = null
+      if (audio) {
+        audio.onended = null
+        audio.onerror = null
+        audio.pause()
+      }
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current)
+        objectUrlRef.current = ''
+      }
+      auditioningRef.current = -1
+      setAuditioning(-1)
+
+      localRevisionRef.current = 0
+      lastSavedRevisionRef.current = 0
+      inFlightPutCountRef.current = 0
+      rowsLatest.current = []
+      setRows([])
+      if (rowsRefProp.current) rowsRefProp.current.current = []
+      onRowsChangeProp.current?.([])
+      setLoaded(false)
+      setError('')
+      setSaveError('')
+      setDraftNotice('')
+      setSaveState('idle')
+    } else if (
+      pendingSaveRef.current
+      || inFlightPutCountRef.current > 0
+      || localRevisionRef.current !== lastSavedRevisionRef.current
+    ) {
+      return
+    }
+
+    let cancelled = false
+    const targetProjectId = props.projectId
+    const seq = ++getSeqRef.current
+    const reqRevision = localRevisionRef.current
+    api.speechStoryboardGet(targetProjectId).then(result => {
+      if (cancelled || !mountedRef.current) return
+      if (activeProjectIdRef.current !== targetProjectId || getSeqRef.current !== seq) return
+      if (localRevisionRef.current !== reqRevision || pendingSaveRef.current || inFlightPutCountRef.current > 0) return
+      rowsLatest.current = result.rows
+      setRows(result.rows)
+      if (rowsRefProp.current) rowsRefProp.current.current = result.rows
+      onRowsChangeProp.current?.(result.rows)
+      setLoaded(true)
+      setSaveState(result.rows.length ? 'saved' : 'idle')
+      setSaveError('')
+      setDraftNotice('')
+    }).catch(exc => {
+      if (cancelled || !mountedRef.current) return
+      if (activeProjectIdRef.current !== targetProjectId || getSeqRef.current !== seq) return
+      setLoaded(true)
+      setError(readableError(exc))
+    })
+    return () => { cancelled = true }
+  }, [props.projectId, props.refreshToken, flushPendingSave])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      auditionSeqRef.current += 1
+      const audio = audioRef.current
+      audioRef.current = null
+      if (audio) {
+        audio.onended = null
+        audio.onerror = null
+        audio.pause()
+      }
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current)
+        objectUrlRef.current = ''
+      }
+      flushPendingSave()
+    }
+  }, [flushPendingSave])
+
   const parseScript = useCallback(async () => {
     if (!script.trim()) return
+    const targetProjectId = props.projectId
     setError('')
     try {
-      const result = await api.speechParse(props.projectId, script, props.defaultVoice)
+      const result = await api.speechParse(targetProjectId, script, props.defaultVoice)
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId) return
       publish(result.rows)
     } catch (exc) {
-      setError(exc instanceof Error ? exc.message : String(exc))
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId) {
+        setError(readableError(exc))
+      }
     }
   }, [props.defaultVoice, props.projectId, publish, script])
 
@@ -87,37 +370,60 @@ export default function SpeechStoryboard(props: Props) {
   }, [publish])
 
   const addRow = useCallback(() => {
-    publish([...rowsLatest.current, { voice: props.defaultVoice, text: '', speed: 1, pitch: 0, pause_after_ms: 160 }])
+    const existingVoices = Array.from(new Set(rowsLatest.current.map(row => row.voice).filter(Boolean)))
+    const voice = existingVoices.length >= 4 && !existingVoices.includes(props.defaultVoice)
+      ? existingVoices[existingVoices.length - 1]
+      : props.defaultVoice
+    publish([...rowsLatest.current, { voice, text: '', speed: 1, pitch: 0, pause_after_ms: 160 }])
   }, [props.defaultVoice, publish])
 
   const removeRow = useCallback((index: number) => {
-    if (auditioning === index) stopAudition()
+    if (auditioningRef.current >= index) stopAudition()
     publish(rowsLatest.current.filter((_, rowIndex) => rowIndex !== index))
-  }, [auditioning, publish, stopAudition])
+  }, [publish, stopAudition])
 
   const audition = useCallback(async (index: number) => {
-    if (auditioning === index) {
+    if (auditioningRef.current === index) {
       stopAudition()
       return
     }
     stopAudition()
     const row = rowsLatest.current[index]
     if (!row || !row.text.trim()) return
+    const seq = ++auditionSeqRef.current
+    const targetProjectId = props.projectId
     setError('')
+    auditioningRef.current = index
     setAuditioning(index)
     try {
-      const url = await api.speechPreviewLineUrl(props.projectId, row)
+      const url = await api.speechPreviewLineUrl(targetProjectId, row)
+      if (!mountedRef.current || auditionSeqRef.current !== seq || activeProjectIdRef.current !== targetProjectId) {
+        if (url) URL.revokeObjectURL(url)
+        return
+      }
+      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
       objectUrlRef.current = url
       const audio = new Audio(url)
       audioRef.current = audio
-      audio.onended = () => { if (audioRef.current === audio) stopAudition() }
-      audio.onerror = () => { if (audioRef.current === audio) { stopAudition(); setError(t('speech line audition failed to decode')) } }
+      audio.onended = () => {
+        if (mountedRef.current && auditionSeqRef.current === seq && audioRef.current === audio) {
+          stopAudition()
+        }
+      }
+      audio.onerror = () => {
+        if (mountedRef.current && auditionSeqRef.current === seq && audioRef.current === audio) {
+          stopAudition()
+          setError(t('speech line audition failed to decode'))
+        }
+      }
       await audio.play()
     } catch (exc) {
+      if (!mountedRef.current || auditionSeqRef.current !== seq) return
+      if (exc && typeof exc === 'object' && 'name' in exc && (exc as { name?: string }).name === 'AbortError') return
       stopAudition()
-      setError(exc instanceof Error ? exc.message : String(exc))
+      setError(readableError(exc))
     }
-  }, [auditioning, props.projectId, stopAudition, t])
+  }, [props.projectId, stopAudition, t])
 
   return (
     <div className="speech-storyboard" data-testid="speech-storyboard">
@@ -165,13 +471,13 @@ export default function SpeechStoryboard(props: Props) {
             />
             <div className="speech-row-controls">
               <label>{t('Speed')}
-                <input type="number" min={0.5} max={2} step={0.05} value={row.speed} onChange={event => updateRow(index, { speed: clamp(Number(event.target.value) || 1, 0.5, 2) })} />
+                <StoryboardNumericInput min={0.5} max={2} step={0.05} value={row.speed} onCommit={speed => updateRow(index, { speed })} />
               </label>
               <label>{t('Pitch st')}
-                <input type="number" min={-12} max={12} step={1} value={row.pitch} onChange={event => updateRow(index, { pitch: clamp(Number(event.target.value) || 0, -12, 12) })} />
+                <StoryboardNumericInput min={-12} max={12} step={1} value={row.pitch} onCommit={pitch => updateRow(index, { pitch })} />
               </label>
               <label>{t('Pause ms')}
-                <input type="number" min={0} max={5000} step={20} value={row.pause_after_ms} onChange={event => updateRow(index, { pause_after_ms: clamp(Number(event.target.value) || 0, 0, 5000) })} />
+                <StoryboardNumericInput min={0} max={5000} step={20} integer value={row.pause_after_ms} onCommit={pause_after_ms => updateRow(index, { pause_after_ms })} />
               </label>
             </div>
           </div>
@@ -179,7 +485,19 @@ export default function SpeechStoryboard(props: Props) {
       </div>
       <div className="speech-storyboard-footer">
         <button type="button" className="secondary speech-row-add" disabled={rows.length >= 64} onClick={addRow}>{t('Add line')}</button>
-        <span className="hint-inline">{rows.length ? t('{count} storyboard lines · saved per project', { count: rows.length }) : loaded ? t('No lines yet — import a script or add a line') : t('Loading storyboard…')}</span>
+        <span className={`hint-inline${saveState === 'error' ? ' speech-storyboard-error' : ''}`} data-testid="speech-storyboard-status">
+          {saveState === 'error'
+            ? t('Save failed: {error}', { error: saveError })
+            : saveState === 'draft'
+              ? draftNotice
+              : saveState === 'saving'
+                ? t('{count} storyboard lines · saving…', { count: rows.length })
+                : rows.length
+                  ? t('{count} storyboard lines · saved per project', { count: rows.length })
+                  : loaded
+                    ? t('No lines yet — import a script or add a line')
+                    : t('Loading storyboard…')}
+        </span>
       </div>
     </div>
   )

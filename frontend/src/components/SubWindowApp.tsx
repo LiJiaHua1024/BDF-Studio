@@ -12,6 +12,7 @@ import {
   type StudioSyncChannel,
 } from '../desktopBridge'
 import { tStatus, useI18n } from '../i18n'
+import { canonicalJson } from '../renderFingerprint'
 import type {
   BootstrapInstallState,
   BusTrack,
@@ -36,6 +37,175 @@ interface Props {
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
+}
+
+function sameJsonValue(a: unknown, b: unknown): boolean {
+  return canonicalJson(a) === canonicalJson(b)
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function mergeRecordFields(
+  base: Record<string, unknown>,
+  local: Record<string, unknown>,
+  remote: Record<string, unknown>,
+  conflicts: string[],
+  prefix: string,
+): Record<string, unknown> {
+  const keys = new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remote)])
+  const merged: Record<string, unknown> = {}
+  for (const key of keys) {
+    const bVal = base[key]
+    const lVal = local[key]
+    const rVal = remote[key]
+    const localChanged = !sameJsonValue(lVal, bVal)
+    const remoteChanged = !sameJsonValue(rVal, bVal)
+    if (!localChanged && !remoteChanged) {
+      if (lVal !== undefined) merged[key] = clone(lVal)
+    } else if (localChanged && !remoteChanged) {
+      if (lVal !== undefined) merged[key] = clone(lVal)
+    } else if (!localChanged && remoteChanged) {
+      if (rVal !== undefined) merged[key] = clone(rVal)
+    } else if (sameJsonValue(lVal, rVal)) {
+      if (lVal !== undefined) merged[key] = clone(lVal)
+    } else if (isPlainRecord(bVal) && isPlainRecord(lVal) && isPlainRecord(rVal)) {
+      merged[key] = mergeRecordFields(bVal, lVal, rVal, conflicts, `${prefix}.${key}`)
+    } else {
+      conflicts.push(`${prefix}.${key}`)
+      if (lVal !== undefined) merged[key] = clone(lVal)
+    }
+  }
+  return merged
+}
+
+function mergeIdCollections<T extends { id: string }>(
+  baseList: T[],
+  localList: T[],
+  remoteList: T[],
+  conflicts: string[],
+  prefix: string,
+  mergeItem: (b: T, l: T, r: T, itemPrefix: string) => T,
+): T[] {
+  const baseById = new Map(baseList.map(item => [item.id, item]))
+  const localById = new Map(localList.map(item => [item.id, item]))
+  const remoteById = new Map(remoteList.map(item => [item.id, item]))
+  const orderedIds: string[] = []
+  const seen = new Set<string>()
+  for (const list of [localList, remoteList, baseList]) {
+    for (const item of list) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id)
+        orderedIds.push(item.id)
+      }
+    }
+  }
+  const merged: T[] = []
+  for (const id of orderedIds) {
+    const b = baseById.get(id)
+    const l = localById.get(id)
+    const r = remoteById.get(id)
+    if (b && l && r) {
+      const lChanged = !sameJsonValue(l, b)
+      const rChanged = !sameJsonValue(r, b)
+      if (!lChanged && !rChanged) merged.push(clone(l))
+      else if (lChanged && !rChanged) merged.push(clone(l))
+      else if (!lChanged && rChanged) merged.push(clone(r))
+      else if (sameJsonValue(l, r)) merged.push(clone(l))
+      else merged.push(mergeItem(b, l, r, `${prefix}[${id}]`))
+    } else if (!b && l && r) {
+      if (sameJsonValue(l, r)) merged.push(clone(l))
+      else {
+        conflicts.push(`${prefix}[${id}]`)
+        merged.push(clone(l))
+      }
+    } else if (!b && l && !r) {
+      merged.push(clone(l))
+    } else if (!b && !l && r) {
+      merged.push(clone(r))
+    } else if (b && l && !r) {
+      if (!sameJsonValue(l, b)) {
+        conflicts.push(`${prefix}[${id}]`)
+        merged.push(clone(l))
+      }
+    } else if (b && !l && r) {
+      if (!sameJsonValue(r, b)) {
+        conflicts.push(`${prefix}[${id}]`)
+        merged.push(clone(l ?? r))
+      }
+    }
+  }
+  return merged
+}
+
+function mergeCrossWindowProjects(
+  base: Project,
+  local: Project,
+  remote: Project,
+): { merged: Project; conflicts: string[] } {
+  const conflicts: string[] = []
+  const merged = clone(local) as Project & Record<string, unknown>
+  const bRec = base as unknown as Record<string, unknown>
+  const lRec = local as unknown as Record<string, unknown>
+  const rRec = remote as unknown as Record<string, unknown>
+  const keys = new Set([...Object.keys(bRec), ...Object.keys(lRec), ...Object.keys(rRec)])
+
+  for (const key of keys) {
+    if (key === 'updated_at') continue
+    const bVal = bRec[key]
+    const lVal = lRec[key]
+    const rVal = rRec[key]
+    if (key === 'tracks') {
+      merged.tracks = mergeIdCollections<Track>(
+        base.tracks || [],
+        local.tracks || [],
+        remote.tracks || [],
+        conflicts,
+        'tracks',
+        (bTrack, lTrack, rTrack, prefix) =>
+          mergeRecordFields(
+            bTrack as unknown as Record<string, unknown>,
+            lTrack as unknown as Record<string, unknown>,
+            rTrack as unknown as Record<string, unknown>,
+            conflicts,
+            prefix,
+          ) as unknown as Track,
+      )
+      continue
+    }
+    if (key === 'buses') {
+      merged.buses = mergeIdCollections<BusTrack>(
+        base.buses || [],
+        local.buses || [],
+        remote.buses || [],
+        conflicts,
+        'buses',
+        (bBus, lBus, rBus, prefix) =>
+          mergeRecordFields(
+            bBus as unknown as Record<string, unknown>,
+            lBus as unknown as Record<string, unknown>,
+            rBus as unknown as Record<string, unknown>,
+            conflicts,
+            prefix,
+          ) as unknown as BusTrack,
+      )
+      continue
+    }
+    if (key === 'video_track' && isPlainRecord(bVal) && isPlainRecord(lVal) && isPlainRecord(rVal)) {
+      merged.video_track = mergeRecordFields(bVal, lVal, rVal, conflicts, 'video_track') as unknown as Project['video_track']
+      continue
+    }
+    const localChanged = !sameJsonValue(lVal, bVal)
+    const remoteChanged = !sameJsonValue(rVal, bVal)
+    if (!localChanged && remoteChanged) {
+      if (rVal !== undefined) merged[key] = clone(rVal)
+      else delete merged[key]
+    } else if (localChanged && remoteChanged && !sameJsonValue(lVal, rVal)) {
+      conflicts.push(key)
+    }
+  }
+  return { merged, conflicts }
 }
 
 function effectsUndoKey(effects: EffectInstance[] | undefined, prefix: string): string | undefined {
@@ -70,10 +240,20 @@ export default function SubWindowApp(props: Props) {
     loopRange: { start: number; end: number } | null
   }>({ playing: false, playheadTicks: 0, loopRange: null })
 
+  const [crossWindowConflict, setCrossWindowConflict] = useState<{ remote: Project; message: string } | null>(null)
   const projectRef = useRef<Project | null>(null)
   const projectLoadGenerationRef = useRef(0)
   const saveTimerRef = useRef<number | null>(null)
   const saveChainRef = useRef<Promise<void>>(Promise.resolve())
+  const serverBaseProjectRef = useRef<Project | null>(null)
+  const serverUpdatedAtRef = useRef(0)
+  const localDirtySeqRef = useRef(0)
+  const syncedDirtySeqRef = useRef(0)
+  const inFlightSaveRef = useRef(false)
+  const pendingSseProjectRef = useRef<Project | null>(null)
+  const saveVersionRef = useRef(0)
+  const crossWindowConflictRef = useRef<{ remote: Project; message: string } | null>(null)
+  crossWindowConflictRef.current = crossWindowConflict
   const syncChannelRef = useRef<StudioSyncChannel | null>(null)
   const syncedMixerLevelsRef = useRef<{ projectId: string; levels: Record<string, number>; master: number; at: number } | null>(null)
   const syncedLoudnessRef = useRef<{ projectId: string; reading: LoudnessReading; at: number } | null>(null)
@@ -83,6 +263,23 @@ export default function SubWindowApp(props: Props) {
   const setProjectRef = useCallback((next: Project | null) => {
     projectRef.current = next
     setProject(next)
+  }, [])
+
+  const recordServerSnapshot = useCallback((snapshot: Project) => {
+    serverBaseProjectRef.current = clone(snapshot)
+    serverUpdatedAtRef.current = Math.max(serverUpdatedAtRef.current, Number(snapshot.updated_at || 0))
+  }, [])
+
+  const markCleanServerSnapshot = useCallback((snapshot: Project) => {
+    serverBaseProjectRef.current = clone(snapshot)
+    serverUpdatedAtRef.current = Number(snapshot.updated_at || 0)
+    localDirtySeqRef.current = 0
+    syncedDirtySeqRef.current = 0
+    setCrossWindowConflict(null)
+  }, [])
+
+  const hasLocalDirtyChanges = useCallback(() => {
+    return localDirtySeqRef.current > syncedDirtySeqRef.current
   }, [])
 
   useEffect(() => {
@@ -144,6 +341,12 @@ export default function SubWindowApp(props: Props) {
     if (targetId) {
       const loaded = await api.getProject(targetId)
       if (!isCurrentLoad()) return
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current)
+        saveTimerRef.current = null
+      }
+      saveVersionRef.current += 1
+      markCleanServerSnapshot(loaded)
       setProjectRef(loaded)
       reportDesktopProject(loaded.id)
       syncChannelRef.current?.post({ type: 'sync_request', projectId: loaded.id })
@@ -157,6 +360,12 @@ export default function SubWindowApp(props: Props) {
     }
     const created = await api.createProject('Untitled BDF Studio Project')
     if (!isCurrentLoad()) return
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+    }
+    saveVersionRef.current += 1
+    markCleanServerSnapshot(created)
     setProjectRef(created)
     reportDesktopProject(created.id)
     syncChannelRef.current?.post({ type: 'sync_request', projectId: created.id })
@@ -164,7 +373,7 @@ export default function SubWindowApp(props: Props) {
     setPastMutations([])
     setFutureMutations([])
     lastUndoableEditRef.current = { key: '', time: 0 }
-  }, [reportDesktopProject, setProjectRef])
+  }, [markCleanServerSnapshot, reportDesktopProject, setProjectRef])
 
   useEffect(() => {
     let cancelled = false
@@ -249,6 +458,8 @@ export default function SubWindowApp(props: Props) {
     }
   }, [loadProjectById])
 
+  const reconcileIncomingProjectRef = useRef<(incoming: Project) => void>(() => {})
+
   useEffect(() => {
     const source = new EventSource('/api/events')
     source.addEventListener('project_updated', event => {
@@ -256,10 +467,14 @@ export default function SubWindowApp(props: Props) {
         const data = JSON.parse((event as MessageEvent).data)
         const incoming = data.payload?.project as Project | undefined
         const current = projectRef.current
-        if (incoming && (!current || (incoming.id === current.id && incoming.updated_at > current.updated_at))) {
-          setProjectRef(incoming)
-        } else if (!incoming && data.payload?.project_id && current?.id === data.payload.project_id) {
-          void api.getProject(current.id).then(setProjectRef).catch(() => {})
+        if (incoming) {
+          reconcileIncomingProjectRef.current(incoming)
+        } else if (data.payload?.project_id && current?.id === data.payload.project_id) {
+          const loadGen = projectLoadGenerationRef.current
+          void api.getProject(current.id).then(fetched => {
+            if (projectLoadGenerationRef.current !== loadGen) return
+            reconcileIncomingProjectRef.current(fetched)
+          }).catch(() => {})
         }
       } catch {}
     })
@@ -304,22 +519,145 @@ export default function SubWindowApp(props: Props) {
     return () => window.clearInterval(timer)
   }, [hasActiveJobs])
 
+  const persistProjectRef = useRef<(next: Project) => void>(() => {})
+
+  const reconcileIncomingProject = useCallback((incoming: Project) => {
+    const current = projectRef.current
+    if (!current) {
+      markCleanServerSnapshot(incoming)
+      setProjectRef(incoming)
+      return
+    }
+    if (incoming.id !== current.id) return
+    const remoteUpdated = Number(incoming.updated_at || 0)
+    if (remoteUpdated <= serverUpdatedAtRef.current + 1e-6) return
+    if (inFlightSaveRef.current) {
+      pendingSseProjectRef.current = incoming
+      return
+    }
+    if (!hasLocalDirtyChanges()) {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current)
+        saveTimerRef.current = null
+      }
+      markCleanServerSnapshot(incoming)
+      setProjectRef(incoming)
+      return
+    }
+    const base = serverBaseProjectRef.current
+    if (base && base.id === incoming.id) {
+      const { merged, conflicts } = mergeCrossWindowProjects(base, current, incoming)
+      if (conflicts.length === 0) {
+        recordServerSnapshot(incoming)
+        merged.updated_at = Math.max(Number(current.updated_at || 0), remoteUpdated, Date.now() / 1000)
+        setCrossWindowConflict(null)
+        setProjectRef(merged)
+        if (hasLocalDirtyChanges() && !saveTimerRef.current && !inFlightSaveRef.current) {
+          persistProjectRef.current(merged)
+        }
+        return
+      }
+      setCrossWindowConflict({
+        remote: clone(incoming),
+        message: `Another window updated conflicting fields (${conflicts.slice(0, 3).join(', ')}). Autosave paused to preserve both edits.`,
+      })
+      return
+    }
+    setCrossWindowConflict({
+      remote: clone(incoming),
+      message: 'Another window saved a newer version while this window had unsaved edits. Autosave paused.',
+    })
+  }, [hasLocalDirtyChanges, markCleanServerSnapshot, recordServerSnapshot, setProjectRef])
+
+  reconcileIncomingProjectRef.current = reconcileIncomingProject
+
   const persistProject = useCallback((next: Project) => {
+    if (crossWindowConflictRef.current) return
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
+    const versionAtSchedule = saveVersionRef.current
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null
-      const latest = projectRef.current
-      if (!latest || latest.id !== next.id) return
-      const runSave = saveChainRef.current.catch(() => {}).then(() => api.saveProject(latest))
-      saveChainRef.current = runSave.then(saved => {
-        if (projectRef.current && projectRef.current.id === saved.id && projectRef.current.updated_at <= saved.updated_at) {
-          setProjectRef(saved)
+      if (saveVersionRef.current !== versionAtSchedule || crossWindowConflictRef.current) return
+      const runSave = saveChainRef.current.catch(() => {}).then(async () => {
+        if (saveVersionRef.current !== versionAtSchedule || crossWindowConflictRef.current) return
+        const latest = projectRef.current
+        if (!latest || latest.id !== next.id) return
+        const seqAtStart = localDirtySeqRef.current
+        inFlightSaveRef.current = true
+        try {
+          let payloadToSave = latest
+          try {
+            const latestRemote = await api.getProject(latest.id)
+            if (saveVersionRef.current !== versionAtSchedule || crossWindowConflictRef.current) return
+            if (
+              latestRemote.id === latest.id &&
+              Number(latestRemote.updated_at || 0) > serverUpdatedAtRef.current + 1e-6
+            ) {
+              const base = serverBaseProjectRef.current
+              const mergedResult =
+                base && base.id === latest.id
+                  ? mergeCrossWindowProjects(base, latest, latestRemote)
+                  : { merged: latestRemote, conflicts: ['project'] }
+              if (mergedResult.conflicts.length > 0) {
+                setCrossWindowConflict({
+                  remote: clone(latestRemote),
+                  message: `Another window saved conflicting changes (${mergedResult.conflicts.slice(0, 3).join(', ')}). Autosave paused to avoid overwriting.`,
+                })
+                return
+              }
+              recordServerSnapshot(latestRemote)
+              payloadToSave = mergedResult.merged
+              payloadToSave.updated_at = Math.max(
+                Number(latest.updated_at || 0),
+                Number(latestRemote.updated_at || 0),
+                Date.now() / 1000,
+              )
+              if (localDirtySeqRef.current === seqAtStart && projectRef.current?.id === latest.id) {
+                setProjectRef(payloadToSave)
+              }
+            }
+          } catch {
+            // Transient fetch failure should not block saving local state cleanly below.
+          }
+          pendingSseProjectRef.current = null
+          const saved = await api.saveProject(payloadToSave)
+          if (saveVersionRef.current !== versionAtSchedule) return
+          recordServerSnapshot(saved)
+          if (localDirtySeqRef.current === seqAtStart) {
+            syncedDirtySeqRef.current = seqAtStart
+            if (projectRef.current && projectRef.current.id === saved.id) {
+              setProjectRef(saved)
+            }
+          } else if (projectRef.current?.id === saved.id) {
+            syncedDirtySeqRef.current = Math.max(syncedDirtySeqRef.current, seqAtStart)
+            const current = projectRef.current
+            const mergedAfter = mergeCrossWindowProjects(payloadToSave, current, saved)
+            if (mergedAfter.conflicts.length === 0) {
+              mergedAfter.merged.updated_at = Math.max(Number(current.updated_at || 0), Number(saved.updated_at || 0))
+              setProjectRef(mergedAfter.merged)
+            }
+            if (!saveTimerRef.current && projectRef.current) {
+              persistProjectRef.current(projectRef.current)
+            }
+          }
+        } catch (err: any) {
+          if (saveVersionRef.current === versionAtSchedule) {
+            setError(err?.message || String(err))
+          }
+        } finally {
+          inFlightSaveRef.current = false
+          const deferred = pendingSseProjectRef.current
+          pendingSseProjectRef.current = null
+          if (deferred && projectRef.current && deferred.id === projectRef.current.id && Number(deferred.updated_at || 0) > serverUpdatedAtRef.current + 1e-6) {
+            queueMicrotask(() => reconcileIncomingProjectRef.current(deferred))
+          }
         }
-      }, err => {
-        setError(err?.message || String(err))
       })
+      saveChainRef.current = runSave
     }, 90)
-  }, [setProjectRef])
+  }, [recordServerSnapshot, setProjectRef])
+
+  persistProjectRef.current = persistProject
 
   const mutateProject = useCallback((mutator: (next: Project) => void, undoKey?: string) => {
     const current = projectRef.current
@@ -334,6 +672,7 @@ export default function SubWindowApp(props: Props) {
       setFutureMutations([])
     }
     lastUndoableEditRef.current = { key, time: now }
+    localDirtySeqRef.current += 1
     setProjectRef(next)
     persistProject(next)
   }, [setProjectRef, persistProject])
@@ -347,6 +686,7 @@ export default function SubWindowApp(props: Props) {
     const versioned = clone(previous)
     versioned.updated_at = Date.now() / 1000
     lastUndoableEditRef.current = { key: '', time: 0 }
+    localDirtySeqRef.current += 1
     setProjectRef(versioned)
     persistProject(versioned)
   }, [pastMutations, setProjectRef, persistProject])
@@ -360,6 +700,7 @@ export default function SubWindowApp(props: Props) {
     const versioned = clone(nextMutation)
     versioned.updated_at = Date.now() / 1000
     lastUndoableEditRef.current = { key: '', time: 0 }
+    localDirtySeqRef.current += 1
     setProjectRef(versioned)
     persistProject(versioned)
   }, [futureMutations, setProjectRef, persistProject])
@@ -553,6 +894,47 @@ export default function SubWindowApp(props: Props) {
           <DesktopWindowControls />
         </div>
       )}
+      {crossWindowConflict && (
+        <div className="error-banner global" role="alert">
+          <span>{crossWindowConflict.message}</span>
+          <button
+            type="button"
+            className="mini-btn"
+            style={{ marginLeft: 8 }}
+            onClick={() => {
+              const incoming = clone(crossWindowConflict.remote)
+              if (saveTimerRef.current) {
+                window.clearTimeout(saveTimerRef.current)
+                saveTimerRef.current = null
+              }
+              saveVersionRef.current += 1
+              markCleanServerSnapshot(incoming)
+              setProjectRef(incoming)
+            }}
+          >
+            Load newer version
+          </button>
+          <button
+            type="button"
+            className="mini-btn"
+            style={{ marginLeft: 6 }}
+            onClick={() => {
+              const remoteSnapshot = crossWindowConflict.remote
+              recordServerSnapshot(remoteSnapshot)
+              crossWindowConflictRef.current = null
+              setCrossWindowConflict(null)
+              const current = projectRef.current
+              if (current) {
+                localDirtySeqRef.current += 1
+                persistProject(current)
+              }
+            }}
+          >
+            Keep my edits &amp; save
+          </button>
+        </div>
+      )}
+
       {error && (
         <div className="error-banner global" onClick={() => setError('')}>
           {error}

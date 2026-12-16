@@ -579,9 +579,16 @@ def _has_graphical_display() -> bool:
 
 
 def _connect_host(bind_host: str) -> str:
-    if bind_host in {"0.0.0.0", "::", ""}:
+    clean = str(bind_host or "").strip().strip("[]")
+    if clean in {"0.0.0.0", "::", ""}:
         return "127.0.0.1"
-    return bind_host
+    return clean
+
+
+def _format_base_url(host: str, port: int) -> str:
+    clean = str(host or "").strip().strip("[]")
+    url_host = f"[{clean}]" if ":" in clean else clean
+    return f"http://{url_host}:{int(port)}"
 
 
 def _resolve_listen_port(host: str, preferred_port: int, *, strict_port: bool = False) -> int:
@@ -590,7 +597,7 @@ def _resolve_listen_port(host: str, preferred_port: int, *, strict_port: bool = 
     try:
         with socket.socket(family, socket.SOCK_STREAM) as probe:
             probe.bind((connect, preferred_port))
-            return preferred_port
+            return int(probe.getsockname()[1])
     except OSError:
         if strict_port or preferred_port == 0:
             raise
@@ -1636,7 +1643,7 @@ def _main_inner(args: argparse.Namespace, log_path: Path) -> int:
 
     connect = _connect_host(args.host)
     frameless = frameless_chrome_enabled(args.native_frame)
-    base_url = f"http://{connect}:{args.port}"
+    base_url = _format_base_url(connect, args.port)
     state_store = DesktopStateStore(desktop_state_path())
     restore_children = restore_subwindows_enabled(getattr(args, "no_restore_subwindows", False))
     manager: DesktopWindowManager | None = None
@@ -1658,7 +1665,7 @@ def _main_inner(args: argparse.Namespace, log_path: Path) -> int:
 
     try:
         listen_port = _resolve_listen_port(args.host, args.port, strict_port=args.strict_port)
-        base_url = f"http://{connect}:{listen_port}"
+        base_url = _format_base_url(connect, listen_port)
         manager = build_manager(base_url)
         server_app.set_desktop_window_manager(manager)
 

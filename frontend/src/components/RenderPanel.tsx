@@ -272,6 +272,21 @@ function RenderPanel(props: Props) {
   const lyricListRef = useRef<HTMLDivElement | null>(null)
   const audioInput = useRef<HTMLInputElement | null>(null)
   const clipInput = useRef<HTMLInputElement | null>(null)
+  const mountedRef = useRef(true)
+  const dsPollTimerRef = useRef<number | null>(null)
+  const dsPollGenRef = useRef(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      dsPollGenRef.current += 1
+      if (dsPollTimerRef.current !== null) {
+        window.clearInterval(dsPollTimerRef.current)
+        dsPollTimerRef.current = null
+      }
+    }
+  }, [])
 
   useEffect(() => {
     const refresh = () => {
@@ -370,16 +385,37 @@ function RenderPanel(props: Props) {
 
   async function applyVocalPolishChain() {
     if (!props.track) return
+    const targetProject = props.project
+    const targetProjectId = targetProject.id
+    const targetTrackId = props.track.id
     setBusy('polish')
     setPolishNotice('')
     setError('')
     try {
-      await api.applyFxChain(props.project.id, 'openace_vocal_polish', props.track.id)
+      await api.saveProject(targetProject)
+      const result = await api.applyFxChain(targetProjectId, 'openace_vocal_polish', targetTrackId)
+      if (!mountedRef.current) return
+      const returnedTrack = result?.project?.tracks?.find(item => item.id === targetTrackId)
+      const returnedEffects = returnedTrack?.effects ?? (Array.isArray(result?.effects) ? result.effects : null)
+      if (returnedEffects) {
+        props.updateProject(project => {
+          if (project.id !== targetProjectId) return
+          const target = project.tracks.find(item => item.id === targetTrackId)
+          if (!target) return
+          if (returnedTrack) {
+            target.effects = returnedTrack.effects
+          } else {
+            const existingIds = new Set((target.effects || []).map(effect => effect.id))
+            const additions = returnedEffects.filter(effect => !existingIds.has(effect.id))
+            target.effects = [...(target.effects || []), ...additions]
+          }
+        }, false)
+      }
       setPolishNotice(t('Applied BDF Studio Vocal Polish FX chain'))
     } catch (e: any) {
-      setError(readableError(e))
+      if (mountedRef.current) setError(readableError(e))
     } finally {
-      setBusy(null)
+      if (mountedRef.current) setBusy(null)
     }
   }
 
@@ -492,6 +528,11 @@ function RenderPanel(props: Props) {
   }
 
   async function installDiffSingerCatalogPackage(itemId: string) {
+    if (dsPollTimerRef.current !== null) {
+      window.clearInterval(dsPollTimerRef.current)
+      dsPollTimerRef.current = null
+    }
+    const pollGen = ++dsPollGenRef.current
     setError('')
     setDsNotice('')
     setDsBusy(`catalog:${itemId}`)
@@ -502,29 +543,98 @@ function RenderPanel(props: Props) {
         include_recommended_vocoder: true,
         wait: false,
       })
+      if (!mountedRef.current || dsPollGenRef.current !== pollGen) return
       setDsNotice(t('Started downloading open-source DiffSinger package…'))
-      const pollTimer = window.setInterval(() => {
+      const isRunningState = (state?: string) => state === 'downloading' || state === 'verifying' || state === 'installing'
+      const hasFailedState = (entry?: import('../types').OpenCatalogItem) => Boolean(entry?.job?.error || entry?.job?.state === 'error' || entry?.job?.state === 'failed')
+      let primaryGraceTicks = 0
+      let vocoderGraceTicks = 0
+      let pollInFlight = false
+      const stopPoll = () => {
+        if (dsPollTimerRef.current !== null) {
+          window.clearInterval(dsPollTimerRef.current)
+          dsPollTimerRef.current = null
+        }
+      }
+      const timer = window.setInterval(() => {
+        if (!mountedRef.current || dsPollGenRef.current !== pollGen) {
+          stopPoll()
+          return
+        }
+        if (pollInFlight) return
+        pollInFlight = true
         api.listDiffSingerCatalog().then(res => {
+          if (!mountedRef.current || dsPollGenRef.current !== pollGen) return
           const items = res.items || []
           setDsCatalog(items)
-          const active = items.some(entry => entry.job?.state === 'downloading' || entry.job?.state === 'verifying' || entry.job?.state === 'installing')
-          if (!active) {
-            window.clearInterval(pollTimer)
+          const finished = items.find(entry => entry.id === itemId)
+          if (isRunningState(finished?.job?.state)) {
+            primaryGraceTicks = 0
+            return
+          }
+          if (hasFailedState(finished)) {
+            stopPoll()
             setDsBusy(null)
-            api.listDiffSingerVoicebanks().then(setDsVoicebanks).catch(() => {})
-            api.listDiffSingerVocoders().then(setDsVocoders).catch(() => {})
-            const finished = items.find(entry => entry.id === itemId)
-            if (finished?.installed) {
-              setDsNotice(t('Installed DiffSinger catalog package: {name}', { name: locale === 'zh-CN' ? finished.name_zh : finished.name }))
-            } else if (finished?.job?.error) {
-              setError(finished.job.error)
+            setError(finished?.job?.error || t('DiffSinger installation failed'))
+            return
+          }
+          if (!finished?.installed) {
+            if (primaryGraceTicks < 2) {
+              primaryGraceTicks += 1
+              return
+            }
+            stopPoll()
+            setDsBusy(null)
+            return
+          }
+          const recVocoderId = finished.recommended_vocoder_id || ''
+          const vocEntry = recVocoderId ? items.find(entry => entry.id === recVocoderId) : undefined
+          if (vocEntry) {
+            if (isRunningState(vocEntry.job?.state)) {
+              vocoderGraceTicks = 0
+              return
+            }
+            if (hasFailedState(vocEntry)) {
+              stopPoll()
+              setDsBusy(null)
+              api.listDiffSingerVoicebanks().then(setDsVoicebanks).catch(() => {})
+              api.listDiffSingerVocoders().then(setDsVocoders).catch(() => {})
+              setError(vocEntry.job?.error || t('Recommended vocoder installation failed'))
+              return
+            }
+            if (!vocEntry.installed && (!vocEntry.job?.state || vocEntry.job.state === 'idle') && vocoderGraceTicks < 3) {
+              vocoderGraceTicks += 1
+              return
+            }
+            if (!vocEntry.installed) {
+              stopPoll()
+              setDsBusy(null)
+              api.listDiffSingerVoicebanks().then(setDsVoicebanks).catch(() => {})
+              api.listDiffSingerVocoders().then(setDsVocoders).catch(() => {})
+              setError(t('Voicebank installed, but recommended vocoder {id} did not finish installing', { id: vocEntry.id }))
+              return
             }
           }
-        }).catch(() => {})
+          stopPoll()
+          setDsBusy(null)
+          api.listDiffSingerVoicebanks().then(setDsVoicebanks).catch(() => {})
+          api.listDiffSingerVocoders().then(setDsVocoders).catch(() => {})
+          setDsNotice(t('Installed DiffSinger catalog package: {name}', { name: locale === 'zh-CN' ? finished.name_zh : finished.name }))
+        }).catch(err => {
+          if (!mountedRef.current || dsPollGenRef.current !== pollGen) return
+          stopPoll()
+          setDsBusy(null)
+          setError(readableError(err))
+        }).finally(() => {
+          pollInFlight = false
+        })
       }, 1000)
+      dsPollTimerRef.current = timer
     } catch (e: any) {
-      setError(readableError(e))
-      setDsBusy(null)
+      if (mountedRef.current && dsPollGenRef.current === pollGen) {
+        setError(readableError(e))
+        setDsBusy(null)
+      }
     }
   }
 

@@ -119,9 +119,47 @@ export function normalizeChord(input: string): string | null {
   return [...ordered, key].join('+')
 }
 
+const ALT_CODE_PUNCTUATION: Record<string, { normal: string; shifted: string }> = {
+  Minus: { normal: '-', shifted: '_' },
+  Equal: { normal: '=', shifted: '+' },
+  BracketLeft: { normal: '[', shifted: '{' },
+  BracketRight: { normal: ']', shifted: '}' },
+  Backslash: { normal: '\\', shifted: '|' },
+  Semicolon: { normal: ';', shifted: ':' },
+  Quote: { normal: '\'', shifted: '"' },
+  Comma: { normal: ',', shifted: '<' },
+  Period: { normal: '.', shifted: '>' },
+  Slash: { normal: '/', shifted: '?' },
+  Backquote: { normal: '`', shifted: '~' },
+}
+
+function keyNameFromAltEvent(event: KeyboardEvent): string | null {
+  const code = event.code || ''
+  if (!event.altKey || !code) return null
+  if (code === 'Space' && !/^[a-z0-9]$/i.test(event.key) && event.key !== ' ') {
+    return 'Space'
+  }
+  const letterMatch = /^Key([A-Z])$/.exec(code)
+  if (letterMatch && !/^[a-z0-9]$/i.test(event.key)) {
+    return letterMatch[1]
+  }
+  const digitMatch = /^Digit([0-9])$/.exec(code)
+  if (digitMatch && !/^[a-z0-9]$/i.test(event.key)) {
+    return digitMatch[1]
+  }
+  const punct = ALT_CODE_PUNCTUATION[code]
+  if (punct && (event.key === 'Dead' || !/^[\x20-\x7e]$/.test(event.key))) {
+    return event.shiftKey ? punct.shifted : punct.normal
+  }
+  return null
+}
+
 export function chordFromEvent(event: KeyboardEvent): string | null {
-  const key = normalizeKeyName(event.key)
-  if (!key || modifierKeyNames.has(event.key.toLowerCase())) return null
+  const rawKey = event.key || ''
+  if (modifierKeyNames.has(rawKey.toLowerCase())) return null
+  const altFallback = keyNameFromAltEvent(event)
+  const key = altFallback || normalizeKeyName(rawKey)
+  if (!key || modifierKeyNames.has(key.toLowerCase())) return null
   const parts: string[] = []
   if (event.ctrlKey || event.metaKey) parts.push('Mod')
   if (event.altKey) parts.push('Alt')
@@ -278,8 +316,20 @@ export function setShortcutOverride(id: string, chordInput: string) {
   emitShortcutsChanged()
 }
 
+export function findResetShortcutConflict(id: string, overrideMap: Overrides = overrides): ShortcutDefinition | null {
+  const definition = definitionById.get(id)
+  if (!definition || !(id in overrideMap)) return null
+  const nextOverrides = Object.fromEntries(Object.entries(overrideMap).filter(([key]) => key !== id))
+  for (const binding of definition.defaultBindings) {
+    const conflict = findShortcutConflict(id, binding, nextOverrides)
+    if (conflict) return conflict
+  }
+  return null
+}
+
 export function resetShortcutOverride(id: string) {
   if (!(id in overrides)) return
+  if (findResetShortcutConflict(id)) throw new Error('shortcut conflict')
   overrides = Object.fromEntries(Object.entries(overrides).filter(([key]) => key !== id))
   persistOverrides()
   emitShortcutsChanged()

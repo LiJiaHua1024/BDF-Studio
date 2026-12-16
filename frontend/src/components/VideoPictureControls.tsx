@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react'
 import { useI18n } from '../i18n'
+import { isImeComposing } from '../shortcuts'
 import { tickDurationSeconds } from '../tempo'
 import type { Project, VideoClip } from '../types'
 
@@ -6,6 +8,88 @@ interface Props {
   project: Project
   clip: VideoClip
   onPatch(patch: Record<string, number>): void
+}
+
+function isIntermediateNumericInput(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return true
+  if (trimmed === '-' || trimmed === '+' || trimmed === '.' || trimmed === '-.' || trimmed === '+.') return true
+  if (trimmed === '-0' || trimmed === '-0.') return true
+  return /[.\eE+-]$/.test(trimmed)
+}
+
+function PictureNumericInput(props: {
+  ariaLabel: string
+  title: string
+  value: number
+  min: number
+  max: number
+  step: number
+  integer?: boolean
+  onCommit(value: number): void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const [focused, setFocused] = useState(false)
+
+  useEffect(() => {
+    if (!focused) setDraft(null)
+  }, [props.value, focused])
+
+  const normalize = (rawValue: number) => {
+    const bounded = Math.max(props.min, Math.min(props.max, rawValue))
+    return props.integer ? Math.round(bounded) : bounded
+  }
+
+  return (
+    <input
+      aria-label={props.ariaLabel}
+      title={props.title}
+      type="text"
+      inputMode="decimal"
+      value={draft ?? String(props.value)}
+      onFocus={() => {
+        setFocused(true)
+        setDraft(String(props.value))
+      }}
+      onChange={event => {
+        const raw = event.target.value
+        setDraft(raw)
+        if (isIntermediateNumericInput(raw)) return
+        const parsed = Number(raw.trim())
+        if (Number.isFinite(parsed) && parsed >= props.min && parsed <= props.max) {
+          props.onCommit(props.integer ? Math.round(parsed) : parsed)
+        }
+      }}
+      onBlur={() => {
+        setFocused(false)
+        if (draft !== null) {
+          const trimmed = draft.trim()
+          if (trimmed !== '') {
+            const parsed = Number(trimmed)
+            if (Number.isFinite(parsed)) {
+              props.onCommit(normalize(parsed))
+            }
+          }
+        }
+        setDraft(null)
+      }}
+      onKeyDown={event => {
+        if (isImeComposing(event.nativeEvent)) return
+        if (event.key === 'Enter') {
+          event.currentTarget.blur()
+          return
+        }
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          event.preventDefault()
+          const current = draft !== null && Number.isFinite(Number(draft.trim())) ? Number(draft.trim()) : props.value
+          const delta = event.key === 'ArrowUp' ? props.step : -props.step
+          const next = normalize(Number((current + delta).toFixed(6)))
+          setDraft(String(next))
+          props.onCommit(next)
+        }
+      }}
+    />
+  )
 }
 
 export default function VideoPictureControls(props: Props) {
@@ -30,11 +114,11 @@ export default function VideoPictureControls(props: Props) {
 
   return (
     <div className="video-picture-grid">
-      <label>{t('scale')}<input aria-label={t('Video picture scale')} title={t('Non-destructive picture scale')} type="number" min="0.25" max="4" step="0.05" value={clip.scale ?? 1} onChange={event => patchBounded('scale', Number(event.target.value), 0.25, 4)} /></label>
-      <label>{t('x')}<input aria-label={t('Video picture offset X')} title={t('Normalized horizontal picture offset')} type="number" min="-1" max="1" step="0.01" value={clip.offset_x ?? 0} onChange={event => patchBounded('offset_x', Number(event.target.value), -1, 1)} /></label>
-      <label>{t('y')}<input aria-label={t('Video picture offset Y')} title={t('Normalized vertical picture offset')} type="number" min="-1" max="1" step="0.01" value={clip.offset_y ?? 0} onChange={event => patchBounded('offset_y', Number(event.target.value), -1, 1)} /></label>
-      <label>{t('v-in')}<input aria-label={t('Video visual fade in milliseconds')} title={t('Visual alpha fade in milliseconds')} type="number" min="0" max="600000" step="20" value={clip.fade_in_ms || 0} onChange={event => patchVisualFade('fade_in_ms', Number(event.target.value))} /></label>
-      <label>{t('v-out')}<input aria-label={t('Video visual fade out milliseconds')} title={t('Visual alpha fade out milliseconds')} type="number" min="0" max="600000" step="20" value={clip.fade_out_ms || 0} onChange={event => patchVisualFade('fade_out_ms', Number(event.target.value))} /></label>
+      <label>{t('scale')}<PictureNumericInput ariaLabel={t('Video picture scale')} title={t('Non-destructive picture scale')} min={0.25} max={4} step={0.05} value={clip.scale ?? 1} onCommit={val => patchBounded('scale', val, 0.25, 4)} /></label>
+      <label>{t('x')}<PictureNumericInput ariaLabel={t('Video picture offset X')} title={t('Normalized horizontal picture offset')} min={-1} max={1} step={0.01} value={clip.offset_x ?? 0} onCommit={val => patchBounded('offset_x', val, -1, 1)} /></label>
+      <label>{t('y')}<PictureNumericInput ariaLabel={t('Video picture offset Y')} title={t('Normalized vertical picture offset')} min={-1} max={1} step={0.01} value={clip.offset_y ?? 0} onCommit={val => patchBounded('offset_y', val, -1, 1)} /></label>
+      <label>{t('v-in')}<PictureNumericInput ariaLabel={t('Video visual fade in milliseconds')} title={t('Visual alpha fade in milliseconds')} min={0} max={600000} step={20} integer value={clip.fade_in_ms || 0} onCommit={val => patchVisualFade('fade_in_ms', val)} /></label>
+      <label>{t('v-out')}<PictureNumericInput ariaLabel={t('Video visual fade out milliseconds')} title={t('Visual alpha fade out milliseconds')} min={0} max={600000} step={20} integer value={clip.fade_out_ms || 0} onCommit={val => patchVisualFade('fade_out_ms', val)} /></label>
     </div>
   )
 }

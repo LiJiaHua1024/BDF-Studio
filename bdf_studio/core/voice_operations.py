@@ -17,7 +17,14 @@ def scan_voice_usage(store: ProjectStore, voice: VoiceProfile) -> list[tuple[Pro
         except Exception:
             continue
         for track in project.tracks:
-            if track.voice_id == voice.id or track.reference_voice_path == voice.path:
+            if (
+                track.voice_id == voice.id
+                or (voice.path and track.reference_voice_path == voice.path)
+                or any(
+                    uv.voice_id == voice.id or (voice.path and uv.reference_voice_path == voice.path)
+                    for uv in track.unison_voices
+                )
+            ):
                 usages.append((project, track))
     return usages
 
@@ -49,9 +56,27 @@ def delete_voice_with_project_cleanup(
                 if track.voice_id == voice.id:
                     track.voice_id = ""
                     changed = True
-                if track.reference_voice_path == voice.path:
+                if voice.path and track.reference_voice_path == voice.path:
                     track.reference_voice_path = None
                     changed = True
+                if track.unison_voices:
+                    remaining_unison = []
+                    unison_changed = False
+                    for uv in track.unison_voices:
+                        if uv.voice_id == voice.id:
+                            unison_changed = True
+                            continue
+                        if voice.path and uv.reference_voice_path == voice.path:
+                            uv.reference_voice_path = None
+                            unison_changed = True
+                        remaining_unison.append(uv)
+                    if unison_changed:
+                        track.unison_voices = remaining_unison
+                        if not track.unison_voices and track.unison_enabled:
+                            track.unison_enabled = False
+                            track.unison_offset_ms = 12.0
+                            track.unison_spread = 0.5
+                        changed = True
             if changed:
                 store.save(project)
                 if publish_project:

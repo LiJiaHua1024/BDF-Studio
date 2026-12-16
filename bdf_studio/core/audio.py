@@ -21,17 +21,57 @@ def dbfs(samples: np.ndarray) -> float:
     return -120.0 if peak <= 1e-12 else 20.0 * math.log10(peak)
 
 
+def _iter_true_peak_chunks(samples: np.ndarray, oversample: int = 4, chunk_frames: int = 500_000):
+    """Yield (start, end, per_frame_true_peak) over bounded chunks using polyphase oversampling."""
+    x = np.asarray(samples, dtype=np.float64)
+    if x.ndim == 1:
+        x = x[:, None]
+    elif x.ndim > 2:
+        x = x.reshape(x.shape[0], -1)
+    total = len(x)
+    if total == 0 or x.shape[1] == 0:
+        return
+    factor = int(oversample)
+    if factor <= 1:
+        for start in range(0, total, chunk_frames):
+            end = min(total, start + chunk_frames)
+            yield start, end, np.max(np.abs(x[start:end]), axis=1)
+        return
+    overlap = 32
+    for start in range(0, total, chunk_frames):
+        end = min(total, start + chunk_frames)
+        lo = max(0, start - overlap)
+        hi = min(total, end + overlap)
+        chunk = x[lo:hi]
+        upsampled = resample_poly(chunk, factor, 1, axis=0)
+        head = (start - lo) * factor
+        count = (end - start) * factor
+        sub = upsampled[head : head + count]
+        os_peak = np.max(np.abs(sub).reshape(end - start, factor, x.shape[1]), axis=(1, 2))
+        sample_peak = np.max(np.abs(x[start:end]), axis=1)
+        yield start, end, np.maximum(sample_peak, os_peak)
+
+
+def true_peak_per_sample(samples: np.ndarray, oversample: int = 4) -> np.ndarray:
+    """Return the per-frame 4x oversampled true-peak amplitude envelope."""
+    arr = np.asarray(samples)
+    if arr.size == 0 or len(arr) == 0:
+        return np.zeros(0, dtype=np.float64)
+    out = np.empty(len(arr), dtype=np.float64)
+    for start, end, chunk_peak in _iter_true_peak_chunks(arr, oversample=oversample):
+        out[start:end] = chunk_peak
+    return out
+
+
 def true_peak_db(samples: np.ndarray, sample_rate: int, oversample: int = 4) -> float:
-    if samples.size == 0:
+    del sample_rate
+    arr = np.asarray(samples)
+    if arr.size == 0:
         return -120.0
-    # Linear interpolation is not a perfect polyphase true-peak meter, but it is a
-    # conservative local validation gate when ffmpeg/pyloudnorm is unavailable.
-    x = np.asarray(samples)
-    if x.ndim > 1:
-        return max(true_peak_db(x[:, channel], sample_rate, oversample) for channel in range(x.shape[1]))
-    xp = np.arange(len(x) * oversample) / oversample
-    interp = np.interp(xp, np.arange(len(x)), x)
-    peak = float(np.max(np.abs(interp)))
+    peak = 0.0
+    for _start, _end, chunk_peak in _iter_true_peak_chunks(arr, oversample=oversample):
+        if len(chunk_peak):
+            peak = max(peak, float(np.max(chunk_peak)))
     return -120.0 if peak <= 1e-12 else 20.0 * math.log10(peak)
 
 
@@ -68,7 +108,11 @@ def normalize_loudness(samples: np.ndarray, sample_rate: int, target_lufs: float
     peak = true_peak_db(gained, sample_rate)
     if peak > TRUE_PEAK_CEILING_DBTP:
         gained *= 10.0 ** ((TRUE_PEAK_CEILING_DBTP - peak) / 20.0)
-    return np.asarray(gained, dtype=np.float32)
+    out = np.asarray(gained, dtype=np.float32)
+    post_peak = true_peak_db(out, sample_rate)
+    if post_peak > TRUE_PEAK_CEILING_DBTP:
+        out = np.asarray(out.astype(np.float64) * (10.0 ** ((TRUE_PEAK_CEILING_DBTP - post_peak - 1e-5) / 20.0)), dtype=np.float32)
+    return out
 
 
 def _read_audio_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:

@@ -5,13 +5,16 @@ import asyncio
 import hmac
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
 import shutil
+import struct
 import tempfile
 import threading
 import time
+import urllib.parse
 import webbrowser
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -218,8 +221,11 @@ from bdf_studio.core.pronunciation import (
     reset_pronunciation_override,
 )
 from bdf_studio.core.routing import validate_project_routing
-from bdf_studio.core.runtime_diagnostics import collect_runtime_diagnostics
-from bdf_studio.core.sample_library import LocalSampleLibrary
+from bdf_studio.core.runtime_diagnostics import (
+    collect_runtime_diagnostics,
+    redact_runtime_diagnostics,
+)
+from bdf_studio.core.sample_library import LocalSampleLibrary, SampleInUseError
 from bdf_studio.core.score_batch_imports import place_imported_score_file_batch
 from bdf_studio.core.score_range import slice_project_score_range
 from bdf_studio.core.service_discovery import clear_loopback_discovery, write_loopback_discovery
@@ -357,8 +363,8 @@ def _mirror_completed_render_job(job) -> None:
 render_service.completed_render_output_callback = _mirror_completed_render_job
 voice_library = VoiceLibrary(VOICES)
 instrument_library = InstrumentLibrary(INSTRUMENTS)
-template_library = LocalTemplateLibrary(TEMPLATES, TEMPLATE_INSTANCES)
-sample_library = LocalSampleLibrary(SAMPLES)
+template_library = LocalTemplateLibrary(TEMPLATES, TEMPLATE_INSTANCES, projects_root=PROJECTS)
+sample_library = LocalSampleLibrary(SAMPLES, projects_dir=PROJECTS)
 bootstrap_manager = BootstrapInstallManager(ROOT, event_bus)
 update_checker = GitHubUpdateChecker()
 _desktop_window_manager: Any = None
@@ -375,7 +381,11 @@ def _is_loopback_host(host: str | None) -> bool:
     if not raw or raw in {"127.0.0.1", "localhost", "::1"}:
         return raw in {"127.0.0.1", "localhost", "::1"}
     try:
-        return bool(ipaddress.ip_address(raw).is_loopback)
+        addr = ipaddress.ip_address(raw)
+        if addr.is_loopback:
+            return True
+        mapped = getattr(addr, "ipv4_mapped", None)
+        return bool(mapped is not None and mapped.is_loopback)
     except ValueError:
         return False
 
@@ -508,6 +518,152 @@ async def serialize_existing_project_mutations(request: Request, call_next):
         project_mutation_lock.release()
 
 
+_ACTIVE_UPLOAD_EXTENSIONS = frozenset(
+    {".html", ".htm", ".xhtml", ".xht", ".svg", ".svgz", ".js", ".mjs", ".cjs", ".xml", ".xsl", ".swf"}
+)
+_UPLOAD_TIER_LIMITS = {
+    "score": 50 * 1024 * 1024,
+    "voice": 50 * 1024 * 1024,
+    "media": 512 * 1024 * 1024,
+    "archive": 512 * 1024 * 1024,
+}
+MAX_USTX_PACKAGE_MEMBERS = 1024
+MAX_USTX_PACKAGE_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
+
+
+def _max_upload_bytes(tier: str = "media") -> int:
+    default_limit = _UPLOAD_TIER_LIMITS.get(tier, 512 * 1024 * 1024)
+    raw = str(env_get("BDF_STUDIO_MAX_UPLOAD_MB", "") or "").strip()
+    if not raw:
+        return default_limit
+    try:
+        mb = float(raw)
+    except ValueError:
+        return default_limit
+    if not math.isfinite(mb) or mb <= 0:
+        return default_limit
+    override_bytes = max(1, int(mb * 1024 * 1024))
+    if tier in {"score", "voice"}:
+        return min(default_limit, override_bytes)
+    return override_bytes
+
+
+async def _stream_upload_to_path(
+    upload: UploadFile,
+    destination: Path,
+    max_bytes: int,
+    *,
+    chunk_size: int = 256 * 1024,
+) -> int:
+    total = 0
+    try:
+        with destination.open("wb") as handle:
+            while True:
+                chunk = await upload.read(chunk_size)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    limit_label = (
+                        f"{max_bytes // (1024 * 1024)} MiB"
+                        if max_bytes >= 1024 * 1024
+                        else f"{max_bytes} bytes"
+                    )
+                    raise HTTPException(413, f"uploaded file exceeds the {limit_label} limit")
+                handle.write(chunk)
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+    return total
+
+
+async def _stream_upload_to_tempfile(
+    upload: UploadFile,
+    *,
+    suffix: str,
+    max_bytes: int,
+    prefix: str = "openace-upload-",
+    directory: Path | None = None,
+) -> Path:
+    with tempfile.NamedTemporaryFile(
+        prefix=prefix,
+        suffix=suffix,
+        dir=str(directory) if directory is not None else None,
+        delete=False,
+    ) as tmp:
+        tmp_path = Path(tmp.name)
+    try:
+        await _stream_upload_to_path(upload, tmp_path, max_bytes)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return tmp_path
+
+
+def _has_non_loopback_forwarded_header(request: Request) -> bool:
+    for header in ("x-forwarded-for", "x-real-ip", "forwarded"):
+        raw = str(request.headers.get(header) or "").strip()
+        if not raw:
+            continue
+        if header == "x-forwarded-for":
+            parts = [part.strip() for part in raw.split(",") if part.strip()]
+            if any(not _is_loopback_host(part) for part in parts):
+                return True
+        elif header == "x-real-ip":
+            if not _is_loopback_host(raw):
+                return True
+        else:
+            matches = re.findall(r'for="?([^";,\s]+)', raw, flags=re.IGNORECASE)
+            if not matches:
+                return True
+            for candidate in matches:
+                host_only = (
+                    candidate.split(":", 1)[0]
+                    if (candidate.count(":") == 1 and not candidate.startswith("["))
+                    else candidate
+                )
+                if host_only.startswith("[") and "]" in host_only:
+                    host_only = host_only[1 : host_only.index("]")]
+                if not _is_loopback_host(host_only):
+                    return True
+    return False
+
+
+def _active_desktop_security_token() -> str:
+    if _desktop_window_manager is not None:
+        token = str(getattr(_desktop_window_manager, "security_token", "") or "").strip()
+        if token:
+            return token
+    if env_get("BDF_STUDIO_DESKTOP_SHELL", "").strip().lower() == "tauri":
+        return str(env_get("BDF_STUDIO_DESKTOP_TOKEN", "") or "").strip()
+    return ""
+
+
+def _require_local_or_remote_plugins_allowed() -> None:
+    if is_remote_mode() and str(env_get("BDF_STUDIO_ALLOW_REMOTE_PLUGINS", "") or "").strip().lower() not in {
+        "1", "true", "yes",
+    }:
+        raise HTTPException(
+            403,
+            "native plug-in scanning/mounting is disabled in remote mode; set BDF_STUDIO_ALLOW_REMOTE_PLUGINS=1 on the host to allow",
+        )
+
+
+def _import_midi_safe(
+    path: Path,
+    *,
+    title: str | None = None,
+    general_midi: bool = False,
+    split_polyphony: bool = False,
+) -> Project:
+    try:
+        return import_midi(path, title=title, general_midi=general_midi, split_polyphony=split_polyphony)
+    except UnsupportedMidiLyricLanguageError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (EOFError, OSError, RuntimeError, TypeError, ValueError, KeyError, struct.error) as exc:
+        raise HTTPException(422, f"invalid MIDI file: {exc}") from exc
+
+
 @app.middleware("http")
 async def _api_security_middleware(request: Request, call_next):
     path = request.url.path or "/"
@@ -519,6 +675,28 @@ async def _api_security_middleware(request: Request, call_next):
     if origin is not None and not _origin_is_allowed(origin, request):
         return JSONResponse({"detail": "cross-origin API request rejected"}, status_code=403)
 
+    if path.startswith("/api/internal/") and request.method.upper() != "OPTIONS":
+        allow_remote_internal = str(env_get("BDF_STUDIO_ALLOW_REMOTE_INTERNAL", "") or "").strip().lower() in {
+            "1", "true", "yes",
+        }
+        client_host = request.client.host if request.client else ""
+        remote_client = (
+            is_remote_mode()
+            or (client_host != "testclient" and not _is_loopback_host(client_host))
+            or _has_non_loopback_forwarded_header(request)
+        )
+        if remote_client and not allow_remote_internal:
+            return JSONResponse({"detail": "internal endpoints are restricted to loopback hosts"}, status_code=403)
+        if remote_client and not get_configured_api_token():
+            desktop_token = _active_desktop_security_token()
+            if desktop_token:
+                supplied_desktop = (
+                    request.headers.get(DESKTOP_FILE_TOKEN_HEADER)
+                    or request.headers.get(LEGACY_DESKTOP_FILE_TOKEN_HEADER, "")
+                )
+                if not hmac.compare_digest(supplied_desktop, desktop_token):
+                    return JSONResponse({"detail": "desktop or API authentication token required"}, status_code=403)
+
     configured_token = get_configured_api_token()
     if (
         configured_token
@@ -528,7 +706,14 @@ async def _api_security_middleware(request: Request, call_next):
         supplied = _extract_api_token_from_request(request)
         if not supplied or not hmac.compare_digest(supplied, configured_token):
             return JSONResponse({"detail": "API authentication token required"}, status_code=401)
-    return await call_next(request)
+    response = await call_next(request)
+    if path.startswith("/uploads/"):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "sandbox"
+        suffix = Path(urllib.parse.unquote(path)).suffix.lower()
+        if suffix in _ACTIVE_UPLOAD_EXTENSIONS and 200 <= response.status_code < 400:
+            response.headers["Content-Disposition"] = "attachment"
+    return response
 
 
 app.add_middleware(
@@ -1511,7 +1696,10 @@ def health() -> dict[str, Any]:
 
 @app.get("/api/system/diagnostics")
 def system_diagnostics() -> dict[str, Any]:
-    return collect_runtime_diagnostics(data_dir=DATA)
+    payload = collect_runtime_diagnostics(data_dir=DATA)
+    if is_remote_mode():
+        return redact_runtime_diagnostics(payload)
+    return payload
 
 
 @app.get("/api/system/soundfonts")
@@ -1783,6 +1971,7 @@ def external_plugin_capabilities() -> dict[str, Any]:
 @app.post("/api/plugins/scan")
 def scan_external_plugins(request: PluginScanRequest) -> dict[str, Any]:
     """Scan validated user/default plug-in directories with isolated per-candidate inspection."""
+    _require_local_or_remote_plugins_allowed()
     try:
         return scan_plugin_directories(request.paths or None)
     except ValueError as exc:
@@ -1890,7 +2079,16 @@ def _extract_ustx_package_source(source_path: Path, package_dir: Path) -> Path:
     try:
         package_root = package_dir.resolve()
         with zipfile.ZipFile(source_path) as archive:
-            for member in archive.infolist():
+            infos = archive.infolist()
+            if len(infos) > MAX_USTX_PACKAGE_MEMBERS:
+                raise HTTPException(
+                    422,
+                    f"USTX package contains too many members (limit {MAX_USTX_PACKAGE_MEMBERS})",
+                )
+            declared_total = 0
+            actual_total = 0
+            seen_names: set[str] = set()
+            for member in infos:
                 raw_name = member.filename.replace("\\", "/")
                 posix_name = PurePosixPath(raw_name)
                 if (
@@ -1900,33 +2098,66 @@ def _extract_ustx_package_source(source_path: Path, package_dir: Path) -> Path:
                     or ".." in posix_name.parts
                     or (posix_name.parts and ":" in posix_name.parts[0])
                 ):
-                    raise RuntimeError(f"unsafe USTX package path: {member.filename}")
+                    raise HTTPException(422, f"unsafe USTX package path: {member.filename}")
                 mode = (member.external_attr >> 16) & 0o170000
                 if mode == 0o120000:
-                    raise RuntimeError(f"unsafe USTX package symlink: {member.filename}")
+                    raise HTTPException(422, f"unsafe USTX package symlink: {member.filename}")
                 if member.is_dir():
                     continue
+                if mode not in {0, 0o100000}:
+                    raise HTTPException(422, f"unsafe USTX package member type: {member.filename}")
+                lowered_name = raw_name.lower()
+                if lowered_name in seen_names:
+                    raise HTTPException(422, f"duplicate USTX package member: {member.filename}")
+                seen_names.add(lowered_name)
+                if int(member.file_size) < 0:
+                    raise HTTPException(422, f"invalid USTX package member size: {member.filename}")
+                declared_total += int(member.file_size)
+                if declared_total > MAX_USTX_PACKAGE_UNCOMPRESSED_BYTES:
+                    raise HTTPException(413, "USTX package uncompressed size exceeds safety limit")
                 target = (package_dir / Path(*posix_name.parts)).resolve()
                 if not target.is_relative_to(package_root):
-                    raise RuntimeError(f"unsafe USTX package path: {member.filename}")
+                    raise HTTPException(422, f"unsafe USTX package path: {member.filename}")
+                current = package_dir
+                for part in posix_name.parts[:-1]:
+                    current = current / part
+                    if current.is_symlink():
+                        raise HTTPException(422, f"unsafe USTX package symlink: {member.filename}")
                 target.parent.mkdir(parents=True, exist_ok=True)
+                member_written = 0
                 with archive.open(member) as src, target.open("wb") as dst:
-                    shutil.copyfileobj(src, dst)
+                    while True:
+                        chunk = src.read(256 * 1024)
+                        if not chunk:
+                            break
+                        member_written += len(chunk)
+                        actual_total += len(chunk)
+                        if actual_total > MAX_USTX_PACKAGE_UNCOMPRESSED_BYTES:
+                            raise HTTPException(413, "USTX package uncompressed size exceeds safety limit")
+                        if member_written > int(member.file_size):
+                            raise HTTPException(422, f"USTX package member exceeds declared size: {member.filename}")
+                        dst.write(chunk)
         candidates = sorted(package_dir.rglob("*.ustx"))
         if len(candidates) != 1:
-            raise RuntimeError(f"USTX package must contain exactly one .ustx file, found {len(candidates)}")
+            raise HTTPException(422, f"USTX package must contain exactly one .ustx file, found {len(candidates)}")
         return candidates[0]
     except Exception:
         shutil.rmtree(package_dir, ignore_errors=True)
         raise
 
 
-def _import_ustx_project_from_source(source_path: Path) -> Project:
+def _import_ustx_project_from_source(source_path: Path) -> tuple[Project, Path | None]:
     resolved_source = source_path
+    package_dir: Path | None = None
     if source_path.suffix.lower() == ".zip":
         package_dir = UPLOADS / "ustx_packages" / f"pkg_{new_id('ustx')}"
         resolved_source = _extract_ustx_package_source(source_path, package_dir)
-    return import_ustx(resolved_source)
+    try:
+        return import_ustx(resolved_source), package_dir
+    except Exception:
+        if package_dir is not None:
+            shutil.rmtree(package_dir, ignore_errors=True)
+        raise
 
 
 @app.post("/api/desktop/import/project")
@@ -1934,13 +2165,14 @@ async def desktop_import_project(payload: DesktopProjectImportRequest, request: 
     _desktop_file_manager(request)
     kind = payload.kind.strip().lower()
     suffix = Path(payload.path).suffix.lower()
+    package_dir: Path | None = None
     try:
         if kind == "audio":
             source = validate_readable_file(payload.path, PROJECT_AUDIO_IMPORT_SUFFIXES, label="audio import")
             project = await asyncio.to_thread(project_from_audio, source, source.stem)
         elif kind in {"midi", "mid"} or suffix in {".mid", ".midi"}:
             source = validate_readable_file(payload.path, {".mid", ".midi"}, label="MIDI import")
-            project = import_midi(source, title=source.stem, general_midi=payload.general_midi)
+            project = _import_midi_safe(source, title=source.stem, general_midi=payload.general_midi)
         elif kind in {"musicxml", "xml", "mxl"} or suffix in {".musicxml", ".xml", ".mxl"}:
             source = validate_readable_file(payload.path, {".musicxml", ".xml", ".mxl"}, label="MusicXML import")
             project = import_musicxml(source, title=source.stem, mode=payload.musicxml_mode, lyric_verse=payload.lyric_verse or None)
@@ -1949,17 +2181,25 @@ async def desktop_import_project(payload: DesktopProjectImportRequest, request: 
             project = import_ufdata(source)
         elif kind in {"ustx", "project"} or suffix in {".ustx", ".zip"}:
             source = validate_readable_file(payload.path, {".ustx", ".zip"}, label="USTX import")
-            project = _import_ustx_project_from_source(source)
+            project, package_dir = _import_ustx_project_from_source(source)
         elif kind == "svp" or suffix == ".svp":
             source = validate_readable_file(payload.path, {".svp"}, label="SVP import")
             project = import_svp(source, title=source.stem)
         else:
             raise HTTPException(422, f"unsupported desktop project import kind: {payload.kind}")
+        store.save(project)
     except HTTPException:
+        if package_dir is not None:
+            shutil.rmtree(package_dir, ignore_errors=True)
         raise
-    except (EOFError, OSError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile) as exc:
+    except (EOFError, KeyError, OSError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile) as exc:
+        if package_dir is not None:
+            shutil.rmtree(package_dir, ignore_errors=True)
         raise HTTPException(422, str(exc) or "invalid project import file") from exc
-    store.save(project)
+    except Exception:
+        if package_dir is not None:
+            shutil.rmtree(package_dir, ignore_errors=True)
+        raise
     publish_project(project)
     return project.model_dump(mode="json")
 
@@ -2040,12 +2280,13 @@ def desktop_import_midi_clips(payload: DesktopMidiClipImportRequest, request: Re
     project = get_project(payload.project_id)
     try:
         source = validate_readable_file(payload.path, {".mid", ".midi"}, label="MIDI clip import")
-        imported = import_midi(source, title=source.stem, general_midi=True)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    imported = _import_midi_safe(source, title=source.stem, general_midi=True)
+    try:
         result = place_imported_midi_project(project, imported, payload.track_id or None, payload.start_ticks)
     except (KeyError, TypeError, ValueError) as exc:
         raise _midi_clip_error(exc) from exc
-    except (EOFError, OSError, RuntimeError) as exc:
-        raise HTTPException(422, str(exc) or "invalid MIDI file") from exc
     store.save(project)
     publish_project(project)
     return {
@@ -2326,6 +2567,7 @@ def _effect_error(exc: Exception):
 @app.post("/api/projects/{project_id}/external-plugin-effects")
 def add_external_plugin_effect_endpoint(project_id: str, request: ExternalPluginEffectAddRequest):
     """Inspect and atomically mount a native audio-effect plug-in on one mixer owner."""
+    _require_local_or_remote_plugins_allowed()
     from bdf_studio.core.editing import add_external_plugin_effect
     from bdf_studio.engines.plugins import PluginHostError, inspect_plugin_isolated
 
@@ -2771,17 +3013,13 @@ async def import_template_package(file: Annotated[UploadFile, File(...)]):
         raise HTTPException(422, f"template package filename must end with {TEMPLATE_PACKAGE_SUFFIX}")
     temporary: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(prefix="openace-template-upload-", suffix=TEMPLATE_PACKAGE_SUFFIX, delete=False) as handle:
-            temporary = Path(handle.name)
-            total = 0
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > MAX_TEMPLATE_PACKAGE_UNCOMPRESSED_BYTES:
-                    raise ValueError("template package compressed file is too large")
-                handle.write(chunk)
+        max_bytes = min(MAX_TEMPLATE_PACKAGE_UNCOMPRESSED_BYTES, _max_upload_bytes("media"))
+        temporary = await _stream_upload_to_tempfile(
+            file,
+            prefix="openace-template-upload-",
+            suffix=TEMPLATE_PACKAGE_SUFFIX,
+            max_bytes=max_bytes,
+        )
         template = template_library.import_template(temporary)
         publish_template_library_update("imported", template)
         return template
@@ -3040,9 +3278,11 @@ def sample_media_file(sample_id: str) -> FileResponse:
 @app.delete("/api/samples/{sample_id}")
 def delete_sample_clip(sample_id: str):
     try:
-        deleted = sample_library.delete_sample(sample_id)
+        deleted = sample_library.delete_sample(sample_id, projects_dir=store.root)
     except KeyError as exc:
         raise HTTPException(404, "sample not found") from exc
+    except (SampleInUseError, ValueError) as exc:
+        raise HTTPException(409, str(exc)) from exc
     if not deleted:
         raise HTTPException(404, "sample not found")
     publish_sample_library_update("deleted", sample_id=sample_id)
@@ -3060,8 +3300,13 @@ def duplicate_project(project_id: str):
     duplicate.title = f"{source.title} Copy"
     duplicate.metadata = dict(source.metadata or {})
     duplicate.metadata["pinned"] = False
+    duplicate = template_library.detach_instance_assets(duplicate)
     duplicate.touch()
-    store.save(duplicate)
+    try:
+        store.save(duplicate)
+    except Exception:
+        template_library.cleanup_instance_assets(duplicate.id, store=store)
+        raise
     publish_project(duplicate)
     return duplicate.model_dump(mode="json")
 
@@ -3070,7 +3315,7 @@ def duplicate_project(project_id: str):
 def delete_project(project_id: str):
     if not store.delete(project_id):
         raise HTTPException(404, "project not found")
-    template_library.cleanup_instance_assets(project_id)
+    template_library.cleanup_instance_assets(project_id, store=store)
     event_bus.publish("project_deleted", {"project_id": project_id})
     return {"ok": True}
 
@@ -3174,14 +3419,13 @@ def _video_error(exc: Exception):
     return HTTPException(422, str(exc))
 
 
-def _uploaded_video_temp(file: UploadFile) -> Path:
+async def _uploaded_video_temp(file: UploadFile) -> Path:
     safe_name = sanitize_filename_component(file.filename or "video.mp4", fallback="video.mp4")
     raw_suffix = Path(safe_name).suffix.lower()
     suffix = raw_suffix if re.fullmatch(r"\.[a-z0-9]{1,8}", raw_suffix) else ".mp4"
     UPLOADS.mkdir(parents=True, exist_ok=True)
     temporary = UPLOADS / f"{new_id('uploadtmp')}{suffix}"
-    with temporary.open("wb") as handle:
-        shutil.copyfileobj(file.file, handle)
+    await _stream_upload_to_path(file, temporary, _max_upload_bytes("media"))
     return temporary
 
 
@@ -3200,7 +3444,7 @@ def patch_video_track(project_id: str, request: VideoTrackConfigRequest):
 @app.post("/api/projects/{project_id}/video-track/import")
 async def import_video_track_clip(project_id: str, file: Annotated[UploadFile, File(...)], start_ticks: int = Form(0)):
     project = await asyncio.to_thread(get_project, project_id)
-    temporary = await asyncio.to_thread(_uploaded_video_temp, file)
+    temporary = await _uploaded_video_temp(file)
     try:
         clip = await asyncio.to_thread(import_video_clip, project, temporary, UPLOADS, start_ticks, Path(file.filename or "").stem, move_source=True)
     except Exception as exc:
@@ -3215,7 +3459,7 @@ async def import_video_track_clip(project_id: str, file: Annotated[UploadFile, F
 @app.post("/api/projects/{project_id}/video-track/replace")
 async def replace_video_track_clip(project_id: str, file: Annotated[UploadFile, File(...)]):
     project = await asyncio.to_thread(get_project, project_id)
-    temporary = await asyncio.to_thread(_uploaded_video_temp, file)
+    temporary = await _uploaded_video_temp(file)
     try:
         clip = await asyncio.to_thread(replace_video_clip, project, temporary, UPLOADS, Path(file.filename or "").stem, move_source=True)
     except Exception as exc:
@@ -3734,12 +3978,12 @@ async def import_midi_clips_endpoint(
 ):
     project = get_project(project_id)
     suffix = Path(file.filename or "input.mid").suffix or ".mid"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp_path = Path(tmp.name)
+    tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
-        imported = import_midi(tmp_path, title=Path(file.filename or "Imported MIDI").stem, general_midi=True)
+        imported = _import_midi_safe(tmp_path, title=Path(file.filename or "Imported MIDI").stem, general_midi=True)
         result = place_imported_midi_project(project, imported, track_id or None, start_ticks)
+    except HTTPException:
+        raise
     except (KeyError, TypeError, ValueError) as exc:
         raise _midi_clip_error(exc) from exc
     finally:
@@ -3768,16 +4012,9 @@ async def import_vocal_midi_endpoint(
     suffix = Path(filename).suffix.lower()
     if suffix not in {".mid", ".midi"}:
         raise HTTPException(status_code=400, detail="vocal MIDI drag import requires a .mid or .midi file")
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp_path = Path(tmp.name)
+    tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
-        try:
-            imported = import_midi(tmp_path, title=Path(filename).stem, split_polyphony=split_polyphony)
-        except UnsupportedMidiLyricLanguageError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        except (EOFError, OSError, TypeError, ValueError) as exc:
-            raise HTTPException(422, f"invalid MIDI file: {exc}") from exc
+        imported = _import_midi_safe(tmp_path, title=Path(filename).stem, split_polyphony=split_polyphony)
         result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
@@ -3814,9 +4051,7 @@ async def import_musicxml_arrangement_endpoint(
     suffix = Path(filename).suffix.lower()
     if suffix not in {".musicxml", ".xml", ".mxl"}:
         raise HTTPException(status_code=400, detail="MusicXML arrangement drag import requires a .musicxml, .xml, or .mxl file")
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp_path = Path(tmp.name)
+    tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
         try:
             imported = import_musicxml(tmp_path, title=Path(filename).stem, lyric_verse=lyric_verse or None)
@@ -3851,7 +4086,7 @@ def parse_arrangement_score_file(path: Path, filename: str, split_polyphony: boo
     suffix = Path(filename).suffix.lower()
     title = Path(filename).stem
     if suffix in {".mid", ".midi"}:
-        return "midi", import_midi(path, title=title, split_polyphony=split_polyphony)
+        return "midi", _import_midi_safe(path, title=title, split_polyphony=split_polyphony)
     if suffix in {".musicxml", ".xml", ".mxl"}:
         return "musicxml", import_musicxml(path, title=title)
     if suffix == ".ufdata":
@@ -3873,20 +4108,26 @@ async def import_score_files_endpoint(
     temp_paths: list[Path] = []
     try:
         try:
-            for upload in files:
+            max_score_bytes = _max_upload_bytes("score")
+            remaining_bytes = max_score_bytes
+            for index, upload in enumerate(files):
                 filename = upload.filename or "input.mid"
                 suffix = Path(filename).suffix.lower()
                 if suffix not in {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}:
                     raise ValueError("score file batch supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata files")
-                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                    shutil.copyfileobj(upload.file, tmp)
-                    temp_paths.append(Path(tmp.name))
+                tmp_path = await _stream_upload_to_tempfile(upload, suffix=suffix, max_bytes=remaining_bytes)
+                temp_paths.append(tmp_path)
+                remaining_bytes -= tmp_path.stat().st_size
+                if remaining_bytes <= 0 and index + 1 < len(files):
+                    raise HTTPException(413, "uploaded score files exceed total size limit")
             imported_items = [
                 parse_arrangement_score_file(path, upload.filename or "input.mid", split_polyphony)
                 for path, upload in zip(temp_paths, files, strict=False)
             ]
             result = place_imported_score_file_batch(project, imported_items, track_id or None, start_ticks)
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        except HTTPException:
+            raise
+        except (EOFError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from exc
     finally:
         for path in temp_paths:
@@ -3920,9 +4161,7 @@ async def import_vocal_ufdata_endpoint(
     suffix = Path(filename).suffix.lower()
     if suffix != ".ufdata":
         raise HTTPException(status_code=400, detail="vocal Ufdata drag import requires a .ufdata file")
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp_path = Path(tmp.name)
+    tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
         try:
             imported = import_ufdata(tmp_path, title=Path(filename).stem)
@@ -5248,10 +5487,19 @@ def update_voice_recent(voice_id: str):
 
 @app.post("/api/voices")
 async def create_voice(file: Annotated[UploadFile, File(...)]):
+    filename = file.filename or "reference.wav"
+    suffix = Path(filename).suffix or ".wav"
+    tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("voice"))
     try:
-        voice = await asyncio.to_thread(voice_library.create, file.filename or "reference.wav", file.file)
+        def _create_from_file() -> Any:
+            with tmp_path.open("rb") as handle:
+                return voice_library.create(filename, handle)
+
+        voice = await asyncio.to_thread(_create_from_file)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
     event_bus.publish("voice_library", {"action": "created", "voice": voice.model_dump(mode="json")})
     return voice.model_dump(mode="json")
 
@@ -5390,26 +5638,25 @@ async def import_diffsinger_archive(
 ):
     if kind not in {"auto", "voicebank", "vocoder"}:
         raise HTTPException(422, "kind must be auto, voicebank, or vocoder")
-    max_bytes = 2 * 1024 * 1024 * 1024
-    chunks: list[bytes] = []
-    total = 0
-    while True:
-        chunk = await file.read(1024 * 1024)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > max_bytes:
-            raise HTTPException(422, "DiffSinger archive upload exceeds 2 GiB limit")
-        chunks.append(chunk)
+    raw_name = str(file.filename or "package.zip").replace("\\", "/").rsplit("/", 1)[-1].strip() or "package.zip"
+    ext = Path(raw_name).suffix.lower()
+    if ext not in {".zip", ".ouvb", ".oudep"}:
+        raise HTTPException(422, "Archive upload must be a .zip, .ouvb, or .oudep file")
+    raw_stem = Path(raw_name).stem
+    safe_stem = sanitize_filename_component(raw_stem, fallback="package", preserve_spaces=False)
+    resolved_hint = ("vocoder" if ext == ".oudep" else "auto") if kind == "auto" else kind
+    tmp_path = await _stream_upload_to_tempfile(file, suffix=ext, max_bytes=_max_upload_bytes("archive"))
     try:
         result = await asyncio.to_thread(
-            render_service.diffsinger_library.import_archive_bytes,
-            file.filename or "package.zip",
-            b"".join(chunks),
-            kind_hint=kind,
+            render_service.diffsinger_library.import_path,
+            tmp_path,
+            kind_hint=resolved_hint,
+            name_hint=raw_stem or safe_stem,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
     event_bus.publish("diffsinger_library", {"action": "imported", **result})
     return result
 
@@ -5453,10 +5700,14 @@ def decoded_uploaded_audio(media_name: str):
 @app.post("/api/upload")
 async def upload_file(file: Annotated[UploadFile, File(...)]):
     safe = sanitize_filename_component(file.filename or "upload.bin", fallback="upload.bin", preserve_spaces=True)
+    UPLOADS.mkdir(parents=True, exist_ok=True)
     destination = UPLOADS / f"{new_id('upload')}_{safe}"
-    with destination.open("wb") as handle:
-        shutil.copyfileobj(file.file, handle)
-    entry = media_entry(destination) if destination.suffix.lower() in AUDIO_MEDIA_EXTENSIONS else {"id": destination.name, "name": safe, "path": str(destination)}
+    await _stream_upload_to_path(file, destination, _max_upload_bytes("media"))
+    try:
+        entry = media_entry(destination) if destination.suffix.lower() in AUDIO_MEDIA_EXTENSIONS else {"id": destination.name, "name": safe, "path": str(destination)}
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
     publish_media_library("created", entry)
     return {"path": str(destination), "name": safe, "size": destination.stat().st_size}
 
@@ -5903,12 +6154,15 @@ async def import_mixed_arrangement_files_endpoint(
             parsed_items: list[tuple[str, Any, str] | None] = []
             audio_sources: list[tuple[Path, str]] = []
             audio_positions: list[int] = []
+            max_score_bytes = _max_upload_bytes("score")
+            remaining_media_bytes = _max_upload_bytes("media")
             for index, (upload, filename, suffix) in enumerate(zip(files, names, suffixes, strict=False)):
-                tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-                with tmp:
-                    shutil.copyfileobj(upload.file, tmp)
-                temp_path = Path(tmp.name)
+                file_limit = min(max_score_bytes, remaining_media_bytes) if suffix in score_suffixes else remaining_media_bytes
+                temp_path = await _stream_upload_to_tempfile(upload, suffix=suffix, max_bytes=file_limit)
                 temporary.append((temp_path, filename))
+                remaining_media_bytes -= temp_path.stat().st_size
+                if remaining_media_bytes <= 0 and index + 1 < len(files):
+                    raise HTTPException(413, "uploaded arrangement files exceed total size limit")
                 if suffix in score_suffixes:
                     parsed_items.append(("score", parse_arrangement_score_file(temp_path, filename, split_polyphony), filename))
                 else:
@@ -5921,7 +6175,11 @@ async def import_mixed_arrangement_files_endpoint(
                 parsed_items[position] = ("audio", audio_item, audio_item[1])
             items = [item for item in parsed_items if item is not None]
             result = place_imported_mixed_file_batch(project, items, start_ticks)
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        except HTTPException:
+            for destination, _ in copied:
+                destination.unlink(missing_ok=True)
+            raise
+        except (EOFError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
             for destination, _ in copied:
                 destination.unlink(missing_ok=True)
             raise HTTPException(422, str(exc)) from exc
@@ -5963,15 +6221,21 @@ async def import_audio_files_endpoint(
     temporary: list[tuple[Path, str]] = []
     copied: list[tuple[Path, str]] = []
     try:
-        for upload in files:
+        remaining_bytes = _max_upload_bytes("media")
+        for index, upload in enumerate(files):
             safe = validate_audio_import_filename(upload.filename or "audio.wav")
             suffix = Path(safe).suffix.lower()
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-            with tmp:
-                shutil.copyfileobj(upload.file, tmp)
-            temporary.append((Path(tmp.name), safe))
+            temp_path = await _stream_upload_to_tempfile(upload, suffix=suffix, max_bytes=remaining_bytes)
+            temporary.append((temp_path, safe))
+            remaining_bytes -= temp_path.stat().st_size
+            if remaining_bytes <= 0 and index + 1 < len(files):
+                raise HTTPException(413, "uploaded audio files exceed total size limit")
         copied = copy_audio_imports_to_uploads(temporary, UPLOADS)
         result = place_imported_audio_file_batch(project, copied, track_id or None, start_ticks)
+    except HTTPException:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise
     except KeyError as exc:
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
@@ -6008,22 +6272,25 @@ async def import_audio_clip(project_id: str, file: Annotated[UploadFile, File(..
             raise HTTPException(404, str(exc)) from exc
         if track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
             raise HTTPException(422, "imported audio clips can only be placed on audio/accompaniment tracks; select an audio/accompaniment track or omit track_id")
+    UPLOADS.mkdir(parents=True, exist_ok=True)
     destination = UPLOADS / f"{new_id('clip')}_{safe}"
-    with destination.open("wb") as handle:
-        shutil.copyfileobj(file.file, handle)
+    await _stream_upload_to_path(file, destination, _max_upload_bytes("media"))
     try:
         info = probe_audio_file(destination)
+        if not track_id:
+            track = project.add_track(Track(name=f"Audio — {Path(safe).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
+        duration_ticks = project.seconds_to_ticks_from(max(0, start_ticks), float(info["duration_seconds"]))
+        clip = AudioClip(path=str(destination), start_ticks=max(0, start_ticks), duration_ticks=duration_ticks, label=Path(safe).stem)
+        auto_analyze_long_clip_tempo(project, clip)
+        track.clips.append(clip)
+        track.clips.sort(key=lambda item: item.start_ticks)
+        store.save(project)
     except ValueError as exc:
         destination.unlink(missing_ok=True)
         raise HTTPException(422, str(exc)) from exc
-    if not track_id:
-        track = project.add_track(Track(name=f"Audio — {Path(safe).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
-    duration_ticks = project.seconds_to_ticks_from(max(0, start_ticks), float(info["duration_seconds"]))
-    clip = AudioClip(path=str(destination), start_ticks=max(0, start_ticks), duration_ticks=duration_ticks, label=Path(safe).stem)
-    auto_analyze_long_clip_tempo(project, clip)
-    track.clips.append(clip)
-    track.clips.sort(key=lambda item: item.start_ticks)
-    store.save(project)
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
     publish_project(project)
     publish_media_library("created", media_entry(destination))
     return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
@@ -6032,16 +6299,12 @@ async def import_audio_clip(project_id: str, file: Annotated[UploadFile, File(..
 @app.post("/api/import/midi")
 async def import_midi_file(file: Annotated[UploadFile, File(...)], general_midi: bool = Form(False)):
     suffix = Path(file.filename or "input.mid").suffix or ".mid"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp_path = Path(tmp.name)
+    tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
-        project = import_midi(tmp_path, title=Path(file.filename or "Imported MIDI").stem, general_midi=general_midi)
+        project = _import_midi_safe(tmp_path, title=Path(file.filename or "Imported MIDI").stem, general_midi=general_midi)
         store.save(project)
         publish_project(project)
         return project.model_dump(mode="json")
-    except (EOFError, OSError, RuntimeError, TypeError, ValueError) as exc:
-        raise HTTPException(422, str(exc) or "invalid MIDI file") from exc
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -6051,9 +6314,7 @@ async def import_musicxml_file(file: Annotated[UploadFile, File(...)], mode: str
     suffix = Path(file.filename or "input.musicxml").suffix.lower() or ".musicxml"
     if suffix not in {".musicxml", ".xml", ".mxl"}:
         raise HTTPException(status_code=400, detail="MusicXML import requires .musicxml, .xml, or .mxl")
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp_path = Path(tmp.name)
+    tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
         project = import_musicxml(tmp_path, title=Path(file.filename or "Imported MusicXML").stem, mode=mode, lyric_verse=lyric_verse or None)
         store.save(project)
@@ -6068,9 +6329,9 @@ async def import_musicxml_file(file: Annotated[UploadFile, File(...)], mode: str
 @app.post("/api/import/ustx")
 async def import_ustx_file(file: Annotated[UploadFile, File(...)]):
     suffix = Path(file.filename or "input.ustx").suffix or ".ustx"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp_path = Path(tmp.name)
+    tier = "media" if suffix.lower() == ".zip" else "score"
+    tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes(tier))
+    package_dir: Path | None = None
     try:
         source_path = tmp_path
         if suffix.lower() == ".zip":
@@ -6080,8 +6341,18 @@ async def import_ustx_file(file: Annotated[UploadFile, File(...)]):
         store.save(project)
         publish_project(project)
         return project.model_dump(mode="json")
-    except (EOFError, OSError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile) as exc:
+    except HTTPException:
+        if package_dir is not None:
+            shutil.rmtree(package_dir, ignore_errors=True)
+        raise
+    except (EOFError, KeyError, OSError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile) as exc:
+        if package_dir is not None:
+            shutil.rmtree(package_dir, ignore_errors=True)
         raise HTTPException(422, str(exc) or "invalid USTX file") from exc
+    except Exception:
+        if package_dir is not None:
+            shutil.rmtree(package_dir, ignore_errors=True)
+        raise
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -6091,9 +6362,7 @@ async def import_ufdata_file(file: Annotated[UploadFile, File(...)]):
     suffix = Path(file.filename or "input.ufdata").suffix.lower() or ".ufdata"
     if suffix != ".ufdata":
         raise HTTPException(status_code=400, detail="Ufdata import requires .ufdata")
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp_path = Path(tmp.name)
+    tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
         project = import_ufdata(tmp_path)
         store.save(project)
@@ -6110,9 +6379,7 @@ async def import_svp_file(file: Annotated[UploadFile, File(...)]):
     suffix = Path(file.filename or "input.svp").suffix.lower() or ".svp"
     if suffix != ".svp":
         raise HTTPException(400, detail="SVP import requires .svp")
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp_path = Path(tmp.name)
+    tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
         project = import_svp(tmp_path, title=Path(file.filename or "input.svp").stem)
         store.save(project)
@@ -6126,9 +6393,7 @@ async def import_svp_file(file: Annotated[UploadFile, File(...)]):
 @app.post("/api/import/audio")
 async def import_audio_file(file: Annotated[UploadFile, File(...)]):
     suffix = Path(file.filename or "input.wav").suffix or ".wav"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp_path = Path(tmp.name)
+    tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("media"))
     try:
         project = await asyncio.to_thread(project_from_audio, tmp_path, Path(file.filename or "Imported Audio").stem)
         store.save(project)

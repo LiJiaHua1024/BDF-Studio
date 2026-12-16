@@ -15,10 +15,17 @@ from typing import Any
 # The OpenACE engine adapter is also named midi_ddsp.py.  Python initially puts
 # this script's directory on sys.path, which would shadow the upstream package;
 # remove it before importing MIDI-DDSP because the driver needs no OpenACE module.
-from bdf_studio.core.platform_utils import env_get
-
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path[:] = [entry for entry in sys.path if os.path.abspath(entry or os.getcwd()) != _SCRIPT_DIR]
+
+
+def _env_flag(name: str, legacy_name: str = "") -> str:
+    value = os.environ.get(name)
+    if value:
+        return value
+    if legacy_name:
+        return os.environ.get(legacy_name, "")
+    return ""
 
 
 FRAME_RATE = 250
@@ -246,7 +253,7 @@ def synthesize_with_expression_overrides(
         json.dump(override_report, handle, indent=2, sort_keys=True)
     with open(os.path.join(piece_output_dir, "conditioning_dfs.pickle"), "wb") as handle:
         pickle.dump(conditioning_df_all, handle)
-    if env_get("BDF_STUDIO_MIDI_DDSP_SAVE_CONTROL_PARAMS") == "1":
+    if _env_flag("BDF_STUDIO_MIDI_DDSP_SAVE_CONTROL_PARAMS", "OPENACE_MIDI_DDSP_SAVE_CONTROL_PARAMS") == "1":
         control_params_serializable = [item.numpy() if hasattr(item, "numpy") else item for item in _midi_control_params]
         with open(os.path.join(piece_output_dir, "midi_control_params.pickle"), "wb") as handle:
             pickle.dump(control_params_serializable, handle)

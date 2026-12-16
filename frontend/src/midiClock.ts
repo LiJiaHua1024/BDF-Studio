@@ -141,6 +141,8 @@ export function resetMidiClockTransport(state: MidiClockState): MidiClockState {
   state.lastPulseAtMs = null
   state.pulseIntervalsMs = []
   state.estimatedBpm = null
+  state.corrections = 0
+  state.lastCorrectionAtMs = null
   state.lastDriftSeconds = 0
   return state
 }

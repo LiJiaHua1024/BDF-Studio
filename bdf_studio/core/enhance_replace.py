@@ -11,8 +11,11 @@ of deleting the wrong content.
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from bdf_studio.core.audio import read_audio
 from bdf_studio.core.editing import validate_project
-from bdf_studio.core.models import Project
+from bdf_studio.core.models import AudioClip, Project, new_id
 from bdf_studio.core.partial_clips import (
     cut_audio_clip_range,
     cut_midi_clip_range,
@@ -30,6 +33,39 @@ def _chord_clip_overlaps(clip, start: int, end: int) -> bool:
     return _overlap(start, end, int(clip.start_ticks), total)
 
 
+def _resolved_audio_clip_duration_ticks(project: Project, clip: AudioClip) -> int:
+    """Resolve explicit or open-ended audio clip duration matching master mix rendering."""
+    if clip.duration_ticks is not None:
+        return max(0, int(clip.duration_ticks))
+    raw_path = Path(clip.path)
+    path = raw_path if raw_path.is_absolute() else Path.cwd() / raw_path
+    if not path.exists():
+        return 0
+    total_seconds = 0.0
+    try:
+        import soundfile as sf
+
+        info = sf.info(str(path))
+        if info.samplerate > 0 and info.frames > 0:
+            total_seconds = float(info.frames) / float(info.samplerate)
+    except Exception:
+        try:
+            data, sample_rate = read_audio(path)
+            if sample_rate > 0 and len(data) > 0:
+                total_seconds = float(len(data)) / float(sample_rate)
+        except Exception:
+            return 0
+    if total_seconds <= 0.0:
+        return 0
+    start_ticks = int(clip.start_ticks)
+    offset_ticks = int(clip.offset_ticks or 0)
+    source_offset_seconds = project.seconds_between_ticks(start_ticks - offset_ticks, start_ticks)
+    remaining_seconds = max(0.0, total_seconds - source_offset_seconds)
+    if remaining_seconds <= 0.0:
+        return 0
+    return max(1, int(project.seconds_to_ticks_from(start_ticks, remaining_seconds)))
+
+
 def snapshot_contributing_sources(project: Project, start_ticks: int, end_ticks: int) -> dict:
     """Record exactly which audible sources inside the range would feed the mixture."""
     start = int(start_ticks)
@@ -39,14 +75,17 @@ def snapshot_contributing_sources(project: Project, start_ticks: int, end_ticks:
     audio_clip_ids: list[str] = []
     midi_clip_ids: list[str] = []
     vocal_notes: dict[str, list[str]] = {}
+    vocal_breaths: dict[str, list[str]] = {}
     frozen_track_ids: list[str] = []
     for track in audible_tracks(project):
         if getattr(track, "frozen", None) is not None and track.frozen.audio_clip_id:
             frozen_track_ids.append(track.id)
             continue
         for clip in track.clips:
-            duration = int(clip.duration_ticks or 0)
-            if clip.disabled or not duration:
+            if clip.disabled:
+                continue
+            duration = _resolved_audio_clip_duration_ticks(project, clip)
+            if duration <= 0:
                 continue
             if _overlap(start, end, int(clip.start_ticks), duration):
                 audio_clip_ids.append(clip.id)
@@ -59,6 +98,9 @@ def snapshot_contributing_sources(project: Project, start_ticks: int, end_ticks:
             overlapping = [note.id for note in track.active_vocal_notes() if _overlap(start, end, int(note.start_ticks), int(note.duration_ticks))]
             if overlapping:
                 vocal_notes[track.id] = sorted(overlapping)
+            overlapping_breaths = [breath.id for breath in track.active_breaths() if _overlap(start, end, int(breath.start_ticks), int(breath.duration_ticks))]
+            if overlapping_breaths:
+                vocal_breaths[track.id] = sorted(overlapping_breaths)
     chord_clip_ids: list[str] = []
     chord_looped_clip_ids: list[str] = []
     if not project.chord_track.mute:
@@ -78,6 +120,7 @@ def snapshot_contributing_sources(project: Project, start_ticks: int, end_ticks:
         "audio_clip_ids": sorted(audio_clip_ids),
         "midi_clip_ids": sorted(midi_clip_ids),
         "vocal_notes": vocal_notes,
+        "vocal_breaths": vocal_breaths,
         "chord_clip_ids": sorted(chord_clip_ids),
         "chord_looped_clip_ids": sorted(chord_looped_clip_ids),
         "video_audio": bool(video_audio),
@@ -86,8 +129,11 @@ def snapshot_contributing_sources(project: Project, start_ticks: int, end_ticks:
 
 
 def snapshots_equal(first: dict, second: dict) -> bool:
-    keys = ("audio_clip_ids", "midi_clip_ids", "vocal_notes", "chord_clip_ids", "chord_looped_clip_ids", "video_audio", "frozen_track_ids")
-    return all(first.get(key) == second.get(key) for key in keys)
+    keys = ("audio_clip_ids", "midi_clip_ids", "chord_clip_ids", "chord_looped_clip_ids", "video_audio", "frozen_track_ids")
+    dict_keys = ("vocal_notes", "vocal_breaths")
+    return all(first.get(key) == second.get(key) for key in keys) and all(
+        (first.get(key) or {}) == (second.get(key) or {}) for key in dict_keys
+    )
 
 
 def validate_replacement_snapshot(project: Project, snapshot: dict) -> None:
@@ -142,6 +188,39 @@ def _subtract_chord_range(project: Project, start: int, end: int, chord_clip_ids
     return cut
 
 
+def _subtract_vocal_breaths(track, breath_ids: set[str], start: int, end: int) -> int:
+    """Remove or trim snapshotted vocal breath events inside the half-open range."""
+    if not breath_ids or not track.breaths:
+        return 0
+    cut = 0
+    next_breaths = []
+    for breath in track.breaths:
+        if breath.id not in breath_ids:
+            next_breaths.append(breath)
+            continue
+        b_start = int(breath.start_ticks)
+        b_end = b_start + int(breath.duration_ticks)
+        if b_end <= start or b_start >= end:
+            next_breaths.append(breath)
+            continue
+        cut += 1
+        kept_prefix = False
+        if b_start < start:
+            prefix = breath.model_copy(deep=True)
+            prefix.duration_ticks = int(start - b_start)
+            next_breaths.append(prefix)
+            kept_prefix = True
+        if b_end > end:
+            tail = breath.model_copy(deep=True)
+            if kept_prefix:
+                tail.id = new_id("br")
+            tail.start_ticks = int(end)
+            tail.duration_ticks = int(b_end - end)
+            next_breaths.append(tail)
+    track.breaths = sorted(next_breaths, key=lambda item: (item.start_ticks, item.id))
+    return cut
+
+
 def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
     """Delete exactly the snapshotted in-range contributors. Caller must validate first."""
     start = int(snapshot["range_start_ticks"])
@@ -153,21 +232,12 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
         next_audio = []
         for clip in track.clips:
             if clip.id in audio_ids:
-                raw_dur_ticks = clip.duration_ticks
-                if raw_dur_ticks is None:
-                    try:
-                        import soundfile as sf
-
-                        info = sf.info(str(clip.path))
-                        sec = max(0.0, info.frames / float(max(1, info.samplerate)))
-                        raw_dur_ticks = max(1, int(project.seconds_to_ticks_from(int(clip.start_ticks), sec)))
-                    except Exception:
-                        raw_dur_ticks = 1
-                orig_duration = max(1, int(raw_dur_ticks))
+                orig_duration = max(1, _resolved_audio_clip_duration_ticks(project, clip))
                 clip_start = int(clip.start_ticks)
                 clip_end = clip_start + orig_duration
                 overlap_ticks = max(0, min(clip_end, end) - max(clip_start, start))
-                fragments = cut_audio_clip_range(project, clip, start, end)
+                cut_source = clip if clip.duration_ticks is not None else clip.model_copy(update={"duration_ticks": orig_duration})
+                fragments = cut_audio_clip_range(project, cut_source, start, end)
                 if overlap_ticks * 10 >= orig_duration * 9:
                     fragments = [frag for frag in fragments if int(frag.duration_ticks) >= min_sliver_ticks]
                 next_audio.extend(fragments)
@@ -183,8 +253,24 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
         track.midi_clips = sorted(next_midi, key=lambda item: (item.start_ticks, item.id))
     vocal_removed = 0
     for track_id in sorted((snapshot.get("vocal_notes") or {}).keys()):
-        result = delete_vocal_note_range(project, track_id, start, end)
-        vocal_removed += int(result.get("vocal_notes_removed") or 0)
+        track = project.track(track_id)
+        disabled_clips = [c.model_copy(deep=True) for c in (track.vocal_clips or []) if c.disabled]
+        disabled_clip_ids = {c.id for c in disabled_clips}
+        disabled_notes = [n.model_copy(deep=True) for n in track.notes if n.clip_id in disabled_clip_ids]
+        if disabled_clips or disabled_notes:
+            track.vocal_clips = [c for c in (track.vocal_clips or []) if not c.disabled]
+            track.notes = [n for n in track.notes if n.clip_id not in disabled_clip_ids]
+        try:
+            result = delete_vocal_note_range(project, track_id, start, end)
+            vocal_removed += int(result.get("vocal_notes_removed") or 0)
+        finally:
+            if disabled_clips or disabled_notes:
+                track.vocal_clips = sorted([*(track.vocal_clips or []), *disabled_clips], key=lambda item: (item.start_ticks, item.id))
+                track.notes = sorted([*track.notes, *disabled_notes], key=lambda item: (item.start_ticks, item.pitch, item.id))
+    breaths_removed = 0
+    for track_id, breath_ids in sorted((snapshot.get("vocal_breaths") or {}).items()):
+        track = project.track(track_id)
+        breaths_removed += _subtract_vocal_breaths(track, set(breath_ids or []), start, end)
     chord_cut = _subtract_chord_range(project, start, end, set(snapshot.get("chord_clip_ids") or []))
     validate_project(project)
     project.touch()
@@ -192,5 +278,6 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
         "audio_clips_cut": len(audio_ids),
         "midi_clips_cut": len(midi_ids),
         "vocal_notes_removed": vocal_removed,
+        "vocal_breaths_removed": breaths_removed,
         "chord_events_cut": chord_cut,
     }

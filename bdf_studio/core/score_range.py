@@ -21,24 +21,54 @@ from bdf_studio.core.models import (
 from bdf_studio.core.timing import stepped_tempo_events
 
 
+def _envelope_boundary_point(ordered: list[EnvelopePoint], tick: int) -> EnvelopePoint:
+    exact = [point for point in ordered if int(point.ticks) == tick]
+    if exact:
+        return exact[-1].model_copy(deep=True)
+    value = envelope_value(ordered, tick, default=0.0)
+    first = ordered[0]
+    last = ordered[-1]
+    curve = "linear"
+    voiced = None
+    absolute_pitch = None
+    if tick < int(first.ticks):
+        curve = "step"
+        absolute_pitch = first.absolute_pitch
+    elif tick > int(last.ticks):
+        curve = last.curve
+        voiced = last.voiced
+        absolute_pitch = last.absolute_pitch
+    else:
+        for left, right in zip(ordered, ordered[1:], strict=False):
+            if int(left.ticks) < tick < int(right.ticks):
+                curve = left.curve
+                voiced = left.voiced
+                if left.curve == "step":
+                    absolute_pitch = left.absolute_pitch
+                elif left.absolute_pitch is not None and right.absolute_pitch is not None:
+                    span = max(1e-9, int(right.ticks) - int(left.ticks))
+                    ratio = (tick - int(left.ticks)) / span
+                    absolute_pitch = float(left.absolute_pitch) + (float(right.absolute_pitch) - float(left.absolute_pitch)) * ratio
+                break
+    return EnvelopePoint(ticks=tick, value=value, curve=curve, voiced=voiced, absolute_pitch=absolute_pitch)
+
+
 def _slice_envelope(points: list[EnvelopePoint], start: int, end: int) -> list[EnvelopePoint]:
     ordered = sorted(points, key=lambda point: point.ticks)
     if not ordered:
         return []
-    boundary_curve = ordered[0].curve
-    for point in ordered:
-        if point.ticks <= start:
-            boundary_curve = point.curve
-        else:
-            break
-    by_tick: dict[int, EnvelopePoint] = {
-        0: EnvelopePoint(ticks=0, value=envelope_value(ordered, start, default=0.0), curve=boundary_curve)
-    }
+    start_anchor = _envelope_boundary_point(ordered, start)
+    start_anchor.ticks = 0
+    by_tick: dict[int, EnvelopePoint] = {0: start_anchor}
     for point in ordered:
         if start < point.ticks < end:
             shifted = point.model_copy(deep=True)
             shifted.ticks = point.ticks - start
             by_tick[shifted.ticks] = shifted
+    if int(ordered[-1].ticks) >= end:
+        end_anchor = _envelope_boundary_point(ordered, end)
+        end_anchor.ticks = end - start
+        by_tick[end_anchor.ticks] = end_anchor
     return [by_tick[tick] for tick in sorted(by_tick)]
 
 
@@ -137,17 +167,30 @@ def slice_project_score_range(project: Project, start_ticks: int, end_ticks: int
     sliced.tempo_map = tempo_points
 
     active_signature = project.signature_at_tick(start)
-    start_bar = project.bar_at_tick(start)
     sliced.time_signature = TimeSignature(numerator=active_signature.numerator, denominator=active_signature.denominator)
     signature_points: list[TimeSignaturePoint] = []
+    current_bar = 0
+    current_tick = 0
+    current_bar_ticks = Project._signature_bar_ticks(
+        sliced.ppq,
+        TimeSignaturePoint.model_construct(bar=0, numerator=active_signature.numerator, denominator=active_signature.denominator),
+    )
     for point in project.normalized_signature_map()[1:]:
         absolute = project.ticks_for_bar(point.bar)
         if start < absolute < end:
-            signature_points.append(TimeSignaturePoint(
-                bar=max(1, point.bar - start_bar),
+            shifted = absolute - start
+            min_bar = (signature_points[-1].bar + 1) if signature_points else 1
+            offset_bars = max(0, int(round((shifted - current_tick) / max(1, current_bar_ticks))))
+            mapped_bar = max(min_bar, current_bar + offset_bars)
+            mapped = TimeSignaturePoint(
+                bar=mapped_bar,
                 numerator=point.numerator,
                 denominator=point.denominator,
-            ))
+            )
+            signature_points.append(mapped)
+            current_tick += (mapped_bar - current_bar) * current_bar_ticks
+            current_bar = mapped_bar
+            current_bar_ticks = Project._signature_bar_ticks(sliced.ppq, mapped)
     sliced.signature_map = signature_points
     sliced.chord_track.clips = []
     sliced.video_track.clip = None

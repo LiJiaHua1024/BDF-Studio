@@ -231,7 +231,30 @@ export default function VideoLane(props: Props) {
   function patchClip(patch: Record<string, number | string>) {
     props.updateProject(project => {
       const target = videoTrack(project).clip
-      if (target) Object.assign(target, patch)
+      if (!target) return
+      const sanitized: Record<string, number | string> = {}
+      const durationTicks = Math.max(0, Math.round(Number(target.duration_ticks) || 0))
+      for (const [key, value] of Object.entries(patch)) {
+        if (key === 'gain_db') {
+          const num = Number(value)
+          if (!Number.isFinite(num)) continue
+          sanitized.gain_db = Math.max(-60, Math.min(12, num))
+        } else if (key === 'fade_in_ticks') {
+          const num = Number(value)
+          if (!Number.isFinite(num)) continue
+          const fadeOut = Math.max(0, Math.round(Number(sanitized.fade_out_ticks ?? target.fade_out_ticks) || 0))
+          sanitized.fade_in_ticks = Math.max(0, Math.min(Math.max(0, durationTicks - fadeOut), Math.round(num)))
+        } else if (key === 'fade_out_ticks') {
+          const num = Number(value)
+          if (!Number.isFinite(num)) continue
+          const fadeIn = Math.max(0, Math.round(Number(sanitized.fade_in_ticks ?? target.fade_in_ticks) || 0))
+          sanitized.fade_out_ticks = Math.max(0, Math.min(Math.max(0, durationTicks - fadeIn), Math.round(num)))
+        } else {
+          if (typeof value === 'number' && !Number.isFinite(value)) continue
+          sanitized[key] = value
+        }
+      }
+      if (Object.keys(sanitized).length) Object.assign(target, sanitized)
     }, false)
   }
 
@@ -283,9 +306,24 @@ export default function VideoLane(props: Props) {
       {!clip && <button className="video-import-button" disabled={busy} onClick={() => void chooseVideoFile(false)}>{busy ? t('Importing…') : t('Import video')}</button>}
       {clip && (
         <div className="video-clip-controls" onPointerDown={event => event.stopPropagation()}>
-          <label>{t('gain')}<input aria-label={t('Video clip gain')} type="number" min="-60" max="12" step="0.5" value={clip.gain_db || 0} onChange={event => patchClip({ gain_db: Number(event.target.value) })} /></label>
-          <label>{t('in')}<input aria-label={t('Video fade in ticks')} type="number" min="0" max={clip.duration_ticks} step="120" value={clip.fade_in_ticks || 0} onChange={event => patchClip({ fade_in_ticks: Number(event.target.value) })} /></label>
-          <label>{t('out')}<input aria-label={t('Video fade out ticks')} type="number" min="0" max={clip.duration_ticks} step="120" value={clip.fade_out_ticks || 0} onChange={event => patchClip({ fade_out_ticks: Number(event.target.value) })} /></label>
+          <label>{t('gain')}<input aria-label={t('Video clip gain')} type="number" min="-60" max="12" step="0.5" value={clip.gain_db || 0} onChange={event => {
+            const raw = event.target.value.trim()
+            if (!raw) { patchClip({ gain_db: 0 }); return }
+            const value = Number(raw)
+            if (Number.isFinite(value)) patchClip({ gain_db: Math.max(-60, Math.min(12, value)) })
+          }} /></label>
+          <label>{t('in')}<input aria-label={t('Video fade in ticks')} type="number" min="0" max={Math.max(0, clip.duration_ticks - (clip.fade_out_ticks || 0))} step="120" value={clip.fade_in_ticks || 0} onChange={event => {
+            const raw = event.target.value.trim()
+            if (!raw) { patchClip({ fade_in_ticks: 0 }); return }
+            const value = Number(raw)
+            if (Number.isFinite(value)) patchClip({ fade_in_ticks: value })
+          }} /></label>
+          <label>{t('out')}<input aria-label={t('Video fade out ticks')} type="number" min="0" max={Math.max(0, clip.duration_ticks - (clip.fade_in_ticks || 0))} step="120" value={clip.fade_out_ticks || 0} onChange={event => {
+            const raw = event.target.value.trim()
+            if (!raw) { patchClip({ fade_out_ticks: 0 }); return }
+            const value = Number(raw)
+            if (Number.isFinite(value)) patchClip({ fade_out_ticks: value })
+          }} /></label>
           <button disabled={busy} onClick={() => void chooseVideoFile(true)}>{t('Replace')}</button>
           {!clip.audio_detached && <button disabled={busy || !clip.has_audio} title={t('Detach embedded audio to an audio track')} onClick={detachAudio}>{t('Detach')}</button>}
           {clip.audio_detached && <button disabled={busy} title={t('Reattach only while the generated separated clip is unmodified; edited detached audio is rejected rather than silently discarded')} onClick={reattachAudio}>{t('Reattach')}</button>}

@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path
 
 import numpy as np
+import soundfile as sf
 
 from bdf_studio.core.audio import (
     mix_tracks,
@@ -24,6 +25,7 @@ from bdf_studio.core.freeze import frozen_track_is_fresh, resolve_media_path
 from bdf_studio.core.midi_clips import control_value_at, midi_crossfade_intervals
 from bdf_studio.core.models import AudioClip, EnvelopePoint, Project, project_master_volume
 from bdf_studio.core.platform_utils import (
+    atomic_replace,
     default_karaoke_font_family,
     ffmpeg_filter_path,
     ffmpeg_install_hint,
@@ -194,47 +196,84 @@ def _run_adaptive_peak_limited_master(input_path: Path, output_path: Path, sampl
 def write_standards_compliant_master(samples: np.ndarray, output_path: Path, sample_rate: int) -> Path:
     """Write a master whose loudness is validated with ffmpeg rather than approximation."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    if not len(samples) or float(np.max(np.abs(samples))) < 1e-8:
-        write_wav(output_path, samples, sample_rate, normalize=False)
-        return output_path
-    temporary_name = None
-    try:
-        with tempfile.NamedTemporaryFile(prefix="openace-premaster-", suffix=".wav", dir=output_path.parent, delete=False) as handle:
-            temporary_name = handle.name
-        temporary = Path(temporary_name)
+    with tempfile.TemporaryDirectory(prefix="openace-premaster-", dir=output_path.parent) as tmp_dir:
+        work_dir = Path(tmp_dir)
+        temporary = work_dir / "premaster.wav"
+        candidate = work_dir / "candidate.wav"
+        if not len(samples) or float(np.max(np.abs(samples))) < 1e-8:
+            write_wav(candidate, samples, sample_rate, normalize=False)
+            atomic_replace(candidate, output_path)
+            return output_path
         write_wav(temporary, samples, sample_rate, normalize=False)
-        linear_measurement = _write_linear_master(temporary, samples, output_path, sample_rate)
+        linear_measurement = _write_linear_master(temporary, samples, candidate, sample_rate)
         if _measurement_is_compliant(linear_measurement):
+            atomic_replace(candidate, output_path)
             return output_path
         try:
-            _run_two_pass_loudnorm(temporary, output_path, sample_rate)
+            _run_two_pass_loudnorm(temporary, candidate, sample_rate)
         except RuntimeError as loudnorm_error:
             try:
-                _run_adaptive_peak_limited_master(temporary, output_path, sample_rate)
+                _run_adaptive_peak_limited_master(temporary, candidate, sample_rate)
             except RuntimeError as adaptive_error:
                 raise loudnorm_error from adaptive_error
-    finally:
-        if temporary_name:
-            Path(temporary_name).unlink(missing_ok=True)
+        atomic_replace(candidate, output_path)
     return output_path
 
 
 
+def _embedded_video_has_source(project: Project) -> bool:
+    state = project.video_track
+    clip = state.clip
+    if clip is None or not clip.has_audio or clip.audio_detached or state.mute or not clip.path:
+        return False
+    return _resolve(clip.path).exists()
+
+
+def _track_has_audible_source(project: Project, track) -> bool:
+    if track.mute:
+        return False
+    if frozen_track_is_fresh(project, track):
+        state = track.frozen
+        if state is not None and resolve_media_path(state.audio_path).exists():
+            return True
+    if getattr(track, "type", None) is not None and track.type.value == "midi":
+        if any(not clip.disabled and bool(clip.notes) for clip in track.midi_clips or []):
+            return True
+    if _independent_vocal_clip_sources(project, track) is not None:
+        return True
+    if track.type == "vocal" and independent_vocal_mix_audio(project, track) is not None:
+        return True
+    if track.render_path and _resolve(track.render_path).exists():
+        return True
+    frozen_clip_id = track.frozen.audio_clip_id if getattr(track, "frozen", None) is not None else None
+    for clip in track.clips:
+        if clip.disabled or clip.id == frozen_clip_id:
+            continue
+        if clip.duration_ticks is not None and int(clip.duration_ticks) <= 0:
+            continue
+        if _resolve(clip.path).exists():
+            return True
+    return False
+
+
+def _any_active_solo(project: Project) -> bool:
+    if _embedded_video_has_source(project) and project.video_track.solo:
+        return True
+    return any(track.solo and _track_has_audible_source(project, track) for track in project.tracks)
+
+
 def audible_tracks(project: Project):
     """Tracks audible in the current mixer state under standard solo/mute semantics."""
-    video_solo = bool(project.video_track.clip is not None and project.video_track.solo)
-    soloed = video_solo or any(track.solo for track in project.tracks)
+    soloed = _any_active_solo(project)
     return [track for track in project.tracks if not track.mute and (not soloed or track.solo)]
 
 
 def embedded_video_audio_audible(project: Project) -> bool:
     """Whether the Video Track's embedded audio participates in the project mix."""
-    state = project.video_track
-    clip = state.clip
-    if clip is None or not clip.has_audio or clip.audio_detached or state.mute:
+    if not _embedded_video_has_source(project):
         return False
-    soloed = state.solo or any(track.solo for track in project.tracks)
-    return not soloed or state.solo
+    soloed = _any_active_solo(project)
+    return not soloed or bool(project.video_track.solo)
 
 
 def _decode_embedded_video_audio(path: Path, sample_rate: int) -> np.ndarray:
@@ -246,7 +285,10 @@ def _decode_embedded_video_audio(path: Path, sample_rate: int) -> np.ndarray:
             "-i", str(path), "-vn", "-ac", "2", "-ar", str(sample_rate),
             "-c:a", "pcm_s16le", str(wav),
         ]
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError(f"ffmpeg embedded-video audio decode failed: {exc}") from exc
         if result.returncode != 0 or not wav.exists():
             raise RuntimeError(f"ffmpeg embedded-video audio decode failed: {(result.stderr or result.stdout)[-500:]}")
         data, _ = read_audio(wav)
@@ -893,78 +935,106 @@ def export_compressed_master(project: Project, output_path: Path, fmt: str, samp
         raise ValueError(f"unsupported compressed master format: {fmt}")
     with tempfile.TemporaryDirectory(prefix="openace-encode-", dir=output_path.parent) as temporary:
         wav = Path(temporary) / "master.wav"
+        staged = Path(temporary) / f"encoded.{fmt}"
         export_master_wav(project, wav, sample_rate=sample_rate, start_ticks=start_ticks, end_ticks=end_ticks)
-        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(wav), *codec_args[fmt], str(output_path)]
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(wav), *codec_args[fmt], str(staged)]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError(f"ffmpeg {fmt.upper()} encode failed: {exc}") from exc
         if result.returncode != 0:
             raise RuntimeError(f"ffmpeg {fmt.upper()} encode failed:\n{(result.stderr or result.stdout)[-4000:]}")
-    if not output_path.exists() or output_path.stat().st_size < 100:
-        raise RuntimeError(f"ffmpeg produced no valid {fmt.upper()} output at {output_path}")
+        if not staged.exists() or staged.stat().st_size < 100:
+            raise RuntimeError(f"ffmpeg produced no valid {fmt.upper()} output at {output_path}")
+        atomic_replace(staged, output_path)
     return output_path
 
 def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 48000, start_ticks: int | None = None, end_ticks: int | None = None) -> Path:
     """Export audible tracks as individual post-volume WAV stems plus a truthful manifest."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = tempfile.TemporaryDirectory(prefix="openace-stems-", dir=output_path.parent)
-    stem_dir = Path(temporary.name)
     range_seconds = _validated_export_range_seconds(project, start_ticks, end_ticks)
-    manifest = {"sample_rate": sample_rate, "format": "pcm_s24le wav", "processing": "active track insert effects and room effect with preserved decay tails, clip gain, clip fades, automatic same-track crossfades, static/automated track volume/pan, plus audible chord track stem when present and unmuted; source stems are pre-bus and exclude send, bus, and master processing; no per-stem loudness normalization", "range_ticks": {"start": start_ticks, "end": end_ticks} if range_seconds is not None else None, "tracks": [], "skipped": []}
+    manifest = {"sample_rate": sample_rate, "format": "pcm_s24le wav", "processing": "active track insert effects and room effect with preserved decay tails, clip gain, clip fades, automatic same-track crossfades, static/automated track volume/pan, plus audible chord track stem and embedded video audio stem when present and unmuted; source stems are pre-bus and exclude send, bus, and master processing; no per-stem loudness normalization", "range_ticks": {"start": start_ticks, "end": end_ticks} if range_seconds is not None else None, "tracks": [], "skipped": []}
     used_names: set[str] = set()
-    if not project.chord_track.mute and project.chord_track.clips:
-        chord_audio = render_chord_track_audio(project, sample_rate)
-        if len(chord_audio):
-            chord_mixed = mix_tracks([(chord_audio * project.chord_track.volume, sample_rate)], sample_rate=sample_rate)
-            chord_mixed = _slice_timeline_mix(chord_mixed, sample_rate, range_seconds)
-            chord_peak = float(np.max(np.abs(chord_mixed))) if chord_mixed.size else 0.0
-            if chord_mixed.size and chord_peak >= 1e-8:
-                chord_name = "00_Chord_Track.wav"
-                used_names.add(chord_name)
-                chord_path = stem_dir / chord_name
-                write_wav(chord_path, chord_mixed, sample_rate, normalize=False)
-                chord_rms = float(np.sqrt(np.mean(np.square(chord_mixed))))
+    with tempfile.TemporaryDirectory(prefix="openace-stems-", dir=output_path.parent) as temporary:
+        stem_dir = Path(temporary)
+        if not project.chord_track.mute and project.chord_track.clips:
+            chord_audio = render_chord_track_audio(project, sample_rate)
+            if len(chord_audio):
+                chord_mixed = mix_tracks([(chord_audio * project.chord_track.volume, sample_rate)], sample_rate=sample_rate)
+                chord_mixed = _slice_timeline_mix(chord_mixed, sample_rate, range_seconds)
+                chord_peak = float(np.max(np.abs(chord_mixed))) if chord_mixed.size else 0.0
+                if chord_mixed.size and chord_peak >= 1e-8:
+                    chord_name = "00_Chord_Track.wav"
+                    used_names.add(chord_name)
+                    chord_path = stem_dir / chord_name
+                    write_wav(chord_path, chord_mixed, sample_rate, normalize=False)
+                    chord_rms = float(np.sqrt(np.mean(np.square(chord_mixed))))
+                    manifest["tracks"].append({
+                        "track_id": "chord_track",
+                        "track_name": getattr(project.chord_track, "name", None) or "Chord Track",
+                        "type": "chord",
+                        "file": chord_name,
+                        "peak": chord_peak,
+                        "rms": chord_rms,
+                        "volume": project.chord_track.volume,
+                        "pan": 0.0,
+                        "solo": False,
+                        "mute": project.chord_track.mute,
+                    })
+        video_buffer = _embedded_video_audio_buffer(project, sample_rate)
+        if video_buffer is not None:
+            video_mixed = mix_tracks([video_buffer], sample_rate=sample_rate)
+            video_mixed = _slice_timeline_mix(video_mixed, sample_rate, range_seconds)
+            video_peak = float(np.max(np.abs(video_mixed))) if video_mixed.size else 0.0
+            if video_mixed.size and video_peak >= 1e-8:
+                video_name = "00_Video_Track.wav"
+                used_names.add(video_name)
+                video_path = stem_dir / video_name
+                write_wav(video_path, video_mixed, sample_rate, normalize=False)
+                video_rms = float(np.sqrt(np.mean(np.square(video_mixed))))
+                video_clip = project.video_track.clip
                 manifest["tracks"].append({
-                    "track_id": "chord_track",
-                    "track_name": getattr(project.chord_track, "name", None) or "Chord Track",
-                    "type": "chord",
-                    "file": chord_name,
-                    "peak": chord_peak,
-                    "rms": chord_rms,
-                    "volume": project.chord_track.volume,
+                    "track_id": "video_track",
+                    "track_name": (video_clip.label if video_clip is not None and video_clip.label else "Video Track"),
+                    "type": "video",
+                    "file": video_name,
+                    "peak": video_peak,
+                    "rms": video_rms,
+                    "volume": project.video_track.volume,
                     "pan": 0.0,
-                    "solo": False,
-                    "mute": project.chord_track.mute,
+                    "solo": project.video_track.solo,
+                    "mute": project.video_track.mute,
                 })
-    for index, track in enumerate(audible_tracks(project), 1):
-        buffers = _track_audio_buffers(project, track, sample_rate)
-        mixed = mix_tracks(buffers, sample_rate=sample_rate)
-        mixed = _slice_timeline_mix(mixed, sample_rate, range_seconds)
-        peak = float(np.max(np.abs(mixed))) if mixed.size else 0.0
-        if not len(mixed) or peak < 1e-8:
-            manifest["skipped"].append({"track_id": track.id, "track_name": track.name, "reason": "no audible decoded audio"})
-            continue
-        base = sanitize_filename_component(
-            re.sub(r"[^A-Za-z0-9._-]+", "_", track.name).strip("._") or f"track_{index}",
-            fallback=f"track_{index}",
-        )
-        name = f"{index:02d}_{base}.wav"
-        while name in used_names:
-            name = f"{index:02d}_{base}_{len(used_names)}.wav"
-        used_names.add(name)
-        path = stem_dir / name
-        write_wav(path, mixed, sample_rate, normalize=False)
-        rms = float(np.sqrt(np.mean(np.square(mixed)))) if mixed.size else 0.0
-        manifest["tracks"].append({"track_id": track.id, "track_name": track.name, "type": track.type.value, "file": name, "peak": peak, "rms": rms, "volume": track.volume, "pan": track.pan, "solo": track.solo, "mute": track.mute})
-    if not manifest["tracks"]:
-        raise RuntimeError("no audible track audio available for stem export")
-    manifest_path = stem_dir / "stems_manifest.json"
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    try:
-        with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for index, track in enumerate(audible_tracks(project), 1):
+            buffers = _track_audio_buffers(project, track, sample_rate)
+            mixed = mix_tracks(buffers, sample_rate=sample_rate)
+            mixed = _slice_timeline_mix(mixed, sample_rate, range_seconds)
+            peak = float(np.max(np.abs(mixed))) if mixed.size else 0.0
+            if not len(mixed) or peak < 1e-8:
+                manifest["skipped"].append({"track_id": track.id, "track_name": track.name, "reason": "no audible decoded audio"})
+                continue
+            base = sanitize_filename_component(
+                re.sub(r"[^A-Za-z0-9._-]+", "_", track.name).strip("._") or f"track_{index}",
+                fallback=f"track_{index}",
+            )
+            name = f"{index:02d}_{base}.wav"
+            while name in used_names:
+                name = f"{index:02d}_{base}_{len(used_names)}.wav"
+            used_names.add(name)
+            path = stem_dir / name
+            write_wav(path, mixed, sample_rate, normalize=False)
+            rms = float(np.sqrt(np.mean(np.square(mixed)))) if mixed.size else 0.0
+            manifest["tracks"].append({"track_id": track.id, "track_name": track.name, "type": track.type.value, "file": name, "peak": peak, "rms": rms, "volume": track.volume, "pan": track.pan, "solo": track.solo, "mute": track.mute})
+        if not manifest["tracks"]:
+            raise RuntimeError("no audible track audio available for stem export")
+        manifest_path = stem_dir / "stems_manifest.json"
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        staged_zip = stem_dir / "stems.zip"
+        with zipfile.ZipFile(staged_zip, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.write(manifest_path, "stems_manifest.json")
             for item in manifest["tracks"]:
                 archive.write(stem_dir / item["file"], item["file"])
-    finally:
-        temporary.cleanup()
+        atomic_replace(staged_zip, output_path)
     return output_path
 
 
@@ -1008,9 +1078,14 @@ def _ass_color(hex_color: str) -> str:
 
 
 def _bounded_int(value: object, default: int, minimum: int, maximum: int) -> int:
+    if isinstance(value, bool):
+        return max(minimum, min(maximum, default))
     try:
-        number = int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+        if isinstance(value, float) and not math.isfinite(value):
+            number = default
+        else:
+            number = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
         number = default
     return max(minimum, min(maximum, number))
 
@@ -1156,18 +1231,39 @@ def build_karaoke_ass(project: Project, duration: float, time_offset: float = 0.
         lines.append(f"Dialogue: 0,0:00:00.00,{video_end},Title,,0,0,0,,{_ass_escape(project.title)}")
     if style["show_brand"]:
         lines.append(f"Dialogue: 0,0:00:00.00,{video_end},Brand,,0,0,0,,BDF STUDIO")
+    lyric_position = str(style["lyric_position"])
+    center_x = play_res_x // 2
+    lane_spacing = int(style["lane_spacing"])
     for lane, _track_id, phrase in laned_phrases:
         phrase_start = phrase[0][0] - time_offset
         phrase_end = phrase[-1][1] - time_offset
         if phrase_end <= 0:
             continue
         phrase_start = max(0.0, phrase_start)
-        chunks = ["{\\fad(160,140)}"]
+        phrase_start_cs = max(0, int(round(phrase_start * 100)))
+        if lyric_position == "center":
+            lane_y = max(80, play_res_y // 2 - lane * lane_spacing)
+            chunks = [f"{{\\pos({center_x},{lane_y})\\fad(160,140)}}"]
+        else:
+            chunks = ["{\\fad(160,140)}"]
+        cursor_cs = 0
         for note_start, note_end, lyric in phrase:
-            duration_cs = max(1, int(round((note_end - note_start) * 100)))
+            rel_start = max(0.0, note_start - time_offset)
+            rel_end = max(0.0, note_end - time_offset)
+            if rel_end <= 0:
+                continue
+            note_start_cs = max(0, int(round(rel_start * 100)) - phrase_start_cs)
+            if note_start_cs > cursor_cs:
+                gap_cs = note_start_cs - cursor_cs
+                chunks.append(f"{{\\k{gap_cs}}}")
+                cursor_cs += gap_cs
+            note_end_cs = max(0, int(round(rel_end * 100)) - phrase_start_cs)
+            duration_cs = max(1, note_end_cs - cursor_cs)
             chunks.append(f"{{\\kf{duration_cs}}}{_ass_escape(lyric)}")
+            cursor_cs += duration_cs
+        dialogue_end = max(phrase_end, (phrase_start_cs + cursor_cs) / 100.0)
         lines.append(
-            f"Dialogue: 0,{_ass_timestamp(phrase_start)},{_ass_timestamp(phrase_end)},{lyric_style_names[lane]},,0,0,0,,{''.join(chunks)}"
+            f"Dialogue: 0,{_ass_timestamp(phrase_start)},{_ass_timestamp(dialogue_end)},{lyric_style_names[lane]},,0,0,0,,{''.join(chunks)}"
         )
     return "\n".join(lines) + "\n"
 
@@ -1601,10 +1697,21 @@ def _render_lyrics_composition(
     return output_path
 
 
+def _audio_duration_and_frames(path: Path) -> tuple[float, int]:
+    """Read audio duration and frame count from file headers without decoding full PCM."""
+    try:
+        info = sf.info(str(path))
+        frames = int(info.frames)
+        sample_rate = int(info.samplerate)
+        return (frames / float(sample_rate) if sample_rate > 0 else 0.0), frames
+    except Exception:
+        audio, sample_rate = read_audio(path)
+        return (len(audio) / float(sample_rate) if sample_rate > 0 else 0.0), len(audio)
+
+
 def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -> Path:
     """Render a subtitle-burned karaoke lyric video with timed lyric sweeps."""
-    audio, sr = read_audio(master_wav)
-    duration = len(audio) / sr
+    duration, _frames = _audio_duration_and_frames(master_wav)
     width, height = karaoke_video_geometry(project)
     return _render_lyrics_composition(project, master_wav, output_path, duration=duration, width=width, height=height)
 
@@ -1616,13 +1723,12 @@ def render_lyrics_cover_frame(project: Project, master_wav: Path, output_path: P
     representative rather than a blank opening gradient. It remains a bounded preview,
     not a full-quality export.
     """
-    audio, sr = read_audio(master_wav)
-    if len(audio) == 0:
+    duration, frames = _audio_duration_and_frames(master_wav)
+    if frames == 0:
         with tempfile.TemporaryDirectory(prefix="openace-cover-silence-") as temporary:
             silent = Path(temporary) / "silent-master.wav"
             write_wav(silent, np.zeros(int(48000 * 0.9), dtype=np.float32), 48000)
             return render_lyrics_cover_frame(project, silent, output_path, master_start_seconds=master_start_seconds)
-    duration = len(audio) / sr
     if master_start_seconds is None:
         phrases = karaoke_lyric_phrases(project)
         first_lyric_start = min((phrase[0][0] for _track_id, phrase in phrases), default=0.0)

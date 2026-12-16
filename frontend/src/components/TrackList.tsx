@@ -225,13 +225,19 @@ function TrackList(props: Props) {
         next = [props.selectedTrackId]
         selectionAnchorRef.current = props.selectedTrackId
       }
+      if (selectionAnchorRef.current && !validIds.has(selectionAnchorRef.current)) {
+        selectionAnchorRef.current = next[0] || props.selectedTrackId
+      }
       return next.join('|') === previous.join('|') ? previous : next
     })
   }, [props.project.tracks, props.selectedTrackId])
 
   useEffect(() => {
-    props.onSelectionChange?.(selectionAnchorRef.current || props.selectedTrackId)
-  }, [props.selectedTrackId])
+    const validAnchor = selectionAnchorRef.current && selectedTrackIds.includes(selectionAnchorRef.current)
+      ? selectionAnchorRef.current
+      : (selectedTrackIds[0] || props.selectedTrackId)
+    props.onSelectionChange?.(validAnchor)
+  }, [props.selectedTrackId, selectedTrackIds])
 
   useEffect(() => {
     if (!voiceLibraryOpen) return
@@ -353,6 +359,7 @@ function TrackList(props: Props) {
     } else {
       selectionAnchorRef.current = trackId
       setSelectedTrackIds([trackId])
+      props.onSelectionChange?.(trackId)
     }
     props.onSelect(trackId)
   }
@@ -368,7 +375,11 @@ function TrackList(props: Props) {
     setLanesMenuOpen(false)
     setAddMenuOpen(false)
     setVoiceLibraryOpen(false)
-    if (!orderedSelection().includes(trackId)) setSelectedTrackIds([trackId])
+    if (!orderedSelection().includes(trackId)) {
+      selectionAnchorRef.current = trackId
+      setSelectedTrackIds([trackId])
+      props.onSelectionChange?.(trackId)
+    }
     props.onSelect(trackId)
     if (event.type === 'click' && menu?.trackId === trackId) {
       setMenu(null)
@@ -814,8 +825,26 @@ function TrackList(props: Props) {
               aria-label={t('Track {index} name', { index: trackIndex + 1 })}
               title={track.name}
               value={track.name}
-              onMouseDown={e => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); applyTrackSelection(track.id, e.shiftKey) }}
+              onMouseDown={e => {
+                if (e.button !== 0) return
+                e.stopPropagation()
+                if (e.shiftKey) {
+                  e.preventDefault()
+                  if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement.classList.contains('track-name')) {
+                    document.activeElement.blur()
+                  }
+                }
+                applyTrackSelection(track.id, e.shiftKey)
+              }}
               onClick={e => e.stopPropagation()}
+              onKeyDown={e => {
+                if (isImeComposing(e.nativeEvent)) return
+                if (e.key === 'Enter' || e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  e.currentTarget.blur()
+                }
+              }}
               onChange={e => props.onPatchTrack(track.id, { name: e.target.value })}
             />
             <div className="track-quick-actions" onClick={event => event.stopPropagation()}>

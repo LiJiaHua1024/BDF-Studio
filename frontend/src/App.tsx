@@ -44,6 +44,200 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
 }
 
+function sameJsonValue(a: unknown, b: unknown): boolean {
+  return canonicalJson(a) === canonicalJson(b)
+}
+
+function mergeRecordFields(
+  baseObj: Record<string, any> | undefined,
+  localObj: Record<string, any> | undefined,
+  incomingObj: Record<string, any> | undefined,
+  prefix: string,
+  conflicts: string[],
+  options?: { maxNumeric?: boolean; nestedObjectKeys?: Set<string> },
+): Record<string, any> {
+  const result: Record<string, any> = {}
+  const keys = new Set([
+    ...Object.keys(baseObj || {}),
+    ...Object.keys(localObj || {}),
+    ...Object.keys(incomingObj || {}),
+  ])
+  for (const key of keys) {
+    if (key === 'updated_at') continue
+    const bVal = baseObj?.[key]
+    const lVal = localObj?.[key]
+    const iVal = incomingObj?.[key]
+    if (options?.maxNumeric) {
+      const mergedMax = Math.max(Number(lVal || 0), Number(iVal || 0))
+      if (mergedMax > 0) result[key] = mergedMax
+      continue
+    }
+    if (sameJsonValue(lVal, iVal)) {
+      if (lVal !== undefined) result[key] = clone(lVal)
+    } else if (sameJsonValue(lVal, bVal)) {
+      if (iVal !== undefined) result[key] = clone(iVal)
+    } else if (sameJsonValue(iVal, bVal)) {
+      if (lVal !== undefined) result[key] = clone(lVal)
+    } else if (
+      options?.nestedObjectKeys?.has(key)
+      && bVal && typeof bVal === 'object' && !Array.isArray(bVal)
+      && lVal && typeof lVal === 'object' && !Array.isArray(lVal)
+      && iVal && typeof iVal === 'object' && !Array.isArray(iVal)
+    ) {
+      result[key] = mergeRecordFields(bVal, lVal, iVal, `${prefix}.${key}`, conflicts)
+    } else {
+      conflicts.push(`${prefix}.${key}`)
+      if (lVal !== undefined) result[key] = clone(lVal)
+    }
+  }
+  return result
+}
+
+function mergeIdCollections<T extends { id: string }>(
+  baseList: T[],
+  localList: T[],
+  incomingList: T[],
+  prefix: string,
+  conflicts: string[],
+  nestedObjectKeys?: Set<string>,
+): T[] {
+  const bMap = new Map(baseList.map(item => [item.id, item]))
+  const lMap = new Map(localList.map(item => [item.id, item]))
+  const iMap = new Map(incomingList.map(item => [item.id, item]))
+  const orderedIds: string[] = []
+  const seen = new Set<string>()
+  for (const item of incomingList) {
+    if (!seen.has(item.id)) { seen.add(item.id); orderedIds.push(item.id) }
+  }
+  for (const item of localList) {
+    if (!seen.has(item.id)) { seen.add(item.id); orderedIds.push(item.id) }
+  }
+  const merged: T[] = []
+  for (const id of orderedIds) {
+    const b = bMap.get(id)
+    const l = lMap.get(id)
+    const i = iMap.get(id)
+    if (!b) {
+      if (l && i) {
+        if (!sameJsonValue(l, i)) conflicts.push(`${prefix}.${id}`)
+        merged.push(clone(l))
+      } else if (l || i) {
+        merged.push(clone((l || i)!))
+      }
+      continue
+    }
+    if (l && !i) {
+      if (!sameJsonValue(l, b)) {
+        conflicts.push(`${prefix}.${id}`)
+        merged.push(clone(l))
+      }
+      continue
+    }
+    if (!l && i) {
+      if (!sameJsonValue(i, b)) {
+        conflicts.push(`${prefix}.${id}`)
+      }
+      continue
+    }
+    if (l && i) {
+      if (sameJsonValue(l, i)) merged.push(clone(l))
+      else if (sameJsonValue(l, b)) merged.push(clone(i))
+      else if (sameJsonValue(i, b)) merged.push(clone(l))
+      else merged.push(mergeRecordFields(b, l, i, `${prefix}.${id}`, conflicts, { nestedObjectKeys }) as T)
+    }
+  }
+  return merged
+}
+
+function mergeCrossWindowProjects(
+  base: Project | null,
+  local: Project,
+  incoming: Project,
+): { merged: Project; conflicts: string[] } {
+  if (!base || base.id !== incoming.id || local.id !== incoming.id) {
+    return { merged: clone(local), conflicts: ['project'] }
+  }
+  const conflicts: string[] = []
+  const merged = clone(local)
+  const mergeScalar = <K extends keyof Project>(key: K) => {
+    const bVal = base[key]
+    const lVal = local[key]
+    const iVal = incoming[key]
+    if (sameJsonValue(lVal, iVal)) return
+    if (sameJsonValue(lVal, bVal)) {
+      ;(merged as any)[key] = clone(iVal)
+      return
+    }
+    if (sameJsonValue(iVal, bVal)) return
+    conflicts.push(String(key))
+  }
+  for (const key of ['title', 'bpm', 'ppq', 'tempo_map', 'time_signature', 'signature_map', 'master_effects', 'room_size'] as const) {
+    mergeScalar(key)
+  }
+  merged.metadata = mergeRecordFields(base.metadata, local.metadata, incoming.metadata, 'metadata', conflicts)
+  if (base.render_job_awareness || local.render_job_awareness || incoming.render_job_awareness) {
+    merged.render_job_awareness = mergeRecordFields(
+      base.render_job_awareness,
+      local.render_job_awareness,
+      incoming.render_job_awareness,
+      'render_job_awareness',
+      conflicts,
+      { maxNumeric: true },
+    )
+  }
+  if (base.chord_track || local.chord_track || incoming.chord_track) {
+    merged.chord_track = mergeRecordFields(
+      base.chord_track as any,
+      local.chord_track as any,
+      incoming.chord_track as any,
+      'chord_track',
+      conflicts,
+    ) as any
+  }
+  if (base.video_track || local.video_track || incoming.video_track) {
+    const bClip = base.video_track?.clip
+    const lClip = local.video_track?.clip
+    const iClip = incoming.video_track?.clip
+    if (bClip && lClip && iClip && bClip.id === lClip.id && lClip.id === iClip.id) {
+      merged.video_track = mergeRecordFields(
+        base.video_track as any,
+        local.video_track as any,
+        incoming.video_track as any,
+        'video_track',
+        conflicts,
+        { nestedObjectKeys: new Set(['clip']) },
+      ) as any
+    } else {
+      merged.video_track = mergeRecordFields(
+        base.video_track as any,
+        local.video_track as any,
+        incoming.video_track as any,
+        'video_track',
+        conflicts,
+      ) as any
+    }
+  }
+  merged.tracks = mergeIdCollections(
+    base.tracks || [],
+    local.tracks || [],
+    incoming.tracks || [],
+    'track',
+    conflicts,
+    new Set(['automation']),
+  )
+  if (base.buses || local.buses || incoming.buses) {
+    merged.buses = mergeIdCollections(
+      base.buses || [],
+      local.buses || [],
+      incoming.buses || [],
+      'bus',
+      conflicts,
+    )
+  }
+  merged.updated_at = Math.max(Number(local.updated_at || 0), Number(incoming.updated_at || 0))
+  return { merged, conflicts }
+}
+
 
 function emptyVocalAutomationLanes() {
   return { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] }
@@ -1176,21 +1370,104 @@ export default function App() {
 
   const saveVersion = useRef(0)
   const saveChain = useRef<Promise<void>>(Promise.resolve())
-  const saveProjectNow = useCallback(async (next: Project): Promise<boolean> => {
+  const serverBaseProjectRef = useRef<Project | null>(null)
+  const serverUpdatedAtRef = useRef(0)
+  const localDirtySeqRef = useRef(0)
+  const syncedDirtySeqRef = useRef(0)
+  const inFlightSaveRef = useRef(false)
+  const pendingSseProjectRef = useRef<Project | null>(null)
+  const reconcileSseProjectRef = useRef<(incoming: Project) => void>(() => {})
+  const [crossWindowConflict, setCrossWindowConflict] = useState<{ projectId: string; incoming: Project; conflicts: string[] } | null>(null)
+  const crossWindowConflictRef = useRef<{ projectId: string; incoming: Project; conflicts: string[] } | null>(null)
+  crossWindowConflictRef.current = crossWindowConflict
+
+  const recordServerSnapshot = useCallback((snapshot: Project) => {
+    serverBaseProjectRef.current = clone(snapshot)
+    serverUpdatedAtRef.current = Number(snapshot.updated_at || 0)
+  }, [])
+
+  const markCleanServerSnapshot = useCallback((snapshot: Project) => {
+    recordServerSnapshot(snapshot)
+    syncedDirtySeqRef.current = localDirtySeqRef.current
+    crossWindowConflictRef.current = null
+    setCrossWindowConflict(null)
+  }, [recordServerSnapshot])
+
+  const hasLocalDirtyChanges = useCallback(() => {
+    return (
+      localDirtySeqRef.current !== syncedDirtySeqRef.current
+      || saveTimer.current !== null
+      || transactionBase.current !== null
+      || inFlightSaveRef.current
+    )
+  }, [])
+
+  const saveProjectNow = useCallback(async (next: Project, options?: { forceOverwrite?: boolean }): Promise<boolean> => {
     if (saveTimer.current) {
       window.clearTimeout(saveTimer.current)
       saveTimer.current = null
+    }
+    if (!options?.forceOverwrite && crossWindowConflictRef.current?.projectId === next.id) {
+      const msg = tr('Another window saved conflicting changes. Choose whether to keep your edits or reload the newer version.')
+      saveStateRef.current = 'error'
+      saveErrorRef.current = msg
+      setSaveState('error')
+      setSaveError(msg)
+      return false
     }
     const version = ++saveVersion.current
     saveStateRef.current = 'saving'
     saveErrorRef.current = ''
     setSaveState('saving')
     setSaveError('')
-    const request = saveChain.current.catch(() => {}).then(() => api.saveProject(next))
+    const request = saveChain.current.catch(() => {}).then(async () => {
+      inFlightSaveRef.current = true
+      try {
+        const active = projectRef.current?.id === next.id ? projectRef.current : next
+        const seqAtExec = localDirtySeqRef.current
+        let toSave = clone(active)
+        if (!options?.forceOverwrite && serverUpdatedAtRef.current > 0) {
+          const serverLatest = await api.getProject(toSave.id)
+          if (serverLatest && serverLatest.id === toSave.id && Number(serverLatest.updated_at || 0) > serverUpdatedAtRef.current + 1e-6) {
+            const { merged, conflicts } = mergeCrossWindowProjects(serverBaseProjectRef.current, toSave, serverLatest)
+            if (conflicts.length > 0) {
+              const conflict = { projectId: serverLatest.id, incoming: serverLatest, conflicts }
+              crossWindowConflictRef.current = conflict
+              setCrossWindowConflict(conflict)
+              throw new Error(tr('Another window saved conflicting changes. Choose whether to keep your edits or reload the newer version.'))
+            }
+            recordServerSnapshot(serverLatest)
+            toSave = merged
+            if (projectRef.current?.id === merged.id && localDirtySeqRef.current === seqAtExec) {
+              setProjectRef(clone(merged))
+            }
+          }
+        }
+        pendingSseProjectRef.current = null
+        const savedProject = await api.saveProject(toSave)
+        recordServerSnapshot(savedProject)
+        rememberUndoSignature(savedProject)
+        if (localDirtySeqRef.current === seqAtExec) {
+          syncedDirtySeqRef.current = seqAtExec
+          if (projectRef.current?.id === savedProject.id) projectRef.current.updated_at = savedProject.updated_at
+        } else {
+          syncedDirtySeqRef.current = Math.max(syncedDirtySeqRef.current, seqAtExec)
+        }
+        return { savedProject, seqAtExec }
+      } finally {
+        inFlightSaveRef.current = false
+        const deferred = pendingSseProjectRef.current
+        pendingSseProjectRef.current = null
+        if (deferred && projectRef.current && deferred.id === projectRef.current.id && Number(deferred.updated_at || 0) > serverUpdatedAtRef.current + 1e-6) {
+          queueMicrotask(() => reconcileSseProjectRef.current(deferred))
+        }
+      }
+    })
     saveChain.current = request.then(() => undefined, () => undefined)
     try {
-      const savedProject = await request
-      rememberUndoSignature(savedProject)
+      const { savedProject, seqAtExec } = await request
+      void savedProject
+      void seqAtExec
       if (saveVersion.current === version) {
         saveStateRef.current = 'saved'
         saveErrorRef.current = ''
@@ -1210,15 +1487,26 @@ export default function App() {
       }
       return false
     }
-  }, [rememberUndoSignature])
+  }, [rememberUndoSignature, recordServerSnapshot, setProjectRef])
 
   const scheduleSave = useCallback((next: Project) => {
+    if (crossWindowConflictRef.current?.projectId === next.id) return
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
-    saveTimer.current = window.setTimeout(() => { void saveProjectNow(next) }, 220)
+    const targetId = next.id
+    saveTimer.current = window.setTimeout(() => {
+      saveTimer.current = null
+      const latest = projectRef.current
+      if (latest && latest.id === targetId) void saveProjectNow(latest)
+    }, 220)
   }, [saveProjectNow])
 
   const desktopHasUnsavedChanges = useCallback(() => {
-    return saveTimer.current !== null || saveStateRef.current !== 'saved'
+    return (
+      saveTimer.current !== null
+      || saveStateRef.current !== 'saved'
+      || localDirtySeqRef.current !== syncedDirtySeqRef.current
+      || crossWindowConflictRef.current !== null
+    )
   }, [])
 
   const finishDesktopClose = useCallback(async (action: 'close' | 'exit' | 'cancel') => {
@@ -1353,6 +1641,7 @@ export default function App() {
         if (!cancelled) {
           setProjectList(projectSummaries)
           setProjectRef(current)
+          markCleanServerSnapshot(current)
           applyLoopFromProject(current)
           setSelectedTrackId(current.tracks[0]?.id)
           setFirstRunWelcomeOpen(welcomeVisible)
@@ -1376,7 +1665,72 @@ export default function App() {
     }
     boot()
     return () => { cancelled = true }
-  }, [setProjectRef, applyLoopFromProject])
+  }, [setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+
+  const reconcileIncomingSseProject = useCallback((incoming: Project) => {
+    if (!projectRef.current || incoming.id !== projectRef.current.id) return
+    if (Number(incoming.updated_at || 0) <= serverUpdatedAtRef.current + 1e-6) return
+    if (inFlightSaveRef.current) {
+      pendingSseProjectRef.current = incoming
+      return
+    }
+    const signature = undoSemanticSignature(incoming)
+    const currentProject = projectRef.current
+    const jobClipKeys = (target: Project) => new Set<string>((target.tracks || []).flatMap(track => (track.clips || []).flatMap(clip => clip.created_by_job_id ? [`${clip.created_by_job_id}:${clip.id}`] : [])))
+    const currentJobClipKeys = jobClipKeys(currentProject)
+    const newlyCreatedJobClipKeys = new Set<string>(
+      Array.from(jobClipKeys(incoming)).filter(key => !currentJobClipKeys.has(key) && !undoIntegratedRenderClips.current.has(key))
+    )
+    const dirty = hasLocalDirtyChanges()
+    if (dirty) {
+      const { merged, conflicts } = mergeCrossWindowProjects(serverBaseProjectRef.current, currentProject, incoming)
+      if (conflicts.length > 0) {
+        if (saveTimer.current) {
+          window.clearTimeout(saveTimer.current)
+          saveTimer.current = null
+        }
+        const conflict = { projectId: incoming.id, incoming, conflicts }
+        crossWindowConflictRef.current = conflict
+        setCrossWindowConflict(conflict)
+        return
+      }
+      recordServerSnapshot(incoming)
+      if (transactionBase.current && transactionBase.current.id === incoming.id) {
+        const baseMerge = mergeCrossWindowProjects(serverBaseProjectRef.current, transactionBase.current, incoming)
+        if (!baseMerge.conflicts.length) transactionBase.current = baseMerge.merged
+      }
+      if (newlyCreatedJobClipKeys.size && currentProject) {
+        for (const key of newlyCreatedJobClipKeys) undoIntegratedRenderClips.current.add(key)
+        setPast(items => [...items.slice(-80), clone(currentProject)])
+        setFuture([])
+      }
+      rememberUndoSignature(merged)
+      setProjectRef(merged)
+      applyLoopFromProject(merged)
+      if (!transactionBase.current && !inFlightSaveRef.current && saveTimer.current === null) {
+        scheduleSave(merged)
+      }
+      return
+    }
+    const mutationWindow = api.recentLocalProjectMutation()
+    // Job-created clip insertion is additive output rather than a lossy
+    // whole-project rewrite. Make it undoable regardless of whether it was
+    // initiated by this browser, the API, CLI, MCP, or another client.
+    if (newlyCreatedJobClipKeys.size && currentProject) {
+      for (const key of newlyCreatedJobClipKeys) undoIntegratedRenderClips.current.add(key)
+      setPast(items => [...items.slice(-80), clone(currentProject)])
+      setFuture([])
+    } else if (!undoAncestry.current.includes(signature) && !mutationWindow) {
+      setPast([])
+      setFuture([])
+    }
+    rememberUndoSignature(incoming)
+    setProjectRef(incoming)
+    applyLoopFromProject(incoming)
+    markCleanServerSnapshot(incoming)
+  }, [applyLoopFromProject, hasLocalDirtyChanges, markCleanServerSnapshot, recordServerSnapshot, rememberUndoSignature, scheduleSave, setProjectRef])
+
+  reconcileSseProjectRef.current = reconcileIncomingSseProject
 
   useEffect(() => {
     const source = new EventSource('/api/events')
@@ -1403,30 +1757,7 @@ export default function App() {
             return [...next].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updated_at || 0) - (a.updated_at || 0))
           })
         }
-        if (incoming && projectRef.current && incoming.id === projectRef.current.id && incoming.updated_at > projectRef.current.updated_at) {
-          const signature = undoSemanticSignature(incoming)
-          const currentProject = projectRef.current
-          const jobClipKeys = (target: Project) => new Set<string>((target.tracks || []).flatMap(track => (track.clips || []).flatMap(clip => clip.created_by_job_id ? [`${clip.created_by_job_id}:${clip.id}`] : [])))
-          const currentJobClipKeys = jobClipKeys(currentProject)
-          const newlyCreatedJobClipKeys = new Set<string>(
-            Array.from(jobClipKeys(incoming)).filter(key => !currentJobClipKeys.has(key) && !undoIntegratedRenderClips.current.has(key))
-          )
-          const mutationWindow = api.recentLocalProjectMutation()
-          // Job-created clip insertion is additive output rather than a lossy
-          // whole-project rewrite. Make it undoable regardless of whether it was
-          // initiated by this browser, the API, CLI, MCP, or another client.
-          if (newlyCreatedJobClipKeys.size && currentProject) {
-            for (const key of newlyCreatedJobClipKeys) undoIntegratedRenderClips.current.add(key)
-            setPast(items => [...items.slice(-80), clone(currentProject)])
-            setFuture([])
-          } else if (!undoAncestry.current.includes(signature) && !mutationWindow) {
-            setPast([])
-            setFuture([])
-          }
-          rememberUndoSignature(incoming)
-          setProjectRef(incoming)
-          applyLoopFromProject(incoming)
-        }
+        if (incoming) reconcileSseProjectRef.current(incoming)
       } catch {}
     })
     source.addEventListener('project_deleted', event => {
@@ -1437,11 +1768,14 @@ export default function App() {
         setProjectList(current => current.filter(item => item.id !== deletedId))
         if (projectRef.current?.id === deletedId && locallyDeletingProjectId.current !== deletedId) {
           void (async () => {
+            if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+            transactionBase.current = null
             const list = await api.listProjects()
             const loadable = list.filter(item => !item.corrupt && item.openable !== false)
             const next = loadable.length ? await api.getProject(loadable[0].id) : await api.createProject('Untitled BDF Studio Project')
             setProjectList(list.length ? list : [{ id: next.id, title: next.title }])
             setProjectRef(next)
+            markCleanServerSnapshot(next)
             applyLoopFromProject(next)
             setSelectedTrackId(next.tracks[0]?.id)
             setPast([]); setFuture([]); setPlayheadTicks(0); setClipEditorAnchorTicks(0)
@@ -1797,7 +2131,10 @@ export default function App() {
       rememberUndoSignature(next)
     }
     setProjectRef(next)
-    if (!skipSave) scheduleSave(next)
+    if (!skipSave) {
+      localDirtySeqRef.current += 1
+      scheduleSave(next)
+    }
   }, [scheduleSave, setProjectRef, rememberUndoSignature])
 
   const persistLoopState = useCallback((range: { start: number; end: number } | null, enabled: boolean) => {
@@ -1820,11 +2157,12 @@ export default function App() {
     const base = transactionBase.current
     const current = projectRef.current
     transactionBase.current = null
-    if (!base || !current) return
+    if (!base || !current || base.id !== current.id) return
     if (undoTransactionSignature(base) !== undoTransactionSignature(current)) {
       setPast(items => [...items.slice(-80), base])
       setFuture([])
       rememberUndoSignature(current)
+      localDirtySeqRef.current += 1
       scheduleSave(current)
     }
   }, [scheduleSave, rememberUndoSignature])
@@ -1861,6 +2199,7 @@ export default function App() {
     const versioned = clone(previous)
     versioned.updated_at = Date.now() / 1000
     rememberUndoSignature(versioned)
+    localDirtySeqRef.current += 1
     setProjectRef(versioned)
     applyLoopFromProject(versioned)
     reconcileMidiSelection(versioned)
@@ -1877,6 +2216,7 @@ export default function App() {
     const versioned = clone(next)
     versioned.updated_at = Date.now() / 1000
     rememberUndoSignature(versioned)
+    localDirtySeqRef.current += 1
     setProjectRef(versioned)
     applyLoopFromProject(versioned)
     reconcileMidiSelection(versioned)
@@ -1908,20 +2248,28 @@ export default function App() {
       setClipEditorAnchorTicks(0)
       setSourceAudio('')
       setSourceClipId(undefined)
+      if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+      transactionBase.current = null
+      saveVersion.current += 1
       const next = await api.getProject(projectId)
       setProjectRef(next)
+      markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
       setPast([]); setFuture([])
     } catch (e: any) { setError(e.message || String(e)) }
-  }, [setProjectRef, applyLoopFromProject])
+  }, [setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const activateNewProject = useCallback(async (loader: () => Promise<Project>): Promise<Project | null> => {
     try {
+      if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+      transactionBase.current = null
+      saveVersion.current += 1
       const next = await loader()
       const list = await api.listProjects()
       setProjectList(list)
       setProjectRef(next)
+      markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
       if (playbackRecoveryTimer.current !== null) {
@@ -1937,7 +2285,7 @@ export default function App() {
       locallyDeletingProjectId.current = null
       return next
     } catch (e: any) { setError(e.message || String(e)); locallyDeletingProjectId.current = null; return null }
-  }, [setProjectRef, applyLoopFromProject])
+  }, [setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const createNewProject = useCallback(
     () => activateNewProject(() => api.createProject('Untitled BDF Studio Project')),
@@ -2005,27 +2353,35 @@ export default function App() {
     const sourceId = projectId || projectRef.current?.id
     if (!sourceId) return
     try {
+      if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+      transactionBase.current = null
+      saveVersion.current += 1
       const next = await api.duplicateProject(sourceId)
       setProjectList(await api.listProjects())
       setProjectRef(next)
+      markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
       setPast([]); setFuture([])
     } catch (e: any) { setError(e.message || String(e)) }
-  }, [setProjectRef, applyLoopFromProject])
+  }, [setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const instantiateTemplateById = useCallback(async (templateId: string) => {
     try {
+      if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+      transactionBase.current = null
+      saveVersion.current += 1
       const next = await api.instantiateTemplate(templateId)
       setProjectList(await api.listProjects())
       setProjectRef(next)
+      markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
       setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
       setSourceAudio('')
       setSourceClipId(undefined)
     } catch (e: any) { setError(e.message || String(e)) }
-  }, [setProjectRef, applyLoopFromProject])
+  }, [setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const deleteProjectById = useCallback(async (projectId?: string) => {
     const current = projectRef.current
@@ -2041,6 +2397,9 @@ export default function App() {
         setProjectList(list)
         return
       }
+      if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+      transactionBase.current = null
+      saveVersion.current += 1
       let next: Project
       const loadable = list.filter(item => !item.corrupt && item.openable !== false)
       if (loadable.length) next = await api.getProject(loadable[0].id)
@@ -2050,11 +2409,12 @@ export default function App() {
       }
       setProjectList(list)
       setProjectRef(next)
+      markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
       setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
     } catch (e: any) { setError(e.message || String(e)) }
-  }, [projectList, setProjectRef, applyLoopFromProject])
+  }, [projectList, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const setArrangementLoop = useCallback((range: { start: number; end: number } | null) => {
     if (range && range.end > range.start) {
@@ -2724,6 +3084,7 @@ export default function App() {
       setFuture([])
       rememberUndoSignature(response.project)
       setProjectRef(response.project)
+      markCleanServerSnapshot(response.project)
       applyLoopFromProject(response.project)
       if (response.tracks[0]?.id) setSelectedTrackId(response.tracks[0].id)
     } catch (error: any) {
@@ -2731,7 +3092,7 @@ export default function App() {
       setError(message)
       throw error
     }
-  }, [applyLoopFromProject, rememberUndoSignature, setProjectRef])
+  }, [applyLoopFromProject, rememberUndoSignature, setProjectRef, markCleanServerSnapshot])
 
   const createHarmony = useCallback(async (trackId: string, options: HarmonyGenerateOptions) => {
     const current = projectRef.current
@@ -2744,6 +3105,7 @@ export default function App() {
       setFuture([])
       rememberUndoSignature(response.project)
       setProjectRef(response.project)
+      markCleanServerSnapshot(response.project)
       applyLoopFromProject(response.project)
       if (response.tracks[0]?.id) setSelectedTrackId(response.tracks[0].id)
     } catch (error: any) {
@@ -2751,7 +3113,7 @@ export default function App() {
       setError(message)
       throw error
     }
-  }, [applyLoopFromProject, rememberUndoSignature, setProjectRef])
+  }, [applyLoopFromProject, rememberUndoSignature, setProjectRef, markCleanServerSnapshot])
 
   function prepareRecordingMode(trackId: string, mode: 'audio' | 'midi') {
     updateProject(next => {
@@ -4059,6 +4421,7 @@ export default function App() {
   }, [seekTransport])
 
   const stop = useCallback(() => {
+    if (midiSessionRef.current) finishMidiRecording()
     if (playbackRecoveryTimer.current !== null) {
       window.clearTimeout(playbackRecoveryTimer.current)
       playbackRecoveryTimer.current = null
@@ -4473,8 +4836,9 @@ export default function App() {
       setFuture([])
     }
     setProjectRef(serverProject)
+    markCleanServerSnapshot(serverProject)
     rememberUndoSignature(serverProject)
-  }, [setProjectRef, rememberUndoSignature])
+  }, [setProjectRef, rememberUndoSignature, markCleanServerSnapshot])
 
   const freezeTrack = useCallback(async (trackId: string) => {
     const current = projectRef.current
@@ -4547,8 +4911,12 @@ export default function App() {
       const imported = isDesktopLocalImport(file)
         ? await api.importDesktopProject({ kind: 'audio', path: file.path }, desktopSessionToken())
         : await importAudio(file)
+      if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+      transactionBase.current = null
+      saveVersion.current += 1
       setProjectList(await api.listProjects())
       setProjectRef(imported)
+      markCleanServerSnapshot(imported)
       setSelectedTrackId(imported.tracks[0]?.id)
       setPast([])
       setFuture([])
@@ -4559,8 +4927,12 @@ export default function App() {
   async function handleImportedProject(promise: Promise<Project>) {
     try {
       const imported = await promise
+      if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+      transactionBase.current = null
+      saveVersion.current += 1
       setProjectList(await api.listProjects())
       setProjectRef(imported)
+      markCleanServerSnapshot(imported)
       setSelectedTrackId(imported.tracks[0]?.id)
       setPast([])
       setFuture([])
@@ -5283,6 +5655,45 @@ export default function App() {
           <span>{t('Stable external audio detected in the DAW hotfolder: {name}. Nothing was imported automatically.', { name: handoffExternalAudioHint.fileName })}</span>
           <button type="button" onClick={() => setStudioDrawerTab('export')}>{t('Open Handoff')}</button>
           <button type="button" aria-label={t('Dismiss hotfolder hint')} onClick={() => setHandoffExternalAudioHint(null)}>×</button>
+        </div>
+      )}
+      {crossWindowConflict && (
+        <div className="handoff-global-hint" data-testid="cross-window-conflict-banner" role="alert">
+          <span>{t('Another window saved newer conflicting changes to this project. Choose whether to load the external version or keep your local edits.')}</span>
+          <button
+            type="button"
+            onClick={() => {
+              const incoming = crossWindowConflict.incoming
+              if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+              transactionBase.current = null
+              saveVersion.current += 1
+              rememberUndoSignature(incoming)
+              setProjectRef(incoming)
+              applyLoopFromProject(incoming)
+              markCleanServerSnapshot(incoming)
+              setError('')
+            }}
+          >
+            {t('Load newer version')}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const current = projectRef.current
+              const incoming = crossWindowConflict.incoming
+              if (!current) return
+              const { merged } = mergeCrossWindowProjects(serverBaseProjectRef.current, current, incoming)
+              recordServerSnapshot(incoming)
+              crossWindowConflictRef.current = null
+              setCrossWindowConflict(null)
+              setProjectRef(merged)
+              applyLoopFromProject(merged)
+              localDirtySeqRef.current += 1
+              void saveProjectNow(merged, { forceOverwrite: true })
+            }}
+          >
+            {t('Keep my edits & save')}
+          </button>
         </div>
       )}
       {error && <div className="error-banner global" onClick={() => setError('')}>{error}</div>}

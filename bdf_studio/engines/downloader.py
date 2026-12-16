@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import os
 import re
 import shutil
@@ -163,17 +164,27 @@ def download_hf(repo_id: str, local_dir: Path, endpoint: str | None = None) -> P
     except ImportError as exc:
         raise EngineUnavailable("huggingface-hub is required to download model weights") from exc
     local_dir.mkdir(parents=True, exist_ok=True)
-    old_endpoint = os.environ.get("HF_ENDPOINT")
-    if endpoint:
-        os.environ["HF_ENDPOINT"] = endpoint
+    effective_endpoint = (
+        (str(endpoint).strip() if endpoint else "")
+        or (os.environ.get("HF_ENDPOINT") or "").strip()
+        or None
+    )
+    kwargs: dict[str, object] = {
+        "repo_id": repo_id,
+        "local_dir": str(local_dir),
+    }
     try:
-        snapshot_download(repo_id=repo_id, local_dir=str(local_dir), local_dir_use_symlinks=False)
-    finally:
-        if endpoint:
-            if old_endpoint is None:
-                os.environ.pop("HF_ENDPOINT", None)
-            else:
-                os.environ["HF_ENDPOINT"] = old_endpoint
+        sig = inspect.signature(snapshot_download)
+        params = sig.parameters
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        params = {}
+        has_var_kw = True
+    if "local_dir_use_symlinks" in params:
+        kwargs["local_dir_use_symlinks"] = False
+    if effective_endpoint and ("endpoint" in params or has_var_kw):
+        kwargs["endpoint"] = effective_endpoint
+    snapshot_download(**kwargs)
     return local_dir
 
 

@@ -83,7 +83,7 @@ def clear_loopback_discovery() -> None:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return
-    if payload.get("pid") == os.getpid():
+    if isinstance(payload, dict) and payload.get("pid") == os.getpid():
         path.unlink(missing_ok=True)
 
 
@@ -98,8 +98,9 @@ def loopback_server_base_url() -> str:
     if explicit is not None:
         return f"http://127.0.0.1:{explicit}"
     try:
-        payload = json.loads(runtime_discovery_path().read_text(encoding="utf-8"))
+        raw_payload = json.loads(runtime_discovery_path().read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        payload = {}
+        raw_payload = {}
+    payload = raw_payload if isinstance(raw_payload, dict) else {}
     discovered = _valid_port(payload.get("port")) if _pid_running(payload.get("pid")) else None
     return f"http://127.0.0.1:{discovered or DEFAULT_BDF_STUDIO_PORT}"

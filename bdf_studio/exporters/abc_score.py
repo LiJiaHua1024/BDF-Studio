@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from bdf_studio.core.chords import CHORD_QUALITIES, expanded_chord_events
+from bdf_studio.core.midi_clips import visible_midi_notes
 from bdf_studio.core.models import ChordEvent, Note, Project, Track, TrackType
 from bdf_studio.core.platform_utils import atomic_write_text
 
@@ -257,7 +258,11 @@ def export_flash_lyrics(project: Project, *, track_id: str | None = None) -> str
         last_end: int | None = None
         for note in sorted(group, key=lambda n: (int(n.start_ticks), int(n.pitch))):
             raw_lyric = str(note.lyric or "").strip()
-            if not raw_lyric or raw_lyric == "-":
+            if not raw_lyric:
+                continue
+            if raw_lyric == "-":
+                if last_end is not None and int(note.start_ticks) - last_end < beat_ticks:
+                    last_end = max(last_end, int(note.end_ticks))
                 continue
             gap = (int(note.start_ticks) - last_end) if last_end is not None else 0
             if current_tokens and gap >= beat_ticks:
@@ -309,7 +314,7 @@ def _select_vocal_track(project: Project, track_id: str | None = None) -> Track 
 def _select_instrument_track(project: Project) -> Track | None:
     for track in project.tracks:
         if track.type in {TrackType.MIDI, TrackType.AI_INSTRUMENT} and not track.mute:
-            if any(not clip.disabled and clip.notes for clip in (track.midi_clips or [])):
+            if any(not clip.disabled and visible_midi_notes(clip) for clip in (track.midi_clips or [])):
                 return track
     return None
 
@@ -350,6 +355,7 @@ def _render_voice_bars(
     key_accidentals: dict[str, int],
     prefer_flats: bool,
     whole_bar_rest_symbol: str = "",
+    bar_meters: Sequence[tuple[int, int]] | None = None,
 ) -> str:
     """Render one voice's bar-by-bar ABC measure strings separated by barlines."""
     # Expand events into an array indexed by unit for exact slicing at bars and chord changes.
@@ -364,13 +370,19 @@ def _render_voice_bars(
 
     rendered_bars: list[str] = []
     cursor = 0
-    for _bar_idx, bar_units in bars:
+    prev_meter = bar_meters[0] if bar_meters else None
+    for bar_idx, (_bar_pos, bar_units) in enumerate(bars):
+        meter_prefix = ""
+        if bar_meters and bar_idx > 0 and bar_meters[bar_idx] != prev_meter:
+            num, den = bar_meters[bar_idx]
+            meter_prefix = f"[M:{num}/{den}]"
+            prev_meter = bar_meters[bar_idx]
         bar_end = cursor + bar_units
         bar_accidentals = dict(key_accidentals)
         bar_chord_offsets = [u for u in range(cursor, bar_end) if u in chord_at_unit]
 
         if whole_bar_rest_symbol and not bar_chord_offsets and all(unit_pitch[u] is None for u in range(cursor, bar_end)):
-            rendered_bars.append(whole_bar_rest_symbol)
+            rendered_bars.append(f"{meter_prefix}{whole_bar_rest_symbol}")
             cursor = bar_end
             continue
 
@@ -406,7 +418,7 @@ def _render_voice_bars(
                 pieces.append(f"{token}{_format_length_suffix(dur)}{tie}")
             u = seg_end
 
-        rendered_bars.append("".join(pieces))
+        rendered_bars.append(f"{meter_prefix}{''.join(pieces)}")
         cursor = bar_end
 
     lines: list[str] = []
@@ -435,7 +447,7 @@ def project_to_abc(
         for clip in (ins_track.midi_clips or []):
             if clip.disabled:
                 continue
-            for mn in clip.notes:
+            for mn in visible_midi_notes(clip):
                 abs_start = int(clip.start_ticks) + int(mn.start_ticks)
                 ins_events_raw.append((abs_start, int(mn.duration_ticks), int(mn.pitch)))
 
@@ -452,6 +464,7 @@ def project_to_abc(
     max_end_ticks = max(max_end_ticks, min_one_bar)
 
     bars: list[tuple[int, int]] = []
+    bar_meters: list[tuple[int, int]] = []
     bar_idx = 0
     while True:
         bar_start = project.ticks_for_bar(bar_idx)
@@ -461,6 +474,7 @@ def project_to_abc(
         bar_ticks = Project._signature_bar_ticks(project.ppq, sig)
         bar_units = max(1, int(round(bar_ticks * 4 / project.ppq)))
         bars.append((bar_start, bar_units))
+        bar_meters.append((int(sig.numerator), int(sig.denominator)))
         bar_idx += 1
         if bar_idx >= 1024:
             warnings.append("ABC export capped at 1024 bars")
@@ -506,6 +520,7 @@ def project_to_abc(
         chord_at_unit=chord_at_unit,
         key_accidentals=key_accidentals,
         prefer_flats=prefer_flats,
+        bar_meters=bar_meters,
     )
     body_lines = ["V: Vocal", vocal_body]
     if has_ins_voice:
@@ -516,6 +531,7 @@ def project_to_abc(
             key_accidentals=key_accidentals,
             prefer_flats=prefer_flats,
             whole_bar_rest_symbol="Z",
+            bar_meters=bar_meters,
         )
         body_lines.extend(["V: Ins", ins_body])
 
@@ -525,8 +541,6 @@ def project_to_abc(
 
     if len(project.normalized_tempo_map()) > 1:
         warnings.append("Tempo changes were summarized to the initial header BPM for ABC score compatibility")
-    if len(project.normalized_signature_map()) > 1:
-        warnings.append("Time signature changes use the initial measure signature in ABC header M:")
     if vocal_notes and not lyrics:
         warnings.append("Vocal notes have no lyrics; Flash will generate instrumental or prompt-driven singing unless lyrics are added")
 

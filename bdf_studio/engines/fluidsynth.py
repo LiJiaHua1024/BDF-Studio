@@ -121,14 +121,22 @@ def _soundfont_candidates() -> list[Path]:
     return candidates
 
 
+def _is_valid_sf2(path: Path) -> bool:
+    try:
+        if not path.is_file():
+            return False
+        with path.open("rb") as handle:
+            header = handle.read(12)
+        return len(header) == 12 and header[:4] == b"RIFF" and header[8:12] == b"sfbk"
+    except OSError:
+        return False
+
+
 def find_gm_soundfont() -> str | None:
     """Return the first existing freely redistributable GM SF2 path."""
     for path in _soundfont_candidates():
-        try:
-            if path.is_file() and path.stat().st_size > 1024 * 1024:
-                return str(path)
-        except OSError:
-            continue
+        if _is_valid_sf2(path):
+            return str(path)
     return None
 
 

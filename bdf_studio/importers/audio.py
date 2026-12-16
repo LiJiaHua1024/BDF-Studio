@@ -18,12 +18,24 @@ from bdf_studio.core.pitch import correct_octave_errors, hz_to_midi
 from bdf_studio.core.platform_utils import env_get, is_windows
 
 
-def pitch_points_from_midi(midi_values, base_pitch: int, frame_ms: float = 10.0) -> list[PitchPoint]:
+def pitch_points_from_midi(
+    midi_values,
+    base_pitch: int,
+    frame_ms: float = 10.0,
+    *,
+    hop_samples: int | None = None,
+    sample_rate: int | None = None,
+) -> list[PitchPoint]:
     """Convert measured unwrapped MIDI frames into editable cent offsets.
 
     NaN/unvoiced frames are ignored. A small median window suppresses isolated octave or
     pyin artifacts without quantizing genuine slides back to semitones.
     """
+    step_ms = (
+        (int(hop_samples) / float(sample_rate)) * 1000.0
+        if hop_samples is not None and sample_rate is not None and int(sample_rate) > 0
+        else float(frame_ms)
+    )
     values = np.asarray(midi_values, dtype=float)
     finite = np.isfinite(values)
     if not finite.any():
@@ -43,10 +55,10 @@ def pitch_points_from_midi(midi_values, base_pitch: int, frame_ms: float = 10.0)
     for position, index in enumerate(finite_indices):
         value = float(smoothed[index])
         endpoint = position == 0 or position == len(finite_indices) - 1
-        enough_time = index - last_index >= max(1, int(round(30.0 / frame_ms)))
+        enough_time = index - last_index >= max(1, int(round(30.0 / step_ms)))
         enough_change = abs(value - last_cents) >= 3.0
         if endpoint or (enough_time and enough_change):
-            points.append(PitchPoint(offset_ms=round(float(index) * frame_ms, 3), cents=round(value, 2)))
+            points.append(PitchPoint(offset_ms=round(float(index) * step_ms, 3), cents=round(value, 2)))
             last_index = index
             last_cents = value
     return points
@@ -64,6 +76,8 @@ def audio_to_midi_notes(audio_path: Path, project: Project | None = None, frame_
     project = project or Project()
     y, sr = librosa.load(str(audio_path), sr=None, mono=True)
     hop = max(1, int(sr * frame_ms / 1000.0))
+    actual_frame_seconds = hop / float(sr)
+    actual_frame_ms = actual_frame_seconds * 1000.0
     f0, voiced, _ = librosa.pyin(
         y,
         fmin=librosa.note_to_hz("F2"),
@@ -82,23 +96,23 @@ def audio_to_midi_notes(audio_path: Path, project: Project | None = None, frame_
     notes: list[Note] = []
     start = None
     current = None
-    min_frames = max(2, int(round(60 / frame_ms)))
+    min_frames = max(2, int(round(60 / actual_frame_ms)))
     for i, value in enumerate(rounded):
         if not np.isfinite(value):
             value = np.nan
         pitch = int(value) if np.isfinite(value) else None
         if pitch != current:
             if current is not None and start is not None and i - start >= min_frames:
-                s = project.seconds_to_ticks(start * frame_ms / 1000.0)
-                e = project.seconds_to_ticks(i * frame_ms / 1000.0)
-                points = pitch_points_from_midi(midi[start:i], current, frame_ms)
+                s = project.seconds_to_ticks(start * actual_frame_seconds)
+                e = project.seconds_to_ticks(i * actual_frame_seconds)
+                points = pitch_points_from_midi(midi[start:i], current, actual_frame_ms, hop_samples=hop, sample_rate=sr)
                 notes.append(Note(start_ticks=s, duration_ticks=max(1, e - s), pitch=current, lyric="", pitch_curve=points))
             start = i if pitch is not None else None
             current = pitch
     if current is not None and start is not None and len(rounded) - start >= min_frames:
-        s = project.seconds_to_ticks(start * frame_ms / 1000.0)
-        e = project.seconds_to_ticks(len(rounded) * frame_ms / 1000.0)
-        points = pitch_points_from_midi(midi[start:len(rounded)], current, frame_ms)
+        s = project.seconds_to_ticks(start * actual_frame_seconds)
+        e = project.seconds_to_ticks(len(rounded) * actual_frame_seconds)
+        points = pitch_points_from_midi(midi[start:len(rounded)], current, actual_frame_ms, hop_samples=hop, sample_rate=sr)
         notes.append(Note(start_ticks=s, duration_ticks=max(1, e - s), pitch=current, lyric="", pitch_curve=points))
     return notes
 

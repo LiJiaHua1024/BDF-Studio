@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +32,23 @@ from bdf_studio.core.project_store import normalize_project_tags
 
 SAMPLE_SCHEMA_VERSION = 1
 MAX_SAMPLE_PAYLOAD_BYTES = 1024 * 1024
+
+_ROOT_LOCK_GUARD = threading.Lock()
+_ROOT_LOCKS: dict[Path, threading.RLock] = {}
+
+
+def _lock_for_root(root: Path) -> threading.RLock:
+    resolved = Path(root).resolve(strict=False)
+    with _ROOT_LOCK_GUARD:
+        lock = _ROOT_LOCKS.get(resolved)
+        if lock is None:
+            lock = threading.RLock()
+            _ROOT_LOCKS[resolved] = lock
+        return lock
+
+
+class SampleInUseError(ValueError):
+    """Raised when attempting to delete a sample referenced by persisted projects."""
 
 
 def _clean_text(value: str, label: str, maximum: int) -> str:
@@ -132,9 +151,11 @@ def _rehome_vocal_notes_inside_existing_shells(track) -> None:
 class LocalSampleLibrary:
     """Save and insert user-defined local editable MIDI/vocal sample clips."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, projects_dir: Path | None = None):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self.projects_dir = Path(projects_dir) if projects_dir is not None else None
+        self._lock = _lock_for_root(self.root)
 
     def _sample_dir(self, sample_id: str) -> Path:
         safe = "".join(ch for ch in sample_id if ch.isalnum() or ch in {"_", "-"})
@@ -146,43 +167,45 @@ class LocalSampleLibrary:
         return self._sample_dir(sample_id) / "sample.json"
 
     def _read(self, sample_id: str) -> dict[str, Any]:
-        path = self._sample_path(sample_id)
-        if not path.exists():
-            raise KeyError(f"sample not found: {sample_id}")
-        try:
-            payload = json.loads(read_text_shared(path, encoding="utf-8"))
-        except Exception as exc:
-            raise ValueError(f"sample payload is unreadable: {sample_id}") from exc
-        if not isinstance(payload, dict):
-            raise ValueError("sample payload is malformed")
-        if payload.get("schema_version") != SAMPLE_SCHEMA_VERSION:
-            raise ValueError(f"unsupported sample schema version: {payload.get('schema_version')}")
-        if payload.get("kind") not in {"midi", "vocal", "midi_arrangement", "vocal_arrangement", "audio", "video"} or not isinstance(payload.get("payload"), dict):
-            raise ValueError("sample payload is malformed")
-        return payload
+        with self._lock:
+            path = self._sample_path(sample_id)
+            if not path.exists():
+                raise KeyError(f"sample not found: {sample_id}")
+            try:
+                payload = json.loads(read_text_shared(path, encoding="utf-8"))
+            except Exception as exc:
+                raise ValueError(f"sample payload is unreadable: {sample_id}") from exc
+            if not isinstance(payload, dict):
+                raise ValueError("sample payload is malformed")
+            if payload.get("schema_version") != SAMPLE_SCHEMA_VERSION:
+                raise ValueError(f"unsupported sample schema version: {payload.get('schema_version')}")
+            if payload.get("kind") not in {"midi", "vocal", "midi_arrangement", "vocal_arrangement", "audio", "video"} or not isinstance(payload.get("payload"), dict):
+                raise ValueError("sample payload is malformed")
+            return payload
 
     def list_samples(self, query: str = "") -> list[dict[str, Any]]:
-        samples: list[dict[str, Any]] = []
-        for directory in sorted(self.root.iterdir(), key=lambda item: item.name):
-            if not directory.is_dir() or directory.name.startswith("."):
-                continue
-            try:
-                payload = self._read(directory.name)
-            except Exception:
-                continue
-            item = {key: value for key, value in payload.items() if key != "payload"}
-            item["id"] = directory.name
-            samples.append(item)
-        needle = " ".join((query or "").lower().split())
-        if needle:
-            samples = [
-                item for item in samples
-                if needle in str(item.get("name", "")).lower()
-                or needle in str(item.get("description", "")).lower()
-                or any(needle in str(tag).lower() for tag in item.get("tags", []))
-            ]
-        samples.sort(key=lambda item: (-(float(item.get("updated_at") or 0)), str(item.get("name", "")).lower()))
-        return samples
+        with self._lock:
+            samples: list[dict[str, Any]] = []
+            for directory in sorted(self.root.iterdir(), key=lambda item: item.name):
+                if not directory.is_dir() or directory.name.startswith("."):
+                    continue
+                try:
+                    payload = self._read(directory.name)
+                except Exception:
+                    continue
+                item = {key: value for key, value in payload.items() if key != "payload"}
+                item["id"] = directory.name
+                samples.append(item)
+            needle = " ".join((query or "").lower().split())
+            if needle:
+                samples = [
+                    item for item in samples
+                    if needle in str(item.get("name", "")).lower()
+                    or needle in str(item.get("description", "")).lower()
+                    or any(needle in str(tag).lower() for tag in item.get("tags", []))
+                ]
+            samples.sort(key=lambda item: (-(float(item.get("updated_at") or 0)), str(item.get("name", "")).lower()))
+            return samples
 
     def _write(self, kind: str, clip_payload: dict[str, Any], project: Project, source_clip_id: str, name: str, description: str, tags: list[str] | None, extra: dict[str, Any]) -> dict[str, Any]:
         sample_name = _clean_text(name, "name", 80)
@@ -190,37 +213,38 @@ class LocalSampleLibrary:
             raise ValueError("sample name must be non-empty")
         sample_description = _clean_text(description, "description", 500)
         sample_tags = normalize_project_tags(tags or [])
-        sample_id = new_id("sample")
-        directory = self.root / sample_id
-        temporary = self.root / f".tmp-{sample_id}"
-        temporary.mkdir(parents=True, exist_ok=False)
-        try:
-            now = time.time()
-            payload = {
-                "schema_version": SAMPLE_SCHEMA_VERSION,
-                "id": sample_id,
-                "kind": kind,
-                "name": sample_name,
-                "description": sample_description,
-                "tags": sample_tags,
-                "source_project_id": project.id,
-                "source_project_title": project.title,
-                "source_clip_id": source_clip_id,
-                "created_at": now,
-                "updated_at": now,
-                "local_only": True,
-                **extra,
-                "payload": clip_payload,
-            }
-            raw = json.dumps(payload, ensure_ascii=False, indent=2)
-            if len(raw.encode("utf-8")) > MAX_SAMPLE_PAYLOAD_BYTES:
-                raise ValueError("sample clip payload exceeds the 1 MiB local-library bound")
-            (temporary / "sample.json").write_text(raw, encoding="utf-8")
-            atomic_replace(temporary, directory)
-            return {key: value for key, value in payload.items() if key != "payload"}
-        except Exception:
-            shutil.rmtree(temporary, ignore_errors=True)
-            raise
+        with self._lock:
+            sample_id = new_id("sample")
+            directory = self.root / sample_id
+            temporary = self.root / f".tmp-{sample_id}"
+            temporary.mkdir(parents=True, exist_ok=False)
+            try:
+                now = time.time()
+                payload = {
+                    "schema_version": SAMPLE_SCHEMA_VERSION,
+                    "id": sample_id,
+                    "kind": kind,
+                    "name": sample_name,
+                    "description": sample_description,
+                    "tags": sample_tags,
+                    "source_project_id": project.id,
+                    "source_project_title": project.title,
+                    "source_clip_id": source_clip_id,
+                    "created_at": now,
+                    "updated_at": now,
+                    "local_only": True,
+                    **extra,
+                    "payload": clip_payload,
+                }
+                raw = json.dumps(payload, ensure_ascii=False, indent=2)
+                if len(raw.encode("utf-8")) > MAX_SAMPLE_PAYLOAD_BYTES:
+                    raise ValueError("sample clip payload exceeds the 1 MiB local-library bound")
+                (temporary / "sample.json").write_text(raw, encoding="utf-8")
+                atomic_replace(temporary, directory)
+                return {key: value for key, value in payload.items() if key != "payload"}
+            except Exception:
+                shutil.rmtree(temporary, ignore_errors=True)
+                raise
 
     def save_midi_sample(self, project: Project, clip_id: str, name: str, description: str = "", tags: list[str] | None = None) -> dict[str, Any]:
         source_track, clip = find_midi_clip(project, clip_id)
@@ -428,13 +452,69 @@ class LocalSampleLibrary:
             }
         raise ValueError("unsupported sample kind")
 
-    def delete_sample(self, sample_id: str) -> bool:
-        directory = self._sample_dir(sample_id)
-        if not directory.exists():
-            return False
-        # Delete remains the remediation path even if the payload is corrupt.
-        shutil.rmtree(directory)
-        return True
+    def _iter_persisted_projects(
+        self,
+        projects: Iterable[Project] | None = None,
+        projects_dir: Path | None = None,
+    ) -> Iterable[Project]:
+        if projects is not None:
+            yield from projects
+            return
+        candidate_dir = (
+            Path(projects_dir)
+            if projects_dir is not None
+            else (self.projects_dir if self.projects_dir is not None else self.root.parent / "projects")
+        )
+        if not candidate_dir.is_dir():
+            return
+        for path in sorted(candidate_dir.glob("*.openace.json")):
+            try:
+                yield Project.load(path)
+            except Exception:
+                continue
+
+    def _assert_sample_unreferenced(
+        self,
+        sample_id: str,
+        directory: Path,
+        projects: Iterable[Project] | None = None,
+        projects_dir: Path | None = None,
+    ) -> None:
+        resolved_dir = directory.resolve(strict=False)
+        for project in self._iter_persisted_projects(projects=projects, projects_dir=projects_dir):
+            clip_paths: list[str] = []
+            if project.video_track.clip is not None and project.video_track.clip.path:
+                clip_paths.append(project.video_track.clip.path)
+            for track in project.tracks:
+                for clip in track.clips:
+                    if clip.path:
+                        clip_paths.append(clip.path)
+                    if isinstance(clip.warp_source, dict) and clip.warp_source.get("path"):
+                        clip_paths.append(str(clip.warp_source["path"]))
+            for raw_path in clip_paths:
+                try:
+                    resolved = Path(raw_path).resolve(strict=False)
+                except OSError:
+                    continue
+                if resolved == resolved_dir or resolved.is_relative_to(resolved_dir):
+                    raise SampleInUseError(
+                        f"sample {sample_id} cannot be deleted while referenced by project '{project.title}' ({project.id})"
+                    )
+
+    def delete_sample(
+        self,
+        sample_id: str,
+        projects: Iterable[Project] | None = None,
+        projects_dir: Path | None = None,
+    ) -> bool:
+        with self._lock:
+            directory = self._sample_dir(sample_id)
+            if not directory.exists():
+                return False
+            self._assert_sample_unreferenced(sample_id, directory, projects=projects, projects_dir=projects_dir)
+            # Delete remains the remediation path even if the payload is corrupt.
+            shutil.rmtree(directory)
+            return True
 
     def _write_media(self, kind: str, source_file: Path, clip_payload: dict[str, Any], project: Project, source_clip_id: str, name: str, description: str, tags: list[str] | None, extra: dict[str, Any]) -> dict[str, Any]:
         sample_name = _clean_text(name, "name", 80)
@@ -449,40 +529,41 @@ class LocalSampleLibrary:
             raise ValueError(f"{kind} sample source media file is empty")
         if size > MAX_MEDIA_SAMPLE_BYTES:
             raise ValueError(f"{kind} sample media payload exceeds the 200 MB local-library bound")
-        sample_id = new_id("sample")
-        directory = self.root / sample_id
-        temporary = self.root / f".tmp-{sample_id}"
-        temporary.mkdir(parents=True, exist_ok=False)
-        try:
-            stored_name = f"media{source_file.suffix.lower() or '.bin'}"
-            with source_file.open("rb") as reader, (temporary / stored_name).open("wb") as writer:
-                shutil.copyfileobj(reader, writer, length=1024 * 1024)
-            now = time.time()
-            payload = {
-                "schema_version": SAMPLE_SCHEMA_VERSION,
-                "id": sample_id,
-                "kind": kind,
-                "name": sample_name,
-                "description": sample_description,
-                "tags": sample_tags,
-                "source_project_id": project.id,
-                "source_project_title": project.title,
-                "source_clip_id": source_clip_id,
-                "created_at": now,
-                "updated_at": now,
-                "local_only": True,
-                **extra,
-                "payload": {**clip_payload, "stored_file": stored_name},
-            }
-            raw = json.dumps(payload, ensure_ascii=False, indent=2)
-            if len(raw.encode("utf-8")) > MAX_SAMPLE_PAYLOAD_BYTES:
-                raise ValueError("sample clip payload exceeds the 1 MiB local-library bound")
-            (temporary / "sample.json").write_text(raw, encoding="utf-8")
-            atomic_replace(temporary, directory)
-            return {key: value for key, value in payload.items() if key != "payload"}
-        except Exception:
-            shutil.rmtree(temporary, ignore_errors=True)
-            raise
+        with self._lock:
+            sample_id = new_id("sample")
+            directory = self.root / sample_id
+            temporary = self.root / f".tmp-{sample_id}"
+            temporary.mkdir(parents=True, exist_ok=False)
+            try:
+                stored_name = f"media{source_file.suffix.lower() or '.bin'}"
+                with source_file.open("rb") as reader, (temporary / stored_name).open("wb") as writer:
+                    shutil.copyfileobj(reader, writer, length=1024 * 1024)
+                now = time.time()
+                payload = {
+                    "schema_version": SAMPLE_SCHEMA_VERSION,
+                    "id": sample_id,
+                    "kind": kind,
+                    "name": sample_name,
+                    "description": sample_description,
+                    "tags": sample_tags,
+                    "source_project_id": project.id,
+                    "source_project_title": project.title,
+                    "source_clip_id": source_clip_id,
+                    "created_at": now,
+                    "updated_at": now,
+                    "local_only": True,
+                    **extra,
+                    "payload": {**clip_payload, "stored_file": stored_name},
+                }
+                raw = json.dumps(payload, ensure_ascii=False, indent=2)
+                if len(raw.encode("utf-8")) > MAX_SAMPLE_PAYLOAD_BYTES:
+                    raise ValueError("sample clip payload exceeds the 1 MiB local-library bound")
+                (temporary / "sample.json").write_text(raw, encoding="utf-8")
+                atomic_replace(temporary, directory)
+                return {key: value for key, value in payload.items() if key != "payload"}
+            except Exception:
+                shutil.rmtree(temporary, ignore_errors=True)
+                raise
 
     def save_audio_sample(self, project: Project, clip_id: str, name: str, description: str = "", tags: list[str] | None = None, start_ticks: int | None = None, end_ticks: int | None = None) -> dict[str, Any]:
         """Save one audio clip (or its arrangement-selection intersection) as a durable local slice.
@@ -533,16 +614,17 @@ class LocalSampleLibrary:
         })
 
     def resolve_media_file(self, sample_id: str) -> Path:
-        sample = self._read(sample_id)
-        if sample["kind"] not in {"audio", "video"}:
-            raise ValueError("sample is not a media sample")
-        stored = str(sample["payload"].get("stored_file") or "")
-        if not stored or "/" in stored or "\\" in stored or stored.startswith("."):
-            raise ValueError("media sample payload is malformed")
-        path = self._sample_dir(sample_id) / stored
-        if not path.exists():
-            raise ValueError("media sample file is missing from the library store")
-        return path
+        with self._lock:
+            sample = self._read(sample_id)
+            if sample["kind"] not in {"audio", "video"}:
+                raise ValueError("sample is not a media sample")
+            stored = str(sample["payload"].get("stored_file") or "")
+            if not stored or "/" in stored or "\\" in stored or stored.startswith("."):
+                raise ValueError("media sample payload is malformed")
+            path = self._sample_dir(sample_id) / stored
+            if not path.exists():
+                raise ValueError("media sample file is missing from the library store")
+            return path
 
     def insert_audio_sample(self, project: Project, sample_id: str, start_ticks: int, target_track_id: str | None = None) -> dict[str, Any]:
         """Insert one audio sample as a real arrangement clip referencing the immutable library copy."""

@@ -346,7 +346,8 @@ export default function GeneralMidiEditor(props: Props) {
       const span = maxPitch - minPitch + 1
       const centeredTop = Math.round((minPitch + maxPitch) / 2 + (rows - 1) / 2)
       const margin = Math.max(2, Math.floor((rows - span) / 2))
-      return Math.max(MIN_PITCH + rows - 1, Math.min(MAX_PITCH, span < rows ? maxPitch + margin : centeredTop))
+      const minTopPitch = Math.min(MAX_PITCH, MIN_PITCH + rows - 1)
+      return Math.max(minTopPitch, Math.min(MAX_PITCH, span < rows ? maxPitch + margin : centeredTop))
     })
   }, [clip?.id])
 
@@ -355,6 +356,10 @@ export default function GeneralMidiEditor(props: Props) {
   const activeControlKey = activeLane?.key || 'velocity'
   const laneKey = laneKind(activeControlKey)
   const otherController = laneKey === 'other' ? Math.max(0, Math.min(127, Number(activeControlKey.slice(2)) || 0)) : 64
+  const [otherCcInput, setOtherCcInput] = useState(() => String(otherController))
+  useEffect(() => {
+    if (laneKey === 'other') setOtherCcInput(String(otherController))
+  }, [laneKey, otherController, activeControlLaneId])
 
   useEffect(() => {
     if (props.track.type === 'ai_instrument') return
@@ -1593,6 +1598,30 @@ export default function GeneralMidiEditor(props: Props) {
     canvasRef.current?.releasePointerCapture(event.pointerId)
   }
 
+  function onPointerCancel(event: React.PointerEvent) {
+    rightPressRef.current = null
+    if (noteMarqueeRef.current) {
+      noteMarqueeRef.current = null
+      setNoteMarquee(null)
+    }
+    if (controlMarqueeRef.current) {
+      controlMarqueeRef.current = null
+      setControlMarquee(null)
+    }
+    pendingAdditiveNoteRef.current = null
+    const hadTransaction = Boolean(controlDragRef.current || dragRef.current)
+    controlDragRef.current = null
+    dragRef.current = null
+    if (hadTransaction) props.endTransaction()
+    try {
+      if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
+        canvasRef.current.releasePointerCapture(event.pointerId)
+      }
+    } catch {
+      // Ignore already-released pointer captures on cancel.
+    }
+  }
+
   function onDoubleClick(event: React.MouseEvent) {
     if (!clip) return
     if (suppressSelectDoubleClickRef.current) {
@@ -1732,17 +1761,18 @@ export default function GeneralMidiEditor(props: Props) {
         props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, props.timeline.scrollTicks + event.deltaX + event.deltaY) })
       } else {
         event.preventDefault()
-        const rows = 18
+        const visibleRows = Math.max(6, Math.floor((rect.height - controllerAreaHeight() - RULER_HEIGHT) / 12))
         const folded = foldedScalePitches()
         if (folded) {
           setTopPitch(current => {
             const anchor = folded.find(pitch => pitch <= current) || folded[folded.length - 1]
             const index = folded.indexOf(anchor)
-            const delta = Math.ceil(rows / 3) * (event.deltaY > 0 ? 1 : -1)
+            const delta = Math.ceil(visibleRows / 3) * (event.deltaY > 0 ? 1 : -1)
             return folded[Math.max(0, Math.min(folded.length - 1, index + delta))]
           })
         } else {
-          setTopPitch(current => Math.max(60, Math.min(MAX_PITCH, current + (event.deltaY > 0 ? -Math.ceil(rows / 3) : Math.ceil(rows / 3)))))
+          const minTopPitch = Math.min(MAX_PITCH, MIN_PITCH + visibleRows - 1)
+          setTopPitch(current => Math.max(minTopPitch, Math.min(MAX_PITCH, current + (event.deltaY > 0 ? -Math.ceil(visibleRows / 3) : Math.ceil(visibleRows / 3)))))
         }
       }
     }
@@ -1867,9 +1897,22 @@ export default function GeneralMidiEditor(props: Props) {
             { value: 'other', label: t('Other CC') },
           ]}
         />
-        {laneKey === 'other' && <input aria-label={t('Other MIDI CC')} type="number" min={0} max={127} value={otherController} onChange={event => {
-          const value = Math.max(0, Math.min(127, Math.round(Number(event.target.value) || 0)))
-          if (value !== 1) updateActiveLaneKey(`cc${value}`)
+        {laneKey === 'other' && <input aria-label={t('Other MIDI CC')} type="number" min={0} max={127} value={otherCcInput} onChange={event => {
+          const raw = event.target.value
+          setOtherCcInput(raw)
+          const trimmed = raw.trim()
+          if (!trimmed) return
+          const parsed = Number(trimmed)
+          if (!Number.isFinite(parsed)) return
+          const clamped = Math.max(0, Math.min(127, Math.round(parsed)))
+          if (clamped !== 1) updateActiveLaneKey(`cc${clamped}`)
+        }} onBlur={() => {
+          const parsed = Number(otherCcInput.trim())
+          const clamped = Number.isFinite(parsed) && otherCcInput.trim() ? Math.max(0, Math.min(127, Math.round(parsed))) : otherController
+          updateActiveLaneKey(`cc${clamped}`)
+          setOtherCcInput(String(clamped))
+        }} onKeyDown={event => {
+          if (event.key === 'Enter') event.currentTarget.blur()
         }} />}
         {clip && props.track.type === 'ai_instrument' && (
           <DawSelect
@@ -1990,7 +2033,7 @@ export default function GeneralMidiEditor(props: Props) {
             window.localStorage.setItem('openace_scale_background', 'on')
           }}
         />
-        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={event => event.preventDefault()} />
+        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onDoubleClick={onDoubleClick} onContextMenu={event => event.preventDefault()} />
         {contextMenu && clip && (
           <div ref={contextMenuRef} className="piano-context-menu general-midi-context-menu" style={{ position: 'fixed', left: contextMenu.x, top: contextMenu.y }} onContextMenu={event => event.preventDefault()}>
             <button disabled={!selectedNoteIds.length} onClick={() => { copySelectedNotes(); setContextMenu(null) }}>{t('Copy notes')}</button>

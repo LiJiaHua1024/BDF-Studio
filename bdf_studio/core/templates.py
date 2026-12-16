@@ -59,6 +59,11 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+_METADATA_LABEL_KEYS = frozenset({"name", "description", "source_project_title", "tags"})
+_VOICE_REF_LABEL_KEYS = frozenset({"name", "origin", "native_language", "license_label", "tags"})
+_VOICE_USE_LABEL_KEYS = frozenset({"track_name"})
+
+
 def _walk_strings(value: Any) -> Iterable[str]:
     if isinstance(value, str):
         yield value
@@ -68,6 +73,33 @@ def _walk_strings(value: Any) -> Iterable[str]:
     elif isinstance(value, dict):
         for item in value.values():
             yield from _walk_strings(item)
+
+
+def _walk_template_metadata_nonlabel_strings(metadata: dict[str, Any]) -> Iterable[str]:
+    """Yield metadata strings excluding descriptive labels that may legitimately start with '/'."""
+    for key, value in metadata.items():
+        if key in _METADATA_LABEL_KEYS:
+            continue
+        if key == "voice_references" and isinstance(value, list):
+            for voice in value:
+                if not isinstance(voice, dict):
+                    yield from _walk_strings(voice)
+                    continue
+                for vkey, vval in voice.items():
+                    if vkey in _VOICE_REF_LABEL_KEYS:
+                        continue
+                    if vkey == "uses" and isinstance(vval, list):
+                        for use in vval:
+                            if not isinstance(use, dict):
+                                yield from _walk_strings(use)
+                                continue
+                            for ukey, uval in use.items():
+                                if ukey not in _VOICE_USE_LABEL_KEYS:
+                                    yield from _walk_strings(uval)
+                    else:
+                        yield from _walk_strings(vval)
+        else:
+            yield from _walk_strings(value)
 
 
 def _rewrite_strings(value: Any, mapping: dict[str, str]) -> Any:
@@ -88,6 +120,49 @@ def _redact_absolute_strings(value: Any) -> Any:
     if isinstance(value, dict):
         return {key: _redact_absolute_strings(item) for key, item in value.items()}
     return value
+
+
+def _redact_project_template_paths(payload: dict[str, Any]) -> dict[str, Any]:
+    """Redact only unmapped media/metadata paths, keeping labels and plugin metadata intact."""
+    if isinstance(payload.get("metadata"), dict):
+        payload["metadata"] = _redact_absolute_strings(payload["metadata"])
+    if "render_job_awareness" in payload and payload["render_job_awareness"] is not None:
+        payload["render_job_awareness"] = _redact_absolute_strings(payload["render_job_awareness"])
+
+    video_track = payload.get("video_track")
+    if isinstance(video_track, dict) and isinstance(video_track.get("clip"), dict):
+        clip = video_track["clip"]
+        if isinstance(clip.get("path"), str) and is_absolute_filesystem_path(clip["path"]):
+            clip["path"] = ""
+
+    for track in payload.get("tracks") or []:
+        if not isinstance(track, dict):
+            continue
+        for field in ("reference_voice_path", "render_path"):
+            if isinstance(track.get(field), str) and is_absolute_filesystem_path(track[field]):
+                track[field] = ""
+        for voice in track.get("unison_voices") or []:
+            if isinstance(voice, dict) and isinstance(voice.get("reference_voice_path"), str):
+                if is_absolute_filesystem_path(voice["reference_voice_path"]):
+                    voice["reference_voice_path"] = ""
+        for clip in track.get("clips") or []:
+            if not isinstance(clip, dict):
+                continue
+            if isinstance(clip.get("path"), str) and is_absolute_filesystem_path(clip["path"]):
+                clip["path"] = ""
+            warp_source = clip.get("warp_source")
+            if isinstance(warp_source, dict) and isinstance(warp_source.get("path"), str):
+                if is_absolute_filesystem_path(warp_source["path"]):
+                    warp_source["path"] = ""
+        for clip in track.get("vocal_clips") or []:
+            if isinstance(clip, dict) and isinstance(clip.get("render_path"), str):
+                if is_absolute_filesystem_path(clip["render_path"]):
+                    clip["render_path"] = ""
+        frozen = track.get("frozen")
+        if isinstance(frozen, dict) and isinstance(frozen.get("audio_path"), str):
+            if is_absolute_filesystem_path(frozen["audio_path"]):
+                frozen["audio_path"] = ""
+    return payload
 
 
 def _asset_uri(asset_name: str) -> str:
@@ -202,9 +277,14 @@ def _validated_package_project_payload(payload: dict[str, Any], asset_names: set
             asset_name = _asset_name_from_uri(raw)
             if asset_name is None or asset_name not in asset_names:
                 raise ValueError("template project references an unknown packaged asset")
-        elif is_absolute_filesystem_path(raw):
+    for raw in _walk_strings({"metadata": payload.get("metadata"), "render_job_awareness": payload.get("render_job_awareness")}):
+        if is_absolute_filesystem_path(raw):
             raise ValueError("template project contains a non-portable absolute path")
-    for path in _required_project_media_paths(project):
+    media_paths = list(_required_project_media_paths(project))
+    for track in project.tracks:
+        if track.frozen is not None and track.frozen.audio_path:
+            media_paths.append(track.frozen.audio_path)
+    for path in media_paths:
         asset_name = _asset_name_from_uri(path)
         if asset_name is None or asset_name not in asset_names:
             raise ValueError("template project contains an external playback-critical media reference")
@@ -285,11 +365,14 @@ def _validate_template_package_filename(path: Path) -> None:
         raise ValueError(f"template package filename must end with {TEMPLATE_PACKAGE_SUFFIX}")
 
 
-def _zip_member_parts(name: str) -> tuple[str, ...]:
+def _zip_member_parts(name: str, *, allow_dir: bool = False) -> tuple[str, ...]:
     if not name or "\\" in name:
         raise ValueError(f"unsafe template package path: {name}")
-    posix = PurePosixPath(name)
-    if posix.is_absolute() or ".." in posix.parts or posix.as_posix() != name or (posix.parts and ":" in posix.parts[0]):
+    clean = name[:-1] if (allow_dir and name.endswith("/")) else name
+    if not clean:
+        raise ValueError(f"unsafe template package path: {name}")
+    posix = PurePosixPath(clean)
+    if posix.is_absolute() or ".." in posix.parts or posix.as_posix() != clean or (posix.parts and ":" in posix.parts[0]):
         raise ValueError(f"unsafe template package path: {name}")
     return posix.parts
 
@@ -343,9 +426,10 @@ def _required_project_media_paths(project: Project) -> list[str]:
 class LocalTemplateLibrary:
     """Save and instantiate independent local project templates."""
 
-    def __init__(self, root: Path, instances_root: Path):
+    def __init__(self, root: Path, instances_root: Path, projects_root: Path | None = None):
         self.root = Path(root)
         self.instances_root = Path(instances_root)
+        self.projects_root = Path(projects_root) if projects_root is not None else None
         self.root.mkdir(parents=True, exist_ok=True)
         self.instances_root.mkdir(parents=True, exist_ok=True)
 
@@ -462,7 +546,7 @@ class LocalTemplateLibrary:
                 if resolved in mapping:
                     mapping[raw] = mapping[resolved]
                     asset_name_by_path[raw] = asset_name_by_path[resolved]
-            payload = _redact_absolute_strings(_rewrite_strings(payload, mapping))
+            payload = _redact_project_template_paths(_rewrite_strings(payload, mapping))
             template_project = Project.model_validate(payload)
             _refresh_frozen_track_source_hashes(template_project)
             template_project.save(temporary / "project.openace.json")
@@ -651,7 +735,7 @@ class LocalTemplateLibrary:
                 seen_names: set[str] = set()
                 total_uncompressed = 0
                 for member in infos:
-                    parts = _zip_member_parts(member.filename)
+                    parts = _zip_member_parts(member.filename, allow_dir=member.is_dir())
                     if member.is_dir():
                         if parts != ("assets",):
                             raise ValueError(f"unexpected template package directory: {member.filename}")
@@ -731,7 +815,7 @@ class LocalTemplateLibrary:
             project = _validated_package_project_payload(payload, asset_names)
             if len(project.tracks) != int(metadata.get("track_count", len(project.tracks)) or 0):
                 raise ValueError("template track-count metadata is inconsistent")
-            for raw in _walk_strings(metadata):
+            for raw in _walk_template_metadata_nonlabel_strings(metadata):
                 if is_absolute_filesystem_path(raw):
                     raise ValueError("template metadata contains a non-portable absolute path")
 
@@ -754,10 +838,111 @@ class LocalTemplateLibrary:
             shutil.rmtree(staging, ignore_errors=True)
             raise
 
-    def cleanup_instance_assets(self, project_id: str) -> None:
+    def detach_instance_assets(self, project: Project) -> Project:
+        """Copy any template-instance assets referenced by ``project`` into its own directory."""
+        instances_root = self.instances_root.resolve(strict=False)
+        own_root = (self.instances_root / project.id).resolve(strict=False)
+        candidates = list(_required_project_media_paths(project))
+        for track in project.tracks:
+            if track.frozen is not None and track.frozen.audio_path:
+                candidates.append(track.frozen.audio_path)
+
+        to_copy: list[tuple[str, Path]] = []
+        for raw in dict.fromkeys(candidates):
+            try:
+                resolved = Path(raw).resolve(strict=False)
+            except OSError:
+                continue
+            if resolved.is_relative_to(instances_root) and not resolved.is_relative_to(own_root) and resolved.is_file():
+                to_copy.append((raw, resolved))
+        if not to_copy:
+            return project
+
+        own_assets = self.instances_root / project.id / "assets"
+        own_assets.mkdir(parents=True, exist_ok=True)
+        mapping: dict[str, str] = {}
+        copied_by_resolved: dict[Path, Path] = {}
+        try:
+            for index, (raw, resolved) in enumerate(to_copy):
+                destination = copied_by_resolved.get(resolved)
+                if destination is None:
+                    candidate_dst = own_assets / resolved.name
+                    if candidate_dst.exists():
+                        candidate_dst = own_assets / f"{index:03d}-{resolved.name}"
+                    shutil.copy2(resolved, candidate_dst)
+                    copied_by_resolved[resolved] = candidate_dst
+                    destination = candidate_dst
+                mapping[raw] = str(destination)
+                mapping[str(resolved)] = str(destination)
+            rewritten = _rewrite_strings(project.model_dump(mode="json"), mapping)
+            detached = Project.model_validate(rewritten)
+            _refresh_frozen_track_source_hashes(detached)
+            return detached
+        except Exception:
+            shutil.rmtree(self.instances_root / project.id, ignore_errors=True)
+            raise
+
+    def cleanup_instance_assets(
+        self,
+        project_id: str,
+        store: ProjectStore | None = None,
+        projects_dir: Path | None = None,
+    ) -> None:
         safe = "".join(ch for ch in project_id if ch.isalnum() or ch in {"_", "-"})
-        if safe and safe == project_id:
-            shutil.rmtree(self.instances_root / safe, ignore_errors=True)
+        if not safe or safe != project_id:
+            return
+        target_dir = self.instances_root / safe
+        if not target_dir.exists():
+            return
+
+        candidate_projects_dir: Path | None = None
+        if store is not None:
+            candidate_projects_dir = store.root
+        elif projects_dir is not None:
+            candidate_projects_dir = Path(projects_dir)
+        elif self.projects_root is not None:
+            candidate_projects_dir = self.projects_root
+        elif (self.instances_root.parent / "projects").is_dir():
+            candidate_projects_dir = self.instances_root.parent / "projects"
+
+        still_referenced: set[Path] = set()
+        if candidate_projects_dir is not None and candidate_projects_dir.is_dir():
+            for path in sorted(candidate_projects_dir.glob("*.openace.json")):
+                if path.name == f"{safe}.openace.json":
+                    continue
+                try:
+                    other = Project.load(path)
+                except Exception:
+                    continue
+                if other.id == safe:
+                    continue
+                refs = list(_required_project_media_paths(other))
+                for track in other.tracks:
+                    if track.frozen is not None and track.frozen.audio_path:
+                        refs.append(track.frozen.audio_path)
+                for raw in refs:
+                    try:
+                        still_referenced.add(Path(raw).resolve(strict=False))
+                    except OSError:
+                        continue
+
+        if not still_referenced:
+            shutil.rmtree(target_dir, ignore_errors=True)
+            return
+
+        for file_path in sorted(target_dir.rglob("*"), reverse=True):
+            if file_path.is_file() or file_path.is_symlink():
+                if file_path.resolve(strict=False) not in still_referenced:
+                    file_path.unlink(missing_ok=True)
+            elif file_path.is_dir():
+                try:
+                    file_path.rmdir()
+                except OSError:
+                    pass
+        try:
+            target_dir.rmdir()
+        except OSError:
+            pass
 
     def delete_template(self, template_id: str) -> bool:
         directory = self._template_dir(template_id)

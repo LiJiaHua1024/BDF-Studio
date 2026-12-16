@@ -9,6 +9,7 @@ import numpy as np
 from numba import njit
 from scipy.signal import fftconvolve, lfilter
 
+from bdf_studio.core.audio import true_peak_db, true_peak_per_sample
 from bdf_studio.core.models import (
     CompressorSettings,
     EffectInstance,
@@ -158,14 +159,21 @@ def apply_little_limiter(data: np.ndarray, sample_rate: int, effect: EffectInsta
     assert effect.little_limiter is not None
     settings = effect.little_limiter
     gained = data.astype(np.float64, copy=False) * (10.0 ** (float(settings.gain_db) / 20.0))
-    peak = np.max(np.abs(gained), axis=1)
+    peak = true_peak_per_sample(gained, oversample=4)
     level_db = 20.0 * np.log10(np.maximum(peak, 1e-7))
-    required = np.maximum(0.0, level_db - float(settings.ceiling_db))
+    ceiling_db = float(settings.ceiling_db)
+    required = np.maximum(0.0, level_db - ceiling_db)
     attack_coeff = math.exp(-1.0 / max(1.0, sample_rate * float(settings.attack_ms) / 1000.0))
     release_coeff = math.exp(-1.0 / max(1.0, sample_rate * float(settings.release_ms) / 1000.0))
     reduction = _limiter_reduction_envelope(np.asarray(required, dtype=np.float64), attack_coeff, release_coeff)
-    limited = gained * (10.0 ** (-reduction / 20.0))[:, None]
-    return np.asarray(limited, dtype=np.float32)
+    limited = np.asarray(gained * (10.0 ** (-reduction / 20.0))[:, None], dtype=np.float32)
+    measured_tp = true_peak_db(limited, sample_rate)
+    if measured_tp > ceiling_db:
+        limited = np.asarray(
+            limited.astype(np.float64) * (10.0 ** ((ceiling_db - measured_tp - 1e-5) / 20.0)),
+            dtype=np.float32,
+        )
+    return limited
 
 
 # ACE documents only the intent of these one-click vocal curves, not their

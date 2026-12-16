@@ -137,6 +137,9 @@ def _remove_selected_source(track: Track, kind: str, clip: Any) -> None:
         track.vocal_clips = [item for item in (track.vocal_clips or []) if item.id != clip.id]
         track.notes = [note for note in track.notes if note.clip_id != clip.id]
         track.breaths = [breath for breath in track.breaths if not clip_start <= int(breath.start_ticks) < clip_end]
+    track.render_path = None
+    track.render_fingerprint = None
+    track.render_revision = 0
 
 
 def _remove_whole_track_source(track: Track) -> None:
@@ -149,6 +152,7 @@ def _remove_whole_track_source(track: Track) -> None:
     track.clips = []
     track.render_path = None
     track.render_fingerprint = None
+    track.render_revision = 0
 
 
 def _copy_mixdown_chain(source: Track, destination: Track) -> None:
@@ -198,6 +202,16 @@ def bounce_track_in_place(
         duration_ticks = max(1, int(math.ceil(project.seconds_to_ticks_float(len(mixed) / float(sample_rate)))))
         label = f"Bounce — {track.name}"
 
+    peak = float(np.max(np.abs(bounced))) if bounced.size else 0.0
+    headroom_meta: dict[str, float] = {}
+    if peak > 1.0:
+        scale = 0.98 / peak
+        bounced = (bounced * scale).astype(np.float32, copy=False)
+        headroom_meta = {
+            "peak_scaled_from": round(peak, 6),
+            "peak_headroom_attenuation_db": round(20.0 * math.log10(scale), 4),
+        }
+
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / f"bounce-{new_id('clip')}.wav"
     write_wav(output, bounced, sample_rate, normalize=False)
@@ -215,6 +229,7 @@ def bounce_track_in_place(
             "sample_rate": sample_rate,
             "baked": ["source_render", "clip_gain", "clip_fades", "source_crossfades", "rendered_warp_or_processing_proxy"],
             "not_baked": ["track_room_effect", "track_insert_effects", "track_volume", "track_pan", "track_mix_automation", "send_bus_master_processing"],
+            **headroom_meta,
         }],
     )
 

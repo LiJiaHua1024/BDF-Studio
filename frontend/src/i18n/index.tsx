@@ -117,6 +117,15 @@ const STATUS_ZH_MAP: Record<string, string> = {
   available: '可用',
   configured: '已配置',
   'not configured': '未配置',
+  cold: '冷态',
+  warming: '预热中',
+  loading: '加载中',
+  offline: '离线',
+  paused: '已暂停',
+  stopped: '已停止',
+  complete: '已完成',
+  partial: '部分就绪',
+  busy: '忙碌',
 }
 
 export function tStatus(status: string | undefined | null, locale: UiLocale = activeLocale): string {

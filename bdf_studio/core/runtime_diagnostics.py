@@ -1,8 +1,10 @@
 """Runtime hardware, FFmpeg, and open-source model readiness diagnostics."""
 from __future__ import annotations
 
+import copy
 import importlib.metadata
 import importlib.util
+import ipaddress
 import os
 import platform
 import re
@@ -17,6 +19,7 @@ from bdf_studio.core.platform_utils import (
     env_get,
     ffmpeg_install_hint,
     find_nvidia_smi,
+    is_absolute_filesystem_path,
     is_windows,
     query_windows_memory_commit,
     utf8_subprocess_env,
@@ -89,10 +92,97 @@ def _inspect_torch_metadata() -> dict[str, Any]:
     }
 
 
+def _lightweight_vram_status() -> dict[str, Any]:
+    """Read VRAM manager configuration/reservation without triggering torch/CUDA init."""
+    if hasattr(vram_manager, "budget_gb"):
+        lock = getattr(vram_manager, "_lock", None)
+        if lock is not None:
+            with lock:
+                active_res = getattr(vram_manager, "_active", None)
+                budget_gb = float(getattr(vram_manager, "budget_gb", 0.0))
+        else:
+            active_res = getattr(vram_manager, "_active", None)
+            budget_gb = float(getattr(vram_manager, "budget_gb", 0.0))
+        active = getattr(active_res, "engine", None) if active_res is not None else None
+        return {"budget_gb": budget_gb, "active": active}
+    return dict(vram_manager.status())
+
+
+def _is_loopback_host_env() -> bool:
+    raw = str(env_get("BDF_STUDIO_HOST", "127.0.0.1") or "127.0.0.1").strip().lower().strip("[]")
+    if raw in {"127.0.0.1", "localhost", "::1"}:
+        return True
+    try:
+        addr = ipaddress.ip_address(raw)
+        if addr.is_loopback:
+            return True
+        mapped = getattr(addr, "ipv4_mapped", None)
+        return bool(mapped is not None and mapped.is_loopback)
+    except ValueError:
+        return False
+
+
+_EMBEDDED_WIN_PATH_RE = re.compile(r"[A-Za-z]:[\\/][^\s;),\"']+")
+_EMBEDDED_POSIX_PATH_RE = re.compile(r"(?<![:/\w])/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]*")
+
+
+def _redact_string_paths(value: str) -> str:
+    if is_absolute_filesystem_path(value):
+        return "[redacted]"
+    cleaned = _EMBEDDED_WIN_PATH_RE.sub("[redacted]", value)
+    cleaned = _EMBEDDED_POSIX_PATH_RE.sub("[redacted]", cleaned)
+    return cleaned
+
+
+def _redact_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return _redact_string_paths(value)
+    if isinstance(value, list):
+        return [_redact_value(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _redact_value(item) for key, item in value.items()}
+    return value
+
+
+def redact_runtime_diagnostics(payload: dict[str, Any]) -> dict[str, Any]:
+    """Redact host filesystem paths from diagnostic payloads exposed to remote clients."""
+    redacted = copy.deepcopy(payload)
+    plat = redacted.get("platform")
+    if isinstance(plat, dict) and plat.get("python_executable"):
+        plat["python_executable"] = "[redacted]"
+    gpu = redacted.get("gpu")
+    if isinstance(gpu, dict) and gpu.get("nvidia_smi"):
+        gpu["nvidia_smi"] = "[redacted]"
+    ffmpeg = redacted.get("ffmpeg")
+    if isinstance(ffmpeg, dict):
+        if ffmpeg.get("ffmpeg_path"):
+            ffmpeg["ffmpeg_path"] = "[redacted]"
+        if ffmpeg.get("ffprobe_path"):
+            ffmpeg["ffprobe_path"] = "[redacted]"
+    vc = redacted.get("vc_redist")
+    if isinstance(vc, dict) and vc.get("dll_path"):
+        vc["dll_path"] = "[redacted]"
+    models = redacted.get("models")
+    if isinstance(models, list):
+        for entry in models:
+            if isinstance(entry, dict) and entry.get("path"):
+                entry["path"] = "[redacted]"
+    setup = redacted.get("setup_commands")
+    if isinstance(setup, dict):
+        for key, cmd in list(setup.items()):
+            if isinstance(cmd, str):
+                setup[key] = re.sub(
+                    r'^"[^"]+"\s+(?=scripts/bootstrap_models\.py\b)',
+                    "python ",
+                    cmd,
+                )
+    return _redact_value(redacted)
+
+
 def _collect_gpu_status() -> dict[str, Any]:
     nvidia_smi = find_nvidia_smi()
     gpu = query_cuda_visible_nvidia_gpu()
-    vram_status = vram_manager.status()
+    vram_status = _lightweight_vram_status()
     torch_info = _inspect_torch_metadata()
 
     if gpu is not None:
@@ -589,6 +679,8 @@ def _collect_diffsinger_status(data: Path) -> dict[str, Any]:
 def collect_runtime_diagnostics(
     repo_root: Path | None = None,
     data_dir: Path | None = None,
+    *,
+    remote_mode: bool | None = None,
 ) -> dict[str, Any]:
     """Collect host, GPU, FFmpeg, memory, and model readiness diagnostics safely."""
     root = Path(repo_root) if repo_root is not None else _ROOT
@@ -656,6 +748,7 @@ def collect_runtime_diagnostics(
         overall_status = "missing_required"
     elif (
         ffmpeg["status"] == "ok"
+        and vc_redist["status"] != "missing"
         and model_by_id["soulx_singer"]["status"] == "ready"
         and model_by_id["acestep_15"]["status"] == "ready"
         and memory["status"] != "warning"
@@ -665,7 +758,7 @@ def collect_runtime_diagnostics(
     else:
         overall_status = "degraded"
 
-    return {
+    result = {
         "overall_status": overall_status,
         "fixture_mode": fixture_mode,
         "platform": {
@@ -685,3 +778,7 @@ def collect_runtime_diagnostics(
         "setup_commands": setup_commands,
         "warnings": warnings,
     }
+    is_remote = (not _is_loopback_host_env()) if remote_mode is None else bool(remote_mode)
+    if is_remote:
+        return redact_runtime_diagnostics(result)
+    return result

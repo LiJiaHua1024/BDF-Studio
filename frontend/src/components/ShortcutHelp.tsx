@@ -4,9 +4,11 @@ import { useI18n } from '../i18n'
 import {
   SHORTCUT_DEFINITIONS,
   chordFromEvent,
+  findResetShortcutConflict,
   findShortcutConflict,
   formatChord,
   getShortcutOverrides,
+  isImeComposing,
   resetAllShortcutOverrides,
   resetShortcutOverride,
   setShortcutOverride,
@@ -36,6 +38,7 @@ export default function ShortcutHelp(props: Props) {
   const [category, setCategory] = useState<'all' | ShortcutCategory>('all')
   const [recordingId, setRecordingId] = useState<string | null>(null)
   const [capturedChord, setCapturedChord] = useState<string | null>(null)
+  const [resetConflict, setResetConflict] = useState<{ id: string; label: string } | null>(null)
   const captureRef = useRef<HTMLDivElement | null>(null)
   const overrides = getShortcutOverrides()
 
@@ -43,8 +46,26 @@ export default function ShortcutHelp(props: Props) {
     if (!props.open) {
       setRecordingId(null)
       setCapturedChord(null)
+      setResetConflict(null)
     }
   }, [props.open])
+
+  useEffect(() => {
+    if (!props.open || !recordingId) return
+    const onEscape = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      const cancelledId = recordingId
+      setRecordingId(null)
+      setCapturedChord(null)
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(`[data-action-id="${cancelledId}"] .shortcut-customize`)?.focus()
+      })
+    }
+    document.addEventListener('keydown', onEscape, true)
+    return () => document.removeEventListener('keydown', onEscape, true)
+  }, [props.open, recordingId])
 
   useEffect(() => {
     if (recordingId) captureRef.current?.focus()
@@ -81,13 +102,26 @@ export default function ShortcutHelp(props: Props) {
   }, [category, query, t, shortcutVersionValue])
 
   function beginRecording(id: string) {
+    setResetConflict(null)
     setRecordingId(id)
     setCapturedChord(null)
+  }
+
+  function cancelRecording(id?: string) {
+    const cancelledId = id || recordingId
+    setRecordingId(null)
+    setCapturedChord(null)
+    if (cancelledId) {
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(`[data-action-id="${cancelledId}"] .shortcut-customize`)?.focus()
+      })
+    }
   }
 
   function finishRecording(id: string) {
     if (!capturedChord) return
     try {
+      setResetConflict(null)
       setShortcutOverride(id, capturedChord)
       setRecordingId(null)
       setCapturedChord(null)
@@ -95,6 +129,17 @@ export default function ShortcutHelp(props: Props) {
   }
 
   function onCaptureKey(id: string, event: React.KeyboardEvent) {
+    if (isImeComposing(event.nativeEvent)) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      cancelRecording(id)
+      return
+    }
+    if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.stopPropagation()
+      return
+    }
     if ((event.target as HTMLElement | null)?.closest('button')) {
       event.stopPropagation()
       return
@@ -133,7 +178,7 @@ export default function ShortcutHelp(props: Props) {
       footer={
         <div className="shortcut-help-footer">
           <span>{t('Custom shortcuts are stored locally in this browser or desktop profile. Browser or operating-system reserved shortcuts may still take precedence.')}</span>
-          <button type="button" className="shortcut-reset-all" onClick={resetAllShortcutOverrides} disabled={!Object.keys(overrides).length}>
+          <button type="button" className="shortcut-reset-all" onClick={() => { setResetConflict(null); resetAllShortcutOverrides() }} disabled={!Object.keys(overrides).length}>
             <RotateCcw size={12} aria-hidden="true" />{t('Reset all defaults')}
           </button>
         </div>
@@ -178,16 +223,32 @@ export default function ShortcutHelp(props: Props) {
                   >
                     <span>{capturedChord ? formatChord(capturedChord) : t('Press keys…')}</span>
                     <button type="button" disabled={!capturedChord || Boolean(conflict)} onClick={() => finishRecording(definition.id)}>{t('Apply')}</button>
-                    <button type="button" onClick={() => { setRecordingId(null); setCapturedChord(null) }}>{t('Cancel')}</button>
+                    <button type="button" onClick={() => cancelRecording(definition.id)}>{t('Cancel')}</button>
                   </div>
                 ) : (
                   <>
                     <button type="button" className="shortcut-customize" disabled={!definition.customizable} onClick={() => beginRecording(definition.id)}>{t('Customize')}</button>
-                    <button type="button" className="shortcut-reset" disabled={!customized} onClick={() => resetShortcutOverride(definition.id)}>{t('Reset')}</button>
+                    <button
+                      type="button"
+                      className="shortcut-reset"
+                      disabled={!customized}
+                      onClick={() => {
+                        try {
+                          setResetConflict(null)
+                          resetShortcutOverride(definition.id)
+                        } catch {
+                          const conflictDef = findResetShortcutConflict(definition.id)
+                          if (conflictDef) setResetConflict({ id: definition.id, label: conflictDef.label })
+                        }
+                      }}
+                    >
+                      {t('Reset')}
+                    </button>
                   </>
                 )}
               </div>
               {recording && conflict && <div className="shortcut-conflict" role="alert">{t('Conflicts with {action}', { action: t(conflict.label) })}</div>}
+              {!recording && resetConflict?.id === definition.id && <div className="shortcut-conflict" role="alert">{t('Conflicts with {action}', { action: t(resetConflict.label) })}</div>}
             </div>
           )
         })}
