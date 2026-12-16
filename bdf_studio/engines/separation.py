@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import shutil
 import subprocess
 import sys
@@ -9,10 +10,12 @@ from pathlib import Path
 
 import soundfile as sf
 
-from bdf_studio.core.platform_utils import utf8_subprocess_env
+from bdf_studio.core.platform_utils import env_get, utf8_subprocess_env
 from bdf_studio.engines.base import EngineUnavailable
 from bdf_studio.engines.processes import CancellationToken, run_cancellable
 from bdf_studio.engines.vram import VRAMManager, vram_manager
+
+DEFAULT_DEMUCS_TIMEOUT_S = 3600.0
 
 
 class DemucsStemSeparator:
@@ -23,11 +26,36 @@ class DemucsStemSeparator:
     fixture environment variable is set.
     """
 
-    def __init__(self, model: str = "htdemucs", vram: VRAMManager | None = None):
+    def __init__(self, model: str = "htdemucs", vram: VRAMManager | None = None, *, timeout_s: float | None = None):
         self.model = model
         self.vram = vram or vram_manager
+        if timeout_s is None:
+            raw_timeout = env_get("BDF_STUDIO_DEMUCS_TIMEOUT_S")
+            self.timeout_s = float(raw_timeout) if raw_timeout is not None else DEFAULT_DEMUCS_TIMEOUT_S
+        else:
+            self.timeout_s = float(timeout_s)
 
-    def separate(self, source_audio: Path, output_dir: Path, cancellation: CancellationToken | None = None, progress=None) -> tuple[Path, Path]:
+    def _acquire_vram(self, cancellation: CancellationToken | None):
+        kwargs: dict[str, object] = {"estimated_gb": 2.0}
+        if cancellation is not None:
+            try:
+                sig = inspect.signature(self.vram.acquire)
+                has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+                if "cancel_check" in sig.parameters or has_var_kw:
+                    kwargs["cancel_check"] = lambda: cancellation.cancelled
+            except (TypeError, ValueError):
+                pass
+        return self.vram.acquire("demucs-htdemucs", **kwargs)
+
+    def separate(
+        self,
+        source_audio: Path,
+        output_dir: Path,
+        cancellation: CancellationToken | None = None,
+        progress=None,
+        *,
+        timeout_s: float | None = None,
+    ) -> tuple[Path, Path]:
         if importlib.util.find_spec("demucs") is None:
             raise EngineUnavailable(
                 "Demucs is not installed. Install OpenACE GPU extras (`pip install -e .[gpu]`) "
@@ -48,21 +76,26 @@ class DemucsStemSeparator:
             str(output_dir),
             str(source_audio),
         ]
+        effective_timeout = float(self.timeout_s if timeout_s is None else timeout_s)
         if progress:
             progress(0.16, "waiting for Demucs VRAM slot")
-        with self.vram.acquire("demucs-htdemucs", estimated_gb=2.0):
+        with self._acquire_vram(cancellation):
             if progress:
                 progress(0.22, "running Demucs htdemucs separation")
-            result = run_cancellable(
-                command,
-                cancellation,
-                env=utf8_subprocess_env(),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            )
+            try:
+                result = run_cancellable(
+                    command,
+                    cancellation,
+                    env=utf8_subprocess_env(),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=effective_timeout,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(f"Demucs separation timed out after {effective_timeout:.0f}s") from exc
         if progress:
             progress(0.78, "collecting Demucs stems")
         if result.returncode != 0:

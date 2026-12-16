@@ -151,10 +151,28 @@ export function resolveEffectiveControlMode(track?: Track | null): {
 
   const disabledClips = new Set((track.vocal_clips || []).filter(clip => clip.disabled).map(clip => clip.id))
   const activeNotes = (track.notes || []).filter(note => !note.clip_id || !disabledClips.has(note.clip_id))
-  const clipPitchPoints = (track.vocal_clips || [])
-    .filter(clip => !clip.disabled)
-    .flatMap(clip => clip.automation?.pitch_cents || [])
-  const pitchPoints = [...(track.automation?.pitch_cents || []), ...clipPitchPoints]
+  const byTick = new Map<number, { value?: number; voiced?: boolean | null; absolute_pitch?: number | null }>()
+  const unkeyedPoints: { value?: number; voiced?: boolean | null; absolute_pitch?: number | null }[] = []
+  for (const point of track.automation?.pitch_cents || []) {
+    const tick = Number(point.ticks)
+    if (Number.isFinite(tick)) byTick.set(Math.trunc(tick), point)
+    else unkeyedPoints.push(point)
+  }
+  const sortedClips = [...(track.vocal_clips || [])].sort(
+    (a, b) => Number(a.start_ticks) - Number(b.start_ticks) || String(a.id).localeCompare(String(b.id)),
+  )
+  for (const clip of sortedClips) {
+    if (clip.disabled) continue
+    const clipStart = Number(clip.start_ticks)
+    const clipEnd = clipStart + Number(clip.duration_ticks)
+    for (const point of clip.automation?.pitch_cents || []) {
+      const tick = Number(point.ticks)
+      if (Number.isFinite(tick) && tick >= clipStart && tick <= clipEnd) {
+        byTick.set(Math.trunc(tick), point)
+      }
+    }
+  }
+  const pitchPoints = [...byTick.values(), ...unkeyedPoints]
 
   const hasCurveEdits = pitchPoints.some(
     point => Math.abs(Number(point.value || 0)) > 1e-6 || point.voiced === false || point.absolute_pitch != null,
@@ -180,8 +198,8 @@ export function validateFlashForm(input: {
   if (caption.length + lyrics.length > MAX_FLASH_PROMPT_CHARS) {
     return 'Caption and lyrics together cannot exceed 4096 characters'
   }
-  if (input.duration !== undefined && input.duration !== null && Number.isFinite(input.duration)) {
-    if (input.duration < 0.08 || input.duration > 600) {
+  if (input.duration !== undefined && input.duration !== null) {
+    if (typeof input.duration !== 'number' || !Number.isFinite(input.duration) || input.duration <= 0.08 || input.duration > 600) {
       return 'Duration override must be between 0.08 and 600 seconds'
     }
   }

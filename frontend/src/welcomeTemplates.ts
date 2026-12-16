@@ -13,9 +13,38 @@ function automationHasPoints(automation: unknown): boolean {
 
 const BLANK_STARTER_TITLES = new Set(['Untitled BDF Studio Project', 'Untitled OpenACE Project'])
 
+function isDefaultTempoAndMeter(project: Project): boolean {
+  if (typeof project.bpm === 'number' && Math.abs(project.bpm - 120) > 1e-6) return false
+  if (project.time_signature) {
+    if (project.time_signature.numerator !== 4 || project.time_signature.denominator !== 4) return false
+  }
+  if (arrayHasItems(project.signature_map)) return false
+  if (Array.isArray(project.tempo_map) && project.tempo_map.length > 0) {
+    if (project.tempo_map.length > 1) return false
+    const point = project.tempo_map[0]
+    if (
+      (point.ticks ?? 0) !== 0
+      || Math.abs((point.bpm ?? 120) - 120) > 1e-6
+      || (point.curve && point.curve !== 'step')
+      || point.curve_mid_bpm != null
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 export function isBlankDefaultProject(project: Project | null | undefined): boolean {
   if (!project || !BLANK_STARTER_TITLES.has(project.title)) return false
-  if (arrayHasItems(project.chord_track?.clips) || project.video_track?.clip || arrayHasItems(project.master_effects)) return false
+  if (
+    arrayHasItems(project.chord_track?.clips)
+    || project.video_track?.clip
+    || arrayHasItems(project.master_effects)
+    || arrayHasItems(project.buses)
+    || !isDefaultTempoAndMeter(project)
+  ) {
+    return false
+  }
   if (!Array.isArray(project.tracks) || project.tracks.length !== 1) return false
   const track = project.tracks[0]
   if (!track || track.type !== 'vocal') return false

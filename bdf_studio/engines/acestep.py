@@ -315,23 +315,22 @@ def composite_repaint_output(
     max_delta = max(16, int(round(0.01 * generated_sr)))
     if frame_delta > max_delta:
         raise EngineUnavailable("ACE-Step repaint output does not match the source audio timing")
-    if source.shape[0] > generated.shape[0]:
-        source = source[:generated.shape[0]]
-    elif source.shape[0] < generated.shape[0]:
-        pad = np.zeros((generated.shape[0] - source.shape[0], source.shape[1]), dtype=source.dtype)
-        source = np.vstack([source, pad])
     source = _repaint_source_channels(source, generated.shape[1])
-    frame_count = generated.shape[0]
+    frame_count = source.shape[0]
+    if generated.shape[0] > frame_count:
+        generated = generated[:frame_count]
+    elif generated.shape[0] < frame_count:
+        tail_fill = source[generated.shape[0]:].astype(generated.dtype, copy=False)
+        generated = np.vstack([generated, tail_fill])
     start_frame = max(0, min(frame_count, int(round(float(start_s) * generated_sr))))
     end_frame = frame_count if float(end_s) < 0 else max(start_frame, min(frame_count, int(round(float(end_s) * generated_sr))))
     if end_frame <= start_frame:
         raise ValueError("repaint end must be greater than start")
 
-    result = generated.astype(np.float64, copy=True)
+    result = source.astype(np.float64, copy=True)
     source64 = source.astype(np.float64, copy=False)
     generated64 = generated.astype(np.float64, copy=False)
-    result[:start_frame] = source64[:start_frame]
-    result[end_frame:] = source64[end_frame:]
+    result[start_frame:end_frame] = generated64[start_frame:end_frame]
     repaint_frames = end_frame - start_frame
     fade_frames = min(int(round(fade_seconds * generated_sr)), max(0, repaint_frames // 4))
     if fade_frames > 1:
@@ -347,6 +346,17 @@ def composite_repaint_output(
     subtype = sf.info(str(output_path)).subtype
     sf.write(str(output_path), result, generated_sr, subtype=subtype or "PCM_24")
     return output_path
+
+
+def _validate_acestep_wav(path: Path, *, check_silence: bool = True, silent_threshold: float = 1e-6) -> None:
+    try:
+        data, _ = sf.read(str(path), always_2d=True)
+    except Exception as exc:
+        raise EngineUnavailable(f"ACE-Step output is unreadable: {exc}") from exc
+    if data.size == 0 or not np.isfinite(data).all():
+        raise EngineUnavailable("ACE-Step generated non-finite or empty audio output")
+    if check_silence and float(np.max(np.abs(data))) <= silent_threshold:
+        raise EngineUnavailable("ACE-Step generated silent all-zero audio output")
 
 
 def uses_pre_ampere_cuda(device: str) -> bool:
@@ -448,6 +458,7 @@ class ACEStepEngine:
         task_type: str,
         *,
         preferred_gb: float | None = None,
+        cancellation: CancellationToken | None = None,
     ):
         resident_gb = self._warm_resident_gb(task_type)
         kwargs: dict[str, Any] = {"estimated_gb": estimated_gb}
@@ -458,6 +469,8 @@ class ACEStepEngine:
                 kwargs["already_resident_gb"] = resident_gb
             if preferred_gb is not None and ("preferred_gb" in sig.parameters or has_var_kw):
                 kwargs["preferred_gb"] = preferred_gb
+            if cancellation is not None and ("cancel_check" in sig.parameters or has_var_kw):
+                kwargs["cancel_check"] = lambda: cancellation.cancelled
         except (TypeError, ValueError):
             pass
         return self.vram.acquire("ace-step-1.5", **kwargs)
@@ -479,7 +492,16 @@ class ACEStepEngine:
                 f"ACE-Step 1.5 source is missing at {self.repo}; run scripts/bootstrap_models.py"
             )
 
-    def _run_generation(self, config: dict[str, Any], output_path: Path, cancellation: CancellationToken | None = None, progress=None, fit_duration: float | None = None) -> Path:
+    def _run_generation(
+        self,
+        config: dict[str, Any],
+        output_path: Path,
+        cancellation: CancellationToken | None = None,
+        progress=None,
+        fit_duration: float | None = None,
+        *,
+        fit_output_duration: bool = True,
+    ) -> Path:
         self._require()
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="openace-acestep-") as tmp:
@@ -554,7 +576,7 @@ class ACEStepEngine:
 
             if self._should_use_warm_worker():
                 try:
-                    with self._acquire_vram(min_estimated_gb, task_type, preferred_gb=preferred_gb):
+                    with self._acquire_vram(min_estimated_gb, task_type, preferred_gb=preferred_gb, cancellation=cancellation):
                         _apply_adaptive_offload(use_sticky=True)
                         if progress:
                             progress(0.2, "running warm ACE-Step 1.5 worker")
@@ -562,13 +584,20 @@ class ACEStepEngine:
                             {"op": "generate", "config": merged},
                             cancellation=cancellation,
                         )
-                    src_wav = Path(str(reply["output_path"]))
-                    if not src_wav.exists():
-                        raise EngineUnavailable("ACE-Step warm worker completed without writing an audio file")
-                    shutil.copy2(src_wav, output_path)
-                    fit_audio_duration(output_path, fit_duration or _target_duration_seconds(merged))
-                    self.last_stage_timings_ms = dict(reply.get("stage_timings_ms") or {})
-                    self._worker.finish_activity()
+                    try:
+                        src_wav = Path(str(reply["output_path"]))
+                        if not src_wav.exists():
+                            raise EngineUnavailable("ACE-Step warm worker completed without writing an audio file")
+                        _validate_acestep_wav(src_wav, check_silence=True)
+                        shutil.copy2(src_wav, output_path)
+                        if fit_output_duration:
+                            fit_audio_duration(
+                                output_path,
+                                fit_duration if fit_duration is not None else _target_duration_seconds(merged),
+                            )
+                        self.last_stage_timings_ms = dict(reply.get("stage_timings_ms") or {})
+                    finally:
+                        self._worker.finish_activity()
                     if progress:
                         progress(0.9, "finalizing ACE-Step output")
                     return output_path
@@ -581,12 +610,13 @@ class ACEStepEngine:
                 part for part in (str(self.repo), str(openace_root), env.get("PYTHONPATH", "")) if part
             )
             env.setdefault("ACESTEP_CHECKPOINTS_DIR", str(self.repo / "checkpoints"))
-            if uses_pre_ampere_cuda(self.device):
-                env.setdefault("ACESTEP_DTYPE", "float32")
+            forced_dtype, _prec_label = resolve_acestep_precision(self.device, config.get("precision"))
+            if forced_dtype:
+                env.setdefault("ACESTEP_DTYPE", forced_dtype)
             cmd = [sys.executable, "-m", "bdf_studio.engines._acestep_runner", "--config", str(config_path)]
             if progress:
                 progress(0.16, "waiting for ACE-Step VRAM slot")
-            with self._acquire_vram(min_estimated_gb, task_type, preferred_gb=preferred_gb):
+            with self._acquire_vram(min_estimated_gb, task_type, preferred_gb=preferred_gb, cancellation=cancellation):
                 _apply_adaptive_offload(use_sticky=False)
                 config_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
                 if progress:
@@ -609,8 +639,10 @@ class ACEStepEngine:
                 progress(0.78, "collecting ACE-Step output")
             if not candidates:
                 raise EngineUnavailable("ACE-Step completed without a wav output; CLI output tail:\n" + proc.stdout[-6000:])
+            _validate_acestep_wav(candidates[0], check_silence=(run_cancellable is _DEFAULT_RUN_CANCELLABLE))
             shutil.copyfile(candidates[0], output_path)
-            fit_audio_duration(output_path, fit_duration if fit_duration is not None else _target_duration_seconds(merged))
+            if fit_output_duration:
+                fit_audio_duration(output_path, fit_duration if fit_duration is not None else _target_duration_seconds(merged))
         return output_path
 
     def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation: CancellationToken | None = None, progress=None, track_classes: list[str] | tuple[str, ...] | str | None = None) -> Path:
@@ -759,6 +791,7 @@ class ACEStepEngine:
             output_path,
             cancellation,
             progress,
+            fit_output_duration=False,
         )
         return composite_repaint_output(rendered, source_audio, start_s, end_s)
 

@@ -71,16 +71,22 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [dsBusy, setDsBusy] = useState('')
   const [dsError, setDsError] = useState('')
   const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => {
-    const saved = window.localStorage.getItem('openace.chinaMirror')
-    if (saved === '1') return true
-    if (saved === '0') return false
+    try {
+      const saved = window.localStorage.getItem('openace.chinaMirror')
+      if (saved === '1') return true
+      if (saved === '0') return false
+    } catch {}
     return locale === 'zh-CN'
   })
   const logRef = useRef<HTMLPreElement | null>(null)
+  const mountedRef = useRef(true)
   const pollTimersRef = useRef<number[]>([])
+  const dsPollTimerRef = useRef<number | null>(null)
+  const dsPollGenRef = useRef(0)
   const prevInstallStatusRef = useRef<string | undefined>(undefined)
   const updateCheckGenerationRef = useRef(0)
   const updateCheckActiveRef = useRef(true)
+  const updatePollTimerRef = useRef<number | null>(null)
 
   const effectiveInstall = props.installState !== undefined ? props.installState : localInstall
 
@@ -102,9 +108,18 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     }
   }, [props.onDiagnosticsUpdated])
 
-  useEffect(() => () => {
-    for (const id of pollTimersRef.current) window.clearInterval(id)
-    pollTimersRef.current = []
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      dsPollGenRef.current += 1
+      if (dsPollTimerRef.current !== null) {
+        window.clearInterval(dsPollTimerRef.current)
+        dsPollTimerRef.current = null
+      }
+      for (const id of pollTimersRef.current) window.clearInterval(id)
+      pollTimersRef.current = []
+    }
   }, [])
 
   const handleInstallSoundFont = async (itemId: string) => {
@@ -112,8 +127,14 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     setSfError('')
     try {
       await api.installSystemSoundFont({ item_id: itemId, wait: false })
+      if (!mountedRef.current) return
       const poll = window.setInterval(() => {
+        if (!mountedRef.current) {
+          window.clearInterval(poll)
+          return
+        }
         api.listSystemSoundFonts().then(info => {
+          if (!mountedRef.current) return
           setSoundfontsInfo(info)
           const entry = info.catalog?.find(item => item.id === itemId)
           const running = entry?.job?.state === 'downloading' || entry?.job?.state === 'verifying' || entry?.job?.state === 'installing'
@@ -122,16 +143,28 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
             setSfBusy('')
             if (entry?.job?.error) setSfError(entry.job.error)
           }
-        }).catch(() => {})
+        }).catch(err => {
+          if (!mountedRef.current) return
+          window.clearInterval(poll)
+          setSfBusy('')
+          setSfError(err instanceof Error ? err.message : String(err))
+        })
       }, 900)
       pollTimersRef.current.push(poll)
     } catch (err) {
-      setSfError(err instanceof Error ? err.message : String(err))
-      setSfBusy('')
+      if (mountedRef.current) {
+        setSfError(err instanceof Error ? err.message : String(err))
+        setSfBusy('')
+      }
     }
   }
 
   const handleInstallDiffSinger = async (itemId: string) => {
+    if (dsPollTimerRef.current !== null) {
+      window.clearInterval(dsPollTimerRef.current)
+      dsPollTimerRef.current = null
+    }
+    const pollGen = ++dsPollGenRef.current
     setDsBusy(itemId)
     setDsError('')
     try {
@@ -141,24 +174,92 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
         include_recommended_vocoder: true,
         wait: false,
       })
+      if (!mountedRef.current || dsPollGenRef.current !== pollGen) return
+      const isRunningState = (state?: string) => state === 'downloading' || state === 'verifying' || state === 'installing'
+      const hasFailedState = (entry?: import('../types').OpenCatalogItem) => Boolean(entry?.job?.error || entry?.job?.state === 'error' || entry?.job?.state === 'failed')
+      let primaryGraceTicks = 0
+      let vocoderGraceTicks = 0
+      let pollInFlight = false
+      const stopPoll = () => {
+        if (dsPollTimerRef.current !== null) {
+          window.clearInterval(dsPollTimerRef.current)
+          dsPollTimerRef.current = null
+        }
+      }
       const poll = window.setInterval(() => {
+        if (!mountedRef.current || dsPollGenRef.current !== pollGen) {
+          stopPoll()
+          return
+        }
+        if (pollInFlight) return
+        pollInFlight = true
         api.listDiffSingerCatalog().then(res => {
+          if (!mountedRef.current || dsPollGenRef.current !== pollGen) return
           const items = res.items || []
           setDsCatalog(items)
           const entry = items.find(item => item.id === itemId)
-          const running = entry?.job?.state === 'downloading' || entry?.job?.state === 'verifying' || entry?.job?.state === 'installing'
-          if (!running) {
-            window.clearInterval(poll)
-            setDsBusy('')
-            if (entry?.job?.error) setDsError(entry.job.error)
-            else if (entry?.installed) void refresh()
+          if (isRunningState(entry?.job?.state)) {
+            primaryGraceTicks = 0
+            return
           }
-        }).catch(() => {})
+          if (hasFailedState(entry)) {
+            stopPoll()
+            setDsBusy('')
+            setDsError(entry?.job?.error || t('DiffSinger installation failed'))
+            return
+          }
+          if (!entry?.installed) {
+            if (primaryGraceTicks < 2) {
+              primaryGraceTicks += 1
+              return
+            }
+            stopPoll()
+            setDsBusy('')
+            return
+          }
+          const recVocoderId = entry.recommended_vocoder_id || ''
+          const vocEntry = recVocoderId ? items.find(item => item.id === recVocoderId) : undefined
+          if (vocEntry) {
+            if (isRunningState(vocEntry.job?.state)) {
+              vocoderGraceTicks = 0
+              return
+            }
+            if (hasFailedState(vocEntry)) {
+              stopPoll()
+              setDsBusy('')
+              setDsError(vocEntry.job?.error || t('Recommended vocoder installation failed'))
+              return
+            }
+            if (!vocEntry.installed && (!vocEntry.job?.state || vocEntry.job.state === 'idle') && vocoderGraceTicks < 3) {
+              vocoderGraceTicks += 1
+              return
+            }
+            if (!vocEntry.installed) {
+              stopPoll()
+              setDsBusy('')
+              setDsError(t('Voicebank installed, but recommended vocoder {id} did not finish installing', { id: vocEntry.id }))
+              void refresh()
+              return
+            }
+          }
+          stopPoll()
+          setDsBusy('')
+          void refresh()
+        }).catch(err => {
+          if (!mountedRef.current || dsPollGenRef.current !== pollGen) return
+          stopPoll()
+          setDsBusy('')
+          setDsError(err instanceof Error ? err.message : String(err))
+        }).finally(() => {
+          pollInFlight = false
+        })
       }, 900)
-      pollTimersRef.current.push(poll)
+      dsPollTimerRef.current = poll
     } catch (err) {
-      setDsError(err instanceof Error ? err.message : String(err))
-      setDsBusy('')
+      if (mountedRef.current && dsPollGenRef.current === pollGen) {
+        setDsError(err instanceof Error ? err.message : String(err))
+        setDsBusy('')
+      }
     }
   }
 
@@ -190,7 +291,9 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   }, [refresh])
 
   useEffect(() => {
-    window.localStorage.setItem('openace.chinaMirror', useChinaMirror ? '1' : '0')
+    try {
+      window.localStorage.setItem('openace.chinaMirror', useChinaMirror ? '1' : '0')
+    } catch {}
   }, [useChinaMirror])
 
   useEffect(() => {
@@ -217,46 +320,76 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     }
   }, [effectiveInstall?.logs?.length])
 
+  const scheduleUpdatePoll = useCallback((generation: number, attempt: number) => {
+    if (updatePollTimerRef.current !== null) {
+      window.clearTimeout(updatePollTimerRef.current)
+      updatePollTimerRef.current = null
+    }
+    const alive = () => updateCheckActiveRef.current && updateCheckGenerationRef.current === generation
+    updatePollTimerRef.current = window.setTimeout(() => {
+      updatePollTimerRef.current = null
+      if (!alive()) return
+      api.systemUpdateCheckStatus().then(state => {
+        if (!alive()) return
+        if (state.status === 'checking') {
+          if (attempt < 12) {
+            setUpdateState(state)
+            scheduleUpdatePoll(generation, attempt + 1)
+          } else {
+            setUpdateState({ ...state, status: 'idle' })
+          }
+          return
+        }
+        setUpdateState(state)
+      }).catch(() => {
+        if (!alive()) return
+        setUpdateState(prev => (prev && prev.status === 'checking' ? { ...prev, status: 'idle' } : prev))
+      })
+    }, attempt === 0 ? 1200 : 1000)
+  }, [])
+
   useEffect(() => {
     updateCheckActiveRef.current = true
     return () => {
       updateCheckActiveRef.current = false
       updateCheckGenerationRef.current += 1
+      if (updatePollTimerRef.current !== null) {
+        window.clearTimeout(updatePollTimerRef.current)
+        updatePollTimerRef.current = null
+      }
+      setUpdateState(prev => (prev && prev.status === 'checking' ? { ...prev, status: 'idle' } : prev))
     }
   }, [])
 
   const runUpdateCheck = useCallback(async (force = false) => {
     const generation = ++updateCheckGenerationRef.current
     const alive = () => updateCheckActiveRef.current && updateCheckGenerationRef.current === generation
-    const poll = (attempt: number) => {
-      window.setTimeout(() => {
-        if (!alive()) return
-        api.systemUpdateCheckStatus().then(state => {
-          if (!alive()) return
-          setUpdateState(state)
-          if (state.status === 'checking' && attempt < 8) poll(attempt + 1)
-        }).catch(() => {})
-      }, attempt === 0 ? 1200 : 1000)
-    }
     try {
       const started = await api.startSystemUpdateCheck(force)
       if (!alive()) return
       setUpdateState(started)
-      if (started.status === 'checking') poll(0)
+      if (started.status === 'checking') scheduleUpdatePoll(generation, 0)
     } catch {
-      // Update checks are intentionally silent when the server or network is unavailable.
+      if (alive()) {
+        setUpdateState(prev => (prev && prev.status === 'checking' ? { ...prev, status: 'idle' } : prev))
+      }
     }
-  }, [])
+  }, [scheduleUpdatePoll])
 
   useEffect(() => {
     let cancelled = false
+    const generation = updateCheckGenerationRef.current
     api.systemUpdateCheckStatus().then(state => {
-      if (!cancelled && updateCheckActiveRef.current) setUpdateState(state)
+      if (cancelled || !updateCheckActiveRef.current) return
+      setUpdateState(state)
+      if (state.status === 'checking') {
+        scheduleUpdatePoll(generation, 0)
+      }
     }).catch(() => {})
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [scheduleUpdatePoll])
 
   const startInstall = async (profile: 'vocal' | 'full') => {
     setInstallActionError('')

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -233,17 +235,144 @@ from bdf_studio.importers.musicxml import import_musicxml
 from bdf_studio.importers.svp import import_svp
 from bdf_studio.importers.ufdata import import_ufdata
 from bdf_studio.server.render_service import RenderService
+from bdf_studio.server.render_service import project_mutation_lock as shared_project_mutation_lock
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(env_get("BDF_STUDIO_DATA_DIR", ROOT / "data"))
-UPLOADS = DATA / "uploads"
-UPLOADS.mkdir(parents=True, exist_ok=True)
-store = ProjectStore(DATA / "projects")
-render_service = RenderService(store, DATA / "renders")
-flash_client = AceMusicFlashClient()
-handoff_service = HandoffService(DATA, background_watcher=False)
-template_library = LocalTemplateLibrary(DATA / "templates", DATA / "template_instances")
-sample_library = LocalSampleLibrary(DATA / "samples")
+_LAZY_RUNTIME_ATTRS = frozenset({
+    "UPLOADS",
+    "store",
+    "render_service",
+    "flash_client",
+    "handoff_service",
+    "template_library",
+    "sample_library",
+})
+_RUNTIME_LOCK = threading.RLock()
+_RUNTIME: dict[str, Any] = {}
+_RUNTIME_DATA_DIR: Path | None = None
+_RUNTIME_OWNED_OBJS: dict[int, Any] = {}
+_UNSET = object()
+
+
+def _data_dir() -> Path:
+    return Path(DATA)
+
+
+def _cleanup_stale_runtime_globals() -> None:
+    ns = globals()
+    for name in _LAZY_RUNTIME_ATTRS:
+        existing = ns.get(name, _UNSET)
+        if existing is not _UNSET and id(existing) in _RUNTIME_OWNED_OBJS:
+            ns.pop(name, None)
+
+
+def _ensure_runtime() -> dict[str, Any]:
+    global _RUNTIME_DATA_DIR
+    data_dir = _data_dir()
+    with _RUNTIME_LOCK:
+        if _RUNTIME and _RUNTIME_DATA_DIR == data_dir:
+            return _RUNTIME
+        _cleanup_stale_runtime_globals()
+        uploads = data_dir / "uploads"
+        uploads.mkdir(parents=True, exist_ok=True)
+        project_store = ProjectStore(data_dir / "projects")
+        service = RenderService(project_store, data_dir / "renders")
+        service.completed_render_output_callback = _mirror_completed_render_job
+        flash = AceMusicFlashClient()
+        handoff = HandoffService(data_dir, background_watcher=False)
+        templates = LocalTemplateLibrary(data_dir / "templates", data_dir / "template_instances")
+        samples = LocalSampleLibrary(data_dir / "samples")
+        runtime = {
+            "UPLOADS": uploads,
+            "store": project_store,
+            "render_service": service,
+            "flash_client": flash,
+            "handoff_service": handoff,
+            "template_library": templates,
+            "sample_library": samples,
+        }
+        if len(_RUNTIME_OWNED_OBJS) > 256:
+            _RUNTIME_OWNED_OBJS.clear()
+        for value in runtime.values():
+            _RUNTIME_OWNED_OBJS[id(value)] = value
+        _RUNTIME.clear()
+        _RUNTIME.update(runtime)
+        _RUNTIME_DATA_DIR = data_dir
+        return _RUNTIME
+
+
+def _runtime_attr(name: str) -> Any:
+    override = globals().get(name, _UNSET)
+    if override is not _UNSET and id(override) not in _RUNTIME_OWNED_OBJS:
+        return override
+    return _ensure_runtime()[name]
+
+
+def _uploads() -> Path:
+    override = globals().get("UPLOADS", _UNSET)
+    if override is not _UNSET and id(override) not in _RUNTIME_OWNED_OBJS:
+        path = Path(override)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    return _ensure_runtime()["UPLOADS"]
+
+
+def _store() -> ProjectStore:
+    return _runtime_attr("store")
+
+
+def _render_service() -> RenderService:
+    return _runtime_attr("render_service")
+
+
+def _flash_client() -> AceMusicFlashClient:
+    return _runtime_attr("flash_client")
+
+
+def _handoff_service() -> HandoffService:
+    return _runtime_attr("handoff_service")
+
+
+def _template_library() -> LocalTemplateLibrary:
+    return _runtime_attr("template_library")
+
+
+def _sample_library() -> LocalSampleLibrary:
+    return _runtime_attr("sample_library")
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_RUNTIME_ATTRS:
+        return _runtime_attr(name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | _LAZY_RUNTIME_ATTRS)
+
+
+@contextmanager
+def _project_mutation_lock(project_id: str):
+    with shared_project_mutation_lock(_store(), project_id):
+        yield
+
+
+async def _await_mcp_render(coro, *jobs):
+    service = _render_service()
+    try:
+        return await coro
+    except asyncio.CancelledError:
+        for job in jobs:
+            if job is None:
+                continue
+            current = service.jobs.get(job.id) or service.get_job_snapshot(job.id)
+            if current is None or current.status.value in {"queued", "running"}:
+                with suppress(Exception):
+                    service.cancel_job(job.id)
+        raise
+
+
 render_handoff_mirrors: dict[str, dict] = {}
 render_handoff_mirror_futures = {}
 render_handoff_state_lock = threading.Lock()
@@ -251,15 +380,16 @@ render_handoff_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="
 
 
 def _perform_completed_render_mirror(job) -> None:
+    handoff = _handoff_service()
     try:
-        artifact = handoff_service.mirror_completed_render(job, store.get(job.project_id))
+        artifact = handoff.mirror_completed_render(job, _store().get(job.project_id))
         if artifact:
             with render_handoff_state_lock:
                 if len(render_handoff_mirrors) >= 64:
                     render_handoff_mirrors.pop(next(iter(render_handoff_mirrors)))
                 render_handoff_mirrors[job.id] = {"ok": True, "artifact": artifact}
     except Exception as exc:
-        handoff_service.record_error("mirror_render", exc)
+        handoff.record_error("mirror_render", exc)
         with render_handoff_state_lock:
             if len(render_handoff_mirrors) >= 64:
                 render_handoff_mirrors.pop(next(iter(render_handoff_mirrors)))
@@ -275,9 +405,6 @@ def _mirror_completed_render_job(job) -> None:
         if len(render_handoff_mirror_futures) >= 64:
             render_handoff_mirror_futures.pop(next(iter(render_handoff_mirror_futures)))
         render_handoff_mirror_futures[job.id] = render_handoff_executor.submit(_perform_completed_render_mirror, snapshot)
-
-
-render_service.completed_render_output_callback = _mirror_completed_render_job
 
 
 async def render_job_payload(result) -> dict:
@@ -299,10 +426,11 @@ async def render_job_payload(result) -> dict:
 def mirror_export_to_handoff(project, output: Path, fmt: str) -> dict | None:
     if fmt not in {"wav", "stems"}:
         return None
+    handoff = _handoff_service()
     try:
-        artifact = handoff_service.mirror_export_file(project, output, fmt)
+        artifact = handoff.mirror_export_file(project, output, fmt)
     except Exception as exc:
-        handoff_service.record_error("mirror_export", exc)
+        handoff.record_error("mirror_export", exc)
         return {"ok": False, "operation": "mirror_export", "error": str(exc)}
     return {"ok": True, "artifact": artifact} if artifact else None
 
@@ -385,7 +513,7 @@ def notify_sample_library(action: str, sample: dict | None = None, sample_id: st
 
 def notify_generated_sound_pool_entry(project_id: str, job_id: str) -> None:
     try:
-        entry = next((item for item in load_pool_index(pool_root(DATA, project_id)) if item.get("source_job_id") == job_id), None)
+        entry = next((item for item in load_pool_index(pool_root(_data_dir(), project_id)) if item.get("source_job_id") == job_id), None)
         if entry:
             notify_sound_pool({"project_id": project_id, "action": "created", "entry": entry, "entry_id": entry["id"]})
     except Exception:
@@ -437,39 +565,39 @@ def dumps(value) -> str:
 
 
 def create_project(title: str = "Untitled BDF Studio Project") -> str:
-    project = store.create(title)
+    project = _store().create(title)
     notify_web(project)
     return dumps(project.model_dump(mode="json"))
 
 
 def list_projects() -> str:
-    return dumps(store.list())
+    return dumps(_store().list())
 
 
 def get_project(project_id: str) -> str:
-    return dumps(store.get(project_id).model_dump(mode="json"))
+    return dumps(_store().get(project_id).model_dump(mode="json"))
 
 
 def save_midi_sample(project_id: str, clip_id: str, name: str, description: str = "", tags: str = "") -> str:
     """Save a General MIDI/AI-instrument clip as a local editable sample; not ACE community sample parity."""
-    project = store.get(project_id)
-    sample = sample_library.save_midi_sample(project, clip_id, name, description, [item.strip() for item in tags.split(",") if item.strip()])
+    project = _store().get(project_id)
+    sample = _sample_library().save_midi_sample(project, clip_id, name, description, [item.strip() for item in tags.split(",") if item.strip()])
     notify_sample_library("created", sample)
     return json.dumps(sample, ensure_ascii=False)
 
 
 def save_vocal_sample(project_id: str, track_id: str, clip_id: str, name: str, description: str = "", tags: str = "") -> str:
     """Save a durable vocal clip as a local editable sample preserving notes, lyrics/phonemes, clip Vocal Control, and breaths."""
-    project = store.get(project_id)
-    sample = sample_library.save_vocal_sample(project, track_id, clip_id, name, description, [item.strip() for item in tags.split(",") if item.strip()])
+    project = _store().get(project_id)
+    sample = _sample_library().save_vocal_sample(project, track_id, clip_id, name, description, [item.strip() for item in tags.split(",") if item.strip()])
     notify_sample_library("created", sample)
     return json.dumps(sample, ensure_ascii=False)
 
 
 def save_arrangement_sample(project_id: str, track_id: str, start_ticks: int, end_ticks: int, name: str, description: str = "", tags: str = "") -> str:
     """Save one vocal/MIDI arrangement score range as a local editable sample; multi-lane/audio/community capture is not implied."""
-    project = store.get(project_id)
-    sample = sample_library.save_arrangement_sample(project, track_id, start_ticks, end_ticks, name, description, [item.strip() for item in tags.split(",") if item.strip()])
+    project = _store().get(project_id)
+    sample = _sample_library().save_arrangement_sample(project, track_id, start_ticks, end_ticks, name, description, [item.strip() for item in tags.split(",") if item.strip()])
     notify_sample_library("created", sample)
     return json.dumps(sample, ensure_ascii=False)
 
@@ -480,16 +608,16 @@ def _sample_tags(tags: str) -> list[str]:
 
 def save_audio_sample(project_id: str, clip_id: str, name: str = "", description: str = "", tags: str = "", start_ticks: int | None = None, end_ticks: int | None = None) -> str:
     """Save one audio clip or validated arrangement-selection intersection as a durable local media sample."""
-    project = store.get(project_id)
-    sample = sample_library.save_audio_sample(project, clip_id, name, description, _sample_tags(tags), start_ticks, end_ticks)
+    project = _store().get(project_id)
+    sample = _sample_library().save_audio_sample(project, clip_id, name, description, _sample_tags(tags), start_ticks, end_ticks)
     notify_sample_library("created", sample)
     return json.dumps(sample, ensure_ascii=False)
 
 
 def save_video_sample(project_id: str, name: str = "", description: str = "", tags: str = "") -> str:
     """Save the single video lane clip as a durable local media sample; partial video slicing is out of scope."""
-    project = store.get(project_id)
-    sample = sample_library.save_video_sample(project, name, description, _sample_tags(tags))
+    project = _store().get(project_id)
+    sample = _sample_library().save_video_sample(project, name, description, _sample_tags(tags))
     notify_sample_library("created", sample)
     return json.dumps(sample, ensure_ascii=False)
 
@@ -500,39 +628,48 @@ def _media_sample_insert_payload(result: dict) -> dict:
 
 def insert_audio_sample(project_id: str, sample_id: str, start_ticks: int, target_track_id: str = "") -> str:
     """Insert a local audio sample at exact arrangement ticks onto a compatible target or a fresh audio track."""
-    project = store.get(project_id)
-    result = sample_library.insert_audio_sample(project, sample_id, start_ticks, target_track_id or None)
-    store.save(project)
+    samples = _sample_library()
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = samples.insert_audio_sample(project, sample_id, start_ticks, target_track_id or None)
+        store_obj.save(project)
     notify_web(project)
     return json.dumps(_media_sample_insert_payload(result), ensure_ascii=False)
 
 
 def insert_video_sample(project_id: str, sample_id: str, start_ticks: int) -> str:
     """Insert a local video sample into an empty video lane at exact arrangement ticks."""
-    project = store.get(project_id)
-    result = sample_library.insert_video_sample(project, sample_id, start_ticks)
-    store.save(project)
+    samples = _sample_library()
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = samples.insert_video_sample(project, sample_id, start_ticks)
+        store_obj.save(project)
     notify_web(project)
     return json.dumps(_media_sample_insert_payload(result), ensure_ascii=False)
 
 
 def list_sample_clips(query: str = "") -> str:
     """List/search local editable sample clips. No community catalog or cloud download behavior is implied."""
-    return json.dumps(sample_library.list_samples(query), ensure_ascii=False)
+    return json.dumps(_sample_library().list_samples(query), ensure_ascii=False)
 
 
 def insert_sample_clip(project_id: str, sample_id: str, target_track_id: str, start_ticks: int) -> str:
     """Insert a local editable MIDI/vocal sample clip into a compatible target track at an arrangement tick."""
-    project = store.get(project_id)
-    result = sample_library.insert_sample(project, sample_id, target_track_id, start_ticks)
-    store.save(project)
+    samples = _sample_library()
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = samples.insert_sample(project, sample_id, target_track_id, start_ticks)
+        store_obj.save(project)
     notify_web(project)
     return json.dumps({key: (value.model_dump(mode="json") if hasattr(value, "model_dump") else value) for key, value in result.items() if key != "project"}, ensure_ascii=False)
 
 
 def delete_sample_clip(sample_id: str) -> str:
     """Delete a local sample clip without affecting clips already inserted into projects."""
-    deleted = sample_library.delete_sample(sample_id)
+    deleted = _sample_library().delete_sample(sample_id)
     if deleted:
         notify_sample_library("deleted", sample_id=sample_id)
     return json.dumps({"ok": deleted})
@@ -540,27 +677,27 @@ def delete_sample_clip(sample_id: str) -> str:
 
 def save_project_template(project_id: str, name: str, description: str = "", tags: str = "") -> str:
     """Save a project as a local user-defined song template with independent packaged media assets; not ACE community/cloud template parity."""
-    project = store.get(project_id)
-    result = template_library.save_template(project, name, description, [item.strip() for item in tags.split(",") if item.strip()], voice_profiles=voice_library().list())
+    project = _store().get(project_id)
+    result = _template_library().save_template(project, name, description, [item.strip() for item in tags.split(",") if item.strip()], voice_profiles=voice_library().list())
     notify_template_library("created", result)
     return json.dumps(result, ensure_ascii=False)
 
 
 def list_project_templates(query: str = "") -> str:
     """List/search local user-defined song templates. No community catalog or cloud download behavior is implied."""
-    return json.dumps(template_library.list_templates(query), ensure_ascii=False)
+    return json.dumps(_template_library().list_templates(query), ensure_ascii=False)
 
 
 def instantiate_project_template(template_id: str, title: str | None = None) -> str:
     """Instantiate a local template as a new independent project with copied/remapped assets."""
-    project = template_library.instantiate(template_id, store, title)
+    project = _template_library().instantiate(template_id, _store(), title)
     notify_web(project)
     return json.dumps(project.model_dump(mode="json"), ensure_ascii=False)
 
 
 def delete_project_template(template_id: str) -> str:
     """Delete a local template without deleting already instantiated project assets."""
-    deleted = template_library.delete_template(template_id)
+    deleted = _template_library().delete_template(template_id)
     if deleted:
         notify_template_library("deleted", template_id=template_id)
     return json.dumps({"ok": deleted})
@@ -568,12 +705,12 @@ def delete_project_template(template_id: str) -> str:
 
 def export_project_template(template_id: str, target_path: str) -> str:
     """Export a local template as a portable .openace-template.zip package with validated assets and voice-reference metadata."""
-    return json.dumps(template_library.export_template(template_id, Path(target_path)), ensure_ascii=False)
+    return json.dumps(_template_library().export_template(template_id, Path(target_path)), ensure_ascii=False)
 
 
 def import_project_template(package_path: str) -> str:
     """Validate and import a portable .openace-template.zip package into the local template library."""
-    template = template_library.import_template(Path(package_path))
+    template = _template_library().import_template(Path(package_path))
     notify_template_library("imported", template)
     return json.dumps(template, ensure_ascii=False)
 
@@ -586,91 +723,103 @@ def list_builtin_project_templates() -> str:
 def create_builtin_project_template(template_id: str, title: str | None = None) -> str:
     """Create a normal editable project from an original built-in starter template."""
     project = build_builtin_project_template(template_id, title)
-    store.save(project)
+    _store().save(project)
     notify_web(project)
     return json.dumps(project.model_dump(mode="json"), ensure_ascii=False)
 
 
 def duplicate_project(project_id: str, title: str | None = None) -> str:
-    source = store.get(project_id)
-    duplicate = type(source).model_validate(source.model_dump())
-    duplicate.id = new_id("project")
-    duplicate.title = title or f"{source.title} Copy"
-    duplicate.metadata = dict(source.metadata or {})
-    duplicate.metadata["pinned"] = False
-    store.save(duplicate)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        source = store_obj.get(project_id)
+        duplicate = type(source).model_validate(source.model_dump())
+        duplicate.id = new_id("project")
+        duplicate.title = title or f"{source.title} Copy"
+        duplicate.metadata = dict(source.metadata or {})
+        duplicate.metadata["pinned"] = False
+        store_obj.save(duplicate)
     notify_web(duplicate)
     return dumps(duplicate.model_dump(mode="json"))
 
 
 def organize_project(project_id: str, pinned: bool | None = None, tags: list[str] | None = None, folders: list[str] | None = None) -> str:
-    project = store.get(project_id)
-    metadata = dict(project.metadata or {})
-    if pinned is not None:
-        metadata["pinned"] = bool(pinned)
-    if tags is not None:
-        metadata["tags"] = normalize_project_tags(tags)
-    if folders is not None:
-        metadata["folders"] = normalize_project_folders(folders)
-    project.metadata = metadata
-    project.save(store.path_for(project.id))
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        metadata = dict(project.metadata or {})
+        if pinned is not None:
+            metadata["pinned"] = bool(pinned)
+        if tags is not None:
+            metadata["tags"] = normalize_project_tags(tags)
+        if folders is not None:
+            metadata["folders"] = normalize_project_folders(folders)
+        project.metadata = metadata
+        store_obj.save(project)
     notify_web(project)
     return dumps(project.model_dump(mode="json"))
 
 
 def set_karaoke_style(project_id: str, style: dict) -> str:
     """Validate and merge durable dynamic-lyrics MV style metadata without replacing the project."""
-    project = store.get(project_id)
-    stored_style = patch_project_karaoke_style(project, style)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        stored_style = patch_project_karaoke_style(project, style)
+        store_obj.save(project)
     notify_web(project)
     return dumps({"project": project.id, "karaoke_style": stored_style, "effective_style": karaoke_style_settings(project)})
 
 
 def set_playback_loop(project_id: str, start_ticks: int | None = None, end_ticks: int | None = None, enabled: bool | None = None, clear: bool = False) -> str:
     """Set, toggle, or clear the durable playback loop used by transport and loop-range export."""
-    project = store.get(project_id)
-    loop = patch_playback_loop(project, start_ticks, end_ticks, enabled, clear)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        loop = patch_playback_loop(project, start_ticks, end_ticks, enabled, clear)
+        store_obj.save(project)
     notify_web(project)
     return dumps({"project": project.id, "playback_loop": loop})
 
 
 def delete_project(project_id: str) -> str:
-    if not store.delete(project_id):
-        raise KeyError(f"project not found: {project_id}")
-    template_library.cleanup_instance_assets(project_id)
+    store_obj = _store()
+    templates = _template_library()
+    with _project_mutation_lock(project_id):
+        if not store_obj.delete(project_id):
+            raise KeyError(f"project not found: {project_id}")
+        templates.cleanup_instance_assets(project_id)
     notify_project_deleted(project_id)
     return dumps({"deleted": True, "project_id": project_id})
 
 
 def list_media_files() -> str:
-    return dumps(list_media(DATA / "uploads"))
+    return dumps(list_media(_uploads()))
 
 
 def list_smart_collections() -> str:
     """List persistent user-defined smart media collections and their validated rules."""
-    return dumps(load_smart_collections(DATA / "uploads"))
+    return dumps(load_smart_collections(_uploads()))
 
 
 def save_smart_collection(name: str, rules: list[dict], match: str = "all", collection_id: str | None = None) -> str:
     """Create or update a smart media collection over real media metadata rules."""
-    collection = upsert_smart_collection(DATA / "uploads", {"name": name, "match": match, "rules": rules}, collection_id)
+    collection = upsert_smart_collection(_uploads(), {"name": name, "match": match, "rules": rules}, collection_id)
     notify_media(collection, "smart_collection_updated")
     return dumps(collection)
 
 
 def delete_smart_media_collection(collection_id: str) -> str:
-    collection = delete_smart_collection(DATA / "uploads", collection_id)
+    collection = delete_smart_collection(_uploads(), collection_id)
     notify_media(collection, "smart_collection_deleted")
     return dumps({"deleted": True, "collection": collection})
 
 
 def filter_media_by_smart_collection(collection_id: str) -> str:
-    collection = next((item for item in load_smart_collections(DATA / "uploads") if item.get("id") == collection_id), None)
+    uploads_dir = _uploads()
+    collection = next((item for item in load_smart_collections(uploads_dir) if item.get("id") == collection_id), None)
     if collection is None:
         raise KeyError("smart collection not found")
-    return dumps(filter_media_smart_collection(list_media(DATA / "uploads"), collection))
+    return dumps(filter_media_smart_collection(list_media(uploads_dir), collection))
 
 
 def import_arrangement_files_into_project(project_id: str, paths: list[str], start_ticks: int = 0, split_polyphony: bool = False) -> str:
@@ -682,7 +831,8 @@ def import_arrangement_files_into_project(project_id: str, paths: list[str], sta
     at start_ticks. Exact occupied-lane multi-file reuse/insertion remains undocumented and is
     therefore not claimed.
     """
-    project = store.get(project_id)
+    store_obj = _store()
+    uploads_dir = _uploads()
     score_suffixes = {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}
     audio_suffixes = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
     local_paths = [Path(raw) for raw in paths]
@@ -709,15 +859,17 @@ def import_arrangement_files_into_project(project_id: str, paths: list[str], sta
             items.append(None)
     copied = []
     try:
-        copied = copy_audio_imports_to_uploads(audio_sources, DATA / "uploads")
+        copied = copy_audio_imports_to_uploads(audio_sources, uploads_dir)
         for position, audio_item in zip(audio_positions, copied, strict=False):
             items[position] = ("audio", audio_item, audio_item[1])
-        result = place_imported_mixed_file_batch(project, [item for item in items if item is not None], start_ticks)
+        with _project_mutation_lock(project_id):
+            project = store_obj.get(project_id)
+            result = place_imported_mixed_file_batch(project, [item for item in items if item is not None], start_ticks)
+            store_obj.save(project)
     except Exception:
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
         raise
-    store.save(project)
     notify_web(project)
     for destination, _ in copied:
         notify_media(core_media_entry(destination), "created")
@@ -745,7 +897,8 @@ def import_audio_files_into_project(project_id: str, paths: list[str], start_tic
     the actual arrangement position through the destination tempo map, and placed
     atomically. Exact occupied-lane multi-file reuse/insertion remains undocumented.
     """
-    project = store.get(project_id)
+    store_obj = _store()
+    uploads_dir = _uploads()
     sources = []
     for raw in paths:
         path = Path(raw)
@@ -754,13 +907,15 @@ def import_audio_files_into_project(project_id: str, paths: list[str], start_tic
         sources.append((path, path.name))
     copied = []
     try:
-        copied = copy_audio_imports_to_uploads(sources, DATA / "uploads")
-        result = place_imported_audio_file_batch(project, copied, track_id or None, start_ticks)
+        copied = copy_audio_imports_to_uploads(sources, uploads_dir)
+        with _project_mutation_lock(project_id):
+            project = store_obj.get(project_id)
+            result = place_imported_audio_file_batch(project, copied, track_id or None, start_ticks)
+            store_obj.save(project)
     except Exception:
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
         raise
-    store.save(project)
     notify_web(project)
     for destination, _ in copied:
         notify_media(core_media_entry(destination), "created")
@@ -773,28 +928,31 @@ def import_audio_files_into_project(project_id: str, paths: list[str], start_tic
 
 
 def place_media(project_id: str, media_name: str, start_ticks: int = 0, track_id: str | None = None) -> str:
-    project = store.get(project_id)
-    track, clip = place_media_clip(store, project, DATA / "uploads", media_name, start_ticks, track_id)
+    store_obj = _store()
+    uploads_dir = _uploads()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track, clip = place_media_clip(store_obj, project, uploads_dir, media_name, start_ticks, track_id)
     notify_web(project)
     return dumps({"track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")})
 
 
 def update_media_organization(media_name: str, tags: list[str] | None = None, folders: list[str] | None = None, display_name: str | None = None) -> str:
     """Patch durable media-bin display alias/tags/folders, preserving omitted fields and clearing explicitly empty lists."""
-    entry = update_media_organization_entry(DATA / "uploads", media_name, tags, folders, display_name)
+    entry = update_media_organization_entry(_uploads(), media_name, tags, folders, display_name)
     notify_media(entry, "updated")
     return dumps(entry)
 
 
 def rename_media(media_name: str, display_name: str = "") -> str:
     """Set or clear a stable media-bin display alias without renaming the source audio file."""
-    entry = rename_media_entry(DATA / "uploads", media_name, display_name)
+    entry = rename_media_entry(_uploads(), media_name, display_name)
     notify_media(entry, "updated")
     return dumps(entry)
 
 
 def delete_media(media_name: str) -> str:
-    entry = delete_media_file(store, DATA / "uploads", media_name)
+    entry = delete_media_file(_store(), _uploads(), media_name)
     notify_media(entry, "deleted")
     return dumps({"deleted": True, "media": entry})
 
@@ -810,142 +968,168 @@ def list_ai_instruments() -> str:
 
 def create_ai_instrument(project_id: str, instrument_name: str, name: str = "") -> str:
     """Create an AI instrument track using the explicit open MIDI-DDSP backend (not ACE proprietary parity)."""
-    project = store.get(project_id)
-    track = create_ai_instrument_track(project, instrument_name, name or None)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = create_ai_instrument_track(project, instrument_name, name or None)
+        store_obj.save(project)
     notify_web(project)
     return dumps(track.model_dump(mode="json"))
 
 
 def add_track(project_id: str, name: str, language: str = "zh", track_type: str = "vocal") -> str:
-    project = store.get(project_id)
     try:
         typed = TrackType(str(track_type or "vocal"))
     except ValueError as exc:
         choices = ", ".join(item.value for item in TrackType)
         raise ValueError(f"unsupported track type '{track_type}'; choose one of: {choices}") from exc
-    track = project.add_track(Track(name=name, type=typed, language=language))
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = project.add_track(Track(name=name, type=typed, language=language))
+        store_obj.save(project)
     notify_web(project)
     return dumps(track.model_dump(mode="json"))
 
 
 def update_track(project_id: str, track_id: str, patch: dict) -> str:
     """Update validated track metadata/mixer fields such as name, color, language, mute/solo, volume/pan, MIDI channel/program, or OpenUtau host mapping."""
-    project = store.get(project_id)
-    track = editing.update_track(project, track_id, patch)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = editing.update_track(project, track_id, patch)
+        save_and_notify(project)
     return dumps(track.model_dump(mode="json"))
 
 
 def create_bus(project_id: str, name: str = "", color: str = "") -> str:
     """Create a validated mixer bus with an optional display name and #RRGGBB color."""
-    project = store.get(project_id)
-    bus = editing.create_bus(project, name or None, color or None)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        bus = editing.create_bus(project, name or None, color or None)
+        save_and_notify(project)
     return dumps(bus.model_dump(mode="json"))
 
 
 def update_bus(project_id: str, bus_id: str, patch: dict) -> str:
     """Atomically patch validated mixer-bus name/color/mute/volume/pan/output/sends fields."""
-    project = store.get(project_id)
-    bus = editing.update_bus(project, bus_id, patch)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        bus = editing.update_bus(project, bus_id, patch)
+        save_and_notify(project)
     return dumps(bus.model_dump(mode="json"))
 
 
 def delete_bus(project_id: str, bus_id: str) -> str:
     """Delete a mixer bus and clean direct-output/send references in the returned project."""
-    project = store.get(project_id)
-    editing.delete_bus(project, bus_id)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        editing.delete_bus(project, bus_id)
+        save_and_notify(project)
     return dumps({"deleted": True, "bus": bus_id, "project": project.model_dump(mode="json")})
 
 
 def add_effect(project_id: str, target: str = "master", kind: str = "eq3") -> str:
     """Append a built-in insert to a track/bus id or the master chain (target='master')."""
-    project = store.get(project_id)
-    effect = editing.add_effect(project, kind, None if target == "master" else target)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        effect = editing.add_effect(project, kind, None if target == "master" else target)
+        save_and_notify(project)
     return dumps(effect.model_dump(mode="json"))
 
 
 def update_effect(project_id: str, target: str, effect_id: str, patch: dict) -> str:
     """Patch insert settings, active/bypass state, or reorder_index on a track/bus/master chain."""
-    project = store.get(project_id)
-    effect = editing.update_effect(project, effect_id, patch, None if target == "master" else target)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        effect = editing.update_effect(project, effect_id, patch, None if target == "master" else target)
+        save_and_notify(project)
     return dumps(effect.model_dump(mode="json"))
 
 
 def delete_effect(project_id: str, target: str, effect_id: str) -> str:
     """Delete an insert effect from a track/bus id or the master chain (target='master')."""
-    project = store.get(project_id)
-    editing.delete_effect(project, effect_id, None if target == "master" else target)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        editing.delete_effect(project, effect_id, None if target == "master" else target)
+        save_and_notify(project)
     return dumps({"deleted": True, "effect": effect_id})
 
 
 def list_fx_library() -> str:
     """List built-in insert metadata, persisted likes/recent usage, premade OpenACE chains, and user-saved FX-chain presets."""
-    return dumps(library_payload(library_root(DATA)))
+    return dumps(library_payload(library_root(_data_dir())))
 
 
 def like_fx(effect_type: str, liked: bool = True) -> str:
     """Persistently like or unlike a built-in insert in the local shared FX library."""
-    set_effect_like(library_root(DATA), effect_type, liked)
+    fx_root = library_root(_data_dir())
+    set_effect_like(fx_root, effect_type, liked)
     notify_fx_library("like_updated", effect_type=effect_type)
-    return dumps(library_payload(library_root(DATA)))
+    return dumps(library_payload(fx_root))
 
 
 def save_fx_chain(project_id: str, target: str, name: str, effect_ids: list[str] | None = None) -> str:
     """Save selected ordered effects (or the whole target chain when effect_ids is omitted) as a local user FX-chain preset shared across projects."""
-    project = store.get(project_id)
+    project = _store().get(project_id)
     chain = chain_for_target(project, None if target == "master" else target)
     if effect_ids:
         wanted = set(effect_ids)
         chain = [effect for effect in chain if effect.id in wanted]
-    preset = save_user_chain(library_root(DATA), name, [effect.model_dump(mode="json") for effect in chain])
+    preset = save_user_chain(library_root(_data_dir()), name, [effect.model_dump(mode="json") for effect in chain])
     notify_fx_library("chain_created", chain=preset)
     return dumps(preset)
 
 
 def apply_fx_chain(project_id: str, target: str, chain_id: str) -> str:
     """Append a deep copy of a premade/user FX-chain preset with fresh effect ids to a track or master chain."""
-    project = store.get(project_id)
-    additions = apply_chain_to_project(project, None if target == "master" else target, chain_id, library_root(DATA))
-    save_and_notify(project)
+    store_obj = _store()
+    fx_root = library_root(_data_dir())
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        additions = apply_chain_to_project(project, None if target == "master" else target, chain_id, fx_root)
+        save_and_notify(project)
     return dumps({"effects": [effect.model_dump(mode="json") for effect in additions]})
 
 
 def rename_fx_chain(chain_id: str, name: str) -> str:
     """Rename a user-saved FX-chain preset."""
-    chain = rename_user_chain(library_root(DATA), chain_id, name)
+    chain = rename_user_chain(library_root(_data_dir()), chain_id, name)
     notify_fx_library("chain_renamed", chain=chain)
     return dumps(chain)
 
 
 def delete_fx_chain(chain_id: str) -> str:
     """Delete a user-saved FX-chain preset without touching projects that already applied it."""
-    delete_user_chain(library_root(DATA), chain_id)
+    delete_user_chain(library_root(_data_dir()), chain_id)
     notify_fx_library("chain_deleted", chain_id=chain_id)
     return dumps({"deleted": True, "chain": chain_id})
 
 
 def configure_chord_track_tool(project_id: str, visible: bool | None = None, mute: bool | None = None, volume: float | None = None) -> str:
     """Configure the global Chord Track visibility, mute state, and volume."""
-    project = store.get(project_id)
-    state = configure_chord_track(project, visible, mute, volume)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        state = configure_chord_track(project, visible, mute, volume)
+        store_obj.save(project)
     notify_web(project)
     return dumps(state.model_dump(mode="json"))
 
 
 def create_chord_clip(project_id: str, start_ticks: int = 0) -> str:
     """Create an ACE-style chord clip prefilled with four bounded default progression chords."""
-    project = store.get(project_id)
-    clip = create_default_chord_clip(project, start_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        clip = create_default_chord_clip(project, start_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps(clip.model_dump(mode="json"))
 
@@ -955,47 +1139,53 @@ def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: st
 
     operation is one of insert, update, resize-chord, resize-clip, loops, move, duplicate, or delete-clip.
     """
-    project = store.get(project_id)
-    if operation == "insert":
-        result = insert_chord_after(project, clip_id, after_chord_id or None)
-    elif operation == "update":
-        result = update_chord_event(project, clip_id, chord_id, root, quality, bass_pc if bass_pc is not None else ...)
-    elif operation == "resize-chord":
-        result = resize_chord_event(project, clip_id, chord_id, duration_ticks)
-    elif operation == "resize-clip":
-        result = resize_chord_clip(project, clip_id, duration_ticks)
-    elif operation == "loops":
-        result = set_chord_clip_loops(project, clip_id, loop_count)
-    elif operation == "move":
-        result = move_chord_clip(project, clip_id, start_ticks)
-    elif operation == "duplicate":
-        result = duplicate_chord_clip(project, clip_id, start_ticks or None)
-    elif operation == "delete-clip":
-        deleted = delete_chord_clip(project, clip_id)
-        store.save(project)
-        notify_web(project)
-        return dumps({"deleted": deleted})
-    else:
-        raise ValueError(f"unsupported chord operation: {operation}")
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        if operation == "insert":
+            result = insert_chord_after(project, clip_id, after_chord_id or None)
+        elif operation == "update":
+            result = update_chord_event(project, clip_id, chord_id, root, quality, bass_pc if bass_pc is not None else ...)
+        elif operation == "resize-chord":
+            result = resize_chord_event(project, clip_id, chord_id, duration_ticks)
+        elif operation == "resize-clip":
+            result = resize_chord_clip(project, clip_id, duration_ticks)
+        elif operation == "loops":
+            result = set_chord_clip_loops(project, clip_id, loop_count)
+        elif operation == "move":
+            result = move_chord_clip(project, clip_id, start_ticks)
+        elif operation == "duplicate":
+            result = duplicate_chord_clip(project, clip_id, start_ticks or None)
+        elif operation == "delete-clip":
+            deleted = delete_chord_clip(project, clip_id)
+            store_obj.save(project)
+            notify_web(project)
+            return dumps({"deleted": deleted})
+        else:
+            raise ValueError(f"unsupported chord operation: {operation}")
+        store_obj.save(project)
     notify_web(project)
     return dumps(result.model_dump(mode="json"))
 
 
 def create_midi_track_tool(project_id: str, name: str = "MIDI Track") -> str:
     """Create a non-source General MIDI track for clip-based polyphonic MIDI editing."""
-    project = store.get(project_id)
-    track = create_midi_track(project, name)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = create_midi_track(project, name)
+        store_obj.save(project)
     notify_web(project)
     return dumps(track.model_dump(mode="json"))
 
 
 def create_midi_clip_tool(project_id: str, track_id: str, start_ticks: int = 0, duration_ticks: int = 0, name: str = "MIDI Clip") -> str:
     """Create a General MIDI clip on a non-source MIDI track."""
-    project = store.get(project_id)
-    clip = create_midi_clip(project, track_id, start_ticks, duration_ticks or None, name)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        clip = create_midi_clip(project, track_id, start_ticks, duration_ticks or None, name)
+        store_obj.save(project)
     notify_web(project)
     return dumps(clip.model_dump(mode="json"))
 
@@ -1006,39 +1196,41 @@ def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: dict | 
     operation is one of update, notes, controllers, split, duplicate, paste, move, or delete. Notes are clip-local and may overlap
     polyphonically; they intentionally do not carry lyrics/phonemes.
     """
-    project = store.get(project_id)
-    if operation == "update":
-        result = update_midi_clip(project, clip_id, patch or {})
-    elif operation == "notes":
-        result = replace_midi_clip_notes(project, clip_id, notes or [])
-    elif operation == "controllers":
-        result = replace_midi_clip_controller_curve(project, clip_id, controller, points or [])
-    elif operation == "split":
-        split_ticks = int((patch or {}).get("split_ticks", 0))
-        first, second = split_midi_clip(project, clip_id, split_ticks)
-        store.save(project)
-        notify_web(project)
-        return dumps({"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")})
-    elif operation == "duplicate":
-        result = duplicate_midi_clip(project, clip_id)
-    elif operation == "paste":
-        clip, type_conversion = paste_midi_clip(project, clip_id, target_track_id, start_ticks)
-        store.save(project)
-        notify_web(project)
-        return dumps({"clip": clip.model_dump(mode="json"), "type_conversion": type_conversion})
-    elif operation == "move":
-        clip, type_conversion = move_midi_clip(project, clip_id, target_track_id, start_ticks)
-        store.save(project)
-        notify_web(project)
-        return dumps({"clip": clip.model_dump(mode="json"), "type_conversion": type_conversion})
-    elif operation == "delete":
-        deleted = delete_midi_clip(project, clip_id)
-        store.save(project)
-        notify_web(project)
-        return dumps({"deleted": deleted})
-    else:
-        raise ValueError(f"unsupported MIDI clip operation: {operation}")
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        if operation == "update":
+            result = update_midi_clip(project, clip_id, patch or {})
+        elif operation == "notes":
+            result = replace_midi_clip_notes(project, clip_id, notes or [])
+        elif operation == "controllers":
+            result = replace_midi_clip_controller_curve(project, clip_id, controller, points or [])
+        elif operation == "split":
+            split_ticks = int((patch or {}).get("split_ticks", 0))
+            first, second = split_midi_clip(project, clip_id, split_ticks)
+            store_obj.save(project)
+            notify_web(project)
+            return dumps({"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")})
+        elif operation == "duplicate":
+            result = duplicate_midi_clip(project, clip_id)
+        elif operation == "paste":
+            clip, type_conversion = paste_midi_clip(project, clip_id, target_track_id, start_ticks)
+            store_obj.save(project)
+            notify_web(project)
+            return dumps({"clip": clip.model_dump(mode="json"), "type_conversion": type_conversion})
+        elif operation == "move":
+            clip, type_conversion = move_midi_clip(project, clip_id, target_track_id, start_ticks)
+            store_obj.save(project)
+            notify_web(project)
+            return dumps({"clip": clip.model_dump(mode="json"), "type_conversion": type_conversion})
+        elif operation == "delete":
+            deleted = delete_midi_clip(project, clip_id)
+            store_obj.save(project)
+            notify_web(project)
+            return dumps({"deleted": deleted})
+        else:
+            raise ValueError(f"unsupported MIDI clip operation: {operation}")
+        store_obj.save(project)
     notify_web(project)
     return dumps(result.model_dump(mode="json"))
 
@@ -1049,10 +1241,12 @@ def import_midi_clips_tool(project_id: str, path: str, track_id: str = "", start
     Without track_id, one new MIDI track is created per source track; with track_id,
     source clips merge onto that MIDI/AI-instrument track. Destination tempo remains authoritative.
     """
-    project = store.get(project_id)
     imported = import_midi(Path(path), title=Path(path).stem, general_midi=True)
-    result = place_imported_midi_project(project, imported, track_id or None, start_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = place_imported_midi_project(project, imported, track_id or None, start_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps({
         "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
@@ -1069,10 +1263,12 @@ def import_vocal_midi_into_project(project_id: str, path: str, track_id: str = "
     monophonic melody tracks using OpenACE's documented lowest-free chronological lane
     interpretation. File tick zero maps to start_ticks and destination tempo remains authoritative.
     """
-    project = store.get(project_id)
     imported = import_midi(Path(path), title=Path(path).stem, split_polyphony=split_polyphony)
-    result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps({
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
@@ -1097,10 +1293,12 @@ def import_musicxml_into_project(project_id: str, path: str, track_id: str = "",
     instrumental_parts_imported counts source instrumental parts, while
     instrumental_tracks_imported counts touched destination tracks after any merge.
     """
-    project = store.get(project_id)
     imported = import_musicxml(Path(path), title=Path(path).stem, lyric_verse=lyric_verse or None)
-    result = place_imported_musicxml_project(project, imported, track_id or None, start_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = place_imported_musicxml_project(project, imported, track_id or None, start_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps({
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
@@ -1127,55 +1325,59 @@ def edit_instrument_unison(project_id: str, operation: str, track_id: str, enabl
     independently synthesized open MIDI-DDSP instruments; Offset/Spread use explicit
     bounded OpenACE approximations because ACE internals/ranges are undocumented.
     """
-    project = store.get(project_id)
-    if operation == "configure":
-        result = configure_instrument_unison(project, track_id, enabled, offset_ms, spread)
-    elif operation == "add":
-        result = add_instrument_unison_layer(project, track_id, instrument_name or None, gain)
-    elif operation == "update":
-        result = update_instrument_unison_layer(project, track_id, layer_id, patch or {})
-    elif operation == "duplicate":
-        result = duplicate_instrument_unison_layer(project, track_id, layer_id)
-    elif operation == "delete":
-        delete_instrument_unison_layer(project, track_id, layer_id)
-        result = {"deleted": True, "layer_id": layer_id}
-    elif operation == "reorder":
-        reorder_instrument_unison_layer(project, track_id, layer_id, direction)
-        result = {"reordered": True, "layer_id": layer_id}
-    else:
-        raise ValueError(f"unsupported instrument unison operation: {operation}")
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        if operation == "configure":
+            result = configure_instrument_unison(project, track_id, enabled, offset_ms, spread)
+        elif operation == "add":
+            result = add_instrument_unison_layer(project, track_id, instrument_name or None, gain)
+        elif operation == "update":
+            result = update_instrument_unison_layer(project, track_id, layer_id, patch or {})
+        elif operation == "duplicate":
+            result = duplicate_instrument_unison_layer(project, track_id, layer_id)
+        elif operation == "delete":
+            delete_instrument_unison_layer(project, track_id, layer_id)
+            result = {"deleted": True, "layer_id": layer_id}
+        elif operation == "reorder":
+            reorder_instrument_unison_layer(project, track_id, layer_id, direction)
+            result = {"reordered": True, "layer_id": layer_id}
+        else:
+            raise ValueError(f"unsupported instrument unison operation: {operation}")
+        store_obj.save(project)
     notify_web(project)
     return dumps(result if isinstance(result, dict) else result.model_dump(mode="json"))
 
 
 def edit_video_track(project_id: str, operation: str, visible: bool | None = None, mute: bool | None = None, solo: bool | None = None, volume: float | None = None, path: str = "", start_ticks: int = 0, patch_json: str = "{}", scale: float | None = None, offset_x: float | None = None, offset_y: float | None = None, fade_in_ms: int | None = None, fade_out_ms: int | None = None) -> str:
     """Atomically configure/import/replace/update/detach/reattach the single documented global Video Track segment."""
-    project = store.get(project_id)
-    uploads = DATA / "uploads"
-    if operation == "configure":
-        result = configure_video_track(project, visible, mute, solo, volume).model_dump(mode="json")
-    elif operation == "import":
-        result = import_video_clip(project, Path(path), uploads, start_ticks).model_dump(mode="json")
-    elif operation == "replace":
-        result = replace_video_clip(project, Path(path), uploads).model_dump(mode="json")
-    elif operation == "update":
-        patch = json.loads(patch_json)
-        patch.update({key: value for key, value in {
-            "scale": scale,
-            "offset_x": offset_x,
-            "offset_y": offset_y,
-            "fade_in_ms": fade_in_ms,
-            "fade_out_ms": fade_out_ms,
-        }.items() if value is not None})
-        result = update_video_clip(project, patch).model_dump(mode="json")
-    elif operation == "detach-audio":
-        result = detach_video_audio(project, uploads).model_dump(mode="json")
-    elif operation == "reattach-audio":
-        result = reattach_video_audio(project).model_dump(mode="json")
-    else:
-        raise ValueError(f"unsupported video operation: {operation}")
-    save_and_notify(project)
+    store_obj = _store()
+    uploads = _uploads()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        if operation == "configure":
+            result = configure_video_track(project, visible, mute, solo, volume).model_dump(mode="json")
+        elif operation == "import":
+            result = import_video_clip(project, Path(path), uploads, start_ticks).model_dump(mode="json")
+        elif operation == "replace":
+            result = replace_video_clip(project, Path(path), uploads).model_dump(mode="json")
+        elif operation == "update":
+            patch = json.loads(patch_json)
+            patch.update({key: value for key, value in {
+                "scale": scale,
+                "offset_x": offset_x,
+                "offset_y": offset_y,
+                "fade_in_ms": fade_in_ms,
+                "fade_out_ms": fade_out_ms,
+            }.items() if value is not None})
+            result = update_video_clip(project, patch).model_dump(mode="json")
+        elif operation == "detach-audio":
+            result = detach_video_audio(project, uploads).model_dump(mode="json")
+        elif operation == "reattach-audio":
+            result = reattach_video_audio(project).model_dump(mode="json")
+        else:
+            raise ValueError(f"unsupported video operation: {operation}")
+        save_and_notify(project)
     return dumps(result)
 
 
@@ -1215,13 +1417,15 @@ def add_external_plugin_effect(project_id: str, plugin_path: str, owner: str = "
     from bdf_studio.core.editing import add_external_plugin_effect as add_plugin_effect
     from bdf_studio.engines.plugins import inspect_plugin_isolated
 
-    project = store.get(project_id)
-    owner_ref = _external_plugin_owner_ref(project, owner, owner_id)
+    store_obj = _store()
+    snapshot = store_obj.get(project_id)
+    _external_plugin_owner_ref(snapshot, owner, owner_id)
     descriptor = inspect_plugin_isolated(plugin_path, plugin_name=plugin_name or None)
-    project = store.get(project_id)
-    owner_ref = _external_plugin_owner_ref(project, owner, owner_id)
-    result = add_plugin_effect(project, descriptor, owner_ref).model_dump(mode="json")
-    save_and_notify(project)
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        owner_ref = _external_plugin_owner_ref(project, owner, owner_id)
+        result = add_plugin_effect(project, descriptor, owner_ref).model_dump(mode="json")
+        save_and_notify(project)
     return dumps(result)
 
 
@@ -1235,47 +1439,55 @@ def set_external_plugin_parameter(project_id: str, effect_id: str, name: str, va
         value = value_json
     if not isinstance(value, (bool, int, float, str)):
         raise ValueError("plugin parameter value must be a boolean, number, or string")
-    project = store.get(project_id)
-    _owner_kind, owner_ref, _effect = locate_effect(project, effect_id)
-    result = update_effect(project, effect_id, {"plugin_parameters": {str(name): value}}, owner_ref).model_dump(mode="json")
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        _owner_kind, owner_ref, _effect = locate_effect(project, effect_id)
+        result = update_effect(project, effect_id, {"plugin_parameters": {str(name): value}}, owner_ref).model_dump(mode="json")
+        save_and_notify(project)
     return dumps(result)
 
 
 def configure_vocal_unison(project_id: str, track_id: str, enabled: bool | None = None, offset_ms: float | None = None, spread: float | None = None) -> str:
     """Configure documented vocal Unison state; Offset/Spread are OpenACE bounded approximations because ACE exact internals are undocumented."""
-    project = store.get(project_id)
-    track = configure_unison(project, track_id, enabled, offset_ms, spread)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = configure_unison(project, track_id, enabled, offset_ms, spread)
+        save_and_notify(project)
     return dumps(track.model_dump(mode="json"))
 
 
 def edit_vocal_unison(project_id: str, track_id: str, operation: str, unison_voice_id: str = "", voice_id: str = "zero-shot-reference", reference_voice_path: str | None = None, gain: float = 1.0, patch_json: str = "{}", direction: int = 1) -> str:
     """Atomically add/update/delete/reorder vocal Unison voice layers."""
-    project = store.get(project_id)
-    if operation == "add":
-        result = add_unison_voice(project, track_id, voice_id, reference_voice_path, gain).model_dump(mode="json")
-    elif operation == "update":
-        result = update_unison_voice(project, track_id, unison_voice_id, json.loads(patch_json)).model_dump(mode="json")
-    elif operation == "duplicate":
-        result = duplicate_unison_voice(project, track_id, unison_voice_id).model_dump(mode="json")
-    elif operation == "delete":
-        delete_unison_voice(project, track_id, unison_voice_id)
-        result = {"deleted": True, "unison_voice_id": unison_voice_id}
-    elif operation == "reorder":
-        reorder_unison_voice(project, track_id, unison_voice_id, direction)
-        result = {"reordered": True, "unison_voice_id": unison_voice_id}
-    else:
-        raise ValueError(f"unsupported unison operation: {operation}")
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        if operation == "add":
+            result = add_unison_voice(project, track_id, voice_id, reference_voice_path, gain).model_dump(mode="json")
+        elif operation == "update":
+            result = update_unison_voice(project, track_id, unison_voice_id, json.loads(patch_json)).model_dump(mode="json")
+        elif operation == "duplicate":
+            result = duplicate_unison_voice(project, track_id, unison_voice_id).model_dump(mode="json")
+        elif operation == "delete":
+            delete_unison_voice(project, track_id, unison_voice_id)
+            result = {"deleted": True, "unison_voice_id": unison_voice_id}
+        elif operation == "reorder":
+            reorder_unison_voice(project, track_id, unison_voice_id, direction)
+            result = {"reordered": True, "unison_voice_id": unison_voice_id}
+        else:
+            raise ValueError(f"unsupported unison operation: {operation}")
+        save_and_notify(project)
     return dumps(result)
 
 
 def create_vocal_doubles(project_id: str, track_id: str, count: int = 2, similarity: float = 87.5, randomize_user_pitch: bool = False, seed: int | None = None) -> str:
     """Create deterministic editable vocal-double tracks with documented similarity/pitch humanization; exact ACE count/pan/random distribution is undocumented, so this is a bounded OpenACE interpretation."""
-    project = store.get(project_id)
-    tracks = editing.create_vocal_doubles(project, track_id, count, similarity, randomize_user_pitch, seed)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        tracks = editing.create_vocal_doubles(project, track_id, count, similarity, randomize_user_pitch, seed)
+        save_and_notify(project)
     return dumps({"tracks": [track.model_dump(mode="json") for track in tracks]})
 
 
@@ -1286,9 +1498,11 @@ def list_harmony_modes() -> str:
 
 def create_harmony(project_id: str, track_id: str, mode: str, delay_ticks: int = 0, volume: float = 0.65, scale_root: int = 0, scale_type: str = "major", name: str | None = None) -> str:
     """Create one deterministic editable harmony vocal track using chord-scale context or the explicit fallback scale."""
-    project = store.get(project_id)
-    track = create_harmony_track(project, track_id, mode, delay_ticks, volume, scale_root, scale_type, name)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = create_harmony_track(project, track_id, mode, delay_ticks, volume, scale_root, scale_type, name)
+        save_and_notify(project)
     return dumps({"tracks": [track.model_dump(mode="json")]})
 
 
@@ -1299,118 +1513,141 @@ def list_pronunciation_candidates(lyric: str, language: str) -> str:
 
 def apply_note_pronunciation(project_id: str, track_id: str, note_id: str, syllable: str) -> str:
     """Apply a dictionary-attested syllable-level Mandarin/Cantonese pronunciation override."""
-    project = store.get(project_id)
-    note = apply_pronunciation_override(project, track_id, note_id, syllable)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        note = apply_pronunciation_override(project, track_id, note_id, syllable)
+        save_and_notify(project)
     return dumps(pronunciation_payload(note))
 
 
 def apply_manual_phonemes(project_id: str, track_id: str, note_id: str, symbols: list[str]) -> str:
     """Apply arbitrary validated manual phoneme symbols timed against the exact project note duration."""
-    project = store.get(project_id)
-    note = apply_manual_phoneme_override(project, track_id, note_id, symbols)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        note = apply_manual_phoneme_override(project, track_id, note_id, symbols)
+        store_obj.save(project)
     notify_web(project)
     return dumps({"note": note.model_dump(mode="json")})
 
 
 def reset_note_pronunciation(project_id: str, track_id: str, note_id: str) -> str:
     """Clear a note's manual pronunciation override so automatic lyric tokenization is used."""
-    project = store.get(project_id)
-    note = reset_pronunciation_override(project, track_id, note_id)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        note = reset_pronunciation_override(project, track_id, note_id)
+        save_and_notify(project)
     return dumps(pronunciation_payload(note))
 
 
 def duplicate_track(project_id: str, track_id: str, name: str | None = None) -> str:
     """Duplicate a track with fresh note/clip/breath ids; source media paths are shared but render provenance is not faked."""
-    project = store.get(project_id)
-    track = editing.duplicate_track(project, track_id, name)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = editing.duplicate_track(project, track_id, name)
+        save_and_notify(project)
     return dumps(track.model_dump(mode="json"))
 
 
 def delete_track(project_id: str, track_id: str) -> str:
     """Delete a track object without deleting underlying media/render files."""
-    project = store.get(project_id)
-    editing.delete_track(project, track_id)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        editing.delete_track(project, track_id)
+        save_and_notify(project)
     return dumps({"deleted": True, "track_id": track_id})
 
 
 def reorder_track(project_id: str, track_id: str, index: int) -> str:
     """Move a track to an exact zero-based arrangement index."""
-    project = store.get(project_id)
-    track = editing.reorder_track(project, track_id, index)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = editing.reorder_track(project, track_id, index)
+        save_and_notify(project)
     return dumps({"track": track.model_dump(mode="json"), "order": [item.id for item in project.tracks]})
 
 
 def add_note(project_id: str, track_id: str, start_ticks: int, duration_ticks: int, pitch: int, lyric: str, velocity: int = 90) -> str:
-    project = store.get(project_id)
-    track = project.track(track_id)
-    note = track.add_note(Note(start_ticks=start_ticks, duration_ticks=duration_ticks, pitch=pitch, lyric=lyric, velocity=velocity))
-    ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
-    validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = project.track(track_id)
+        note = track.add_note(Note(start_ticks=start_ticks, duration_ticks=duration_ticks, pitch=pitch, lyric=lyric, velocity=velocity))
+        ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
+        validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
+        store_obj.save(project)
     notify_web(project)
     return dumps(note.model_dump(mode="json"))
 
 
 def validate_project(project_id: str) -> str:
     """Validate/prepare project note phonemes and return per-track note/absolute-anchor counts."""
-    project = store.get(project_id)
-    result, changed = editing.validate_project_summary(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result, changed = editing.validate_project_summary(project)
+        if changed:
+            store_obj.save(project)
     if changed:
-        store.save(project)
         notify_web(project)
     return dumps(result)
 
 
 def transpose_track(project_id: str, track_id: str, semitones: int) -> str:
-    project = store.get(project_id)
-    track = project.track(track_id)
-    mapping = transpose_notes_preserve_intervals(track.notes, semitones)
-    lookup = dict(mapping)
-    for note in track.notes:
-        note.pitch = lookup[note.id]
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = project.track(track_id)
+        mapping = transpose_notes_preserve_intervals(track.notes, semitones)
+        lookup = dict(mapping)
+        for note in track.notes:
+            note.pitch = lookup[note.id]
+        store_obj.save(project)
     notify_web(project)
     return dumps({"updated": len(mapping), "intervals": "preserved"})
 
 
 async def render_vocal(project_id: str, track_id: str) -> str:
-    job = render_service.create_job(project_id, RenderMode.SVS_SCORE, track_id)
-    result = await render_service.run_vocal_render(job.id)
-    notify_web(store.get(project_id))
+    service = _render_service()
+    job = service.create_job(project_id, RenderMode.SVS_SCORE, track_id)
+    result = await _await_mcp_render(service.run_vocal_render(job.id), job)
+    notify_web(_store().get(project_id))
     return dumps(await render_job_payload(result))
 
 
 def get_rendered_f0(project_id: str, track_id: str) -> str:
     """Read measured F0 for a fresh assembled vocal render or independent clip mix without mutating project state."""
-    project = store.get(project_id)
+    project = _store().get(project_id)
     track = project.track(track_id)
-    return dumps(rendered_f0_payload(project, track, render_service.render_root / project_id / "vocal_independent_mixes"))
+    return dumps(rendered_f0_payload(project, track, _render_service().render_root / project_id / "vocal_independent_mixes"))
 
 
 async def vocal2bgm(project_id: str, source_audio: str = "", caption: str = "professional instrumental accompaniment", track_id: str = "", clip_id: str = "", music_track_classes: list[str] | None = None) -> str:
-    job = render_service.create_job(project_id, RenderMode.VOCAL2BGM, track_id or None, source_audio=source_audio or None, caption=caption, clip_id=clip_id or None, music_track_classes=music_track_classes)
-    result = await render_service.run_music_generation(job.id, source_audio, caption)
-    notify_web(store.get(project_id))
+    service = _render_service()
+    job = service.create_job(project_id, RenderMode.VOCAL2BGM, track_id or None, source_audio=source_audio or None, caption=caption, clip_id=clip_id or None, music_track_classes=music_track_classes)
+    result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, caption), job)
+    notify_web(_store().get(project_id))
     return dumps(result.model_dump(mode="json"))
 
 
 async def instrument_layer(project_id: str, music_track: str, source_audio: str = "", caption: str = "musically coherent instrument layer", track_id: str = "", clip_id: str = "", start_s: float | None = None, end_s: float | None = None, lyrics: str = "") -> str:
     """Generate one isolated ACE-Step lego layer, optionally anchored to an arrangement time selection; vocals/backing_vocals require lyrics."""
-    job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, track_id or None, source_audio=source_audio or None, caption=caption, lyrics=lyrics, start_s=start_s, end_s=end_s, clip_id=clip_id or None, music_track=music_track)
-    result = await render_service.run_music_generation(job.id, source_audio, caption)
-    notify_web(store.get(project_id))
+    service = _render_service()
+    job = service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, track_id or None, source_audio=source_audio or None, caption=caption, lyrics=lyrics, start_s=start_s, end_s=end_s, clip_id=clip_id or None, music_track=music_track)
+    result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, caption), job)
+    notify_web(_store().get(project_id))
     return dumps(result.model_dump(mode="json"))
 
 
 async def add_layer_candidates(project_id: str, layer_type: str, caption: str, start_s: float, end_s: float, use_full_project_context: bool = False, candidate_count: int = 1, lyrics: str = "", custom_instrument: str = "") -> str:
     """Generate one or more durable uncommitted Add a Layer candidates from project master context."""
-    jobs = await render_service.create_add_layer_candidate_jobs_async(
+    service = _render_service()
+    jobs = await service.create_add_layer_candidate_jobs_async(
         project_id,
         layer_type,
         caption,
@@ -1421,17 +1658,22 @@ async def add_layer_candidates(project_id: str, layer_type: str, caption: str, s
         lyrics,
         custom_instrument,
     )
-    results = []
-    for job in jobs:
-        result = await render_service.run_music_generation(job.id, job.source_audio, job.caption)
-        results.append(result.model_dump(mode="json"))
-    notify_web(store.get(project_id))
+
+    async def _run_batch():
+        batch_results = []
+        for job in jobs:
+            res = await service.run_music_generation(job.id, job.source_audio, job.caption)
+            batch_results.append(res.model_dump(mode="json"))
+        return batch_results
+
+    results = await _await_mcp_render(_run_batch(), *jobs)
+    notify_web(_store().get(project_id))
     return dumps({"candidate_group_id": jobs[0].candidate_group_id if jobs else "", "jobs": results})
 
 
 async def commit_add_layer_candidate(job_id: str) -> str:
     """Explicitly place one completed uncommitted Add a Layer candidate on a new accompaniment track."""
-    result = await asyncio.to_thread(render_service.commit_add_layer_candidate, job_id)
+    result = await asyncio.to_thread(_render_service().commit_add_layer_candidate, job_id)
     notify_web(result["project"])
     return dumps({
         "job": result["job"].model_dump(mode="json"),
@@ -1443,56 +1685,63 @@ async def commit_add_layer_candidate(job_id: str) -> str:
 
 async def extract_stem(project_id: str, music_track: str, source_audio: str = "", track_id: str = "", clip_id: str = "") -> str:
     """Extract one isolated ACE-Step stem from project or uploaded source audio."""
-    job = render_service.create_job(project_id, RenderMode.EXTRACT_STEM, track_id or None, source_audio=source_audio or None, caption="", clip_id=clip_id or None, music_track=music_track)
-    result = await render_service.run_music_generation(job.id, source_audio, "")
-    notify_web(store.get(project_id))
+    service = _render_service()
+    job = service.create_job(project_id, RenderMode.EXTRACT_STEM, track_id or None, source_audio=source_audio or None, caption="", clip_id=clip_id or None, music_track=music_track)
+    result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, ""), job)
+    notify_web(_store().get(project_id))
     return dumps(await render_job_payload(result))
 
 
 async def cover_generate(project_id: str, source_audio: str = "", caption: str = "faithful musical cover", cover_strength: float = 1.0, track_id: str = "", clip_id: str = "", lyrics: str = "") -> str:
     """Generate a full-length ACE-Step cover from project or uploaded source audio."""
-    job = render_service.create_job(project_id, RenderMode.COVER, track_id or None, source_audio=source_audio or None, caption=caption, lyrics=lyrics, clip_id=clip_id or None, cover_strength=cover_strength)
-    result = await render_service.run_music_generation(job.id, source_audio, caption)
-    notify_web(store.get(project_id))
+    service = _render_service()
+    job = service.create_job(project_id, RenderMode.COVER, track_id or None, source_audio=source_audio or None, caption=caption, lyrics=lyrics, clip_id=clip_id or None, cover_strength=cover_strength)
+    result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, caption), job)
+    notify_web(_store().get(project_id))
     return dumps(result.model_dump(mode="json"))
 
 
 async def text2music(project_id: str, caption: str, duration_seconds: float, arrangement_start_ticks: int = 0, lyrics: str = "") -> str:
     """Generate an ACE-Step text2music clip in the arrangement; optional lyrics create a lyric-guided song, while empty/[Instrumental] remains instrumental."""
-    job = render_service.create_job(project_id, RenderMode.TEXT2MUSIC, caption=caption, lyrics=lyrics, duration_seconds=duration_seconds, arrangement_start_ticks=arrangement_start_ticks)
-    result = await render_service.run_music_generation(job.id, None, caption)
-    notify_web(store.get(project_id))
+    service = _render_service()
+    job = service.create_job(project_id, RenderMode.TEXT2MUSIC, caption=caption, lyrics=lyrics, duration_seconds=duration_seconds, arrangement_start_ticks=arrangement_start_ticks)
+    result = await _await_mcp_render(service.run_music_generation(job.id, None, caption), job)
+    notify_web(_store().get(project_id))
     return dumps(result.model_dump(mode="json"))
 
 
 def list_sound_pool(project_id: str) -> str:
     """List durable per-project Sound Generator history entries; no cloud/community catalog is implied."""
-    project = store.get(project_id)
-    entries = sorted(load_pool_index(pool_root(DATA, project.id)), key=lambda entry: float(entry.get("created_at") or 0.0), reverse=True)
+    project = _store().get(project_id)
+    entries = sorted(load_pool_index(pool_root(_data_dir(), project.id)), key=lambda entry: float(entry.get("created_at") or 0.0), reverse=True)
     return json.dumps({"entries": entries}, ensure_ascii=False)
 
 
 def rename_sound_pool_entry(project_id: str, entry_id: str, name: str) -> str:
     """Rename one durable Sound Generator history entry with bounded validation."""
-    project = store.get(project_id)
-    entry = rename_pool_entry(pool_root(DATA, project.id), entry_id, name)
+    project = _store().get(project_id)
+    entry = rename_pool_entry(pool_root(_data_dir(), project.id), entry_id, name)
     notify_sound_pool({"project_id": project.id, "action": "renamed", "entry": entry, "entry_id": entry["id"]})
     return json.dumps({"entry": entry}, ensure_ascii=False)
 
 
 def delete_sound_pool_entry(project_id: str, entry_id: str) -> str:
     """Delete one Sound Generator history entry without affecting arrangement clips already copied into uploads."""
-    project = store.get(project_id)
-    delete_pool_entry(pool_root(DATA, project.id), entry_id)
+    project = _store().get(project_id)
+    delete_pool_entry(pool_root(_data_dir(), project.id), entry_id)
     notify_sound_pool({"project_id": project.id, "action": "deleted", "entry_id": entry_id})
     return json.dumps({"deleted": True}, ensure_ascii=False)
 
 
 def place_sound_pool_entry(project_id: str, entry_id: str, arrangement_start_ticks: int, track_id: str = "") -> str:
     """Reuse one pool entry as measured arrangement audio without regeneration."""
-    project = store.get(project_id)
-    placement = place_pool_entry_in_project(project, DATA, DATA / "uploads", entry_id, arrangement_start_ticks, track_id or None)
-    store.save(project)
+    store_obj = _store()
+    data_dir = _data_dir()
+    uploads_dir = _uploads()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        placement = place_pool_entry_in_project(project, data_dir, uploads_dir, entry_id, arrangement_start_ticks, track_id or None)
+        store_obj.save(project)
     notify_web(project)
     for destination, _ in placement["copied"]:
         notify_media(core_media_entry(destination), "created")
@@ -1512,7 +1761,8 @@ async def sound_generate(project_id: str, start_s: float, end_s: float, prompt: 
     reference up to 30 seconds/10 MB), then real pitch/loudness postprocessing. It is not
     SeedAudio or ElevenLabs sound-effect model parity.
     """
-    job = render_service.create_job(
+    service = _render_service()
+    job = service.create_job(
         project_id,
         RenderMode.SOUND_GENERATE,
         source_audio=reference_audio or None,
@@ -1524,8 +1774,8 @@ async def sound_generate(project_id: str, start_s: float, end_s: float, prompt: 
         sound_loop_ready=loop_ready,
         sound_loop_crossfade_ms=loop_crossfade_ms,
     )
-    result = await render_service.run_music_generation(job.id, job.source_audio, prompt, start_s, end_s)
-    notify_web(store.get(project_id))
+    result = await _await_mcp_render(service.run_music_generation(job.id, job.source_audio, prompt, start_s, end_s), job)
+    notify_web(_store().get(project_id))
     if result.status.value == "completed":
         notify_generated_sound_pool_entry(project_id, job.id)
     return dumps(result.model_dump(mode="json"))
@@ -1533,28 +1783,28 @@ async def sound_generate(project_id: str, start_s: float, end_s: float, prompt: 
 
 def parse_speech_storyboard(project_id: str, script: str, voice: str = "en_US-lessac-medium") -> str:
     """Parse an @piper-voice script into default validated storyboard rows without mutating project state."""
-    store.get(project_id)
+    _store().get(project_id)
     return json.dumps({"rows": storyboard_rows_from_script(script, voice)}, ensure_ascii=False)
 
 
 def get_speech_storyboard(project_id: str) -> str:
     """Read the durable per-project speech storyboard table."""
-    project = store.get(project_id)
-    return json.dumps({"rows": load_speech_storyboard_rows(DATA, project.id)}, ensure_ascii=False)
+    project = _store().get(project_id)
+    return json.dumps({"rows": load_speech_storyboard_rows(_data_dir(), project.id)}, ensure_ascii=False)
 
 
 def set_speech_storyboard(project_id: str, rows: list[dict]) -> str:
     """Replace the durable per-project speech storyboard after strict row validation."""
-    project = store.get(project_id)
-    saved = save_speech_storyboard_rows(DATA, project.id, rows)
+    project = _store().get(project_id)
+    saved = save_speech_storyboard_rows(_data_dir(), project.id, rows)
     notify_speech_storyboard(project.id, saved)
     return json.dumps({"rows": saved}, ensure_ascii=False)
 
 
 async def preview_speech_line(project_id: str, text: str, output_path: str, voice: str = "en_US-lessac-medium", speed: float = 1.0, pitch: float = 0.0) -> str:
     """Render one validated Speech Storyboard row independently to an explicit local WAV path without creating a job or arrangement clip."""
-    store.get(project_id)
-    payload = await asyncio.to_thread(synthesize_speech_line_preview, render_service.speech_engine, output_path, voice, text, speed, pitch)
+    _store().get(project_id)
+    payload = await asyncio.to_thread(synthesize_speech_line_preview, _render_service().speech_engine, output_path, voice, text, speed, pitch)
     return dumps(payload)
 
 
@@ -1564,7 +1814,8 @@ async def speech_generate(project_id: str, arrangement_start_ticks: int, script:
     Explicit @piper-voice mentions switch among up to four curated voices. This is not
     SeedAudio/ElevenLabs speech-model, voice-cloning, or proprietary stability-control parity.
     """
-    job = render_service.create_job(
+    service = _render_service()
+    job = service.create_job(
         project_id,
         RenderMode.SPEECH_GENERATE,
         caption=script,
@@ -1575,24 +1826,26 @@ async def speech_generate(project_id: str, arrangement_start_ticks: int, script:
         speech_pitch=pitch,
         speech_loudness=loudness,
     )
-    result = await render_service.run_music_generation(job.id, None, script)
-    notify_web(store.get(project_id))
+    result = await _await_mcp_render(service.run_music_generation(job.id, None, script), job)
+    notify_web(_store().get(project_id))
     return dumps(result.model_dump(mode="json"))
 
 
 def get_video_composer(project_id: str) -> str:
     """Read durable local Video Composer sessions and message history without mutating the project."""
-    project = store.get(project_id)
+    project = _store().get(project_id)
     return dumps({"sessions": video_composer_sessions(project)})
 
 
 def create_video_composer_session(project_id: str, title: str = "") -> str:
     """Create one empty durable Video Composer scoring session without creating a render job."""
-    project = store.get(project_id)
-    if project.video_track.clip is None:
-        raise ValueError("Video Composer requires an imported video")
-    session = create_video_composer_session_record(project, title)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        if project.video_track.clip is None:
+            raise ValueError("Video Composer requires an imported video")
+        session = create_video_composer_session_record(project, title)
+        store_obj.save(project)
     notify_web(project)
     return dumps(session)
 
@@ -1604,14 +1857,23 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
     third-party sound-effect generation. Pass an existing session_id to refine within that
     session; omit it to create a new session.
     """
-    project = store.get(project_id)
-    actual_session_id = session_id or create_video_composer_session_record(project, session_title)["id"]
-    existing_session = next((item for item in project.metadata.get("video_composer_sessions", []) if item.get("id") == actual_session_id), None)
+    store_obj = _store()
+    service = _render_service()
+    snapshot = store_obj.get(project_id)
+    existing_session = next((item for item in snapshot.metadata.get("video_composer_sessions", []) if item.get("id") == session_id), None) if session_id else None
     if session_id and existing_session is None:
         raise KeyError("video composer session not found")
     prior_prompts = [message.get("text", "") for message in (existing_session or {}).get("messages", []) if message.get("role") == "user"]
-    prepared = prepare_video_music_scoring(project, prompt, use_loop, prior_prompts, backend=backend)
-    job = render_service.create_job(
+    prepared = await asyncio.to_thread(
+        prepare_video_music_scoring,
+        snapshot,
+        prompt,
+        use_loop,
+        prior_prompts,
+        backend=backend,
+        flash_client=service.flash_client,
+    )
+    job = service.create_job(
         project_id,
         RenderMode.TEXT2MUSIC,
         caption=prepared["caption"],
@@ -1619,29 +1881,39 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
         arrangement_start_ticks=prepared["start_ticks"],
         music_backend=backend,
     )
-    session = record_video_composer_generation(project, actual_session_id, prompt, prepared, job.id)
-    store.save(project)
-    result = await render_service.run_music_generation(job.id, None, prepared["caption"])
-    notify_web(store.get(project_id))
+    with _project_mutation_lock(project_id):
+        fresh = store_obj.get(project_id)
+        if session_id:
+            if not any(item.get("id") == session_id for item in fresh.metadata.get("video_composer_sessions", [])):
+                raise KeyError("video composer session not found")
+            actual_session_id = session_id
+        else:
+            actual_session_id = create_video_composer_session_record(fresh, session_title)["id"]
+        session = record_video_composer_generation(fresh, actual_session_id, prompt, prepared, job.id)
+        store_obj.save(fresh)
+    notify_web(fresh)
+    result = await _await_mcp_render(service.run_music_generation(job.id, None, prepared["caption"]), job)
+    notify_web(store_obj.get(project_id))
     return dumps({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})
 
 
 def analyze_music_enhancement(project_id: str, start_s: float, end_s: float) -> str:
     """Read-only preview of the exact BPM/key conditioning enhancement generation would inject; creates no job and mutates no project."""
-    return dumps(render_service.analyze_music_enhancement_selection(project_id, start_s, end_s))
+    return dumps(_render_service().analyze_music_enhancement_selection(project_id, start_s, end_s))
 
 
 async def music_enhance(project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "", music_backend: str = "auto") -> str:
     """Enhance the exact audible master inside an arrangement selection with ACE-Step cover conditioning or ACE Music v1 Flash, project BPM and detected/overridden key injected. Completion is non-mutating; use commit_enhancement to place the result."""
-    job = await render_service.create_music_enhancement_job_async(project_id, start_s, end_s, caption, lyrics, consistency, key_override, music_backend=music_backend)
-    result = await render_service.run_music_generation(job.id, job.source_audio, caption, start_s, end_s)
-    notify_web(store.get(project_id))
+    service = _render_service()
+    job = await service.create_music_enhancement_job_async(project_id, start_s, end_s, caption, lyrics, consistency, key_override, music_backend=music_backend)
+    result = await _await_mcp_render(service.run_music_generation(job.id, job.source_audio, caption, start_s, end_s), job)
+    notify_web(_store().get(project_id))
     return dumps(result.model_dump(mode="json"))
 
 
 async def commit_enhancement(job_id: str, placement: str = "new_track") -> str:
     """Explicitly place one completed uncommitted enhancement as a new comparison track or as an atomic replacement of the original selection content."""
-    result = await asyncio.to_thread(render_service.commit_enhancement, job_id, placement)
+    result = await asyncio.to_thread(_render_service().commit_enhancement, job_id, placement)
     notify_web(result["project"])
     payload = {
         "job": result["job"].model_dump(mode="json"),
@@ -1656,36 +1928,39 @@ async def commit_enhancement(job_id: str, placement: str = "new_track") -> str:
 
 async def repaint(project_id: str, source_audio: str, start_s: float, end_s: float, caption: str = "", clip_id: str = "", lyrics: str = "", repaint_strength: float | None = None) -> str:
     """Repaint an arrangement-selected source region with optional target lyrics and consistency strength."""
-    job = render_service.create_job(project_id, RenderMode.REPAINT, source_audio=source_audio, caption=caption, lyrics=lyrics, start_s=start_s, end_s=end_s, clip_id=clip_id or None, repaint_strength=repaint_strength)
-    result = await render_service.run_music_generation(job.id, source_audio, caption, start_s, end_s)
-    notify_web(store.get(project_id))
+    service = _render_service()
+    job = service.create_job(project_id, RenderMode.REPAINT, source_audio=source_audio, caption=caption, lyrics=lyrics, start_s=start_s, end_s=end_s, clip_id=clip_id or None, repaint_strength=repaint_strength)
+    result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, caption, start_s, end_s), job)
+    notify_web(_store().get(project_id))
     return dumps(result.model_dump(mode="json"))
 
 
 async def separate_stems(project_id: str, source_audio: str = "", clip_id: str = "") -> str:
-    job = render_service.create_job(project_id, RenderMode.SEPARATE, source_audio=source_audio or None, clip_id=clip_id or None)
-    result = await render_service.run_separation(job.id, source_audio)
-    notify_web(store.get(project_id))
+    service = _render_service()
+    job = service.create_job(project_id, RenderMode.SEPARATE, source_audio=source_audio or None, clip_id=clip_id or None)
+    result = await _await_mcp_render(service.run_separation(job.id, source_audio), job)
+    notify_web(_store().get(project_id))
     return dumps(await render_job_payload(result))
 
 
 async def svc_convert(project_id: str, source_audio: str, reference_voice: str, clip_id: str = "", pitch_shift: int = 0, auto_shift: bool = False) -> str:
     """Convert source audio into a reference voice, optionally transposing by manual semitones or automatic median-F0 key matching."""
-    job = render_service.create_job(project_id, RenderMode.SVC, source_audio=source_audio, reference_voice=reference_voice, clip_id=clip_id or None, pitch_shift=pitch_shift, auto_shift=auto_shift)
-    result = await render_service.run_svc(job.id, source_audio, reference_voice)
-    notify_web(store.get(project_id))
+    service = _render_service()
+    job = service.create_job(project_id, RenderMode.SVC, source_audio=source_audio, reference_voice=reference_voice, clip_id=clip_id or None, pitch_shift=pitch_shift, auto_shift=auto_shift)
+    result = await _await_mcp_render(service.run_svc(job.id, source_audio, reference_voice), job)
+    notify_web(_store().get(project_id))
     return dumps(await render_job_payload(result))
 
 
 def list_render_jobs() -> str:
     """List newest-first validated render jobs from the shared durable ledger without mutating queue state."""
-    jobs = sorted(render_service.load_jobs_snapshot().values(), key=lambda job: job.created_at, reverse=True)
+    jobs = sorted(_render_service().load_jobs_snapshot().values(), key=lambda job: job.created_at, reverse=True)
     return dumps([job.model_dump(mode="json") for job in jobs])
 
 
 def get_render_job(job_id: str) -> str:
     """Read one render job from a fresh shared durable ledger snapshot."""
-    job = render_service.load_jobs_snapshot().get(job_id)
+    job = _render_service().load_jobs_snapshot().get(job_id)
     if job is None:
         raise ValueError(f"render job not found: {job_id}")
     return dumps(job.model_dump(mode="json"))
@@ -1693,8 +1968,9 @@ def get_render_job(job_id: str) -> str:
 
 def cancel_render_job(job_id: str) -> str:
     """Cancel a queued render job or terminate a running engine subprocess when possible."""
-    if job_id in render_service.jobs:
-        return dumps(render_service.cancel_job(job_id).model_dump(mode="json"))
+    service = _render_service()
+    if job_id in service.jobs:
+        return dumps(service.cancel_job(job_id).model_dump(mode="json"))
     try:
         import urllib.request
 
@@ -1703,12 +1979,12 @@ def cancel_render_job(job_id: str) -> str:
             return response.read().decode("utf-8")
     except Exception:
         pass
-    return dumps(render_service.cancel_job(job_id).model_dump(mode="json"))
+    return dumps(service.cancel_job(job_id).model_dump(mode="json"))
 
 
 def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int = -1, end_ticks: int = -1, include_lyrics: bool = True, include_phonemes: bool = True, merge_tracks: bool = False, track_ids: str = "") -> str:
     """Export a project; optional nonnegative tick range applies to audio masters/stems and MIDI/UFDATA score slices."""
-    project = store.get(project_id)
+    project = _store().get(project_id)
     output = Path(output_path)
     start = None if start_ticks < 0 else start_ticks
     end = None if end_ticks < 0 else end_ticks
@@ -1772,9 +2048,8 @@ def export_video(
     end_ticks: int = -1,
 ) -> str:
     """Export the project video with the project master mix using documented ACE Export Video controls."""
-    project = store.get(project_id)
+    project = _store().get(project_id)
     settings = VideoExportSettings(
-        file_type=file_type,
         video_codec=video_codec,
         audio_codec=audio_codec,
         width=width or None,
@@ -1792,36 +2067,44 @@ def export_video(
 
 
 def save_and_notify(project) -> None:
-    store.save(project)
+    _store().save(project)
     notify_web(project)
 
 
 def batch_add_notes(project_id: str, track_id: str, notes: list[dict]) -> str:
-    project = store.get(project_id)
-    added = editing.add_notes(project, track_id, notes)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        added = editing.add_notes(project, track_id, notes)
+        save_and_notify(project)
     return dumps([note.model_dump(mode="json") for note in added])
 
 
 def update_note(project_id: str, track_id: str, note_id: str, patch: dict) -> str:
-    project = store.get(project_id)
-    note = editing.update_note(project, track_id, note_id, patch)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        note = editing.update_note(project, track_id, note_id, patch)
+        save_and_notify(project)
     return dumps(note.model_dump(mode="json"))
 
 
 def split_note(project_id: str, track_id: str, note_id: str, split_ticks: int) -> str:
-    project = store.get(project_id)
-    first, second = editing.split_note(project, track_id, note_id, split_ticks)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        first, second = editing.split_note(project, track_id, note_id, split_ticks)
+        save_and_notify(project)
     return dumps({"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")})
 
 
 def insert_melisma(project_id: str, track_id: str, note_id: str, start_ticks: int, duration_ticks: int, pitch: int) -> str:
     """Insert a pitched melismatic continuation inside a host vocal note."""
-    project = store.get(project_id)
-    melisma, notes = editing.insert_melismatic_note(project, track_id, note_id, start_ticks, duration_ticks, pitch)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        melisma, notes = editing.insert_melismatic_note(project, track_id, note_id, start_ticks, duration_ticks, pitch)
+        save_and_notify(project)
     return dumps({"melisma": melisma.model_dump(mode="json"), "notes": [note.model_dump(mode="json") for note in notes]})
 
 
@@ -1829,75 +2112,94 @@ def merge_notes(project_id: str, track_id: str, note_ids_json: str) -> str:
     """Merge exactly contiguous vocal notes, preserving pitch movement truthfully."""
     import json
 
-    project = store.get(project_id)
     note_ids = json.loads(note_ids_json)
     if not isinstance(note_ids, list) or not all(isinstance(item, str) for item in note_ids):
         raise ValueError("note_ids_json must be a JSON array of note ids")
-    merged = editing.merge_notes(project, track_id, note_ids)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        merged = editing.merge_notes(project, track_id, note_ids)
+        save_and_notify(project)
     return dumps(merged.model_dump(mode="json"))
 
 
 def ripple_delete_range(project_id: str, start_ticks: int, end_ticks: int) -> str:
-    project = store.get(project_id)
-    result = editing.ripple_delete_time_range(project, start_ticks, end_ticks)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = editing.ripple_delete_time_range(project, start_ticks, end_ticks)
+        save_and_notify(project)
     return dumps(result)
 
 
 def delete_note(project_id: str, track_id: str, note_id: str) -> str:
-    project = store.get(project_id)
-    deleted = editing.delete_note(project, track_id, note_id)
-    if not deleted:
-        raise KeyError(f"note not found: {note_id}")
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        deleted = editing.delete_note(project, track_id, note_id)
+        if not deleted:
+            raise KeyError(f"note not found: {note_id}")
+        save_and_notify(project)
     return dumps({"deleted": True, "note_id": note_id})
 
 
 def set_expression_lane(project_id: str, track_id: str, lane: str, points: list[dict]) -> str:
-    project = store.get(project_id)
-    parsed = editing.set_automation_lane(project, track_id, lane, points)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        parsed = editing.set_automation_lane(project, track_id, lane, points)
+        save_and_notify(project)
     return dumps([point.model_dump(mode="json") for point in parsed])
 
 
 def upsert_breath(project_id: str, track_id: str, breath: dict, breath_id: str | None = None) -> str:
-    project = store.get(project_id)
-    item = editing.upsert_breath(project, track_id, breath, breath_id)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        item = editing.upsert_breath(project, track_id, breath, breath_id)
+        save_and_notify(project)
     return dumps(item.model_dump(mode="json"))
 
 
 def delete_breath(project_id: str, track_id: str, breath_id: str) -> str:
-    project = store.get(project_id)
-    deleted = editing.delete_breath(project, track_id, breath_id)
-    if not deleted:
-        raise KeyError(f"breath not found: {breath_id}")
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        deleted = editing.delete_breath(project, track_id, breath_id)
+        if not deleted:
+            raise KeyError(f"breath not found: {breath_id}")
+        save_and_notify(project)
     return dumps({"deleted": True, "breath_id": breath_id})
 
 
 def set_clip_color_tool(project_id: str, clip_id: str, color: str = "") -> str:
     """Set an individual audio/MIDI clip color override; empty color restores track-following color."""
-    project = store.get(project_id)
-    kind, clip = editing.set_clip_color(project, clip_id, color or None)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        kind, clip = editing.set_clip_color(project, clip_id, color or None)
+        save_and_notify(project)
     return dumps({"kind": kind, "clip": clip.model_dump(mode="json")})
 
 
 def upsert_audio_clip(project_id: str, track_id: str, clip: dict, clip_id: str | None = None) -> str:
-    project = store.get(project_id)
-    item = editing.upsert_audio_clip(project, track_id, clip, clip_id)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        item = editing.upsert_audio_clip(project, track_id, clip, clip_id)
+        save_and_notify(project)
     return dumps(item.model_dump(mode="json"))
 
 
 def consolidate_clips(project_id: str, track_id: str, clip_ids: list[str]) -> str:
     """Consolidate selected audio clips independently per owning audio/accompaniment track, baking trims/gain/fades/selected-clip crossfades/rendered warp output while preserving gaps; track_id is retained as a compatibility anchor."""
-    project = store.get(project_id)
-    project.track(track_id)
-    results = consolidate_project_clips(project, clip_ids, DATA / "uploads")
-    save_and_notify(project)
+    store_obj = _store()
+    uploads_dir = _uploads()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        project.track(track_id)
+        results = consolidate_project_clips(project, clip_ids, uploads_dir)
+        save_and_notify(project)
     rows = []
     for result_track, consolidated, output in results:
         media = core_media_entry(output)
@@ -1908,16 +2210,19 @@ def consolidate_clips(project_id: str, track_id: str, clip_ids: list[str]) -> st
 
 def bounce_in_place(project_id: str, track_id: str, clip_id: str | None = None, destination: str = "replace") -> str:
     """Bounce a selected source clip or whole track into a standard editable PCM audio clip, either replacing in place or creating a new audio track."""
-    project = store.get(project_id)
-    project.track(track_id)
-    source_track, destination_track, clip, output = bounce_track_in_place(
-        project,
-        track_id,
-        DATA / "uploads",
-        clip_id=clip_id,
-        destination=destination,
-    )
-    save_and_notify(project)
+    store_obj = _store()
+    uploads_dir = _uploads()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        project.track(track_id)
+        source_track, destination_track, clip, output = bounce_track_in_place(
+            project,
+            track_id,
+            uploads_dir,
+            clip_id=clip_id,
+            destination=destination,
+        )
+        save_and_notify(project)
     media = core_media_entry(output)
     notify_media(media, "created")
     return dumps({
@@ -1930,10 +2235,13 @@ def bounce_in_place(project_id: str, track_id: str, clip_id: str | None = None, 
 
 def freeze_track_tool(project_id: str, track_id: str) -> str:
     """Freeze a vocal, AI-instrument, or MIDI track into locked cached PCM while preserving its original editable source payload."""
-    project = store.get(project_id)
-    project.track(track_id)
-    track, clip, output = freeze_track(project, track_id, DATA / "uploads")
-    save_and_notify(project)
+    store_obj = _store()
+    uploads_dir = _uploads()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        project.track(track_id)
+        track, clip, output = freeze_track(project, track_id, uploads_dir)
+        save_and_notify(project)
     media = core_media_entry(output)
     notify_media(media, "created")
     return dumps({"track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json"), "media": media})
@@ -1941,30 +2249,35 @@ def freeze_track_tool(project_id: str, track_id: str) -> str:
 
 def unfreeze_track_tool(project_id: str, track_id: str) -> str:
     """Unfreeze a frozen track, remove its cache representation, and restore normal source editing."""
-    project = store.get(project_id)
-    project.track(track_id)
-    track = unfreeze_track(project, track_id)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        project.track(track_id)
+        track = unfreeze_track(project, track_id)
+        save_and_notify(project)
     return dumps({"track": track.model_dump(mode="json")})
 
 
 def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, pitch_semitones: float = 0.0, formant_semitones: float = 0.0, tempo_factor: float | None = None) -> str:
     """Analyze, normalize, reverse, pitch-shift, time-stretch, or tempo-align the exact visible segment of an arrangement audio clip."""
-    project = store.get(project_id)
-    track = project.track(track_id)
-    clip = next((item for item in track.clips if item.id == clip_id), None)
-    if clip is None:
-        raise KeyError(f"clip not found: {clip_id}")
-    updated, output, analyzed_bpm = process_audio_clip(
-        project,
-        clip,
-        operation,
-        DATA / "uploads",
-        pitch_semitones=pitch_semitones,
-        formant_semitones=formant_semitones,
-        tempo_factor=tempo_factor,
-    )
-    save_and_notify(project)
+    store_obj = _store()
+    uploads_dir = _uploads()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = project.track(track_id)
+        clip = next((item for item in track.clips if item.id == clip_id), None)
+        if clip is None:
+            raise KeyError(f"clip not found: {clip_id}")
+        updated, output, analyzed_bpm = process_audio_clip(
+            project,
+            clip,
+            operation,
+            uploads_dir,
+            pitch_semitones=pitch_semitones,
+            formant_semitones=formant_semitones,
+            tempo_factor=tempo_factor,
+        )
+        save_and_notify(project)
     media = None
     if output is not None:
         media = core_media_entry(output)
@@ -1974,29 +2287,32 @@ def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, p
 
 def warp_clip(project_id: str, track_id: str, clip_id: str, enabled: bool | None = None, markers: list[dict] | None = None, reset: bool = False, sync_project: bool = False, mode: str | None = None, set_clip_start: float | None = None, slide: float | None = None) -> str:
     """Edit non-destructive warp markers, toggle warp, or reset markers; playback/export use the truthfully rendered proxy, the end marker may change output duration, and set_clip_start rebases the unwarped crop while preserving out-of-range markers; slide translates the whole unwarped source inside fixed clip bounds without stretching."""
-    project = store.get(project_id)
-    track = project.track(track_id)
-    clip = next((item for item in track.clips if item.id == clip_id), None)
-    if clip is None:
-        raise KeyError(f"clip not found: {clip_id}")
-    output = None
-    if reset:
-        updated, output = reset_clip_warp_markers(project, clip, DATA / "uploads")
-    elif sync_project:
-        updated, output = sync_clip_warp_to_project(project, clip, DATA / "uploads")
-    elif mode is not None:
-        updated, output = set_clip_warp_mode(project, clip, mode, DATA / "uploads")
-    elif set_clip_start is not None:
-        updated, output = set_clip_start_at_warp_position(project, clip, set_clip_start, DATA / "uploads")
-    elif slide is not None:
-        updated, output = slide_clip_warp(project, clip, slide, DATA / "uploads")
-    elif markers is not None:
-        updated, output = update_clip_warp_markers(project, clip, coerce_warp_marker_payloads(markers), DATA / "uploads")
-    elif enabled is not None:
-        updated, output = set_clip_warp_enabled(project, clip, enabled, DATA / "uploads")
-    else:
-        raise ValueError("provide enabled, markers, mode, set_clip_start, slide, reset, or sync_project")
-    save_and_notify(project)
+    store_obj = _store()
+    uploads_dir = _uploads()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = project.track(track_id)
+        clip = next((item for item in track.clips if item.id == clip_id), None)
+        if clip is None:
+            raise KeyError(f"clip not found: {clip_id}")
+        output = None
+        if reset:
+            updated, output = reset_clip_warp_markers(project, clip, uploads_dir)
+        elif sync_project:
+            updated, output = sync_clip_warp_to_project(project, clip, uploads_dir)
+        elif mode is not None:
+            updated, output = set_clip_warp_mode(project, clip, mode, uploads_dir)
+        elif set_clip_start is not None:
+            updated, output = set_clip_start_at_warp_position(project, clip, set_clip_start, uploads_dir)
+        elif slide is not None:
+            updated, output = slide_clip_warp(project, clip, slide, uploads_dir)
+        elif markers is not None:
+            updated, output = update_clip_warp_markers(project, clip, coerce_warp_marker_payloads(markers), uploads_dir)
+        elif enabled is not None:
+            updated, output = set_clip_warp_enabled(project, clip, enabled, uploads_dir)
+        else:
+            raise ValueError("provide enabled, markers, mode, set_clip_start, slide, reset, or sync_project")
+        save_and_notify(project)
     media = None
     if output is not None:
         media = core_media_entry(output)
@@ -2010,259 +2326,317 @@ def set_clip_bpm(project_id: str, track_id: str, clip_id: str, bpm: float | None
         raise ValueError("choose either bpm or clear")
     if not clear and bpm is None:
         raise ValueError("provide bpm or clear")
-    project = store.get(project_id)
-    source_track = project.track(track_id)
-    clip = next((item for item in source_track.clips if item.id == clip_id), None)
-    if clip is None:
-        raise KeyError(f"clip not found: {clip_id}")
-    set_clip_analyzed_bpm(clip, None if clear else bpm)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        source_track = project.track(track_id)
+        clip = next((item for item in source_track.clips if item.id == clip_id), None)
+        if clip is None:
+            raise KeyError(f"clip not found: {clip_id}")
+        set_clip_analyzed_bpm(clip, None if clear else bpm)
+        save_and_notify(project)
     return dumps({"clip": clip.model_dump(mode="json")})
 
 
 async def clip_vocal_to_midi(project_id: str, track_id: str, clip_id: str) -> str:
     """Convert the exact visible segment of an arrangement audio clip into aligned editable vocal notes with best-effort real lyric alignment."""
-    project = store.get(project_id)
-    source_track = project.track(track_id)
+    store_obj = _store()
+    snapshot = store_obj.get(project_id)
+    source_track = snapshot.track(track_id)
     clip = next((item for item in source_track.clips if item.id == clip_id), None)
     if clip is None:
         raise KeyError(f"clip not found: {clip_id}")
-    track, provenance = await asyncio.to_thread(vocal_midi_track_from_clip, project, clip)
-    save_and_notify(project)
+    analysis_project = snapshot.model_copy(deep=True)
+    clip_copy = clip.model_copy(deep=True)
+    track, provenance = await asyncio.to_thread(vocal_midi_track_from_clip, analysis_project, clip_copy)
+    with _project_mutation_lock(project_id):
+        fresh = store_obj.get(project_id)
+        fresh_track = fresh.track(track_id)
+        if next((item for item in fresh_track.clips if item.id == clip_id), None) is None:
+            raise KeyError(f"clip not found: {clip_id}")
+        if track.id not in {item.id for item in fresh.tracks}:
+            fresh.add_track(track.model_copy(deep=True))
+        save_and_notify(fresh)
     return dumps({"track": track.model_dump(mode="json"), "provenance": provenance})
 
 
 def delete_clip_time_range_tool(project_id: str, start_ticks: int, end_ticks: int) -> str:
     """Delete a half-open arrangement time range from intersecting audio and MIDI clips."""
-    project = store.get(project_id)
-    result = delete_clip_time_range_operation(project, start_ticks, end_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = delete_clip_time_range_operation(project, start_ticks, end_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def set_clip_time_range_disabled_tool(project_id: str, start_ticks: int, end_ticks: int, disabled: bool = True) -> str:
     """Split out a half-open arrangement range and activate/deactivate only the covered audio/MIDI pieces."""
-    project = store.get(project_id)
-    result = set_clip_time_range_disabled_operation(project, start_ticks, end_ticks, disabled)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = set_clip_time_range_disabled_operation(project, start_ticks, end_ticks, disabled)
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def move_clip_time_range_tool(project_id: str, start_ticks: int, end_ticks: int, delta_ticks: int) -> str:
     """Split out a half-open arrangement range and move the covered audio/MIDI portions horizontally as one group."""
-    project = store.get(project_id)
-    result = move_clip_time_range_operation(project, start_ticks, end_ticks, delta_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = move_clip_time_range_operation(project, start_ticks, end_ticks, delta_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def move_arrangement_range_tool(project_id: str, media_track_ids: str, vocal_track_ids: str, start_ticks: int, end_ticks: int, delta_ticks: int, track_delta: int = 0) -> str:
     """Atomically move one half-open arrangement range horizontally and across compatible audio/MIDI/vocal lanes, validating on a copy before mutating the project."""
-    project = store.get(project_id)
     media_ids = [item.strip() for item in media_track_ids.split(",") if item.strip()]
     vocal_ids = [item.strip() for item in vocal_track_ids.split(",") if item.strip()]
-    result = move_arrangement_time_range(project, media_ids, vocal_ids, start_ticks, end_ticks, delta_ticks, track_delta)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = move_arrangement_time_range(project, media_ids, vocal_ids, start_ticks, end_ticks, delta_ticks, track_delta)
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
-
 def duplicate_arrangement_range_tool(project_id: str, media_track_ids: str, vocal_track_ids: str, start_ticks: int, end_ticks: int) -> str:
     """Atomically duplicate one half-open arrangement range across selected non-vocal clip lanes and vocal note lanes, validating on a copy before mutating the project."""
-    project = store.get(project_id)
     media_ids = [item.strip() for item in media_track_ids.split(",") if item.strip()]
     vocal_ids = [item.strip() for item in vocal_track_ids.split(",") if item.strip()]
-    result = duplicate_arrangement_time_range(project, media_ids, vocal_ids, start_ticks, end_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = duplicate_arrangement_time_range(project, media_ids, vocal_ids, start_ticks, end_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def paste_arrangement_range_tool(project_id: str, clipboard_json: str, cursor_ticks: int) -> str:
     """Atomically paste serialized copied audio/MIDI/vocal arrangement content at one cursor, preserving range-relative positions and validating on a copy before mutating the project."""
-    project = store.get(project_id)
     payload = json.loads(clipboard_json)
     if not isinstance(payload, dict):
         raise ValueError("arrangement paste clipboard JSON must be an object")
-    result = paste_arrangement_time_range(
-        project,
-        payload.get("audio_items") or [],
-        payload.get("midi_items") or [],
-        payload.get("vocal_items") or [],
-        cursor_ticks,
-    )
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = paste_arrangement_time_range(
+            project,
+            payload.get("audio_items") or [],
+            payload.get("midi_items") or [],
+            payload.get("vocal_items") or [],
+            cursor_ticks,
+        )
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def split_clip_time_range_tool(project_id: str, start_ticks: int, end_ticks: int) -> str:
     """Split out the covered part of intersecting audio and MIDI clips into contiguous pieces."""
-    project = store.get(project_id)
-    result = split_clip_time_range_operation(project, start_ticks, end_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = split_clip_time_range_operation(project, start_ticks, end_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def vocal_range(project_id: str, track_id: str, operation: str, start_ticks: int, end_ticks: int, delta_ticks: int = 0) -> str:
     """Copy, split, delete, or move vocal notes in a half-open arrangement range using truthful phoneme/pitch/vibrato boundary semantics."""
-    project = store.get(project_id)
+    store_obj = _store()
     if operation == "copy":
+        project = store_obj.get(project_id)
         notes = copy_vocal_note_range(project, track_id, start_ticks, end_ticks, zero_based=True)
         return dumps({"notes": [note.model_dump(mode="json") for note in notes], "count": len(notes)})
-    if operation == "split":
-        result = split_vocal_note_range(project, track_id, start_ticks, end_ticks)
-    elif operation == "delete":
-        result = delete_vocal_note_range(project, track_id, start_ticks, end_ticks)
-    elif operation == "move":
-        result = move_vocal_note_range(project, track_id, start_ticks, end_ticks, delta_ticks)
-    else:
-        raise ValueError("operation must be copy, split, delete, or move")
-    store.save(project)
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        if operation == "split":
+            result = split_vocal_note_range(project, track_id, start_ticks, end_ticks)
+        elif operation == "delete":
+            result = delete_vocal_note_range(project, track_id, start_ticks, end_ticks)
+        elif operation == "move":
+            result = move_vocal_note_range(project, track_id, start_ticks, end_ticks, delta_ticks)
+        else:
+            raise ValueError("operation must be copy, split, delete, or move")
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def set_vocal_clip_disabled_tool(project_id: str, track_id: str, clip_id: str, disabled: bool) -> str:
     """Activate/deactivate one durable vocal clip without deleting notes; disabled clips are excluded from vocal render input."""
-    project = store.get(project_id)
-    result = set_vocal_clip_disabled(project, track_id, clip_id, disabled)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = set_vocal_clip_disabled(project, track_id, clip_id, disabled)
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def resize_vocal_clip_tool(project_id: str, track_id: str, clip_id: str, start_ticks: int, end_ticks: int) -> str:
     """Resize one durable vocal clip, explicitly destructively trimming member notes at shrunken edges and rejecting durable-shell overlap."""
-    project = store.get(project_id)
-    result = resize_vocal_clip(project, track_id, clip_id, start_ticks, end_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = resize_vocal_clip(project, track_id, clip_id, start_ticks, end_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def split_vocal_clip_tool(project_id: str, track_id: str, clip_id: str, split_ticks: int) -> str:
     """Split one durable vocal clip and any note crossing the position using truthful lyric/phoneme continuation and shell-only clip splitting."""
-    project = store.get(project_id)
-    result = split_vocal_clip_at(project, track_id, clip_id, split_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = split_vocal_clip_at(project, track_id, clip_id, split_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def copy_vocal_clip_tool(project_id: str, track_id: str, clip_id: str) -> str:
     """Copy one durable vocal clip as a zero-based JSON clipboard payload including notes, clip-owned Vocal Control, in-shell legacy performance points, and breaths."""
-    project = store.get(project_id)
+    project = _store().get(project_id)
     return dumps(copy_vocal_clip(project, track_id, clip_id))
 
 
 def paste_vocal_clip_tool(project_id: str, track_id: str, clipboard: dict, start_ticks: int) -> str:
     """Atomically paste a copied durable vocal clip at an explicit arrangement tick, rejecting shell/note overlap before mutation."""
-    project = store.get(project_id)
-    result = paste_vocal_clip(project, track_id, clipboard, start_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = paste_vocal_clip(project, track_id, clipboard, start_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def duplicate_vocal_clip_tool(project_id: str, track_id: str, clip_id: str, start_ticks: int | None = None) -> str:
     """Duplicate one durable vocal clip at an explicit position or immediately after its shell."""
-    project = store.get(project_id)
-    result = duplicate_vocal_clip(project, track_id, clip_id, start_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = duplicate_vocal_clip(project, track_id, clip_id, start_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def delete_vocal_clip_tool(project_id: str, track_id: str, clip_id: str) -> str:
     """Delete one durable vocal clip plus member notes, in-shell breaths, and in-shell legacy performance automation."""
-    project = store.get(project_id)
-    result = delete_vocal_clip(project, track_id, clip_id)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = delete_vocal_clip(project, track_id, clip_id)
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def move_vocal_ranges_tool(project_id: str, track_ids: str, start_ticks: int, end_ticks: int, delta_ticks: int, track_delta: int = 0) -> str:
     """Atomically move the same half-open vocal arrangement range horizontally and across vocal lanes on multiple vocal tracks, validating every track before mutating any."""
-    project = store.get(project_id)
     ids = [item.strip() for item in track_ids.split(",") if item.strip()]
-    result = move_vocal_note_ranges(project, ids, start_ticks, end_ticks, delta_ticks, track_delta)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = move_vocal_note_ranges(project, ids, start_ticks, end_ticks, delta_ticks, track_delta)
+        store_obj.save(project)
     notify_web(project)
     return json.dumps(result)
 
 
 def paste_vocal_notes_tool(project_id: str, track_id: str, notes_json: str, start_ticks: int) -> str:
     """Paste serialized relative/zero-based vocal notes into a vocal track, rejecting overlaps rather than destroying lyrics."""
-    project = store.get(project_id)
     notes = coerce_vocal_paste_notes(json.loads(notes_json))
-    pasted = paste_vocal_notes(project, track_id, notes, start_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        pasted = paste_vocal_notes(project, track_id, notes, start_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps({"notes": [note.model_dump(mode="json") for note in pasted], "count": len(pasted)})
 
 
 def paste_vocal_note_ranges_tool(project_id: str, operations_json: str) -> str:
     """Atomically paste serialized relative/zero-based vocal notes into multiple vocal tracks, validating every lane before mutating any."""
-    project = store.get(project_id)
-    result = paste_vocal_note_ranges(project, json.loads(operations_json))
-    store.save(project)
+    operations = json.loads(operations_json)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = paste_vocal_note_ranges(project, operations)
+        store_obj.save(project)
     notify_web(project)
     return dumps(result)
 
 
 def delete_audio_clip(project_id: str, track_id: str, clip_id: str) -> str:
-    project = store.get(project_id)
-    deleted = editing.delete_audio_clip(project, track_id, clip_id)
-    if not deleted:
-        raise KeyError(f"clip not found: {clip_id}")
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        deleted = editing.delete_audio_clip(project, track_id, clip_id)
+        if not deleted:
+            raise KeyError(f"clip not found: {clip_id}")
+        save_and_notify(project)
     return dumps({"deleted": True, "clip_id": clip_id})
 
 
 def set_master_volume(project_id: str, volume: float) -> str:
     """Set the project master output fader gain (0–2 linear, 1=0dB); playback and master export scale truthfully after the unity-loudness baseline."""
-    project = store.get(project_id)
-    value = set_project_master_volume(project, volume)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        value = set_project_master_volume(project, volume)
+        save_and_notify(project)
     return dumps({"master_volume": value})
 
 
 def set_room_size(project_id: str, room_size: str) -> str:
     """Set the shared ACE-style Room Effect size: studio_8 (8m), choir_16 (16m), or church_30 (30m)."""
-    project = store.get(project_id)
-    value = set_project_room_size(project, room_size)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        value = set_project_room_size(project, room_size)
+        save_and_notify(project)
     return dumps({"room_size": value})
 
 
 def set_tempo_map(project_id: str, bpm: float | None = None, points: list[dict] | None = None) -> str:
-    project = store.get(project_id)
-    before = project.model_copy(deep=True)
-    tempo_map = editing.set_tempo_map(project, bpm, points or [])
-    retarget_warp_markers_for_tempo_change(before, project, DATA / "uploads")
-    save_and_notify(project)
+    store_obj = _store()
+    uploads_dir = _uploads()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        before = project.model_copy(deep=True)
+        tempo_map = editing.set_tempo_map(project, bpm, points or [])
+        retarget_warp_markers_for_tempo_change(before, project, uploads_dir)
+        save_and_notify(project)
     return dumps({"bpm": project.bpm, "tempo_map": [point.model_dump(mode="json") for point in tempo_map]})
 
 
 def set_signature_map(project_id: str, numerator: int | None = None, denominator: int | None = None, points: list[dict] | None = None) -> str:
     """Set the initial time signature and positive-bar measure-addressed section signature markers."""
-    project = store.get(project_id)
-    initial = None
-    if numerator is not None or denominator is not None:
-        initial = project.time_signature.model_dump()
-        if numerator is not None:
-            initial["numerator"] = numerator
-        if denominator is not None:
-            initial["denominator"] = denominator
-    signature_map = editing.set_signature_map(project, initial, points or [])
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        initial = None
+        if numerator is not None or denominator is not None:
+            initial = project.time_signature.model_dump()
+            if numerator is not None:
+                initial["numerator"] = numerator
+            if denominator is not None:
+                initial["denominator"] = denominator
+        signature_map = editing.set_signature_map(project, initial, points or [])
+        save_and_notify(project)
     return dumps({
         "time_signature": project.time_signature.model_dump(mode="json"),
         "signature_map": [point.model_dump(mode="json") for point in signature_map],
@@ -2270,11 +2644,11 @@ def set_signature_map(project_id: str, numerator: int | None = None, denominator
 
 
 def voice_library() -> VoiceLibrary:
-    return VoiceLibrary(DATA / "voices")
+    return VoiceLibrary(_data_dir() / "voices")
 
 
 def instrument_library() -> InstrumentLibrary:
-    return InstrumentLibrary(DATA / "instruments")
+    return InstrumentLibrary(_data_dir() / "instruments")
 
 
 def list_voices() -> str:
@@ -2330,7 +2704,7 @@ def rename_voice(voice_id: str, name: str) -> str:
 def delete_voice(voice_id: str, unassign: bool = False) -> str:
     """Delete a reference voice; active project use requires explicit unassign=true."""
     try:
-        result = delete_voice_with_project_cleanup(store, voice_library(), voice_id, unassign=unassign, publish_project=notify_web)
+        result = delete_voice_with_project_cleanup(_store(), voice_library(), voice_id, unassign=unassign, publish_project=notify_web)
     except RuntimeError as exc:
         raise ValueError(str(exc) + "; pass unassign=true to remove the assignment explicitly") from exc
     notify_voice_library({"action": "deleted", "voice_id": voice_id, "unassigned": result["unassigned"]})
@@ -2344,7 +2718,7 @@ def list_unison_presets() -> str:
 
 def save_unison_preset(project_id: str, track_id: str, name: str, tags: list[str] | None = None, language: str = "") -> str:
     """Save the track's current vocal Unison layer configuration as a local preset."""
-    project = store.get(project_id)
+    project = _store().get(project_id)
     snapshot = unison_preset_snapshot(project, track_id)
     preset = voice_library().save_unison_preset(name, tags or [], language or project.track(track_id).language, snapshot["offset_ms"], snapshot["spread"], snapshot["voices"])
     notify_voice_library({"action": "unison_preset_saved", "preset": preset.model_dump(mode="json")})
@@ -2353,10 +2727,12 @@ def save_unison_preset(project_id: str, track_id: str, name: str, tags: list[str
 
 def apply_unison_preset_to_track(project_id: str, track_id: str, preset_id: str) -> str:
     """Apply a local vocal-Unison preset as fresh editable rows on a vocal track."""
-    project = store.get(project_id)
     preset = voice_library().get_unison_preset(preset_id)
-    track = apply_unison_preset(project, track_id, preset)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = apply_unison_preset(project, track_id, preset)
+        save_and_notify(project)
     return dumps({"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")})
 
 
@@ -2375,9 +2751,11 @@ def delete_unison_preset(preset_id: str) -> str:
 
 
 def assign_voice(project_id: str, track_id: str, voice_id: str, reference_voice_path: str | None = None) -> str:
-    project = store.get(project_id)
-    result = editing.assign_voice(project, track_id, voice_id, reference_voice_path)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = editing.assign_voice(project, track_id, voice_id, reference_voice_path)
+        save_and_notify(project)
     return dumps(result)
 
 
@@ -2386,14 +2764,14 @@ async def import_audio_project(path: str, title: str | None = None) -> str:
     if not source.exists():
         raise ValueError(f"audio file does not exist: {source}")
     project = await asyncio.to_thread(project_from_audio, source, title)
-    store.save(project)
+    _store().save(project)
     notify_web(project)
     return dumps(project.model_dump(mode="json"))
 
 
 def import_midi_project(path: str, title: str | None = None) -> str:
     project = import_midi(Path(path), title=title)
-    store.save(project)
+    _store().save(project)
     notify_web(project)
     return dumps(project.model_dump(mode="json"))
 
@@ -2401,7 +2779,7 @@ def import_midi_project(path: str, title: str | None = None) -> str:
 def import_musicxml_project(path: str, title: str | None = None, mode: str = "auto", lyric_verse: str = "") -> str:
     """Import partwise/timewise MusicXML/.mxl as vocal lyric parts plus General MIDI instrumental parts, optionally selecting one lyric verse while preserving all verses."""
     project = import_musicxml(Path(path), title=title, mode=mode, lyric_verse=lyric_verse or None)
-    store.save(project)
+    _store().save(project)
     notify_web(project)
     return dumps(project.model_dump(mode="json"))
 
@@ -2414,10 +2792,12 @@ def import_vocal_ufdata_into_project(project_id: str, path: str, track_id: str =
     tempo remains authoritative. Multi-file placement and non-vocal conversion are outside
     this vocal-format slice.
     """
-    project = store.get(project_id)
     imported = import_ufdata(Path(path), title=Path(path).stem)
-    result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks, source_format="Ufdata")
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks, source_format="Ufdata")
+        store_obj.save(project)
     notify_web(project)
     return dumps({
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
@@ -2439,7 +2819,6 @@ def import_score_files_into_project(project_id: str, paths: list[str], start_tic
     lane reuse/insertion semantics for multi-file drops onto occupied lanes. The whole
     batch succeeds or fails atomically; destination tempo remains authoritative.
     """
-    project = store.get(project_id)
     items = []
     for raw in paths:
         path = Path(raw)
@@ -2452,8 +2831,11 @@ def import_score_files_into_project(project_id: str, paths: list[str], start_tic
             items.append(("ufdata", import_ufdata(path, title=path.stem)))
         else:
             raise ValueError("score file batch supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata files")
-    result = place_imported_score_file_batch(project, items, None, start_ticks)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        result = place_imported_score_file_batch(project, items, None, start_ticks)
+        store_obj.save(project)
     notify_web(project)
     return dumps({
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
@@ -2472,7 +2854,7 @@ def import_score_files_into_project(project_id: str, paths: list[str], start_tic
 def import_ufdata_project(path: str, title: str | None = None) -> str:
     """Import a UtaFormatix .ufdata vocal project with notes, phonemes, tempo/signature maps, and stepped pitch where representable."""
     project = import_ufdata(Path(path), title=title)
-    store.save(project)
+    _store().save(project)
     notify_web(project)
     return dumps(project.model_dump(mode="json"))
 
@@ -2484,7 +2866,7 @@ def list_instrument_unison_presets() -> str:
 
 def save_instrument_unison_preset(project_id: str, track_id: str, name: str, tags: list[str] | None = None) -> str:
     """Save an enabled AI-instrument Unison configuration as a local preset."""
-    project = store.get(project_id)
+    project = _store().get(project_id)
     snapshot = instrument_unison_preset_snapshot(project, track_id)
     preset = instrument_library().save_preset(name, tags or [], snapshot["offset_ms"], snapshot["spread"], snapshot["layers"])
     notify_instrument_library({"action": "instrument_unison_preset_saved", "preset": preset.model_dump(mode="json")})
@@ -2493,10 +2875,12 @@ def save_instrument_unison_preset(project_id: str, track_id: str, name: str, tag
 
 def apply_instrument_unison_preset_to_track(project_id: str, track_id: str, preset_id: str) -> str:
     """Apply a local AI-instrument Unison preset to an AI instrument track."""
-    project = store.get(project_id)
     preset = instrument_library().get_preset(preset_id)
-    track = apply_instrument_unison_preset(project, track_id, preset)
-    store.save(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = apply_instrument_unison_preset(project, track_id, preset)
+        store_obj.save(project)
     notify_web(project)
     return dumps({"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")})
 
@@ -2517,7 +2901,7 @@ def delete_instrument_unison_preset(preset_id: str) -> str:
 
 def system_diagnostics() -> str:
     """Return host GPU, memory/pagefile, FFmpeg filter, and open model readiness diagnostics."""
-    return dumps(collect_runtime_diagnostics(data_dir=DATA))
+    return dumps(collect_runtime_diagnostics(data_dir=_data_dir()))
 
 
 def notify_handoff_settings() -> None:
@@ -2531,7 +2915,7 @@ def notify_handoff_settings() -> None:
 
 
 def handoff_status() -> str:
-    return json.dumps(handoff_service.status(), ensure_ascii=False)
+    return json.dumps(_handoff_service().status(), ensure_ascii=False)
 
 
 def configure_handoff(directory: str | None = None, enabled: bool | None = None, watch_enabled: bool | None = None, auto_mirror_renders: bool | None = None, auto_mirror_exports: bool | None = None) -> str:
@@ -2546,43 +2930,45 @@ def configure_handoff(directory: str | None = None, enabled: bool | None = None,
         patch["auto_mirror_renders"] = auto_mirror_renders
     if auto_mirror_exports is not None:
         patch["auto_mirror_exports"] = auto_mirror_exports
-    settings = handoff_service.update_settings(patch)
+    handoff = _handoff_service()
+    settings = handoff.update_settings(patch)
     notify_handoff_settings()
-    return json.dumps({"ok": True, "settings": settings, "status": handoff_service.status()}, ensure_ascii=False)
+    return json.dumps({"ok": True, "settings": settings, "status": handoff.status()}, ensure_ascii=False)
 
 
 def scan_handoff_hotfolder() -> str:
-    return json.dumps({"ok": True, "detected": handoff_service.scan_once(strict=True), "status": handoff_service.status()}, ensure_ascii=False)
+    handoff = _handoff_service()
+    return json.dumps({"ok": True, "detected": handoff.scan_once(strict=True), "status": handoff.status()}, ensure_ascii=False)
 
 
 def _handoff_root() -> Path:
-    root = handoff_service.configured_directory()
+    root = _handoff_service().configured_directory()
     if root is None:
         raise ValueError("configure and enable a handoff directory first")
     return root
 
 
 def export_handoff_package_tool(project_id: str) -> str:
-    return json.dumps(export_handoff_package(store.get(project_id), _handoff_root()), ensure_ascii=False)
+    return json.dumps(export_handoff_package(_store().get(project_id), _handoff_root()), ensure_ascii=False)
 
 
 def prepare_handoff_stems(project_id: str) -> str:
-    return json.dumps(prepare_stems_handoff(store.get(project_id), _handoff_root()), ensure_ascii=False)
+    return json.dumps(prepare_stems_handoff(_store().get(project_id), _handoff_root()), ensure_ascii=False)
 
 
 def prepare_handoff_rendered_vocal(project_id: str, track_id: str) -> str:
-    return json.dumps(prepare_rendered_vocal_track(store.get(project_id), track_id, _handoff_root()), ensure_ascii=False)
+    return json.dumps(prepare_rendered_vocal_track(_store().get(project_id), track_id, _handoff_root()), ensure_ascii=False)
 
 
 def prepare_handoff_clip(project_id: str, track_id: str, kind: str, clip_id: str) -> str:
     if kind not in {"audio", "midi", "vocal", "video"}:
         raise ValueError("handoff clip kind must be audio, midi, vocal, or video")
-    return json.dumps(prepare_clip_handoff(store.get(project_id), track_id, kind, clip_id, _handoff_root()), ensure_ascii=False)
+    return json.dumps(prepare_clip_handoff(_store().get(project_id), track_id, kind, clip_id, _handoff_root()), ensure_ascii=False)
 
 
 def export_project_abc(project_id: str, output_path: str = "", track_id: str = "", include_chords: bool = True, include_ins: bool = False) -> str:
     """Export an OpenACE project's vocal/chord score as ABC notation (optionally writing to output_path)."""
-    project = store.get(project_id)
+    project = _store().get(project_id)
     if output_path.strip():
         out, payload = export_abc_file(project, Path(output_path), track_id=track_id or None, include_chords=include_chords, include_ins=include_ins)
         return dumps({"output": str(out), "bytes": out.stat().st_size, **payload})
@@ -2591,15 +2977,16 @@ def export_project_abc(project_id: str, output_path: str = "", track_id: str = "
 
 def flash_status() -> str:
     """Inspect local ACE Music v1 Flash HTTP service readiness and metadata."""
-    return dumps(flash_client.status(force=True))
+    return dumps(_flash_client().status(force=True))
 
 
 def list_diffsinger_voicebanks() -> str:
     """List installed OpenUtau DiffSinger ONNX voicebanks, vocoders, and warm session status."""
+    service = _render_service()
     return dumps({
-        "voicebanks": [vb.to_dict() for vb in render_service.diffsinger_library.list_voicebanks()],
-        "vocoders": [voc.to_dict() for voc in render_service.diffsinger_library.list_vocoders()],
-        "status": render_service.diffsinger_engine.status(),
+        "voicebanks": [vb.to_dict() for vb in service.diffsinger_library.list_voicebanks()],
+        "vocoders": [voc.to_dict() for voc in service.diffsinger_library.list_vocoders()],
+        "status": service.diffsinger_engine.status(),
     })
 
 
@@ -2607,7 +2994,7 @@ def import_diffsinger_voicebank(path: str, kind: str = "auto") -> str:
     """Safely import a local OpenUtau DiffSinger voicebank/vocoder folder or .zip/.ouvb/.oudep archive."""
     if kind not in {"auto", "voicebank", "vocoder"}:
         raise ValueError("kind must be auto, voicebank, or vocoder")
-    return dumps(render_service.diffsinger_library.import_path(path, kind_hint=kind))
+    return dumps(_render_service().diffsinger_library.import_path(path, kind_hint=kind))
 
 
 def set_track_vocal_engine(
@@ -2622,7 +3009,6 @@ def set_track_vocal_engine(
     diffsinger_quality: str | None = None,
 ) -> str:
     """Configure a vocal track's synthesis engine routing (auto/soulx/diffsinger) and DiffSinger parameters."""
-    project = store.get(project_id)
     patch: dict[str, Any] = {
         "vocal_engine": vocal_engine,
         "diffsinger_voicebank_id": diffsinger_voicebank_id,
@@ -2635,8 +3021,11 @@ def set_track_vocal_engine(
         patch["diffsinger_steps"] = diffsinger_steps
     if diffsinger_depth is not None:
         patch["diffsinger_depth"] = diffsinger_depth
-    track = editing.update_track(project, track_id, patch)
-    save_and_notify(project)
+    store_obj = _store()
+    with _project_mutation_lock(project_id):
+        project = store_obj.get(project_id)
+        track = editing.update_track(project, track_id, patch)
+        save_and_notify(project)
     return dumps(track.model_dump(mode="json"))
 
 
@@ -2650,7 +3039,7 @@ async def predict_diffsinger_pitch(
 ) -> str:
     """Run DiffSinger linguistic + duration + pitch ONNX predictors for an AI pitch preview curve."""
     result = await asyncio.to_thread(
-        render_service.predict_vocal_ai_pitch,
+        _render_service().predict_vocal_ai_pitch,
         project_id,
         track_id,
         voicebank_id=voicebank_id,
@@ -2672,7 +3061,7 @@ async def bake_diffsinger_pitch(
 ) -> str:
     """Bake DiffSinger AI pitch prediction into editable pitch_cents points for fine tuning."""
     result = await asyncio.to_thread(
-        render_service.bake_predicted_pitch,
+        _render_service().bake_predicted_pitch,
         project_id,
         track_id,
         voicebank_id=voicebank_id,
@@ -2681,18 +3070,18 @@ async def bake_diffsinger_pitch(
         end_ticks=end_ticks,
         recalculate=recalculate,
     )
-    notify_web(store.get(project_id))
+    notify_web(_store().get(project_id))
     return dumps({k: v for k, v in result.items() if k != "project"})
 
 
 def list_diffsinger_catalog() -> str:
     """List curated downloadable open-source DiffSinger voicebanks and nsf_hifigan vocoders."""
-    return dumps({"items": render_service.catalog_installer.list_diffsinger_catalog()})
+    return dumps({"items": _render_service().catalog_installer.list_diffsinger_catalog()})
 
 
 async def install_diffsinger_catalog_item(item_id: str, use_mirror: bool = False) -> str:
     """Download, verify SHA-256, and install an open-source DiffSinger catalog voicebank or vocoder."""
-    result = await asyncio.to_thread(render_service.catalog_installer.install_item, item_id, use_mirror=use_mirror)
+    result = await asyncio.to_thread(_render_service().catalog_installer.install_item, item_id, use_mirror=use_mirror)
     return dumps(result)
 
 
@@ -2702,7 +3091,7 @@ def list_soundfont_catalog() -> str:
 
     return dumps({
         "fluidsynth": fluidsynth_status(),
-        "catalog": render_service.catalog_installer.list_soundfont_catalog(),
+        "catalog": _render_service().catalog_installer.list_soundfont_catalog(),
     })
 
 
@@ -2710,7 +3099,7 @@ async def install_soundfont_catalog_item(item_id: str) -> str:
     """Download, verify RIFF/sfbk header, and install a curated open GM SoundFont (.sf2)."""
     from bdf_studio.engines.fluidsynth import fluidsynth_status
 
-    result = await asyncio.to_thread(render_service.catalog_installer.install_item, item_id)
+    result = await asyncio.to_thread(_render_service().catalog_installer.install_item, item_id)
     return dumps({**result, "fluidsynth": fluidsynth_status()})
 
 
@@ -2720,8 +3109,8 @@ def set_diffsinger_voice_mix(
     speaker_mix: dict[str, float],
 ) -> str:
     """Configure weighted spk_embed VoiceMix weights on a multi-speaker DiffSinger vocal track."""
-    track = render_service.set_diffsinger_voice_mix(project_id, track_id, speaker_mix)
-    notify_web(store.get(project_id))
+    track = _render_service().set_diffsinger_voice_mix(project_id, track_id, speaker_mix)
+    notify_web(_store().get(project_id))
     return dumps(track.model_dump(mode="json"))
 
 
@@ -2734,23 +3123,51 @@ async def apply_diffsinger_predicted_phonemes(
 ) -> str:
     """Populate note phonemes from DiffSinger dur.onnx predictions for visual boundary editing."""
     result = await asyncio.to_thread(
-        render_service.apply_predicted_phonemes,
+        _render_service().apply_predicted_phonemes,
         project_id,
         track_id,
         voicebank_id=voicebank_id,
         steps=steps,
         overwrite_locked=overwrite_locked,
     )
-    notify_web(store.get(project_id))
+    notify_web(_store().get(project_id))
     return dumps(result)
 
 
 def import_svp_project(path: str, title: str | None = None) -> str:
     """Import a Synthesizer V Studio .svp project with notes, phonemes, vibrato, and expression curves."""
     project = import_svp(Path(path), title=title)
-    store.save(project)
+    _store().save(project)
     notify_web(project)
     return dumps(project.model_dump(mode="json"))
+
+
+def _import_flash_session_locked(
+    flash,
+    store_obj: ProjectStore,
+    service: RenderService,
+    project_id: str,
+    session_id: str,
+    uploads_dir: Path,
+    *,
+    track_name: str = "",
+    start_ticks: int = 0,
+    split_stems: bool = False,
+    extract_vocal_midi: bool = False,
+):
+    with shared_project_mutation_lock(store_obj, project_id):
+        return import_flash_session_to_project(
+            flash,
+            store_obj,
+            service,
+            project_id,
+            session_id,
+            uploads_dir,
+            track_name=track_name,
+            start_ticks=start_ticks,
+            split_stems=split_stems,
+            extract_vocal_midi=extract_vocal_midi,
+        )
 
 
 async def flash_generate_from_score(
@@ -2769,9 +3186,14 @@ async def flash_generate_from_score(
     extract_vocal_midi: bool = False,
 ) -> str:
     """Generate a full 48kHz song with local ACE Music v1 Flash from the project ABC score or prompt."""
-    project = store.get(project_id)
+    store_obj = _store()
+    flash = _flash_client()
+    service = _render_service()
+    uploads_dir = _uploads()
+    data_dir = _data_dir()
+    project = store_obj.get(project_id)
     started = start_flash_project_session(
-        flash_client,
+        flash,
         project,
         caption=caption,
         mode="prompt" if mode == "prompt" else "score",
@@ -2785,21 +3207,22 @@ async def flash_generate_from_score(
     )
     session_obj = started["session"]
     session_id = str(session_obj.get("session_id") or session_obj.get("id") or "")
-    target = Path(output_path) if output_path.strip() else (DATA / "exports" / f"flash_{session_id[:12]}.wav")
-    completed = await asyncio.to_thread(flash_client.wait_and_download, session_id, target, fmt="wav")
+    target = Path(output_path) if output_path.strip() else (data_dir / "exports" / f"flash_{session_id[:12]}.wav")
+    completed = await asyncio.to_thread(flash.wait_and_download, session_id, target, fmt="wav")
     payload: dict[str, Any] = {
         "session": started["session"],
         "result": completed,
         "meta": started.get("meta"),
     }
     if import_to_project:
-        imported = import_flash_session_to_project(
-            flash_client,
-            store,
-            render_service,
+        imported = await asyncio.to_thread(
+            _import_flash_session_locked,
+            flash,
+            store_obj,
+            service,
             project_id,
             session_id,
-            UPLOADS,
+            uploads_dir,
             split_stems=split_stems,
             extract_vocal_midi=extract_vocal_midi,
         )
@@ -2808,21 +3231,29 @@ async def flash_generate_from_score(
         payload["track"] = imported["track"].model_dump(mode="json")
         payload["clip"] = imported["clip"].model_dump(mode="json")
         if imported["separation_job"] is not None:
-            sep_res = await render_service.run_separation(imported["separation_job"].id, imported["separation_job"].source_audio or "")
-            notify_web(store.get(project_id))
+            sep_res = await _await_mcp_render(
+                service.run_separation(imported["separation_job"].id, imported["separation_job"].source_audio or ""),
+                imported["separation_job"],
+            )
+            notify_web(store_obj.get(project_id))
             payload["separation_job"] = await render_job_payload(sep_res)
     return dumps(payload)
 
 
 async def flash_import_session(project_id: str, session_id: str, track_name: str = "", start_ticks: int = 0, split_stems: bool = False, extract_vocal_midi: bool = False) -> str:
     """Import a completed ACE Music Flash session WAV into an OpenACE accompaniment track and optionally split stems & extract vocal MIDI."""
-    imported = import_flash_session_to_project(
-        flash_client,
-        store,
-        render_service,
+    store_obj = _store()
+    flash = _flash_client()
+    service = _render_service()
+    uploads_dir = _uploads()
+    imported = await asyncio.to_thread(
+        _import_flash_session_locked,
+        flash,
+        store_obj,
+        service,
         project_id,
         session_id,
-        UPLOADS,
+        uploads_dir,
         track_name=track_name,
         start_ticks=start_ticks,
         split_stems=split_stems,
@@ -2836,13 +3267,58 @@ async def flash_import_session(project_id: str, session_id: str, track_name: str
         "audio_path": str(imported["audio_path"]),
     }
     if imported["separation_job"] is not None:
-        sep_res = await render_service.run_separation(imported["separation_job"].id, imported["separation_job"].source_audio or "")
-        notify_web(store.get(project_id))
+        sep_res = await _await_mcp_render(
+            service.run_separation(imported["separation_job"].id, imported["separation_job"].source_audio or ""),
+            imported["separation_job"],
+        )
+        notify_web(store_obj.get(project_id))
         payload["separation_job"] = await render_job_payload(sep_res)
     return dumps(payload)
 
 
-def build_mcp_server():
+def _format_host_authority(host: str) -> str:
+    raw = str(host or "").strip() or "127.0.0.1"
+    stripped = raw.strip("[]")
+    try:
+        addr = ipaddress.ip_address(stripped)
+        if addr.version == 6:
+            return f"[{addr.compressed}]"
+        return str(addr)
+    except ValueError:
+        return raw
+
+
+def build_transport_security_settings(host: str = "127.0.0.1", port: int = 8788):
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    authority = _format_host_authority(host)
+    candidates = ["127.0.0.1", "localhost", "[::1]", authority]
+    if authority.lower() != authority:
+        candidates.append(authority.lower())
+    authorities: list[str] = []
+    for item in candidates:
+        if item not in authorities:
+            authorities.append(item)
+
+    allowed_hosts: list[str] = []
+    allowed_origins: list[str] = []
+    for item in authorities:
+        for host_entry in (item, f"{item}:{int(port)}", f"{item}:*"):
+            if host_entry not in allowed_hosts:
+                allowed_hosts.append(host_entry)
+        for scheme in ("http", "https"):
+            for origin_entry in (f"{scheme}://{item}", f"{scheme}://{item}:{int(port)}", f"{scheme}://{item}:*"):
+                if origin_entry not in allowed_origins:
+                    allowed_origins.append(origin_entry)
+
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
+    )
+
+
+def build_mcp_server(host: str = "127.0.0.1", port: int = 8788):
     try:
         from mcp.server.fastmcp import FastMCP
         from mcp.server.fastmcp.utilities.func_metadata import ArgModelBase
@@ -2853,7 +3329,8 @@ def build_mcp_server():
     argument_model_config = dict(ArgModelBase.model_config)
     argument_model_config["extra"] = "forbid"
     ArgModelBase.model_config = ConfigDict(**argument_model_config)
-    mcp = FastMCP("BDF Studio")
+    transport_security = build_transport_security_settings(host=host, port=port)
+    mcp = FastMCP("BDF Studio", host=host, port=port, transport_security=transport_security)
     mcp.tool()(create_project)
     mcp.tool()(list_projects)
     mcp.tool()(get_project)
@@ -3073,14 +3550,13 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8788)
     args = parser.parse_args()
-    mcp = build_mcp_server()
+    _ensure_runtime()
+    mcp = build_mcp_server(host=args.host, port=args.port)
     if args.transport == "stdio":
         mcp.run(transport="stdio")
     else:
         # FastMCP's streamable HTTP transport is keyless/local by design; bind localhost
         # unless the operator explicitly changes host through their own network policy.
-        mcp.settings.host = args.host
-        mcp.settings.port = args.port
         mcp.run(transport="streamable-http")
 
 

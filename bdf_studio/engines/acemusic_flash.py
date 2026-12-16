@@ -6,7 +6,9 @@ ACE Music V1 Flash weights or relies on CC BY-NC SheetSage2 for score export.
 """
 from __future__ import annotations
 
+import ipaddress
 import os
+import re
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -63,6 +65,36 @@ def windows_flash_start_hint() -> str:
     )
 
 
+_SAFE_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+def _validate_session_id(session_id: str) -> str:
+    sid = str(session_id or "").strip()
+    if not sid or ".." in sid or not _SAFE_SESSION_ID_RE.match(sid):
+        raise FlashRequestError(f"invalid ACE Music Flash session id: {session_id!r}")
+    return sid
+
+
+def _is_loopback_url(raw_url: str | None) -> bool:
+    if not raw_url:
+        return True
+    parsed = urlparse(str(raw_url).strip())
+    host = (parsed.hostname or "").strip().lower().strip("[]")
+    if not host or host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _http_client(base_url: str | None = None, **kwargs: Any) -> httpx.Client:
+    kwargs.setdefault("follow_redirects", False)
+    if _is_loopback_url(base_url):
+        kwargs.setdefault("trust_env", False)
+    return httpx.Client(**kwargs)
+
+
 def _normalize_base_url(raw: str, *, allow_non_loopback: bool = False) -> str:
     parsed = urlparse(raw.strip())
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -107,41 +139,42 @@ class AceMusicFlashClient:
 
     def discover(self, force: bool = False) -> str | None:
         if self._explicit_base_url:
-            with httpx.Client() as client:
+            with _http_client(self._explicit_base_url) as client:
                 if _is_acemusic_identity(client, self._explicit_base_url) is not None:
                     return self._explicit_base_url
             return None
 
         env_url = (env_get(FLASH_ENV_URL, "") or "").strip()
-        with httpx.Client() as client:
-            if env_url:
-                normalized = _normalize_base_url(env_url, allow_non_loopback=True)
+        if env_url:
+            normalized = _normalize_base_url(env_url, allow_non_loopback=True)
+            with _http_client(normalized) as client:
                 if _is_acemusic_identity(client, normalized) is not None:
                     self._cached_base_url = normalized
                     self._cached_at = time.monotonic()
                     return normalized
-                self._cached_base_url = None
-                return None
+            self._cached_base_url = None
+            return None
 
-            if not force and self._cached_base_url and (time.monotonic() - self._cached_at) < 2.0:
+        if not force and self._cached_base_url and (time.monotonic() - self._cached_at) < 2.0:
+            with _http_client(self._cached_base_url) as client:
                 if _is_acemusic_identity(client, self._cached_base_url) is not None:
                     return self._cached_base_url
 
-            ports = list(range(DEFAULT_FLASH_PORT_START, DEFAULT_FLASH_PORT_END + 1))
+        ports = list(range(DEFAULT_FLASH_PORT_START, DEFAULT_FLASH_PORT_END + 1))
 
-            def _probe(port: int) -> str | None:
-                candidate = f"http://{DEFAULT_FLASH_HOST}:{port}"
-                with httpx.Client() as probe_client:
-                    if _is_acemusic_identity(probe_client, candidate) is not None:
-                        return candidate
-                return None
+        def _probe(port: int) -> str | None:
+            candidate = f"http://{DEFAULT_FLASH_HOST}:{port}"
+            with _http_client(candidate) as probe_client:
+                if _is_acemusic_identity(probe_client, candidate) is not None:
+                    return candidate
+            return None
 
-            with ThreadPoolExecutor(max_workers=min(8, max(1, len(ports)))) as executor:
-                for hit in executor.map(_probe, ports):
-                    if hit is not None:
-                        self._cached_base_url = hit
-                        self._cached_at = time.monotonic()
-                        return hit
+        with ThreadPoolExecutor(max_workers=min(8, max(1, len(ports)))) as executor:
+            for hit in executor.map(_probe, ports):
+                if hit is not None:
+                    self._cached_base_url = hit
+                    self._cached_at = time.monotonic()
+                    return hit
 
         self._cached_base_url = None
         return None
@@ -171,7 +204,7 @@ class AceMusicFlashClient:
         url = f"{base_url}{path}"
         req_timeout = self._timeout if timeout is None else float(timeout)
         try:
-            with httpx.Client(timeout=req_timeout) as client:
+            with _http_client(base_url, timeout=req_timeout) as client:
                 response = client.request(method, url, json=json_body, params=params)
         except httpx.ConnectError as exc:
             self.invalidate_cache()
@@ -188,6 +221,10 @@ class AceMusicFlashClient:
         if response.status_code >= 500:
             detail = self._extract_error_message(response) or f"ACE Music Flash server error ({response.status_code})"
             raise FlashUnavailableError(detail)
+        if not (200 <= response.status_code < 300):
+            raise FlashUnavailableError(
+                f"ACE Music Flash returned unexpected HTTP status {response.status_code} for {path}"
+            )
 
         try:
             payload = response.json()
@@ -235,7 +272,7 @@ class AceMusicFlashClient:
 
         base["base_url"] = base_url
         try:
-            with httpx.Client(timeout=2.5) as client:
+            with _http_client(base_url, timeout=2.5) as client:
                 identity_res = client.get(f"{base_url}/api/identity")
                 identity = identity_res.json() if identity_res.status_code == 200 else {}
                 info_res = client.get(f"{base_url}/api/info")
@@ -267,11 +304,12 @@ class AceMusicFlashClient:
         return base
 
     def wake(self, vram=None) -> dict[str, Any]:
-        if vram is not None:
-            vram.evict_all()
         state = self.status(force=True)
         if not state["available"]:
             self._require_base_url()
+            raise FlashUnavailableError(state.get("error") or "ACE Music Flash service is unavailable")
+        if vram is not None:
+            vram.evict_all()
         if state["readiness"] == "cold":
             self._request_json("POST", "/api/model/wake", json_body={})
             return self.status(force=True)
@@ -292,9 +330,9 @@ class AceMusicFlashClient:
         last_error = ""
         for route in ("/api/model/sleep", "/api/model/unload", "/api/shutdown"):
             try:
-                with httpx.Client(timeout=3.0) as client:
+                with _http_client(base_url, timeout=3.0) as client:
                     response = client.post(f"{base_url}{route}", json={})
-                if response.status_code < 400:
+                if 200 <= response.status_code < 300:
                     method = route
                     break
                 if response.status_code != 404:
@@ -306,13 +344,15 @@ class AceMusicFlashClient:
                     break
                 last_error = str(exc)
 
-        released = method != "none"
+        released = False
         deadline = time.monotonic() + max(0.2, min(float(timeout_s), 6.0))
         if method in {"/api/model/sleep", "/api/model/unload", "/api/shutdown"}:
-            while time.monotonic() < deadline:
+            while True:
                 state = self.status(force=True)
                 if not state.get("available") or state.get("readiness") == "cold":
                     released = True
+                    break
+                if time.monotonic() >= deadline:
                     break
                 time.sleep(0.25)
         self.invalidate_cache()
@@ -329,7 +369,7 @@ class AceMusicFlashClient:
             "released": False,
             "was_running": True,
             "method": method,
-            "message": last_error or "ACE Music Flash server did not expose a model unload or shutdown route",
+            "message": last_error or "ACE Music Flash server remained ready after unload/shutdown request",
         }
 
     def create_session(
@@ -385,16 +425,19 @@ class AceMusicFlashClient:
         return self._request_json("POST", "/api/sessions", json_body=body, timeout=30.0)
 
     def get_session(self, session_id: str) -> dict[str, Any]:
-        return self._request_json("GET", f"/api/sessions/{session_id}")
+        sid = _validate_session_id(session_id)
+        return self._request_json("GET", f"/api/sessions/{sid}")
 
     def poll_events(self, session_id: str, since: int = 0) -> dict[str, Any]:
+        sid = _validate_session_id(session_id)
         return self._request_json(
             "GET",
-            f"/api/sessions/{session_id}/events",
+            f"/api/sessions/{sid}/events",
             params={"since": max(0, int(since))},
         )
 
     def fetch_pcm(self, session_id: str, start: int, end: int, mix: str = "preview") -> bytes:
+        sid = _validate_session_id(session_id)
         s = int(start)
         e = int(end)
         if s < 0 or e <= s:
@@ -405,9 +448,9 @@ class AceMusicFlashClient:
             raise FlashRequestError("PCM mix must be 'preview' or 'track'")
         base_url = self._require_base_url()
         try:
-            with httpx.Client(timeout=30.0) as client:
+            with _http_client(base_url, timeout=30.0) as client:
                 response = client.get(
-                    f"{base_url}/api/sessions/{session_id}/pcm",
+                    f"{base_url}/api/sessions/{sid}/pcm",
                     params={"start": s, "end": e, "mix": mix},
                 )
         except httpx.HTTPError as exc:
@@ -416,9 +459,12 @@ class AceMusicFlashClient:
             raise FlashRequestError(self._extract_error_message(response) or f"invalid PCM range ({response.status_code})")
         if response.status_code >= 500:
             raise FlashUnavailableError(self._extract_error_message(response) or f"PCM server error ({response.status_code})")
+        if not (200 <= response.status_code < 300):
+            raise FlashUnavailableError(f"ACE Music Flash PCM stream returned unexpected status ({response.status_code})")
         return bytes(response.content)
 
     def download_audio(self, session_id: str, output_path: Path, fmt: Literal["wav", "flac", "mp3"] = "wav") -> Path:
+        sid = _validate_session_id(session_id)
         if fmt not in {"wav", "flac", "mp3"}:
             raise FlashRequestError(f"unsupported Flash audio format: {fmt}")
         base_url = self._require_base_url()
@@ -426,13 +472,15 @@ class AceMusicFlashClient:
         target.parent.mkdir(parents=True, exist_ok=True)
         temp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
         try:
-            with httpx.Client(timeout=120.0) as client:
-                with client.stream("GET", f"{base_url}/api/sessions/{session_id}/{fmt}") as response:
+            with _http_client(base_url, timeout=120.0) as client:
+                with client.stream("GET", f"{base_url}/api/sessions/{sid}/{fmt}") as response:
                     if 400 <= response.status_code < 500:
                         body = response.read().decode("utf-8", errors="replace")
                         raise FlashRequestError(body or f"audio download rejected ({response.status_code})")
                     if response.status_code >= 500:
                         raise FlashUnavailableError(f"audio download failed ({response.status_code})")
+                    if not (200 <= response.status_code < 300):
+                        raise FlashUnavailableError(f"audio download returned unexpected status ({response.status_code})")
                     with temp.open("wb") as handle:
                         for chunk in response.iter_bytes():
                             handle.write(chunk)
@@ -444,9 +492,10 @@ class AceMusicFlashClient:
             temp.unlink(missing_ok=True)
 
     def control_session(self, session_id: str, action: Literal["pause", "resume", "stop"]) -> dict[str, Any]:
+        sid = _validate_session_id(session_id)
         if action not in {"pause", "resume", "stop"}:
             raise FlashRequestError(f"unsupported session action: {action}")
-        return self._request_json("POST", f"/api/sessions/{session_id}/{action}", json_body={})
+        return self._request_json("POST", f"/api/sessions/{sid}/{action}", json_body={})
 
     def retake_session(
         self,
@@ -456,6 +505,7 @@ class AceMusicFlashClient:
         abc_prefix: str | None = None,
         seed: int | None = None,
     ) -> dict[str, Any]:
+        sid = _validate_session_id(session_id)
         body: dict[str, Any] = {}
         if seconds is not None:
             sec = float(seconds)
@@ -468,7 +518,7 @@ class AceMusicFlashClient:
             raise FlashRequestError("retake requires either `seconds` or a non-empty `abc_prefix`")
         if seed is not None:
             body["seed"] = int(seed)
-        return self._request_json("POST", f"/api/sessions/{session_id}/retake", json_body=body, timeout=30.0)
+        return self._request_json("POST", f"/api/sessions/{sid}/retake", json_body=body, timeout=30.0)
 
     def wait_and_download(
         self,
@@ -481,6 +531,7 @@ class AceMusicFlashClient:
         cancellation=None,
         progress=None,
     ) -> dict[str, Any]:
+        sid = _validate_session_id(session_id)
         deadline = time.monotonic() + float(timeout_s)
         seen_seq = 0
         metadata: dict[str, Any] = {}
@@ -489,62 +540,73 @@ class AceMusicFlashClient:
         abc_event_is_final = False
         last_audio_end = 0
         final_status = "running"
+        finished_cleanly = False
 
-        while time.monotonic() < deadline:
-            if cancellation is not None and cancellation.cancelled:
+        try:
+            while time.monotonic() < deadline:
+                if cancellation is not None and cancellation.cancelled:
+                    try:
+                        self.control_session(sid, "stop")
+                    except Exception:
+                        pass
+                    finished_cleanly = True
+                    raise RuntimeError("Flash generation cancelled")
+
+                page = self.poll_events(sid, since=seen_seq)
+                events = page.get("events") if isinstance(page.get("events"), list) else []
+                for event in events:
+                    if not isinstance(event, dict):
+                        continue
+                    seen_seq = max(seen_seq, int(event.get("seq") or seen_seq))
+                    kind = event.get("event")
+                    if kind == "metadata" and isinstance(event.get("metadata"), dict):
+                        metadata = dict(event["metadata"])
+                    elif kind == "abc_final":
+                        abc_final = str(event.get("text") or abc_final)
+                    elif kind == "abc":
+                        # Generated scores can stream partial `abc` events. An `abc` event
+                        # is final only when the matching stage boundary says the score was
+                        # supplied/retained/transcribed rather than still being generated.
+                        abc_latest = str(event.get("text") or abc_latest)
+                    elif (
+                        kind == "stage_end"
+                        and event.get("stage") == "abc"
+                        and event.get("reason") in {"given", "retained", "transcribed"}
+                    ):
+                        abc_event_is_final = True
+                    elif kind == "audio":
+                        last_audio_end = max(last_audio_end, int(event.get("end") or 0))
+                        if progress is not None:
+                            dur_s = float(metadata.get("duration") or 0.0)
+                            rendered_s = last_audio_end / 48000.0
+                            ratio = min(0.92, rendered_s / dur_s) if dur_s > 0 else 0.5
+                            progress(ratio, f"Flash streaming: {rendered_s:.1f}s")
+                    elif kind == "error":
+                        raise FlashUnavailableError(str(event.get("message") or "ACE Music Flash generation failed"))
+
+                final_status = str(page.get("status") or "")
+                if final_status in {"complete", "stopped"}:
+                    finished_cleanly = True
+                    saved = self.download_audio(sid, output_path, fmt=fmt)
+                    return {
+                        "status": final_status,
+                        "output_path": str(saved),
+                        "metadata": metadata,
+                        "abc_final": abc_final or (abc_latest if abc_event_is_final else ""),
+                        "samples": last_audio_end,
+                    }
+                if final_status == "failed":
+                    finished_cleanly = True
+                    raise FlashUnavailableError("ACE Music Flash session failed")
+                time.sleep(poll_interval_s)
+
+            raise FlashUnavailableError(f"ACE Music Flash timed out after {timeout_s:.0f}s waiting for {sid}")
+        finally:
+            if not finished_cleanly:
                 try:
-                    self.control_session(session_id, "stop")
+                    self.control_session(sid, "stop")
                 except Exception:
                     pass
-                raise RuntimeError("Flash generation cancelled")
-
-            page = self.poll_events(session_id, since=seen_seq)
-            events = page.get("events") if isinstance(page.get("events"), list) else []
-            for event in events:
-                if not isinstance(event, dict):
-                    continue
-                seen_seq = max(seen_seq, int(event.get("seq") or seen_seq))
-                kind = event.get("event")
-                if kind == "metadata" and isinstance(event.get("metadata"), dict):
-                    metadata = dict(event["metadata"])
-                elif kind == "abc_final":
-                    abc_final = str(event.get("text") or abc_final)
-                elif kind == "abc":
-                    # Generated scores can stream partial `abc` events. An `abc` event
-                    # is final only when the matching stage boundary says the score was
-                    # supplied/retained/transcribed rather than still being generated.
-                    abc_latest = str(event.get("text") or abc_latest)
-                elif (
-                    kind == "stage_end"
-                    and event.get("stage") == "abc"
-                    and event.get("reason") in {"given", "retained", "transcribed"}
-                ):
-                    abc_event_is_final = True
-                elif kind == "audio":
-                    last_audio_end = max(last_audio_end, int(event.get("end") or 0))
-                    if progress is not None:
-                        dur_s = float(metadata.get("duration") or 0.0)
-                        rendered_s = last_audio_end / 48000.0
-                        ratio = min(0.92, rendered_s / dur_s) if dur_s > 0 else 0.5
-                        progress(ratio, f"Flash streaming: {rendered_s:.1f}s")
-                elif kind == "error":
-                    raise FlashUnavailableError(str(event.get("message") or "ACE Music Flash generation failed"))
-
-            final_status = str(page.get("status") or "")
-            if final_status in {"complete", "stopped"}:
-                saved = self.download_audio(session_id, output_path, fmt=fmt)
-                return {
-                    "status": final_status,
-                    "output_path": str(saved),
-                    "metadata": metadata,
-                    "abc_final": abc_final or (abc_latest if abc_event_is_final else ""),
-                    "samples": last_audio_end,
-                }
-            if final_status == "failed":
-                raise FlashUnavailableError("ACE Music Flash session failed")
-            time.sleep(poll_interval_s)
-
-        raise FlashUnavailableError(f"ACE Music Flash timed out after {timeout_s:.0f}s waiting for {session_id}")
 
 
 def start_flash_project_session(
@@ -648,9 +710,10 @@ def generate_audio_file(
         timesignature=timesignature,
         streaming=True,
     )
-    session_id = str(session.get("session_id") or session.get("id") or "")
-    if not session_id:
+    raw_sid = str(session.get("session_id") or session.get("id") or "")
+    if not raw_sid:
         raise FlashUnavailableError("ACE Music Flash did not return a session id")
+    session_id = _validate_session_id(raw_sid)
     completed = client.wait_and_download(
         session_id,
         output_path,
@@ -690,11 +753,13 @@ def import_flash_session_to_project(
     extract_vocal_midi: bool = False,
 ) -> dict[str, Any]:
     """Download a completed Flash session WAV into UPLOADS and place it on a track."""
+    sid = _validate_session_id(session_id)
     project = store.get(project_id)
     uploads_dir.mkdir(parents=True, exist_ok=True)
-    safe_sid = sanitize_filename_component(session_id[:16], fallback="session", preserve_spaces=False)
+    safe_sid = sanitize_filename_component(sid[:16], fallback="session", preserve_spaces=False)
     dest = uploads_dir / f"{uuid.uuid4().hex[:10]}_flash_{safe_sid}.wav"
-    client.download_audio(session_id, dest, fmt="wav")
+    client.download_audio(sid, dest, fmt="wav")
+    project_saved = False
     try:
         info = probe_audio_file(dest, decode_exact=False)
         duration_seconds = float(info["duration_seconds"])
@@ -709,6 +774,7 @@ def import_flash_session_to_project(
         track.clips.append(clip)
         track.clips.sort(key=lambda item: item.start_ticks)
         store.save(project)
+        project_saved = True
         sep_job = None
         should_split = bool(split_stems) or bool(extract_vocal_midi)
         if should_split:
@@ -721,7 +787,8 @@ def import_flash_session_to_project(
                 auto_extract_vocal_midi=bool(extract_vocal_midi),
             )
     except Exception:
-        dest.unlink(missing_ok=True)
+        if not project_saved:
+            dest.unlink(missing_ok=True)
         raise
 
     return {

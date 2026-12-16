@@ -446,7 +446,7 @@ def test_flash_windows_hint_parallel_discovery_and_non_vocal_cover(tmp_path, mon
     assert offline_client.discover(force=True) == "http://127.0.0.1:23767"
 
 
-def test_flash_cover_accepts_non_vocal_audio_track_and_names_flash_lanes(fake_flash):
+def test_flash_cover_accepts_non_vocal_audio_track_and_names_flash_lanes(fake_flash, monkeypatch):
     from bdf_studio.core.models import AudioClip
     from bdf_studio.server.render_service import resolve_vocal2bgm_source
 
@@ -459,6 +459,9 @@ def test_flash_cover_accepts_non_vocal_audio_track_and_names_flash_lanes(fake_fl
     guitar_audio.clips.append(guitar_clip)
     store.save(proj)
 
+    # Drive cover_job_id explicitly via service.run_music_generation below without
+    # TestClient cancelling the background queue task on request exit.
+    monkeypatch.setattr(service, "enqueue_job", lambda _job_id: None)
     rest = TestClient(server_app.app)
     res_cover = rest.post(
         f"/api/projects/{proj.id}/render/cover",

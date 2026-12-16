@@ -354,6 +354,7 @@ export default function ChordLane(props: Props) {
       return
     }
     if (hit.chord) setSelected({ clipId: hit.clip.id, chordId: hit.chord.id })
+    else setSelected({ clipId: hit.clip.id, chordId: '' })
     props.beginTransaction()
     dragRef.current = {
       kind: 'clip-move',
@@ -444,18 +445,34 @@ export default function ChordLane(props: Props) {
     const key = (event: KeyboardEvent) => {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]') || !selected) return
+      if (
+        target?.closest('input,textarea,select,button,[role="button"],[role="listbox"],[role="option"],[contenteditable="true"],[role="dialog"],.chord-editor-panel,.chord-lane-controls,.chord-context-menu')
+        || !selected
+      ) return
       if (!matchesShortcut(event, 'arrangement.delete')) return
+      if (selected.chordId) {
+        const clip = state.clips.find(item => item.id === selected.clipId)
+        if (!clip || clip.chords.length <= 1) return
+        props.updateProject(project => {
+          const targetClip = chordTrack(project).clips.find(item => item.id === selected.clipId)
+          if (targetClip && targetClip.chords.length > 1) {
+            targetClip.chords = targetClip.chords.filter(chord => chord.id !== selected.chordId)
+          }
+        }, false, false, `chord-event-delete-${selected.clipId}-${selected.chordId}`)
+        setSelected(null)
+        event.preventDefault(); event.stopPropagation()
+        return
+      }
       props.updateProject(project => {
         const track = chordTrack(project)
         track.clips = track.clips.filter(clip => clip.id !== selected.clipId)
-      }, false)
+      }, false, false, `chord-delete-${selected.clipId}`)
       setSelected(null)
       event.preventDefault(); event.stopPropagation()
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [selected, props.updateProject])
+  }, [selected, state.clips, props.updateProject])
 
   const selectedClip = selected ? state.clips.find(clip => clip.id === selected.clipId) : undefined
   const selectedChord = selectedClip?.chords.find(chord => chord.id === selected?.chordId)

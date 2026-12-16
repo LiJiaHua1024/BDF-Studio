@@ -30,7 +30,7 @@ if not exist ".venv\Scripts\python.exe" (
 if errorlevel 1 (
   set "INSTALL_DEV=%BDF_STUDIO_INSTALL_DEV%"
   if not defined INSTALL_DEV set "INSTALL_DEV=%OPENACE_INSTALL_DEV%"
-  if "%INSTALL_DEV%"=="1" (
+  if "!INSTALL_DEV!"=="1" (
     ".venv\Scripts\python.exe" -m pip install -e ".[dev]"
   ) else (
     ".venv\Scripts\python.exe" -m pip install -e .
@@ -110,7 +110,7 @@ if exist ".venv\Scripts\pythonw.exe" (
   set "BDF_LOG_DATA=%BDF_STUDIO_DATA_DIR%"
   if not defined BDF_LOG_DATA set "BDF_LOG_DATA=%OPENACE_DATA_DIR%"
   if defined BDF_LOG_DATA (
-    echo [BDF Studio] Runtime log: %BDF_LOG_DATA%\logs\bdf-studio.log
+    echo [BDF Studio] Runtime log: !BDF_LOG_DATA!\logs\bdf-studio.log
   ) else (
     echo [BDF Studio] Runtime log: %CD%\data\logs\bdf-studio.log
   )

@@ -152,10 +152,18 @@ export class EnhancerABPlayer {
     const now = context.currentTime
     const targetA = side === 'A' ? 1 : 0
     const targetB = side === 'B' ? 1 : 0
-    scheduled.gainA.gain.cancelScheduledValues(now)
-    scheduled.gainB.gain.cancelScheduledValues(now)
-    scheduled.gainA.gain.setValueAtTime(scheduled.gainA.gain.value, now)
-    scheduled.gainB.gain.setValueAtTime(scheduled.gainB.gain.value, now)
+    const interruptGain = (param: AudioParam) => {
+      const currentValue = param.value
+      const hold = (param as AudioParam & { cancelAndHoldAtTime?: (atTime: number) => void }).cancelAndHoldAtTime
+      if (typeof hold === 'function') {
+        hold.call(param, now)
+        return
+      }
+      param.cancelScheduledValues(now)
+      param.setValueAtTime(currentValue, now)
+    }
+    interruptGain(scheduled.gainA.gain)
+    interruptGain(scheduled.gainB.gain)
     scheduled.gainA.gain.linearRampToValueAtTime(targetA, now + CROSSFADE_SECONDS)
     scheduled.gainB.gain.linearRampToValueAtTime(targetB, now + CROSSFADE_SECONDS)
   }

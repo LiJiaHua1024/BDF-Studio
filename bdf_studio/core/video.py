@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -72,18 +73,29 @@ def validate_video_track(project: Project) -> None:
 
 def configure_video_track(project: Project, visible=None, mute=None, solo=None, volume=None) -> object:
     state = project.video_track
-    if visible is not None:
-        state.visible = bool(visible)
-    if mute is not None:
-        state.mute = bool(mute)
-    if solo is not None:
-        state.solo = bool(solo)
-    if volume is not None:
-        value = float(volume)
-        if not 0.0 <= value <= 2.0:
-            raise ValueError("video track volume must be normalized in [0, 2]")
-        state.volume = value
-    validate_video_track(project)
+    original = state.model_copy(deep=True)
+    try:
+        if visible is not None:
+            state.visible = bool(visible)
+        if mute is not None:
+            state.mute = bool(mute)
+        if solo is not None:
+            state.solo = bool(solo)
+        if volume is not None:
+            try:
+                value = float(volume)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("video track volume must be normalized in [0, 2]") from exc
+            if not math.isfinite(value) or not 0.0 <= value <= 2.0:
+                raise ValueError("video track volume must be normalized in [0, 2]")
+            state.volume = value
+        validate_video_track(project)
+    except Exception:
+        state.visible = original.visible
+        state.mute = original.mute
+        state.solo = original.solo
+        state.volume = original.volume
+        raise
     project.touch()
     return state
 
@@ -120,15 +132,27 @@ def clip_for_video(project: Project, path: Path, start_ticks: int, label: str = 
 def import_video_clip(project: Project, source: Path, media_root: Path, start_ticks: int = 0, label: str = "", move_source: bool = False) -> VideoClip:
     if project.video_track.clip is not None:
         raise ValueError("only one video segment is supported; replace the existing video explicitly")
-    copied = copy_video_into_media(source, media_root, move=move_source)
+    suffix = source.suffix.lower()
+    if suffix not in VIDEO_SUFFIXES:
+        raise ValueError(f"unsupported video format: {suffix or '<none>'}")
+    clip = clip_for_video(project, source, start_ticks, label or source.stem)
+    original_clip = project.video_track.clip
+    original_visible = project.video_track.visible
     try:
-        clip = clip_for_video(project, copied, start_ticks, label or source.stem)
+        project.video_track.clip = clip
+        project.video_track.visible = True
+        validate_video_track(project)
     except Exception:
-        copied.unlink(missing_ok=True)
+        project.video_track.clip = original_clip
+        project.video_track.visible = original_visible
         raise
-    project.video_track.clip = clip
-    project.video_track.visible = True
-    validate_video_track(project)
+    try:
+        copied = copy_video_into_media(source, media_root, move=move_source)
+    except Exception:
+        project.video_track.clip = original_clip
+        project.video_track.visible = original_visible
+        raise
+    clip.path = str(copied)
     project.touch()
     return clip
 
@@ -137,12 +161,10 @@ def replace_video_clip(project: Project, source: Path, media_root: Path, label: 
     existing = project.video_track.clip
     if existing is None:
         raise ValueError("no video clip exists to replace")
-    copied = copy_video_into_media(source, media_root, move=move_source)
-    try:
-        replacement = clip_for_video(project, copied, existing.start_ticks, label or source.stem)
-    except Exception:
-        copied.unlink(missing_ok=True)
-        raise
+    suffix = source.suffix.lower()
+    if suffix not in VIDEO_SUFFIXES:
+        raise ValueError(f"unsupported video format: {suffix or '<none>'}")
+    replacement = clip_for_video(project, source, existing.start_ticks, label or source.stem)
     # ACE documents replacement but not whether timing or audio edits are preserved.
     # OpenACE explicitly preserves timeline geometry/gain/fades and clears detached-audio linkage.
     replacement.duration_ticks = existing.duration_ticks
@@ -154,8 +176,19 @@ def replace_video_clip(project: Project, source: Path, media_root: Path, label: 
     replacement.offset_y = existing.offset_y
     replacement.fade_in_ms = existing.fade_in_ms
     replacement.fade_out_ms = existing.fade_out_ms
-    project.video_track.clip = replacement
-    validate_video_track(project)
+    original_clip = project.video_track.clip
+    try:
+        project.video_track.clip = replacement
+        validate_video_track(project)
+    except Exception:
+        project.video_track.clip = original_clip
+        raise
+    try:
+        copied = copy_video_into_media(source, media_root, move=move_source)
+    except Exception:
+        project.video_track.clip = original_clip
+        raise
+    replacement.path = str(copied)
     project.touch()
     return replacement
 
@@ -214,7 +247,8 @@ def update_video_clip(project: Project, patch: dict) -> VideoClip:
 
 
 def detach_video_audio(project: Project, media_root: Path) -> AudioClip:
-    clip = project.video_track.clip
+    state = project.video_track
+    clip = state.clip
     if clip is None:
         raise KeyError("video clip not found")
     if not clip.has_audio:
@@ -224,13 +258,28 @@ def detach_video_audio(project: Project, media_root: Path) -> AudioClip:
     source = Path(clip.path)
     if not source.exists():
         raise ValueError("video media file is missing")
+    media_root.mkdir(parents=True, exist_ok=True)
     safe_stem = sanitize_filename_component(Path(clip.label or source.stem).stem, fallback="video_audio")
     output = media_root / f"{new_id('videoaudio')}_{safe_stem}.wav"
-    command = ["ffmpeg", "-y", "-v", "error", "-i", str(source), "-vn", "-acodec", "pcm_s16le", str(output)]
-    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    command = ["ffmpeg", "-y", "-v", "error", "-i", str(source), "-vn", "-ac", "2", "-acodec", "pcm_s16le", str(output)]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        output.unlink(missing_ok=True)
+        raise ValueError("embedded video audio extraction failed") from exc
     if result.returncode != 0 or not output.exists():
+        output.unlink(missing_ok=True)
         raise ValueError("embedded video audio extraction failed")
-    track = project.add_track(Track(name=f"{clip.label or 'Video'} audio", type=TrackType.AUDIO, color="#46a3ff"))
+    track = project.add_track(
+        Track(
+            name=f"{clip.label or 'Video'} audio",
+            type=TrackType.AUDIO,
+            color="#46a3ff",
+            volume=state.volume,
+            mute=state.mute,
+            solo=state.solo,
+        )
+    )
     audio_clip = AudioClip(
         path=str(output),
         start_ticks=clip.start_ticks,
@@ -253,7 +302,8 @@ def reattach_video_audio(project: Project) -> VideoClip:
     only while the separated clip still matches the video timing/gain/fades, then removes
     that generated clip rather than risking doubled or silently divergent audio.
     """
-    clip = project.video_track.clip
+    state = project.video_track
+    clip = state.clip
     if clip is None:
         raise KeyError("video clip not found")
     if not clip.audio_detached or not clip.detached_clip_id:
@@ -273,10 +323,32 @@ def reattach_video_audio(project: Project) -> VideoClip:
     for field in ("start_ticks", "duration_ticks", "fade_in_ticks", "fade_out_ticks", "gain_db"):
         if getattr(audio_clip, field) != getattr(clip, field):
             mismatches.append(field)
+    if int(audio_clip.offset_ticks or 0) != 0:
+        mismatches.append("offset_ticks")
+    if audio_clip.disabled:
+        mismatches.append("disabled")
+    if audio_clip.warp_active or audio_clip.warp_markers or abs(float(audio_clip.warp_slide_seconds or 0.0)) > 1e-9:
+        mismatches.append("warp")
+    if audio_clip.processing_history:
+        mismatches.append("processing_history")
+    if abs(float(track.volume) - float(state.volume)) > 1e-6:
+        mismatches.append("track_volume")
+    if bool(track.mute) != bool(state.mute):
+        mismatches.append("track_mute")
+    if bool(track.solo) != bool(state.solo):
+        mismatches.append("track_solo")
+    if abs(float(track.pan)) > 1e-6:
+        mismatches.append("track_pan")
+    if track.effects:
+        mismatches.append("track_effects")
+    if track.sends or track.output_target != "master":
+        mismatches.append("track_routing")
+    if track.automation.volume or track.automation.pan:
+        mismatches.append("track_automation")
     if mismatches:
         raise ValueError("detached video audio was edited (" + ", ".join(mismatches) + "); reattach would discard those edits")
     track.clips.pop(index)
-    if not track.clips and not track.notes:
+    if not track.clips and not track.notes and not track.midi_clips and not track.vocal_clips and not track.breaths:
         project.tracks = [item for item in project.tracks if item.id != track.id]
     clip.audio_detached = False
     clip.detached_clip_id = None

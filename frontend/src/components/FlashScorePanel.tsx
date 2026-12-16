@@ -65,6 +65,8 @@ export default function FlashScorePanel(props: Props) {
   const [includeIns, setIncludeIns] = useState(false)
   const [abcDraft, setAbcDraft] = useState('')
   const [lyricsDraft, setLyricsDraft] = useState('')
+  const [abcDirty, setAbcDirty] = useState(false)
+  const [lyricsDirty, setLyricsDirty] = useState(false)
   const [abcMeta, setAbcMeta] = useState<FlashAbcExport | null>(null)
   const [abcLoading, setAbcLoading] = useState(false)
   const [abcError, setAbcError] = useState('')
@@ -95,6 +97,15 @@ export default function FlashScorePanel(props: Props) {
   const pollInFlightRef = useRef(false)
   const livePreviewRef = useRef(livePreviewAudio)
   livePreviewRef.current = livePreviewAudio
+  const activeProjectIdRef = useRef(props.project.id)
+  activeProjectIdRef.current = props.project.id
+  const prevProjectIdRef = useRef(props.project.id)
+  const abcDirtyRef = useRef(abcDirty)
+  abcDirtyRef.current = abcDirty
+  const lyricsDirtyRef = useRef(lyricsDirty)
+  lyricsDirtyRef.current = lyricsDirty
+  const abcFetchSeqRef = useRef(0)
+  const abcSyncedKeyRef = useRef('')
 
   const vocalTracks = useMemo(
     () => props.project.tracks.filter(track => track.type === 'vocal'),
@@ -171,31 +182,102 @@ export default function FlashScorePanel(props: Props) {
     }
   }, [])
 
-  const refreshAbcFromProject = useCallback(async () => {
+  const refreshAbcFromProject = useCallback(async (force = false) => {
+    const projectId = props.project.id
+    const seq = ++abcFetchSeqRef.current
+    const optionsKey = `${projectId}|${selectedTrackId}|${includeChords}|${includeIns}`
+    if (force) {
+      abcDirtyRef.current = false
+      setAbcDirty(false)
+    }
     setAbcLoading(true)
     setAbcError('')
     try {
-      const next = await api.exportProjectAbc(props.project.id, {
+      const next = await api.exportProjectAbc(projectId, {
         track_id: selectedTrackId || null,
         include_chords: includeChords,
         include_ins: includeIns,
       })
+      if (seq !== abcFetchSeqRef.current || activeProjectIdRef.current !== projectId) return
       setAbcMeta(next)
-      setAbcDraft(next.abc)
-      setLyricsDraft(next.lyrics || '')
+      abcSyncedKeyRef.current = optionsKey
+      if (force || !abcDirtyRef.current) {
+        setAbcDraft(next.abc)
+        abcDirtyRef.current = false
+        setAbcDirty(false)
+      }
+      if (!lyricsDirtyRef.current) {
+        setLyricsDraft(next.lyrics || '')
+      }
     } catch (error) {
+      if (seq !== abcFetchSeqRef.current || activeProjectIdRef.current !== projectId) return
       setAbcMeta(null)
       setAbcError(responseErrorMessage(error))
     } finally {
-      setAbcLoading(false)
+      if (seq === abcFetchSeqRef.current && activeProjectIdRef.current === projectId) {
+        setAbcLoading(false)
+      }
     }
   }, [props.project.id, selectedTrackId, includeChords, includeIns])
 
   useEffect(() => {
+    if (prevProjectIdRef.current === props.project.id) return
+    prevProjectIdRef.current = props.project.id
+    abcFetchSeqRef.current += 1
+    abcSyncedKeyRef.current = ''
+    abcDirtyRef.current = false
+    lyricsDirtyRef.current = false
+    setAbcDirty(false)
+    setLyricsDirty(false)
+    setAbcDraft('')
+    setLyricsDraft('')
+    setAbcMeta(null)
+    setAbcError('')
+    setSelectedTrackId('')
+    stopAudioStream()
+  }, [props.project.id, stopAudioStream])
+
+  useEffect(() => {
     if (!props.open) return
     void refreshStatus()
-    if (mode === 'score') void refreshAbcFromProject()
+    if (mode === 'score') void refreshAbcFromProject(false)
   }, [props.open, mode, refreshStatus, refreshAbcFromProject])
+
+  const downloadAbc = useCallback(async () => {
+    const projectId = props.project.id
+    const currentKey = `${projectId}|${selectedTrackId}|${includeChords}|${includeIns}`
+    setAbcError('')
+    try {
+      let content = abcDraft
+      if (!abcDirtyRef.current && (!content.trim() || abcSyncedKeyRef.current !== currentKey)) {
+        const exported = await api.exportProjectAbc(projectId, {
+          track_id: selectedTrackId || null,
+          include_chords: includeChords,
+          include_ins: includeIns,
+        })
+        if (activeProjectIdRef.current !== projectId) return
+        content = exported.abc || ''
+      }
+      if (!content.trim()) {
+        setAbcError(t('No ABC score content to download'))
+        return
+      }
+      const safeTitle = (props.project.title || 'score').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'score'
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `${safeTitle}.abc`
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (error) {
+      if (activeProjectIdRef.current === projectId) {
+        setAbcError(responseErrorMessage(error))
+      }
+    }
+  }, [abcDraft, includeChords, includeIns, props.project.id, props.project.title, selectedTrackId, t])
 
   useEffect(() => {
     if (!props.open || !sessionId || !shouldPollFlashStatus(sessionStatus)) {
@@ -210,7 +292,7 @@ export default function FlashScorePanel(props: Props) {
         if (cancelled) return
         for (const ev of page.events || []) {
           seenSeqRef.current = Math.max(seenSeqRef.current, Number(ev.seq || seenSeqRef.current))
-          if (ev.event === 'metadata' && ev.metadata && typeof ev.metadata.duration === 'number') {
+          if (ev.event === 'metadata' && ev.metadata && typeof ev.metadata.duration === 'number' && Number.isFinite(ev.metadata.duration)) {
             setTotalSeconds(Number(ev.metadata.duration))
           } else if (ev.event === 'audio' && typeof ev.end === 'number') {
             const targetEnd = Math.max(0, Math.round(ev.end))
@@ -273,7 +355,12 @@ export default function FlashScorePanel(props: Props) {
   }
 
   const startGeneration = async () => {
-    const parsedDur = durationOverride.trim() ? Number(durationOverride) : null
+    const trimmedDur = durationOverride.trim()
+    const parsedDur = trimmedDur ? Number(trimmedDur) : null
+    if (parsedDur !== null && (!Number.isFinite(parsedDur) || parsedDur < 0.08 || parsedDur > 600)) {
+      setSessionError(t('Duration override must be between 0.08 and 600 seconds'))
+      return
+    }
     const err = validateFlashForm({ caption, lyrics: lyricsDraft, duration: parsedDur })
     if (err) {
       setSessionError(t(err))
@@ -286,7 +373,8 @@ export default function FlashScorePanel(props: Props) {
     seenSeqRef.current = 0
     fetchedFramesRef.current = 0
     setRenderedSeconds(0)
-    setTotalSeconds(parsedDur || abcMeta?.duration_seconds || 0)
+    const metaDuration = abcMeta?.duration_seconds && Number.isFinite(abcMeta.duration_seconds) ? abcMeta.duration_seconds : 0
+    setTotalSeconds(parsedDur !== null && Number.isFinite(parsedDur) ? parsedDur : metaDuration)
     try {
       const seedVal = seedInput.trim() ? Number(seedInput) : null
       const result = await api.createFlashSession(props.project.id, {
@@ -306,7 +394,7 @@ export default function FlashScorePanel(props: Props) {
       if (!sid) throw new Error(t('ACE Music Flash did not return a session ID'))
       setSessionId(sid)
       setSessionStatus(String(result.session?.status || 'running') === 'queued' ? 'queued' : 'running')
-      if (result.abc) setAbcDraft(result.abc)
+      if (result.abc && !abcDirtyRef.current) setAbcDraft(result.abc)
     } catch (error) {
       setSessionError(responseErrorMessage(error))
     } finally {
@@ -331,7 +419,12 @@ export default function FlashScorePanel(props: Props) {
 
   const handleRetake = async () => {
     if (!sessionId) return
-    const sec = Math.max(0, Number(retakeSeconds) || 0)
+    const rawSec = retakeSeconds.trim() ? Number(retakeSeconds) : 0
+    if (retakeMode === 'seconds' && (!Number.isFinite(rawSec) || rawSec < 0 || rawSec > 600)) {
+      setSessionError(t('Retake start seconds must be between 0 and 600'))
+      return
+    }
+    const sec = Number.isFinite(rawSec) ? Math.max(0, Math.min(600, rawSec)) : 0
     const seedVal = seedInput.trim() ? Number(seedInput) : null
     if (retakeMode === 'abc_prefix' && !retakeAbcPrefix.trim()) {
       setSessionError(t('Enter an ABC prefix before rewriting from score'))
@@ -514,13 +607,13 @@ export default function FlashScorePanel(props: Props) {
                 />
                 <DawCheckbox checked={includeChords} onChange={setIncludeChords} label={t('Include Chord Track')} />
                 <DawCheckbox checked={includeIns} onChange={setIncludeIns} label={t('Include MIDI Instrument')} />
-                <button type="button" className="add-layer-small-button" disabled={abcLoading} onClick={() => void refreshAbcFromProject()}>
+                <button type="button" className="add-layer-small-button" disabled={abcLoading} onClick={() => void refreshAbcFromProject(true)}>
                   {abcLoading ? t('Exporting…') : t('Sync ABC')}
                 </button>
-                <a className="flash-install-link" href={api.exportUrl(props.project.id, 'abc')}>
+                <button type="button" className="flash-install-link" onClick={() => void downloadAbc()}>
                   <Download size={12} aria-hidden="true" />
                   {t('Download .abc')}
-                </a>
+                </button>
               </div>
 
               <label htmlFor="flash-abc-score">{t('ABC score')}</label>
@@ -531,7 +624,11 @@ export default function FlashScorePanel(props: Props) {
                   rows={5}
                   value={abcDraft}
                   placeholder={t('ABC notation (L:1/16, chords, V: Vocal) exported from your BDF Studio score…')}
-                  onChange={event => setAbcDraft(event.target.value)}
+                  onChange={event => {
+                    abcDirtyRef.current = true
+                    setAbcDirty(true)
+                    setAbcDraft(event.target.value)
+                  }}
                 />
                 {abcMeta && (
                   <div className="flash-abc-meta">
@@ -559,7 +656,11 @@ export default function FlashScorePanel(props: Props) {
             rows={4}
             value={lyricsDraft}
             placeholder={t('[Verse]\n...\n[Chorus]\n...')}
-            onChange={event => setLyricsDraft(event.target.value)}
+            onChange={event => {
+              lyricsDirtyRef.current = true
+              setLyricsDirty(true)
+              setLyricsDraft(event.target.value)
+            }}
           />
 
           <label>{t('Advanced')}</label>
@@ -572,7 +673,7 @@ export default function FlashScorePanel(props: Props) {
                 max={600}
                 step={0.5}
                 value={durationOverride}
-                placeholder={abcMeta ? String(Math.round(abcMeta.duration_seconds)) : 'auto'}
+                placeholder={abcMeta && Number.isFinite(abcMeta.duration_seconds) ? String(Math.round(abcMeta.duration_seconds)) : 'auto'}
                 onChange={event => setDurationOverride(event.target.value)}
               />
             </label>
@@ -676,7 +777,7 @@ export default function FlashScorePanel(props: Props) {
               <span>{t('Session: {id}', { id: sessionId.slice(0, 10) })} · {t(sessionStatus)}</span>
               <span>
                 {renderedSeconds.toFixed(1)}s
-                {totalSeconds > 0 ? ` / ${totalSeconds.toFixed(1)}s` : ''}
+                {Number.isFinite(totalSeconds) && totalSeconds > 0 ? ` / ${totalSeconds.toFixed(1)}s` : ''}
               </span>
             </div>
             {(sessionStatus === 'complete' || sessionStatus === 'stopped') && (

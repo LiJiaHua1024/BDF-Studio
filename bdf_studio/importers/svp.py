@@ -41,20 +41,24 @@ def _array(value: Any, label: str) -> list[Any]:
 
 
 def _float(value: Any, label: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"invalid SVP project: {label} must be numeric")
     try:
         out = float(value)
     except (TypeError, ValueError, OverflowError) as exc:
-        raise _svp_error(f"{label} must be numeric") from exc
+        raise ValueError(f"invalid SVP project: {label} must be numeric") from exc
     if not math.isfinite(out):
-        raise _svp_error(f"{label} must be finite")
+        raise ValueError(f"invalid SVP project: {label} must be finite")
     return out
 
 
 def _int(value: Any, label: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"invalid SVP project: {label} must be an integer")
     try:
         return int(value)
     except (TypeError, ValueError, OverflowError) as exc:
-        raise _svp_error(f"{label} must be an integer") from exc
+        raise ValueError(f"invalid SVP project: {label} must be an integer") from exc
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -62,7 +66,10 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 
 def _ticks_from_blicks(blicks: float) -> int:
-    return int(round(float(blicks) / float(UNITS_PER_TICK_AT_PPQ480)))
+    value = float(blicks) / float(UNITS_PER_TICK_AT_PPQ480)
+    if not math.isfinite(value) or abs(value) > 100_000_000:
+        raise ValueError("invalid SVP project: blicks value is out of range or non-finite")
+    return int(round(value))
 
 
 def _hex_color(raw: Any) -> str:
@@ -258,7 +265,13 @@ def import_svp(path: Path, title: str | None = None) -> Project:
                     symbols = [s for s in ph_str.split() if s]
                     dur_ratios = attrs.get("dur") if isinstance(attrs.get("dur"), list) else []
                     note_ms = max(20.0, project.tick_duration_seconds(start_ticks, dur_ticks) * 1000.0)
-                    if len(dur_ratios) == len(symbols) and all(isinstance(v, int | float) and float(v) > 0 for v in dur_ratios):
+                    if (
+                        len(dur_ratios) == len(symbols)
+                        and all(
+                            not isinstance(v, bool) and isinstance(v, int | float) and math.isfinite(float(v)) and float(v) > 0
+                            for v in dur_ratios
+                        )
+                    ):
                         ratio_sum = sum(float(v) for v in dur_ratios)
                         cursor_ms = 0.0
                         built: list[Phoneme] = []
@@ -295,6 +308,8 @@ def import_svp(path: Path, title: str | None = None) -> Project:
         db_obj = main_ref.get("database") if isinstance(main_ref.get("database"), dict) else {}
         db_name = str(db_obj.get("name") or "")
         gain_db = _float(mixer.get("gainDecibel", 0.0), "mixer.gainDecibel") if mixer.get("gainDecibel") is not None else 0.0
+        if gain_db < -1000.0 or gain_db > 1000.0:
+            raise ValueError("invalid SVP project: mixer.gainDecibel must be within [-1000, 1000] dB")
         vol = round(_clamp(10.0 ** (gain_db / 20.0), 0.0, 2.0), 6)
         pan = _clamp(_float(mixer.get("pan", 0.0), "mixer.pan") if mixer.get("pan") is not None else 0.0, -1.0, 1.0)
 

@@ -13,9 +13,9 @@ index 7843564..552e4ca 100644
 +        from faster_whisper import WhisperModel  # type: ignore
 +
 +        self.model = WhisperModel(
-+            os.environ.get("OPENACE_WHISPER_MODEL", "small"),
-+            device=os.environ.get("OPENACE_WHISPER_DEVICE", "cpu"),
-+            compute_type=os.environ.get("OPENACE_WHISPER_COMPUTE_TYPE", "int8"),
++            os.environ.get("BDF_STUDIO_WHISPER_MODEL") or os.environ.get("OPENACE_WHISPER_MODEL", "small"),
++            device=os.environ.get("BDF_STUDIO_WHISPER_DEVICE") or os.environ.get("OPENACE_WHISPER_DEVICE", "cpu"),
++            compute_type=os.environ.get("BDF_STUDIO_WHISPER_COMPUTE_TYPE") or os.environ.get("OPENACE_WHISPER_COMPUTE_TYPE", "int8"),
 +        )
 +
 +    def process(self, wav_fn: str) -> Tuple[List[str], List[float]]:

@@ -174,7 +174,6 @@ from bdf_studio.core.speech_storyboard import (
     save_speech_storyboard_rows,
 )
 from bdf_studio.core.templates import LocalTemplateLibrary
-from bdf_studio.core.timing import validate_absolute_beat_anchor
 from bdf_studio.core.unison import (
     add_unison_voice,
     apply_unison_preset,
@@ -424,6 +423,11 @@ def save_and_notify(store: ProjectStore, project) -> None:
 
 
 def json_payload(raw: str):
+    if raw.startswith("@"):
+        candidate = Path(raw[1:])
+        if not candidate.exists():
+            raise FileNotFoundError(f"JSON file not found: {candidate}")
+        return json.loads(candidate.read_text(encoding="utf-8"))
     candidate = Path(raw)
     try:
         if candidate.exists():
@@ -696,7 +700,7 @@ def cmd_chord_track(args) -> None:
     if operation == "configure":
         result = configure_chord_track(project, args.visible, args.mute, args.volume).model_dump(mode="json")
     elif operation == "create":
-        result = create_default_chord_clip(project, args.start_ticks).model_dump(mode="json")
+        result = create_default_chord_clip(project, 0 if args.start_ticks is None else args.start_ticks).model_dump(mode="json")
     elif operation == "insert":
         result = insert_chord_after(project, args.clip, args.after).model_dump(mode="json")
     elif operation == "update":
@@ -708,9 +712,9 @@ def cmd_chord_track(args) -> None:
     elif operation == "loops":
         result = set_chord_clip_loops(project, args.clip, args.loop_count).model_dump(mode="json")
     elif operation == "move":
-        result = move_chord_clip(project, args.clip, args.start_ticks).model_dump(mode="json")
+        result = move_chord_clip(project, args.clip, 0 if args.start_ticks is None else args.start_ticks).model_dump(mode="json")
     elif operation == "duplicate":
-        result = duplicate_chord_clip(project, args.clip, args.start_ticks if args.start_ticks else None).model_dump(mode="json")
+        result = duplicate_chord_clip(project, args.clip, args.start_ticks if args.start_ticks is not None else None).model_dump(mode="json")
     elif operation == "delete-clip":
         result = {"deleted": delete_chord_clip(project, args.clip)}
     else:
@@ -728,11 +732,11 @@ def cmd_midi_clip(args) -> None:
     elif operation == "create":
         result = create_midi_clip(project, args.track, args.start_ticks, args.duration_ticks or None, args.name).model_dump(mode="json")
     elif operation == "update":
-        result = update_midi_clip(project, args.clip, json.loads(args.patch_json)).model_dump(mode="json")
+        result = update_midi_clip(project, args.clip, json_payload(args.patch_json)).model_dump(mode="json")
     elif operation == "notes":
-        result = replace_midi_clip_notes(project, args.clip, json.loads(args.notes_json)).model_dump(mode="json")
+        result = replace_midi_clip_notes(project, args.clip, json_payload(args.notes_json)).model_dump(mode="json")
     elif operation == "controllers":
-        result = replace_midi_clip_controller_curve(project, args.clip, args.controller, json.loads(args.points_json)).model_dump(mode="json")
+        result = replace_midi_clip_controller_curve(project, args.clip, args.controller, json_payload(args.points_json)).model_dump(mode="json")
     elif operation == "split":
         first, second = split_midi_clip(project, args.clip, args.split_ticks if getattr(args, "split_ticks", None) is not None else args.start_ticks)
         result = {"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")}
@@ -1208,7 +1212,7 @@ def cmd_add_note(args) -> None:
     )
     if args.lyric:
         ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
-    validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
+    editing.validate_project(project)
     save_and_notify(store, project)
     emit(note.model_dump(mode="json"))
 
@@ -1503,7 +1507,7 @@ def cmd_video_compose(args) -> None:
     if args.session_id and existing_session is None:
         raise KeyError("video composer session not found")
     prior_prompts = [message.get("text", "") for message in (existing_session or {}).get("messages", []) if message.get("role") == "user"]
-    prepared = prepare_video_music_scoring(project, args.prompt, args.use_loop, prior_prompts, args.backend)
+    prepared = prepare_video_music_scoring(project, args.prompt, args.use_loop, prior_prompts, args.backend, flash_client=service.flash_client)
     job = service.create_job(
         project.id,
         RenderMode.TEXT2MUSIC,
@@ -2368,7 +2372,11 @@ def cmd_set_room_size(args) -> None:
 def cmd_set_tempo(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    points = json_payload(args.points_json) if args.points_json else []
+    points = (
+        json_payload(args.points_json)
+        if args.points_json is not None
+        else [point.model_dump(mode="python") for point in project.tempo_map if point.ticks > 0]
+    )
     before = project.model_copy(deep=True)
     tempo_map = editing.set_tempo_map(project, args.bpm, points)
     retarget_warp_markers_for_tempo_change(before, project, DATA / "uploads")
@@ -2384,7 +2392,11 @@ def cmd_set_signature(args) -> None:
         current = project.time_signature.model_dump()
         current.update({key: value for key, value in initial.items() if value is not None})
         initial = current
-    points = json_payload(args.points_json) if args.points_json else []
+    points = (
+        json_payload(args.points_json)
+        if args.points_json is not None
+        else [point.model_dump(mode="python") for point in project.signature_map if point.bar > 0]
+    )
     signature_map = editing.set_signature_map(project, initial, points)
     save_and_notify(store, project)
     emit({
@@ -2416,14 +2428,26 @@ def cmd_record_voice_use(args) -> None:
 
 
 def cmd_import_voice(args) -> None:
+    cleaned_name: str | None = None
+    if args.name is not None:
+        cleaned_name = str(args.name).strip()
+        if not cleaned_name:
+            raise ValueError("voice name must not be empty")
     path = Path(args.path)
     if not path.exists():
         raise FileNotFoundError(f"reference voice not found: {path}")
     library = voice_library()
     with path.open("rb") as stream:
         voice = library.create(path.name, stream)
-    if args.name:
-        voice = library.rename(voice.id, args.name)
+    if cleaned_name is not None:
+        try:
+            voice = library.rename(voice.id, cleaned_name)
+        except Exception:
+            try:
+                library.delete(voice.id)
+            except Exception:
+                pass
+            raise
     notify_voice_library({"action": "created", "voice": voice.model_dump(mode="json")})
     emit(voice.model_dump(mode="json"))
 
@@ -2587,6 +2611,9 @@ def cmd_diffsinger(args) -> None:
         emit({"items": service.catalog_installer.list_diffsinger_catalog()})
         return
     if action == "install":
+        item = service.catalog_installer.get_item(args.item_id)
+        if item.category not in {"diffsinger_voicebank", "diffsinger_vocoder"}:
+            raise ValueError(f"Item {args.item_id} is not a DiffSinger voicebank or vocoder")
         res = service.catalog_installer.install_item(args.item_id, use_mirror=bool(args.use_mirror))
         emit(res)
         return
@@ -2650,6 +2677,9 @@ def cmd_soundfont(args) -> None:
         })
         return
     if action == "install":
+        item = service.catalog_installer.get_item(args.item_id)
+        if item.category != "gm_soundfont":
+            raise ValueError(f"Item {args.item_id} is not a GM SoundFont catalog entry")
         res = service.catalog_installer.install_item(args.item_id)
         emit({**res, "fluidsynth": fluidsynth_status()})
         return
@@ -3711,7 +3741,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("chord-track")
     p.add_argument("project")
     p.add_argument("operation", choices=["configure", "create", "insert", "update", "resize-chord", "resize-clip", "loops", "move", "duplicate", "delete-clip"])
-    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--start-ticks", type=int, default=None)
     p.add_argument("--visible", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
     p.add_argument("--mute", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
     p.add_argument("--volume", type=float, default=None)
@@ -3809,6 +3839,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("import-midi")
     p.add_argument("path")
     p.add_argument("--title")
+    p.add_argument("--general", action="store_true")
     p.set_defaults(func=cmd_import_midi)
 
     p = sub.add_parser("import-vocal-midi")

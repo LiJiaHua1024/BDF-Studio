@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -22,7 +23,8 @@ from bdf_studio.core.phonemes import (
 )
 
 _RESOURCES_LOCK = threading.RLock()
-_RESOURCES_CACHE: dict[tuple[str, int, tuple[str, ...]], DsPhonemeResources] = {}
+_MAX_RESOURCES_CACHE = 32
+_RESOURCES_CACHE: OrderedDict[tuple[Any, ...], DsPhonemeResources] = OrderedDict()
 
 _IPA_TO_ARPABET: dict[str, tuple[str, ...]] = {
     "i": ("iy",),
@@ -199,11 +201,16 @@ class DsPhonemeResources:
         return None
 
 
+def _read_text_utf8_sig(path: Path) -> str:
+    return path.read_bytes().decode("utf-8-sig")
+
+
 def _load_phonemes_table(path: Path) -> dict[str, int]:
+    raw_text = _read_text_utf8_sig(path)
     if path.suffix.lower() == ".json":
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(raw_text)
         return {str(k): int(v) for k, v in data.items()}
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = raw_text.splitlines()
     return {line.strip(): idx for idx, line in enumerate(lines) if line.strip()}
 
 
@@ -213,7 +220,7 @@ _YAML_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
 
 def _load_yaml_str_mode(path: Path) -> dict[str, Any]:
     # BaseLoader prevents PyYAML 1.1 from turning unquoted 'no'/'on' into booleans
-    raw = path.read_text(encoding="utf-8")
+    raw = _read_text_utf8_sig(path)
     loaded = yaml.load(raw, Loader=_YAML_LOADER)
     return dict(loaded) if isinstance(loaded, dict) else {}
 
@@ -315,7 +322,7 @@ def _merge_dsdict_fast(resources: DsPhonemeResources, lang_key: str, dsdict_path
         _flush_entry()
         _flush_rep()
 
-    with dsdict_path.open("r", encoding="utf-8", errors="strict") as handle:
+    with dsdict_path.open("r", encoding="utf-8-sig", errors="strict") as handle:
         for raw_line in handle:
             line = raw_line.rstrip("\r\n")
             stripped = line.lstrip()
@@ -518,41 +525,42 @@ def _merge_dsdict(resources: DsPhonemeResources, lang_key: str, dsdict_path: Pat
                 reps[frm] = to
 
 
+def _file_stat_sig(path: Path) -> tuple[str, int, int]:
+    try:
+        rp = path.resolve()
+        st = rp.stat()
+        return (str(rp), int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        return (str(path), -1, -1)
+
+
 def load_voicebank_phoneme_resources(voicebank: DiffSingerVoicebank, phonemes_path_override: str = "") -> DsPhonemeResources:
     p_path = Path(phonemes_path_override) if phonemes_path_override else Path(voicebank.phonemes_path)
     resolved_p = p_path.resolve()
-    mtime_ns = int(resolved_p.stat().st_mtime_ns) if resolved_p.exists() else 0
+    phoneme_sig = _file_stat_sig(resolved_p)
     search_dirs = [Path(voicebank.config_dir), Path(voicebank.root_dir)]
     for sub in voicebank.module_configs.values():
         cfg_dir = sub.get("config_dir")
         if cfg_dir:
             search_dirs.append(Path(cfg_dir))
     dir_key = tuple(str(d.resolve()) if d.exists() else str(d) for d in search_dirs)
-    cache_key = (str(resolved_p), mtime_ns, dir_key)
 
-    with _RESOURCES_LOCK:
-        cached = _RESOURCES_CACHE.get(cache_key)
-        if cached is not None:
-            return cached
-
-    phoneme_to_id = _load_phonemes_table(resolved_p)
-    lang_map: dict[str, int] = {}
-    lang_ref = voicebank.raw_config.get("languages")
+    lang_ref = str(voicebank.raw_config.get("languages") or "").strip()
+    lang_candidates: list[Path] = []
+    if lang_ref:
+        for folder in search_dirs:
+            cand = folder / lang_ref
+            if cand.is_file():
+                lang_candidates.append(cand)
     for folder in search_dirs:
-        cand = folder / (str(lang_ref) if lang_ref else "languages.json")
-        if not cand.is_file():
-            cand = folder / "languages.json"
-        if cand.is_file():
-            try:
-                loaded = json.loads(cand.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    lang_map = {str(k).strip(): int(v) for k, v in loaded.items()}
-                    break
-            except (OSError, ValueError):
-                continue
+        fallback = folder / "languages.json"
+        if fallback.is_file() and fallback not in lang_candidates:
+            lang_candidates.append(fallback)
+    lang_sig = tuple(_file_stat_sig(c) for c in lang_candidates)
 
     pending: dict[str, list[Path]] = {}
     seen_files: set[Path] = set()
+    dsdict_sigs: list[tuple[str, int, int]] = []
     for folder in search_dirs:
         if not folder.exists():
             continue
@@ -561,9 +569,30 @@ def load_voicebank_phoneme_resources(voicebank: DiffSingerVoicebank, phonemes_pa
             if rp in seen_files:
                 continue
             seen_files.add(rp)
+            dsdict_sigs.append(_file_stat_sig(rp))
             stem = p.stem.lower()
             lang_key = stem.split("dsdict-", 1)[1].strip() if stem.startswith("dsdict-") else "default"
             pending.setdefault(lang_key, []).append(p)
+    dsdict_sig = tuple(sorted(dsdict_sigs))
+
+    cache_key = (str(resolved_p), phoneme_sig, lang_sig, dsdict_sig, dir_key)
+
+    with _RESOURCES_LOCK:
+        cached = _RESOURCES_CACHE.get(cache_key)
+        if cached is not None:
+            _RESOURCES_CACHE.move_to_end(cache_key)
+            return cached
+
+    phoneme_to_id = _load_phonemes_table(resolved_p)
+    lang_map: dict[str, int] = {}
+    for cand in lang_candidates:
+        try:
+            loaded = json.loads(_read_text_utf8_sig(cand))
+            if isinstance(loaded, dict):
+                lang_map = {str(k).strip(): int(v) for k, v in loaded.items()}
+                break
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
 
     resources = DsPhonemeResources(
         phoneme_to_id=phoneme_to_id,
@@ -595,8 +624,15 @@ def load_voicebank_phoneme_resources(voicebank: DiffSingerVoicebank, phonemes_pa
     with _RESOURCES_LOCK:
         existing = _RESOURCES_CACHE.get(cache_key)
         if existing is not None:
+            _RESOURCES_CACHE.move_to_end(cache_key)
             return existing
+        stale_keys = [k for k in _RESOURCES_CACHE if k[0] == str(resolved_p) and k[-1] == dir_key]
+        for stale in stale_keys:
+            _RESOURCES_CACHE.pop(stale, None)
         _RESOURCES_CACHE[cache_key] = resources
+        _RESOURCES_CACHE.move_to_end(cache_key)
+        while len(_RESOURCES_CACHE) > _MAX_RESOURCES_CACHE:
+            _RESOURCES_CACHE.popitem(last=False)
         return resources
 
 
@@ -708,6 +744,9 @@ def _resolve_cantonese_text(raw: str, resources: DsPhonemeResources) -> list[str
     resources.ensure_language_loaded("yue")
     entries = resources.entries_by_lang.get("yue") or {}
     if not entries:
+        resources.ensure_language_loaded("default")
+        entries = resources.entries_by_lang.get("default") or {}
+    if not entries:
         raise PhonemeError("DiffSinger voicebank has no Cantonese (yue) phoneme dictionary")
     out: list[str] = []
     for syl in cantonese_jyutping_syllables(raw):
@@ -716,6 +755,10 @@ def _resolve_cantonese_text(raw: str, resources: DsPhonemeResources) -> list[str
             out.extend(entries[syl])
         elif base in entries:
             out.extend(entries[base])
+        elif f"yue/{syl}" in entries:
+            out.extend(entries[f"yue/{syl}"])
+        elif f"yue/{base}" in entries:
+            out.extend(entries[f"yue/{base}"])
         else:
             raise PhonemeError(f"Cantonese syllable '{syl}' unsupported by DiffSinger voicebank")
     return out
@@ -821,9 +864,9 @@ def build_diffsinger_note_sequence(
         start_ms = float(project.ticks_to_seconds(note.start_ticks) * 1000.0)
         end_ms = float(project.ticks_to_seconds(note.end_ticks) * 1000.0)
         raw = str(note.lyric or "").strip()
-        if raw == "-" and not note.phonemes:
+        if raw in {"-", "+"} and not note.phonemes:
             if last_vowel is None:
-                raise PhonemeError("melisma continuation '-' cannot appear before a sung lyric note")
+                raise PhonemeError(f"melisma continuation '{raw}' cannot appear before a sung lyric note")
             result.append(
                 ResolvedNotePhonemes(
                     note_index=idx,

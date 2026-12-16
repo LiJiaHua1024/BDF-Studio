@@ -1,5 +1,5 @@
 import type { ChordClip, ChordEvent, Project } from './types'
-import { barTicks, ticksToSeconds, tickDurationSeconds } from './tempo'
+import { barTicks, pythonRound, ticksToSeconds, tickDurationSeconds } from './tempo'
 
 export const CHORD_QUALITY_INTERVALS: Record<string, number[]> = {
   major: [0, 4, 7], minor: [0, 3, 7], dominant7: [0, 4, 7, 10], major7: [0, 4, 7, 11], minor7: [0, 3, 7, 10],
@@ -106,7 +106,7 @@ function pianoNote(ctx: BaseAudioContext, midi: number, durationSeconds: number)
 const chordBufferCache = new Map<string, Promise<AudioBuffer>>()
 
 export function chordPlaybackCacheKey(project: Project, sampleRate: number): string {
-  return JSON.stringify({ sampleRate, bpm: project.bpm, tempo: project.tempo_map, chords: project.chord_track || null })
+  return JSON.stringify({ sampleRate, ppq: project.ppq, bpm: project.bpm, tempo: project.tempo_map, chords: project.chord_track || null })
 }
 
 export function renderChordPlaybackBuffer(ctx: BaseAudioContext, project: Project): Promise<AudioBuffer> {
@@ -152,18 +152,27 @@ export function renderChordPlaybackBuffer(ctx: BaseAudioContext, project: Projec
 }
 
 export function makeDefaultChordClip(project: Project, startTicks: number): ChordClip {
-  const measure = barTicks(project, Math.max(0, Math.round(startTicks)))
-  const defaults = [[0, 'major'], [9, 'minor'], [5, 'major'], [7, 'major']]
+  const start = Math.max(0, pythonRound(startTicks))
+  const defaults: [number, string][] = [[0, 'major'], [9, 'minor'], [5, 'major'], [7, 'major']]
+  let cursor = 0
+  const chords = defaults.map(([root, quality]) => {
+    const measure = barTicks(project, start + cursor)
+    const chord = {
+      id: `chord_${crypto.randomUUID().slice(0, 12)}`,
+      start_ticks: cursor,
+      duration_ticks: measure,
+      root,
+      quality,
+      bass_pc: null,
+    }
+    cursor += measure
+    return chord
+  })
   return {
     id: `chordclip_${crypto.randomUUID().slice(0, 12)}`,
-    start_ticks: Math.max(0, Math.round(startTicks)),
-    duration_ticks: Math.round(measure * 4),
+    start_ticks: start,
+    duration_ticks: Math.max(1, cursor),
     loop_count: 0,
-    chords: defaults.map(([root, quality], index) => ({
-      id: `chord_${crypto.randomUUID().slice(0, 12)}`,
-      start_ticks: Math.round(index * measure),
-      duration_ticks: Math.round(measure),
-      root: Number(root), quality: String(quality), bass_pc: null,
-    })),
+    chords,
   }
 }

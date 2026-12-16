@@ -13,6 +13,8 @@ from bdf_studio.core.models import (
     Note,
     Project,
     TempoPoint,
+    TimeSignature,
+    TimeSignaturePoint,
     Track,
     TrackType,
 )
@@ -42,12 +44,18 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
         mid = mido.MidiFile(str(path), charset="utf-8")
     project = Project(title=title or path.stem, ppq=mid.ticks_per_beat or 480)
     tempo_events: dict[int, float] = {}
+    signature_events: dict[int, tuple[int, int]] = {}
     for midi_track in mid.tracks:
         abs_ticks = 0
         for msg in midi_track:
             abs_ticks += msg.time
             if msg.type == "set_tempo":
                 tempo_events[abs_ticks] = round(mido.tempo2bpm(msg.tempo), 6)
+            elif msg.type == "time_signature":
+                numerator = int(getattr(msg, "numerator", 4))
+                denominator = int(getattr(msg, "denominator", 4))
+                if 1 <= numerator <= 32 and 1 <= denominator <= 32 and (denominator & (denominator - 1)) == 0:
+                    signature_events[abs_ticks] = (numerator, denominator)
     if tempo_events:
         ordered = sorted(tempo_events.items())
         if ordered[0][0] != 0:
@@ -57,8 +65,29 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
     else:
         project.tempo_map = [TempoPoint(ticks=0, bpm=120.0, curve="step")]
         project.bpm = 120.0
+    if signature_events:
+        ordered_sigs = sorted(signature_events.items())
+        if ordered_sigs[0][0] == 0:
+            init_num, init_den = ordered_sigs[0][1]
+            remaining_sigs = ordered_sigs[1:]
+        else:
+            init_num, init_den = 4, 4
+            remaining_sigs = ordered_sigs
+        project.time_signature = TimeSignature(numerator=init_num, denominator=init_den)
+        current_bar = 0
+        current_tick = 0
+        current_bar_ticks = max(1, int(round(project.ppq * 4 / init_den * init_num)))
+        sig_points: dict[int, TimeSignaturePoint] = {}
+        for tick, (num, den) in remaining_sigs:
+            bar_offset = max(1 if tick > current_tick else 0, int(round((tick - current_tick) / current_bar_ticks)))
+            target_bar = max(1, current_bar + bar_offset)
+            current_tick += (target_bar - current_bar) * current_bar_ticks
+            current_bar = target_bar
+            current_bar_ticks = max(1, int(round(project.ppq * 4 / den * num)))
+            sig_points[target_bar] = TimeSignaturePoint(bar=target_bar, numerator=num, denominator=den)
+        project.signature_map = [sig_points[bar] for bar in sorted(sig_points)]
     for track_index, midi_track in enumerate(mid.tracks):
-        active: dict[tuple[int, int], tuple[int, int, str]] = {}
+        active: dict[tuple[int, int], list[tuple[int, int, str]]] = {}
         pending_lyric = ""
         abs_ticks = 0
         channel_data: dict[int, dict[str, object]] = {}
@@ -92,12 +121,13 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
                 data.setdefault("pitch_cents", []).append(EnvelopePoint(ticks=abs_ticks, value=round(cents, 3)))
                 data.setdefault("controllers", {}).setdefault("pitch_bend", []).append(MidiControlPoint(tick=abs_ticks, value=msg.pitch))
             elif msg.type == "note_on" and msg.velocity > 0:
-                active[(channel, msg.note)] = (abs_ticks, msg.velocity, pending_lyric)
+                active.setdefault((channel, msg.note), []).append((abs_ticks, msg.velocity, pending_lyric))
                 pending_lyric = ""
             elif msg.type in {"note_off", "note_on"} and (msg.type == "note_off" or msg.velocity == 0):
                 key = (channel, msg.note)
-                if key in active:
-                    start, velocity, lyric = active.pop(key)
+                queue = active.get(key)
+                if queue:
+                    start, velocity, lyric = queue.pop(0)
                     duration = max(1, abs_ticks - start)
                     data["notes"].append(Note(start_ticks=start, duration_ticks=duration, pitch=msg.note, velocity=velocity, lyric=lyric))
         channels_with_notes = [(channel, data) for channel, data in sorted(channel_data.items()) if data["notes"]]

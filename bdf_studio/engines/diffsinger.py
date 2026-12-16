@@ -185,6 +185,7 @@ class _SessionCacheEntry:
     providers: tuple[str, ...]
     session: ort.InferenceSession
     precision: str = "fp32"
+    requested_providers: tuple[str, ...] = ()
 
 
 def _round_half_even_frame(accumulated_ms: float, frame_ms: float) -> int:
@@ -402,17 +403,21 @@ class DiffSingerEngine:
             return "fp16"
         return "fp32"
 
-    def _build_provider_list(self, providers: tuple[str, ...]) -> list[Any]:
-        entries: list[Any] = []
+    def _trt_enabled_for(self, providers: tuple[str, ...]) -> bool:
         avail = set(ort.get_available_providers()) if hasattr(ort, "get_available_providers") else set()
         want_trt = str(env_get("BDF_STUDIO_DIFFSINGER_TRT", "0") or "0").strip().lower() in {"1", "true", "yes", "on"}
-        if want_trt and providers and providers[0] == "CUDAExecutionProvider" and "TensorrtExecutionProvider" in avail:
+        return bool(want_trt and providers and providers[0] == "CUDAExecutionProvider" and "TensorrtExecutionProvider" in avail)
+
+    def _build_provider_list(self, providers: tuple[str, ...], *, precision: str | None = None) -> list[Any]:
+        entries: list[Any] = []
+        eff_prec = precision if precision is not None else self._resolve_precision()
+        if self._trt_enabled_for(providers):
             trt_cache = runtime_cache_dir("ort_trt")
             entries.append(
                 (
                     "TensorrtExecutionProvider",
                     {
-                        "trt_fp16_enable": self._resolve_precision() == "fp16",
+                        "trt_fp16_enable": eff_prec == "fp16",
                         "trt_engine_cache_enable": True,
                         "trt_engine_cache_path": str(trt_cache),
                     },
@@ -637,13 +642,15 @@ class DiffSingerEngine:
         use_cpu_only = force_cpu_override or resolved_str in self._cpu_fallback_models
         providers = ("CPUExecutionProvider",) if use_cpu_only else self._providers()
         requested_prec = "fp32" if use_cpu_only else (precision_override or self._resolve_precision())
-        cache_key = f"{resolved}::{requested_prec}::{'cpu' if use_cpu_only else 'auto'}"
+        want_trt = self._trt_enabled_for(providers)
+        cache_key = f"{resolved}::{requested_prec}::{'cpu' if use_cpu_only else 'auto'}::{'trt' if want_trt else 'std'}"
         with self._lock:
             existing = self._sessions.get(cache_key)
+            existing_req = existing.requested_providers or existing.providers if existing is not None else ()
             if (
                 existing is not None
                 and existing.mtime_ns == stat.st_mtime_ns
-                and existing.providers == providers
+                and existing_req == providers
             ):
                 self._session_hits += 1
                 self._active_providers = existing.providers
@@ -656,11 +663,12 @@ class DiffSingerEngine:
             used_providers = providers
             opts = self._make_session_options(providers[0])
             load_path, effective_prec = self._maybe_fp16_model_path(resolved, providers[0], requested_prec)
-            provider_entries = self._build_provider_list(providers)
+            provider_entries = self._build_provider_list(providers, precision=requested_prec)
 
-            def _open_session(target_path: Path) -> ort.InferenceSession:
+            def _open_session(target_path: Path, entries_override: list[Any] | None = None) -> ort.InferenceSession:
+                prov_list = entries_override if entries_override is not None else provider_entries
                 try:
-                    return ort.InferenceSession(str(target_path), sess_options=opts, providers=provider_entries)
+                    return ort.InferenceSession(str(target_path), sess_options=opts, providers=prov_list)
                 except TypeError:
                     return ort.InferenceSession(str(target_path), sess_options=opts, providers=list(providers))
 
@@ -677,7 +685,8 @@ class DiffSingerEngine:
                         )
                         self._last_precision_fallback = "fp32"
                         effective_prec = "fp32"
-                        session = _open_session(resolved)
+                        fp32_entries = self._build_provider_list(providers, precision="fp32")
+                        session = _open_session(resolved, entries_override=fp32_entries)
                     else:
                         raise
                 actual_providers = tuple(session.get_providers()) if hasattr(session, "get_providers") else tuple(providers)
@@ -712,6 +721,7 @@ class DiffSingerEngine:
                 providers=used_providers,
                 session=session,
                 precision=effective_prec,
+                requested_providers=providers,
             )
             return session
 
@@ -1017,14 +1027,21 @@ class DiffSingerEngine:
         tokens = np.array([[int(dur_res.phoneme_to_id.get(seg.phoneme, dur_res.phoneme_to_id.get("SP", 0))) for seg in segments]], dtype=np.int64)
         ph_dur = [int(seg.duration_frames) for seg in segments]
 
-        vowel_ids = [i for i in range(1, len(segments) - 1) if segments[i].is_vowel]
-        if not vowel_ids:
-            vowel_ids = [max(1, len(segments) - 2)]
-        tail_idx = len(segments) - 1
-        word_div_list = [vowel_ids[0]]
-        word_div_list.extend(b - a for a, b in zip(vowel_ids, vowel_ids[1:], strict=False))
-        word_div_list.append(tail_idx - vowel_ids[-1])
-        word_div_list.append(1)
+        vowel_ids = [
+            i
+            for i in range(1, len(segments) - 1)
+            if segments[i].is_vowel and not segments[i].is_rest and segments[i].phoneme not in {"SP", "AP"}
+        ]
+        if len(segments) <= 2:
+            word_div_list = [1] * len(segments)
+        else:
+            if not vowel_ids:
+                vowel_ids = [max(1, len(segments) - 2)]
+            tail_idx = len(segments) - 1
+            word_div_list = [vowel_ids[0]]
+            word_div_list.extend(b - a for a, b in zip(vowel_ids, vowel_ids[1:], strict=False))
+            word_div_list.append(tail_idx - vowel_ids[-1])
+            word_div_list.append(1)
         word_dur_list: list[int] = []
         off = 0
         for count in word_div_list:
@@ -1706,6 +1723,26 @@ class DiffSingerEngine:
             h.update(np.ascontiguousarray(arr, dtype=np.float32).tobytes())
         return h.hexdigest()[:32]
 
+    @staticmethod
+    def _build_phoneme_timings(
+        segments: list[_PaddedSegment],
+        resolved_notes: list[ResolvedNotePhonemes],
+    ) -> list[dict[str, Any]]:
+        note_start_ms_by_id = {rn.note_id: rn.start_ms for rn in resolved_notes if rn.note_id}
+        return [
+            {
+                "note_id": seg.note_id,
+                "symbol": seg.phoneme,
+                "start_ms": round(seg.start_ms, 2),
+                "relative_start_ms": round(seg.start_ms - note_start_ms_by_id.get(seg.note_id, seg.start_ms), 2),
+                "duration_ms": round(seg.duration_ms, 2),
+                "duration_frames": int(seg.duration_frames),
+                "is_vowel": bool(seg.is_vowel),
+            }
+            for seg in segments
+            if seg.note_index >= 0 and seg.phoneme not in {"SP", "AP"}
+        ]
+
     def _synthesize_phrase(
         self,
         project: Project,
@@ -1804,6 +1841,7 @@ class DiffSingerEngine:
                     "body": cached_phrase["body"].copy(),
                     "body_start_s": anchor_s + float(cached_phrase["rel_body_start_s"]),
                     "pred_times_out": abs_pred_times,
+                    "phoneme_timings": self._build_phoneme_timings(segments, resolved_notes),
                     "timings_ms": {
                         "phoneme_ms": phoneme_ms,
                         "dur_ms": dur_ms,
@@ -2007,20 +2045,7 @@ class DiffSingerEngine:
                 pred_midi_out.append(m)
                 pred_f0_out.append(midi_to_hz(m))
 
-        note_start_ms_by_id = {rn.note_id: rn.start_ms for rn in resolved_notes if rn.note_id}
-        phoneme_timings = [
-            {
-                "note_id": seg.note_id,
-                "symbol": seg.phoneme,
-                "start_ms": round(seg.start_ms, 2),
-                "relative_start_ms": round(seg.start_ms - note_start_ms_by_id.get(seg.note_id, seg.start_ms), 2),
-                "duration_ms": round(seg.duration_ms, 2),
-                "duration_frames": int(seg.duration_frames),
-                "is_vowel": bool(seg.is_vowel),
-            }
-            for seg in segments
-            if seg.note_index >= 0 and seg.phoneme not in {"SP", "AP"}
-        ]
+        phoneme_timings = self._build_phoneme_timings(segments, resolved_notes)
         cache_entry = {
             "body": body.copy(),
             "rel_body_start_s": body_start_s - anchor_s,

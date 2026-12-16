@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,8 @@ from bdf_studio.core.platform_utils import (
 )
 
 AUDIO_DRAG_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
+FFMPEG_DECODE_PROBE_TIMEOUT_SECONDS = 120.0
+MAX_FFMPEG_PROBE_STDERR_BYTES = 64 * 1024
 
 
 def validate_audio_import_filename(filename: str) -> str:
@@ -95,15 +98,64 @@ def probe_audio_file(path: Path, decode_exact: bool = True) -> dict[str, Any]:
             stderr=subprocess.PIPE,
         )
         pcm_bytes = 0
-        assert process.stdout is not None
-        while True:
-            chunk = process.stdout.read(1024 * 1024)
-            if not chunk:
-                break
-            pcm_bytes += len(chunk)
-        assert process.stderr is not None
-        decode_error = process.stderr.read().decode("utf-8", "replace").strip()
-        decode_rc = process.wait()
+        stderr_chunks: list[bytes] = []
+        stderr_bytes = 0
+        timed_out = threading.Event()
+
+        def _drain_stderr() -> None:
+            nonlocal stderr_bytes
+            if process.stderr is None:
+                return
+            while True:
+                chunk = process.stderr.read(4096)
+                if not chunk:
+                    break
+                if isinstance(chunk, str):
+                    chunk = chunk.encode("utf-8", errors="replace")
+                if stderr_bytes < MAX_FFMPEG_PROBE_STDERR_BYTES:
+                    take = chunk[: MAX_FFMPEG_PROBE_STDERR_BYTES - stderr_bytes]
+                    stderr_chunks.append(take)
+                    stderr_bytes += len(take)
+
+        def _on_timeout() -> None:
+            timed_out.set()
+            try:
+                process.kill()
+            except OSError:
+                pass
+
+        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        stderr_thread.start()
+        timer = threading.Timer(FFMPEG_DECODE_PROBE_TIMEOUT_SECONDS, _on_timeout)
+        timer.start()
+        try:
+            assert process.stdout is not None
+            while True:
+                chunk = process.stdout.read(1024 * 1024)
+                if not chunk:
+                    break
+                pcm_bytes += len(chunk)
+            decode_rc = process.wait(timeout=5)
+        except subprocess.TimeoutExpired as exc:
+            timed_out.set()
+            try:
+                process.kill()
+                process.wait(timeout=2)
+            except OSError:
+                pass
+            raise ValueError("ffmpeg decode timed out while probing the audio stream") from exc
+        finally:
+            timer.cancel()
+            stderr_thread.join(timeout=5)
+            for pipe in (process.stdout, process.stderr):
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except OSError:
+                        pass
+        decode_error = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
+        if timed_out.is_set():
+            raise ValueError("ffmpeg decode timed out while probing the audio stream")
         if decode_rc != 0 or pcm_bytes <= 0:
             raise ValueError(decode_error or "ffmpeg could not decode the audio stream")
         frames = pcm_bytes // max(1, channels * 2)

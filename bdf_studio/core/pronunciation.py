@@ -16,7 +16,13 @@ from pypinyin import Style, pinyin
 
 from bdf_studio.core.models import Project, effective_note_language
 from bdf_studio.core.phonemes import (
+    YUE_CODAS,
+    YUE_NUCLEI,
+    YUE_ONSETS,
+    ZH_INITIALS,
     PhonemeToken,
+    _is_vowel,
+    _split_pinyin,
     soulx_mandarin_tone3,
     timed_phonemes,
     tokens_from_symbols,
@@ -192,12 +198,27 @@ def pronunciation_candidates(lyric: str, language: str) -> list[dict[str, Any]]:
 
 
 def _candidate_lookup(lyric: str, language: str, requested: str) -> dict[str, Any]:
+    family = pronunciation_language_family(language)
     value = str(requested or "").strip().lower()
-    if value.startswith("zh_") or value.startswith("yue_"):
-        value = value.split("_", 1)[1]
+    if value.startswith("zh_"):
+        if family != "zh":
+            raise PronunciationError(f"'{requested}' is not an attested dictionary pronunciation for lyric '{lyric}'")
+        value = value[3:]
+    elif value.startswith("yue_"):
+        if family != "yue":
+            raise PronunciationError(f"'{requested}' is not an attested dictionary pronunciation for lyric '{lyric}'")
+        value = value[4:]
     if not value:
         raise PronunciationError("pronunciation syllable must not be empty")
-    normalized = _normalize_mandarin_tone3(value)
+    if family == "zh":
+        norm_input = value.replace("ü", "u:").replace("v", "u:")
+        if not re.fullmatch(r"[a-z:]+[1-5]", norm_input):
+            raise PronunciationError(f"'{requested}' is not an attested dictionary pronunciation for lyric '{lyric}'")
+        normalized = _normalize_mandarin_tone3(norm_input)
+    else:
+        if not re.fullmatch(r"[a-z]+[1-6]", value):
+            raise PronunciationError(f"'{requested}' is not an attested dictionary pronunciation for lyric '{lyric}'")
+        normalized = None
     for candidate in pronunciation_candidates(lyric, language):
         syllable = candidate["syllable"].lower()
         token = candidate["token"].lower()
@@ -210,21 +231,135 @@ def _candidate_lookup(lyric: str, language: str, requested: str) -> dict[str, An
     raise PronunciationError(f"'{requested}' is not an attested dictionary pronunciation for lyric '{lyric}'")
 
 
+def _is_diffsinger_track(track) -> bool:
+    engine = str(getattr(track, "vocal_engine", "auto") or "auto").strip().lower()
+    if engine == "diffsinger":
+        return True
+    if engine == "soulx":
+        return False
+    return bool(str(getattr(track, "diffsinger_voicebank_id", "") or "").strip())
+
+
+def _split_pinyin_ascii(base_syl: str) -> list[PhonemeToken]:
+    if base_syl in {"zhi", "chi", "shi", "ri", "zi", "ci", "si"}:
+        initial = base_syl[:2] if base_syl.startswith(("zh", "ch", "sh")) else base_syl[:1]
+        return [PhonemeToken(symbol=initial, is_vowel=False), PhonemeToken(symbol=base_syl[len(initial):], is_vowel=True)]
+    for candidate in ("zh", "ch", "sh"):
+        if base_syl.startswith(candidate) and len(base_syl) > len(candidate):
+            return [PhonemeToken(symbol=candidate, is_vowel=False), PhonemeToken(symbol=base_syl[len(candidate):], is_vowel=True)]
+    if base_syl and base_syl[0] in ZH_INITIALS and len(base_syl) > 1:
+        return [PhonemeToken(symbol=base_syl[0], is_vowel=False), PhonemeToken(symbol=base_syl[1:], is_vowel=True)]
+    return [PhonemeToken(symbol=base_syl, is_vowel=True)]
+
+
+def _split_jyutping_ascii(syllable: str) -> list[PhonemeToken]:
+    try:
+        from pycantonese import parse_jyutping
+
+        parsed = parse_jyutping(syllable)
+    except Exception:
+        parsed = []
+    if parsed:
+        unit = parsed[0]
+        tokens: list[PhonemeToken] = []
+        if unit.onset:
+            tokens.append(PhonemeToken(symbol=unit.onset, is_vowel=False))
+        tokens.append(PhonemeToken(symbol=unit.nucleus, is_vowel=True))
+        if unit.coda:
+            tokens.append(PhonemeToken(symbol=unit.coda, is_vowel=False))
+        return tokens
+    return [PhonemeToken(symbol=re.sub(r"\d+$", "", syllable), is_vowel=True)]
+
+
+def _diffsinger_override_tokens(track, language: str, candidate: dict[str, Any]) -> list[PhonemeToken]:
+    family = pronunciation_language_family(language)
+    syllable = str(candidate["syllable"]).strip().lower()
+    base_syl = re.sub(r"\d+$", "", syllable).replace("u:", "v").replace("ü", "v")
+    if family == "zh":
+        ascii_parts = _split_pinyin_ascii(base_syl)
+        try:
+            ipa_parts = [PhonemeToken(symbol=sym, is_vowel=_is_vowel(sym)) for sym in _split_pinyin(base_syl)]
+        except Exception:
+            ipa_parts = []
+        lookup_keys = [syllable, base_syl, f"{family}/{base_syl}"]
+    else:
+        ascii_parts = _split_jyutping_ascii(syllable)
+        ipa_parts = []
+        try:
+            from pycantonese import parse_jyutping
+
+            parsed = parse_jyutping(syllable)
+            if parsed:
+                unit = parsed[0]
+                if unit.onset and unit.onset in YUE_ONSETS:
+                    ipa_parts.append(PhonemeToken(symbol=YUE_ONSETS[unit.onset], is_vowel=False))
+                if unit.nucleus in YUE_NUCLEI:
+                    ipa_parts.append(PhonemeToken(symbol=YUE_NUCLEI[unit.nucleus], is_vowel=True))
+                if unit.coda and unit.coda in YUE_CODAS:
+                    ipa_parts.append(PhonemeToken(symbol=YUE_CODAS[unit.coda], is_vowel=False))
+        except Exception:
+            ipa_parts = []
+        lookup_keys = [syllable, base_syl, f"{family}/{syllable}", f"{family}/{base_syl}"]
+
+    res = None
+    try:
+        from bdf_studio.core.diffsinger_library import DiffSingerLibrary
+        from bdf_studio.engines.diffsinger_phonemes import load_voicebank_phoneme_resources
+
+        lib = DiffSingerLibrary()
+        vb_id = str(getattr(track, "diffsinger_voicebank_id", "") or "").strip()
+        vb = lib.get_voicebank(vb_id) if vb_id else lib.select_voicebank()
+        res = load_voicebank_phoneme_resources(vb)
+    except Exception:
+        res = None
+
+    if res is not None:
+        res.ensure_language_loaded(family)
+        entries = res.entries_by_lang.get(family) or {}
+        if not entries:
+            res.ensure_language_loaded("default")
+            entries = res.entries_by_lang.get("default") or {}
+        for key in lookup_keys:
+            if key in entries and entries[key]:
+                tokens = [PhonemeToken(symbol=sym, is_vowel=res.is_vowel(sym)) for sym in entries[key]]
+                if not any(tok.is_vowel for tok in tokens):
+                    tokens[-1] = PhonemeToken(symbol=tokens[-1].symbol, is_vowel=True)
+                return tokens
+        for parts in (ascii_parts, ipa_parts):
+            if not parts:
+                continue
+            normalized = [res.normalize_symbol(tok.symbol, family) or res.normalize_symbol(tok.symbol, "") for tok in parts]
+            if all(sym is not None for sym in normalized):
+                tokens = [
+                    PhonemeToken(symbol=str(sym), is_vowel=res.is_vowel(str(sym)) or tok.is_vowel)
+                    for sym, tok in zip(normalized, parts, strict=False)
+                ]
+                if not any(tok.is_vowel for tok in tokens):
+                    tokens[-1] = PhonemeToken(symbol=tokens[-1].symbol, is_vowel=True)
+                return tokens
+
+    return ascii_parts
+
+
 def apply_pronunciation_override(project: Project, track_id: str, note_id: str, syllable: str):
     """Apply a validated syllable-level pronunciation override to one note.
 
-    SoulX Mandarin/Cantonese custom overrides are representable only as upstream
-    syllable-level ``zh_*``/``yue_*`` tokens, so this function intentionally stores a
-    single timed syllable token rather than fake sub-syllable IPA decomposition.
+    SoulX Mandarin/Cantonese custom overrides use syllable-level ``zh_*``/``yue_*``
+    tokens, while DiffSinger tracks resolve against the voicebank dictionary or
+    sub-syllable onset/final tokens instead of being limited to SoulX phoneset checks.
     """
     track = project.track(track_id)
     note = track.note(note_id)
     language = effective_note_language(note, track)
     candidate = _candidate_lookup(note.lyric, language, syllable)
-    if candidate.get("renderable") is False:
-        raise PronunciationError(f"pronunciation '{candidate['syllable']}' is attested but unavailable in the SoulX phoneset; choose a renderable reading or reset")
     duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
-    note.phonemes = timed_phonemes([PhonemeToken(symbol=candidate["token"], is_vowel=True)], duration_ms)
+    if _is_diffsinger_track(track):
+        tokens = _diffsinger_override_tokens(track, language, candidate)
+        note.phonemes = timed_phonemes(tokens, duration_ms)
+    else:
+        if candidate.get("renderable") is False:
+            raise PronunciationError(f"pronunciation '{candidate['syllable']}' is attested but unavailable in the SoulX phoneset; choose a renderable reading or reset")
+        note.phonemes = timed_phonemes([PhonemeToken(symbol=candidate["token"], is_vowel=True)], duration_ms)
     project.touch()
     return note
 

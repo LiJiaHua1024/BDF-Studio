@@ -96,7 +96,34 @@ def _signature_matches_file(path: Path, signature: dict[str, Any] | None) -> boo
         return False
 
 
-def _write_audio_atomic(path: Path, samples: np.ndarray, sample_rate: int) -> None:
+def _validate_handoff_output_path(root: Path, target: Path) -> Path:
+    """Ensure ``target`` stays strictly inside ``root`` with no symlink traversal."""
+    root_resolved = root.resolve(strict=False)
+    try:
+        rel = target.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(f"handoff output path escapes configured directory: {target}") from exc
+    current = root
+    for part in rel.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(f"handoff output path must not traverse or overwrite a symlink: {current}")
+    resolved_target = target.resolve(strict=False)
+    if resolved_target != root_resolved and not resolved_target.is_relative_to(root_resolved):
+        raise ValueError(f"handoff output path escapes configured directory: {target}")
+    return target
+
+
+def _copy_handoff_file(root: Path, source: Path, target: Path) -> Path:
+    _validate_handoff_output_path(root, target)
+    copied = copy_file_atomic(source, target)
+    _validate_handoff_output_path(root, copied)
+    return copied
+
+
+def _write_audio_atomic(path: Path, samples: np.ndarray, sample_rate: int, *, root: Path | None = None) -> None:
+    if root is not None:
+        _validate_handoff_output_path(root, path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp.wav")
     try:
@@ -106,12 +133,39 @@ def _write_audio_atomic(path: Path, samples: np.ndarray, sample_rate: int) -> No
         temporary.unlink(missing_ok=True)
 
 
-def _write_metadata_atomic(path: Path, payload: dict[str, Any]) -> None:
+def _write_metadata_atomic(path: Path, payload: dict[str, Any], *, root: Path | None = None) -> None:
+    if root is not None:
+        _validate_handoff_output_path(root, path)
     atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
 
 
+def _truncate_utf8_bytes(value: str, max_bytes: int, fallback: str) -> str:
+    if max_bytes <= 0:
+        return fallback
+    encoded = value.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return value
+    kept: list[str] = []
+    used = 0
+    for ch in value:
+        ch_len = len(ch.encode("utf-8"))
+        if used + ch_len > max_bytes:
+            break
+        kept.append(ch)
+        used += ch_len
+    trimmed = "".join(kept).rstrip(" ._")
+    if not trimmed or trimmed in {".", ".."}:
+        return fallback[:max_bytes]
+    return trimmed
+
+
 def _safe_name(value: str, fallback: str, max_length: int = 96) -> str:
-    return sanitize_filename_component(value, fallback=fallback, preserve_spaces=False, max_length=max_length)
+    sanitized = sanitize_filename_component(value, fallback=fallback, preserve_spaces=False, max_length=max_length)
+    return _truncate_utf8_bytes(sanitized, max_length, fallback)
+
+
+def _cap_utf8_stem(stem: str, max_bytes: int = 180) -> str:
+    return _truncate_utf8_bytes(stem, max_bytes, "handoff")
 
 
 def _output_suffix(path: Path, fallback: str) -> str:
@@ -122,7 +176,8 @@ def _output_suffix(path: Path, fallback: str) -> str:
 def _semantic_track_name(project: Project, track: Track | None, fallback: str = "track", max_length: int = 48) -> str:
     base = _safe_name(track.name if track else fallback, fallback, max_length)
     if track is not None and sum(1 for item in project.tracks if item.name == track.name) > 1:
-        base = f"{base}_{track.id[-6:]}"
+        suffix = f"_{track.id[-6:]}"
+        base = f"{_truncate_utf8_bytes(base, max(8, max_length - len(suffix)), fallback)}{suffix}"
     return base
 
 
@@ -322,9 +377,14 @@ class HandoffService:
                 if not isinstance(value, bool):
                     raise ValueError(f"handoff setting {key} must be boolean")
                 next_values[key] = value
-        directory = ""
-        if next_values.get("directory"):
-            directory = str(validate_handoff_directory(next_values["directory"]))
+        if "enabled" in patch and not next_values["enabled"] and "watch_enabled" not in patch:
+            next_values["watch_enabled"] = False
+        directory = str(next_values.get("directory") or "").strip()
+        if "directory" in patch:
+            if directory:
+                directory = str(validate_handoff_directory(directory))
+        elif next_values["enabled"] and not current.get("enabled") and directory:
+            directory = str(validate_handoff_directory(directory))
         next_values["directory"] = directory
         if next_values["enabled"] and not directory:
             raise ValueError("handoff enabled requires a valid directory")
@@ -651,11 +711,12 @@ class HandoffService:
             stem = f"{project_name}_{track_name}_{_safe_name(job.music_track or 'stem', 'stem', 32)}_latest_stem"
         else:
             stem = f"{project_name}_{track_name}_latest_separated_vocal"
+        stem = _cap_utf8_stem(stem)
         target = root / f"{stem}{_output_suffix(source, '.wav')}"
-        copied = copy_file_atomic(source, target)
+        copied = _copy_handoff_file(root, source, target)
         truth = "This is an atomic copy of the completed render output; it is not a new render or a DAW-specific stem mixdown."
         metadata_path = target.with_name(f"{target.stem}.handoff.json")
-        _write_metadata_atomic(metadata_path, {"kind": "mirrored_render", "job_id": job.id, "mode": mode, "output_file": _output_signature(copied), "truth_boundary": truth})
+        _write_metadata_atomic(metadata_path, {"kind": "mirrored_render", "job_id": job.id, "mode": mode, "output_file": _output_signature(copied), "truth_boundary": truth}, root=root)
         artifact = {
             "kind": "mirrored_render",
             "primary_path": str(copied),
@@ -685,10 +746,10 @@ class HandoffService:
                 return None
         safe = _safe_name(project.title, "openace", 80)
         target = root / (f"{safe}_master.wav" if fmt == "wav" else f"{safe}_stems.zip")
-        copied = copy_file_atomic(source_path, target)
+        copied = _copy_handoff_file(root, source_path, target)
         truth = "This is an atomic mirror of the already completed export; export semantics are unchanged."
         metadata_path = target.with_name(f"{target.stem}.handoff.json")
-        _write_metadata_atomic(metadata_path, {"kind": f"mirrored_{fmt}", "format": fmt, "output_file": _output_signature(copied), "truth_boundary": truth})
+        _write_metadata_atomic(metadata_path, {"kind": f"mirrored_{fmt}", "format": fmt, "output_file": _output_signature(copied), "truth_boundary": truth}, root=root)
         artifact = {
             "kind": f"mirrored_{fmt}",
             "primary_path": str(copied),
@@ -706,6 +767,7 @@ def export_handoff_package(project: Project, directory: str | os.PathLike[str]) 
     root = validate_handoff_directory(directory)
     safe = _safe_name(project.title, "openace", 80)
     package_dir = root / f"{safe}_handoff"
+    _validate_handoff_output_path(root, package_dir)
     package_dir.mkdir(parents=True, exist_ok=True)
     files: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="openace-handoff-package-") as temporary:
@@ -722,7 +784,7 @@ def export_handoff_package(project: Project, directory: str | os.PathLike[str]) 
             (lrc, package_dir / lrc.name, "lyrics_lrc"),
         ]
         for source, target, role in targets:
-            copied = copy_file_atomic(source, target)
+            copied = _copy_handoff_file(root, source, target)
             files.append(_file_entry(copied, role))
     manifest_payload = {
         "package_version": 1,
@@ -735,7 +797,7 @@ def export_handoff_package(project: Project, directory: str | os.PathLike[str]) 
         "truth_boundary": "WAV is the real offline master mixdown; MIDI/LRC are project score/lyric interchange files. Native plug-in/realtime limitations and stem bus boundaries remain those of the underlying exporters.",
     }
     manifest_path = package_dir / "handoff_manifest.json"
-    _write_metadata_atomic(manifest_path, manifest_payload)
+    _write_metadata_atomic(manifest_path, manifest_payload, root=root)
     files.append(_file_entry(manifest_path, "manifest"))
     return {
         "kind": "package",
@@ -750,10 +812,11 @@ def prepare_stems_handoff(project: Project, directory: str | os.PathLike[str]) -
     root = validate_handoff_directory(directory)
     safe = _safe_name(project.title, "openace", 80)
     target = root / f"{safe}_stems.zip"
+    _validate_handoff_output_path(root, target)
     with tempfile.TemporaryDirectory(prefix="openace-handoff-stems-") as temporary:
         source = Path(temporary) / target.name
         export_stems_zip(project, source)
-        copied = copy_file_atomic(source, target)
+        copied = _copy_handoff_file(root, source, target)
     return {
         "kind": "stems",
         "primary_path": str(copied.resolve()),
@@ -780,7 +843,7 @@ def _clip_artifact_base(project: Project, track: Track, label: str, clip_id: str
     project_name = _safe_name(project.title, "openace", 48)
     track_name = _safe_name(track.name, "track", 42)
     clip_name = _safe_name(label or "clip", "clip", 48)
-    return f"{project_name}_{track_name}_{clip_name}_{clip_id[-6:]}"
+    return _cap_utf8_stem(f"{project_name}_{track_name}_{clip_name}_{clip_id[-6:]}")
 
 
 def _prepare_audio_clip(project: Project, track: Track, clip: AudioClip, root: Path) -> dict[str, Any]:
@@ -804,7 +867,7 @@ def _prepare_audio_clip(project: Project, track: Track, clip: AudioClip, root: P
     sliced = sliced * (10.0 ** (float(clip.gain_db or 0.0) / 20.0))
     base = _clip_artifact_base(project, track, clip.label or source.stem, clip.id)
     target = root / f"{base}.wav"
-    _write_audio_atomic(target, sliced, sample_rate)
+    _write_audio_atomic(target, sliced, sample_rate, root=root)
     metadata = {
         "kind": "audio_clip",
         "project_id": project.id,
@@ -831,7 +894,7 @@ def _prepare_audio_clip(project: Project, track: Track, clip: AudioClip, root: P
         "truth_boundary": HANDOFF_TRUTH_BOUNDARY,
     }
     metadata_path = root / f"{base}.handoff.json"
-    _write_metadata_atomic(metadata_path, metadata)
+    _write_metadata_atomic(metadata_path, metadata, root=root)
     return {
         "kind": "audio_clip",
         "primary_path": str(target.resolve()),
@@ -858,10 +921,11 @@ def _prepare_midi_clip(project: Project, track: Track, clip, root: Path) -> dict
     work.tracks = [selected_track]
     base = _clip_artifact_base(project, track, clip.name, clip.id)
     target = root / f"{base}.mid"
+    _validate_handoff_output_path(root, target)
     with tempfile.TemporaryDirectory(prefix="openace-handoff-midi-") as temporary:
         source = Path(temporary) / target.name
         export_midi(work, source)
-        copied = copy_file_atomic(source, target)
+        copied = _copy_handoff_file(root, source, target)
     metadata = {
         "kind": "midi_clip",
         "project_id": project.id,
@@ -874,7 +938,7 @@ def _prepare_midi_clip(project: Project, track: Track, clip, root: Path) -> dict
         "truth_boundary": "Real Standard MIDI File export for the selected clip only. AI-instrument neural articulation conditioning that is not representable as MIDI remains omitted rather than faked.",
     }
     metadata_path = root / f"{base}.handoff.json"
-    _write_metadata_atomic(metadata_path, metadata)
+    _write_metadata_atomic(metadata_path, metadata, root=root)
     return {
         "kind": "midi_clip",
         "primary_path": str(copied.resolve()),
@@ -899,7 +963,7 @@ def _prepare_vocal_clip(project: Project, track: Track, clip, root: Path) -> dic
     base = _clip_artifact_base(project, track, clip.name, clip.id)
     suffix = _output_suffix(source, ".wav")
     target = root / f"{base}{suffix}"
-    copied = copy_file_atomic(source, target)
+    copied = _copy_handoff_file(root, source, target)
     truth = "This copies the existing rendered PCM for the clip exactly; it does not rerender, remix, or apply track/bus/master processing."
     metadata = {
         "kind": "vocal_clip_render",
@@ -912,7 +976,7 @@ def _prepare_vocal_clip(project: Project, track: Track, clip, root: Path) -> dic
         "truth_boundary": truth,
     }
     metadata_path = root / f"{base}.handoff.json"
-    _write_metadata_atomic(metadata_path, metadata)
+    _write_metadata_atomic(metadata_path, metadata, root=root)
     return {
         "kind": "vocal_clip_render",
         "primary_path": str(copied.resolve()),
@@ -932,11 +996,11 @@ def _prepare_video_clip(project: Project, clip_id: str, root: Path) -> dict[str,
     base = _clip_artifact_base(project, Track(name="Video Track", type=TrackType.AUDIO), clip.label or source.stem, clip.id)
     suffix = _output_suffix(source, ".bin")
     target = root / f"{base}{suffix}"
-    copied = copy_file_atomic(source, target)
+    copied = _copy_handoff_file(root, source, target)
     truth = "This copies the real source media only; trim, picture transforms, fades, detached audio, and timeline placement are not baked into the file."
     metadata = {"kind": "video_clip_source", "project_id": project.id, "source_clip_id": clip.id, "output_file": _output_signature(copied), "truth_boundary": truth}
     metadata_path = root / f"{base}.handoff.json"
-    _write_metadata_atomic(metadata_path, metadata)
+    _write_metadata_atomic(metadata_path, metadata, root=root)
     return {
         "kind": "video_clip_source",
         "primary_path": str(copied.resolve()),
@@ -986,8 +1050,9 @@ def prepare_rendered_vocal_track(project: Project, track_id: str, directory: str
     safe_project = _safe_name(project.title, "openace", 64)
     safe_track = _semantic_track_name(project, track, "vocal")
     suffix = _output_suffix(source, ".wav")
-    target = root / f"{safe_project}_{safe_track}_latest_vocal{suffix}"
-    copied = copy_file_atomic(source, target)
+    stem = _cap_utf8_stem(f"{safe_project}_{safe_track}_latest_vocal")
+    target = root / f"{stem}{suffix}"
+    copied = _copy_handoff_file(root, source, target)
     truth = "This copies the track's existing rendered vocal PCM exactly; it does not rerender or apply mixer/bus/master processing."
     metadata = {
         "kind": "rendered_vocal_track",
@@ -998,8 +1063,8 @@ def prepare_rendered_vocal_track(project: Project, track_id: str, directory: str
         "output_file": _output_signature(copied),
         "truth_boundary": truth,
     }
-    metadata_path = root / f"{safe_project}_{safe_track}_latest_vocal.handoff.json"
-    _write_metadata_atomic(metadata_path, metadata)
+    metadata_path = root / f"{stem}.handoff.json"
+    _write_metadata_atomic(metadata_path, metadata, root=root)
     return {
         "kind": "rendered_vocal_track",
         "primary_path": str(copied.resolve()),

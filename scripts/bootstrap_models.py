@@ -187,8 +187,15 @@ def _requirements_for_local_hardware(requirements: Path) -> Path:
         filtered = relaxed
     if filtered == lines:
         return requirements
-    target = Path(tempfile.gettempdir()) / f"{requirements.stem}.no-flash-attn.txt"
-    target.write_text("\n".join(filtered) + "\n", encoding="utf-8")
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        prefix=f"{requirements.stem}.",
+        suffix=".txt",
+        encoding="utf-8",
+        delete=False,
+    ) as handle:
+        handle.write("\n".join(filtered) + "\n")
+        target = Path(handle.name)
     if dropped_flash_attn:
         if is_windows():
             print("Skipping optional flash-attn on Windows; ACE-Step uses SDPA/eager there")
@@ -255,7 +262,12 @@ def pip_install_packages(packages: list[str], mirror: str = "") -> None:
 
 
 def pip_install(requirements: Path, mirror: str = "") -> None:
-    pip_install_packages(["-r", str(_requirements_for_local_hardware(requirements))], mirror)
+    resolved = _requirements_for_local_hardware(requirements)
+    try:
+        pip_install_packages(["-r", str(resolved)], mirror)
+    finally:
+        if resolved != requirements:
+            resolved.unlink(missing_ok=True)
 
 
 # Pinned to the torch build ACE-Step pins for win32; bleeding-edge torch has shipped

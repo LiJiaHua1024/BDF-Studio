@@ -441,6 +441,7 @@ def test_enhancement_api_analysis_commit_and_mcp_cli_parity(tmp_path, monkeypatc
     monkeypatch.setattr(app_module, "render_service", service)
     monkeypatch.setattr(app_module, "store", store)
     monkeypatch.setattr(render_service_module, "render_service", service, raising=False)
+    monkeypatch.setattr(service, "enqueue_job", lambda _job_id: None)
     client = TestClient(app_module.app)
     project, _track, _clip = make_project(store, tmp_path)
 

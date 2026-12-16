@@ -37,14 +37,31 @@ interface Props {
   hideCloseButton?: boolean
 }
 
+function readStoredActiveSession(projectId: string): string {
+  try {
+    return window.localStorage.getItem(`openace_video_composer_active_${projectId}`) || ''
+  } catch {
+    return ''
+  }
+}
+
+function writeStoredActiveSession(projectId: string, sessionId: string) {
+  try {
+    window.localStorage.setItem(`openace_video_composer_active_${projectId}`, sessionId)
+  } catch {}
+}
+
 export default function VideoMonitor(props: Props) {
   const { locale, t } = useI18n()
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const videoTransformRef = useRef<HTMLDivElement | null>(null)
   const messagesRef = useRef<HTMLDivElement | null>(null)
+  const activeProjectIdRef = useRef(props.project.id)
+  activeProjectIdRef.current = props.project.id
+  const prevProjectIdRef = useRef(props.project.id)
   const [blocked, setBlocked] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
-  const [activeSessionId, setActiveSessionId] = useState(() => window.localStorage.getItem(`openace_video_composer_active_${props.project.id}`) || '')
+  const [activeSessionId, setActiveSessionId] = useState(() => readStoredActiveSession(props.project.id))
   const [localSessions, setLocalSessions] = useState<Record<string, VideoComposerSession>>({})
   const [prompt, setPrompt] = useState('')
   const [useLoop, setUseLoop] = useState(false)
@@ -53,24 +70,41 @@ export default function VideoMonitor(props: Props) {
   const [composerError, setComposerError] = useState('')
   const clip = props.project.video_track?.clip
   const src = clip ? renderFileUrl(clip.path) : null
+  const isSameProjectRender = prevProjectIdRef.current === props.project.id
 
   const sessions = useMemo(() => {
     const serverSessions = Array.isArray(props.project.metadata?.video_composer_sessions) ? props.project.metadata.video_composer_sessions as VideoComposerSession[] : []
     const merged = new Map<string, VideoComposerSession>()
     for (const session of serverSessions) merged.set(session.id, session)
-    for (const session of Object.values(localSessions)) {
-      if (!merged.has(session.id) || (merged.get(session.id)?.messages?.length || 0) < (session.messages?.length || 0)) merged.set(session.id, session)
+    if (isSameProjectRender) {
+      for (const session of Object.values(localSessions)) {
+        if (!merged.has(session.id) || (merged.get(session.id)?.messages?.length || 0) < (session.messages?.length || 0)) merged.set(session.id, session)
+      }
     }
     return [...merged.values()]
-  }, [props.project.metadata, localSessions])
-  const activeSession = sessions.find(session => session.id === activeSessionId) || sessions[sessions.length - 1]
+  }, [props.project.metadata, localSessions, isSameProjectRender])
+  const effectiveActiveSessionId = isSameProjectRender ? activeSessionId : readStoredActiveSession(props.project.id)
+  const activeSession = sessions.find(session => session.id === effectiveActiveSessionId) || sessions[sessions.length - 1]
 
   useEffect(() => {
+    if (prevProjectIdRef.current === props.project.id) return
+    prevProjectIdRef.current = props.project.id
+    setLocalSessions({})
+    setActiveSessionId(readStoredActiveSession(props.project.id))
+    setShowHistory(false)
+    setPrompt('')
+    setBusy(false)
+    setComposerError('')
+  }, [props.project.id])
+
+  useEffect(() => {
+    if (prevProjectIdRef.current !== props.project.id) return
     if (activeSession && activeSession.id !== activeSessionId) setActiveSessionId(activeSession.id)
-  }, [activeSession, activeSessionId])
+  }, [activeSession, activeSessionId, props.project.id])
 
   useEffect(() => {
-    if (activeSessionId) window.localStorage.setItem(`openace_video_composer_active_${props.project.id}`, activeSessionId)
+    if (prevProjectIdRef.current !== props.project.id) return
+    if (activeSessionId) writeStoredActiveSession(props.project.id, activeSessionId)
   }, [activeSessionId, props.project.id])
 
   useEffect(() => {
@@ -112,36 +146,44 @@ export default function VideoMonitor(props: Props) {
   }, [props.project, props.playing, props.playheadTicks, clip?.id, src])
 
   async function createSession() {
+    const projectId = props.project.id
     setComposerError('')
     try {
-      const session = await api.createVideoComposerSession(props.project.id)
+      const session = await api.createVideoComposerSession(projectId)
+      if (activeProjectIdRef.current !== projectId) return
       setLocalSessions(current => ({ ...current, [session.id]: session }))
       setActiveSessionId(session.id)
     } catch (error: any) {
+      if (activeProjectIdRef.current !== projectId) return
       setComposerError(error?.message || String(error))
     }
   }
 
   async function generateMusic() {
     if (!prompt.trim() || busy) return
+    const projectId = props.project.id
+    const submittedPrompt = prompt.trim()
     setBusy(true)
     setComposerError('')
     try {
       let sessionId = activeSession?.id || ''
       if (!sessionId) {
-        const session = await api.createVideoComposerSession(props.project.id)
+        const session = await api.createVideoComposerSession(projectId)
+        if (activeProjectIdRef.current !== projectId) return
         setLocalSessions(current => ({ ...current, [session.id]: session }))
         sessionId = session.id
         setActiveSessionId(session.id)
       }
-      const result = await api.generateVideoComposerMusic(props.project.id, sessionId, prompt.trim(), useLoop && Boolean(props.loopRange), backend)
+      const result = await api.generateVideoComposerMusic(projectId, sessionId, submittedPrompt, useLoop && Boolean(props.loopRange), backend)
+      if (activeProjectIdRef.current !== projectId) return
       if (result.session) setLocalSessions(current => ({ ...current, [result.session.id]: result.session }))
       if (result.job) props.onJobCreated?.(result.job)
       setPrompt('')
     } catch (error: any) {
+      if (activeProjectIdRef.current !== projectId) return
       setComposerError(error?.message || String(error))
     } finally {
-      setBusy(false)
+      if (activeProjectIdRef.current === projectId) setBusy(false)
     }
   }
 

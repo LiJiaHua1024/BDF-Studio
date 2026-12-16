@@ -553,40 +553,51 @@ export default function TransportBar(props: Props) {
       const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(candidate => MediaRecorder.isTypeSupported(candidate))
       const recorder = new MediaRecorder(captureStream, mimeType ? { mimeType } : undefined)
       const chunks: Blob[] = []
-      // Capture the live position after asynchronous input-device acquisition, not the
-      // stale position from the click that merely requested microphone access.
-      const startTicks = Math.max(0, Math.round(propsRef.current.playheadTicks))
+      const preCountStartTicks = Math.max(0, Math.round(propsRef.current.playheadTicks))
       const targetTrackId = targetTrackIdOverride || props.recordingTrackId
-      const punchInTicks = activePunchRange ? Math.max(0, Math.round(activePunchRange.start)) : startTicks
-      const punchOutTicks = activePunchRange ? Math.max(punchInTicks + 1, Math.round(activePunchRange.end)) : 0
-      const timingProject = propsRef.current.project
-      const punch = activePunchRange
-        ? {
-            offsetSeconds: Math.max(0, ticksToSeconds(timingProject, punchInTicks) - ticksToSeconds(timingProject, startTicks)),
-            durationSeconds: Math.max(0.05, ticksToSeconds(timingProject, punchOutTicks) - ticksToSeconds(timingProject, punchInTicks)),
-          }
-        : undefined
-      if (activePunchRange && startTicks >= punchOutTicks) throw new Error(t('Move the playhead before the punch-out locator to use automatic punch recording'))
+      let captureStartTicks = preCountStartTicks
+      let capturePunch: { offsetSeconds: number; durationSeconds: number } | undefined
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
       recorder.onstop = () => {
         stream.getTracks().forEach(track => track.stop())
         recordStreamRef.current = null
         recorderRef.current = null
         punchSessionRef.current = null
-        void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), punch ? punchInTicks : startTicks, targetTrackId, requestedChannel, punch)
+        void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), captureStartTicks, targetTrackId, requestedChannel, capturePunch)
       }
       recorderRef.current = recorder
-      if (activePunchRange) punchSessionRef.current = { outTicks: punchOutTicks }
       const beginCapture = () => {
+        // Recompute live start position and punch offsets after count-in / device acquisition
+        // so an already-running transport does not leave stale pre-count offsets.
+        const startTicks = Math.max(0, Math.round(propsRef.current.playheadTicks))
+        const livePunchRange = autoPunchEnabled ? propsRef.current.loopRange : null
+        if (autoPunchEnabled && (!livePunchRange || livePunchRange.end <= livePunchRange.start)) {
+          throw new Error(t('Automatic punch recording requires a valid loop range'))
+        }
+        const punchInTicks = livePunchRange ? Math.max(0, Math.round(livePunchRange.start)) : startTicks
+        const punchOutTicks = livePunchRange ? Math.max(punchInTicks + 1, Math.round(livePunchRange.end)) : 0
+        if (livePunchRange && startTicks >= punchOutTicks) {
+          throw new Error(t('Move the playhead before the punch-out locator to use automatic punch recording'))
+        }
+        const timingProject = propsRef.current.project
+        const effectiveStartTicks = livePunchRange ? Math.max(startTicks, punchInTicks) : startTicks
+        capturePunch = livePunchRange
+          ? {
+              offsetSeconds: Math.max(0, ticksToSeconds(timingProject, effectiveStartTicks) - ticksToSeconds(timingProject, startTicks)),
+              durationSeconds: Math.max(0.05, ticksToSeconds(timingProject, punchOutTicks) - ticksToSeconds(timingProject, effectiveStartTicks)),
+            }
+          : undefined
+        captureStartTicks = effectiveStartTicks
+        punchSessionRef.current = livePunchRange ? { outTicks: punchOutTicks } : null
         recordStartedAtRef.current = performance.now()
         setRecordElapsed(0)
         recorder.start(250)
-        if (punch) {
+        if (capturePunch) {
           if (punchStopTimerRef.current !== null) window.clearTimeout(punchStopTimerRef.current)
           punchStopTimerRef.current = window.setTimeout(() => {
             punchStopTimerRef.current = null
             if (recorderRef.current === recorder && recorder.state !== 'inactive') stopRecording()
-          }, Math.max(50, (punch.offsetSeconds + punch.durationSeconds) * 1000))
+          }, Math.max(50, (capturePunch.offsetSeconds + capturePunch.durationSeconds) * 1000))
         }
         setPreCounting(false)
         setCountInBeat('')
@@ -600,7 +611,7 @@ export default function TransportBar(props: Props) {
       if (preCountBars > 0) {
         setPreCounting(true)
         setRecordBusy(false)
-        const countIn = startCountIn(props.project, startTicks, preCountBars, (beat, total) => setCountInBeat(`${beat}/${total}`))
+        const countIn = startCountIn(props.project, preCountStartTicks, preCountBars, (beat, total) => setCountInBeat(`${beat}/${total}`))
         let discarded = false
         countInCancelRef.current = () => {
           discarded = true
@@ -622,6 +633,9 @@ export default function TransportBar(props: Props) {
       recordStreamRef.current?.getTracks().forEach(track => track.stop())
       recordStreamRef.current = null
       recorderRef.current = null
+      punchSessionRef.current = null
+      setPreCounting(false)
+      setCountInBeat('')
       setRecording(false)
       setRecordBusy(false)
       setRecordError(error?.message || String(error))
@@ -652,15 +666,27 @@ export default function TransportBar(props: Props) {
 
   function stopRecordingAndPlayback() {
     clearPunchStopTimer()
-    const midiActive = Boolean(props.midiRecording)
+    const midiActive = Boolean(propsRef.current.midiRecording)
     const countInActive = Boolean(countInCancelRef.current)
-    if (!recording && !midiActive && !countInActive) return
+    if (!recording && !preCounting && !midiActive && !countInActive) return
     if (countInActive) countInCancelRef.current?.()
     if (recording) stopRecording()
-    if (midiActive) props.onMidiRecordToggle?.()
-    const shouldStopPlayback = props.playing || recordingStartedPlaybackRef.current
+    if (midiActive) propsRef.current.onMidiRecordToggle?.()
+    const shouldStopPlayback = propsRef.current.playing || recordingStartedPlaybackRef.current
     recordingStartedPlaybackRef.current = false
-    if (shouldStopPlayback) props.onStop()
+    if (shouldStopPlayback) propsRef.current.onStop()
+  }
+
+  function handleTransportStop() {
+    const midiActive = Boolean(propsRef.current.midiRecording)
+    const countInActive = Boolean(countInCancelRef.current)
+    if (recording || preCounting || midiActive || countInActive) {
+      const willCallStopInHelper = propsRef.current.playing || recordingStartedPlaybackRef.current
+      stopRecordingAndPlayback()
+      if (!willCallStopInHelper) propsRef.current.onStop()
+      return
+    }
+    propsRef.current.onStop()
   }
 
   async function startMidiRecording(trackIdOverride?: string) {
@@ -676,24 +702,25 @@ export default function TransportBar(props: Props) {
     }
     const beginCapture = () => {
       const startTicks = Math.max(0, Math.round(propsRef.current.playheadTicks))
-      const punchInTicks = activePunchRange ? Math.max(0, Math.round(activePunchRange.start)) : startTicks
-      const punchOutTicks = activePunchRange ? Math.max(punchInTicks + 1, Math.round(activePunchRange.end)) : 0
-      const timingProject = propsRef.current.project
-      const punch = activePunchRange
-        ? {
-            startTicks: punchInTicks,
-            endTicks: punchOutTicks,
-            offsetSeconds: Math.max(0, ticksToSeconds(timingProject, punchInTicks) - ticksToSeconds(timingProject, startTicks)),
-            durationSeconds: Math.max(0.05, ticksToSeconds(timingProject, punchOutTicks) - ticksToSeconds(timingProject, punchInTicks)),
-          }
-        : undefined
-      if (activePunchRange && startTicks >= punchOutTicks) {
+      const livePunchRange = autoPunchEnabled ? propsRef.current.loopRange : null
+      if (autoPunchEnabled && (!livePunchRange || livePunchRange.end <= livePunchRange.start)) {
+        setPreCounting(false)
+        setCountInBeat('')
+        setRecordError(t('Automatic punch recording requires a valid loop range'))
+        return
+      }
+      const punchInTicks = livePunchRange ? Math.max(0, Math.round(livePunchRange.start)) : startTicks
+      const punchOutTicks = livePunchRange ? Math.max(punchInTicks + 1, Math.round(livePunchRange.end)) : 0
+      const effectivePunchStartTicks = livePunchRange ? Math.max(startTicks, punchInTicks) : startTicks
+      if (livePunchRange && startTicks >= punchOutTicks) {
+        setPreCounting(false)
+        setCountInBeat('')
         setRecordError(t('Move the playhead before the punch-out locator to use automatic punch recording'))
         return
       }
       setPreCounting(false)
       setCountInBeat('')
-      propsRef.current.onMidiRecordToggle?.(trackIdOverride, punch ? { startTicks: punch.startTicks, endTicks: punch.endTicks } : undefined)
+      propsRef.current.onMidiRecordToggle?.(trackIdOverride, livePunchRange ? { startTicks: effectivePunchStartTicks, endTicks: punchOutTicks } : undefined)
       if (!propsRef.current.playing) {
         recordingStartedPlaybackRef.current = true
         propsRef.current.onPlayToggle()
@@ -1273,7 +1300,7 @@ export default function TransportBar(props: Props) {
               ? <Pause size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
               : <Play size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />}
           </button>
-          <button type="button" className="icon-button transport-icon stop-button" title={t('Stop')} aria-label={t('Stop')} onClick={props.onStop}>
+          <button type="button" className="icon-button transport-icon stop-button" title={t('Stop')} aria-label={t('Stop')} onClick={handleTransportStop}>
             <Square size={11} fill="currentColor" strokeWidth={1.6} aria-hidden="true" />
           </button>
           <button

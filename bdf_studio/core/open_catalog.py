@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import shutil
 import tempfile
 import threading
@@ -261,6 +262,15 @@ def validate_soundfont_header(path: Path) -> None:
         raise ValueError("Downloaded file is not a valid RIFF/sfbk SoundFont (.sf2)")
 
 
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject redirects to non-HTTPS URLs during curated asset downloads."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, str(newurl or ""))
+        validate_https_download_url(resolved)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _default_stream_download(
     url: str,
     dest_path: Path,
@@ -274,7 +284,9 @@ def _default_stream_download(
         },
     )
     dest_path.parent.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(req, timeout=_DOWNLOAD_TIMEOUT_S) as resp:
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
+    with opener.open(req, timeout=_DOWNLOAD_TIMEOUT_S) as resp:
+        validate_https_download_url(resp.geturl())
         raw_total = resp.headers.get("Content-Length")
         total = int(raw_total) if raw_total and raw_total.isdigit() else None
         downloaded = 0
@@ -354,22 +366,53 @@ class CatalogInstaller:
             entry.updated_at = time.time()
 
     def _is_diffsinger_installed(self, item: CatalogItem) -> tuple[bool, str]:
+        part_re = re.compile(r"[a-z0-9]+|[\u4e00-\u9fff]+")
+
         def _norm(value: str) -> str:
             return "".join(ch for ch in str(value or "").lower() if ch.isalnum())
+
+        def _component_keys(value: str) -> set[str]:
+            raw = str(value or "").strip()
+            if not raw:
+                return set()
+            keys = {_norm(raw)}
+            parts = part_re.findall(raw.lower())
+            keys.update(parts)
+            for end in range(1, len(parts) + 1):
+                keys.add("".join(parts[:end]))
+            keys.discard("")
+            return keys
+
+        def _relative_leaf_candidates(root_dir: str, base_dir: Path) -> list[str]:
+            path = Path(root_dir)
+            candidates: list[str] = []
+            try:
+                rel_parts = path.resolve(strict=False).relative_to(base_dir.resolve(strict=False)).parts
+            except ValueError:
+                rel_parts = (path.name,)
+            for part in rel_parts:
+                if part:
+                    candidates.append(part)
+                    stem_part = Path(part).stem
+                    if stem_part and stem_part != part:
+                        candidates.append(stem_part)
+            return candidates
 
         stem = Path(item.filename or item.id).stem
         tokens = tuple(dict.fromkeys(t for t in (_norm(item.id), _norm(stem), *(_norm(x) for x in item.match_tokens)) if t))
         if item.category == "diffsinger_voicebank":
             for vb in self.diffsinger_library.list_voicebanks():
-                hay = f"{vb.id} {vb.name} {vb.root_dir}"
-                hay_norm = _norm(hay)
-                hay_low = hay.lower()
-                if any((tok in hay_norm) or (tok in hay_low) for tok in tokens):
+                keys: set[str] = set()
+                for candidate in (vb.id, vb.name, *_relative_leaf_candidates(vb.root_dir, self.diffsinger_library.voicebanks_dir)):
+                    keys.update(_component_keys(candidate))
+                if any(tok in keys for tok in tokens):
                     return True, vb.root_dir
         elif item.category == "diffsinger_vocoder":
             for voc in self.diffsinger_library.list_vocoders():
-                voc_norm = _norm(f"{voc.id} {voc.name} {voc.root_dir}")
-                if any(tok in voc_norm for tok in tokens):
+                keys = set()
+                for candidate in (voc.id, voc.name, *_relative_leaf_candidates(voc.root_dir, self.diffsinger_library.vocoders_dir)):
+                    keys.update(_component_keys(candidate))
+                if any(tok in keys for tok in tokens):
                     return True, voc.root_dir
         return False, ""
 

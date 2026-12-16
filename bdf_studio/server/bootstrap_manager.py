@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from bdf_studio.core.platform_utils import env_get, is_windows, utf8_subprocess_env
+from bdf_studio.core.platform_utils import env_get, utf8_subprocess_env
+from bdf_studio.engines.processes import popen_kwargs, terminate_process_tree
 
 TRUSTED_HF_HOSTS = frozenset({"huggingface.co", "hf-mirror.com"})
 TRUSTED_PYPI_HOSTS = frozenset(
@@ -207,8 +208,9 @@ class BootstrapInstallManager:
         )
         had_torch_before = importlib.util.find_spec("torch") is not None
 
+        start_error: Exception | None = None
         with self._lock:
-            if self._status == "running":
+            if self._status == "running" or (self._thread is not None and self._thread.is_alive()):
                 raise RuntimeError("model installation is already running")
             run_id = f"install_{uuid.uuid4().hex[:12]}"
             self._id = run_id
@@ -234,9 +236,20 @@ class BootstrapInstallManager:
                 name=f"openace-bootstrap-{run_id}",
             )
             self._thread = thread
-            thread.start()
+            try:
+                thread.start()
+            except Exception as exc:
+                self._thread = None
+                self._status = "failed"
+                self._finished_at = time.time()
+                self._error = str(exc)
+                self._stage = "Installer failed to start"
+                self._append_log_locked(f"Installer launch error: {exc}")
+                start_error = exc
 
         self._publish(force=True)
+        if start_error is not None:
+            raise start_error
         return self.status_dict()
 
     def _run_process(
@@ -259,6 +272,7 @@ class BootstrapInstallManager:
                 encoding="utf-8",
                 errors="replace",
                 bufsize=1,
+                **popen_kwargs(),
             )
         except Exception as exc:
             with self._lock:
@@ -318,28 +332,7 @@ class BootstrapInstallManager:
 
     @staticmethod
     def _terminate_process(proc: subprocess.Popen[str]) -> None:
-        if proc.poll() is not None:
-            return
-        try:
-            proc.terminate()
-            proc.wait(timeout=2.0)
-            return
-        except subprocess.TimeoutExpired:
-            pass
-        except OSError:
-            return
-        if is_windows():
-            subprocess.run(
-                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-        try:
-            proc.kill()
-            proc.wait(timeout=2.0)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        terminate_process_tree(proc)
 
     def cancel(self) -> dict[str, Any]:
         with self._lock:
@@ -354,11 +347,19 @@ class BootstrapInstallManager:
         if proc is not None:
             self._terminate_process(proc)
         if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=2.5)
+            thread.join(timeout=6.0)
+            if thread.is_alive():
+                with self._lock:
+                    late_proc = self._process
+                if late_proc is not None and late_proc is not proc:
+                    self._terminate_process(late_proc)
+                    thread.join(timeout=4.0)
         with self._lock:
-            if self._status == "running":
+            still_alive = thread is not None and thread is not threading.current_thread() and thread.is_alive()
+            if self._status == "running" and not still_alive:
                 self._status = "cancelled"
                 self._finished_at = time.time()
                 self._stage = "Installation cancelled"
+                self._process = None
         self._publish(force=True)
         return self.status_dict()

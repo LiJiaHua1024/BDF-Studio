@@ -29,7 +29,7 @@ const AUTOMATION_CLIPBOARD_KIND = 'openace-vocal-automation-clipboard'
 const VALID_AUTOMATION_LANES = new Set<LaneKey>(['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender', 'volume', 'pan'])
 const VALID_AUTOMATION_CURVES = new Set(['linear', 'step'])
 
-type AutomationClipboard = { lane: LaneKey; spanTicks: number; points: { deltaTicks: number; value: number; curve: string; voiced?: boolean }[] }
+type AutomationClipboard = { lane: LaneKey; spanTicks: number; points: { deltaTicks: number; value: number; curve: string; voiced?: boolean | null; absolute_pitch?: number | null }[] }
 
 function automationLaneRange(key: LaneKey): [number, number] {
   if (key === 'pitch_cents') return [-600, 600]
@@ -51,8 +51,16 @@ function validateAutomationClipboard(raw: unknown): AutomationClipboard | null {
   for (const rawPoint of item.points) {
     if (!rawPoint || typeof rawPoint !== 'object' || Array.isArray(rawPoint)) return null
     if (!validClipboardNumber(rawPoint.deltaTicks, 0, item.spanTicks, true) || !validClipboardNumber(rawPoint.value, low, high) || !VALID_AUTOMATION_CURVES.has(rawPoint.curve || 'linear')) return null
-    if (rawPoint.voiced !== undefined && typeof rawPoint.voiced !== 'boolean') return null
-    points.push({ deltaTicks: rawPoint.deltaTicks, value: rawPoint.value, curve: rawPoint.curve || 'linear', voiced: rawPoint.voiced })
+    if (rawPoint.voiced !== undefined && rawPoint.voiced !== null && typeof rawPoint.voiced !== 'boolean') return null
+    if (rawPoint.absolute_pitch !== undefined && rawPoint.absolute_pitch !== null && !validClipboardNumber(rawPoint.absolute_pitch, 0, 127)) return null
+    const cleanPoint: AutomationClipboard['points'][number] = {
+      deltaTicks: rawPoint.deltaTicks,
+      value: rawPoint.value,
+      curve: rawPoint.curve || 'linear',
+    }
+    if (rawPoint.voiced !== undefined && rawPoint.voiced !== null) cleanPoint.voiced = rawPoint.voiced
+    if (rawPoint.absolute_pitch !== undefined && rawPoint.absolute_pitch !== null) cleanPoint.absolute_pitch = rawPoint.absolute_pitch
+    points.push(cleanPoint)
   }
   points.sort((a, b) => a.deltaTicks - b.deltaTicks)
   if (points[0].deltaTicks !== 0 || points[points.length - 1].deltaTicks !== item.spanTicks) return null
@@ -258,8 +266,15 @@ function AutomationLane(props: Props) {
 
   function upsertPoint(points: EnvelopePoint[], point: EnvelopePoint) {
     const existing = points.findIndex(p => Math.abs(p.ticks - point.ticks) < 20)
-    if (existing >= 0) points[existing] = point
-    else points.push(point)
+    if (existing >= 0) {
+      const prev = points[existing]
+      const merged: EnvelopePoint = { ...point }
+      if (merged.voiced === undefined && prev.voiced != null) merged.voiced = prev.voiced
+      if (merged.absolute_pitch === undefined && prev.absolute_pitch != null) merged.absolute_pitch = prev.absolute_pitch
+      points[existing] = merged
+    } else {
+      points.push(point)
+    }
     points.sort((a, b) => a.ticks - b.ticks)
   }
 
@@ -757,6 +772,32 @@ function AutomationLane(props: Props) {
     canvasRef.current?.releasePointerCapture(event.pointerId)
   }
 
+  function onPointerCancel(event: React.PointerEvent) {
+    if (selectionDragRef.current) {
+      selectionDragRef.current = null
+    }
+    const hadTransaction = Boolean(
+      phonemeDragRef.current
+      || breathDragRef.current
+      || automationPointDragRef.current
+      || dragRef.current.drawing,
+    )
+    phonemeDragRef.current = null
+    breathDragRef.current = null
+    automationPointDragRef.current = null
+    dragRef.current.drawing = false
+    dragRef.current.lineStart = undefined
+    if (hadTransaction) props.endTransaction()
+    if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair'
+    try {
+      if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
+        canvasRef.current.releasePointerCapture(event.pointerId)
+      }
+    } catch {
+      // Ignore already-released pointer captures on cancel.
+    }
+  }
+
   function automationVoicedAt(source: { ticks: number; voiced?: boolean | null }[], tick: number) {
     let voiced: boolean | undefined = undefined
     for (const point of source) {
@@ -764,6 +805,22 @@ function AutomationLane(props: Props) {
       voiced = point.voiced == null ? undefined : point.voiced
     }
     return voiced
+  }
+
+  function automationAbsolutePitchAt(source: { ticks: number; absolute_pitch?: number | null }[], tick: number): number | undefined {
+    const ordered = source.filter(point => point.absolute_pitch != null).sort((a, b) => a.ticks - b.ticks)
+    if (!ordered.length) return undefined
+    if (tick <= ordered[0].ticks) return ordered[0].absolute_pitch ?? undefined
+    if (tick >= ordered[ordered.length - 1].ticks) return ordered[ordered.length - 1].absolute_pitch ?? undefined
+    for (let index = 0; index < ordered.length - 1; index++) {
+      const left = ordered[index]
+      const right = ordered[index + 1]
+      if (left.ticks <= tick && tick <= right.ticks) {
+        const ratio = (tick - left.ticks) / Math.max(1, right.ticks - left.ticks)
+        return (left.absolute_pitch ?? 0) + ((right.absolute_pitch ?? 0) - (left.absolute_pitch ?? 0)) * ratio
+      }
+    }
+    return undefined
   }
 
   function automationClipboardPayload(clipboard: AutomationClipboard) {
@@ -799,16 +856,46 @@ function AutomationLane(props: Props) {
   function copyAutomationSelection() {
     if (!props.track || !selection || selection.end <= selection.start) return
     const source = [...pointsFor(props.track, lane)].sort((a, b) => a.ticks - b.ticks)
-    const copied = new Map<number, { value: number; curve: string; voiced?: boolean }>()
-    copied.set(0, { value: automationValueAt(source, selection.start), curve: 'linear', voiced: automationVoicedAt(source, selection.start) })
-    copied.set(selection.end - selection.start, { value: automationValueAt(source, selection.end), curve: 'linear', voiced: automationVoicedAt(source, selection.end) })
+    const copied = new Map<number, { value: number; curve: string; voiced?: boolean; absolute_pitch?: number }>()
+    const boundaryPoint = (tick: number) => {
+      const exact = source.find(point => point.ticks === tick)
+      if (exact) {
+        return {
+          value: exact.value,
+          curve: exact.curve || 'linear',
+          voiced: exact.voiced == null ? undefined : exact.voiced,
+          absolute_pitch: exact.absolute_pitch == null ? undefined : exact.absolute_pitch,
+        }
+      }
+      return {
+        value: automationValueAt(source, tick),
+        curve: 'linear',
+        voiced: automationVoicedAt(source, tick),
+        absolute_pitch: lane === 'pitch_cents' ? automationAbsolutePitchAt(source, tick) : undefined,
+      }
+    }
+    copied.set(0, boundaryPoint(selection.start))
+    copied.set(selection.end - selection.start, boundaryPoint(selection.end))
     for (const point of source) {
-      if (point.ticks > selection.start && point.ticks < selection.end) copied.set(point.ticks - selection.start, { value: point.value, curve: point.curve || 'linear', voiced: point.voiced == null ? undefined : point.voiced })
+      if (point.ticks > selection.start && point.ticks < selection.end) {
+        copied.set(point.ticks - selection.start, {
+          value: point.value,
+          curve: point.curve || 'linear',
+          voiced: point.voiced == null ? undefined : point.voiced,
+          absolute_pitch: point.absolute_pitch == null ? undefined : point.absolute_pitch,
+        })
+      }
     }
     automationClipboardRef.current = {
       lane,
       spanTicks: selection.end - selection.start,
-      points: Array.from(copied.entries()).sort((a, b) => a[0] - b[0]).map(([deltaTicks, point]) => ({ deltaTicks, value: point.value, curve: point.curve, voiced: point.voiced })),
+      points: Array.from(copied.entries()).sort((a, b) => a[0] - b[0]).map(([deltaTicks, point]) => ({
+        deltaTicks,
+        value: point.value,
+        curve: point.curve,
+        voiced: point.voiced,
+        absolute_pitch: point.absolute_pitch,
+      })),
     }
     persistAutomationClipboard(automationClipboardRef.current)
     setAutomationClipboardVersion(version => version + 1)
@@ -838,7 +925,8 @@ function AutomationLane(props: Props) {
       const kept = clonePoints(pointsFor(track, lane)).filter(point => point.ticks < targetStart || point.ticks > targetEnd)
       const pasted = clipboard.points.map(point => {
         const pastedPoint: any = { ticks: Math.round(targetStart + point.deltaTicks), value: point.value, curve: point.curve || 'linear' }
-        if (point.voiced !== undefined) pastedPoint.voiced = point.voiced
+        if (point.voiced !== undefined && point.voiced !== null) pastedPoint.voiced = point.voiced
+        if (point.absolute_pitch !== undefined && point.absolute_pitch !== null) pastedPoint.absolute_pitch = point.absolute_pitch
         return pastedPoint
       })
       writeVocalAutomationLanePoints(track, props.clipId, lane, [...kept, ...pasted].sort((a, b) => a.ticks - b.ticks))
@@ -979,7 +1067,7 @@ function AutomationLane(props: Props) {
   return (
     <section className="automation-panel v2-automation-panel" onPointerEnter={() => { automationHoverRef.current = true }} onPointerLeave={() => { automationHoverRef.current = false }}>
       <div className="automation-canvas-wrap">
-        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onWheel={onWheel} onContextMenu={e => e.preventDefault()} />
+        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onWheel={onWheel} onContextMenu={e => e.preventDefault()} />
         {tab !== 'breath' && (
           <div className="v2-auto-left-gutter" onPointerDown={() => props.beginTransaction()}>
             <DawKnob

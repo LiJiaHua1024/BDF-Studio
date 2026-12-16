@@ -216,13 +216,22 @@ def resize_chord_event(project: Project, clip_id: str, chord_id: str, duration_t
         raise KeyError(f"chord not found: {chord_id}")
     chord = ordered[index]
     duration = max(1, int(round(duration_ticks)))
-    next_start = ordered[index + 1].start_ticks if index + 1 < len(ordered) else clip.duration_ticks
-    # ACE does not document whether resizing pushes following chords. OpenACE uses
-    # the safer bounded interpretation that a chord end stops at the next chord,
-    # while extending the final chord may extend the progression cycle.
-    chord.duration_ticks = min(duration, max(1, next_start - chord.start_ticks))
+    old_chord_duration = chord.duration_ticks
+    old_clip_duration = clip.duration_ticks
+    if index + 1 < len(ordered):
+        next_start = ordered[index + 1].start_ticks
+        chord.duration_ticks = min(duration, max(1, next_start - chord.start_ticks))
+    else:
+        # Extending the final chord may extend the progression cycle.
+        chord.duration_ticks = duration
     clip.duration_ticks = max(clip.duration_ticks, ordered[-1].start_ticks + ordered[-1].duration_ticks)
-    validate_chord_track(project)
+    try:
+        validate_chord_track(project)
+    except Exception:
+        chord.duration_ticks = old_chord_duration
+        clip.duration_ticks = old_clip_duration
+        validate_chord_track(project)
+        raise
     project.touch()
     return chord
 

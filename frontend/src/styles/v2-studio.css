@@ -1395,6 +1395,8 @@
   background: #131417;
   z-index: 67;
   box-shadow: 24px 0 56px rgba(0, 0, 0, 0.72);
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .fx-basic-card-head {
@@ -2391,6 +2393,32 @@
     width: 32px;
     padding: 0;
     justify-content: center;
+  }
+}
+
+@media (max-width: 1100px) and (min-width: 900px) {
+  .mixer-fx-drawer.v2-fx-panel,
+  .room-effect-panel.v2-room-card.standalone-room-drawer {
+    width: 252px;
+  }
+  .workspace-grid:has(.v2-fx-panel),
+  .workspace-grid:has(.standalone-room-drawer) {
+    padding-left: 252px;
+  }
+  .workspace-grid.mixer-open:has(.v2-fx-panel),
+  .workspace-grid.mixer-open:has(.standalone-room-drawer) {
+    grid-template-columns: 68px 220px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 899px) {
+  .mixer-fx-drawer.v2-fx-panel,
+  .room-effect-panel.v2-room-card.standalone-room-drawer {
+    width: min(260px, calc(100vw - 68px));
+  }
+  .workspace-grid:has(.v2-fx-panel),
+  .workspace-grid:has(.standalone-room-drawer) {
+    padding-left: min(260px, calc(100vw - 68px));
   }
 }
 

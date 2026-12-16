@@ -57,6 +57,7 @@ export default function MusicEnhancerPanel(props: Props) {
   const [cancelingJobId, setCancelingJobId] = useState('')
   const [formError, setFormError] = useState('')
   const [analysis, setAnalysis] = useState<{ bpm: number; key: string; key_confidence: number; key_source: string } | null>(null)
+  const [analysisError, setAnalysisError] = useState('')
   const [abState, setAbState] = useState<ABState | null>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
   const abPlayerRef = useRef<EnhancerABPlayer | null>(null)
@@ -76,14 +77,26 @@ export default function MusicEnhancerPanel(props: Props) {
   useEffect(() => {
     if (!props.open || !selectionValid) {
       setAnalysis(null)
+      setAnalysisError('')
       return
     }
     let stale = false
     setAnalysis(null)
+    setAnalysisError('')
     const timer = window.setTimeout(() => {
       api.analyzeMusicEnhancement(props.project.id, { startS: selectionStart, endS: selectionEnd })
-        .then(result => { if (!stale) setAnalysis(result) })
-        .catch(() => { if (!stale) setAnalysis(null) })
+        .then(result => {
+          if (!stale) {
+            setAnalysis(result)
+            setAnalysisError('')
+          }
+        })
+        .catch(error => {
+          if (!stale) {
+            setAnalysis(null)
+            setAnalysisError(responseErrorMessage(error))
+          }
+        })
     }, 350)
     return () => { stale = true; window.clearTimeout(timer) }
   }, [props.open, props.project.id, selectionStart, selectionEnd, selectionValid])
@@ -332,7 +345,9 @@ export default function MusicEnhancerPanel(props: Props) {
                 ? analysis.key
                   ? t('Detected {key} ({confidence}%) · project {bpm} BPM — injected into generation', { key: analysis.key, confidence: Math.round(analysis.key_confidence * 100), bpm: analysis.bpm })
                   : t('No confident key detected · project {bpm} BPM injected', { bpm: analysis.bpm })
-                : selectionValid ? t('Analyzing selection…') : t('Select a range to analyze')}
+                : analysisError
+                  ? <span className="add-layer-warning"><AlertTriangle size={12} aria-hidden="true" />{t('Analysis failed: {error}', { error: analysisError })}</span>
+                  : selectionValid ? t('Analyzing selection…') : t('Select a range to analyze')}
             </div>
           </div>
 

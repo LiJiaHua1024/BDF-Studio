@@ -15,6 +15,7 @@ from bdf_studio.engines.processes import (
     CancellationToken,
     JobCancelled,
     popen_kwargs,
+    run_cancellable,
     terminate_process_tree,
 )
 
@@ -97,12 +98,19 @@ class PiperSpeechEngine:
         progress=None,
     ) -> Path:
         """Synthesize a validated multi-speaker script to one 44.1kHz PCM WAV."""
-        from piper_tts import SynthesisConfig
-
         availability = self.availability_error()
         if availability:
             raise RuntimeError(availability)
+        try:
+            from piper_tts import SynthesisConfig
+        except Exception as exc:
+            raise RuntimeError(
+                "Piper speech runtime is missing; install OpenACE dependencies including piper-tts"
+            ) from exc
         segments = parse_speech_script(script, default_voice)
+        availability = self.availability_error()
+        if availability:
+            raise RuntimeError(availability)
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         temporary_files: list[Path] = []
@@ -130,7 +138,7 @@ class PiperSpeechEngine:
                 if progress is not None:
                     progress(0.15 + 0.65 * ((index + 1) / len(segments)), f"synthesized speech turn {index + 1}/{len(segments)}")
 
-            command = ["ffmpeg", "-hide_banner", "-v", "error", "-y"]
+            command = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y"]
             for temporary in temporary_files:
                 command.extend(["-i", str(temporary)])
             labels = []
@@ -140,7 +148,20 @@ class PiperSpeechEngine:
                 labels.append(f"[a{index}]")
             filters.append("".join(labels) + f"concat=n={len(temporary_files)}:v=0:a=1[out]")
             command.extend(["-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "pcm_s24le", str(output_path)])
-            completed = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False)
+            try:
+                completed = run_cancellable(
+                    command,
+                    cancellation,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=120,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError("speech concatenation timed out") from exc
             if completed.returncode != 0 or not output_path.exists() or output_path.stat().st_size <= 44:
                 raise RuntimeError((completed.stderr or "speech concatenation failed").strip())
             audio, sample_rate = read_audio(output_path)
@@ -155,11 +176,15 @@ class PiperSpeechEngine:
 
     def synthesize_row_segment(self, row, cancellation: CancellationToken | None = None) -> tuple["np.ndarray", int]:
         """Synthesize one validated storyboard row to a raw float32 mono array at the voice rate."""
-        from piper_tts import SynthesisConfig
-
         availability = self.availability_error()
         if availability:
             raise RuntimeError(availability)
+        try:
+            from piper_tts import SynthesisConfig
+        except Exception as exc:
+            raise RuntimeError(
+                "Piper speech runtime is missing; install OpenACE dependencies including piper-tts"
+            ) from exc
         voice = self._load_voice(row.voice, cancellation)
         config = SynthesisConfig(length_scale=1.0 / float(row.speed), sentence_silence=0.16)
         chunks = []
@@ -189,6 +214,9 @@ class PiperSpeechEngine:
         assembly. Pauses are exact sample-count silence inserted between rows; the final
         row's pause value never inflates the concatenated duration.
         """
+        availability = self.availability_error()
+        if availability:
+            raise RuntimeError(availability)
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         temporary_files: list[Path] = []
@@ -203,7 +231,7 @@ class PiperSpeechEngine:
                 if progress is not None:
                     progress(0.15 + 0.55 * ((index + 1) / len(rows)), f"synthesized speech row {index + 1}/{len(rows)}")
 
-            command = ["ffmpeg", "-hide_banner", "-v", "error", "-y"]
+            command = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y"]
             for temporary in temporary_files:
                 command.extend(["-i", str(temporary)])
             filters = []
@@ -221,7 +249,20 @@ class PiperSpeechEngine:
                 labels.append(f"[a{index}]")
             filters.append("".join(labels) + f"concat=n={len(rows)}:v=0:a=1[out]")
             command.extend(["-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "pcm_s24le", str(output_path)])
-            completed = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, check=False)
+            try:
+                completed = run_cancellable(
+                    command,
+                    cancellation,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=180,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError("speech storyboard concatenation timed out") from exc
             if completed.returncode != 0 or not output_path.exists() or output_path.stat().st_size <= 44:
                 raise RuntimeError((completed.stderr or "speech storyboard concatenation failed").strip())
             audio, sample_rate = read_audio(output_path)

@@ -5,6 +5,8 @@ import os
 import signal
 import subprocess
 import threading
+import time
+from typing import Any
 
 from bdf_studio.core.platform_utils import is_windows
 
@@ -41,10 +43,73 @@ class CancellationToken:
             self._processes.discard(process)
 
 
-def terminate_process_tree(process: subprocess.Popen) -> None:
-    if process.poll() is not None:
-        return
+def _resolve_posix_pgid(process: subprocess.Popen) -> int | None:
     if is_windows():
+        return None
+    own_pgid = os.getpgrp()
+    try:
+        pgid = os.getpgid(process.pid)
+    except (ProcessLookupError, PermissionError, OSError):
+        pgid = process.pid
+    if not pgid or pgid == own_pgid:
+        return None
+    return pgid
+
+
+def _pgid_alive(pgid: int | None) -> bool:
+    if pgid is None:
+        return False
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _killpg_quiet(pgid: int | None, sig: int) -> None:
+    if pgid is None:
+        return
+    try:
+        os.killpg(pgid, sig)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
+
+def _close_process_pipes(process: subprocess.Popen) -> None:
+    for stream_name in ("stdin", "stdout", "stderr"):
+        stream = getattr(process, stream_name, None)
+        if stream is None:
+            continue
+        try:
+            stream.close()
+        except Exception:
+            pass
+
+
+def terminate_process_tree(process: subprocess.Popen) -> None:
+    pgid = _resolve_posix_pgid(process)
+    if process.poll() is not None:
+        if is_windows():
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
+        elif _pgid_alive(pgid):
+            _killpg_quiet(pgid, signal.SIGKILL)
+        return
+
+    if is_windows():
+        taskkill_ran = False
         try:
             subprocess.run(
                 ["taskkill", "/PID", str(process.pid), "/T", "/F"],
@@ -53,19 +118,23 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
                 timeout=5,
                 check=False,
             )
+            taskkill_ran = True
         except (OSError, subprocess.SubprocessError):
             pass
-        try:
-            process.wait(timeout=1.0)
-        except subprocess.TimeoutExpired:
-            pass
-        if process.poll() is not None:
-            return
+        if taskkill_ran:
+            try:
+                process.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                pass
+            if process.poll() is not None:
+                return
     try:
         if is_windows():
             process.terminate()
+        elif pgid is not None:
+            os.killpg(pgid, signal.SIGTERM)
         else:
-            os.killpg(process.pid, signal.SIGTERM)
+            process.terminate()
     except (ProcessLookupError, PermissionError, OSError):
         try:
             process.terminate()
@@ -74,22 +143,34 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
     try:
         process.wait(timeout=2.0)
     except subprocess.TimeoutExpired:
+        pass
+
+    post_term_rc = process.poll()
+    if not is_windows() and pgid is not None and post_term_rc is not None and _pgid_alive(pgid):
+        deadline = time.monotonic() + 0.15
+        while _pgid_alive(pgid) and time.monotonic() < deadline:
+            time.sleep(0.02)
+
+    if post_term_rc is None or _pgid_alive(pgid):
         try:
             if is_windows():
                 process.kill()
+            elif pgid is not None:
+                os.killpg(pgid, signal.SIGKILL)
             else:
-                os.killpg(process.pid, signal.SIGKILL)
+                process.kill()
         except (ProcessLookupError, PermissionError, OSError):
             try:
                 process.kill()
             except Exception:
                 pass
-        try:
-            # Reap the escalated kill as well as the initial termination path;
-            # otherwise a POSIX child remains as a zombie even though it is dead.
-            process.wait(timeout=1.0)
-        except subprocess.TimeoutExpired:
-            pass
+        if post_term_rc is None:
+            try:
+                # Reap the escalated kill as well as the initial termination path;
+                # otherwise a POSIX child remains as a zombie even though it is dead.
+                process.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 def popen_kwargs() -> dict:
@@ -101,22 +182,73 @@ def popen_kwargs() -> dict:
 def run_cancellable(command, token: CancellationToken | None = None, **kwargs) -> subprocess.CompletedProcess:
     if token and token.cancelled:
         raise JobCancelled("render job cancelled")
+    timeout = kwargs.pop("timeout", None)
+    input_data = kwargs.pop("input", None)
     process = subprocess.Popen(command, **kwargs, **popen_kwargs())
     if token:
         token.register(process)
+    done_event = threading.Event()
+    comm_state: dict[str, Any] = {"stdout": None, "stderr": None, "exc": None}
+
+    def _communicate() -> None:
+        try:
+            stdout, stderr = process.communicate(input=input_data)
+            comm_state["stdout"] = stdout
+            comm_state["stderr"] = stderr
+        except BaseException as exc:
+            comm_state["exc"] = exc
+        finally:
+            done_event.set()
+
+    comm_thread = threading.Thread(target=_communicate, daemon=True)
+    comm_thread.start()
+
     try:
-        capture = kwargs.get("stdout") is not None
-        if capture:
-            stdout, stderr = process.communicate()
-        else:
-            process.wait()
-            stdout, stderr = None, None
+        deadline = (time.monotonic() + float(timeout)) if timeout is not None else None
+        exited_at: float | None = None
+        while not done_event.is_set():
+            if token and token.cancelled:
+                terminate_process_tree(process)
+                done_event.wait(timeout=0.2)
+                _close_process_pipes(process)
+                raise JobCancelled("render job cancelled")
+            now = time.monotonic()
+            if deadline is not None and now >= deadline:
+                terminate_process_tree(process)
+                done_event.wait(timeout=0.2)
+                _close_process_pipes(process)
+                raise subprocess.TimeoutExpired(
+                    command,
+                    float(timeout),
+                    output=comm_state["stdout"],
+                    stderr=comm_state["stderr"],
+                )
+            if process.poll() is not None:
+                if exited_at is None:
+                    exited_at = now
+                elif now - exited_at >= 0.5:
+                    terminate_process_tree(process)
+                    _close_process_pipes(process)
+                    done_event.wait(timeout=0.2)
+                    break
+            wait_step = 0.05
+            if deadline is not None:
+                wait_step = min(wait_step, max(0.0, deadline - now))
+            done_event.wait(timeout=wait_step)
+
         if token and token.cancelled:
             raise JobCancelled("render job cancelled")
-        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+        if comm_state["exc"] is not None and process.returncode is None:
+            raise comm_state["exc"]
+        return subprocess.CompletedProcess(
+            command,
+            process.returncode if process.returncode is not None else 0,
+            comm_state["stdout"],
+            comm_state["stderr"],
+        )
     except BaseException:
-        if process.poll() is None:
-            terminate_process_tree(process)
+        terminate_process_tree(process)
+        _close_process_pipes(process)
         raise
     finally:
         if token:

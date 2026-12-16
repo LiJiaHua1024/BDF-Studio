@@ -5,6 +5,7 @@ User presets live under the workstation data directory so they can be shared acr
 from __future__ import annotations
 
 import json
+import threading
 import time
 from collections.abc import Iterable
 from pathlib import Path
@@ -145,52 +146,70 @@ def state_path(root: Path) -> Path:
     return Path(root) / "state.json"
 
 
+_ROOT_LOCK_GUARD = threading.Lock()
+_ROOT_LOCKS: dict[Path, threading.RLock] = {}
+
+
+def _lock_for_root(root: Path) -> threading.RLock:
+    resolved = Path(root).resolve(strict=False)
+    with _ROOT_LOCK_GUARD:
+        lock = _ROOT_LOCKS.get(resolved)
+        if lock is None:
+            lock = threading.RLock()
+            _ROOT_LOCKS[resolved] = lock
+        return lock
+
+
 def _atomic_json(path: Path, value: Any) -> None:
     atomic_write_text(path, json.dumps(value, ensure_ascii=False, indent=2))
 
 
 def load_state(root: Path) -> dict[str, Any]:
-    path = state_path(root)
-    if not path.exists():
-        return {"likes": [], "recent": []}
-    try:
-        raw = json.loads(read_text_shared(path, encoding="utf-8"))
-    except Exception:
-        return {"likes": [], "recent": []}
-    likes = [validate_effect_key(item) for item in raw.get("likes", []) if item in EFFECT_TYPES]
-    recent = []
-    for item in raw.get("recent", []):
-        if isinstance(item, dict) and item.get("key") in EFFECT_TYPES:
-            try:
-                at = float(item.get("at", 0.0))
-            except Exception:
-                at = 0.0
-            recent.append({"key": item["key"], "at": at})
-    return {"likes": likes[:64], "recent": recent[:24]}
+    with _lock_for_root(root):
+        path = state_path(root)
+        if not path.exists():
+            return {"likes": [], "recent": []}
+        try:
+            raw = json.loads(read_text_shared(path, encoding="utf-8"))
+        except Exception:
+            return {"likes": [], "recent": []}
+        likes = [validate_effect_key(item) for item in raw.get("likes", []) if item in EFFECT_TYPES]
+        recent = []
+        for item in raw.get("recent", []):
+            if isinstance(item, dict) and item.get("key") in EFFECT_TYPES:
+                try:
+                    at = float(item.get("at", 0.0))
+                except Exception:
+                    at = 0.0
+                recent.append({"key": item["key"], "at": at})
+        return {"likes": likes[:64], "recent": recent[:24]}
 
 
 def save_state(root: Path, state: dict[str, Any]) -> None:
-    _atomic_json(state_path(root), state)
+    with _lock_for_root(root):
+        _atomic_json(state_path(root), state)
 
 
 def set_effect_like(root: Path, kind: str, liked: bool) -> dict[str, Any]:
     key = validate_effect_key(kind)
-    state = load_state(root)
-    likes = [item for item in state["likes"] if item != key]
-    if liked:
-        likes.append(key)
-    state["likes"] = likes
-    save_state(root, state)
-    return state
+    with _lock_for_root(root):
+        state = load_state(root)
+        likes = [item for item in state["likes"] if item != key]
+        if liked:
+            likes.append(key)
+        state["likes"] = likes
+        save_state(root, state)
+        return state
 
 
 def record_effect_use(root: Path, kind: str) -> dict[str, Any]:
     key = validate_effect_key(kind)
-    state = load_state(root)
-    state["recent"] = [{"key": key, "at": time.time()}] + [item for item in state["recent"] if item.get("key") != key]
-    state["recent"] = state["recent"][:12]
-    save_state(root, state)
-    return state
+    with _lock_for_root(root):
+        state = load_state(root)
+        state["recent"] = [{"key": key, "at": time.time()}] + [item for item in state["recent"] if item.get("key") != key]
+        state["recent"] = state["recent"][:12]
+        save_state(root, state)
+        return state
 
 
 def _safe_chain_id(value: str) -> str:
@@ -205,42 +224,45 @@ def user_chain_path(root: Path, chain_id: str) -> Path:
 
 
 def list_user_chains(root: Path) -> list[dict[str, Any]]:
-    chains = []
-    for path in sorted((Path(root) / "chains").glob("*.json")):
-        try:
-            raw = json.loads(read_text_shared(path, encoding="utf-8"))
-            effects = validate_chain_effects(raw.get("effects", []))
-            chains.append({
-                "id": raw.get("id") or path.stem,
-                "name": validate_chain_name(raw.get("name", "")),
-                "vendor": "User",
-                "source": "user",
-                "created_at": float(raw.get("created_at", path.stat().st_mtime)),
-                "updated_at": float(raw.get("updated_at", path.stat().st_mtime)),
-                "effects": [effect.model_dump(mode="json") for effect in effects],
-            })
-        except Exception:
-            continue
-    chains.sort(key=lambda item: -(item.get("updated_at") or 0))
-    return chains
+    with _lock_for_root(root):
+        chains = []
+        for path in sorted((Path(root) / "chains").glob("*.json")):
+            try:
+                raw = json.loads(read_text_shared(path, encoding="utf-8"))
+                effects = validate_chain_effects(raw.get("effects", []))
+                chains.append({
+                    "id": raw.get("id") or path.stem,
+                    "name": validate_chain_name(raw.get("name", "")),
+                    "vendor": "User",
+                    "source": "user",
+                    "created_at": float(raw.get("created_at", path.stat().st_mtime)),
+                    "updated_at": float(raw.get("updated_at", path.stat().st_mtime)),
+                    "effects": [effect.model_dump(mode="json") for effect in effects],
+                })
+            except Exception:
+                continue
+        chains.sort(key=lambda item: -(item.get("updated_at") or 0))
+        return chains
 
 
 def save_user_chain(root: Path, name: str, effects: Iterable[dict[str, Any]]) -> dict[str, Any]:
     parsed = validate_chain_effects(effects)
-    if len(list_user_chains(root)) >= 100:
-        raise ValueError("FX chain library is limited to 100 user presets")
-    now = time.time()
-    chain = {
-        "id": new_id("fxchain"),
-        "name": validate_chain_name(name),
-        "vendor": "User",
-        "source": "user",
-        "created_at": now,
-        "updated_at": now,
-        "effects": [effect.model_dump(mode="json") for effect in parsed],
-    }
-    _atomic_json(user_chain_path(root, chain["id"]), chain)
-    return chain
+    validated_name = validate_chain_name(name)
+    with _lock_for_root(root):
+        if len(list_user_chains(root)) >= 100:
+            raise ValueError("FX chain library is limited to 100 user presets")
+        now = time.time()
+        chain = {
+            "id": new_id("fxchain"),
+            "name": validated_name,
+            "vendor": "User",
+            "source": "user",
+            "created_at": now,
+            "updated_at": now,
+            "effects": [effect.model_dump(mode="json") for effect in parsed],
+        }
+        _atomic_json(user_chain_path(root, chain["id"]), chain)
+        return chain
 
 
 def get_chain_preset(root: Path, chain_id: str) -> dict[str, Any]:
@@ -248,43 +270,47 @@ def get_chain_preset(root: Path, chain_id: str) -> dict[str, Any]:
     for chain in premade_chain_presets():
         if chain["id"] == safe:
             return chain
-    path = user_chain_path(root, safe)
-    if not path.exists():
-        raise KeyError("FX chain preset not found")
-    for chain in list_user_chains(root):
-        if chain["id"] == safe:
-            return chain
+    with _lock_for_root(root):
+        path = user_chain_path(root, safe)
+        if not path.exists():
+            raise KeyError("FX chain preset not found")
+        for chain in list_user_chains(root):
+            if chain["id"] == safe:
+                return chain
     raise KeyError("FX chain preset not found")
 
 
 def rename_user_chain(root: Path, chain_id: str, name: str) -> dict[str, Any]:
-    chain = get_chain_preset(root, chain_id)
-    if chain.get("source") != "user":
-        raise ValueError("premade BDF Studio FX chains cannot be renamed")
-    chain = dict(chain)
-    chain["name"] = validate_chain_name(name)
-    chain["updated_at"] = time.time()
-    _atomic_json(user_chain_path(root, chain["id"]), chain)
-    return chain
+    with _lock_for_root(root):
+        chain = get_chain_preset(root, chain_id)
+        if chain.get("source") != "user":
+            raise ValueError("premade BDF Studio FX chains cannot be renamed")
+        chain = dict(chain)
+        chain["name"] = validate_chain_name(name)
+        chain["updated_at"] = time.time()
+        _atomic_json(user_chain_path(root, chain["id"]), chain)
+        return chain
 
 
 def delete_user_chain(root: Path, chain_id: str) -> None:
-    chain = get_chain_preset(root, chain_id)
-    if chain.get("source") != "user":
-        raise ValueError("premade BDF Studio FX chains cannot be deleted")
-    user_chain_path(root, chain["id"]).unlink(missing_ok=True)
+    with _lock_for_root(root):
+        chain = get_chain_preset(root, chain_id)
+        if chain.get("source") != "user":
+            raise ValueError("premade BDF Studio FX chains cannot be deleted")
+        user_chain_path(root, chain["id"]).unlink(missing_ok=True)
 
 
 def library_payload(root: Path) -> dict[str, Any]:
-    state = load_state(root)
-    return {
-        "effects": BUILTIN_EFFECTS,
-        "likes": state["likes"],
-        "recent": state["recent"],
-        "chains": premade_chain_presets() + list_user_chains(root),
-        "truth": "Built-in BDF Studio FX processors and starter insert chains.",
-        "path": str(Path(root).resolve()),
-    }
+    with _lock_for_root(root):
+        state = load_state(root)
+        return {
+            "effects": BUILTIN_EFFECTS,
+            "likes": state["likes"],
+            "recent": state["recent"],
+            "chains": premade_chain_presets() + list_user_chains(root),
+            "truth": "Built-in BDF Studio FX processors and starter insert chains.",
+            "path": str(Path(root).resolve()),
+        }
 
 
 def apply_chain_to_project(project: Project, target: str | None, chain_id: str, root: Path) -> list[EffectInstance]:

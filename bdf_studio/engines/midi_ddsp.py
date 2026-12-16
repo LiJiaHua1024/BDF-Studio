@@ -105,7 +105,6 @@ class MidiDDSPEngine:
                             continue
                         performed_notes.extend(performance.get((clip.id, event["note_index"]), []))
                     clip.notes = sorted(performed_notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
-                    clip.controller_curves = {}
                     if clip.notes:
                         lane_clips.append(clip)
                 lane_track.midi_clips = lane_clips
@@ -129,7 +128,14 @@ class MidiDDSPEngine:
                 and sibling_python.exists()
                 and driver_path.exists()
             )
-            requires_expression_driver = any(
+            has_controller_curves = any(
+                bool(points)
+                for clip in track.midi_clips
+                if not clip.disabled
+                for key, points in (clip.controller_curves or {}).items()
+                if key == "pitch_bend" or key.startswith("cc")
+            )
+            requires_expression_driver = has_controller_curves or any(
                 any(key in note for key in ("vibrato", "brightness", "volume", "attack")) or "continuous_pitch" in note
                 for part in expression_parts
                 for note in part.get("notes", [])

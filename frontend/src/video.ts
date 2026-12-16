@@ -12,7 +12,7 @@ export function anySoloActive(project: Project): boolean {
 
 export function videoAudioAudible(project: Project): boolean {
   const state = project.video_track
-  if (!state?.clip || state.mute || state.clip.audio_detached) return false
+  if (!state?.clip || !state.clip.has_audio || state.mute || state.clip.audio_detached) return false
   return !anySoloActive(project) || Boolean(state.solo)
 }
 
@@ -33,10 +33,13 @@ export function videoGainAt(project: Project, timelineSeconds: number): number {
   if (!timing || !state) return 0
   const local = timelineSeconds - timing.startSeconds
   if (local < 0 || local >= timing.durationSeconds) return 0
+  const halfDuration = timing.durationSeconds / 2
+  const fadeInSeconds = Math.min(halfDuration, timing.fadeInSeconds)
+  const fadeOutSeconds = Math.min(halfDuration, timing.fadeOutSeconds)
   let envelope = 1
-  if (timing.fadeInSeconds > 0 && local < timing.fadeInSeconds) envelope *= Math.max(0, local / timing.fadeInSeconds)
+  if (fadeInSeconds > 0 && local < fadeInSeconds) envelope *= Math.max(0, local / fadeInSeconds)
   const beforeEnd = timing.durationSeconds - local
-  if (timing.fadeOutSeconds > 0 && beforeEnd < timing.fadeOutSeconds) envelope *= Math.max(0, beforeEnd / timing.fadeOutSeconds)
+  if (fadeOutSeconds > 0 && beforeEnd < fadeOutSeconds) envelope *= Math.max(0, beforeEnd / fadeOutSeconds)
   return envelope * state.volume * Math.pow(10, (timing.clip.gain_db || 0) / 20)
 }
 

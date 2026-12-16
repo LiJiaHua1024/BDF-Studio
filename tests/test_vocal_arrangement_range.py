@@ -589,11 +589,12 @@ def test_resize_vocal_clip_destructively_trims_edges_and_rejects_overlap():
     assert (clip := track.vocal_clips[0]).start_ticks == 480 and clip.duration_ticks == 480
     assert [(n.start_ticks, n.duration_ticks, n.lyric) for n in track.notes] == [(480, 480, "-")]
     assert track.notes[0].clip_id == clip.id
-    assert [point.ticks for point in clip.automation.pitch_cents] == [600]
+    assert [point.ticks for point in clip.automation.pitch_cents] == [480, 600]
+    assert clip.automation.pitch_cents[0].value == pytest.approx(-20.0)
 
     result = resize_vocal_clip(project, track.id, clip.id, 480, 1440)
     assert (track.vocal_clips[0].start_ticks, track.vocal_clips[0].duration_ticks) == (480, 960)
-    assert [point.ticks for point in track.vocal_clips[0].automation.pitch_cents] == [600]
+    assert [point.ticks for point in track.vocal_clips[0].automation.pitch_cents] == [480, 600]
     other = type(clip)(start_ticks=1440, duration_ticks=480)
     track.vocal_clips.append(other)
     with pytest.raises(ValueError, match="overlaps an existing vocal clip"):

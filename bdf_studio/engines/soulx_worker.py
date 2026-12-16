@@ -661,7 +661,7 @@ class SoulXWorkerManager:
         else:
             self.idle_timeout_s = float(idle_timeout_s)
         self._state_lock = threading.RLock()
-        self._request_lock = threading.Lock()
+        self._request_lock = threading.RLock()
         self._proc: subprocess.Popen | None = None
         self._current_mode: str | None = None
         self._model_path: str | None = None
@@ -672,6 +672,8 @@ class SoulXWorkerManager:
         self._last_precision_fallback: str = ""
         self._last_stage_timings_ms: dict[str, float] = {}
         self._idle_timer: threading.Timer | None = None
+        self._idle_generation: int = 0
+        self._in_flight: int = 0
         self._stderr_tail: deque[str] = deque(maxlen=200)
         self._stderr_thread: threading.Thread | None = None
 
@@ -690,6 +692,7 @@ class SoulXWorkerManager:
             return self._proc is not None and self._proc.poll() is None
 
     def _cancel_idle_timer_locked(self) -> None:
+        self._idle_generation += 1
         if self._idle_timer is not None:
             self._idle_timer.cancel()
             self._idle_timer = None
@@ -698,10 +701,22 @@ class SoulXWorkerManager:
         self._cancel_idle_timer_locked()
         if self.idle_timeout_s <= 0:
             return
-        timer = threading.Timer(self.idle_timeout_s if delay_s is None else delay_s, self.unload)
+        gen = self._idle_generation
+        timer = threading.Timer(self.idle_timeout_s if delay_s is None else delay_s, self._on_idle_timeout, args=(gen,))
         timer.daemon = True
         timer.start()
         self._idle_timer = timer
+
+    def _on_idle_timeout(self, expected_gen: int) -> None:
+        if not self._request_lock.acquire(blocking=False):
+            return
+        try:
+            with self._state_lock:
+                if self._in_flight > 0 or expected_gen != self._idle_generation:
+                    return
+            self._unload_locked()
+        finally:
+            self._request_lock.release()
 
     def _spawn_locked(self) -> subprocess.Popen:
         if self._on_start is not None:
@@ -775,103 +790,109 @@ class SoulXWorkerManager:
         line_text = json.dumps(payload, ensure_ascii=False) + "\n"
 
         with self._request_lock:
-            proc = self._ensure_process()
-            if proc.stdin is None or proc.stdout is None:
-                self.unload()
-                raise SoulXWorkerProtocolError("SoulX worker pipes are unavailable")
-
             with self._state_lock:
-                self._current_mode = requested_mode
-                if payload.get("model_path"):
-                    self._model_path = str(payload["model_path"])
-
-            result_queue: queue.Queue[tuple[str | None, BaseException | None]] = queue.Queue(maxsize=1)
-
-            def _read_reply() -> None:
-                try:
-                    assert proc.stdout is not None
-                    reply_line = proc.stdout.readline()
-                    result_queue.put((reply_line, None))
-                except BaseException as exc:
-                    result_queue.put((None, exc))
-
+                self._in_flight += 1
             try:
-                proc.stdin.write(line_text)
-                proc.stdin.flush()
-            except Exception as exc:
-                self.unload()
-                raise SoulXWorkerProtocolError(f"failed writing request to SoulX worker: {exc}") from exc
+                proc = self._ensure_process()
+                if proc.stdin is None or proc.stdout is None:
+                    self._unload_locked()
+                    raise SoulXWorkerProtocolError("SoulX worker pipes are unavailable")
 
-            reader = threading.Thread(target=_read_reply, daemon=True)
-            reader.start()
-
-            deadline = time.monotonic() + float(timeout_s)
-            raw_reply: str | None = None
-            while True:
-                if cancellation is not None and cancellation.cancelled:
-                    self._kill_for_cancellation(proc)
-                    raise JobCancelled("SoulX worker render cancelled")
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    self._kill_for_cancellation(proc)
-                    raise SoulXWorkerProtocolError(f"SoulX worker timed out after {timeout_s:.0f}s")
-                try:
-                    reply_line, read_exc = result_queue.get(timeout=min(0.05, remaining))
-                    if read_exc is not None:
-                        self.unload()
-                        raise SoulXWorkerProtocolError(f"SoulX worker read failed: {read_exc}") from read_exc
-                    raw_reply = reply_line
-                    break
-                except queue.Empty:
-                    if proc.poll() is not None and result_queue.empty():
-                        # Wait briefly for EOF from reader
-                        try:
-                            reply_line, _ = result_queue.get(timeout=0.1)
-                            raw_reply = reply_line
-                            break
-                        except queue.Empty:
-                            raw_reply = ""
-                            break
-
-            if not raw_reply or not raw_reply.strip():
-                stderr_tail = self._drain_stderr_tail(proc)
-                self.unload()
-                raise SoulXWorkerProtocolError(f"SoulX worker exited unexpectedly: {stderr_tail}")
-
-            try:
-                response = json.loads(raw_reply)
-            except ValueError as exc:
-                stderr_tail = self._drain_stderr_tail(proc)
-                self.unload()
-                raise SoulXWorkerProtocolError(f"SoulX worker returned malformed JSON: {exc}; {stderr_tail}") from exc
-
-            if not isinstance(response, dict):
-                self.unload()
-                raise SoulXWorkerProtocolError("SoulX worker returned non-object response")
-
-            if not response.get("ok"):
-                if response.get("protocol_fallback"):
-                    self.unload()
-                    raise SoulXWorkerProtocolError(
-                        str(response.get("error") or "SoulX worker protocol fallback requested")
-                    )
                 with self._state_lock:
-                    self._schedule_idle_timer_locked(delay_s=max(self.idle_timeout_s, POST_REQUEST_GRACE_S))
-                raise EngineUnavailable(str(response.get("error") or "SoulX worker inference failed"))
+                    self._current_mode = requested_mode
+                    if payload.get("model_path"):
+                        self._model_path = str(payload["model_path"])
 
-            with self._state_lock:
-                self._renders_completed += 1
-                if response.get("warm_hit"):
-                    self._warm_hits += 1
-                self._last_used_at = time.time()
-                if response.get("mode"):
-                    self._current_mode = str(response["mode"])
-                if response.get("precision"):
-                    self._last_precision = str(response["precision"])
-                self._last_precision_fallback = str(response.get("precision_fallback") or "")
-                self._last_stage_timings_ms = dict(response.get("stage_timings_ms") or {})
-                self._schedule_idle_timer_locked(delay_s=max(self.idle_timeout_s, POST_REQUEST_GRACE_S))
-            return response
+                result_queue: queue.Queue[tuple[str | None, BaseException | None]] = queue.Queue(maxsize=1)
+
+                def _read_reply() -> None:
+                    try:
+                        assert proc.stdout is not None
+                        reply_line = proc.stdout.readline()
+                        result_queue.put((reply_line, None))
+                    except BaseException as exc:
+                        result_queue.put((None, exc))
+
+                try:
+                    proc.stdin.write(line_text)
+                    proc.stdin.flush()
+                except Exception as exc:
+                    self._unload_locked()
+                    raise SoulXWorkerProtocolError(f"failed writing request to SoulX worker: {exc}") from exc
+
+                reader = threading.Thread(target=_read_reply, daemon=True)
+                reader.start()
+
+                deadline = time.monotonic() + float(timeout_s)
+                raw_reply: str | None = None
+                while True:
+                    if cancellation is not None and cancellation.cancelled:
+                        self._kill_for_cancellation(proc)
+                        raise JobCancelled("SoulX worker render cancelled")
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        self._kill_for_cancellation(proc)
+                        raise SoulXWorkerProtocolError(f"SoulX worker timed out after {timeout_s:.0f}s")
+                    try:
+                        reply_line, read_exc = result_queue.get(timeout=min(0.05, remaining))
+                        if read_exc is not None:
+                            self._unload_locked()
+                            raise SoulXWorkerProtocolError(f"SoulX worker read failed: {read_exc}") from read_exc
+                        raw_reply = reply_line
+                        break
+                    except queue.Empty:
+                        if proc.poll() is not None and result_queue.empty():
+                            # Wait briefly for EOF from reader
+                            try:
+                                reply_line, _ = result_queue.get(timeout=0.1)
+                                raw_reply = reply_line
+                                break
+                            except queue.Empty:
+                                raw_reply = ""
+                                break
+
+                if not raw_reply or not raw_reply.strip():
+                    stderr_tail = self._drain_stderr_tail(proc)
+                    self._unload_locked()
+                    raise SoulXWorkerProtocolError(f"SoulX worker exited unexpectedly: {stderr_tail}")
+
+                try:
+                    response = json.loads(raw_reply)
+                except ValueError as exc:
+                    stderr_tail = self._drain_stderr_tail(proc)
+                    self._unload_locked()
+                    raise SoulXWorkerProtocolError(f"SoulX worker returned malformed JSON: {exc}; {stderr_tail}") from exc
+
+                if not isinstance(response, dict):
+                    self._unload_locked()
+                    raise SoulXWorkerProtocolError("SoulX worker returned non-object response")
+
+                if not response.get("ok"):
+                    if response.get("protocol_fallback"):
+                        self._unload_locked()
+                        raise SoulXWorkerProtocolError(
+                            str(response.get("error") or "SoulX worker protocol fallback requested")
+                        )
+                    with self._state_lock:
+                        self._schedule_idle_timer_locked(delay_s=max(self.idle_timeout_s, POST_REQUEST_GRACE_S))
+                    raise EngineUnavailable(str(response.get("error") or "SoulX worker inference failed"))
+
+                with self._state_lock:
+                    self._renders_completed += 1
+                    if response.get("warm_hit"):
+                        self._warm_hits += 1
+                    self._last_used_at = time.time()
+                    if response.get("mode"):
+                        self._current_mode = str(response["mode"])
+                    if response.get("precision"):
+                        self._last_precision = str(response["precision"])
+                    self._last_precision_fallback = str(response.get("precision_fallback") or "")
+                    self._last_stage_timings_ms = dict(response.get("stage_timings_ms") or {})
+                    self._schedule_idle_timer_locked(delay_s=max(self.idle_timeout_s, POST_REQUEST_GRACE_S))
+                return response
+            finally:
+                with self._state_lock:
+                    self._in_flight = max(0, self._in_flight - 1)
 
     def _drain_stderr_tail(self, proc: subprocess.Popen) -> str:
         thread = self._stderr_thread
@@ -902,7 +923,7 @@ class SoulXWorkerManager:
         finally:
             self._close_process_pipes(proc)
 
-    def unload(self) -> bool:
+    def _unload_locked(self) -> bool:
         with self._state_lock:
             self._cancel_idle_timer_locked()
             proc = self._proc
@@ -923,6 +944,10 @@ class SoulXWorkerManager:
             terminate_process_tree(proc)
         self._close_process_pipes(proc)
         return True
+
+    def unload(self) -> bool:
+        with self._request_lock:
+            return self._unload_locked()
 
     def finish_activity(self) -> None:
         """Mark host-side output adoption complete and start the normal idle clock."""

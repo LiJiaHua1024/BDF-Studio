@@ -22,48 +22,117 @@ export default function SoundPool(props: Props) {
   const [renameValue, setRenameValue] = useState('')
   const [busyKey, setBusyKey] = useState('')
   const audioRef = useRef<HTMLAudioElement | null>(null)
-
-  const refresh = useCallback(() => {
-    api.listSoundPool(props.project.id).then(result => setEntries(result.entries)).catch(exc => setError(exc instanceof Error ? exc.message : String(exc)))
-  }, [props.project.id])
-
-  useEffect(() => { refresh() }, [refresh, props.refreshToken])
-  useEffect(() => () => {
-    audioRef.current?.pause()
-    audioRef.current = null
-  }, [])
+  const mountedRef = useRef(true)
+  const activeProjectIdRef = useRef(props.project.id)
+  activeProjectIdRef.current = props.project.id
+  const prevProjectIdRef = useRef(props.project.id)
+  const refreshSeqRef = useRef(0)
+  const auditionSeqRef = useRef(0)
+  const playingIdRef = useRef('')
 
   const stopAudition = useCallback(() => {
-    audioRef.current?.pause()
+    auditionSeqRef.current += 1
+    const audio = audioRef.current
     audioRef.current = null
+    if (audio) {
+      audio.onended = null
+      audio.onerror = null
+      audio.pause()
+    }
+    playingIdRef.current = ''
     setPlayingId('')
   }, [])
 
+  const refresh = useCallback((projectId = props.project.id) => {
+    const seq = ++refreshSeqRef.current
+    api.listSoundPool(projectId)
+      .then(result => {
+        if (!mountedRef.current || activeProjectIdRef.current !== projectId || refreshSeqRef.current !== seq) return
+        setEntries(result.entries)
+        setError('')
+      })
+      .catch(exc => {
+        if (!mountedRef.current || activeProjectIdRef.current !== projectId || refreshSeqRef.current !== seq) return
+        setError(exc instanceof Error ? exc.message : String(exc))
+      })
+  }, [props.project.id])
+
+  useEffect(() => {
+    if (prevProjectIdRef.current !== props.project.id) {
+      prevProjectIdRef.current = props.project.id
+      setEntries([])
+      setError('')
+      setRenamingId('')
+      setRenameValue('')
+      setBusyKey('')
+      stopAudition()
+    }
+    refresh(props.project.id)
+  }, [props.project.id, props.refreshToken, refresh, stopAudition])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      auditionSeqRef.current += 1
+      const audio = audioRef.current
+      audioRef.current = null
+      if (audio) {
+        audio.onended = null
+        audio.onerror = null
+        audio.pause()
+      }
+    }
+  }, [])
+
   const audition = useCallback((entry: SoundPoolEntry) => {
-    if (playingId === entry.id) {
+    if (playingIdRef.current === entry.id) {
       stopAudition()
       return
     }
     stopAudition()
-    const audio = new Audio(api.soundPoolAudioUrl(props.project.id, entry.id))
+    const seq = ++auditionSeqRef.current
+    const projectId = props.project.id
+    setError('')
+    const audio = new Audio(api.soundPoolAudioUrl(projectId, entry.id))
     audioRef.current = audio
+    playingIdRef.current = entry.id
     setPlayingId(entry.id)
-    audio.onended = () => { if (audioRef.current === audio) stopAudition() }
-    audio.onerror = () => { if (audioRef.current === audio) { stopAudition(); setError(t('pool audio could not be decoded by this browser')) } }
-    void audio.play().catch(() => { stopAudition(); setError(t('pool audio playback was blocked or failed')) })
-  }, [playingId, props.project.id, stopAudition, t])
+    audio.onended = () => {
+      if (mountedRef.current && auditionSeqRef.current === seq && audioRef.current === audio) {
+        stopAudition()
+      }
+    }
+    audio.onerror = () => {
+      if (mountedRef.current && auditionSeqRef.current === seq && audioRef.current === audio) {
+        stopAudition()
+        setError(t('pool audio could not be decoded by this browser'))
+      }
+    }
+    void audio.play().catch(err => {
+      if (!mountedRef.current || auditionSeqRef.current !== seq || audioRef.current !== audio) return
+      if (err && typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError') return
+      stopAudition()
+      setError(t('pool audio playback was blocked or failed'))
+    })
+  }, [props.project.id, stopAudition, t])
 
   const place = useCallback(async (entry: SoundPoolEntry) => {
     if (busyKey) return
+    const projectId = props.project.id
     setBusyKey(`place-${entry.id}`)
     setError('')
     try {
       const startTicks = Math.max(0, Math.round(props.selectionStartTicks ?? props.playheadTicks))
-      await api.placeSoundPoolEntry(props.project.id, entry.id, startTicks, props.selectedAudioTrackId || undefined)
+      await api.placeSoundPoolEntry(projectId, entry.id, startTicks, props.selectedAudioTrackId || undefined)
     } catch (exc) {
-      setError(exc instanceof Error ? exc.message : String(exc))
+      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+        setError(exc instanceof Error ? exc.message : String(exc))
+      }
     } finally {
-      setBusyKey('')
+      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+        setBusyKey('')
+      }
     }
   }, [busyKey, props.playheadTicks, props.project.id, props.selectedAudioTrackId, props.selectionStartTicks])
 
@@ -71,28 +140,40 @@ export default function SoundPool(props: Props) {
     const name = renameValue.trim()
     setRenamingId('')
     if (!name || name === entry.name) return
+    const projectId = props.project.id
     try {
-      await api.renameSoundPoolEntry(props.project.id, entry.id, name)
-      refresh()
+      await api.renameSoundPoolEntry(projectId, entry.id, name)
+      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+        refresh(projectId)
+      }
     } catch (exc) {
-      setError(exc instanceof Error ? exc.message : String(exc))
+      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+        setError(exc instanceof Error ? exc.message : String(exc))
+      }
     }
   }, [props.project.id, refresh, renameValue])
 
   const remove = useCallback(async (entry: SoundPoolEntry) => {
     if (busyKey) return
+    const projectId = props.project.id
     setBusyKey(`delete-${entry.id}`)
     setError('')
     try {
-      if (playingId === entry.id) stopAudition()
-      await api.deleteSoundPoolEntry(props.project.id, entry.id)
-      refresh()
+      if (playingIdRef.current === entry.id) stopAudition()
+      await api.deleteSoundPoolEntry(projectId, entry.id)
+      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+        refresh(projectId)
+      }
     } catch (exc) {
-      setError(exc instanceof Error ? exc.message : String(exc))
+      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+        setError(exc instanceof Error ? exc.message : String(exc))
+      }
     } finally {
-      setBusyKey('')
+      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+        setBusyKey('')
+      }
     }
-  }, [busyKey, playingId, props.project.id, refresh, stopAudition])
+  }, [busyKey, props.project.id, refresh, stopAudition])
 
   return (
     <div className="sound-pool" data-testid="sound-pool">

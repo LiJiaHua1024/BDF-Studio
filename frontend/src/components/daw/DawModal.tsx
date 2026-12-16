@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { useI18n } from '../../i18n'
@@ -17,14 +17,125 @@ export interface DawModalProps {
   footer?: ReactNode
 }
 
-/** Unified dark-glass commercial DAW modal with Escape close and crisp two-column form support. */
+const activeModalStack: symbol[] = []
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not(:disabled)',
+  'input:not(:disabled):not([type="hidden"])',
+  'select:not(:disabled)',
+  'textarea:not(:disabled)',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ')
+
+function getFocusableElements(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(el => {
+    if (el.getAttribute('aria-hidden') === 'true') return false
+    if (el.closest('[hidden], [inert]')) return false
+    if (el.tabIndex < 0) return false
+    return true
+  })
+}
+
+function focusInitialDialogElement(modal: HTMLElement) {
+  if (typeof document !== 'undefined' && modal.contains(document.activeElement)) return
+  const body = modal.querySelector<HTMLElement>('.oa-modal-body')
+  const footer = modal.querySelector<HTMLElement>('.oa-modal-footer')
+  const bodyFocusable = body ? getFocusableElements(body) : []
+  const footerFocusable = footer ? getFocusableElements(footer) : []
+  const target = bodyFocusable[0] || footerFocusable[0] || getFocusableElements(modal)[0] || modal
+  target.focus()
+}
+
+function handleDialogTabKey(event: KeyboardEvent, modal: HTMLElement | null) {
+  if (!modal || event.key !== 'Tab' || event.defaultPrevented) return
+  const targetEl = event.target as HTMLElement | null
+  if (targetEl?.closest?.('.oa-select-menu')) return
+  const focusables = getFocusableElements(modal)
+  if (!focusables.length) {
+    event.preventDefault()
+    modal.focus()
+    return
+  }
+  const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
+  const first = focusables[0]
+  const last = focusables[focusables.length - 1]
+  if (event.shiftKey) {
+    if (!active || active === first || !modal.contains(active)) {
+      event.preventDefault()
+      last.focus()
+    }
+  } else if (!active || active === last || !modal.contains(active)) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
+/** Unified dark-glass commercial DAW modal with Escape close, focus trap, and crisp two-column form support. */
 export function DawModal(props: DawModalProps) {
   const { t } = useI18n()
   const modalRef = useRef<HTMLElement | null>(null)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
+  const modalIdRef = useRef<symbol | null>(null)
+  if (!modalIdRef.current) modalIdRef.current = Symbol('DawModal')
+
   useDismissibleLayer(props.open, props.onClose, modalRef, {
     ignoreSelectors: ['.oa-select-menu'],
     closeOnEscape: props.closeOnEscape !== false,
   })
+
+  useEffect(() => {
+    if (!props.open) return
+    const modalId = modalIdRef.current!
+    activeModalStack.push(modalId)
+    previousFocusRef.current = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
+    const modal = modalRef.current
+    if (modal) focusInitialDialogElement(modal)
+
+    const isTopModal = () => activeModalStack[activeModalStack.length - 1] === modalId
+
+    const onDocumentKeyDown = (event: KeyboardEvent) => {
+      if (!isTopModal()) return
+      if (isImeComposing(event)) return
+      const currentModal = modalRef.current
+      if (!currentModal) return
+      const targetEl = event.target as HTMLElement | null
+      if (event.key === 'Tab') {
+        if (targetEl?.closest?.('.oa-select-menu')) return
+        handleDialogTabKey(event, currentModal)
+        event.stopPropagation()
+        return
+      }
+      if (event.key !== 'Escape' && !targetEl?.closest?.('.oa-select-menu')) {
+        event.stopPropagation()
+      }
+    }
+
+    const onDocumentFocusIn = (event: FocusEvent) => {
+      if (!isTopModal()) return
+      const currentModal = modalRef.current
+      if (!currentModal) return
+      const target = event.target as HTMLElement | null
+      if (!target) return
+      if (currentModal.contains(target)) return
+      if (target.closest?.('.oa-select-menu, .oa-modal')) return
+      focusInitialDialogElement(currentModal)
+    }
+
+    document.addEventListener('keydown', onDocumentKeyDown)
+    document.addEventListener('focusin', onDocumentFocusIn)
+    return () => {
+      document.removeEventListener('keydown', onDocumentKeyDown)
+      document.removeEventListener('focusin', onDocumentFocusIn)
+      const idx = activeModalStack.lastIndexOf(modalId)
+      if (idx >= 0) activeModalStack.splice(idx, 1)
+      const previous = previousFocusRef.current
+      previousFocusRef.current = null
+      if (previous && previous.isConnected !== false && typeof previous.focus === 'function') {
+        previous.focus()
+      }
+    }
+  }, [props.open])
 
   if (!props.open) return null
 
@@ -36,10 +147,12 @@ export function DawModal(props: DawModalProps) {
         role="dialog"
         aria-modal="true"
         aria-label={props.ariaLabel || props.title}
+        tabIndex={-1}
         style={props.width ? { width: props.width } : undefined}
         onClick={event => event.stopPropagation()}
         onKeyDown={event => {
           if (isImeComposing(event)) return
+          if (event.key === 'Tab') handleDialogTabKey(event.nativeEvent, modalRef.current)
           if (event.key !== 'Escape') event.stopPropagation()
         }}
       >

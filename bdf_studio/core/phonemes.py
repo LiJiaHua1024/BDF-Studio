@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -95,13 +96,22 @@ KANA_ROMAJI = {
 }
 
 VOWEL_CANONICAL = {
-    "a", "e", "i", "o", "u", "y", "ɯ", "ɤ", "ə", "ɛ", "ʊ", "ɔ", "ɑ", "ʌ", "ɪ", "ɝ", "ɒ",
+    "a", "e", "i", "o", "u", "y", "ɯ", "ɤ", "ə", "ɛ", "ʊ", "ɔ", "ɑ", "ʌ", "ɪ", "ɝ", "ɒ", "æ", "ɚ",
 }
-VOWEL_CHARS = set("aeiouyɯɤəɛʊɔɑʌɪɝɒɐœɵ")
+VOWEL_CHARS = set("aeiouyɯɤəɛʊɔɑʌɪɝɒɐœɵæɚ")
+_ARPABET_VOWELS = frozenset({
+    "aa", "ae", "ah", "ao", "aw", "ax", "ay", "eh", "er", "ey",
+    "ih", "ix", "iy", "ow", "oy", "uh", "uw", "ux",
+})
 
 
 def _is_vowel(symbol: str) -> bool:
     core = symbol.rsplit("/", 1)[-1]
+    bare = re.sub(r"\d+$", "", core)
+    if bare == "Y":
+        return False
+    if bare.lower() in _ARPABET_VOWELS:
+        return True
     return core in {"ʂɻ̩", "sɿ", "m̩", "ŋ̩"} or any(ch in VOWEL_CHARS for ch in core)
 
 
@@ -238,6 +248,9 @@ def _rule_based_english(word: str) -> list[str]:
             i += 2
         else:
             ch = word[i]
+            if ch == "'" and 0 < i < len(word) - 1 and word[i - 1].isalpha() and word[i + 1].isalpha():
+                i += 1
+                continue
             simple = {
                 "a": "æ", "e": "ɛ", "i": "ɪ", "o": "ɑ", "u": "ʌ", "y": "j",
                 "b": "b", "c": "k", "d": "d", "f": "f", "g": "g", "h": "h", "j": "dʒ",
@@ -252,7 +265,11 @@ def _rule_based_english(word: str) -> list[str]:
 
 
 def english_tokens(text: str) -> list[PhonemeToken]:
-    words = re.findall(r"[A-Za-z']+", text.lower())
+    normalized = str(text or "").replace("’", "'").replace("‘", "'")
+    remainder = re.sub(r"[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", normalized)
+    if remainder:
+        raise PhonemeError(f"English lyrics contain unsupported character '{remainder[0]}'")
+    words = re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)*", normalized.lower())
     if not words:
         raise PhonemeError(f"no English words found in '{text}'")
     result: list[str] = []
@@ -266,7 +283,13 @@ def english_tokens(text: str) -> list[PhonemeToken]:
             result.extend(re.sub(r"\d", "", phone).lower() for phone in cmu[word][0])
         else:
             result.extend(_rule_based_english(word))
-    return [PhonemeToken(symbol=s, is_vowel=_is_vowel(s) or s in {"aa", "ae", "ah", "ao", "aw", "ay", "eh", "er", "ey", "ih", "iy", "ow", "oy", "uh", "uw"}) for s in result]
+    return [
+        PhonemeToken(
+            symbol=s,
+            is_vowel=False if s == "y" else (_is_vowel(s) or s in _ARPABET_VOWELS),
+        )
+        for s in result
+    ]
 
 
 JA_MORA_PHONEMES: dict[str, list[str]] = {
@@ -359,11 +382,21 @@ def _katakana_to_hiragana(text: str) -> str:
     return "".join(chars)
 
 
+_JA_MACRON_VOWELS = {
+    "ā": "aa", "ī": "ii", "ū": "uu", "ē": "ee", "ō": "oo",
+    "â": "aa", "î": "ii", "û": "uu", "ê": "ee", "ô": "oo",
+}
+
+
 def _tokenize_japanese_romaji_word(word: str) -> list[str]:
     moras: list[str] = []
     idx = 0
     length = len(word)
     while idx < length:
+        if word.startswith("tch", idx):
+            moras.append("cl")
+            idx += 1
+            continue
         if (
             idx + 1 < length
             and word[idx] == word[idx + 1]
@@ -401,7 +434,7 @@ def japanese_moras(text: str) -> list[str]:
     raw = str(text or "").strip()
     if not raw:
         raise PhonemeError("empty Japanese lyric")
-    cleaned = convert_japanese_kanji_to_hiragana(_katakana_to_hiragana(raw))
+    cleaned = unicodedata.normalize("NFC", convert_japanese_kanji_to_hiragana(_katakana_to_hiragana(raw)))
     moras: list[str] = []
     romaji_buf: list[str] = []
 
@@ -417,6 +450,10 @@ def japanese_moras(text: str) -> list[str]:
         ch = cleaned[idx]
         if ch.isspace() or ch in "，。！？、,.!?・「」『』〜~'":
             _flush_romaji()
+            idx += 1
+            continue
+        if ch.lower() in _JA_MACRON_VOWELS:
+            romaji_buf.append(_JA_MACRON_VOWELS[ch.lower()])
             idx += 1
             continue
         if "a" <= ch.lower() <= "z":
@@ -633,7 +670,9 @@ def timed_phonemes(tokens: list[PhonemeToken], duration_ms: float) -> list[Phone
         phonemes.append(Phoneme(symbol=token.symbol, start_ms=cursor, duration_ms=step, is_vowel=False))
         cursor += step
 
-    duration_ms = max(120.0, duration_ms)
+    duration_ms = float(duration_ms)
+    if not math.isfinite(duration_ms) or duration_ms <= 0.0:
+        duration_ms = 1.0
     post_consonants = [token for token in post_tokens if not token.is_vowel]
     post_vowels = [token for token in post_tokens if token.is_vowel]
     coda_each = min(70.0, max(35.0, duration_ms * 0.08))

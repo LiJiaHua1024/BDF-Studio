@@ -27,6 +27,52 @@ export function fnv1a64(text: string): string {
   return value.toString(16).padStart(16, '0')
 }
 
+function normalizeNoteForFingerprint(note: any): Record<string, any> {
+  const lyricVerses: Record<string, string> = {}
+  if (note.lyric_verses && typeof note.lyric_verses === 'object') {
+    for (const [key, value] of Object.entries(note.lyric_verses)) {
+      if (value !== undefined && value !== null) lyricVerses[String(key)] = String(value)
+    }
+  }
+  return {
+    start_ticks: Math.trunc(Number(note.start_ticks ?? 0)),
+    duration_ticks: Math.trunc(Number(note.duration_ticks ?? 1)),
+    pitch: Math.trunc(Number(note.pitch ?? 60)),
+    lyric: String(note.lyric ?? ''),
+    lyric_verses: lyricVerses,
+    language: note.language ?? null,
+    velocity: Math.trunc(Number(note.velocity ?? 90)),
+    phonemes: Array.isArray(note.phonemes)
+      ? note.phonemes.map((phoneme: any) => ({
+          symbol: String(phoneme.symbol ?? ''),
+          start_ms: Number(phoneme.start_ms ?? 0),
+          duration_ms: Number(phoneme.duration_ms ?? 0),
+          is_vowel: Boolean(phoneme.is_vowel ?? false),
+          locked: Boolean(phoneme.locked ?? false),
+        }))
+      : [],
+    pitch_curve: Array.isArray(note.pitch_curve)
+      ? note.pitch_curve.map((point: any) => ({
+          offset_ms: Number(point.offset_ms ?? 0),
+          cents: Number(point.cents ?? 0),
+        }))
+      : [],
+    pitch_snap_first: Boolean(note.pitch_snap_first ?? true),
+    pitch_modulation: Number(note.pitch_modulation ?? 1),
+    vibrato: note.vibrato == null
+      ? null
+      : {
+          start_ratio: Number(note.vibrato.start_ratio ?? 0.55),
+          depth_cents: Number(note.vibrato.depth_cents ?? 35),
+          frequency_hz: Number(note.vibrato.frequency_hz ?? 5.4),
+          phase: Number(note.vibrato.phase ?? 0),
+          attack_ratio: Number(note.vibrato.attack_ratio ?? 0),
+          release_ratio: Number(note.vibrato.release_ratio ?? 0),
+        },
+    techniques: Array.isArray(note.techniques) ? note.techniques.map(String) : [],
+  }
+}
+
 export function vocalRenderInputHash(project: Project, track: Track): string {
   const disabledClipIds = new Set((((track as any).vocal_clips || []) as any[]).filter(clip => clip.disabled).map(clip => clip.id))
   const disabledSpans = (((track as any).vocal_clips || []) as any[])
@@ -35,17 +81,16 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
   const notes = [...track.notes]
     .filter(note => !(note as any).clip_id || !disabledClipIds.has((note as any).clip_id))
     .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
-    .map(note => {
-      const { id: _id, clip_id: _clipId, ...payload } = note as any
-      return payload
-    })
+    .map(normalizeNoteForFingerprint)
   const breaths = [...((track as any).breaths || [])]
     .filter((breath: any) => !disabledSpans.some(([start, end]) => Number(breath.start_ticks) >= start && Number(breath.start_ticks) < end))
     .sort((a: any, b: any) => a.start_ticks - b.start_ticks || a.duration_ticks - b.duration_ticks || String(a.id).localeCompare(String(b.id)))
-    .map((breath: any) => {
-      const { id: _id, ...payload } = breath
-      return payload
-    })
+    .map((breath: any) => ({
+      start_ticks: Math.trunc(Number(breath.start_ticks ?? 0)),
+      duration_ticks: Math.trunc(Number(breath.duration_ticks ?? 120)),
+      intensity: Number(breath.intensity ?? 1),
+      timbre: String(breath.timbre ?? 'natural'),
+    }))
   const tempoMap: { ticks: number; bpm: number; curve?: 'step' | 'linear'; curve_mid_bpm: number | null }[] = []
   for (const point of [...(project.tempo_map || [])].filter(point => point.ticks > 0).sort((a, b) => a.ticks - b.ticks)) {
     const normalized = { ticks: Math.trunc(point.ticks), bpm: Math.min(360, Math.max(1, point.bpm)), curve: point.curve || 'step' as const, curve_mid_bpm: point.curve_mid_bpm ?? null }
@@ -80,9 +125,13 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
   if (!automation.gender?.length) delete automation.gender
   for (const key of Object.keys(automation)) {
     automation[key] = (automation[key] || []).map((point: any) => {
-      const copy = { ...point }
-      if (copy.voiced == null) delete copy.voiced
-      if (copy.absolute_pitch == null) delete copy.absolute_pitch
+      const copy: Record<string, any> = {
+        ticks: Math.trunc(Number(point.ticks ?? 0)),
+        value: Number(point.value ?? 0),
+        curve: String(point.curve || 'linear'),
+      }
+      if (point.voiced != null) copy.voiced = Boolean(point.voiced)
+      if (point.absolute_pitch != null) copy.absolute_pitch = Number(point.absolute_pitch)
       return copy
     })
   }
@@ -98,10 +147,11 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
     unison_enabled: Boolean((track as any).unison_enabled),
     unison_offset_ms: Number((track as any).unison_offset_ms ?? 12),
     unison_spread: Number((track as any).unison_spread ?? 0.5),
-    unison_voices: (((track as any).unison_voices || []) as any[]).map(voice => {
-      const { id: _id, ...payload } = voice
-      return payload
-    }),
+    unison_voices: (((track as any).unison_voices || []) as any[]).map(voice => ({
+      voice_id: String(voice.voice_id ?? 'zero-shot-reference'),
+      reference_voice_path: voice.reference_voice_path ?? null,
+      gain: Number(voice.gain ?? 1),
+    })),
   }
   const controlMode = (track as any).vocal_control_mode || 'auto'
   if (controlMode !== 'auto') payload.vocal_control_mode = controlMode
@@ -306,7 +356,7 @@ export function vocalClipRenderInputHash(project: Project, track: Track, clip: V
     tracks: [localTrack],
   }
   const continuationSeed = continuationSeedForClip(track, members)
-  if (members[0].lyric.trim() === '-' && !continuationSeed) return null
+  if (String(members[0].lyric || '').trim() === '-' && !continuationSeed) return null
   return seededClipFingerprint(vocalRenderInputHash(localProject, localTrack), continuationSeed)
 }
 

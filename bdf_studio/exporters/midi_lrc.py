@@ -74,16 +74,23 @@ def export_midi(project: Project, output_path: Path) -> Path:
         last_master_tick = tick
     tempo_track.append(mido.MetaMessage("end_of_track", time=0))
     mid.tracks.append(tempo_track)
-    melodic_track_index = 0
-    for track in project.tracks:
-        if track.type not in {TrackType.VOCAL, TrackType.MIDI, TrackType.AI_INSTRUMENT}:
-            continue
+    melodic_tracks = [track for track in project.tracks if track.type in {TrackType.VOCAL, TrackType.MIDI, TrackType.AI_INSTRUMENT}]
+    explicit_channels = {int(track.midi_channel) for track in melodic_tracks if track.midi_channel is not None}
+    used_auto_channels: set[int] = set(explicit_channels)
+    non_drum_channels = [ch for ch in range(16) if ch != 9]
+    auto_fallback_pool = [ch for ch in non_drum_channels if ch not in explicit_channels] or non_drum_channels
+    auto_track_index = 0
+    for track in melodic_tracks:
         if track.midi_channel is not None:
-            channel = track.midi_channel
+            channel = int(track.midi_channel)
         else:
-            channel = melodic_track_index % 15
-            if channel >= 9:
-                channel += 1
+            free_channel = next((ch for ch in non_drum_channels if ch not in used_auto_channels), None)
+            if free_channel is not None:
+                channel = free_channel
+                used_auto_channels.add(channel)
+            else:
+                channel = auto_fallback_pool[auto_track_index % len(auto_fallback_pool)]
+            auto_track_index += 1
         mt = mido.MidiTrack()
         mt.append(mido.MetaMessage("track_name", name=track.name, time=0))
         events = []
@@ -138,7 +145,6 @@ def export_midi(project: Project, output_path: Path) -> Path:
             last = absolute
         mt.append(mido.MetaMessage("end_of_track", time=0))
         mid.tracks.append(mt)
-        melodic_track_index += 1
     # Modern DAWs commonly use UTF-8 lyric events for CJK projects. Mido defaults to
     # latin-1, so scope the charset override to encoding this file.
     with meta_charset("utf-8"):
@@ -147,9 +153,10 @@ def export_midi(project: Project, output_path: Path) -> Path:
 
 
 def _lrc_time(seconds: float) -> str:
-    minutes = int(seconds // 60)
-    sec = seconds - minutes * 60
-    return f"[{minutes:02d}:{sec:05.2f}]"
+    total_centiseconds = max(0, int(round(max(0.0, float(seconds)) * 100.0)))
+    minutes, rem_cs = divmod(total_centiseconds, 6000)
+    whole_seconds, cs = divmod(rem_cs, 100)
+    return f"[{minutes:02d}:{whole_seconds:02d}.{cs:02d}]"
 
 
 def export_lrc(project: Project, output_path: Path) -> Path:
@@ -160,11 +167,15 @@ def export_lrc(project: Project, output_path: Path) -> Path:
         "[al:BDF Studio Project]",
         "[by:BDF Studio]",
     ]
-    for track in project.vocal_tracks():
+    timed_lyrics: list[tuple[int, int, int, str, str]] = []
+    for track_index, track in enumerate(project.vocal_tracks()):
         for note in track.active_vocal_notes():
             lyric = note.lyric.strip()
             if not lyric or lyric == "-":
                 continue
-            lines.append(_lrc_time(project.ticks_to_seconds(note.start_ticks)) + lyric)
+            timed_lyrics.append((int(note.start_ticks), track_index, int(note.pitch), str(note.id), lyric))
+    timed_lyrics.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+    for start_ticks, _track_index, _pitch, _note_id, lyric in timed_lyrics:
+        lines.append(_lrc_time(project.ticks_to_seconds(start_ticks)) + lyric)
     output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return output_path

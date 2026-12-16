@@ -771,6 +771,44 @@ export default function ArrangementView(props: Props) {
 
   useEffect(() => () => closeAudioContextRef(audioContextRef), [])
 
+  const activeWindowDragCleanupsRef = useRef<Set<() => void>>(new Set())
+  useEffect(() => () => {
+    for (const cleanup of Array.from(activeWindowDragCleanupsRef.current)) cleanup()
+  }, [])
+
+  function registerWindowPointerDrag(
+    onMove: (native: PointerEvent) => void,
+    onCommit: (native: PointerEvent) => void,
+    onCancel?: () => void,
+  ) {
+    let settled = false
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', handleCancel)
+      window.removeEventListener('blur', handleCancel)
+      activeWindowDragCleanupsRef.current.delete(forceCancel)
+    }
+    const onUp = (native: PointerEvent) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      onCommit(native)
+    }
+    const handleCancel = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      onCancel?.()
+    }
+    const forceCancel = handleCancel
+    activeWindowDragCleanupsRef.current.add(forceCancel)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', handleCancel)
+    window.addEventListener('blur', handleCancel)
+  }
+
   useEffect(() => {
     const onLoopShortcut = (event: KeyboardEvent) => {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
@@ -882,6 +920,7 @@ export default function ArrangementView(props: Props) {
         if (!clip) return
         event.preventDefault()
         event.stopPropagation()
+        event.stopImmediatePropagation()
         const visibleSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks || 0)
         insertWarpMarkerAtPlayhead(clipEditorTarget, clip, visibleSeconds)
         return
@@ -894,6 +933,7 @@ export default function ArrangementView(props: Props) {
       if (!clip) return
       event.preventDefault()
       event.stopPropagation()
+      event.stopImmediatePropagation()
       const visibleSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks || 0)
       deleteSelectedWarpMarkers(clipEditorTarget, clip, visibleSeconds)
     }
@@ -906,6 +946,7 @@ export default function ArrangementView(props: Props) {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const targetElement = event.target as HTMLElement | null
       if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+      if (clipEditorTarget && warpMarkerSelection && warpMarkerSelection.clipId === clipEditorTarget.clipId && warpMarkerSelection.ids.length) return
       if (!matchesShortcut(event, 'arrangement.delete') || !rangeSelection || !arrangementHoverRef.current) return
       event.preventDefault()
       event.stopPropagation()
@@ -913,7 +954,7 @@ export default function ArrangementView(props: Props) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [rangeSelection, props.project])
+  }, [rangeSelection, props.project, clipEditorTarget, warpMarkerSelection])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -3454,7 +3495,8 @@ export default function ArrangementView(props: Props) {
     const populatedTypes = [audioClipboard.length, midiClipboard.length, vocalClipboard.length, wholeVocalClipboard ? 1 : 0].filter(Boolean).length
     for (const item of audioClipboard) {
       const sourceTrack = props.project.tracks.find(track => track.id === item.trackId)
-      const targetTrack = sourceTrack || menuTrack
+      const singleAudioClipboard = populatedTypes === 1 && audioClipboard.length === 1
+      const targetTrack = singleAudioClipboard ? menuTrack : (sourceTrack || menuTrack)
       if (!targetTrack || (targetTrack.type !== 'audio' && targetTrack.type !== 'accompaniment')) return t('audio paste target must be an audio or accompaniment track')
     }
     for (const item of midiClipboard) {
@@ -3575,7 +3617,8 @@ export default function ArrangementView(props: Props) {
 
       const audioItems = audioClipboard.map(item => {
         const sourceTrack = props.project.tracks.find(track => track.id === item.trackId)
-        const targetTrack = sourceTrack || menuTrack
+        const singleAudioClipboard = populatedTypes === 1 && audioClipboard.length === 1
+        const targetTrack = singleAudioClipboard ? menuTrack : (sourceTrack || menuTrack)
         if (!targetTrack || (targetTrack.type !== 'audio' && targetTrack.type !== 'accompaniment')) {
           throw new Error(t('audio paste target must be an audio or accompaniment track'))
         }
@@ -3891,8 +3934,44 @@ export default function ArrangementView(props: Props) {
           for (const later of track.clips) {
             if (later.start_ticks >= interval.end) later.start_ticks = Math.max(0, later.start_ticks - ripple)
           }
+          for (const midiClip of track.midi_clips || []) {
+            if (midiClip.start_ticks >= interval.end) midiClip.start_ticks = Math.max(0, midiClip.start_ticks - ripple)
+          }
           for (const note of track.notes) {
             if (note.start_ticks >= interval.end) note.start_ticks = Math.max(0, note.start_ticks - ripple)
+          }
+          for (const vocalClip of track.vocal_clips || []) {
+            const clipStart = vocalClip.start_ticks
+            const clipEnd = clipStart + vocalClip.duration_ticks
+            if (clipStart >= interval.end) {
+              vocalClip.start_ticks = Math.max(0, clipStart - ripple)
+            } else if (clipEnd > interval.end) {
+              if (clipStart >= interval.start) {
+                vocalClip.start_ticks = interval.start
+                vocalClip.duration_ticks = Math.max(1, clipEnd - interval.end)
+              } else {
+                vocalClip.duration_ticks = Math.max(1, vocalClip.duration_ticks - ripple)
+              }
+            }
+            const members = track.notes.filter(note => note.clip_id === vocalClip.id)
+            if (members.length) {
+              const minNoteStart = Math.min(...members.map(note => note.start_ticks))
+              const maxNoteEnd = Math.max(...members.map(note => note.start_ticks + note.duration_ticks))
+              if (minNoteStart < vocalClip.start_ticks) {
+                vocalClip.duration_ticks += vocalClip.start_ticks - minNoteStart
+                vocalClip.start_ticks = minNoteStart
+              }
+              if (maxNoteEnd > vocalClip.start_ticks + vocalClip.duration_ticks) {
+                vocalClip.duration_ticks = Math.max(1, maxNoteEnd - vocalClip.start_ticks)
+              }
+            }
+            for (const lane of Object.values(vocalClip.automation || {})) {
+              if (!Array.isArray(lane)) continue
+              for (const point of lane) {
+                if (point.ticks >= interval.end) point.ticks = Math.max(0, point.ticks - ripple)
+              }
+              lane.sort((a, b) => a.ticks - b.ticks)
+            }
           }
           for (const breath of track.breaths) {
             if (breath.start_ticks >= interval.end) breath.start_ticks = Math.max(0, breath.start_ticks - ripple)
@@ -3904,6 +3983,8 @@ export default function ArrangementView(props: Props) {
             lane.sort((a, b) => a.ticks - b.ticks)
           }
           track.clips.sort((a, b) => a.start_ticks - b.start_ticks)
+          if (track.midi_clips) track.midi_clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+          if (track.vocal_clips) track.vocal_clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
           track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
         }
       }
@@ -4124,12 +4205,7 @@ export default function ArrangementView(props: Props) {
         updateClipEditorView(clip, totalSeconds, initial.start - (dx / Math.max(1, element.clientWidth)) * initial.span, initial.zoom)
       }
     }
-    const up = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up, { once: true })
+    registerWindowPointerDrag(move, () => {})
   }
 
   function beginClipEditorMiddlePan(event: React.PointerEvent, clip: AudioClip, totalSeconds: number) {
@@ -4140,12 +4216,7 @@ export default function ArrangementView(props: Props) {
     const initial = clipEditorBounds(clip, totalSeconds)
     const initialX = event.clientX
     const move = (native: PointerEvent) => updateClipEditorView(clip, totalSeconds, initial.start - ((native.clientX - initialX) / Math.max(1, element.clientWidth)) * initial.span, initial.zoom)
-    const up = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up, { once: true })
+    registerWindowPointerDrag(move, () => {})
   }
 
   function outputCropOffsetTicks(clip: AudioClip): number {
@@ -4454,9 +4525,7 @@ export default function ArrangementView(props: Props) {
       setWarpDragPreview({ clipId: clip.id, markerId: marker.id, targetSeconds: latest, targets: latestTargets })
     }
     const move = (native: PointerEvent) => update(native.clientX, native)
-    const up = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
+    const commit = () => {
       const initialTarget = singleMarkerSlide ? (clip.warp_slide_seconds || 0) : marker.target_seconds
       if (!dragging || Math.abs(latest - initialTarget) < 0.001) {
         setWarpDragPreview(null)
@@ -4473,8 +4542,7 @@ export default function ArrangementView(props: Props) {
       if (endIsImplicit && marker.id !== endMarkerId && latestTargets?.[endMarkerId] === undefined) next = withNaturalWarpEnd(next, inputSeconds)
       void applyWarp(targetItem, { markers: warpPayloadPreservingOutsideMarkers(clip, visibleSeconds, next) }, 'warp_render')
     }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up, { once: true })
+    registerWindowPointerDrag(move, commit, () => setWarpDragPreview(null))
   }
 
   function removeWarpMarker(targetItem: { trackId: string; clipId: string }, clip: AudioClip, marker: WarpMarker, visibleSeconds: number) {
@@ -4541,14 +4609,16 @@ export default function ArrangementView(props: Props) {
       dragging = true
       applyAt(native.clientX)
     }
-    const up = (native: PointerEvent) => {
-      if (dragging) applyAt(native.clientX)
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-      props.endTransaction()
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up, { once: true })
+    registerWindowPointerDrag(
+      move,
+      native => {
+        if (dragging) applyAt(native.clientX)
+        props.endTransaction()
+      },
+      () => {
+        props.endTransaction()
+      },
+    )
   }
 
   async function extractStemFromClip(targetItem: { trackId: string; clipId: string }, clip: AudioClip) {

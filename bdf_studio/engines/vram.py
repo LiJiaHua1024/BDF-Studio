@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import shutil
@@ -17,14 +18,51 @@ from bdf_studio.core.platform_utils import (
     acquire_file_lock,
     env_get,
     find_nvidia_smi,
+    is_windows,
     release_file_lock,
 )
+from bdf_studio.engines.processes import JobCancelled
 
 logger = logging.getLogger(__name__)
 
 
-def _acquire_file_lock(handle) -> None:
-    acquire_file_lock(handle)
+def _acquire_file_lock(handle, cancel_check: Callable[[], bool] | None = None) -> None:
+    if cancel_check is None:
+        acquire_file_lock(handle)
+        return
+    if cancel_check():
+        raise JobCancelled("VRAM lock reservation cancelled")
+    try:
+        if os.fstat(handle.fileno()).st_size == 0:
+            handle.write(b"\0")
+            handle.flush()
+    except OSError:
+        pass
+    if is_windows():
+        import msvcrt
+
+        while True:
+            if cancel_check():
+                raise JobCancelled("VRAM lock reservation cancelled")
+            try:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:
+                time.sleep(0.05)
+    else:
+        import fcntl
+
+        while True:
+            if cancel_check():
+                raise JobCancelled("VRAM lock reservation cancelled")
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                    raise
+                time.sleep(0.05)
 
 
 def _release_file_lock(handle) -> None:
@@ -199,6 +237,7 @@ class VRAMManager:
         *,
         already_resident_gb: float = 0.0,
         preferred_gb: float | None = None,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> Iterator[VRAMReservation]:
         """Reserve the GPU stage locally and across cooperating OpenACE processes.
 
@@ -210,6 +249,8 @@ class VRAMManager:
             raise RuntimeError(
                 f"{engine} requires {estimated_gb:.1f}GB, above configured {self.budget_gb:.1f}GB budget"
             )
+        if cancel_check is not None and cancel_check():
+            raise JobCancelled(f"VRAM reservation cancelled for {engine}")
         resident = max(0.0, float(already_resident_gb or 0.0))
         effective_need_gb = max(0.0, float(estimated_gb) - resident)
         capped_preferred = (
@@ -219,6 +260,8 @@ class VRAMManager:
         )
         effective_preferred_gb = max(effective_need_gb, max(0.0, capped_preferred - resident))
         while True:
+            if cancel_check is not None and cancel_check():
+                raise JobCancelled(f"VRAM reservation cancelled for {engine}")
             with self._lock:
                 if self._active is None:
                     reservation = VRAMReservation(engine=engine, estimated_gb=estimated_gb, device="cuda", acquired_at=time.time())
@@ -226,17 +269,19 @@ class VRAMManager:
                     break
             time.sleep(0.05)
 
-        lock_path = Path(env_get("BDF_STUDIO_VRAM_LOCK_PATH", Path(tempfile.gettempdir()) / "bdf-studio-vram.lock"))
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
         handle = None
         try:
+            if cancel_check is not None and cancel_check():
+                raise JobCancelled(f"VRAM reservation cancelled for {engine}")
+            lock_path = Path(env_get("BDF_STUDIO_VRAM_LOCK_PATH", Path(tempfile.gettempdir()) / "bdf-studio-vram.lock"))
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
             self.evict_other_engines(keep_family=engine)
             # Resolve the availability backend before entering the cross-process lock:
             # importing torch for the first time can take seconds, and doing that while
             # holding the lock needlessly serializes unrelated cooperating processes.
             self.available_gb()
             handle = lock_path.open("a+b")
-            _acquire_file_lock(handle)
+            _acquire_file_lock(handle, cancel_check=cancel_check)
             avail = self.available_gb()
             auto_release = str(env_get("BDF_STUDIO_AUTO_RELEASE_FLASH_VRAM", "1") or "1").strip().lower() not in {
                 "0", "false", "no", "off",
@@ -269,6 +314,8 @@ class VRAMManager:
                         deadline = time.monotonic() + 5.0
                         avail = self.available_gb()
                         while target_gb > avail + 0.25 and time.monotonic() < deadline:
+                            if cancel_check is not None and cancel_check():
+                                raise JobCancelled(f"VRAM reservation cancelled for {engine}")
                             time.sleep(0.25)
                             avail = self.available_gb()
                 if effective_need_gb > avail + 0.25:
@@ -292,8 +339,13 @@ class VRAMManager:
             yield reservation
         finally:
             if handle is not None:
-                _release_file_lock(handle)
-                handle.close()
+                try:
+                    _release_file_lock(handle)
+                finally:
+                    try:
+                        handle.close()
+                    except Exception:
+                        pass
             with self._lock:
                 self._last_engine = self._active.engine if self._active else engine
                 self._active = None
@@ -316,11 +368,13 @@ class VRAMManager:
     def status(self) -> dict[str, object]:
         with self._lock:
             hooks = sorted(self._eviction_hooks.keys())
+            active_engine = self._active.engine if self._active is not None else None
+            last_engine = self._last_engine
         return {
             "budget_gb": self.budget_gb,
             "available_gb": self.available_gb(),
-            "active": self._active.engine if self._active else None,
-            "last_engine": self._last_engine,
+            "active": active_engine,
+            "last_engine": last_engine,
             "resident_hooks": hooks,
         }
 

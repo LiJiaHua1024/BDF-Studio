@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bdf_studio.core.models import Project
+from bdf_studio.core.platform_utils import atomic_replace
 from bdf_studio.core.video import validate_video_track
 from bdf_studio.exporters.master import export_master_wav
 
@@ -53,10 +54,16 @@ def _resolve(path_value: str) -> Path:
 
 def probe_video_export_source(path: Path) -> dict:
     cmd = ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)]
-    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"ffprobe invocation failed for export video source: {exc}") from exc
     if result.returncode != 0:
         raise RuntimeError(f"ffprobe failed for export video source: {(result.stderr or result.stdout)[-500:]}")
-    payload = json.loads(result.stdout or "{}")
+    try:
+        payload = json.loads(result.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("ffprobe returned invalid JSON for export video source") from exc
     streams = payload.get("streams") or []
     video = next((item for item in streams if item.get("codec_type") == "video"), None)
     if video is None:
@@ -351,10 +358,15 @@ def export_project_video(
         ])
         if settings.file_type in {"mp4", "mov"}:
             cmd.extend(["-movflags", "+faststart"])
-        cmd.append(str(output_path))
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        staged = tempdir / f"export.{settings.file_type}"
+        cmd.append(str(staged))
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError(f"ffmpeg Export Video invocation failed: {exc}") from exc
         if result.returncode != 0:
             raise RuntimeError(f"ffmpeg Export Video failed:\n{(result.stderr or result.stdout)[-1600:]}")
-    if not output_path.exists() or output_path.stat().st_size < 100:
-        raise RuntimeError("ffmpeg produced no valid Export Video output")
+        if not staged.exists() or staged.stat().st_size < 100:
+            raise RuntimeError("ffmpeg produced no valid Export Video output")
+        atomic_replace(staged, output_path)
     return output_path

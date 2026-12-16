@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Check, ChevronDown } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useDismissibleLayer } from '../../hooks/useDismissibleLayer'
+import { isImeComposing } from '../../shortcuts'
 
 export interface DawSelectOption {
   value: string
@@ -35,6 +36,10 @@ export function DawSelect(props: DawSelectProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const selectRef = useRef<HTMLSelectElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const optionsRef = useRef(props.options)
+  optionsRef.current = props.options
+  const valueRef = useRef(props.value)
+  valueRef.current = props.value
 
   const selectedOption = props.options.find(opt => opt.value === props.value)
   const displayLabel = selectedOption?.label ?? props.placeholder ?? props.value
@@ -62,14 +67,30 @@ export function DawSelect(props: DawSelectProps) {
 
   useEffect(() => {
     if (!open) return
-    const activeIdx = props.options.findIndex(opt => opt.value === props.value && !opt.disabled)
-    setHighlightIndex(activeIdx >= 0 ? activeIdx : 0)
-  }, [open, props.options, props.value])
+    const opts = optionsRef.current
+    const activeIdx = opts.findIndex(opt => opt.value === valueRef.current && !opt.disabled)
+    if (activeIdx >= 0) {
+      setHighlightIndex(activeIdx)
+      return
+    }
+    setHighlightIndex(opts.findIndex(opt => !opt.disabled))
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    setHighlightIndex(curr => {
+      if (!props.options.length) return -1
+      if (curr >= 0 && curr < props.options.length && !props.options[curr].disabled) return curr
+      const activeIdx = props.options.findIndex(opt => opt.value === valueRef.current && !opt.disabled)
+      if (activeIdx >= 0) return activeIdx
+      return props.options.findIndex(opt => !opt.disabled)
+    })
+  }, [open, props.options.length])
 
   useDismissibleLayer(open, reason => {
     setOpen(false)
     if (reason === 'escape') selectRef.current?.focus()
-  }, [wrapRef, menuRef])
+  }, [wrapRef, menuRef], { ignoreSelectors: [] })
 
   function chooseOption(option: DawSelectOption) {
     if (option.disabled) return
@@ -78,10 +99,24 @@ export function DawSelect(props: DawSelectProps) {
   }
 
   function onSelectKeyDown(event: React.KeyboardEvent<HTMLSelectElement>) {
-    if (props.disabled) return
-    if (event.key === ' ' || event.key === 'Enter' || (event.altKey && event.key === 'ArrowDown')) {
+    if (props.disabled || isImeComposing(event.nativeEvent)) return
+    if (event.altKey && event.key === 'ArrowDown') {
       event.preventDefault()
       setOpen(prev => !prev)
+      return
+    }
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault()
+      if (!open) {
+        setOpen(true)
+        return
+      }
+      const highlighted = highlightIndex >= 0 ? props.options[highlightIndex] : undefined
+      if (highlighted && !highlighted.disabled) {
+        chooseOption(highlighted)
+      } else {
+        setOpen(false)
+      }
       return
     }
     if (open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -90,12 +125,29 @@ export function DawSelect(props: DawSelectProps) {
       setHighlightIndex(curr => {
         const len = props.options.length
         if (!len) return -1
+        const start = curr >= 0 && curr < len ? curr : (delta > 0 ? -1 : 0)
         for (let step = 1; step <= len; step++) {
-          const next = (curr + delta * step + len) % len
+          const next = (start + delta * step + len) % len
           if (!props.options[next].disabled) return next
         }
         return curr
       })
+      return
+    }
+    if (open && event.key === 'Home') {
+      event.preventDefault()
+      const first = props.options.findIndex(opt => !opt.disabled)
+      if (first >= 0) setHighlightIndex(first)
+      return
+    }
+    if (open && event.key === 'End') {
+      event.preventDefault()
+      for (let idx = props.options.length - 1; idx >= 0; idx--) {
+        if (!props.options[idx].disabled) {
+          setHighlightIndex(idx)
+          break
+        }
+      }
     }
   }
 

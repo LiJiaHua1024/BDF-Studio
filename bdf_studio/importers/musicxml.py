@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import copy
+import math
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from bdf_studio.core.models import (
     PPQ,
@@ -20,6 +21,12 @@ from bdf_studio.core.models import (
 )
 
 _STEP_SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+MAX_MXL_MEMBERS = 256
+MAX_MXL_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+MAX_MXL_CONTAINER_BYTES = 1 * 1024 * 1024
+MAX_XML_FILE_BYTES = 64 * 1024 * 1024
+MAX_MUSICXML_DURATION_UNITS = 10_000_000
+MAX_MUSICXML_SCORE_TICKS = 100_000_000
 
 
 def _local(tag: str) -> str:
@@ -43,10 +50,15 @@ def _text(element: ET.Element | None, name: str, default: str = "") -> str:
 
 def _int_text(element: ET.Element | None, name: str, default: int = 0) -> int:
     value = _text(element, name)
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
+    if not value:
         return default
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"MusicXML {name} must be numeric: {value!r}") from exc
+    if not math.isfinite(parsed) or abs(parsed) > MAX_MUSICXML_DURATION_UNITS:
+        raise ValueError(f"MusicXML {name} value is out of range or non-finite: {value!r}")
+    return int(parsed)
 
 
 @dataclass
@@ -67,14 +79,54 @@ class _RawMusicNote:
         return self.start_ticks + self.duration_ticks
 
 
+def _validate_archive_member_name(name: str) -> str:
+    text = str(name or "").replace("\\", "/").strip()
+    if not text or "\x00" in text or text.startswith("/") or (len(text) >= 2 and text[1] == ":"):
+        raise ValueError(f"unsafe compressed MusicXML member path: {name!r}")
+    parts = PurePosixPath(text).parts
+    if not parts or any(part in {"", ".", ".."} for part in parts):
+        raise ValueError(f"unsafe compressed MusicXML member path: {name!r}")
+    return text
+
+
+def _read_bounded_member(archive: zipfile.ZipFile, member_name: str, max_bytes: int) -> bytes:
+    safe_name = _validate_archive_member_name(member_name)
+    info = archive.getinfo(safe_name)
+    if info.file_size < 0 or info.file_size > max_bytes:
+        raise ValueError(f"compressed MusicXML member {safe_name!r} exceeds size limit")
+    chunks: list[bytes] = []
+    read_total = 0
+    with archive.open(info, "r") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            read_total += len(chunk)
+            if read_total > max_bytes:
+                raise ValueError(f"compressed MusicXML member {safe_name!r} exceeds uncompressed size limit")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def _root_from_musicxml(path: Path) -> ET.Element:
     suffix = path.suffix.lower()
     try:
         if suffix == ".mxl":
             with zipfile.ZipFile(path) as archive:
+                infos = archive.infolist()
+                if len(infos) > MAX_MXL_MEMBERS:
+                    raise ValueError(f"compressed MusicXML archive exceeds member count limit ({MAX_MXL_MEMBERS})")
+                declared_total = 0
+                for info in infos:
+                    _validate_archive_member_name(info.filename)
+                    if info.file_size < 0:
+                        raise ValueError("compressed MusicXML archive contains negative member size")
+                    declared_total += int(info.file_size)
+                    if declared_total > MAX_MXL_UNCOMPRESSED_BYTES:
+                        raise ValueError("compressed MusicXML archive exceeds uncompressed size limit")
                 rootfile = ""
                 try:
-                    container = ET.fromstring(archive.read("META-INF/container.xml"))
+                    container = ET.fromstring(_read_bounded_member(archive, "META-INF/container.xml", MAX_MXL_CONTAINER_BYTES))
                     for element in container.iter():
                         if _local(element.tag) == "rootfile":
                             rootfile = element.attrib.get("full-path", "")
@@ -85,11 +137,14 @@ def _root_from_musicxml(path: Path) -> ET.Element:
                     rootfile = next((name for name in archive.namelist() if name.lower().endswith((".musicxml", ".xml"))), "")
                 if not rootfile:
                     raise RuntimeError("compressed MusicXML archive contains no score XML rootfile")
+                safe_rootfile = _validate_archive_member_name(rootfile)
                 try:
-                    root_xml = archive.read(rootfile)
+                    root_xml = _read_bounded_member(archive, safe_rootfile, MAX_MXL_UNCOMPRESSED_BYTES)
                 except KeyError as exc:
                     raise RuntimeError(f"compressed MusicXML rootfile is missing from archive: {rootfile}") from exc
                 return ET.fromstring(root_xml)
+        if path.stat().st_size > MAX_XML_FILE_BYTES:
+            raise ValueError("MusicXML document exceeds maximum supported size")
         return ET.parse(path).getroot()
     except zipfile.BadZipFile as exc:
         raise RuntimeError("invalid compressed MusicXML archive") from exc
@@ -113,8 +168,10 @@ def _pitch_value(note: ET.Element) -> int:
     alter_text = _text(pitch, "alter", "0") or "0"
     try:
         alter_value = float(alter_text)
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         raise RuntimeError(f"unsupported MusicXML pitch alter: {alter_text}") from exc
+    if not math.isfinite(alter_value):
+        raise ValueError(f"MusicXML pitch alter must be finite: {alter_text!r}")
     if not alter_value.is_integer():
         raise RuntimeError("microtonal MusicXML pitch alterations are not supported yet")
     alter = int(alter_value)
@@ -179,52 +236,58 @@ def _timewise_to_partwise(root: ET.Element) -> ET.Element:
 
 
 def _duration_ticks(note_or_direction: ET.Element, divisions: int) -> int:
+    if divisions <= 0 or divisions > MAX_MUSICXML_DURATION_UNITS:
+        raise ValueError(f"MusicXML divisions out of supported range: {divisions}")
     units = _int_text(note_or_direction, "duration", 0)
     if units <= 0:
         raise RuntimeError("MusicXML note/backup/forward is missing a positive duration")
-    return max(1, int(round(units * PPQ / max(1, divisions))))
+    if units > MAX_MUSICXML_DURATION_UNITS:
+        raise ValueError(f"MusicXML duration out of supported range: {units}")
+    ticks = max(1, int(round(units * PPQ / max(1, divisions))))
+    if ticks > MAX_MUSICXML_SCORE_TICKS:
+        raise ValueError(f"MusicXML duration ticks out of supported range: {ticks}")
+    return ticks
 
 
 def _merge_ties(events: list[_RawMusicNote]) -> list[_RawMusicNote]:
-    ordered = sorted(events, key=lambda event: (event.start_ticks, event.order))
+    buckets: dict[tuple[str, str, int], list[_RawMusicNote]] = {}
+    for event in events:
+        buckets.setdefault((event.voice, event.staff, event.pitch), []).append(event)
+
     output: list[_RawMusicNote] = []
-    active: dict[tuple[str, str, int], _RawMusicNote] = {}
-
-    def flush_finished(before_start: int | None = None) -> None:
-        for key, event in list(active.items()):
-            if before_start is None or event.end_ticks <= before_start:
-                output.append(event)
-                active.pop(key, None)
-
-    for event in ordered:
-        key = (event.voice, event.staff, event.pitch)
-        prior = active.get(key)
-        if event.tie_stop and prior is not None and prior.end_ticks == event.start_ticks:
-            merged_texts = {**event.lyric_texts, **prior.lyric_texts}
-            merged = _RawMusicNote(
-                start_ticks=prior.start_ticks,
-                duration_ticks=event.end_ticks - prior.start_ticks,
-                pitch=prior.pitch,
-                lyric=prior.lyric or event.lyric,
-                voice=prior.voice,
-                staff=prior.staff,
-                lyric_texts=merged_texts,
-                order=prior.order,
-                tie_start=event.tie_start,
-                tie_stop=False,
-            )
+    for bucket in buckets.values():
+        ordered = sorted(bucket, key=lambda event: (event.start_ticks, not event.tie_stop, event.order))
+        open_by_end: dict[int, list[_RawMusicNote]] = {}
+        for event in ordered:
+            queue = open_by_end.get(event.start_ticks)
+            if event.tie_stop and queue:
+                prior = queue.pop(0)
+                if not queue:
+                    open_by_end.pop(event.start_ticks, None)
+                merged_texts = {**event.lyric_texts, **prior.lyric_texts}
+                merged = _RawMusicNote(
+                    start_ticks=prior.start_ticks,
+                    duration_ticks=event.end_ticks - prior.start_ticks,
+                    pitch=prior.pitch,
+                    lyric=prior.lyric or event.lyric,
+                    voice=prior.voice,
+                    staff=prior.staff,
+                    lyric_texts=merged_texts,
+                    order=prior.order,
+                    tie_start=event.tie_start,
+                    tie_stop=False,
+                )
+                if event.tie_start:
+                    open_by_end.setdefault(merged.end_ticks, []).append(merged)
+                else:
+                    output.append(merged)
+                continue
             if event.tie_start:
-                active[key] = merged
+                open_by_end.setdefault(event.end_ticks, []).append(event)
             else:
-                output.append(merged)
-                active.pop(key, None)
-            continue
-        flush_finished(event.start_ticks)
-        if event.tie_start:
-            active[key] = event
-        else:
-            output.append(event)
-    flush_finished(None)
+                output.append(event)
+        for pending in open_by_end.values():
+            output.extend(pending)
     return sorted(output, key=lambda event: (event.start_ticks, event.pitch, event.order))
 
 
@@ -298,6 +361,33 @@ def _materialize_grace_notes(
     return count, 0
 
 
+def _parse_musicxml_time(time_element: ET.Element) -> tuple[int, int] | None:
+    beats_nodes = _children(time_element, "beats")
+    type_nodes = _children(time_element, "beat-type")
+    if not beats_nodes and not type_nodes:
+        return None
+    if not beats_nodes or not type_nodes:
+        raise RuntimeError("compound or mixed MusicXML time signatures are not supported yet")
+    pairs: list[tuple[int, int]] = []
+    for index, beats_node in enumerate(beats_nodes):
+        raw_beats = (beats_node.text or "").strip()
+        type_node = type_nodes[index] if index < len(type_nodes) else type_nodes[-1]
+        raw_type = (type_node.text or "").strip()
+        try:
+            parts = [int(part.strip()) for part in raw_beats.split("+")]
+            beat_type = int(raw_type)
+        except ValueError as exc:
+            raise RuntimeError("compound or mixed MusicXML time signatures are not supported yet") from exc
+        if not parts or any(part <= 0 for part in parts) or beat_type <= 0 or beat_type > 32 or (beat_type & (beat_type - 1)) != 0:
+            raise RuntimeError("compound or mixed MusicXML time signatures are not supported yet")
+        pairs.append((sum(parts), beat_type))
+    common_den = max(den for _num, den in pairs)
+    total_num = sum(num * (common_den // den) for num, den in pairs)
+    if not 1 <= total_num <= 32:
+        raise RuntimeError("compound or mixed MusicXML time signatures are not supported yet")
+    return total_num, common_den
+
+
 def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", lyric_verse: str | int | None = None) -> Project:
     """Import uncompressed/compressed partwise or timewise MusicXML notation data.
 
@@ -366,35 +456,43 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
         events: list[_RawMusicNote] = []
         pending_graces: list[_RawMusicNote] = []
 
-        for measure in _children(part, "measure"):
+        for measure_index, measure in enumerate(_children(part, "measure")):
             measure_number = measure.attrib.get("number", "")
             try:
                 measure_bar = max(0, int(measure_number) - 1)
             except (TypeError, ValueError):
-                measure_bar = 0
+                measure_bar = measure_index
             for element in list(measure):
                 kind = _local(element.tag)
                 if kind == "attributes":
-                    new_divisions = _int_text(element, "divisions", 0)
-                    if new_divisions > 0:
+                    if _child(element, "divisions") is not None:
+                        new_divisions = _int_text(element, "divisions", 0)
+                        if new_divisions <= 0:
+                            raise ValueError(f"MusicXML divisions must be positive, got {new_divisions}")
                         divisions = new_divisions
                     for time_element in _children(element, "time"):
-                        beats_text = _text(time_element, "beats")
-                        beat_type_text = _text(time_element, "beat-type")
+                        parsed_time = _parse_musicxml_time(time_element)
+                        if parsed_time is not None:
+                            signatures[measure_bar] = parsed_time
+                elif kind == "sound":
+                    if element.attrib.get("tempo"):
                         try:
-                            beats = int(beats_text)
-                            beat_type = int(beat_type_text)
-                        except ValueError as exc:
-                            raise RuntimeError("compound or mixed MusicXML time signatures are not supported yet") from exc
-                        if beats > 0 and beat_type > 0:
-                            signatures[measure_bar] = (beats, beat_type)
+                            tempo = float(element.attrib["tempo"])
+                        except (ValueError, OverflowError):
+                            tempo = float("nan")
+                        if not math.isfinite(tempo):
+                            raise ValueError("MusicXML sound tempo must be finite")
+                        if 1 <= tempo <= 360:
+                            tempos[cursor] = round(tempo, 6)
                 elif kind == "direction":
                     for descendant in element.iter():
                         if _local(descendant.tag) == "sound" and descendant.attrib.get("tempo"):
                             try:
                                 tempo = float(descendant.attrib["tempo"])
-                            except ValueError:
-                                continue
+                            except (ValueError, OverflowError):
+                                tempo = float("nan")
+                            if not math.isfinite(tempo):
+                                raise ValueError("MusicXML sound tempo must be finite")
                             if 1 <= tempo <= 360:
                                 tempos[cursor] = round(tempo, 6)
                 elif kind == "note":
@@ -424,10 +522,17 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                     if not chord_tone:
                         last_note_start = cursor
                         cursor += duration
+                        if cursor > MAX_MUSICXML_SCORE_TICKS:
+                            raise ValueError("MusicXML score timeline exceeds supported tick range")
                     if _child(element, "rest") is not None:
                         continue
                     pitch = _pitch_value(element)
-                    tie_types = {tie.attrib.get("type", "") for tie in _children(element, "tie")}
+                    tie_types = {tie.attrib.get("type", "").strip().lower() for tie in _children(element, "tie")}
+                    for notations in _children(element, "notations"):
+                        for tied in _children(notations, "tied"):
+                            tied_type = tied.attrib.get("type", "").strip().lower()
+                            if tied_type:
+                                tie_types.add(tied_type)
                     texts = _lyric_texts(element)
                     first_verse = sorted(texts, key=_verse_sort_key)[0] if texts else ""
                     events.append(_RawMusicNote(
@@ -454,6 +559,8 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                         cursor -= duration
                     else:
                         cursor += duration
+                        if cursor > MAX_MUSICXML_SCORE_TICKS:
+                            raise ValueError("MusicXML score timeline exceeds supported tick range")
                     last_note_start = cursor
 
         imported, dropped = _materialize_grace_notes(pending_graces, events, cursor, grace_target_ticks, grace_cluster_cap_ticks)
@@ -510,13 +617,15 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
         project.tempo_map = [TempoPoint(ticks=ticks, bpm=bpm, curve="step") for ticks, bpm in ordered]
         project.bpm = project.tempo_map[0].bpm
     if signatures:
-        first_bar = min(signatures)
-        first = signatures[first_bar]
-        project.time_signature = TimeSignature(numerator=first[0], denominator=first[1])
+        if 0 in signatures:
+            first = signatures[0]
+            project.time_signature = TimeSignature(numerator=first[0], denominator=first[1])
+        else:
+            project.time_signature = TimeSignature(numerator=4, denominator=4)
         project.signature_map = [
             TimeSignaturePoint(bar=bar, numerator=value[0], denominator=value[1])
             for bar, value in sorted(signatures.items())
-            if bar > first_bar
+            if bar > 0
         ]
 
     if not project.tracks:
