@@ -2417,6 +2417,19 @@ def merge_atomic_video_composer_state(current: Project, incoming: Project) -> Pr
     return incoming
 
 
+def _envelope_signature(points: list[Any]) -> list[tuple[int, float, str, bool | None, float | None]]:
+    return [
+        (
+            int(p.ticks),
+            float(p.value),
+            str(p.curve),
+            getattr(p, "voiced", None),
+            getattr(p, "absolute_pitch", None),
+        )
+        for p in points
+    ]
+
+
 def _merge_track_level_vocal_automation_for_put(current: Project | None, incoming: Project) -> None:
     """Propagate edited track-level vocal automation into durable clip lanes on PUT."""
     current_tracks = {track.id: track for track in (current.tracks if current is not None else [])}
@@ -2425,24 +2438,35 @@ def _merge_track_level_vocal_automation_for_put(current: Project | None, incomin
             continue
         cur_track = current_tracks.get(track.id)
         cur_clips = {clip.id: clip for clip in (cur_track.vocal_clips if cur_track is not None else [])}
+        any_track_lane_edited = False
         for lane in CLIP_VOCAL_CONTROL_LANES:
             incoming_track_pts = list(getattr(track.automation, lane) or [])
             if not incoming_track_pts:
                 continue
+            if cur_track is not None:
+                cur_track_pts = list(getattr(cur_track.automation, lane) or [])
+                if _envelope_signature(incoming_track_pts) == _envelope_signature(cur_track_pts):
+                    continue
             clips_unchanged = True
             for clip in track.vocal_clips:
                 cur_clip = cur_clips.get(clip.id)
                 cur_pts = list(getattr(cur_clip.automation, lane) or []) if cur_clip is not None else []
                 inc_pts = list(getattr(clip.automation, lane) or [])
-                if [(int(p.ticks), float(p.value), str(p.curve)) for p in inc_pts] != [
-                    (int(p.ticks), float(p.value), str(p.curve)) for p in cur_pts
-                ]:
+                if _envelope_signature(inc_pts) != _envelope_signature(cur_pts):
                     clips_unchanged = False
                     break
             if clips_unchanged:
                 for clip in track.vocal_clips:
-                    setattr(clip.automation, lane, [])
-        ensure_track_vocal_clip_integrity(track, incoming.ppq, prefer_track_points=True)
+                    c_start = int(clip.start_ticks)
+                    c_end = c_start + int(clip.duration_ticks)
+                    if any(c_start <= int(p.ticks) < c_end for p in incoming_track_pts):
+                        setattr(clip.automation, lane, [])
+                        any_track_lane_edited = True
+        ensure_track_vocal_clip_integrity(
+            track,
+            incoming.ppq,
+            prefer_track_points=any_track_lane_edited,
+        )
 
 
 @app.put("/api/projects/{project_id}")

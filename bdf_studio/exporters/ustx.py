@@ -266,7 +266,7 @@ def export_ustx(project: Project, output_path: Path) -> Path:
         )
     data = {
         "name": project.title,
-        "comment": "Exported by OpenACE",
+        "comment": "Exported by BDF Studio",
         "output_dir": "Vocal",
         "cache_dir": "UCache",
         "ustx_version": "0.10",

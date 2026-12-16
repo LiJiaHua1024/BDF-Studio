@@ -486,7 +486,7 @@ def project_to_abc(
 
     init_sig = project.signature_at_bar(0)
     bpm = max(20, int(round(float(project.bpm))))
-    safe_title = " ".join(str(project.title or "OpenACE").splitlines()).strip() or "OpenACE"
+    safe_title = " ".join(str(project.title or "BDF Studio").splitlines()).strip() or "BDF Studio"
 
     header_lines = [
         "X:1",

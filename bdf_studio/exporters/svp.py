@@ -23,6 +23,23 @@ def _centered_unit(value: float) -> float:
 
 UNITS_PER_TICK_AT_PPQ480 = 1_470_000
 
+_SVP_LANGUAGE_BY_CODE = {
+    "ja": "japanese",
+    "zh": "mandarin",
+    "en": "english",
+    "yue": "cantonese",
+    "mixed": "mandarin",
+    "mixed-yue": "cantonese",
+}
+_SVP_PHONESET_BY_CODE = {
+    "ja": "romaji",
+    "zh": "xsampa",
+    "en": "arpabet",
+    "yue": "jyutping",
+    "mixed": "xsampa",
+    "mixed-yue": "jyutping",
+}
+
 
 def _units(project: Project, ticks: int) -> int:
     return int(round(ticks * UNITS_PER_TICK_AT_PPQ480 * 480 / project.ppq))
@@ -90,12 +107,21 @@ def export_svp(project: Project, output_path: Path) -> Path:
                 "toneShift": {"mode": "linear", "points": []},
             },
         }
+        lang_code = str(track.language or "zh").strip().lower() or "zh"
+        svp_lang = _SVP_LANGUAGE_BY_CODE.get(lang_code, "mandarin")
+        svp_phoneset = _SVP_PHONESET_BY_CODE.get(lang_code, "xsampa")
         main_ref = {
             "groupID": group_uuid,
             "blickOffset": 0,
             "blickAbsoluteBegin": 0,
             "pitchOffset": 0,
-            "database": {"name": track.diffsinger_voicebank_id or track.openutau_singer or ""},
+            "database": {
+                "name": track.diffsinger_voicebank_id or track.openutau_singer or "",
+                "language": svp_lang,
+                "phoneset": svp_phoneset,
+                "languageOverride": svp_lang,
+                "bdfLanguage": lang_code,
+            },
             "voice": {
                 "vocalModeParams": {},
                 "tension": 0.0,

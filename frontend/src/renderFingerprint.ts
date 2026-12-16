@@ -54,20 +54,26 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
   }
   tempoMap.unshift({ ticks: 0, bpm: Math.min(360, Math.max(1, project.bpm)), curve: 'step', curve_mid_bpm: null })
   const automation = { ...(track.automation as any) }
-  for (const clip of (((track as any).vocal_clips || []) as any[]).filter(clip => !clip.disabled)) {
-    const clipStart = Number(clip.start_ticks)
-    const clipEnd = clipStart + Number(clip.duration_ticks)
-    for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender', 'volume', 'pan']) {
-      if (lane === 'gender' && !(automation.gender?.length) && !(((clip.automation || {})[lane])?.length)) continue
-      automation[lane] = [
-        ...(automation[lane] || []),
-        ...(((clip.automation || {})[lane] || []) as any[]).filter(point => Number(point.ticks) >= clipStart && Number(point.ticks) < clipEnd),
-      ]
+  const activeClips = (((track as any).vocal_clips || []) as any[])
+    .filter(clip => !clip.disabled)
+    .sort((a: any, b: any) => (Number(a.start_ticks) - Number(b.start_ticks)) || String(a.id).localeCompare(String(b.id)))
+  for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender'] as const) {
+    const byTick = new Map<number, any>()
+    for (const point of (automation[lane] || []) as any[]) byTick.set(Math.trunc(Number(point.ticks)), point)
+    for (const clip of activeClips) {
+      const clipStart = Number(clip.start_ticks)
+      const clipEnd = clipStart + Number(clip.duration_ticks)
+      for (const point of (((clip.automation || {})[lane] || []) as any[])) {
+        const ptTicks = Number(point.ticks)
+        if (ptTicks >= clipStart && ptTicks <= clipEnd) byTick.set(Math.trunc(ptTicks), point)
+      }
     }
-  }
-  for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender', 'volume', 'pan']) {
-    if (lane === 'gender' && !(automation.gender?.length)) continue
-    automation[lane] = [...(automation[lane] || [])].sort((a: any, b: any) => Number(a.ticks) - Number(b.ticks))
+    const merged = Array.from(byTick.values()).sort((a: any, b: any) => Number(a.ticks) - Number(b.ticks))
+    if (lane === 'gender' && merged.length === 0) {
+      delete automation.gender
+    } else {
+      automation[lane] = merged
+    }
   }
   delete automation.volume
   delete automation.pan

@@ -12,6 +12,7 @@ execFileSync(process.execPath, [
   new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
   'src/renderFingerprint.ts',
   'src/shortcuts.ts',
+  'src/vocalAutomation.ts',
   '--outDir', outDir,
   '--module', 'commonjs',
   '--target', 'es2020',
@@ -21,6 +22,7 @@ execFileSync(process.execPath, [
 
 const { vocalRenderInputHash } = require(join(outDir, 'renderFingerprint.js'))
 const { matchesShortcut } = require(join(outDir, 'shortcuts.js'))
+const { vocalAutomationPointsForLane, writeVocalAutomationLanePoints } = require(join(outDir, 'vocalAutomation.js'))
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
@@ -114,12 +116,125 @@ test('QA P2-01 and P2-02: Japanese Kanji lyrics pass client guard and ? shortcut
   assert.equal(matchesShortcut(questionEv, 'help.shortcuts'), true)
 })
 
-test('QA P2-05: AutomationLane merges enabled vocal_clips points in track view and fingerprint tracks clip automation', () => {
+test('QA P1-QA-02 and P2-05: AutomationLane clip+track helpers show 4 nodes including cEnd, prevent stale ghosts, and match fingerprint <= cEnd', () => {
   const laneTsx = read('../src/components/AutomationLane.tsx')
-  assert.match(laneTsx, /for \(const vc of sortedClips\)/)
-  assert.match(laneTsx, /if \(vc\.disabled\) continue/)
-  assert.match(laneTsx, /if \(pt\.ticks >= cStart && pt\.ticks <= cEnd\) byTick\.set\(pt\.ticks, pt\)/)
+  assert.match(laneTsx, /vocalAutomationPointsForLane\(track, props\.clipId, key\)/)
+  assert.match(laneTsx, /writeVocalAutomationLanePoints\(track, props\.clipId, lane,/)
 
+  // Clip mode: 3 interior points in clip.automation + 1 end-boundary point in track.automation
+  const clipTrack = baseVocalTrack({
+    vocal_clips: [
+      {
+        id: 'vc1',
+        name: 'Clip 1',
+        start_ticks: 0,
+        duration_ticks: 7680,
+        disabled: false,
+        automation: {
+          air: [
+            { ticks: 0, value: 0.1, curve: 'linear' },
+            { ticks: 1920, value: 0.55, curve: 'linear' },
+            { ticks: 3840, value: 0.9, curve: 'linear' },
+          ],
+        },
+      },
+    ],
+    automation: {
+      pitch_cents: [],
+      dynamic: [],
+      air: [
+        { ticks: 7680, value: 0.2, curve: 'linear' },
+        { ticks: 9600, value: 0.88, curve: 'linear' },
+      ],
+      falsetto: [],
+      tension: [],
+      energy: [],
+      volume: [],
+      pan: [],
+    },
+  })
+  const clipPoints = vocalAutomationPointsForLane(clipTrack, 'vc1', 'air')
+  assert.deepEqual(
+    clipPoints.map(p => [p.ticks, p.value]),
+    [[0, 0.1], [1920, 0.55], [3840, 0.9], [7680, 0.2]],
+  )
+
+  // Clip-owned point at cEnd takes precedence over track-owned point at cEnd
+  clipTrack.vocal_clips[0].automation.air.push({ ticks: 7680, value: 0.65, curve: 'linear' })
+  assert.equal(vocalAutomationPointsForLane(clipTrack, 'vc1', 'air').find(p => p.ticks === 7680)?.value, 0.65)
+
+  // Drag/delete of cEnd in clip editor strips stale [cStart, cEnd] track points (zero ghost resurrection)
+  const remainingWithoutEnd = [
+    { ticks: 0, value: 0.1, curve: 'linear' },
+    { ticks: 1920, value: 0.55, curve: 'linear' },
+    { ticks: 3840, value: 0.9, curve: 'linear' },
+  ]
+  writeVocalAutomationLanePoints(clipTrack, 'vc1', 'air', remainingWithoutEnd)
+  assert.deepEqual(
+    vocalAutomationPointsForLane(clipTrack, 'vc1', 'air').map(p => p.ticks),
+    [0, 1920, 3840],
+  )
+  assert.deepEqual(
+    clipTrack.automation.air.map(p => p.ticks),
+    [9600],
+  )
+
+  // Track mode merges enabled clips, skips disabled clips, and clears enabled clips on track write
+  const trackModeSubject = baseVocalTrack({
+    vocal_clips: [
+      {
+        id: 'vc_enabled',
+        name: 'Enabled',
+        start_ticks: 0,
+        duration_ticks: 1920,
+        disabled: false,
+        automation: { air: [{ ticks: 480, value: 0.77, curve: 'linear' }] },
+      },
+      {
+        id: 'vc_disabled',
+        name: 'Disabled',
+        start_ticks: 3840,
+        duration_ticks: 1920,
+        disabled: true,
+        automation: { air: [{ ticks: 4320, value: 0.12, curve: 'linear' }] },
+      },
+    ],
+  })
+  assert.deepEqual(
+    vocalAutomationPointsForLane(trackModeSubject, undefined, 'air').map(p => [p.ticks, p.value]),
+    [[480, 0.77]],
+  )
+  writeVocalAutomationLanePoints(trackModeSubject, undefined, 'air', [{ ticks: 480, value: 0.81, curve: 'linear' }])
+  assert.deepEqual(trackModeSubject.automation.air, [{ ticks: 480, value: 0.81, curve: 'linear' }])
+  assert.deepEqual(trackModeSubject.vocal_clips[0].automation.air, [])
+  assert.deepEqual(trackModeSubject.vocal_clips[1].automation.air, [{ ticks: 4320, value: 0.12, curve: 'linear' }])
+
+  // Dual-side render fingerprint tracks clip-owned point right at cEnd (7680), matching backend <= clip_end
+  const trackNoEnd = baseVocalTrack({
+    vocal_clips: [{
+      id: 'vc1',
+      name: 'Clip 1',
+      start_ticks: 0,
+      duration_ticks: 7680,
+      disabled: false,
+      automation: { air: [{ ticks: 0, value: 0.1, curve: 'linear' }] },
+    }],
+  })
+  const trackWithClipEnd = baseVocalTrack({
+    vocal_clips: [{
+      id: 'vc1',
+      name: 'Clip 1',
+      start_ticks: 0,
+      duration_ticks: 7680,
+      disabled: false,
+      automation: {
+        air: [
+          { ticks: 0, value: 0.1, curve: 'linear' },
+          { ticks: 7680, value: 0.9, curve: 'linear' },
+        ],
+      },
+    }],
+  })
   const trackNoClipPts = baseVocalTrack({
     vocal_clips: [{ id: 'vc1', name: 'Clip 1', start_ticks: 0, duration_ticks: 960, disabled: false, automation: {} }],
   })
@@ -152,6 +267,7 @@ test('QA P2-05: AutomationLane merges enabled vocal_clips points in track view a
     ],
   })
   const project = { id: 'p1', title: 'Test', bpm: 120, ppq: 480, tempo_map: [], tracks: [] }
+  assert.notEqual(vocalRenderInputHash(project, trackWithClipEnd), vocalRenderInputHash(project, trackNoEnd))
   assert.notEqual(vocalRenderInputHash(project, trackWithClipPts), vocalRenderInputHash(project, trackNoClipPts))
   assert.equal(vocalRenderInputHash(project, trackDisabledClipPts), vocalRenderInputHash(project, trackNoClipPts))
 })

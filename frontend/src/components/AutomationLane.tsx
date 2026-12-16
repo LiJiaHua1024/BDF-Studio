@@ -4,7 +4,7 @@ import type { Breath, BreathTimbre, EnvelopePoint, Note, Phoneme, Project, Timel
 import { gridStepTicks, snapTicksToStep } from '../types'
 import { barTicks as musicalBarTicks, isBeatStart, isMeasureStart, tickDurationSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
-import { vocalAutomationTargetForLane } from '../vocalAutomation'
+import { vocalAutomationPointsForLane, writeVocalAutomationLanePoints } from '../vocalAutomation'
 import { DawKnob, DawSelect, DawSlider } from './daw'
 import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
 
@@ -145,23 +145,7 @@ function AutomationLane(props: Props) {
   const [minValue, maxValue] = laneRange()
 
   function pointsFor(track: Track, key: LaneKey): EnvelopePoint[] {
-    const clip = props.clipId ? (track.vocal_clips || []).find(item => item.id === props.clipId) : undefined
-    if (clip && key !== 'volume' && key !== 'pan') return ((clip.automation as any)?.[key] || [])
-    if (!clip && track.type === 'vocal' && key !== 'volume' && key !== 'pan') {
-      const byTick = new Map<number, EnvelopePoint>()
-      for (const pt of ((track.automation as any)?.[key] || []) as EnvelopePoint[]) byTick.set(pt.ticks, pt)
-      const sortedClips = [...(track.vocal_clips || [])].sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
-      for (const vc of sortedClips) {
-        if (vc.disabled) continue
-        const cStart = Number(vc.start_ticks)
-        const cEnd = cStart + Number(vc.duration_ticks)
-        for (const pt of ((vc.automation as any)?.[key] || []) as EnvelopePoint[]) {
-          if (pt.ticks >= cStart && pt.ticks <= cEnd) byTick.set(pt.ticks, pt)
-        }
-      }
-      return Array.from(byTick.values()).sort((a, b) => a.ticks - b.ticks)
-    }
-    return (track.automation as any)[key] || []
+    return vocalAutomationPointsForLane(track, props.clipId, key)
   }
 
   function automationValueAt(points: EnvelopePoint[], ticks: number) {
@@ -292,7 +276,7 @@ function AutomationLane(props: Props) {
       } else {
         upsertPoint(points, { ticks: Math.round(tick), value, curve: 'linear' })
       }
-      ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = points
+      writeVocalAutomationLanePoints(track, props.clipId, lane, points)
     }, true)
   }
 
@@ -597,7 +581,7 @@ function AutomationLane(props: Props) {
       props.updateProject(project => {
         const track = project.tracks.find(t => t.id === props.track!.id)
         if (!track) return
-        ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = clonePoints(pointsFor(track, lane)).filter(point => !(point.ticks === target.ticks && point.value === target.value))
+        writeVocalAutomationLanePoints(track, props.clipId, lane, clonePoints(pointsFor(track, lane)).filter(point => !(point.ticks === target.ticks && point.value === target.value)))
       }, true)
       props.endTransaction()
       return
@@ -724,7 +708,7 @@ function AutomationLane(props: Props) {
         points[index] = { ...points[index], ticks: nextTicks, value: nextValue }
         const deduped = points.filter((point, candidate) => candidate === index || point.ticks !== nextTicks)
         deduped.sort((a, b) => a.ticks - b.ticks)
-        ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = deduped
+        writeVocalAutomationLanePoints(track, props.clipId, lane, deduped)
       }, true)
       automationPointDragRef.current = { ticks: nextTicks, value: nextValue }
       return
@@ -857,7 +841,7 @@ function AutomationLane(props: Props) {
         if (point.voiced !== undefined) pastedPoint.voiced = point.voiced
         return pastedPoint
       })
-      ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = [...kept, ...pasted].sort((a, b) => a.ticks - b.ticks)
+      writeVocalAutomationLanePoints(track, props.clipId, lane, [...kept, ...pasted].sort((a, b) => a.ticks - b.ticks))
     }, false)
     setSelection({ start: targetStart, end: targetEnd })
     setAutomationClipboardError('')
@@ -880,7 +864,7 @@ function AutomationLane(props: Props) {
     props.updateProject(project => {
       const track = project.tracks.find(item => item.id === trackId)
       if (!track) return
-      ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = clonePoints(pointsFor(track, lane)).filter(point => point.ticks < range.start || point.ticks > range.end)
+      writeVocalAutomationLanePoints(track, props.clipId, lane, clonePoints(pointsFor(track, lane)).filter(point => point.ticks < range.start || point.ticks > range.end))
     }, false)
   }
 
@@ -988,7 +972,7 @@ function AutomationLane(props: Props) {
         ...point,
         value: Math.max(minVal, Math.min(maxVal, point.value + deltaVal)),
       }))
-      ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = points
+      writeVocalAutomationLanePoints(track, props.clipId, lane, points)
     }, true)
   }
 

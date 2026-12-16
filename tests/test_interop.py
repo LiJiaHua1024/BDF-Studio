@@ -387,7 +387,11 @@ def test_svp_voice_reference_vibrato_seconds_and_automation_units(tmp_path):
     ref = exported_track["mainRef"]
     assert group["uuid"] == ref["groupID"]
     assert ref["blickOffset"] == 0
-    assert ref["database"] == {"name": ""}
+    assert ref["database"]["name"] == ""
+    assert ref["database"]["language"] == "mandarin"
+    assert ref["database"]["phoneset"] == "xsampa"
+    assert ref["database"]["languageOverride"] == "mandarin"
+    assert ref["database"]["bdfLanguage"] == "zh"
     assert ref["voice"]["voicing"] == 1.0
     attrs = group["notes"][0]["attributes"]
     assert attrs["dF0Vbr"] == 0.4
@@ -427,7 +431,8 @@ def test_mp4_lyric_video_is_timed_and_matches_audio_duration(tmp_path):
     ass_text = (tmp_path / "lyrics.ass").read_text(encoding="utf-8")
     assert "{\\kf50}你{\\kf50}好" in ass_text
     assert "Style: Title" in ass_text
-    assert "OPENACE" in ass_text
+    assert "BDF STUDIO" in ass_text
+    assert "OPENACE" not in ass_text
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(mp4)],
         check=True,
@@ -1003,3 +1008,28 @@ def test_disabled_audio_clips_are_omitted_from_master_and_crossfades(tmp_path):
         assert disabled_rms == pytest.approx(0.0)
     else:
         assert len(disabled_data) <= int(0.55 * sr)
+
+
+def test_karaoke_ass_and_exporter_brand_strings(tmp_path):
+    from bdf_studio.exporters.abc_score import project_to_abc
+    from bdf_studio.exporters.master import build_karaoke_ass
+
+    project = sample_project()
+    ass_text = build_karaoke_ass(project, duration=2.0)
+    assert "Brand,,0,0,0,,BDF STUDIO" in ass_text
+    assert "OPENACE" not in ass_text
+
+    lrc_text = export_lrc(project, tmp_path / "brand.lrc").read_text(encoding="utf-8")
+    assert "[ar:BDF Studio]" in lrc_text
+    assert "[al:BDF Studio Project]" in lrc_text
+    assert "[by:BDF Studio]" in lrc_text
+    assert "OpenACE" not in lrc_text
+
+    ustx_data = yaml.safe_load(export_ustx(project, tmp_path / "brand.ustx").read_text(encoding="utf-8"))
+    assert ustx_data["comment"] == "Exported by BDF Studio"
+
+    untitled = sample_project()
+    untitled.title = ""
+    abc_text = project_to_abc(untitled)["abc"]
+    assert "T:BDF Studio" in abc_text
+    assert "OpenACE" not in abc_text
