@@ -90,6 +90,15 @@ def _close_process_pipes(process: subprocess.Popen) -> None:
             pass
 
 
+def _wait_quiet(process: subprocess.Popen, timeout: float) -> None:
+    wait_fn = getattr(process, "wait", None)
+    if callable(wait_fn):
+        try:
+            wait_fn(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def terminate_process_tree(process: subprocess.Popen) -> None:
     pgid = _resolve_posix_pgid(process)
     if process.poll() is not None:
@@ -122,10 +131,7 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
         except (OSError, subprocess.SubprocessError):
             pass
         if taskkill_ran:
-            try:
-                process.wait(timeout=1.0)
-            except subprocess.TimeoutExpired:
-                pass
+            _wait_quiet(process, 1.0)
             if process.poll() is not None:
                 return
     try:
@@ -140,10 +146,7 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
             process.terminate()
         except Exception:
             return
-    try:
-        process.wait(timeout=2.0)
-    except subprocess.TimeoutExpired:
-        pass
+    _wait_quiet(process, 2.0)
 
     post_term_rc = process.poll()
     if not is_windows() and pgid is not None and post_term_rc is not None and _pgid_alive(pgid):
@@ -165,12 +168,9 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
             except Exception:
                 pass
         if post_term_rc is None:
-            try:
-                # Reap the escalated kill as well as the initial termination path;
-                # otherwise a POSIX child remains as a zombie even though it is dead.
-                process.wait(timeout=1.0)
-            except subprocess.TimeoutExpired:
-                pass
+            # Reap the escalated kill as well as the initial termination path;
+            # otherwise a POSIX child remains as a zombie even though it is dead.
+            _wait_quiet(process, 1.0)
 
 
 def popen_kwargs() -> dict:

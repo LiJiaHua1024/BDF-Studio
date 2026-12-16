@@ -754,7 +754,7 @@ def organize_project(project_id: str, pinned: bool | None = None, tags: list[str
         if folders is not None:
             metadata["folders"] = normalize_project_folders(folders)
         project.metadata = metadata
-        store_obj.save(project)
+        project.save(store_obj.path_for(project.id))
     notify_web(project)
     return dumps(project.model_dump(mode="json"))
 
@@ -2356,6 +2356,9 @@ async def clip_vocal_to_midi(project_id: str, track_id: str, clip_id: str) -> st
             raise KeyError(f"clip not found: {clip_id}")
         if track.id not in {item.id for item in fresh.tracks}:
             fresh.add_track(track.model_copy(deep=True))
+        conversions = list(fresh.metadata.get("vocal_midi_conversions", []))
+        conversions.append(dict(provenance))
+        fresh.metadata["vocal_midi_conversions"] = conversions
         save_and_notify(fresh)
     return dumps({"track": track.model_dump(mode="json"), "provenance": provenance})
 

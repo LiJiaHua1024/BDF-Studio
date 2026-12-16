@@ -358,7 +358,7 @@ def export_project_video(
         ])
         if settings.file_type in {"mp4", "mov"}:
             cmd.extend(["-movflags", "+faststart"])
-        staged = tempdir / f"export.{settings.file_type}"
+        staged = tempdir / output_path.name
         cmd.append(str(staged))
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")

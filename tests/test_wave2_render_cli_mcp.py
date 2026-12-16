@@ -161,18 +161,39 @@ def test_bootstrap_cancel_kills_process_tree_and_allows_restart(tmp_path: Path) 
     assert ready_file.exists()
     child_pid = int(child_pid_file.read_text(encoding="utf-8").strip())
 
+    def _pid_alive(pid: int) -> bool:
+        if sys.platform == "win32":
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(0x1000, False, int(pid))
+            if not handle:
+                return False
+            try:
+                code = ctypes.c_uint(0)
+                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                    return False
+                return code.value == 259
+            finally:
+                kernel32.CloseHandle(handle)
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+
+    assert _pid_alive(child_pid), f"expected child pid {child_pid} to be alive before cancel()"
+
     cancelled = mgr.cancel()
     assert cancelled["status"] == "cancelled"
     assert mgr._thread is None or not mgr._thread.is_alive()
 
     dead = False
     for _ in range(40):
-        try:
-            os.kill(child_pid, 0)
-            time.sleep(0.05)
-        except ProcessLookupError:
+        if not _pid_alive(child_pid):
             dead = True
             break
+        time.sleep(0.05)
     assert dead, f"child pid {child_pid} survived parent cancel()"
 
     restarted = BootstrapInstallManager(
@@ -926,14 +947,16 @@ async def test_mcp_async_tools_preserve_concurrent_edits_and_organize_touches_up
     track_names = [t.name for t in merged.tracks]
     assert "Concurrent MCP Track" in track_names
     assert "Vocal MIDI — v" in track_names
+    assert merged.metadata["vocal_midi_conversions"][-1]["note_count"] == 1
 
+    # Organize intentionally preserves updated_at (see test_project_organization.py).
     before_ts = merged.updated_at
     time.sleep(0.02)
     organized = json.loads(mcp_mod.organize_project(project.id, pinned=True, tags=["demo"], folders=["album"]))
-    assert organized["updated_at"] > before_ts
+    assert organized["updated_at"] == before_ts
     assert organized["metadata"]["pinned"] is True
     assert organized["metadata"]["tags"] == ["demo"]
-    assert store.get(project.id).updated_at > before_ts
+    assert store.get(project.id).updated_at == before_ts
 
 
 def test_mcp_transport_security_allows_configured_host_with_and_without_port() -> None:
