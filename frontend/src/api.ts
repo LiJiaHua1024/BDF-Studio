@@ -1,5 +1,76 @@
 import type { AudioClip, DiffSingerPredictedF0, DiffSingerVocoder, DiffSingerVoicebank, OpenCatalogItem, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, FlashAbcExport, FlashSessionEvent, FlashStatus, HandoffArtifact, HandoffSettings, HandoffStatus, PluginHostCapabilities, PluginScanResult, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SoulxWorkerStatus, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
+const API_TOKEN_STORAGE_KEY = 'bdf_studio_api_token'
+
+function storedApiToken(): string {
+  if (typeof window === 'undefined') return ''
+  try {
+    return window.sessionStorage?.getItem(API_TOKEN_STORAGE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function getApiAuthHeaders(): Record<string, string> {
+  const token = storedApiToken()
+  return token ? { 'X-BDF-Studio-Token': token } : {}
+}
+
+function mergeAuthHeaders(headers?: HeadersInit): HeadersInit | undefined {
+  const auth = getApiAuthHeaders()
+  if (!Object.keys(auth).length) return headers
+  if (!headers) return auth
+  if (headers instanceof Headers) {
+    const next = new Headers(headers)
+    for (const [key, value] of Object.entries(auth)) {
+      if (!next.has(key)) next.set(key, value)
+    }
+    return next
+  }
+  if (Array.isArray(headers)) {
+    return [...headers, ...Object.entries(auth)]
+  }
+  return { ...auth, ...headers }
+}
+
+function authedFetch(url: string, init?: RequestInit): Promise<Response> {
+  const headers = mergeAuthHeaders(init?.headers)
+  return fetch(url, headers ? { ...(init || {}), headers } : init)
+}
+
+export function bootstrapApiToken(): string {
+  if (typeof window === 'undefined') return ''
+  try {
+    const search = window.location?.search || ''
+    const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
+    const tokenFromUrl = (params.get('token') || '').trim()
+    const token = tokenFromUrl || storedApiToken()
+    if (tokenFromUrl) {
+      try {
+        window.sessionStorage?.setItem(API_TOKEN_STORAGE_KEY, tokenFromUrl)
+      } catch {}
+      params.delete('token')
+      const remaining = params.toString()
+      const cleanUrl = `${window.location?.pathname || '/'}${remaining ? `?${remaining}` : ''}${window.location?.hash || ''}`
+      try {
+        window.history?.replaceState?.(null, '', cleanUrl)
+      } catch {}
+    }
+    if (token && typeof fetch === 'function') {
+      void fetch('/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-BDF-Studio-Token': token },
+        body: JSON.stringify({ token }),
+      }).catch(() => {})
+    }
+    return token
+  } catch {
+    return ''
+  }
+}
+
+bootstrapApiToken()
+
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
 
@@ -12,7 +83,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const projectMutation = method !== 'GET' && url.includes('/api/projects/')
   if (projectMutation) localProjectMutationInFlight += 1
   try {
-    const response = await fetch(url, init)
+    const response = await authedFetch(url, init)
     if (!response.ok) {
       const text = await response.text()
       throw new Error(`${response.status}: ${text}`)
@@ -362,7 +433,7 @@ export const api = {
   renameFxChain: (chainId: string, name: string) => request<any>(`/api/fx-library/chains/${encodeURIComponent(chainId)}`, json({ method: 'PATCH', body: JSON.stringify({ name }) })),
   deleteFxChain: (chainId: string) => request<any>(`/api/fx-library/chains/${encodeURIComponent(chainId)}`, { method: 'DELETE' }),
   lyricsCoverFrame: async (projectId: string, karaokeStyle: Record<string, unknown>): Promise<Blob> => {
-    const response = await fetch(`/api/projects/${projectId}/export/lyrics-cover-frame`, json({ method: 'POST', body: JSON.stringify({ karaoke_style: karaokeStyle }) }))
+    const response = await authedFetch(`/api/projects/${projectId}/export/lyrics-cover-frame`, json({ method: 'POST', body: JSON.stringify({ karaoke_style: karaokeStyle }) }))
     if (!response.ok) {
       const text = await response.text()
       throw new Error(`${response.status}: ${text}`)
@@ -393,7 +464,7 @@ export const api = {
 export async function uploadFile(file: File): Promise<{ path: string; name: string }> {
   const body = new FormData()
   body.append('file', file)
-  const response = await fetch('/api/upload', { method: 'POST', body })
+  const response = await authedFetch('/api/upload', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }
@@ -401,7 +472,7 @@ export async function uploadFile(file: File): Promise<{ path: string; name: stri
 export async function uploadVoice(file: File): Promise<VoiceProfile> {
   const body = new FormData()
   body.append('file', file)
-  const response = await fetch('/api/voices', { method: 'POST', body })
+  const response = await authedFetch('/api/voices', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }
@@ -409,7 +480,7 @@ export async function uploadVoice(file: File): Promise<VoiceProfile> {
 export async function importAudio(file: File): Promise<Project> {
   const body = new FormData()
   body.append('file', file)
-  const response = await fetch('/api/import/audio', { method: 'POST', body })
+  const response = await authedFetch('/api/import/audio', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }
@@ -418,7 +489,7 @@ export async function importMidi(file: File, generalMidi = false): Promise<Proje
   const body = new FormData()
   body.append('file', file)
   if (generalMidi) body.append('general_midi', 'true')
-  const response = await fetch('/api/import/midi', { method: 'POST', body })
+  const response = await authedFetch('/api/import/midi', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }
@@ -427,7 +498,7 @@ export async function importMusicXML(file: File, mode: 'auto' | 'vocal' | 'midi'
   const body = new FormData()
   body.append('file', file)
   body.append('mode', mode)
-  const response = await fetch('/api/import/musicxml', { method: 'POST', body })
+  const response = await authedFetch('/api/import/musicxml', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }
@@ -435,7 +506,7 @@ export async function importMusicXML(file: File, mode: 'auto' | 'vocal' | 'midi'
 export async function importUfdata(file: File): Promise<Project> {
   const body = new FormData()
   body.append('file', file)
-  const response = await fetch('/api/import/ufdata', { method: 'POST', body })
+  const response = await authedFetch('/api/import/ufdata', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }
@@ -443,7 +514,7 @@ export async function importUfdata(file: File): Promise<Project> {
 export async function importUstx(file: File): Promise<Project> {
   const body = new FormData()
   body.append('file', file)
-  const response = await fetch('/api/import/ustx', { method: 'POST', body })
+  const response = await authedFetch('/api/import/ustx', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }
@@ -451,7 +522,7 @@ export async function importUstx(file: File): Promise<Project> {
 export async function importSvp(file: File): Promise<Project> {
   const body = new FormData()
   body.append('file', file)
-  const response = await fetch('/api/import/svp', { method: 'POST', body })
+  const response = await authedFetch('/api/import/svp', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }
@@ -479,7 +550,7 @@ export async function importAudioClip(projectId: string, file: File, startTicks:
   body.append('file', file)
   body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
   if (trackId) body.append('track_id', trackId)
-  const response = await fetch(`/api/projects/${projectId}/clips/import`, { method: 'POST', body })
+  const response = await authedFetch(`/api/projects/${projectId}/clips/import`, { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }

@@ -71,7 +71,7 @@ function Test-PythonCommand {
     }
 }
 
-$PyLauncher = Resolve-Python310
+$PyLauncher = @(Resolve-Python310)
 $VenvPython = Join-Path $Root ".venv\Scripts\python.exe"
 
 if (-not (Test-Path $VenvPython)) {

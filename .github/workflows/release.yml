@@ -143,6 +143,7 @@ jobs:
     needs: [release-bundles, build-tauri-windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: all_release_assets
@@ -156,8 +157,9 @@ jobs:
           NOTES="release_notes.md"
           rm -f SHA256SUMS.txt
           sha256sum "BDFStudio-Setup-x64.exe" "BDFStudio-${TAG}-windows-prebuilt-ui.zip" "BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" > SHA256SUMS.txt
-          if gh release view "${TAG}" >/dev/null 2>&1; then
+          if gh release view "${TAG}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "${TAG}" \
+              --repo "${{ github.repository }}" \
               "BDFStudio-Setup-x64.exe" \
               "BDFStudio-${TAG}-windows-prebuilt-ui.zip" \
               "BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" \
@@ -165,6 +167,7 @@ jobs:
               --clobber
           else
             gh release create "${TAG}" \
+              --repo "${{ github.repository }}" \
               "BDFStudio-Setup-x64.exe" \
               "BDFStudio-${TAG}-windows-prebuilt-ui.zip" \
               "BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" \

@@ -86,6 +86,8 @@ def _soundfont_candidates() -> list[Path]:
     search_roots: list[Path] = []
     if data_dir:
         search_roots.append(Path(data_dir).expanduser() / "soundfonts")
+    else:
+        search_roots.append(Path(__file__).resolve().parents[2] / "data" / "soundfonts")
     if is_windows():
         local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
         program_data = os.environ.get("PROGRAMDATA", "").strip()

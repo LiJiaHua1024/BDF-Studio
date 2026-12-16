@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import re
 import time
@@ -67,6 +68,14 @@ class PitchPoint(BaseModel):
     offset_ms: float
     cents: float
 
+    @field_validator("offset_ms", "cents")
+    @classmethod
+    def pitch_point_fields_finite(cls, value: float) -> float:
+        out = float(value)
+        if not math.isfinite(out):
+            raise ValueError("pitch point values must be finite")
+        return out
+
 
 class Vibrato(BaseModel):
     start_ratio: float = 0.55
@@ -130,6 +139,24 @@ class EnvelopePoint(BaseModel):
     # a written note; legacy relative points leave it null and remain note-relative.
     voiced: bool | None = None
     absolute_pitch: float | None = None
+
+    @field_validator("value")
+    @classmethod
+    def value_is_finite(cls, value: float) -> float:
+        out = float(value)
+        if not math.isfinite(out):
+            raise ValueError("envelope point value must be finite")
+        return out
+
+    @field_validator("absolute_pitch")
+    @classmethod
+    def absolute_pitch_is_finite(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        out = float(value)
+        if not math.isfinite(out):
+            raise ValueError("envelope point absolute_pitch must be finite")
+        return out
 
 
 CLIP_VOCAL_CONTROL_LANES = ("pitch_cents", "dynamic", "air", "falsetto", "tension", "energy", "gender")
@@ -1529,7 +1556,7 @@ class Project(BaseModel):
         return int(round(self.seconds_to_ticks_float(start_seconds + seconds) - start_ticks))
 
     def dump_json(self) -> str:
-        return self.model_dump_json(indent=2)
+        return json.dumps(self.model_dump(mode="json"), ensure_ascii=False, indent=2, allow_nan=False)
 
     @classmethod
     def load_json(cls, text: str) -> Project:

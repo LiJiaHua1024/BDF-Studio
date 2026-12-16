@@ -302,9 +302,27 @@ async function invokeCurrentWindowControl(
   return invokePyWebViewMethod<DesktopWindowControlResult>(method)
 }
 
+let cachedTauriDesktopToken = ''
+
+export async function initDesktopSessionToken(): Promise<string> {
+  if (typeof window === 'undefined') return ''
+  const existing = String((window as any).pywebview?.token || cachedTauriDesktopToken || '').trim()
+  if (existing) return existing
+  const token = await invokeTauriCommand<string>('get_desktop_token')
+  if (typeof token === 'string' && token.trim()) {
+    cachedTauriDesktopToken = token.trim()
+    return cachedTauriDesktopToken
+  }
+  return ''
+}
+
+export function resetDesktopSessionTokenCacheForTests(): void {
+  cachedTauriDesktopToken = ''
+}
+
 export function desktopSessionToken(): string {
   if (typeof window === 'undefined') return ''
-  return String((window as any).pywebview?.token || '')
+  return String((window as any).pywebview?.token || cachedTauriDesktopToken || '')
 }
 
 export function getCurrentDesktopWindowState(): Promise<DesktopWindowControlResult | null> {
@@ -328,6 +346,9 @@ export async function closeCurrentDesktopWindow(): Promise<DesktopWindowControlR
 }
 
 async function desktopFileDialog(kind: 'open' | 'folder' | 'save', payload: DesktopFileDialogPayload): Promise<DesktopFileDialogResult | null> {
+  if (isTauriDesktop() && !desktopSessionToken()) {
+    await initDesktopSessionToken()
+  }
   const tauriCmd =
     kind === 'open'
       ? 'desktop_open_file_dialog'

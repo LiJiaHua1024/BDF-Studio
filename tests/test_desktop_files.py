@@ -312,7 +312,7 @@ def test_desktop_export_uses_real_midi_exporter_before_atomic_copy(monkeypatch, 
 
     assert response.status_code == 200, response.text
     assert target.read_bytes().startswith(b"MThd")
-    assert target.read_bytes() == (exports / "Real MIDI export.mid").read_bytes()
+    assert target.read_bytes() == (exports / project.id / "Real MIDI export.mid").read_bytes()
 
 
 def test_desktop_audio_clip_import_copies_real_audio_into_uploads(monkeypatch, tmp_path):

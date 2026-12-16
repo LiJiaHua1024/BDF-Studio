@@ -11,8 +11,49 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
-from bdf_studio.core.platform_utils import is_windows, utf8_subprocess_env
+from bdf_studio.core.platform_utils import env_get, is_windows, utf8_subprocess_env
+
+TRUSTED_HF_HOSTS = frozenset({"huggingface.co", "hf-mirror.com"})
+TRUSTED_PYPI_HOSTS = frozenset(
+    {
+        "pypi.org",
+        "pypi.tuna.tsinghua.edu.cn",
+        "mirrors.aliyun.com",
+        "pypi.mirrors.ustc.edu.cn",
+        "mirrors.cloud.tencent.com",
+        "mirror.sjtu.edu.cn",
+        "mirrors.bfsu.edu.cn",
+        "download.pytorch.org",
+    }
+)
+
+
+def _extra_allowed_install_hosts() -> frozenset[str]:
+    raw = str(env_get("BDF_STUDIO_ALLOWED_INSTALL_HOSTS", "") or "").strip()
+    if not raw:
+        return frozenset()
+    return frozenset(host.strip().lower() for host in raw.split(",") if host.strip())
+
+
+def validate_installer_url(raw: str, *, allowed_hosts: frozenset[str], label: str) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if any(ch.isspace() or ord(ch) < 32 for ch in text):
+        raise ValueError(f"untrusted {label} URL: whitespace or control characters are not allowed")
+    parsed = urlparse(text)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"untrusted {label} URL: only HTTPS endpoints are allowed")
+    if parsed.username or parsed.password:
+        raise ValueError(f"untrusted {label} URL: embedded credentials are not allowed")
+    if parsed.query or parsed.fragment:
+        raise ValueError(f"untrusted {label} URL: query parameters and fragments are not allowed")
+    hostname = (parsed.hostname or "").strip().lower()
+    if not hostname or hostname not in (allowed_hosts | _extra_allowed_install_hosts()):
+        raise ValueError(f"untrusted {label} URL host '{hostname or '<empty>'}' is not in the allowlist")
+    return text
 
 _STEP_RE = re.compile(r"^\[(?:BDF_STUDIO_STEP|OPENACE_STEP)\s+(\d+)/(\d+)\]\s*(.+)$")
 _PROGRESS_LINE_RE = re.compile(r"(?:\d+%\||Fetching \d+ files|Downloading )")
@@ -145,13 +186,24 @@ class BootstrapInstallManager:
         if normalized_profile not in {"vocal", "full"}:
             raise ValueError(f"unsupported install profile: {profile!r}")
 
+        normalized_hf = validate_installer_url(
+            hf_endpoint,
+            allowed_hosts=TRUSTED_HF_HOSTS,
+            label="hf_endpoint",
+        )
+        normalized_pypi = validate_installer_url(
+            pypi_mirror,
+            allowed_hosts=TRUSTED_PYPI_HOSTS,
+            label="pypi_mirror",
+        )
+
         builder = self._command_builder or self._default_command
         cmd = builder(
             profile=normalized_profile,
             use_china_mirror=bool(use_china_mirror),
             install_deps=bool(install_deps),
-            hf_endpoint=str(hf_endpoint or ""),
-            pypi_mirror=str(pypi_mirror or ""),
+            hf_endpoint=normalized_hf,
+            pypi_mirror=normalized_pypi,
         )
         had_torch_before = importlib.util.find_spec("torch") is not None
 

@@ -34,7 +34,7 @@ import { videoTrack } from './video'
 import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, trackHasSingableNotes, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
 import { frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
 import { beginMidiClockTransport, clockReferenceTicks, correctiveMidiClockSeek, createMidiClockState, midiClockStatusSnapshot, observeMidiClockPulse, resetMidiClockTransport, songPositionTicks, stopMidiClockTransport, type MidiClockStatusSnapshot } from './midiClock'
-import { createStudioSyncChannel, desktopSessionToken, isDesktopWebView, openSubWindow, parseSubWindowParams, resolveDesktopClose, shouldSuppressDesktopShortcut, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
+import { createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, openSubWindow, parseSubWindowParams, resolveDesktopClose, shouldSuppressDesktopShortcut, takeInitialDesktopOpenFile, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
 import { FIRST_RUN_WELCOME_DISMISSED_KEY, isBlankDefaultProject, shouldShowFirstRunTemplateWizard, builtinTemplateName } from './welcomeTemplates'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from './shortcuts'
 import { useShortcutVersion } from './shortcutHooks'
@@ -1298,6 +1298,34 @@ export default function App() {
     let cancelled = false
     async function boot() {
       try {
+        if (isTauriDesktop() && !parseSubWindowParams(window.location.search).kind) {
+          const desktopToken = await initDesktopSessionToken()
+          const openFilePath = await takeInitialDesktopOpenFile()
+          if (openFilePath) {
+            const lower = openFilePath.trim().toLowerCase()
+            const kind = lower.endsWith('.svp')
+              ? 'svp'
+              : lower.endsWith('.ufdata')
+                ? 'ufdata'
+                : (lower.endsWith('.mid') || lower.endsWith('.midi'))
+                  ? 'midi'
+                  : (lower.endsWith('.musicxml') || lower.endsWith('.mxl') || lower.endsWith('.xml'))
+                    ? 'musicxml'
+                    : (lower.endsWith('.ustx') || lower.endsWith('.zip'))
+                      ? 'ustx'
+                      : /\.(wav|mp3|flac|ogg|m4a|aac|aiff|aif|ape)$/i.test(lower)
+                        ? 'audio'
+                        : null
+            if (kind) {
+              try {
+                const imported = await api.importDesktopProject({ kind, path: openFilePath }, desktopToken || desktopSessionToken())
+                if (imported?.id) window.localStorage.setItem('openace_current_project_id', imported.id)
+              } catch {
+                // Fall back to standard workspace boot if CLI file association import fails.
+              }
+            }
+          }
+        }
         const list = await api.listProjects()
         const loadableProjects = list.filter(item => !item.corrupt && item.openable !== false)
         const workspaceWasEmpty = list.length === 0

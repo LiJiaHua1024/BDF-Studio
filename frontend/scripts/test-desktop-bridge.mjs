@@ -37,6 +37,9 @@ const {
   revealDesktopPath,
   resolveDesktopClose,
   desktopSessionToken,
+  initDesktopSessionToken,
+  resetDesktopSessionTokenCacheForTests,
+  takeInitialDesktopOpenFile,
   subWindowUrl,
   shouldSuppressDesktopShortcut,
 } = require(join(outDir, 'desktopBridge.js'))
@@ -218,15 +221,21 @@ test('Tauri v2 IPC invoke path handles dialogs, window controls, title, subwindo
           if (cmd === 'desktop_save_file_dialog') return { ok: true, canceled: false, paths: ['C:\\Music\\out.wav'], path: 'C:\\Music\\out.wav' }
           if (cmd === 'desktop_reveal_path') return { ok: true, path: args.path, mode: 'select' }
           if (cmd === 'desktop_resolve_close') return { ok: true }
+          if (cmd === 'get_desktop_token') return 'tauri-secret-token-64hex'
+          if (cmd === 'take_initial_open_file') return 'C:\\Music\\opened.ustx'
           return null
         },
       },
     },
   }
   global.document = { title: '' }
+  resetDesktopSessionTokenCacheForTests()
   try {
     assert.equal(isTauriDesktop(), true)
     assert.equal(isDesktopWebView(), true)
+    assert.equal(await initDesktopSessionToken(), 'tauri-secret-token-64hex')
+    assert.equal(desktopSessionToken(), 'tauri-secret-token-64hex')
+    assert.equal(await takeInitialDesktopOpenFile(), 'C:\\Music\\opened.ustx')
     assert.equal((await getCurrentDesktopWindowState()).frameless, false)
     assert.equal((await minimizeCurrentDesktopWindow()).minimized, true)
     assert.equal((await toggleMaximizeCurrentDesktopWindow()).maximized, true)
@@ -242,6 +251,7 @@ test('Tauri v2 IPC invoke path handles dialogs, window controls, title, subwindo
     assert.equal((await closeCurrentDesktopWindow()).closed, true)
     assert.equal(calls.some(c => c[0] === 'desktop_set_title' && c[1].title === 'BDF Studio — Demo'), true)
   } finally {
+    resetDesktopSessionTokenCacheForTests()
     delete global.window
     delete global.document
   }

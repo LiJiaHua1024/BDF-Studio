@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from bdf_studio.core.freeze import validate_frozen_tracks
+from bdf_studio.core.freeze import strip_frozen_cache_clip, validate_frozen_tracks
 from bdf_studio.core.instruments import validate_instrument_name
 from bdf_studio.core.models import (
     CLIP_VOCAL_CONTROL_LANES,
@@ -198,15 +198,20 @@ def update_track(project: Project, track_id: str, patch: dict[str, Any]) -> Trac
                 if value not in _SUPPORTED_LANGUAGES:
                     raise ValueError(f"unsupported lyric language: {value}")
             elif key == "volume":
+                if value is None or isinstance(value, bool):
+                    raise ValueError("track volume must be finite linear gain in [0, 2]")
                 value = float(value)
                 if not math.isfinite(value) or not 0.0 <= value <= 2.0:
                     raise ValueError("track volume must be finite linear gain in [0, 2]")
             elif key == "pan":
+                if value is None or isinstance(value, bool):
+                    raise ValueError("track pan must be normalized in [-1, 1]")
                 value = float(value)
-                if not -1.0 <= value <= 1.0:
+                if not math.isfinite(value) or not -1.0 <= value <= 1.0:
                     raise ValueError("track pan must be normalized in [-1, 1]")
             elif key in {"mute", "solo", "midi_monitor_enabled"}:
-                value = bool(value)
+                if not isinstance(value, bool):
+                    raise ValueError(f"{key} must be a boolean")
             elif key == "midi_input_mode":
                 value = str(value).lower()
                 if value not in {"monophonic", "polyphonic"}:
@@ -217,9 +222,11 @@ def update_track(project: Project, track_id: str, patch: dict[str, Any]) -> Trac
                 if not 0 <= value <= limit:
                     raise ValueError(f"{key} must be within [0, {limit}] or null")
             elif key in {"room_x", "room_distance"}:
+                if value is None or isinstance(value, bool):
+                    raise ValueError(f"{key} must be a finite number")
                 value = float(value)
                 lower, upper = (-1.0, 1.0) if key == "room_x" else (0.0, 1.0)
-                if not lower <= value <= upper:
+                if not math.isfinite(value) or not lower <= value <= upper:
                     raise ValueError(f"{key} must be within [{lower}, {upper}]")
             elif key in {"midi_input_device_id", "midi_input_device_name"}:
                 if value is not None:
@@ -358,12 +365,17 @@ def update_bus(project: Project, bus_id: str, patch: dict[str, Any]) -> BusTrack
                 if not re.fullmatch(r"#[0-9a-f]{6}", value):
                     raise ValueError("bus color must be a #RRGGBB hex color")
             elif key == "mute":
-                value = bool(value)
+                if not isinstance(value, bool):
+                    raise ValueError("bus mute must be a boolean")
             elif key == "volume":
+                if value is None or isinstance(value, bool):
+                    raise ValueError("bus volume must be finite and within [0, 2]")
                 value = float(value)
                 if not math.isfinite(value) or not 0.0 <= value <= 2.0:
                     raise ValueError("bus volume must be finite and within [0, 2]")
             elif key == "pan":
+                if value is None or isinstance(value, bool):
+                    raise ValueError("bus pan must be finite and within [-1, 1]")
                 value = float(value)
                 if not math.isfinite(value) or not -1.0 <= value <= 1.0:
                     raise ValueError("bus pan must be finite and within [-1, 1]")
@@ -565,6 +577,7 @@ def delete_effect(project: Project, effect_id: str, track_id: str | None = None)
 def duplicate_track(project: Project, track_id: str, name: str | None = None) -> Track:
     """Duplicate a track with fresh object ids while sharing only immutable source media paths."""
     source = project.track(track_id)
+    original_tracks = list(project.tracks)
     duplicate = source.model_copy(deep=True)
     duplicate.id = new_id("track")
     duplicate.name = (name or f"{source.name} copy").strip() or f"{source.name} copy"
@@ -572,22 +585,45 @@ def duplicate_track(project: Project, track_id: str, name: str | None = None) ->
     duplicate.render_path = None
     duplicate.render_revision = 0
     duplicate.render_fingerprint = None
+    strip_frozen_cache_clip(duplicate)
+    duplicate.frozen = None
+    clip_id_map: dict[str, str] = {}
     for vocal_clip in duplicate.vocal_clips or []:
+        old_clip_id = vocal_clip.id
+        new_clip_id = new_id("vocalclip")
+        clip_id_map[old_clip_id] = new_clip_id
+        vocal_clip.id = new_clip_id
         vocal_clip.render_path = None
         vocal_clip.render_revision = 0
         vocal_clip.render_fingerprint = None
         vocal_clip.render_preroll_seconds = 0.0
     for note in duplicate.notes:
         note.id = new_id("note")
+        if note.clip_id and note.clip_id in clip_id_map:
+            note.clip_id = clip_id_map[note.clip_id]
     for breath in duplicate.breaths:
         breath.id = new_id("br")
     for clip in duplicate.clips:
         clip.id = new_id("clip")
         clip.created_by_job_id = None
         clip.updated_by_job_id = None
+    for midi_clip in duplicate.midi_clips or []:
+        midi_clip.id = new_id("midiclip")
+        for midi_note in midi_clip.notes:
+            midi_note.id = new_id("mnote")
+    for effect in duplicate.effects:
+        effect.id = new_id("fx")
+    for voice in duplicate.unison_voices:
+        voice.id = new_id("uv")
+    for layer in duplicate.instrument_unison_layers:
+        layer.id = new_id("il")
     index = project.tracks.index(source)
     project.tracks.insert(index + 1, duplicate)
-    validate_project(project)
+    try:
+        validate_project(project)
+    except Exception:
+        project.tracks = original_tracks
+        raise
     return duplicate
 
 
@@ -796,6 +832,33 @@ def update_note(project: Project, track_id: str, note_id: str, patch: dict[str, 
         # Explicit pronunciation edits in the same patch remain authoritative.
         data["phonemes"] = []
     updated = Note.model_validate(data)
+    if (
+        "duration_ticks" in patch
+        and "phonemes" not in patch
+        and note.duration_ticks != updated.duration_ticks
+        and updated.phonemes
+    ):
+        if any(bool(ph.locked) for ph in updated.phonemes):
+            old_ms = max(20.0, project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
+            new_ms = max(20.0, project.tick_duration_seconds(updated.start_ticks, updated.duration_ticks) * 1000.0)
+            scale = new_ms / old_ms
+            rescaled: list[Phoneme] = []
+            for ph in sorted(updated.phonemes, key=lambda item: item.start_ms):
+                orig_s = float(ph.start_ms)
+                orig_e = orig_s + max(5.0, float(ph.duration_ms))
+                mapped_s = orig_s if orig_s <= 0.0 else orig_s * scale
+                mapped_e = orig_e if orig_e <= 0.0 else orig_e * scale
+                rescaled.append(
+                    ph.model_copy(
+                        update={
+                            "start_ms": round(mapped_s, 2),
+                            "duration_ms": round(max(5.0, mapped_e - mapped_s), 2),
+                        }
+                    )
+                )
+            updated.phonemes = rescaled
+        else:
+            updated.phonemes = []
     track.notes = [updated if item.id == note_id else item for item in track.notes]
     track.notes.sort(key=lambda item: (item.start_ticks, item.pitch))
     validate_project(project)
@@ -1135,15 +1198,29 @@ def merge_notes(project: Project, track_id: str, note_ids: list[str]) -> Note:
     merged_duration = notes[-1].end_ticks - first.start_ticks
     merged = first.model_copy(deep=True)
     merged.duration_ticks = merged_duration
-    merged.lyric = "".join(note.lyric for note in notes if note.lyric != "-")
-    merged.techniques = sorted({technique for note in notes for technique in note.techniques if technique != "continuation"})
+    merged.lyric = (
+        first.lyric
+        if (continuation_chain and first.lyric.strip() == "-")
+        else "".join(note.lyric for note in notes if note.lyric != "-")
+    )
+    if continuation_chain and "continuation" in first.techniques:
+        merged.techniques = sorted({technique for note in notes for technique in note.techniques})
+    else:
+        merged.techniques = sorted({technique for note in notes for technique in note.techniques if technique != "continuation"})
 
+    if any(note.lyric.strip() == "-" and not note.phonemes for note in notes):
+        ensure_ordered_note_phonemes(
+            track.notes,
+            lambda item: effective_note_language(item, track),
+            lambda item: project.tick_duration_seconds(item.start_ticks, item.duration_ticks) * 1000.0,
+            require_beat_anchor=not track_allows_flexible_phoneme_timing(track),
+        )
     merged_phonemes: list[Phoneme] = []
     merged_pitch: list[PitchPoint] = []
     base_pitch = first.pitch
     for index, note in enumerate(notes):
         note_duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
-        if note.lyric.strip() or note.phonemes:
+        if note.lyric.strip() != "-" and (note.lyric.strip() or note.phonemes):
             ensure_note_phonemes(note, effective_note_language(note, track), note_duration_ms)
         note_offset_ms = project.seconds_between_ticks(first.start_ticks, note.start_ticks) * 1000.0
         if continuation_chain:

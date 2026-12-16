@@ -5,10 +5,11 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -18,6 +19,27 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_LOG_LINES: usize = 300;
+const CLOSE_REQUEST_HOOK_JS: &str = "if (window.__bdfStudioCloseRequested) { window.__bdfStudioCloseRequested(); } else if (window.__TAURI__ && window.__TAURI__.core) { window.__TAURI__.core.invoke('desktop_resolve_close', { action: 'close' }); } else if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) { window.__TAURI_INTERNALS__.invoke('desktop_resolve_close', { action: 'close' }); }";
+
+fn generate_desktop_token() -> String {
+    let mut bytes = [0u8; 32];
+    if getrandom::getrandom(&mut bytes).is_err() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        for (idx, chunk) in bytes.chunks_mut(16).enumerate() {
+            let val = nanos ^ ((std::process::id() as u128) << (32 + idx * 16));
+            chunk.copy_from_slice(&val.to_le_bytes());
+        }
+    }
+    let mut hex = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
+}
 
 #[derive(Clone, Serialize)]
 struct BackendStatusPayload {
@@ -89,6 +111,8 @@ struct SharedState {
     log_dir: Mutex<Option<PathBuf>>,
     generation: Mutex<u64>,
     open_file_arg: Mutex<Option<String>>,
+    desktop_token: String,
+    allow_main_close: AtomicBool,
 }
 
 impl Default for SharedState {
@@ -108,6 +132,8 @@ impl Default for SharedState {
             log_dir: Mutex::new(None),
             generation: Mutex::new(0),
             open_file_arg: Mutex::new(None),
+            desktop_token: generate_desktop_token(),
+            allow_main_close: AtomicBool::new(false),
         }
     }
 }
@@ -352,6 +378,7 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
             .env("BDF_STUDIO_DATA_DIR", &paths.data_dir)
             .env("BDF_STUDIO_FRONTEND_DIST", paths.app_root.join("frontend").join("dist"))
             .env("BDF_STUDIO_DESKTOP_SHELL", "tauri")
+            .env("BDF_STUDIO_DESKTOP_TOKEN", &shared.desktop_token)
             .env("PYTHONUTF8", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .env("PYTHONUNBUFFERED", "1")
@@ -526,6 +553,11 @@ fn take_initial_open_file(state: State<'_, Arc<SharedState>>) -> Option<String> 
 }
 
 #[tauri::command]
+fn get_desktop_token(state: State<'_, Arc<SharedState>>) -> String {
+    state.desktop_token.clone()
+}
+
+#[tauri::command]
 fn desktop_window_state(window: tauri::WebviewWindow) -> WindowControlResult {
     let minimized = window.is_minimized().ok();
     let maximized = window.is_maximized().ok();
@@ -586,7 +618,21 @@ fn desktop_toggle_maximize(window: tauri::WebviewWindow) -> WindowControlResult 
 }
 
 #[tauri::command]
-fn desktop_close(window: tauri::WebviewWindow) -> WindowControlResult {
+fn desktop_close(window: tauri::WebviewWindow, state: State<'_, Arc<SharedState>>) -> WindowControlResult {
+    if window.label() == "main"
+        && !state.allow_main_close.load(Ordering::SeqCst)
+        && state.status.lock().map(|s| s.ready).unwrap_or(false)
+    {
+        let _ = window.eval(CLOSE_REQUEST_HOOK_JS);
+        return WindowControlResult {
+            ok: true,
+            error: None,
+            minimized: None,
+            maximized: None,
+            frameless: Some(false),
+            closed: Some(false),
+        };
+    }
     let _ = window.close();
     WindowControlResult {
         ok: true,
@@ -764,11 +810,24 @@ async fn desktop_reveal_path(app: AppHandle, path: String) -> RevealResultPayloa
 }
 
 #[tauri::command]
-async fn desktop_resolve_close(app: AppHandle, action: String) -> Result<serde_json::Value, String> {
+async fn desktop_resolve_close(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    action: String,
+) -> Result<serde_json::Value, String> {
     let normalized = action.trim().to_ascii_lowercase();
     match normalized.as_str() {
-        "cancel" => Ok(serde_json::json!({ "ok": true, "cancelled": true })),
+        "cancel" => {
+            state.allow_main_close.store(false, Ordering::SeqCst);
+            Ok(serde_json::json!({ "ok": true, "cancelled": true }))
+        }
         "close" | "exit" | "exit_without_saving" | "discard" => {
+            state.allow_main_close.store(true, Ordering::SeqCst);
+            for (label, win) in app.webview_windows() {
+                if label != "main" {
+                    let _ = win.close();
+                }
+            }
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.close();
             }
@@ -798,6 +857,7 @@ pub fn run() {
             retry_backend_start,
             open_startup_log_dir,
             take_initial_open_file,
+            get_desktop_token,
             desktop_window_state,
             desktop_minimize,
             desktop_toggle_maximize,
@@ -811,6 +871,21 @@ pub fn run() {
             desktop_reveal_path,
             desktop_resolve_close,
         ])
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    let state = window.state::<Arc<SharedState>>();
+                    if !state.allow_main_close.load(Ordering::SeqCst)
+                        && state.status.lock().map(|s| s.ready).unwrap_or(false)
+                    {
+                        api.prevent_close();
+                        if let Some(main_win) = window.app_handle().get_webview_window("main") {
+                            let _ = main_win.eval(CLOSE_REQUEST_HOOK_JS);
+                        }
+                    }
+                }
+            }
+        })
         .setup(|app| {
             let state = app.state::<Arc<SharedState>>();
             spawn_backend_supervisor(app.handle().clone(), Arc::clone(state.inner()));

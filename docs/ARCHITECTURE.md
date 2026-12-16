@@ -92,7 +92,7 @@ BDF Studio treats the following engineering rules as non-negotiable invariants e
   - Packaged on CI (`build-tauri-windows`) into `BDFStudio-Setup-x64.exe` (NSIS) using `scripts/stage_tauri_windows_runtime.py` with standalone Python 3.12, pure-CPU core dependencies, and portable FFmpeg (`librubberband` + `libass`).
 - **Pywebview & Browser `--web` Modes (`bdf_studio/desktop.py`, `frontend/src/desktopBridge.ts`)**:
   - `desktopBridge.ts` abstracts Tauri `invoke`, `pywebview` Python bridge calls, and standard browser web mode transparently. Desktop file/dialog/export endpoints authenticate using `x-bdf-studio-desktop-token` (accepting legacy `x-openace-desktop-token`).
-  - Running `bdf-server` or `--web` exposes the full React DAW over HTTP/SSE for Linux/macOS or remote GPU workstations without desktop dependencies.
+  - Running `bdf-server` or `--web` exposes the full React DAW over HTTP/SSE for Linux/macOS or remote GPU workstations without desktop dependencies (non-loopback `--host 0.0.0.0` bindings automatically require a bearer/session API token generated at startup or supplied via `--api-token` / `BDF_STUDIO_API_TOKEN`).
 - **Design System (`frontend/src/styles/`)**:
   - Built on custom `Daw*` UI controls (`frontend/src/components/daw/`), midnight-navy to ice-cyan token variables (`--bdf-*` in `tokens.css`), canvas-accelerated piano roll/arrangement/waveform rendering, and complete English/Simplified Chinese (`frontend/src/i18n/zhCN/`) localization.
 

@@ -850,7 +850,9 @@ class DiffSingerEngine:
             dur_ms = max(40.0, rn.end_ms - rn.start_ms)
             if rn.manual_durations_ms is not None and rn.manual_first_onset_ms is not None:
                 cursor = rn.start_ms + rn.manual_first_onset_ms
-                if prev_occupied_end_ms > -float("inf") and cursor < prev_occupied_end_ms:
+                if prev_occupied_end_ms == -float("inf"):
+                    cursor = max(0.0, cursor)
+                elif cursor < prev_occupied_end_ms:
                     cursor = prev_occupied_end_ms
                 items = []
                 for idx, sym in enumerate(phones):
@@ -863,28 +865,30 @@ class DiffSingerEngine:
 
             first_v = next((i for i, v in enumerate(rn.is_vowel) if v), 0)
             pre_count = first_v
-            pre_each = 45.0
-            total_pre = pre_each * pre_count
-            if pre_count > 0:
-                available_gap = max(0.0, rn.start_ms - max(0.0, prev_occupied_end_ms))
-                if available_gap > 0.0:
-                    total_pre = min(total_pre, available_gap, 90.0)
-                else:
-                    total_pre = min(total_pre, 90.0)
-                if prev_occupied_end_ms > -float("inf") and rn.start_ms - total_pre < prev_occupied_end_ms:
-                    total_pre = max(0.0, rn.start_ms - prev_occupied_end_ms)
-                pre_each = total_pre / max(1, pre_count)
-
             coda_idxs = [i for i in range(first_v, n_ph) if not rn.is_vowel[i]]
             vowel_idxs = [i for i in range(first_v, n_ph) if rn.is_vowel[i]]
             coda_each = min(65.0, max(25.0, dur_ms * 0.08))
             if coda_idxs and coda_each * len(coda_idxs) > dur_ms * 0.35:
                 coda_each = (dur_ms * 0.35) / len(coda_idxs)
-            vowel_total = max(frame_ms, dur_ms - coda_each * len(coda_idxs))
+            pre_each = 45.0
+            total_pre = pre_each * pre_count
+            pre_in_note = False
+            if pre_count > 0:
+                floor_ms = max(0.0, prev_occupied_end_ms) if prev_occupied_end_ms > -float("inf") else 0.0
+                available_gap = max(0.0, rn.start_ms - floor_ms)
+                total_pre = min(total_pre, available_gap, 90.0)
+                if total_pre < pre_count * frame_ms:
+                    pre_in_note = True
+                    pre_each = min(45.0, max(frame_ms, (dur_ms * 0.20) / pre_count))
+                else:
+                    pre_each = total_pre / max(1, pre_count)
+
+            reserved_in_note_pre = (pre_each * pre_count) if pre_in_note else 0.0
+            vowel_total = max(frame_ms, dur_ms - reserved_in_note_pre - coda_each * len(coda_idxs))
             vowel_each = vowel_total / max(1, len(vowel_idxs))
 
             items = []
-            cursor = rn.start_ms - (pre_each * pre_count)
+            cursor = rn.start_ms if pre_in_note else (rn.start_ms - (pre_each * pre_count))
             for idx, sym in enumerate(phones):
                 if idx < first_v:
                     d = pre_each

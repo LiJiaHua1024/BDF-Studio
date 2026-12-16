@@ -42,6 +42,14 @@ MAX_HANDOFF_PATH_LENGTH = 2048
 MAX_HOTFOLDER_ENTRIES = 512
 HOTFOLDER_DEPTH = 2
 HOTFOLDER_AUDIO_SUFFIXES = {".wav", ".wave", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
+HANDOFF_DOWNLOAD_EXTENSIONS = frozenset(
+    {
+        ".wav", ".wave", ".flac", ".mp3", ".ogg", ".m4a", ".aac", ".aiff", ".aif",
+        ".mid", ".midi", ".zip", ".mp4", ".mov", ".webm", ".lrc", ".abc",
+        ".ustx", ".svp", ".ufdata", ".vpr", ".musicxml", ".mxl", ".xml", ".json", ".txt",
+    }
+)
+_SENSITIVE_CREDENTIAL_DIR_NAMES = frozenset({"keychains", "credentials", "secrets"})
 IGNORED_HOTFOLDER_SUFFIXES = {".tmp", ".part", ".partial", ".crdownload", ".download"}
 MIRRORED_RENDER_MODES = {RenderMode.SVS_SCORE.value, RenderMode.SVC.value, RenderMode.SEPARATE.value, RenderMode.EXTRACT_STEM.value}
 
@@ -193,6 +201,29 @@ def _validate_handoff_root_policy(
 
     if resolved == home or home.is_relative_to(resolved):
         raise ValueError("handoff directory must not be the entire home directory or a broader parent of it; choose a bounded subfolder")
+
+    bases: list[PurePath] = [home]
+    if is_windows == (os.name == "nt") and is_darwin == (sys.platform == "darwin"):
+        raw_data_dir = str(env_map.get("BDF_STUDIO_DATA_DIR") or env_map.get("OPENACE_DATA_DIR") or "").strip()
+        if raw_data_dir:
+            try:
+                bases.append(_resolve_policy_path(path_cls(raw_data_dir)))
+            except OSError:
+                pass
+        try:
+            bases.append(_resolve_policy_path(path_cls(tempfile.gettempdir())))
+        except OSError:
+            pass
+    matching_bases = [base for base in bases if resolved == base or resolved.is_relative_to(base)]
+    if matching_bases:
+        deepest_base = max(matching_bases, key=lambda item: len(item.parts))
+        rel_parts = resolved.relative_to(deepest_base).parts
+    else:
+        rel_parts = resolved.parts
+    for part in rel_parts:
+        lowered = str(part).strip().lower()
+        if (lowered.startswith(".") and lowered not in {".", ".."}) or lowered in _SENSITIVE_CREDENTIAL_DIR_NAMES:
+            raise ValueError(f"handoff directory must not reside inside hidden or credential directory '{part}'")
 
 
 def validate_handoff_directory(raw: str | os.PathLike[str]) -> Path:
@@ -352,11 +383,15 @@ class HandoffService:
         candidate = Path(text).expanduser()
         if not candidate.is_absolute():
             raise ValueError("handoff file path must be absolute")
+        if candidate.is_symlink():
+            raise ValueError("handoff file must not be a symlink")
         resolved = candidate.resolve(strict=False)
         if not resolved.is_relative_to(root):
             raise ValueError("handoff file must be inside the configured handoff directory")
         if not resolved.is_file():
             raise ValueError("handoff file does not exist or is not a regular file")
+        if resolved.suffix.lower() not in HANDOFF_DOWNLOAD_EXTENSIONS:
+            raise ValueError(f"handoff file type '{resolved.suffix or '(none)'}' is not permitted for download")
         return resolved
 
     def _record_event(self, event_type: str, payload: dict[str, Any]) -> dict[str, Any]:
