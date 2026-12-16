@@ -13,6 +13,7 @@ execFileSync(process.execPath, [
   'src/renderFingerprint.ts',
   'src/shortcuts.ts',
   'src/vocalAutomation.ts',
+  'src/api.ts',
   '--outDir', outDir,
   '--module', 'commonjs',
   '--target', 'es2020',
@@ -20,9 +21,10 @@ execFileSync(process.execPath, [
   '--ignoreConfig',
 ], { cwd: new URL('..', import.meta.url).pathname, stdio: 'inherit' })
 
-const { vocalRenderInputHash } = require(join(outDir, 'renderFingerprint.js'))
+const { vocalRenderInputHash, vocalClipRenderInputHash } = require(join(outDir, 'renderFingerprint.js'))
 const { matchesShortcut } = require(join(outDir, 'shortcuts.js'))
 const { vocalAutomationPointsForLane, writeVocalAutomationLanePoints } = require(join(outDir, 'vocalAutomation.js'))
+const { bootstrapApiToken, getApiAuthHeaders } = require(join(outDir, 'api.js'))
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
@@ -270,4 +272,73 @@ test('QA P1-QA-02 and P2-05: AutomationLane clip+track helpers show 4 nodes incl
   assert.notEqual(vocalRenderInputHash(project, trackWithClipEnd), vocalRenderInputHash(project, trackNoEnd))
   assert.notEqual(vocalRenderInputHash(project, trackWithClipPts), vocalRenderInputHash(project, trackNoClipPts))
   assert.equal(vocalRenderInputHash(project, trackDisabledClipPts), vocalRenderInputHash(project, trackNoClipPts))
+})
+
+test('FRONTEND-LOGIC-01 and Wave 1 auth/Tauri startup hooks', () => {
+  // vocalClipRenderInputHash includes clip-owned points at ticks === end (cEnd) and lets clip win collisions
+  const project = { id: 'p1', title: 'Clip End', bpm: 120, ppq: 480, tempo_map: [], tracks: [] }
+  const clipA = {
+    id: 'vc1',
+    name: 'Clip 1',
+    start_ticks: 0,
+    duration_ticks: 1920,
+    disabled: false,
+    automation: {
+      air: [
+        { ticks: 0, value: 0.2, curve: 'linear' },
+        { ticks: 1920, value: 0.9, curve: 'linear' },
+      ],
+    },
+  }
+  const baseNote = baseVocalTrack().notes[0]
+  const trackA = baseVocalTrack({
+    notes: [{ ...baseNote, clip_id: 'vc1' }],
+    vocal_clips: [clipA],
+  })
+  const trackB = baseVocalTrack({
+    notes: [{ ...baseNote, clip_id: 'vc1' }],
+    vocal_clips: [{
+      ...clipA,
+      automation: {
+        air: [
+          { ticks: 0, value: 0.2, curve: 'linear' },
+          { ticks: 1920, value: 0.4, curve: 'linear' },
+        ],
+      },
+    }],
+  })
+  const hA = vocalClipRenderInputHash(project, trackA, trackA.vocal_clips[0])
+  const hB = vocalClipRenderInputHash(project, trackB, trackB.vocal_clips[0])
+  assert.notEqual(hA, null)
+  assert.notEqual(hB, null)
+  assert.notEqual(hA, hB)
+
+  // App.tsx consumes takeInitialDesktopOpenFile and api.ts propagates stored session token header
+  const appTsx = read('../src/App.tsx')
+  assert.match(appTsx, /initDesktopSessionToken\(\)/)
+  assert.match(appTsx, /takeInitialDesktopOpenFile\(\)/)
+
+  const stored = new Map()
+  const replaced = []
+  const origWindow = global.window
+  const origFetch = global.fetch
+  global.window = {
+    location: { search: '?token=wave1-test-token&foo=1', pathname: '/', hash: '' },
+    sessionStorage: {
+      getItem: k => stored.get(k) || null,
+      setItem: (k, v) => stored.set(k, v),
+    },
+    history: {
+      replaceState: (_s, _t, url) => replaced.push(url),
+    },
+  }
+  global.fetch = async () => ({ ok: true, json: async () => ({ ok: true }) })
+  try {
+    assert.equal(bootstrapApiToken(), 'wave1-test-token')
+    assert.deepEqual(getApiAuthHeaders(), { 'X-BDF-Studio-Token': 'wave1-test-token' })
+    assert.equal(replaced[0], '/?foo=1')
+  } finally {
+    global.window = origWindow
+    global.fetch = origFetch
+  }
 })

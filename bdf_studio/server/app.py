@@ -3,9 +3,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hmac
+import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import threading
@@ -360,20 +362,83 @@ sample_library = LocalSampleLibrary(SAMPLES)
 bootstrap_manager = BootstrapInstallManager(ROOT, event_bus)
 update_checker = GitHubUpdateChecker()
 _desktop_window_manager: Any = None
+_API_TOKEN_OVERRIDE: str | None = None
+_REMOTE_MODE_OVERRIDE: bool | None = None
+_LOOPBACK_ORIGIN_RE = re.compile(
+    r"^https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$|^tauri://localhost$|^https?://tauri\.localhost(?::\d+)?$",
+    re.IGNORECASE,
+)
+
+
+def _is_loopback_host(host: str | None) -> bool:
+    raw = str(host or "").strip().lower().strip("[]")
+    if not raw or raw in {"127.0.0.1", "localhost", "::1"}:
+        return raw in {"127.0.0.1", "localhost", "::1"}
+    try:
+        return bool(ipaddress.ip_address(raw).is_loopback)
+    except ValueError:
+        return False
+
+
+def set_runtime_security(api_token: str | None = None, remote_mode: bool | None = None) -> None:
+    global _API_TOKEN_OVERRIDE, _REMOTE_MODE_OVERRIDE
+    _API_TOKEN_OVERRIDE = api_token.strip() if isinstance(api_token, str) and api_token.strip() else None
+    _REMOTE_MODE_OVERRIDE = remote_mode
+
+
+def get_configured_api_token() -> str:
+    if _API_TOKEN_OVERRIDE:
+        return _API_TOKEN_OVERRIDE
+    return str(env_get("BDF_STUDIO_API_TOKEN", "") or "").strip()
+
+
+def is_remote_mode() -> bool:
+    if _REMOTE_MODE_OVERRIDE is not None:
+        return _REMOTE_MODE_OVERRIDE
+    return not _is_loopback_host(str(env_get("BDF_STUDIO_HOST", "127.0.0.1") or "127.0.0.1"))
+
+
+def _configured_cors_origins() -> list[str]:
+    raw = str(env_get("BDF_STUDIO_CORS_ORIGINS", "") or "").strip()
+    if not raw:
+        return []
+    return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+
+
+def _origin_is_allowed(origin: str, request: Request) -> bool:
+    cleaned = origin.strip().rstrip("/")
+    if not cleaned or cleaned.lower() == "null":
+        return False
+    if _LOOPBACK_ORIGIN_RE.match(cleaned):
+        return True
+    if cleaned in _configured_cors_origins():
+        return True
+    host_header = str(request.headers.get("host") or "").strip().lower()
+    if host_header and cleaned.lower() in {f"http://{host_header}", f"https://{host_header}"}:
+        return True
+    return False
+
+
+def _extract_api_token_from_request(request: Request) -> str:
+    auth_header = str(request.headers.get("authorization") or "").strip()
+    if auth_header.lower().startswith("bearer "):
+        candidate = auth_header[7:].strip()
+        if candidate:
+            return candidate
+    header_token = str(request.headers.get("x-bdf-studio-token") or "").strip()
+    if header_token:
+        return header_token
+    cookie_token = str(request.cookies.get("bdf_studio_token") or "").strip()
+    if cookie_token:
+        return cookie_token
+    return str(request.query_params.get("token") or "").strip()
 
 
 def set_desktop_window_manager(manager: Any | None) -> None:
     global _desktop_window_manager
     _desktop_window_manager = manager
 
-app = FastAPI(title="OpenACE", version=__version__)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app = FastAPI(title="BDF Studio", version=__version__)
 app.mount("/renders", StaticFiles(directory=str(RENDERS)), name="renders")
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS)), name="uploads")
 
@@ -441,6 +506,64 @@ async def serialize_existing_project_mutations(request: Request, call_next):
         return await call_next(request)
     finally:
         project_mutation_lock.release()
+
+
+@app.middleware("http")
+async def _api_security_middleware(request: Request, call_next):
+    path = request.url.path or "/"
+    protected = path.startswith("/api/") or path.startswith("/uploads/") or path.startswith("/renders/")
+    if not protected:
+        return await call_next(request)
+
+    origin = request.headers.get("origin")
+    if origin is not None and not _origin_is_allowed(origin, request):
+        return JSONResponse({"detail": "cross-origin API request rejected"}, status_code=403)
+
+    configured_token = get_configured_api_token()
+    if (
+        configured_token
+        and request.method.upper() != "OPTIONS"
+        and path not in {"/api/health", "/api/auth/session"}
+    ):
+        supplied = _extract_api_token_from_request(request)
+        if not supplied or not hmac.compare_digest(supplied, configured_token):
+            return JSONResponse({"detail": "API authentication token required"}, status_code=401)
+    return await call_next(request)
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_configured_cors_origins(),
+    allow_origin_regex=_LOOPBACK_ORIGIN_RE.pattern,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
+
+
+@app.post("/api/auth/session")
+async def create_auth_session(request: Request) -> Response:
+    configured_token = get_configured_api_token()
+    candidate = _extract_api_token_from_request(request)
+    if not candidate:
+        try:
+            body = await request.json()
+            if isinstance(body, dict) and isinstance(body.get("token"), str):
+                candidate = body["token"].strip()
+        except Exception:
+            pass
+    if configured_token and (not candidate or not hmac.compare_digest(candidate, configured_token)):
+        return JSONResponse({"detail": "invalid API authentication token"}, status_code=401)
+    response = JSONResponse({"ok": True, "authenticated": True})
+    if configured_token:
+        response.set_cookie(
+            key="bdf_studio_token",
+            value=configured_token,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+    return response
 
 
 @app.exception_handler(CorruptProjectError)
@@ -1025,12 +1148,16 @@ class PhonemeTimingRequest(StrictRequestModel):
 class NoteRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
-    start_ticks: int
-    duration_ticks: int
-    pitch: int
+    start_ticks: int = Field(ge=0)
+    duration_ticks: int = Field(ge=1)
+    pitch: int = Field(ge=0, le=127)
     lyric: str = ""
-    velocity: int = 90
+    velocity: int = Field(default=90, ge=1, le=127)
     clip_id: str | None = None
+
+
+class MidiClipControllerCurveRequest(StrictRequestModel):
+    points: list[dict[str, Any]]
 
 
 class RenderRequest(StrictRequestModel):
@@ -1504,6 +1631,13 @@ def system_install_status() -> dict[str, Any]:
 
 @app.post("/api/system/install/start")
 def system_install_start(request: SystemInstallStartRequest) -> dict[str, Any]:
+    if is_remote_mode() and str(env_get("BDF_STUDIO_ALLOW_REMOTE_INSTALL", "") or "").strip().lower() not in {
+        "1", "true", "yes",
+    }:
+        raise HTTPException(
+            403,
+            "in-app dependency installation is disabled in remote mode; set BDF_STUDIO_ALLOW_REMOTE_INSTALL=1 on the host to allow",
+        )
     try:
         return bootstrap_manager.start(
             profile=request.profile,
@@ -1559,16 +1693,69 @@ DESKTOP_EXPORT_SUFFIXES = {
 }
 
 
+class _TauriDesktopFileManager:
+    """Adapter authorizing desktop file endpoints when running inside Tauri v2 shell."""
+
+    def __init__(self, security_token: str) -> None:
+        self.security_token = security_token
+
+    def capabilities(self) -> dict[str, Any]:
+        return {
+            "desktop_mode": True,
+            "backend": "tauri",
+            "supports_subwindows": True,
+            "frameless": False,
+            "window_chrome": "native",
+            "native_file_dialogs": True,
+            "dirty_close_guard": True,
+            "open_windows": [],
+            "available_kinds": ["mixer", "video", "setup", "jobs"],
+        }
+
+    def open_file_dialog(self, _options: dict[str, Any] | None = None) -> dict[str, Any]:
+        return {"ok": False, "error": "use Tauri IPC file dialog"}
+
+    def open_folder_dialog(self, _options: dict[str, Any] | None = None) -> dict[str, Any]:
+        return {"ok": False, "error": "use Tauri IPC folder dialog"}
+
+    def save_file_dialog(self, _options: dict[str, Any] | None = None) -> dict[str, Any]:
+        return {"ok": False, "error": "use Tauri IPC save dialog"}
+
+    def reveal_path(self, path: str) -> dict[str, Any]:
+        try:
+            target = Path(str(path or "")).expanduser()
+            directory = target if target.is_dir() else target.parent
+            open_directory_in_file_manager(directory)
+            return {"ok": True, "path": str(target), "mode": "folder"}
+        except Exception as exc:
+            return {"ok": False, "path": str(path or ""), "error": str(exc)}
+
+    def resolve_close_request(self, action: str) -> dict[str, Any]:
+        normalized = str(action or "").strip().lower()
+        if normalized == "cancel":
+            return {"ok": True, "cancelled": True}
+        if normalized in {"close", "exit", "exit_without_saving", "discard"}:
+            return {"ok": True, "closed": True}
+        return {"ok": False, "error": f"unsupported close action: {action!r}"}
+
+
 def _desktop_file_manager(request: Request) -> Any:
-    if _desktop_window_manager is None:
+    if _desktop_window_manager is not None:
+        manager = _desktop_window_manager
+    elif env_get("BDF_STUDIO_DESKTOP_SHELL", "").strip().lower() == "tauri":
+        tauri_token = str(env_get("BDF_STUDIO_DESKTOP_TOKEN", "") or "").strip()
+        if not tauri_token:
+            raise HTTPException(503, "desktop file-access token is unavailable")
+        manager = _TauriDesktopFileManager(tauri_token)
+    else:
         raise HTTPException(503, "desktop WebView mode is not active")
-    token = getattr(_desktop_window_manager, "security_token", None)
+    token = getattr(manager, "security_token", None)
     if not token:
         raise HTTPException(503, "desktop file-access token is unavailable")
     supplied = request.headers.get(DESKTOP_FILE_TOKEN_HEADER) or request.headers.get(LEGACY_DESKTOP_FILE_TOKEN_HEADER, "")
     if not hmac.compare_digest(supplied, str(token)):
         raise HTTPException(403, "missing or invalid desktop file-access token")
-    return _desktop_window_manager
+    return manager
 
 
 @app.get("/api/system/update-check")
@@ -1957,6 +2144,22 @@ def handoff_status() -> dict[str, Any]:
 @app.put("/api/handoff/settings")
 def update_handoff_settings(payload: HandoffSettingsRequest) -> dict[str, Any]:
     patch = {key: value for key, value in payload.model_dump().items() if value is not None}
+    if is_remote_mode() and str(env_get("BDF_STUDIO_HANDOFF_ALLOW_EXTERNAL", "") or "").strip().lower() not in {
+        "1", "true", "yes",
+    }:
+        target_dir = patch.get("directory")
+        if target_dir is None and patch.get("enabled"):
+            existing = handoff_service.configured_directory()
+            target_dir = str(existing) if existing is not None else None
+        if target_dir:
+            try:
+                resolved_target = Path(str(target_dir)).expanduser().resolve(strict=False)
+                if not resolved_target.is_relative_to(DATA.resolve()):
+                    raise HTTPException(422, "remote mode restricts handoff directory to inside BDF_STUDIO_DATA_DIR")
+            except HTTPException:
+                raise
+            except (OSError, ValueError) as exc:
+                raise HTTPException(422, str(exc)) from exc
     try:
         settings = handoff_service.update_settings(patch)
     except ValueError as exc:
@@ -2499,8 +2702,8 @@ def update_project(project_id: str, payload: dict[str, Any]):
         except ValueError as exc:
             raise HTTPException(422, f"tempo-following warp re-render failed: {exc}") from exc
         validate_project_editing_invariants(project)
-    except KeyError:
-        _merge_track_level_vocal_automation_for_put(None, project)
+    except KeyError as exc:
+        raise HTTPException(404, f"project not found: {project_id}") from exc
     store.save(project)
     publish_project(project)
     return project.model_dump(mode="json")
@@ -3436,10 +3639,15 @@ def patch_midi_clip_endpoint(project_id: str, clip_id: str, payload: dict[str, A
 
 
 @app.put("/api/projects/{project_id}/midi-clips/{clip_id}/controllers/{controller_key}")
-def replace_midi_clip_controller_curve_endpoint(project_id: str, clip_id: str, controller_key: str, payload: dict[str, Any]):
+def replace_midi_clip_controller_curve_endpoint(
+    project_id: str,
+    clip_id: str,
+    controller_key: str,
+    request: MidiClipControllerCurveRequest,
+):
     project = get_project(project_id)
     try:
-        clip = replace_midi_clip_controller_curve(project, clip_id, controller_key, payload.get("points", []))
+        clip = replace_midi_clip_controller_curve(project, clip_id, controller_key, request.points)
     except (KeyError, TypeError, ValueError) as exc:
         raise _midi_clip_error(exc) from exc
     store.save(project)
@@ -4310,7 +4518,10 @@ def create_note(project_id: str, track_id: str, request: NoteRequest):
         track = project.track(track_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    note = Note(**request.model_dump())
+    try:
+        note = Note(**request.model_dump())
+    except ValidationError as exc:
+        raise HTTPException(422, str(exc)) from exc
     _assign_created_note_clip(track, note, project.ppq)
     note = track.add_note(note)
     validate_project_editing_invariants(project)
@@ -5952,14 +6163,17 @@ def _write_project_export(
     project = get_project(project_id)
     raw_title = "".join(ch if ch.isalnum() or ch in " _-" else "_" for ch in project.title).strip() or "openace"
     safe_title = sanitize_filename_component(raw_title, fallback="openace", preserve_spaces=True)
+    safe_pid = sanitize_filename_component(project.id, fallback="project")
+    export_dir = EXPORTS / safe_pid
+    export_dir.mkdir(parents=True, exist_ok=True)
     mapping = {
-        "abc": (lambda p, out: export_abc_file(p, out)[0], EXPORTS / f"{safe_title}.abc"),
-        "mid": (export_midi, EXPORTS / f"{safe_title}.mid"),
-        "lrc": (export_lrc, EXPORTS / f"{safe_title}.lrc"),
-        "ustx": (export_ustx, EXPORTS / f"{safe_title}.ustx"),
-        "ufdata": (export_ufdata, EXPORTS / f"{safe_title}.ufdata"),
-        "svp": (export_svp, EXPORTS / f"{safe_title}.svp"),
-        "vpr": (export_vpr, EXPORTS / f"{safe_title}.vpr"),
+        "abc": (lambda p, out: export_abc_file(p, out)[0], export_dir / f"{safe_title}.abc"),
+        "mid": (export_midi, export_dir / f"{safe_title}.mid"),
+        "lrc": (export_lrc, export_dir / f"{safe_title}.lrc"),
+        "ustx": (export_ustx, export_dir / f"{safe_title}.ustx"),
+        "ufdata": (export_ufdata, export_dir / f"{safe_title}.ufdata"),
+        "svp": (export_svp, export_dir / f"{safe_title}.svp"),
+        "vpr": (export_vpr, export_dir / f"{safe_title}.vpr"),
     }
     if (start_ticks is None) != (end_ticks is None):
         raise HTTPException(422, "export range requires both start_ticks and end_ticks")
@@ -5972,13 +6186,13 @@ def _write_project_export(
     if track_ids and fmt not in {"mid", "ufdata"}:
         raise HTTPException(422, "track_ids is currently supported only for MIDI/UFDATA score-range export")
     if fmt == "wav":
-        path = EXPORTS / f"{safe_title}.wav"
+        path = export_dir / f"{safe_title}.wav"
         export_master_wav(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
     elif fmt == "stems":
-        path = EXPORTS / f"{safe_title}_stems.zip"
+        path = export_dir / f"{safe_title}_stems.zip"
         export_stems_zip(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
     elif fmt in {"mp3", "flac", "ogg"}:
-        path = EXPORTS / f"{safe_title}.{fmt}"
+        path = export_dir / f"{safe_title}.{fmt}"
         export_compressed_master(project, path, fmt, start_ticks=start_ticks, end_ticks=end_ticks)
     elif fmt == "mp4":
         # CLI/MCP karaoke export always renders the current master. REST must follow
@@ -5987,7 +6201,7 @@ def _write_project_export(
         with tempfile.TemporaryDirectory(prefix="openace_mp4_master_") as temporary:
             wav = Path(temporary) / "master.wav"
             export_master_wav(project, wav)
-            path = EXPORTS / f"{safe_title}.mp4"
+            path = export_dir / f"{safe_title}.mp4"
             export_lyrics_video(project, wav, path)
     elif fmt == "video":
         try:
@@ -6003,7 +6217,7 @@ def _write_project_export(
                 use_source_codecs=use_source_codecs,
             )
             suffix = settings.file_type
-            path = EXPORTS / f"{safe_title}_video.{suffix}"
+            path = export_dir / f"{safe_title}_video.{suffix}"
             export_project_video(project, path, range_mode=range_mode, settings=settings, start_ticks=start_ticks, end_ticks=end_ticks)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -6251,11 +6465,28 @@ def run(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="bdf-server")
     parser.add_argument("--host", default=env_get("BDF_STUDIO_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(env_get("BDF_STUDIO_PORT", "8787")))
+    parser.add_argument("--api-token", default=env_get("BDF_STUDIO_API_TOKEN", ""))
     parser.add_argument("--open-browser", action="store_true")
     args, _ = parser.parse_known_args(argv)
+    remote = not _is_loopback_host(args.host)
+    token = str(args.api_token or "").strip()
+    if remote and not token:
+        token = secrets.token_urlsafe(32)
+    os.environ["BDF_STUDIO_HOST"] = args.host
+    if token:
+        os.environ["BDF_STUDIO_API_TOKEN"] = token
+    set_runtime_security(api_token=token or None, remote_mode=remote)
+    if token:
+        display_host = "127.0.0.1" if args.host in {"0.0.0.0", "::"} else args.host
+        print(
+            f"[BDF Studio] API authentication enabled{' (non-loopback host)' if remote else ''}: "
+            f"http://{display_host}:{args.port}/?token={token}"
+        )
+        print("[BDF Studio] API clients may also pass 'Authorization: Bearer <token>' or 'X-BDF-Studio-Token'.")
     if args.open_browser:
         browser_host = "127.0.0.1" if args.host in {"0.0.0.0", "::"} else args.host
-        timer = threading.Timer(1.2, webbrowser.open, args=[f"http://{browser_host}:{args.port}"])
+        query = f"?token={token}" if token else ""
+        timer = threading.Timer(1.2, webbrowser.open, args=[f"http://{browser_host}:{args.port}/{query}"])
         timer.daemon = True
         timer.start()
     write_loopback_discovery(args.host, args.port)

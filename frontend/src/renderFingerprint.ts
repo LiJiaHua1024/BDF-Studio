@@ -272,11 +272,15 @@ export function vocalClipRenderInputHash(project: Project, track: Track, clip: V
     const legacyTicks = legacyPoints.map((point: any) => Math.trunc(Number(point.ticks)))
     if (new Set(legacyTicks).size !== legacyTicks.length) return null
     const rawClipPoints = [...((((clip.automation as any) || {})[lane]) || [])]
-      .filter((point: any) => Number(point.ticks) >= start && Number(point.ticks) < end)
-    const merged = localizedEnvelopeSegment([
-      ...legacyPoints.map((point: any) => ({ ...point })),
-      ...rawClipPoints.map((point: any) => ({ ...point })),
-    ], start, end).map((point: any) => ({ ...point, ticks: Math.trunc(Number(point.ticks)) * tempoTickScale }))
+      .filter((point: any) => Number(point.ticks) >= start && Number(point.ticks) <= end)
+    const byTick = new Map<number, any>()
+    for (const point of legacyPoints) byTick.set(Math.trunc(Number(point.ticks)), { ...point })
+    for (const point of rawClipPoints) byTick.set(Math.trunc(Number(point.ticks)), { ...point })
+    const merged = localizedEnvelopeSegment(
+      Array.from(byTick.values()),
+      start,
+      end,
+    ).map((point: any) => ({ ...point, ticks: Math.trunc(Number(point.ticks)) * tempoTickScale }))
     if (lane !== 'gender' || merged.length > 0) {
       automation[lane] = merged
     }

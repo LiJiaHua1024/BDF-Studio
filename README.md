@@ -98,7 +98,7 @@ cd frontend && npm ci && npm run build && cd ..
 
 # 2. Launch native desktop shell (or headless web server for remote GPUs)
 .venv/bin/bdf-desktop            # Local desktop shell
-.venv/bin/bdf-server --host 0.0.0.0 --port 8787   # Browser / remote GPU --web mode
+.venv/bin/bdf-server --host 0.0.0.0 --port 8787   # Browser / remote GPU --web mode (auto-generates API token)
 ```
 
 **Optional GPU / Audio stack & automation CLIs:**

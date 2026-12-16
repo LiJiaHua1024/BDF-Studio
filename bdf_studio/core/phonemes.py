@@ -157,6 +157,8 @@ def _split_pinyin(syllable: str) -> list[str]:
             final = syllable[1:]
     if initial and initial not in ZH_INITIALS:
         raise PhonemeError(f"unsupported Mandarin initial: {initial}")
+    if initial in {"j", "q", "x"} and final in {"u", "ue", "uan", "un"}:
+        final = {"u": "v", "ue": "ve", "uan": "van", "un": "vn"}[final]
     if final not in ZH_FINALS:
         raise PhonemeError(f"unsupported Mandarin final in syllable '{syllable}'")
     pieces = []

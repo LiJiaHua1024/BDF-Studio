@@ -140,7 +140,7 @@ def stage_runtime() -> None:
         )
     (app_dir / "frontend").mkdir(parents=True, exist_ok=True)
     shutil.copytree(REPO_ROOT / "frontend" / "dist", app_dir / "frontend" / "dist")
-    for doc_name in ("LICENSE", "README.md"):
+    for doc_name in ("pyproject.toml", "LICENSE", "README.md"):
         src = REPO_ROOT / doc_name
         if src.is_file():
             shutil.copyfile(src, app_dir / doc_name)

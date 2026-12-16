@@ -90,7 +90,7 @@ def load_desktop_state(path: str | Path) -> dict[str, Any]:
         raw_text = read_text_shared(target, encoding="utf-8")
     except FileNotFoundError:
         return default_desktop_state()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         logger.warning("Unable to read desktop state %s: %s", target, exc)
         return default_desktop_state()
     try:

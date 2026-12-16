@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from bdf_studio.core.models import (
@@ -72,9 +73,12 @@ def _integer(value: object, label: str) -> int:
 
 def _floating(value: object, label: str) -> float:
     try:
-        return float(value)  # type: ignore[arg-type]
+        out = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError, OverflowError) as exc:
         raise RuntimeError(f"invalid Ufdata {label}") from exc
+    if not math.isfinite(out):
+        raise RuntimeError(f"invalid Ufdata {label}: non-finite")
+    return out
 
 
 def _pitch_points(raw_pitch) -> list[EnvelopePoint]:
