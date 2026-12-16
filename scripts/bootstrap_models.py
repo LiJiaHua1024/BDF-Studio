@@ -698,6 +698,7 @@ def main() -> int:
     soulx = ensure_soulx_source()
     print(f"SoulX-Singer source: {soulx}")
     apply_git_patch(soulx, ROOT / "scripts/patches/soulx_transformers_position_embeddings.patch")
+    apply_git_patch(soulx, ROOT / "scripts/patches/soulx_sdpa_and_infer_speedup.patch")
     apply_git_patch(soulx, ROOT / "scripts/patches/soulx_english_asr_fallback.patch")
 
     acestep: Path | None = None

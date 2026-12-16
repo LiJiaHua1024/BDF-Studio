@@ -21,6 +21,8 @@ from .acestep_worker import (
     ACESTEP_WORKER_BACKEND_ENV,
     AceStepWorkerManager,
     AceStepWorkerProtocolError,
+    _probe_cuda_sm_major,
+    resolve_acestep_precision,
 )
 from .base import EngineUnavailable
 from .downloader import external_dir
@@ -46,10 +48,121 @@ BASE_MODEL_TASK_TYPES = {"complete", "lego", "extract"}
 TURBO_INFERENCE_STEPS = 8
 BASE_MODEL_INFERENCE_STEPS = 32
 LEGO_INFERENCE_STEPS = 50
-# Physical Tesla T4 validation measured a 10366 MiB CUDA process peak for a full-length
-# complete/vocal2bgm generation. Reserve a small margin instead of the old 4 GB
-# placeholder so cooperating OpenACE processes do not overcommit 12-16 GB cards.
+# Physical Tesla T4 (SM 7.5, FP32) validation measured a 10366 MiB CUDA process peak
+# for a full-length complete/vocal2bgm generation. Preserve this 10.5 GB gate on
+# pre-Ampere GPUs and explicit FP32 runs. On Ampere+ (SM >= 8.0) BF16 GPUs, RTX 4070
+# Super (12 GB) profiling measured +4.9 GiB delta (full offload), +6.36 GiB delta
+# (hybrid offload), and +7.74 GiB delta (full GPU residency / 8.88 GiB total peak).
 ACESTEP_CUDA_ESTIMATED_GB = 10.5
+ACESTEP_OFFLOAD_ENV = "BDF_STUDIO_ACESTEP_OFFLOAD"
+ACESTEP_AMPERE_BF16_FULL_OFFLOAD_GB = 5.8
+ACESTEP_AMPERE_BF16_HYBRID_OFFLOAD_GB = 7.2
+ACESTEP_AMPERE_BF16_NO_OFFLOAD_GB = 8.6
+ACESTEP_AUTO_NO_OFFLOAD_FREE_GB = 8.8
+ACESTEP_AUTO_HYBRID_FREE_GB = 7.2
+
+
+def _normalize_offload_setting(raw_offload: str | None) -> str:
+    raw = str(
+        raw_offload if raw_offload is not None else env_get(ACESTEP_OFFLOAD_ENV, "auto") or "auto"
+    ).strip().lower()
+    if raw in {"none", "off", "false", "0", "gpu", "resident"}:
+        return "none"
+    if raw in {"hybrid", "dit", "keep_dit"}:
+        return "hybrid"
+    if raw in {"full", "cpu", "all", "true", "1"}:
+        return "full"
+    return "auto"
+
+
+def resolve_acestep_estimated_vram_gb(
+    device: str,
+    *,
+    raw_offload: str | None = None,
+    precision: str | None = None,
+    is_cuda_available: bool | None = None,
+    sm_major: int | None = None,
+) -> tuple[float, float | None]:
+    """Return ``(minimum_gb, preferred_gb)`` VRAM reservation for ACE-Step 1.5.
+
+    Pre-Ampere GPUs, CPU-only environments, and explicit FP32 runs keep the full
+    10.5 GB reservation measured on Tesla T4. Ampere+ (SM >= 8.0) BF16 runs reserve
+    the actual offload-tier footprint while requesting ``preferred_gb`` headroom so
+    cooperating external services (such as ACE Music Flash) can auto-release VRAM.
+    """
+    if device == "cpu":
+        return ACESTEP_CUDA_ESTIMATED_GB, None
+    if is_cuda_available is None or sm_major is None:
+        probed_ok, probed_major = _probe_cuda_sm_major(device)
+        if is_cuda_available is None:
+            is_cuda_available = probed_ok
+        if sm_major is None:
+            sm_major = probed_major
+    _forced_dtype, precision_label = resolve_acestep_precision(
+        device,
+        precision,
+        is_cuda_available=is_cuda_available,
+        sm_major=sm_major,
+    )
+    if not is_cuda_available or sm_major is None or sm_major < 8 or precision_label == "fp32":
+        return ACESTEP_CUDA_ESTIMATED_GB, None
+    setting = _normalize_offload_setting(raw_offload)
+    if setting == "none":
+        return ACESTEP_AMPERE_BF16_NO_OFFLOAD_GB, None
+    if setting == "hybrid":
+        return ACESTEP_AMPERE_BF16_HYBRID_OFFLOAD_GB, None
+    if setting == "full":
+        return ACESTEP_AMPERE_BF16_FULL_OFFLOAD_GB, None
+    return ACESTEP_AMPERE_BF16_FULL_OFFLOAD_GB, ACESTEP_AUTO_NO_OFFLOAD_FREE_GB
+
+
+def resolve_acestep_offload_mode(
+    device: str,
+    *,
+    available_gb: float | None = None,
+    raw_offload: str | None = None,
+    precision: str | None = None,
+    is_cuda_available: bool | None = None,
+    sm_major: int | None = None,
+    sticky_mode: str | None = None,
+) -> tuple[str, bool, bool]:
+    """Resolve ``(mode, offload_to_cpu, offload_dit_to_cpu)`` safely for the current GPU."""
+    setting = _normalize_offload_setting(raw_offload)
+    if setting == "none":
+        return "none", False, False
+    if setting == "hybrid":
+        return "hybrid", True, False
+    if setting == "full":
+        return "full", True, True
+    if device == "cpu":
+        return "full", True, True
+    if is_cuda_available is None or sm_major is None:
+        probed_ok, probed_major = _probe_cuda_sm_major(device)
+        if is_cuda_available is None:
+            is_cuda_available = probed_ok
+        if sm_major is None:
+            sm_major = probed_major
+    _forced_dtype, precision_label = resolve_acestep_precision(
+        device,
+        precision,
+        is_cuda_available=is_cuda_available,
+        sm_major=sm_major,
+    )
+    if not is_cuda_available or sm_major is None or sm_major < 8 or precision_label == "fp32":
+        return "full", True, True
+    if sticky_mode in {"none", "hybrid", "full"}:
+        return (
+            sticky_mode,
+            sticky_mode != "none",
+            sticky_mode == "full",
+        )
+    if available_gb is None:
+        return "full", True, True
+    if float(available_gb) >= ACESTEP_AUTO_NO_OFFLOAD_FREE_GB:
+        return "none", False, False
+    if float(available_gb) >= ACESTEP_AUTO_HYBRID_FREE_GB:
+        return "hybrid", True, False
+    return "full", True, True
 
 
 def default_inference_steps_for_task(task_type: str) -> int:
@@ -300,28 +413,54 @@ class ACEStepEngine:
     def _warm_resident_gb(self, task_type: str) -> float:
         if not self._should_use_warm_worker() or not self._worker.is_alive():
             return 0.0
-        loaded_cfg = str(self._worker.status().get("model_config") or "").lower()
-        base_needed = task_type in BASE_MODEL_TASK_TYPES
-        if not loaded_cfg or ("base" in loaded_cfg) == base_needed:
+        status = self._worker.status()
+        loaded_cfg = str(status.get("model_config") or "").lower()
+        if not loaded_cfg:
+            return 0.0
+        # The resident worker frees its existing handler before switching between Turbo and
+        # Base checkpoints in-place, so its currently occupied VRAM is always reclaimable.
+        precision = str(status.get("last_precision") or "").lower()
+        if precision == "fp32" or uses_pre_ampere_cuda(self.device):
             return round(ACESTEP_CUDA_ESTIMATED_GB * 0.8, 1)
-        return 0.0
+        offload_mode = str(status.get("offload_mode") or "full").lower()
+        if offload_mode == "none":
+            return 7.8
+        if offload_mode == "hybrid":
+            return 6.4
+        return 4.8
 
-    def _acquire_vram(self, estimated_gb: float, task_type: str):
+    def _sticky_offload_mode(self, task_type: str) -> str | None:
+        if not self._should_use_warm_worker() or not self._worker.is_alive():
+            return None
+        status = self._worker.status()
+        loaded_cfg = str(status.get("model_config") or "").lower()
+        if not loaded_cfg:
+            return None
+        base_needed = task_type in BASE_MODEL_TASK_TYPES
+        if ("base" in loaded_cfg) != base_needed:
+            return None
+        mode = str(status.get("offload_mode") or "").lower()
+        return mode if mode in {"none", "hybrid", "full"} else None
+
+    def _acquire_vram(
+        self,
+        estimated_gb: float,
+        task_type: str,
+        *,
+        preferred_gb: float | None = None,
+    ):
         resident_gb = self._warm_resident_gb(task_type)
-        if resident_gb > 0.0:
-            try:
-                sig = inspect.signature(self.vram.acquire)
-                if "already_resident_gb" in sig.parameters or any(
-                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-                ):
-                    return self.vram.acquire(
-                        "ace-step-1.5",
-                        estimated_gb=estimated_gb,
-                        already_resident_gb=resident_gb,
-                    )
-            except (TypeError, ValueError):
-                pass
-        return self.vram.acquire("ace-step-1.5", estimated_gb=estimated_gb)
+        kwargs: dict[str, Any] = {"estimated_gb": estimated_gb}
+        try:
+            sig = inspect.signature(self.vram.acquire)
+            has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            if resident_gb > 0.0 and ("already_resident_gb" in sig.parameters or has_var_kw):
+                kwargs["already_resident_gb"] = resident_gb
+            if preferred_gb is not None and ("preferred_gb" in sig.parameters or has_var_kw):
+                kwargs["preferred_gb"] = preferred_gb
+        except (TypeError, ValueError):
+            pass
+        return self.vram.acquire("ace-step-1.5", **kwargs)
 
     def worker_status(self) -> dict[str, Any]:
         return {**self._worker.status(), "enabled": self._should_use_warm_worker()}
@@ -373,14 +512,50 @@ class ACEStepEngine:
                 "shift": default_shift_for_task(task_type),
             }
             merged.update(config)
+            explicit_offload = ("offload_to_cpu" in config) or ("offload_dit_to_cpu" in config)
+            explicit_raw_offload: str | None = None
+            if explicit_offload:
+                if not bool(merged.get("offload_to_cpu", True)) and not bool(merged.get("offload_dit_to_cpu", True)):
+                    explicit_raw_offload = "none"
+                elif bool(merged.get("offload_to_cpu", True)) and not bool(merged.get("offload_dit_to_cpu", True)):
+                    explicit_raw_offload = "hybrid"
+                else:
+                    explicit_raw_offload = "full"
+            min_estimated_gb, preferred_gb = resolve_acestep_estimated_vram_gb(
+                self.device,
+                raw_offload=explicit_raw_offload,
+                precision=config.get("precision"),
+            )
             for audio_key in ("src_audio", "reference_audio"):
                 if merged.get(audio_key):
                     merged[audio_key] = str(Path(str(merged[audio_key])).expanduser().resolve())
             config_path = tmpdir / "generation.json"
             config_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            def _apply_adaptive_offload(*, use_sticky: bool) -> None:
+                if explicit_offload:
+                    return
+                avail_gb: float | None = None
+                if hasattr(self.vram, "available_gb"):
+                    try:
+                        avail_gb = float(self.vram.available_gb())
+                    except Exception:
+                        avail_gb = None
+                effective_free = (avail_gb + self._warm_resident_gb(task_type)) if (avail_gb is not None and use_sticky) else avail_gb
+                sticky = self._sticky_offload_mode(task_type) if use_sticky else None
+                _mode, offload_cpu, offload_dit = resolve_acestep_offload_mode(
+                    self.device,
+                    available_gb=effective_free,
+                    precision=config.get("precision"),
+                    sticky_mode=sticky,
+                )
+                merged["offload_to_cpu"] = offload_cpu
+                merged["offload_dit_to_cpu"] = offload_dit
+
             if self._should_use_warm_worker():
                 try:
-                    with self._acquire_vram(ACESTEP_CUDA_ESTIMATED_GB, task_type):
+                    with self._acquire_vram(min_estimated_gb, task_type, preferred_gb=preferred_gb):
+                        _apply_adaptive_offload(use_sticky=True)
                         if progress:
                             progress(0.2, "running warm ACE-Step 1.5 worker")
                         reply = self._worker.request(
@@ -411,7 +586,9 @@ class ACEStepEngine:
             cmd = [sys.executable, "-m", "bdf_studio.engines._acestep_runner", "--config", str(config_path)]
             if progress:
                 progress(0.16, "waiting for ACE-Step VRAM slot")
-            with self.vram.acquire("ace-step-1.5", estimated_gb=ACESTEP_CUDA_ESTIMATED_GB):
+            with self._acquire_vram(min_estimated_gb, task_type, preferred_gb=preferred_gb):
+                _apply_adaptive_offload(use_sticky=False)
+                config_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
                 if progress:
                     progress(0.22, "running ACE-Step 1.5 inference")
                 proc = run_cancellable(

@@ -72,6 +72,7 @@ def test_bootstrap_models_vocal_only_skips_acestep_and_emits_steps(tmp_path: Pat
     clone_acestep.assert_not_called()
     assert patches == [
         "soulx_transformers_position_embeddings.patch",
+        "soulx_sdpa_and_infer_speedup.patch",
         "soulx_english_asr_fallback.patch",
     ]
     assert downloads == [

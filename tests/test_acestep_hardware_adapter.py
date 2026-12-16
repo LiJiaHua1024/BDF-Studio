@@ -351,6 +351,13 @@ def test_generation_reserves_physically_measured_t4_cuda_memory(tmp_path, monkey
         sf.write(save_dir / "generated.wav", np.zeros((2000, 2), dtype=np.float32), 8000)
         return SimpleNamespace(returncode=0, stdout="ok")
 
+    fake_t4_torch = SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: True, get_device_capability=lambda _idx=0: (7, 5))
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_t4_torch)
+    monkeypatch.delenv("ACESTEP_DTYPE", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_ACESTEP_PRECISION", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_ACESTEP_OFFLOAD", raising=False)
     engine.vram = RecordingVRAM()
     monkeypatch.setattr(acestep_module, "run_cancellable", fake_run_cancellable)
     output = engine._run_generation({"task_type": "text2music", "duration": 1.0}, tmp_path / "out.wav")

@@ -52,9 +52,10 @@ class FlashRequestError(ValueError):
 
 
 def windows_flash_start_hint() -> str:
-    """Return a PowerShell start command keeping vLLM/Inductor caches in short paths on Windows."""
+    """Return a PowerShell start command keeping runtime and vLLM/Inductor caches in short ASCII paths on Windows."""
     return (
-        'Windows PowerShell short-cache workaround (avoids vLLM MAX_PATH errors): '
+        'Windows PowerShell short ASCII-path workaround (avoids vLLM MAX_PATH and tvm-ffi non-ASCII DLL load errors): '
+        '$env:ACEMUSIC_RUNTIME_DIR="C:\\acemusic_cache\\runtime"; '
         '$env:VLLM_DISABLE_COMPILE_CACHE="1"; '
         '$env:VLLM_CACHE_ROOT="C:\\acemusic_cache\\vllm"; '
         '$env:TORCHINDUCTOR_CACHE_DIR="C:\\acemusic_cache\\inductor"; '
