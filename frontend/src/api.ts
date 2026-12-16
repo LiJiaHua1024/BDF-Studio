@@ -74,6 +74,48 @@ bootstrapApiToken()
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
 
+export interface LocalProjectMutationEvent {
+  phase: 'start' | 'end'
+  isSaveProject: boolean
+  project?: Project
+}
+
+const localProjectMutationListeners = new Set<(event: LocalProjectMutationEvent) => void>()
+
+export function hasInFlightLocalProjectMutation(): boolean {
+  return localProjectMutationInFlight > 0
+}
+
+export function subscribeLocalProjectMutation(listener: (event: LocalProjectMutationEvent) => void): () => void {
+  localProjectMutationListeners.add(listener)
+  return () => { localProjectMutationListeners.delete(listener) }
+}
+
+function emitLocalProjectMutation(event: LocalProjectMutationEvent): void {
+  for (const listener of localProjectMutationListeners) {
+    try {
+      listener(event)
+    } catch {
+      // Listener errors must never break API requests.
+    }
+  }
+}
+
+function extractServerProject(value: unknown): Project | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  if (typeof record.id === 'string' && Array.isArray(record.tracks) && typeof record.updated_at === 'number') {
+    return value as Project
+  }
+  if ('project' in record && record.project && typeof record.project === 'object') {
+    const nested = record.project as Record<string, unknown>
+    if (typeof nested.id === 'string' && Array.isArray(nested.tracks) && typeof nested.updated_at === 'number') {
+      return record.project as Project
+    }
+  }
+  return undefined
+}
+
 export function recentLocalProjectMutation() {
   return localProjectMutationInFlight > 0 || Date.now() - lastLocalProjectMutationAt < 1000
 }
@@ -81,18 +123,26 @@ export function recentLocalProjectMutation() {
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || 'GET').toUpperCase()
   const projectMutation = method !== 'GET' && url.includes('/api/projects/')
-  if (projectMutation) localProjectMutationInFlight += 1
+  const isSaveProject = method === 'PUT' && /^\/api\/projects\/[^/?#]+$/.test(url.split('?')[0])
+  let serverProject: Project | undefined
+  if (projectMutation) {
+    localProjectMutationInFlight += 1
+    emitLocalProjectMutation({ phase: 'start', isSaveProject })
+  }
   try {
     const response = await authedFetch(url, init)
     if (!response.ok) {
       const text = await response.text()
       throw new Error(`${response.status}: ${text}`)
     }
-    return response.json() as Promise<T>
+    const data = await response.json() as T
+    if (projectMutation) serverProject = extractServerProject(data)
+    return data
   } finally {
     if (projectMutation) {
       localProjectMutationInFlight = Math.max(0, localProjectMutationInFlight - 1)
       lastLocalProjectMutationAt = Date.now()
+      emitLocalProjectMutation({ phase: 'end', isSaveProject, project: serverProject })
     }
   }
 }
@@ -126,6 +176,8 @@ export interface SpeechStoryboardRowPayload {
 
 export const api = {
   recentLocalProjectMutation,
+  hasInFlightLocalProjectMutation,
+  subscribeLocalProjectMutation,
   health: () => request<any>('/api/health'),
   systemDiagnostics: () => request<RuntimeDiagnostics>('/api/system/diagnostics'),
   soulxWorkerStatus: () => request<SoulxWorkerStatus>('/api/system/soulx-worker'),

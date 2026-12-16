@@ -113,6 +113,9 @@ struct SharedState {
     open_file_arg: Mutex<Option<String>>,
     desktop_token: String,
     allow_main_close: AtomicBool,
+    has_unsaved_changes: AtomicBool,
+    close_prompt_acked: AtomicBool,
+    last_close_request: Mutex<Option<Instant>>,
 }
 
 impl Default for SharedState {
@@ -134,6 +137,9 @@ impl Default for SharedState {
             open_file_arg: Mutex::new(None),
             desktop_token: generate_desktop_token(),
             allow_main_close: AtomicBool::new(false),
+            has_unsaved_changes: AtomicBool::new(false),
+            close_prompt_acked: AtomicBool::new(false),
+            last_close_request: Mutex::new(None),
         }
     }
 }
@@ -282,6 +288,62 @@ fn kill_child_process(shared: &SharedState) {
         let _ = child.kill();
         let _ = child.wait();
     }
+}
+
+fn force_exit_app(app: &AppHandle, shared: &Arc<SharedState>) {
+    shared.allow_main_close.store(true, Ordering::SeqCst);
+    kill_child_process(shared);
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        for (label, win) in app_handle.webview_windows() {
+            if label != "main" {
+                let _ = win.destroy();
+            }
+        }
+        if let Some(main_win) = app_handle.get_webview_window("main") {
+            let _ = main_win.destroy();
+        }
+        app_handle.exit(0);
+    });
+}
+
+fn trigger_main_close_flow(app: AppHandle, shared: Arc<SharedState>) {
+    if let Ok(mut guard) = shared.last_close_request.lock() {
+        let double_click = guard
+            .as_ref()
+            .map(|prev| prev.elapsed() < Duration::from_secs(4))
+            .unwrap_or(false);
+        if double_click {
+            *guard = None;
+            drop(guard);
+            force_exit_app(&app, &shared);
+            return;
+        }
+        *guard = Some(Instant::now());
+    }
+    shared.close_prompt_acked.store(false, Ordering::SeqCst);
+    let app_for_eval = app.clone();
+    thread::spawn(move || {
+        let app_handle = app_for_eval.clone();
+        let _ = app_for_eval.run_on_main_thread(move || {
+            if let Some(main_win) = app_handle.get_webview_window("main") {
+                let _ = main_win.eval(CLOSE_REQUEST_HOOK_JS);
+            }
+        });
+        for _ in 0..25 {
+            if shared.allow_main_close.load(Ordering::SeqCst)
+                || shared.close_prompt_acked.load(Ordering::SeqCst)
+            {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        if !shared.allow_main_close.load(Ordering::SeqCst)
+            && !shared.close_prompt_acked.load(Ordering::SeqCst)
+        {
+            force_exit_app(&app, &shared);
+        }
+    });
 }
 
 fn probe_health(port: u16) -> bool {
@@ -456,7 +518,7 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
             }
             if probe_health(port) {
                 set_status(&shared, true, 1.0, "工作站已就绪，正在进入 BDF Studio… / Ready!", "", port);
-                let target_str = format!("http://127.0.0.1:{port}/?desktop=1&shell=tauri");
+                let target_str = format!("http://127.0.0.1:{port}/?desktop=1&shell=tauri&chrome=frameless");
                 if let Ok(url) = tauri::Url::parse(&target_str) {
                     if let Some(main_win) = app.get_webview_window("main") {
                         let _ = main_win.navigate(url);
@@ -558,6 +620,34 @@ fn get_desktop_token(state: State<'_, Arc<SharedState>>) -> String {
 }
 
 #[tauri::command]
+fn desktop_set_dirty(state: State<'_, Arc<SharedState>>, dirty: bool) {
+    state.has_unsaved_changes.store(dirty, Ordering::SeqCst);
+    if !dirty {
+        state.close_prompt_acked.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = state.last_close_request.lock() {
+            *guard = None;
+        }
+    }
+}
+
+#[tauri::command]
+fn desktop_ack_close_prompt(state: State<'_, Arc<SharedState>>) {
+    state.close_prompt_acked.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn desktop_start_dragging(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn desktop_set_zoom(window: tauri::WebviewWindow, zoom: f64) -> Result<f64, String> {
+    let clamped = if zoom.is_finite() { zoom.clamp(0.75, 2.0) } else { 1.0 };
+    window.set_zoom(clamped).map_err(|e| e.to_string())?;
+    Ok(clamped)
+}
+
+#[tauri::command]
 fn desktop_window_state(window: tauri::WebviewWindow) -> WindowControlResult {
     let minimized = window.is_minimized().ok();
     let maximized = window.is_maximized().ok();
@@ -566,7 +656,7 @@ fn desktop_window_state(window: tauri::WebviewWindow) -> WindowControlResult {
         error: None,
         minimized,
         maximized,
-        frameless: Some(false),
+        frameless: Some(true),
         closed: Some(false),
     }
 }
@@ -579,7 +669,7 @@ fn desktop_minimize(window: tauri::WebviewWindow) -> WindowControlResult {
             error: Some(err.to_string()),
             minimized: None,
             maximized: None,
-            frameless: Some(false),
+            frameless: Some(true),
             closed: None,
         };
     }
@@ -588,7 +678,7 @@ fn desktop_minimize(window: tauri::WebviewWindow) -> WindowControlResult {
         error: None,
         minimized: Some(true),
         maximized: window.is_maximized().ok(),
-        frameless: Some(false),
+        frameless: Some(true),
         closed: Some(false),
     }
 }
@@ -603,7 +693,7 @@ fn desktop_toggle_maximize(window: tauri::WebviewWindow) -> WindowControlResult 
             error: Some(err.to_string()),
             minimized: None,
             maximized: Some(was_max),
-            frameless: Some(false),
+            frameless: Some(true),
             closed: None,
         };
     }
@@ -612,34 +702,53 @@ fn desktop_toggle_maximize(window: tauri::WebviewWindow) -> WindowControlResult 
         error: None,
         minimized: Some(false),
         maximized: Some(!was_max),
-        frameless: Some(false),
+        frameless: Some(true),
         closed: Some(false),
     }
 }
 
 #[tauri::command]
-fn desktop_close(window: tauri::WebviewWindow, state: State<'_, Arc<SharedState>>) -> WindowControlResult {
-    if window.label() == "main"
-        && !state.allow_main_close.load(Ordering::SeqCst)
-        && state.status.lock().map(|s| s.ready).unwrap_or(false)
-    {
-        let _ = window.eval(CLOSE_REQUEST_HOOK_JS);
+fn desktop_close(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<SharedState>>,
+) -> WindowControlResult {
+    if window.label() == "main" {
+        let ready = state.status.lock().map(|s| s.ready).unwrap_or(false);
+        let dirty = state.has_unsaved_changes.load(Ordering::SeqCst);
+        if ready && dirty && !state.allow_main_close.load(Ordering::SeqCst) {
+            trigger_main_close_flow(app, Arc::clone(state.inner()));
+            return WindowControlResult {
+                ok: true,
+                error: None,
+                minimized: None,
+                maximized: None,
+                frameless: Some(true),
+                closed: Some(false),
+            };
+        }
+        let shared_clone = Arc::clone(state.inner());
+        let app_clone = app.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(15));
+            force_exit_app(&app_clone, &shared_clone);
+        });
         return WindowControlResult {
             ok: true,
             error: None,
             minimized: None,
             maximized: None,
-            frameless: Some(false),
-            closed: Some(false),
+            frameless: Some(true),
+            closed: Some(true),
         };
     }
-    let _ = window.close();
+    let _ = window.destroy();
     WindowControlResult {
         ok: true,
         error: None,
         minimized: None,
         maximized: None,
-        frameless: Some(false),
+        frameless: Some(true),
         closed: Some(true),
     }
 }
@@ -667,7 +776,7 @@ async fn desktop_open_subwindow(
         return Err("Backend port is not ready yet".to_string());
     }
     let (title, width, height) = subwindow_spec(&kind);
-    let mut url_str = format!("http://127.0.0.1:{port}/?desktop=1&shell=tauri&window={kind}");
+    let mut url_str = format!("http://127.0.0.1:{port}/?desktop=1&shell=tauri&chrome=frameless&window={kind}");
     if let Some(pid) = project_id.filter(|p| !p.trim().is_empty()) {
         url_str.push_str(&format!("&project={pid}"));
     }
@@ -676,6 +785,9 @@ async fn desktop_open_subwindow(
         .title(title)
         .inner_size(width, height)
         .center()
+        .decorations(false)
+        .shadow(true)
+        .zoom_hotkeys_enabled(true)
         .build()
         .map_err(|e| e.to_string())?;
     Ok(true)
@@ -819,18 +931,20 @@ async fn desktop_resolve_close(
     match normalized.as_str() {
         "cancel" => {
             state.allow_main_close.store(false, Ordering::SeqCst);
+            state.close_prompt_acked.store(false, Ordering::SeqCst);
+            if let Ok(mut guard) = state.last_close_request.lock() {
+                *guard = None;
+            }
             Ok(serde_json::json!({ "ok": true, "cancelled": true }))
         }
         "close" | "exit" | "exit_without_saving" | "discard" => {
             state.allow_main_close.store(true, Ordering::SeqCst);
-            for (label, win) in app.webview_windows() {
-                if label != "main" {
-                    let _ = win.close();
-                }
-            }
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.close();
-            }
+            let shared_clone = Arc::clone(state.inner());
+            let app_clone = app.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(20));
+                force_exit_app(&app_clone, &shared_clone);
+            });
             Ok(serde_json::json!({ "ok": true }))
         }
         _ => Ok(serde_json::json!({ "ok": false, "error": format!("unsupported close action: {action}") })),
@@ -858,6 +972,10 @@ pub fn run() {
             open_startup_log_dir,
             take_initial_open_file,
             get_desktop_token,
+            desktop_set_dirty,
+            desktop_ack_close_prompt,
+            desktop_start_dragging,
+            desktop_set_zoom,
             desktop_window_state,
             desktop_minimize,
             desktop_toggle_maximize,
@@ -875,12 +993,17 @@ pub fn run() {
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     let state = window.state::<Arc<SharedState>>();
-                    if !state.allow_main_close.load(Ordering::SeqCst)
-                        && state.status.lock().map(|s| s.ready).unwrap_or(false)
-                    {
+                    let ready = state.status.lock().map(|s| s.ready).unwrap_or(false);
+                    let dirty = state.has_unsaved_changes.load(Ordering::SeqCst);
+                    if !state.allow_main_close.load(Ordering::SeqCst) && ready && dirty {
                         api.prevent_close();
-                        if let Some(main_win) = window.app_handle().get_webview_window("main") {
-                            let _ = main_win.eval(CLOSE_REQUEST_HOOK_JS);
+                        trigger_main_close_flow(window.app_handle().clone(), Arc::clone(state.inner()));
+                    } else {
+                        state.allow_main_close.store(true, Ordering::SeqCst);
+                        for (label, win) in window.app_handle().webview_windows() {
+                            if label != "main" {
+                                let _ = win.destroy();
+                            }
                         }
                     }
                 }

@@ -39,6 +39,7 @@ def test_setup_nudge_passive_body_does_not_capture_workspace_clicks_browser(tmp_
 
     port = unused_port()
     env = os.environ.copy()
+    env.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
     env['BDF_STUDIO_DATA_DIR'] = str(tmp_path / 'data')
     env['BDF_STUDIO_PORT'] = str(port)
     server = subprocess.Popen([sys.executable, '-m', 'bdf_studio.server.app'], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

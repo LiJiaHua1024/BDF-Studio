@@ -106,8 +106,12 @@ def test_tempo_lane_ace_interactions(tmp_path):
             page.mouse.down()
             page.mouse.move(hx, hy - 9, steps=5)
             page.mouse.up()
-            page.wait_for_timeout(650)
-            curved = next(point for point in positive() if point["ticks"] == 1080)
+            curved = {}
+            for _ in range(30):
+                curved = next(point for point in positive() if point["ticks"] == 1080)
+                if curved["curve"] == "linear" and curved.get("curve_mid_bpm") is not None:
+                    break
+                page.wait_for_timeout(100)
             assert curved["curve"] == "linear"
             assert curved.get("curve_mid_bpm") is not None
             assert curved["curve_mid_bpm"] > curved["bpm"]

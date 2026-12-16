@@ -34,7 +34,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, importAudioClip } from '../api'
-import { desktopSessionToken, isDesktopWebView, isFramelessDesktopChrome, openDesktopFileDialog, saveDesktopFileDialog } from '../desktopBridge'
+import { desktopSessionToken, isDesktopWebView, isFramelessDesktopChrome, openDesktopFileDialog, saveDesktopFileDialog, startDesktopWindowDragging } from '../desktopBridge'
 import { tr, useI18n } from '../i18n'
 import type { DesktopLocalFile, LoudnessReading, Project } from '../types'
 import type { StudioDrawerTab } from './StudioDock'
@@ -1032,7 +1032,15 @@ export default function TransportBar(props: Props) {
   }
 
   return (
-    <header className={`transport-bar ${framelessDesktopChrome ? 'is-frameless-desktop' : ''}`.trim()}>
+    <header
+      className={`transport-bar ${framelessDesktopChrome ? 'is-frameless-desktop' : ''}`.trim()}
+      onMouseDown={framelessDesktopChrome ? event => {
+        if (event.button !== 0 || event.detail !== 1) return
+        const target = event.target as HTMLElement | null
+        if (target?.closest('button, input, select, textarea, a, [role="button"], [role="combobox"], .daw-select-wrap, .transport-meter-wrap, .desktop-window-brand, .desktop-window-drag-fill')) return
+        void startDesktopWindowDragging()
+      } : undefined}
+    >
       <div className="transport-group transport-left">
         {framelessDesktopChrome ? (
           <DesktopWindowBrand title={`BDF Studio — ${props.project.title}`} />
@@ -1498,7 +1506,7 @@ export default function TransportBar(props: Props) {
         <button type="button" data-testid="undo-button" data-undo-depth={props.undoDepth} className="icon-button transport-icon" title={`${t('Undo')} — ${bindingHint('edit.undo')}`} aria-label={t('Undo')} disabled={!props.canUndo} onClick={props.onUndo}>
           <Undo2 size={13} strokeWidth={1.85} aria-hidden="true" />
         </button>
-        <button type="button" className="icon-button transport-icon" title={`${t('Redo')} — ${bindingHint('edit.redo')}`} aria-label={t('Redo')} disabled={!props.canRedo} onClick={props.onRedo}>
+        <button type="button" data-testid="redo-button" className="icon-button transport-icon" title={`${t('Redo')} — ${bindingHint('edit.redo')}`} aria-label={t('Redo')} disabled={!props.canRedo} onClick={props.onRedo}>
           <Redo2 size={13} strokeWidth={1.85} aria-hidden="true" />
         </button>
         <button

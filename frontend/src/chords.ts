@@ -76,29 +76,59 @@ export function expandedChordEvents(project: Project): { startTicks: number; dur
   return out
 }
 
-function pianoNote(ctx: BaseAudioContext, midi: number, durationSeconds: number): Float32Array {
+function pianoNote(sampleRate: number, midi: number, durationSeconds: number): Float32Array {
   const frequency = 440 * Math.pow(2, (midi - 69) / 12)
   const tail = Math.min(1.65, 0.55 + 110 / Math.max(55, frequency))
-  const length = Math.max(16, Math.round((durationSeconds + tail) * ctx.sampleRate))
+  const length = Math.max(16, Math.round((durationSeconds + tail) * sampleRate))
   const out = new Float32Array(length)
   const stiffness = 0.00022 * Math.pow(110 / Math.max(55, frequency), 1.4)
   const keyRelease = Math.min(durationSeconds, Math.max(0.03, durationSeconds))
-  for (let index = 0; index < length; index++) {
-    const t = index / ctx.sampleRate
-    const release = t <= keyRelease ? 1 : Math.exp(-(t - keyRelease) / 0.16)
-    const attack = 1 - Math.exp(-t / 0.0045)
-    let sample = 0
-    for (let harmonic = 1; harmonic <= 8; harmonic++) {
-      const partial = frequency * harmonic * Math.sqrt(1 + stiffness * harmonic * harmonic)
-      if (partial > ctx.sampleRate * 0.45) break
-      const decay = (1 + 2 * (110 / Math.max(55, frequency))) / Math.pow(harmonic, 0.78)
-      const envelope = attack * release * Math.exp(-t / decay)
-      sample += (0.16 / Math.pow(harmonic, 1.28)) * envelope * Math.sin(2 * Math.PI * partial * t)
-    }
-    out[index] = sample
+  const dt = 1 / sampleRate
+  const releaseStartIndex = Math.floor(keyRelease * sampleRate) + 1
+  const releaseFirstGain = Math.exp(-Math.max(0, releaseStartIndex * dt - keyRelease) / 0.16)
+  const releaseMul = Math.exp(-dt / 0.16)
+  const attackMul = Math.exp(-dt / 0.0045)
+  const decayBase = 1 + 2 * (110 / Math.max(55, frequency))
+
+  // Hoist per-harmonic oscillator constants out of the sample loop and step via damped complex rotation.
+  const harmonics: { rc: number; rs: number; re: number; im: number }[] = []
+  for (let harmonic = 1; harmonic <= 8; harmonic++) {
+    const partial = frequency * harmonic * Math.sqrt(1 + stiffness * harmonic * harmonic)
+    if (partial > sampleRate * 0.45) break
+    const decay = decayBase / Math.pow(harmonic, 0.78)
+    const r = Math.exp(-dt / decay)
+    const w = 2 * Math.PI * partial * dt
+    const amp = 0.16 / Math.pow(harmonic, 1.28)
+    harmonics.push({
+      rc: r * Math.cos(w),
+      rs: r * Math.sin(w),
+      re: amp,
+      im: 0,
+    })
   }
+
+  const harmonicCount = harmonics.length
+  let attackExp = 1
+  let releaseGain = 1
+  for (let index = 0; index < length; index++) {
+    if (index === releaseStartIndex) releaseGain = releaseFirstGain
+    else if (index > releaseStartIndex) releaseGain *= releaseMul
+    const envelope = (1 - attackExp) * releaseGain
+    let sample = 0
+    for (let h = 0; h < harmonicCount; h++) {
+      const state = harmonics[h]
+      sample += state.im
+      const nextRe = state.re * state.rc - state.im * state.rs
+      const nextIm = state.re * state.rs + state.im * state.rc
+      state.re = nextRe
+      state.im = nextIm
+    }
+    out[index] = sample * envelope
+    attackExp *= attackMul
+  }
+
   let peak = 0
-  for (const value of out) peak = Math.max(peak, Math.abs(value))
+  for (let index = 0; index < out.length; index++) peak = Math.max(peak, Math.abs(out[index]))
   if (peak > 0) for (let index = 0; index < out.length; index++) out[index] = out[index] / peak * 0.23
   return out
 }
@@ -127,8 +157,14 @@ export function renderChordPlaybackBuffer(ctx: BaseAudioContext, project: Projec
     const buffer = ctx.createBuffer(2, length, ctx.sampleRate)
     const left = buffer.getChannelData(0)
     const right = buffer.getChannelData(1)
+    const notePcmCache = new Map<string, Float32Array>()
     for (const note of notes) {
-      const pcm = pianoNote(ctx, note.midi, note.duration)
+      const cacheKey = `${note.midi}:${Math.round(note.duration * 1000)}`
+      let pcm = notePcmCache.get(cacheKey)
+      if (!pcm) {
+        pcm = pianoNote(ctx.sampleRate, note.midi, note.duration)
+        notePcmCache.set(cacheKey, pcm)
+      }
       const offset = Math.round(note.start * ctx.sampleRate)
       const count = Math.min(pcm.length, length - offset)
       const spread = (note.midi % 5 - 2) * 0.025

@@ -10,6 +10,8 @@ interface Props {
   onStartInstall?(options: { profile: 'vocal' | 'full'; useChinaMirror: boolean }): Promise<void> | void
   onCancelInstall?(): Promise<void> | void
   onDiagnosticsUpdated?(diagnostics: RuntimeDiagnostics): void
+  uiZoom?: number
+  onUiZoomChange?(zoom: number): void
 }
 
 async function copyText(value: string): Promise<void> {
@@ -619,6 +621,47 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
             </pre>
           </div>
         )}
+      </div>
+
+      <div className="sys-diag-card">
+        <div className="sys-diag-card-head">
+          <strong>{t('Interface Scale')}</strong>
+          <div className="sys-diag-inline-actions">
+            <button
+              type="button"
+              className="sys-diag-copy-btn"
+              aria-label={t('Zoom out')}
+              onClick={() => props.onUiZoomChange?.((props.uiZoom ?? 1) - 0.1)}
+              disabled={!props.onUiZoomChange || (props.uiZoom ?? 1) <= 0.81}
+            >
+              -
+            </button>
+            <span className="sys-diag-status-chip is-info" data-testid="ui-zoom-percent">
+              {Math.round((props.uiZoom ?? 1) * 100)}%
+            </span>
+            <button
+              type="button"
+              className="sys-diag-copy-btn"
+              aria-label={t('Zoom in')}
+              onClick={() => props.onUiZoomChange?.((props.uiZoom ?? 1) + 0.1)}
+              disabled={!props.onUiZoomChange || (props.uiZoom ?? 1) >= 1.59}
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className="sys-diag-copy-btn"
+              aria-label={t('Reset zoom')}
+              onClick={() => props.onUiZoomChange?.(1)}
+              disabled={!props.onUiZoomChange || Math.abs((props.uiZoom ?? 1) - 1) < 0.01}
+            >
+              {t('Reset')}
+            </button>
+          </div>
+        </div>
+        <div className="sys-diag-sub">
+          {t('Adjust UI scale with Ctrl + + / - / 0 for 2K/4K desktop displays.')}
+        </div>
       </div>
 
       <div className="sys-log-card">

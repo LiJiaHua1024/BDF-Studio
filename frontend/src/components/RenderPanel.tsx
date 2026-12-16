@@ -50,6 +50,8 @@ interface Props {
   drawerPinned?: boolean
   onToggleDrawerPinned?(): void
   onPopOutTab?(kind: 'setup' | 'jobs'): void
+  uiZoom?: number
+  onUiZoomChange?(zoom: number): void
 }
 
 function sourceClipForPath(project: Project, path: string, playheadTicks: number) {
@@ -3447,6 +3449,8 @@ function RenderPanel(props: Props) {
           onStartInstall={props.onStartInstall}
           onCancelInstall={props.onCancelInstall}
           onDiagnosticsUpdated={props.onDiagnosticsUpdated}
+          uiZoom={props.uiZoom}
+          onUiZoomChange={props.onUiZoomChange}
         />
       )}
       {error && <div className="error-banner">{error}</div>}

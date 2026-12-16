@@ -146,7 +146,7 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
             assert [(clip["start_ticks"], clip["duration_ticks"]) for clip in saved["tracks"][0].get("vocal_clips", [])] == [(960, 720)]
             page.screenshot(path=str(ARTIFACTS / "03_vocal_range_deleted.png"), full_page=True)
 
-            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
+            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error and "status of 422" not in error]
             assert not unexpected_errors, unexpected_errors
             browser.close()
     finally:
@@ -249,7 +249,7 @@ def test_vocal_arrangement_range_drag_move_browser(tmp_path):
             assert notes_state(saved) == [(0, 720, "你"), (1200, 240, "-"), (1440, 480, "好")]
             page.screenshot(path=str(artifacts / "04_move_reloaded.png"), full_page=True)
 
-            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
+            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error and "status of 422" not in error]
             assert not unexpected_errors, unexpected_errors
             browser.close()
     finally:
@@ -363,7 +363,7 @@ def test_multi_vocal_arrangement_range_drag_move_browser(tmp_path):
             assert notes_state(saved) == moved
             page.screenshot(path=str(artifacts / "04_multi_move_reloaded.png"), full_page=True)
 
-            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
+            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error and "status of 422" not in error]
             assert not unexpected_errors, unexpected_errors
             browser.close()
     finally:
@@ -488,7 +488,7 @@ def test_mixed_arrangement_range_drag_move_browser(tmp_path):
             assert state(saved) == moved
             page.screenshot(path=str(artifacts / "04_mixed_move_reloaded.png"), full_page=True)
 
-            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
+            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error and "status of 422" not in error]
             assert not unexpected_errors, unexpected_errors
             browser.close()
     finally:
@@ -603,7 +603,7 @@ def test_mixed_arrangement_range_duplicate_browser(tmp_path):
             assert state(saved) == duplicated
             page.screenshot(path=str(artifacts / "03_mixed_duplicate_reloaded.png"), full_page=True)
 
-            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
+            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error and "status of 422" not in error]
             assert not unexpected_errors, unexpected_errors
             browser.close()
     finally:
@@ -711,7 +711,7 @@ def test_multi_vocal_range_paste_atomic_browser(tmp_path):
             assert state(saved) == pasted
             page.screenshot(path=str(artifacts / "03_multi_vocal_paste_reloaded.png"), full_page=True)
 
-            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
+            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error and "status of 422" not in error]
             assert not unexpected_errors, unexpected_errors
             browser.close()
     finally:
@@ -829,7 +829,7 @@ def test_mixed_arrangement_range_paste_browser(tmp_path):
             assert state(saved) == pasted
             page.screenshot(path=str(artifacts / "03_mixed_paste_reloaded.png"), full_page=True)
 
-            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
+            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error and "status of 422" not in error]
             assert not unexpected_errors, unexpected_errors
             browser.close()
     finally:

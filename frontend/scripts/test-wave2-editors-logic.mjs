@@ -526,6 +526,12 @@ test('CHILD-fe-bridge-02: App & SubWindowApp implement dirty sequence, server re
     assert.match(src, /crossWindowConflict/)
     assert.match(src, /api\.getProject\(/)
   }
+  const apiSrc = readSource('api.ts')
+  const appSrc = readSource('App.tsx')
+  assert.match(apiSrc, /hasInFlightLocalProjectMutation/)
+  assert.match(apiSrc, /subscribeLocalProjectMutation/)
+  assert.match(appSrc, /subscribeLocalProjectMutation/)
+  assert.match(appSrc, /new Set\(\['vocal_clips', 'midi_clips', 'clips', 'notes'\]\)/)
 })
 
 test('CHILD-ARR-01/02/03/05: ArrangementView warp-delete isolation, ripple delete vocal_clips & midi_clips, target track paste, pointercancel cleanup', () => {

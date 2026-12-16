@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { barForTick, normalizedSignatureMap, signatureAtBar, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
+import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import type { Project, TimelineState } from '../types'
 import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
 
@@ -15,7 +16,7 @@ interface Props {
   project: Project
   timeline: TimelineState
   playheadTicks: number
-  onTimelineChange(timeline: TimelineState): void
+  onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
   beginTransaction(): void
   endTransaction(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
@@ -52,6 +53,8 @@ function writeMarker(project: Project, originalBar: number | null, target: { bar
 export default function SignatureLane(props: Props) {
   const { locale, t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const wrapSizeRef = useRef({ width: 0, height: 0 })
+  const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
   const dragRef = useRef<DragState | null>(null)
   const clipboardRef = useRef<{ numerator: number; denominator: number } | null>(null)
   const [selectedBar, setSelectedBar] = useState<number | null>(null)
@@ -59,31 +62,66 @@ export default function SignatureLane(props: Props) {
   const [editing, setEditing] = useState<EditingState | null>(null)
   const [editError, setEditError] = useState('')
   const ppq = props.project.ppq
-  const scrollTicks = props.timeline.scrollTicks
+  const scrollTicksRef = useRef(props.timeline.scrollTicks)
+  const prevPropScrollRef = useRef(props.timeline.scrollTicks)
+  if (prevPropScrollRef.current !== props.timeline.scrollTicks) {
+    prevPropScrollRef.current = props.timeline.scrollTicks
+    scrollTicksRef.current = props.timeline.scrollTicks
+  }
   const pxPerBeat = props.timeline.pxPerBeat
-  const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
-  const tickForX = (x: number) => Math.max(0, scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
-  const markers = normalizedSignatureMap(props.project)
-  const markerBars = new Set(markers.map(point => point.bar))
+  const drawRef = useRef<() => void>(() => {})
+  const playheadOverlayRef = useRef<HTMLDivElement | null>(null)
+  const playheadTicksRef = useRef(props.playheadTicks)
+  playheadTicksRef.current = props.playheadTicks
+  const ppqRef = useRef(ppq)
+  ppqRef.current = ppq
+  const pxPerBeatRef = useRef(pxPerBeat)
+  pxPerBeatRef.current = pxPerBeat
+  const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicksRef.current) / ppq) * pxPerBeat
+  const tickForX = (x: number) => Math.max(0, scrollTicksRef.current + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
+  const markers = useMemo(() => normalizedSignatureMap(props.project), [props.project])
+  const markerBars = useMemo(() => new Set(markers.map(point => point.bar)), [markers])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const parent = canvas?.parentElement
+    if (!canvas || !parent) return
+    const syncSize = () => {
+      const rect = parent.getBoundingClientRect()
+      if (rect.width !== wrapSizeRef.current.width || rect.height !== wrapSizeRef.current.height) {
+        wrapSizeRef.current = { width: rect.width, height: rect.height }
+        setWrapResizeVersion(version => version + 1)
+      }
+    }
+    syncSize()
+    const observer = new ResizeObserver(syncSize)
+    observer.observe(parent)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     const parent = canvas.parentElement!
     const draw = () => {
-      const rect = parent.getBoundingClientRect()
+      const cached = wrapSizeRef.current
+      const rect = cached.width > 0 && cached.height > 0 ? cached : parent.getBoundingClientRect()
+      if (cached.width <= 0 || cached.height <= 0) wrapSizeRef.current = { width: rect.width, height: rect.height }
       const dpr = window.devicePixelRatio || 1
-      canvas.width = Math.max(1, Math.floor(rect.width * dpr))
-      canvas.height = Math.max(1, Math.floor(HEIGHT * dpr))
-      canvas.style.width = `${rect.width}px`
-      canvas.style.height = `${HEIGHT}px`
+      const pixelWidth = Math.max(1, Math.floor(rect.width * dpr))
+      const pixelHeight = Math.max(1, Math.floor(HEIGHT * dpr))
+      if (canvas.width !== pixelWidth) canvas.width = pixelWidth
+      if (canvas.height !== pixelHeight) canvas.height = pixelHeight
+      if (canvas.style.width !== `${rect.width}px`) canvas.style.width = `${rect.width}px`
+      if (canvas.style.height !== `${HEIGHT}px`) canvas.style.height = `${HEIGHT}px`
       const ctx = canvas.getContext('2d')
       if (!ctx) return
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
       ctx.fillStyle = '#121316'; ctx.fillRect(0, 0, width, HEIGHT)
-      const endTick = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
-      for (let bar = Math.max(0, barForTick(props.project, scrollTicks) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
+      const liveScroll = scrollTicksRef.current
+      const endTick = liveScroll + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
+      for (let bar = Math.max(0, barForTick(props.project, liveScroll) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
         const tick = ticksForBar(props.project, bar)
         const x = Math.floor(xForTick(tick)) + 0.5
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
@@ -126,11 +164,22 @@ export default function SignatureLane(props: Props) {
       ctx.fillStyle = '#6c7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(`${props.project.time_signature.numerator}/${props.project.time_signature.denominator}`, 5, 30)
       ctx.restore()
     }
+    drawRef.current = draw
     draw()
-    const observer = new ResizeObserver(draw)
-    observer.observe(parent)
-    return () => observer.disconnect()
-  }, [props.project, scrollTicks, pxPerBeat, selectedBar, hoverBar, markers, markerBars, ppq, locale, t])
+  }, [props.project, pxPerBeat, selectedBar, hoverBar, markers, markerBars, ppq, wrapResizeVersion, locale, t])
+
+  useEffect(() => {
+    return subscribeTimelineScroll((nextScroll, sourceId) => {
+      scrollTicksRef.current = nextScroll
+      if (!sourceId || sourceId === 'signature') drawRef.current()
+      const el = playheadOverlayRef.current
+      if (el) {
+        const px = Math.floor(LABEL_WIDTH + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current)
+        el.style.transform = `translateX(${px}px)`
+        el.style.display = px >= LABEL_WIDTH ? '' : 'none'
+      }
+    })
+  }, [])
 
   function pointer(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -281,9 +330,9 @@ export default function SignatureLane(props: Props) {
   function onWheel(event: React.WheelEvent) {
     if (event.ctrlKey || event.metaKey) {
       const rect = event.currentTarget.getBoundingClientRect()
-      props.onTimelineChange(zoomTimelineAt(props.timeline, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
+      props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
     } else {
-      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, scrollTicks + event.deltaY * 2 + event.deltaX * 2) })
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'signature' })
     }
   }
 
@@ -302,7 +351,7 @@ export default function SignatureLane(props: Props) {
       />
       {(() => {
         const px = Math.floor(xForTick(props.playheadTicks))
-        return px >= LABEL_WIDTH ? <div className="global-lane-playhead" style={{ transform: `translateX(${px}px)` }} aria-hidden="true" /> : null
+        return <div ref={playheadOverlayRef} className="global-lane-playhead" style={{ transform: `translateX(${px}px)`, display: px >= LABEL_WIDTH ? undefined : 'none' }} aria-hidden="true" />
       })()}
       {editing && (
         <div className="signature-editor" style={{ left: Math.max(LABEL_WIDTH + 2, editX), top: 8 }} onClick={event => event.stopPropagation()}>

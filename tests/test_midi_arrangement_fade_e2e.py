@@ -70,9 +70,13 @@ def test_midi_clip_fades_and_crossfade_browser_workflow(tmp_path):
             page.mouse.down()
             page.mouse.move(box["x"] + 456, box["y"] + 29, steps=4)
             page.mouse.up()
-            page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
-            clip = next(item for item in saved["tracks"][0]["midi_clips"] if item["name"] == "First")
+            clip = {"fade_in_ticks": 0, "fade_out_ticks": 0}
+            for _ in range(30):
+                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                clip = next(item for item in saved["tracks"][0]["midi_clips"] if item["name"] == "First")
+                if (clip["fade_in_ticks"], clip["fade_out_ticks"]) == (240, 240):
+                    break
+                page.wait_for_timeout(100)
             assert (clip["fade_in_ticks"], clip["fade_out_ticks"]) == (240, 240)
 
             page.reload(wait_until="networkidle")

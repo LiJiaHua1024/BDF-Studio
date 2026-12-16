@@ -136,24 +136,24 @@ export function CompactLoudnessMeter(props: Props) {
   getReadingRef.current = props.getReading
 
   useEffect(() => {
-    let raf = 0
-    let lastPaint = 0
-    const paint = (time = performance.now()) => {
-      if (time - lastPaint < 80) return
-      lastPaint = time
+    let lastValue = ''
+    let lastUnit = ''
+    const paint = () => {
       const reading = getReadingRef.current()
-      if (valueRef.current) valueRef.current.textContent = `I ${formatCompact(reading.integrated)} · TP≈ ${formatCompact(reading.truePeakDb)}`
-      if (unitRef.current) unitRef.current.textContent = reading.available ? (reading.exact48k ? 'LUFS' : 'LUFS≈') : 'LUFS —'
-    }
-    const tick = (time: number) => {
-      paint(time)
-      raf = requestAnimationFrame(tick)
+      const nextValue = `I ${formatCompact(reading.integrated)} · TP≈ ${formatCompact(reading.truePeakDb)}`
+      const nextUnit = reading.available ? (reading.exact48k ? 'LUFS' : 'LUFS≈') : 'LUFS —'
+      if (nextValue !== lastValue && valueRef.current) {
+        lastValue = nextValue
+        valueRef.current.textContent = nextValue
+      }
+      if (nextUnit !== lastUnit && unitRef.current) {
+        lastUnit = nextUnit
+        unitRef.current.textContent = nextUnit
+      }
     }
     paint()
-    raf = requestAnimationFrame(tick)
     const timer = window.setInterval(() => paint(), 250)
     return () => {
-      cancelAnimationFrame(raf)
       window.clearInterval(timer)
     }
   }, [locale])

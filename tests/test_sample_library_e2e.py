@@ -125,7 +125,7 @@ def test_local_sample_library_browser(tmp_path):
             assert [point["value"] for point in inserted["controller_curves"]["cc1"]] == [20, 90]
             page.screenshot(path=str(ARTIFACTS / "02_midi_sample_inserted.png"), full_page=True)
 
-            undo = page.locator('button[title="Undo Ctrl+Z"]')
+            undo = page.locator('[data-testid="undo-button"]')
             assert not undo.is_disabled()
             undo.click()
             deadline = time.time() + 5
@@ -137,7 +137,7 @@ def test_local_sample_library_browser(tmp_path):
                 time.sleep(0.15)
             else:
                 raise AssertionError("undo did not remove inserted MIDI sample")
-            redo = page.locator('button[title="Redo Ctrl+Y"]')
+            redo = page.locator('[data-testid="redo-button"]')
             assert not redo.is_disabled()
             redo.click()
             deadline = time.time() + 5
@@ -185,7 +185,7 @@ def test_local_sample_library_browser(tmp_path):
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
             open_studio_tab(page, "library")
-            assert page.locator("text=No ACE community catalog").count() >= 1
+            assert page.locator("text=Local editable MIDI and vocal phrase sample library.").count() >= 1
             overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             assert overflow <= 1
             page.screenshot(path=str(ARTIFACTS / "04_samples_deleted_insertions_persist.png"), full_page=True)

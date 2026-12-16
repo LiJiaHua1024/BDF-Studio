@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AudioWaveform, Heart, Info, Layers, Menu, Mic, MoreHorizontal, Music2, Plus, SlidersVertical, Snowflake, Sparkles, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
@@ -596,9 +596,16 @@ function TrackList(props: Props) {
   const menuIndex = menuTrack ? props.project.tracks.findIndex(track => track.id === menuTrack.id) : -1
   const menuSelection = menuTrack ? selectionForMenu(menuTrack.id) : []
   const menuWidth = 220
-  const menuHeight = 565
+  const [measuredMenuHeight, setMeasuredMenuHeight] = useState(660)
+  useLayoutEffect(() => {
+    const el = trackMenuRef.current
+    if (!menu || !el) return
+    const h = Math.ceil(el.getBoundingClientRect().height)
+    if (h > 0 && h !== measuredMenuHeight) setMeasuredMenuHeight(h)
+  }, [menu, menuTrack?.id, menuTrack?.type, menuTrack?.frozen, menuSelection.length])
+  const effectiveMenuHeight = Math.min(measuredMenuHeight, Math.max(120, window.innerHeight - 12))
   const menuLeft = menu ? Math.max(6, Math.min(menu.x, window.innerWidth - menuWidth - 6)) : 0
-  const menuTop = menu ? Math.max(6, Math.min(menu.y, window.innerHeight - menuHeight - 6)) : 0
+  const menuTop = menu ? Math.max(6, Math.min(menu.y, window.innerHeight - effectiveMenuHeight - 6)) : 0
 
   const showRailToggles = laneTopPadding >= 68
 
@@ -938,7 +945,7 @@ function TrackList(props: Props) {
         <div
           ref={trackMenuRef}
           className="track-context-menu"
-          style={{ left: menuLeft, top: menuTop, width: menuWidth }}
+          style={{ left: menuLeft, top: menuTop, width: menuWidth, maxHeight: 'calc(100vh - 12px)', overflowY: 'auto' }}
           onPointerDown={event => event.stopPropagation()}
           onContextMenu={event => event.preventDefault()}
         >

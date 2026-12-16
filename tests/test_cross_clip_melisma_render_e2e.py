@@ -68,7 +68,7 @@ def test_cross_clip_melisma_clip_local_render_cache_browser_slice(tmp_path):
         assert response.status_code == 200, response.text
         response = httpx.post(
             f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes",
-            json={"start_ticks": 1920, "duration_ticks": 480, "pitch": 64, "lyric": "呀", "velocity": 90},
+            json={"start_ticks": 2400, "duration_ticks": 480, "pitch": 64, "lyric": "呀", "velocity": 90},
         )
         assert response.status_code == 200, response.text
         state = httpx.get(f"{base}/api/projects/{project['id']}").json()
@@ -109,7 +109,7 @@ def test_cross_clip_melisma_clip_local_render_cache_browser_slice(tmp_path):
             assert "clip-local 3 clip(s), 0 cache reuse(s)" in first_job["message"]
             state = httpx.get(f"{base}/api/projects/{project['id']}").json()
             clips = sorted(state["tracks"][0]["vocal_clips"], key=lambda clip: clip["start_ticks"])
-            assert [clip["start_ticks"] for clip in clips] == [0, 480, 1920]
+            assert [clip["start_ticks"] for clip in clips] == [0, 480, 2400]
             assert all(clip.get("render_path") and clip.get("render_fingerprint") for clip in clips)
             first_paths = [clip["render_path"] for clip in clips]
             open_studio_tab(page, "ai")

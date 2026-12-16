@@ -147,7 +147,7 @@ def test_popup_layers_media_alt_indicator_edge_autoscroll_and_track_title_browse
 
             page.mouse.click(arrangement_box["x"] + 250, arrangement_box["y"] + 50, button="right")
             page.wait_for_selector(".arrangement-context-menu", timeout=3000)
-            piano_x = piano_box["x"] + 300
+            piano_x = piano_box["x"] + 620
             piano_y = piano_box["y"] + 100
             page.mouse.click(piano_x, piano_y)
             page.wait_for_function("document.querySelectorAll('.arrangement-context-menu').length === 0", timeout=3000)

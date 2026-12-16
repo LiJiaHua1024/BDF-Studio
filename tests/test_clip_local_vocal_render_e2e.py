@@ -52,8 +52,8 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
         track = project["tracks"][0]
         for payload in [
             {"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "你", "velocity": 90},
-            {"start_ticks": 480, "duration_ticks": 480, "pitch": 64, "lyric": "好", "velocity": 90},
-            {"start_ticks": 2880, "duration_ticks": 480, "pitch": 67, "lyric": "呀", "velocity": 90},
+            {"start_ticks": 1920, "duration_ticks": 480, "pitch": 64, "lyric": "好", "velocity": 90},
+            {"start_ticks": 3840, "duration_ticks": 480, "pitch": 67, "lyric": "呀", "velocity": 90},
         ]:
             response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes", json=payload)
             assert response.status_code == 200, response.text
@@ -131,7 +131,7 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
             assert clips[1]["render_path"] == first_paths[1]
             assert clips[2]["render_path"] != first_paths[2]
 
-            undo_button = page.locator('button[title="Undo Ctrl+Z"]')
+            undo_button = page.locator('[data-testid="undo-button"]')
             assert undo_button.is_enabled()
             undo_button.click()
             deadline = time.time() + 3

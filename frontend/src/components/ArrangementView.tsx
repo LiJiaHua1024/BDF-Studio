@@ -10,8 +10,10 @@ import { frozenTrackIsFresh } from '../freeze'
 import { gridStepTicks, snapTicksToStep, sliceMidiControllerCurves, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
+import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { closeAudioContextRef } from '../audioContextCleanup'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { readSystemClipboardTextSafe } from '../clipboard'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, saveDesktopFileDialog } from '../desktopBridge'
 import { chooseArrangementSnapDelta, type ArrangementSnapEdge } from '../arrangementSnap'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
@@ -115,14 +117,16 @@ function drawClipPreviewNotes<T extends { pitch: number }>(
   const minPitch = centerPitch - span / 2
   const innerW = Math.max(1, w - 6)
   const step = Math.max(1, Math.floor(notes.length / 260))
+  ctx.beginPath()
   for (let i = 0; i < notes.length; i += step) {
     const note = notes[i]
     const nx = x + 3 + Math.max(0, getStartRatio(note)) * innerW
     const nw = Math.max(2, getWidthRatio(note) * innerW)
     if (nx + nw < LABEL_WIDTH || nx > canvasWidth) continue
     const ny = bodyTop + 4 + (1 - (note.pitch - minPitch) / span) * (bodyH - 10)
-    ctx.fillRect(nx, ny, nw, 2)
+    ctx.rect(Math.floor(nx), Math.floor(ny), Math.max(2, Math.round(nw)), 2)
   }
+  ctx.fill()
 }
 
 function vocalClipViews(track: Track, ppq: number) {
@@ -354,8 +358,8 @@ function validArrangementClipboardSnapshotData(value: unknown): value is Arrange
 
 async function readSystemArrangementClipboard(): Promise<{ snapshot: ArrangementClipboardSnapshot | null; error: string }> {
   try {
-    if (!navigator.clipboard?.readText) return { snapshot: null, error: '' }
-    const text = await navigator.clipboard.readText()
+    const text = await readSystemClipboardTextSafe()
+    if (!text) return { snapshot: null, error: '' }
     if (!text.includes(ARRANGEMENT_SYSTEM_CLIPBOARD_KIND)) return { snapshot: null, error: '' }
     let parsed: unknown
     try {
@@ -437,7 +441,7 @@ interface Props {
   endTransaction(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   timeline: TimelineState
-  onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean }): void
+  onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
   repaintRange: { start: number; end: number }
   onRepaintRange(range: { start: number; end: number }): void
   loopRange?: { start: number; end: number } | null
@@ -512,16 +516,33 @@ export default function ArrangementView(props: Props) {
   useShortcutVersion()
   const bindingHint = (id: string) => shortcutBindings(id).map(formatChord).join(' / ')
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const wrapSizeRef = useRef({ width: 0, height: 0 })
+  const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
   const arrangementRef = useRef<HTMLDivElement | null>(null)
   const clipEditorRef = useRef<HTMLDivElement | null>(null)
   const [arrangementScrollTop, setArrangementScrollTop] = useState(0)
   const [snapGuideTicks, setSnapGuideTicks] = useState<number | null>(null)
-  const scrollTicks = props.timeline.scrollTicks
+  const scrollTicksRef = useRef(props.timeline.scrollTicks)
+  const prevPropScrollRef = useRef(props.timeline.scrollTicks)
+  if (prevPropScrollRef.current !== props.timeline.scrollTicks) {
+    prevPropScrollRef.current = props.timeline.scrollTicks
+    scrollTicksRef.current = props.timeline.scrollTicks
+  }
   const pxPerBeat = props.timeline.pxPerBeat
+  const drawRef = useRef<() => void>(() => {})
+  const playheadOverlayRef = useRef<HTMLDivElement | null>(null)
+  const playheadTicksRef = useRef(props.playheadTicks)
+  playheadTicksRef.current = props.playheadTicks
+  const ppqRef = useRef(props.project.ppq)
+  ppqRef.current = props.project.ppq
+  const pxPerBeatRef = useRef(pxPerBeat)
+  pxPerBeatRef.current = pxPerBeat
   const dragRef = useRef<DragState | null>(null)
   const edgePointerRef = useRef<{ clientX: number; clientY: number } | null>(null)
-  const edgeScrollTicksRef = useRef(scrollTicks)
+  const edgeScrollTicksRef = useRef(props.timeline.scrollTicks)
   const edgeScrollApplyRef = useRef<(deltaTicks: number) => number>(() => 0)
+  const edgeScrollRafRef = useRef(0)
+  const startEdgeScrollLoopRef = useRef<() => void>(() => {})
   const arrangementDragUpdateRef = useRef<(clientX: number, clientY: number) => void>(() => {})
   const repaintDragRef = useRef<{ anchorTicks: number; currentTicks: number } | null>(null)
   const loopDragRef = useRef<{ mode: 'create' | 'move' | 'resize-start' | 'resize-end'; anchorTicks: number; startX: number; moved: boolean; originalStart?: number; originalEnd?: number } | null>(null)
@@ -715,8 +736,8 @@ export default function ArrangementView(props: Props) {
     return result.deltaTicks
   }
 
-  const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
-  const tickForX = (x: number) => Math.max(0, Math.round(scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq))
+  const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicksRef.current) / ppq) * pxPerBeat
+  const tickForX = (x: number) => Math.max(0, Math.round(scrollTicksRef.current + ((x - LABEL_WIDTH) / pxPerBeat) * ppq))
 
   edgeScrollApplyRef.current = deltaTicks => {
     if (!Number.isFinite(deltaTicks) || deltaTicks === 0) return 0
@@ -734,11 +755,10 @@ export default function ArrangementView(props: Props) {
   }
 
   useEffect(() => {
-    edgeScrollTicksRef.current = scrollTicks
-  }, [scrollTicks])
+    edgeScrollTicksRef.current = props.timeline.scrollTicks
+  }, [props.timeline.scrollTicks])
 
   useEffect(() => {
-    let raf = 0
     let lastTime = performance.now()
     const frame = (now: number) => {
       const elapsedMs = Math.max(0, now - lastTime)
@@ -746,27 +766,41 @@ export default function ArrangementView(props: Props) {
       const pointerPosition = edgePointerRef.current
       const dragActive = Boolean(dragRef.current || loopDragRef.current || repaintDragRef.current || marqueeRef.current)
       const viewport = arrangementRef.current
-      if (pointerPosition && dragActive && viewport) {
-        const rect = viewport.getBoundingClientRect()
-        const velocityX = edgeAxisScrollVelocity(pointerPosition.clientX - rect.left, rect.width)
-        const velocityY = edgeAxisScrollVelocity(pointerPosition.clientY - rect.top, rect.height)
-        let scrolled = false
-        if (velocityX) {
-          const distancePx = edgeScrollDistancePx(velocityX, elapsedMs)
-          const deltaTicks = (distancePx / Math.max(1, pxPerBeat)) * ppq
-          scrolled = edgeScrollApplyRef.current(deltaTicks) !== 0
-        }
-        if (velocityY) {
-          const before = viewport.scrollTop
-          viewport.scrollTop += edgeScrollDistancePx(velocityY, elapsedMs)
-          scrolled = scrolled || viewport.scrollTop !== before
-        }
-        if (scrolled) arrangementDragUpdateRef.current(pointerPosition.clientX, pointerPosition.clientY)
+      if (!pointerPosition || !dragActive || !viewport) {
+        edgeScrollRafRef.current = 0
+        return
       }
-      raf = window.requestAnimationFrame(frame)
+      const rect = viewport.getBoundingClientRect()
+      const velocityX = edgeAxisScrollVelocity(pointerPosition.clientX - rect.left, rect.width)
+      const velocityY = edgeAxisScrollVelocity(pointerPosition.clientY - rect.top, rect.height)
+      let scrolled = false
+      if (velocityX) {
+        const distancePx = edgeScrollDistancePx(velocityX, elapsedMs)
+        const deltaTicks = (distancePx / Math.max(1, pxPerBeat)) * ppq
+        scrolled = edgeScrollApplyRef.current(deltaTicks) !== 0
+      }
+      if (velocityY) {
+        const before = viewport.scrollTop
+        viewport.scrollTop += edgeScrollDistancePx(velocityY, elapsedMs)
+        scrolled = scrolled || viewport.scrollTop !== before
+      }
+      if (scrolled) arrangementDragUpdateRef.current(pointerPosition.clientX, pointerPosition.clientY)
+      edgeScrollRafRef.current = window.requestAnimationFrame(frame)
     }
-    raf = window.requestAnimationFrame(frame)
-    return () => window.cancelAnimationFrame(raf)
+    startEdgeScrollLoopRef.current = () => {
+      if (edgeScrollRafRef.current) return
+      lastTime = performance.now()
+      edgeScrollRafRef.current = window.requestAnimationFrame(frame)
+    }
+    if (edgePointerRef.current && (dragRef.current || loopDragRef.current || repaintDragRef.current || marqueeRef.current)) {
+      startEdgeScrollLoopRef.current()
+    }
+    return () => {
+      if (edgeScrollRafRef.current) {
+        window.cancelAnimationFrame(edgeScrollRafRef.current)
+        edgeScrollRafRef.current = 0
+      }
+    }
   }, [ppq, pxPerBeat])
 
   useEffect(() => () => closeAudioContextRef(audioContextRef), [])
@@ -1043,10 +1077,29 @@ export default function ArrangementView(props: Props) {
 
   useEffect(() => {
     const canvas = canvasRef.current
+    const parent = canvas?.parentElement
+    if (!canvas || !parent) return
+    const syncSize = () => {
+      const rect = parent.getBoundingClientRect()
+      if (rect.width !== wrapSizeRef.current.width || rect.height !== wrapSizeRef.current.height) {
+        wrapSizeRef.current = { width: rect.width, height: rect.height }
+        setWrapResizeVersion(version => version + 1)
+      }
+    }
+    syncSize()
+    const observer = new ResizeObserver(syncSize)
+    observer.observe(parent)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
     if (!canvas) return
     const parent = canvas.parentElement!
     const draw = () => {
-      const rect = parent.getBoundingClientRect()
+      const cached = wrapSizeRef.current
+      const rect = cached.width > 0 && cached.height > 0 ? cached : parent.getBoundingClientRect()
+      if (cached.width <= 0 || cached.height <= 0) wrapSizeRef.current = { width: rect.width, height: rect.height }
       const dpr = window.devicePixelRatio || 1
       const pixelWidth = Math.max(1, Math.floor(rect.width * dpr))
       const pixelHeight = Math.max(1, Math.floor(rect.height * dpr))
@@ -1060,8 +1113,9 @@ export default function ArrangementView(props: Props) {
       const width = rect.width
       const height = rect.height
       ctx.fillStyle = '#0b111b'; ctx.fillRect(0, 0, width, height)
-      const barTicks = musicalBarTicks(props.project, scrollTicks)
-      const endTicks = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + barTicks
+      const liveScroll = scrollTicksRef.current
+      const barTicks = musicalBarTicks(props.project, liveScroll)
+      const endTicks = liveScroll + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + barTicks
 
       props.project.tracks.forEach((track, index) => {
         const y = RULER_HEIGHT + index * ROW_HEIGHT
@@ -1077,7 +1131,7 @@ export default function ArrangementView(props: Props) {
       const barXs: number[] = []
       const beatXs: number[] = []
       const subXs: number[] = []
-      for (let t = Math.floor(scrollTicks / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
+      for (let t = Math.floor(liveScroll / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
         const x = Math.floor(xForTick(t)) + 0.5
         if (isMeasureStart(props.project, t)) barXs.push(x)
         else if (isBeatStart(props.project, t)) beatXs.push(x)
@@ -1145,19 +1199,27 @@ export default function ArrangementView(props: Props) {
         const bodyH = clipH - headerH
 
         if (track.type === 'vocal' && !frozenActive) {
-          for (const group of vocalClipViews(track, ppq)) {
+          const trackVocalGroups = vocalClipViews(track, ppq)
+          for (const group of trackVocalGroups) {
             const x = xForTick(group.start)
             const w = Math.max(10, ((group.end - group.start) / ppq) * pxPerBeat)
             if (x + w < LABEL_WIDTH || x > width) continue
             const clipColor = group.color || track.color
             const r = Math.min(5, w / 2)
+            const offscreenEdge = x < LABEL_WIDTH - 8 || x + w > width + 8
+            const vx1 = Math.max(LABEL_WIDTH, x)
+            const vx2 = Math.min(width, x + w)
+            const vw = Math.max(0, vx2 - vx1)
             const clipSelected = !!group.id && props.selectedVocalClipId === group.id && track.id === props.selectedTrackId
             ctx.save()
-            ctx.beginPath(); ctx.roundRect(x, clipTop, w, clipH, r); ctx.clip()
+            ctx.beginPath()
+            if (offscreenEdge) ctx.rect(vx1, clipTop, vw, clipH)
+            else ctx.roundRect(x, clipTop, w, clipH, r)
+            ctx.clip()
             ctx.fillStyle = group.disabled ? 'rgba(67, 70, 79, 0.45)' : colorAlpha(clipColor, 0.34)
-            ctx.fillRect(x, clipTop, w, clipH)
+            ctx.fillRect(vx1, clipTop, vw, clipH)
             ctx.fillStyle = group.disabled ? '#43464f' : clipColor
-            ctx.fillRect(x, clipTop, w, headerH)
+            ctx.fillRect(vx1, clipTop, vw, headerH)
             if (w > 22) {
               ctx.fillStyle = group.disabled ? '#d0d5df' : clipTextColor(clipColor)
               ctx.font = '600 10.5px Inter, system-ui, sans-serif'
@@ -1167,9 +1229,11 @@ export default function ArrangementView(props: Props) {
             const durableClip = group.id ? (track.vocal_clips || []).find(clip => clip.id === group.id) || null : null
             const renderedSource = vocalWaveformSource(props.project, track, durableClip, group.start)
             const renderedWaveform = renderedSource ? waveforms[renderedSource.cacheKey] : null
-            const groupNotes = track.notes.filter(note => (
-              group.id ? note.clip_id === group.id : (note.start_ticks >= group.start && note.start_ticks <= group.end)
-            ))
+            const groupNotes = !group.id && trackVocalGroups.length === 1
+              ? track.notes
+              : track.notes.filter(note => (
+                  group.id ? note.clip_id === group.id : (note.start_ticks >= group.start && note.start_ticks <= group.end)
+                ))
             if (renderedWaveform && renderedSource) {
               const visibleDuration = Math.max(0.001, tickDurationSeconds(props.project, group.start, Math.max(1, group.end - group.start)))
               const sourceDuration = Math.max(0.001, renderedWaveform.durationSeconds)
@@ -1215,7 +1279,10 @@ export default function ArrangementView(props: Props) {
             ctx.restore()
             ctx.strokeStyle = clipSelected ? '#ffffff' : (group.disabled ? '#555863' : colorAlpha(clipColor, 0.76))
             ctx.lineWidth = clipSelected ? 1.8 : 1
-            ctx.beginPath(); ctx.roundRect(x + 0.5, clipTop + 0.5, Math.max(1, w - 1), clipH - 1, r); ctx.stroke()
+            ctx.beginPath()
+            if (offscreenEdge) ctx.rect(vx1 + 0.5, clipTop + 0.5, Math.max(1, vw - 1), clipH - 1)
+            else ctx.roundRect(x + 0.5, clipTop + 0.5, Math.max(1, w - 1), clipH - 1, r)
+            ctx.stroke()
             ctx.lineWidth = 1
           }
         }
@@ -1226,12 +1293,19 @@ export default function ArrangementView(props: Props) {
           const r = Math.min(5, w / 2)
           const clipSelected = props.selectedMidiClipId === midiClip.id && track.id === props.selectedTrackId
           const clipColor = midiClip.color || track.color || '#5aa7ff'
+          const offscreenMidiEdge = x < LABEL_WIDTH - 8 || x + w > width + 8
+          const mx1 = Math.max(LABEL_WIDTH, x)
+          const mx2 = Math.min(width, x + w)
+          const mw = Math.max(0, mx2 - mx1)
           ctx.save()
-          ctx.beginPath(); ctx.roundRect(x, clipTop, w, clipH, r); ctx.clip()
+          ctx.beginPath()
+          if (offscreenMidiEdge) ctx.rect(mx1, clipTop, mw, clipH)
+          else ctx.roundRect(x, clipTop, w, clipH, r)
+          ctx.clip()
           ctx.fillStyle = midiClip.disabled ? 'rgba(67, 70, 79, 0.45)' : colorAlpha(clipColor, 0.32)
-          ctx.fillRect(x, clipTop, w, clipH)
+          ctx.fillRect(mx1, clipTop, mw, clipH)
           ctx.fillStyle = midiClip.disabled ? '#43464f' : clipColor
-          ctx.fillRect(x, clipTop, w, headerH)
+          ctx.fillRect(mx1, clipTop, mw, headerH)
           if (w > 32) {
             ctx.fillStyle = midiClip.disabled ? '#d0d5df' : clipTextColor(clipColor)
             ctx.font = '600 10.5px Inter, system-ui, sans-serif'
@@ -1304,7 +1378,10 @@ export default function ArrangementView(props: Props) {
           ctx.restore()
           ctx.strokeStyle = clipSelected ? '#ffffff' : (midiClip.disabled ? '#555863' : colorAlpha(clipColor, 0.76))
           ctx.lineWidth = clipSelected ? 1.8 : 1
-          ctx.beginPath(); ctx.roundRect(x + 0.5, clipTop + 0.5, Math.max(1, w - 1), clipH - 1, r); ctx.stroke()
+          ctx.beginPath()
+          if (offscreenMidiEdge) ctx.rect(mx1 + 0.5, clipTop + 0.5, Math.max(1, mw - 1), clipH - 1)
+          else ctx.roundRect(x + 0.5, clipTop + 0.5, Math.max(1, w - 1), clipH - 1, r)
+          ctx.stroke()
           ctx.lineWidth = 1
         }
         for (const clip of track.clips) {
@@ -1543,7 +1620,7 @@ export default function ArrangementView(props: Props) {
       ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
       ctx.beginPath(); ctx.moveTo(0, arrangementScrollTop + RULER_HEIGHT - .5); ctx.lineTo(width, arrangementScrollTop + RULER_HEIGHT - .5); ctx.stroke()
-      for (let t = Math.floor(scrollTicks / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
+      for (let t = Math.floor(liveScroll / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
         if (!isBeatStart(props.project, t)) continue
         const x = Math.floor(xForTick(t)) + 0.5
         if (x < LABEL_WIDTH || x > width) continue
@@ -1552,9 +1629,9 @@ export default function ArrangementView(props: Props) {
       }
       ctx.fillStyle = '#8e94a3'
       ctx.font = '500 10px Inter, system-ui, sans-serif'
-      for (let bar = barForTick(props.project, scrollTicks); ticksForBar(props.project, bar) < endTicks; bar++) {
+      for (let bar = barForTick(props.project, liveScroll); ticksForBar(props.project, bar) < endTicks; bar++) {
         const tick = ticksForBar(props.project, bar)
-        if (tick >= scrollTicks - barTicks) ctx.fillText(String(bar + 1), xForTick(tick) + 4, arrangementScrollTop + 16)
+        if (tick >= liveScroll - barTicks) ctx.fillText(String(bar + 1), xForTick(tick) + 4, arrangementScrollTop + 16)
       }
       if (props.loopRange && props.loopRange.end > props.loopRange.start) {
         const sx = xForTick(props.loopRange.start)
@@ -1607,11 +1684,22 @@ export default function ArrangementView(props: Props) {
 
       ctx.restore()
     }
+    drawRef.current = draw
     draw()
-    const observer = new ResizeObserver(draw)
-    observer.observe(parent)
-    return () => observer.disconnect()
-  }, [props.project, props.selectedTrackId, props.selectedMidiClipId, props.selectedVocalClipId, props.repaintRange, props.loopRange, props.loopEnabled, waveforms, selectedClips, marquee, rangeSelection, vocalRangeDragPreview, snapGuideTicks, arrangementScrollTop, scrollTicks, pxPerBeat, ppq, snapGrid, locale, t])
+  }, [props.project, props.selectedTrackId, props.selectedMidiClipId, props.selectedVocalClipId, props.repaintRange, props.loopRange, props.loopEnabled, waveforms, selectedClips, marquee, rangeSelection, vocalRangeDragPreview, snapGuideTicks, arrangementScrollTop, pxPerBeat, ppq, snapGrid, wrapResizeVersion, locale, t])
+
+  useEffect(() => {
+    return subscribeTimelineScroll((nextScroll, sourceId) => {
+      scrollTicksRef.current = nextScroll
+      edgeScrollTicksRef.current = nextScroll
+      if (!sourceId || sourceId === 'arrangement') drawRef.current()
+      const el = playheadOverlayRef.current
+      if (el) {
+        const px = LABEL_WIDTH + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current
+        el.style.transform = `translateX(${px}px)`
+      }
+    })
+  }, [])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -1620,18 +1708,18 @@ export default function ArrangementView(props: Props) {
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault()
         const rect = canvas.getBoundingClientRect()
-        props.onTimelineChange(zoomTimelineAt(props.timeline, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
+        props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
       } else if (event.shiftKey) {
         event.preventDefault()
-        props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, scrollTicks + event.deltaY * 2 + event.deltaX * 2) })
+        props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'arrangement' })
       } else if (event.deltaX) {
         event.preventDefault()
-        props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, scrollTicks + event.deltaX * 2) })
+        props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaX * 2) }, { sourceId: 'arrangement' })
       }
     }
     canvas.addEventListener('wheel', handleNativeWheel, { passive: false })
     return () => canvas.removeEventListener('wheel', handleNativeWheel)
-  }, [props.timeline, props.onTimelineChange, scrollTicks, pxPerBeat])
+  }, [props.timeline, props.onTimelineChange, pxPerBeat])
 
   function pointer(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -2068,6 +2156,13 @@ export default function ArrangementView(props: Props) {
   }
 
   function onPointerDown(event: React.PointerEvent) {
+    handleCanvasPointerDown(event)
+    if (dragRef.current || loopDragRef.current || repaintDragRef.current || marqueeRef.current) {
+      startEdgeScrollLoopRef.current()
+    }
+  }
+
+  function handleCanvasPointerDown(event: React.PointerEvent) {
     edgePointerRef.current = { clientX: event.clientX, clientY: event.clientY }
     const pos = pointer(event)
     if (event.button !== 0) return
@@ -2338,10 +2433,14 @@ export default function ArrangementView(props: Props) {
     if (!additive) setSelectedClips([])
     setMarquee({ startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive })
     canvasRef.current?.setPointerCapture(event.pointerId)
+    startEdgeScrollLoopRef.current()
   }
 
   function onPointerMove(event: React.PointerEvent) {
     edgePointerRef.current = { clientX: event.clientX, clientY: event.clientY }
+    if (dragRef.current || loopDragRef.current || repaintDragRef.current || marqueeRef.current) {
+      startEdgeScrollLoopRef.current()
+    }
     const pos = pointer(event)
     const loopDrag = loopDragRef.current
     if (loopDrag) {
@@ -5200,7 +5299,7 @@ export default function ArrangementView(props: Props) {
             </div>
           )
         })}
-        <div className="arrangement-playhead-overlay" style={{ transform: `translateX(${xForTick(props.playheadTicks)}px)` }} />
+        <div ref={playheadOverlayRef} className="arrangement-playhead-overlay" style={{ transform: `translateX(${xForTick(props.playheadTicks)}px)` }} />
         <div ref={mediaDropIndicatorRef} className="media-drop-indicator" hidden />
         {props.voicePlacement && <div className="voice-placement-hint">{locale === 'zh-CN' ? <>点击人声轨或空白画布放置 <b>{props.voicePlacement.name}</b>；按 Esc 取消</> : <>Click a vocal lane or empty canvas to place <b>{props.voicePlacement.name}</b>; Esc cancels</>}</div>}
         <input ref={midiImportInputRef} className="midi-clip-import-input" type="file" accept=".mid,.midi,audio/midi" style={{ display: 'none' }} onChange={event => { void onMidiClipImportFile(event) }} />

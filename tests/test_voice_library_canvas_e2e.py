@@ -105,7 +105,7 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             page.wait_for_selector(".voice-library-card", timeout=5000)
             page.locator('[data-voice-tab="custom"]').click()
             assert "Aria" in page.locator(".voice-library-popover").text_content()
-            assert "Likes/Recent are local usage metadata" in page.locator(".voice-library-popover").text_content()
+            assert "Likes and Recent track local usage after assignment" in page.locator(".voice-library-popover").text_content()
 
             # Search, truthful metadata filters, likes, and info operate on the real local library.
             page.locator('[aria-label="Search voices"]').fill("Aria")
@@ -242,7 +242,7 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             page.wait_for_timeout(300)
             recent_names = page.locator(".voice-library-card b").all_text_contents()
             assert recent_names[:2] == ["Bella", "Aria"]
-            assert "local usage metadata" in (page.locator(".voice-library-popover").text_content() or "")
+            assert "Likes and Recent track local usage after assignment" in (page.locator(".voice-library-popover").text_content() or "")
             page.locator('[data-voice-tab="likes"]').click()
             assert "Aria" in (page.locator(".voice-library-popover").text_content() or "")
             assert not errors, errors[:4]

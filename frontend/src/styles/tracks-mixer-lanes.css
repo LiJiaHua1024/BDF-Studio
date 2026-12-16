@@ -220,6 +220,8 @@
   border: 1px solid var(--bdf-border-strong);
   border-radius: var(--bdf-radius-md);
   box-shadow: var(--bdf-shadow-menu);
+  max-height: calc(100vh - 12px);
+  overflow-y: auto;
 }
 
 .track-context-menu > button:hover:not(:disabled) {

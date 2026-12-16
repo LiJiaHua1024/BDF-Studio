@@ -5,6 +5,7 @@ import type { DiffSingerPredictedF0, Note, Project, PronunciationCandidate, Time
 import { effectiveGridDivision, snapTicksToStep, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, secondsToTicks, tickDurationSeconds, ticksForBar, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
+import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { hasFreshIndependentVocalRender, vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 import { countBlankLyrics, defaultBeginnerLyric, fillBlankNoteLyrics, pitchComfortBand } from '../vocalAssist'
 import { vocalAutomationTarget } from '../vocalAutomation'
@@ -14,6 +15,7 @@ import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import { tr, useI18n } from '../i18n'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { readSystemClipboardTextSafe } from '../clipboard'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
 import { DawCheckbox, DawSelect, DawSlider, PitchCurveIcon, VibratoIcon } from './daw'
@@ -25,6 +27,7 @@ const RULER_HEIGHT = 30
 const VELOCITY_HEIGHT = 54
 const MIN_PITCH = 24
 const MAX_PITCH = 96
+const ALL_PITCHES = Array.from({ length: MAX_PITCH - MIN_PITCH + 1 }, (_, index) => MIN_PITCH + index)
 
 const SINGLE_HAN_LYRIC = /^[\u3400-\u9fff\uf900-\ufaff]$/
 const PHONEME_EDITOR_WIDTH = 292
@@ -106,7 +109,8 @@ interface Props {
   timeline: TimelineState
   loopRange?: { start: number; end: number } | null
   loopEnabled?: boolean
-  onTimelineChange(timeline: TimelineState): void
+  onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
+  onSelectVocalClip?(clipId: string): void
   headerPrefix?: ReactNode
   headerSuffix?: ReactNode
   vocalStatusControl?: ReactNode
@@ -345,9 +349,10 @@ function readStoredPianoNoteClipboard(): Note[] {
 }
 
 async function readSystemPianoNoteClipboard(): Promise<{ notes: Note[] | null; error: string }> {
-  if (!navigator.clipboard?.readText) return { notes: null, error: '' }
+  const text = await readSystemClipboardTextSafe()
+  if (!text) return { notes: null, error: '' }
   try {
-    return parsePianoClipboardText(await navigator.clipboard.readText())
+    return parsePianoClipboardText(text)
   } catch {
     return { notes: null, error: '' }
   }
@@ -410,10 +415,22 @@ export default function PianoRoll(props: Props) {
   }
   const latestTimelineRef = useRef(props.timeline)
   latestTimelineRef.current = props.timeline
+  const scrollTicksRef = useRef(props.timeline.scrollTicks)
+  const interactiveScrollActiveRef = useRef(false)
+  const prevPropScrollRef = useRef(props.timeline.scrollTicks)
+  if (prevPropScrollRef.current !== props.timeline.scrollTicks) {
+    prevPropScrollRef.current = props.timeline.scrollTicks
+    scrollTicksRef.current = props.timeline.scrollTicks
+  }
+  const drawRef = useRef<() => void>(() => {})
+  const playheadOverlayRef = useRef<HTMLDivElement | null>(null)
+  const playheadTicksRef = useRef(props.playheadTicks)
+  playheadTicksRef.current = props.playheadTicks
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const pianoHoverRef = useRef(false)
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const wrapSizeRef = useRef({ width: 0, height: 0 })
+  const keyboardCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
   const [tool, setTool] = useState<Tool>('select')
   const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('openace_note_audition') !== 'off')
@@ -487,6 +504,11 @@ export default function PianoRoll(props: Props) {
     return { ...props.track, notes: props.track.notes.filter(note => note.clip_id === props.clipId), automation: clip?.automation || props.track.automation }
   }, [props.track, props.clipId])
   const editorNotes = useMemo(() => editorTrack?.notes || [], [editorTrack])
+  const siblingClipNotes = useMemo(() => {
+    if (!props.track || !props.clipId) return []
+    const disabledClipIds = new Set((props.track.vocal_clips || []).filter(item => item.disabled).map(item => item.id))
+    return props.track.notes.filter(note => note.clip_id !== props.clipId && (!note.clip_id || !disabledClipIds.has(note.clip_id)))
+  }, [props.track, props.clipId])
 
   useEffect(() => {
     const track = props.track
@@ -520,7 +542,7 @@ export default function PianoRoll(props: Props) {
   const modulationDragRef = useRef<{ noteId: string; startY: number; original: number; moved: boolean } | null>(null)
   const [renderedF0, setRenderedF0] = useState<RenderedF0Curve | null>(null)
   const [predictedF0, setPredictedF0] = useState<DiffSingerPredictedF0 | null>(null)
-  const [showPhonemeStrip, setShowPhonemeStrip] = useState(() => window.localStorage.getItem('openace_show_phoneme_strip') !== 'off')
+  const [showPhonemeStrip, setShowPhonemeStrip] = useState(() => window.localStorage.getItem('openace_show_phoneme_strip') === 'on')
   const [syncingPhonemes, setSyncingPhonemes] = useState(false)
   const [bakingAiPitch, setBakingAiPitch] = useState(false)
   const pianoPhonemeDragRef = useRef<{
@@ -604,8 +626,10 @@ export default function PianoRoll(props: Props) {
     setEditing(current => current && !visibleIds.has(current.note.id) ? null : current)
   }, [editorNotes, scaleFoldActive, foldedPitchClasses, props.track])
 
-  const xForTick = useCallback((ticks: number) => KEY_WIDTH + ((ticks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat, [props.timeline.scrollTicks, props.timeline.pxPerBeat, ppq])
-  const tickForX = useCallback((x: number) => Math.max(0, props.timeline.scrollTicks + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq), [props.timeline.scrollTicks, props.timeline.pxPerBeat, ppq])
+  const xForTick = useCallback((ticks: number) => KEY_WIDTH + ((ticks - scrollTicksRef.current) / ppq) * props.timeline.pxPerBeat, [props.timeline.pxPerBeat, ppq])
+  const tickForX = useCallback((x: number) => Math.max(0, scrollTicksRef.current + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq), [props.timeline.pxPerBeat, ppq])
+  const xForTickRef = useRef(xForTick)
+  xForTickRef.current = xForTick
   const yForPitch = useCallback((pitch: number) => {
     const folded = foldedScalePitches()
     if (!folded) return RULER_HEIGHT + (view.topPitch - pitch) * view.rowHeight
@@ -663,6 +687,16 @@ export default function PianoRoll(props: Props) {
     }
     return null
   }, [props.track, editorNotes, noteRect, laneTop])
+
+  const hitSiblingNote = useCallback((x: number, y: number) => {
+    if (!props.track || y >= laneTop() || x < KEY_WIDTH || y < RULER_HEIGHT) return null
+    for (let i = siblingClipNotes.length - 1; i >= 0; i--) {
+      const note = siblingClipNotes[i]
+      const rect = noteRect(note)
+      if (x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h) return note
+    }
+    return null
+  }, [props.track, siblingClipNotes, noteRect, laneTop])
 
   const hitVelocityNote = useCallback((x: number, y: number) => {
     if (!props.track || y < laneTop()) return null
@@ -764,7 +798,8 @@ export default function PianoRoll(props: Props) {
       const cached = wrapSizeRef.current
       const rect = cached.width > 0 && cached.height > 0 ? cached : wrap.getBoundingClientRect()
       if (cached.width <= 0 || cached.height <= 0) wrapSizeRef.current = { width: rect.width, height: rect.height }
-      const dpr = window.devicePixelRatio || 1
+      const nativeDpr = window.devicePixelRatio || 1
+      const dpr = interactiveScrollActiveRef.current && editorNotes.length >= 400 && nativeDpr > 1 ? 1 : nativeDpr
       const pixelWidth = Math.max(1, Math.floor(rect.width * dpr))
       const pixelHeight = Math.max(1, Math.floor(rect.height * dpr))
       if (canvas.width !== pixelWidth) canvas.width = pixelWidth
@@ -778,64 +813,41 @@ export default function PianoRoll(props: Props) {
       const width = canvas.width / dpr
       const height = canvas.height / dpr
       const velocityTop = Math.max(RULER_HEIGHT + 20, height - VELOCITY_HEIGHT)
-      ctx.fillStyle = '#121316'
-      ctx.fillRect(0, 0, width, height)
 
+      const gridW = Math.max(0, width - KEY_WIDTH)
+      const gridH = Math.max(0, velocityTop - RULER_HEIGHT)
       const foldedRows = foldedScalePitches()
-      const rowPitches = foldedRows || Array.from({ length: MAX_PITCH - MIN_PITCH + 1 }, (_, index) => MIN_PITCH + index)
+      const rowPitches = foldedRows || ALL_PITCHES
       const comfortBand = props.track?.type === 'vocal' ? pitchComfortBand(props.voiceProfile) : null
+
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(KEY_WIDTH, RULER_HEIGHT, gridW, gridH)
+      ctx.clip()
+
+      ctx.fillStyle = '#18191e'
+      ctx.fillRect(KEY_WIDTH, RULER_HEIGHT, gridW, gridH)
       const cRowYs: number[] = []
       const otherRowYs: number[] = []
-      const whiteKeyYs: number[] = []
+      const rowH = Math.ceil(view.rowHeight)
+      ctx.fillStyle = '#0e1623'
       for (const pitch of rowPitches) {
         const y = yForPitch(pitch)
         if (y < RULER_HEIGHT - view.rowHeight || y > velocityTop) continue
-        ctx.fillStyle = blackKey(pitch) ? '#0e1623' : '#18191e'
-        ctx.fillRect(KEY_WIDTH, y, width - KEY_WIDTH, view.rowHeight)
-        const rowY = Math.floor(y) + 0.5
+        if (blackKey(pitch)) {
+          ctx.fillRect(KEY_WIDTH, Math.floor(y), gridW, rowH)
+        }
+        const rowY = Math.floor(y)
         if (pitch % 12 === 0) cRowYs.push(rowY)
         else otherRowYs.push(rowY)
-        ctx.fillStyle = '#15161a'
-        ctx.fillRect(0, y, 32, view.rowHeight)
-        if (comfortBand && pitch >= Math.floor(comfortBand.lowMidi) && pitch <= Math.ceil(comfortBand.highMidi)) {
-          ctx.fillStyle = 'rgba(56, 211, 153, 0.72)'
-          ctx.fillRect(0, y, 3, view.rowHeight)
-          if (Math.abs(pitch - comfortBand.medianMidi) <= 0.5) {
-            ctx.fillStyle = '#8ef5cb'
-            ctx.fillRect(0, y + view.rowHeight * 0.32, 4, Math.max(2, view.rowHeight * 0.36))
-          }
-        }
-        ctx.fillStyle = pitch % 12 === 0 ? '#9ba1ae' : '#565b68'
-        ctx.font = '500 9.5px Inter, system-ui, sans-serif'
-        ctx.fillText(noteName(pitch), 8, y + view.rowHeight * 0.72)
-        if (blackKey(pitch)) {
-          ctx.fillStyle = '#eceff4'
-          ctx.fillRect(51, y, 12, view.rowHeight)
-          ctx.fillStyle = '#15161a'
-          ctx.fillRect(32, y, 20, view.rowHeight)
-        } else {
-          ctx.fillStyle = '#eceff4'
-          ctx.fillRect(32, y, 31, view.rowHeight)
-          whiteKeyYs.push(rowY)
-        }
       }
       if (otherRowYs.length) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)'
-        ctx.beginPath()
-        for (const ry of otherRowYs) { ctx.moveTo(KEY_WIDTH, ry); ctx.lineTo(width, ry) }
-        ctx.stroke()
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.035)'
+        for (const ry of otherRowYs) ctx.fillRect(KEY_WIDTH, ry, gridW, 1)
       }
       if (cRowYs.length) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)'
-        ctx.beginPath()
-        for (const ry of cRowYs) { ctx.moveTo(KEY_WIDTH, ry); ctx.lineTo(width, ry) }
-        ctx.stroke()
-      }
-      if (whiteKeyYs.length) {
-        ctx.strokeStyle = '#181a20'
-        ctx.beginPath()
-        for (const ry of whiteKeyYs) { ctx.moveTo(32, ry); ctx.lineTo(63, ry) }
-        ctx.stroke()
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.10)'
+        for (const ry of cRowYs) ctx.fillRect(KEY_WIDTH, ry, gridW, 1)
       }
 
       if (scaleBackgroundEnabled && scaleMode === 'scale') {
@@ -866,133 +878,185 @@ export default function PianoRoll(props: Props) {
       }
 
       const step = Math.max(1, Math.round(ppq / gridDivision))
-      const barTicks = musicalBarTicks(props.project, props.timeline.scrollTicks)
-      const startTick = Math.floor(props.timeline.scrollTicks / step) * step
-      const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq + ppq
+      const liveScroll = scrollTicksRef.current
+      const startTick = Math.floor(liveScroll / step) * step
+      const endTick = liveScroll + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq + ppq
       const barXs: number[] = []
       const beatXs: number[] = []
       const subXs: number[] = []
       const rulerBeatXs: number[] = []
       for (let tick = startTick; tick <= endTick; tick += step) {
-        const x = Math.floor(xForTick(tick)) + 0.5
+        const x = Math.floor(xForTick(tick))
+        if (x < KEY_WIDTH || x > width) continue
         if (isMeasureStart(props.project, tick)) {
           barXs.push(x)
-          if (x >= KEY_WIDTH && x <= width) rulerBeatXs.push(x)
+          rulerBeatXs.push(x)
         } else if (isBeatStart(props.project, tick)) {
           beatXs.push(x)
-          if (x >= KEY_WIDTH && x <= width) rulerBeatXs.push(x)
+          rulerBeatXs.push(x)
         } else {
           subXs.push(x)
         }
       }
-      if (subXs.length) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)'
-        ctx.lineWidth = 1
-        ctx.beginPath()
-        for (const x of subXs) { ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, velocityTop) }
-        ctx.stroke()
+      const drawSubGrid = !(editorNotes.length > 800 && ((width - KEY_WIDTH) / Math.max(1, props.timeline.pxPerBeat)) * gridDivision > 32)
+      if (drawSubGrid && subXs.length) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.025)'
+        for (const x of subXs) ctx.fillRect(x, RULER_HEIGHT, 1, gridH)
       }
       if (beatXs.length) {
-        ctx.setLineDash([2, 3])
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)'
-        ctx.lineWidth = 1
-        ctx.beginPath()
-        for (const x of beatXs) { ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, velocityTop) }
-        ctx.stroke()
-        ctx.setLineDash([])
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.05)'
+        for (const x of beatXs) ctx.fillRect(x, RULER_HEIGHT, 1, gridH)
       }
       if (barXs.length) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
-        ctx.lineWidth = 1.1
-        ctx.beginPath()
-        for (const x of barXs) { ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, velocityTop) }
-        ctx.stroke()
-      }
-      ctx.lineWidth = 1
-      ctx.fillStyle = '#15161a'
-      ctx.fillRect(0, 0, width, RULER_HEIGHT)
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
-      ctx.beginPath()
-      ctx.moveTo(0, RULER_HEIGHT - 0.5)
-      ctx.lineTo(width, RULER_HEIGHT - 0.5)
-      ctx.stroke()
-      if (rulerBeatXs.length) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
-        ctx.beginPath()
-        for (const x of rulerBeatXs) {
-          ctx.moveTo(x, RULER_HEIGHT - 3)
-          ctx.lineTo(x, RULER_HEIGHT)
-        }
-        ctx.stroke()
-      }
-      for (let bar = barForTick(props.project, props.timeline.scrollTicks); ticksForBar(props.project, bar) <= endTick; bar++) {
-        const x = xForTick(ticksForBar(props.project, bar))
-        ctx.fillStyle = '#8f95a4'
-        ctx.font = '500 10.5px Inter, system-ui, sans-serif'
-        ctx.fillText(String(bar + 1), x + 5, 19)
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.12)'
+        for (const x of barXs) ctx.fillRect(x, RULER_HEIGHT, 1, gridH)
       }
 
-      ctx.fillStyle = '#15161a'
-      ctx.fillRect(0, velocityTop, KEY_WIDTH, VELOCITY_HEIGHT)
-      ctx.fillStyle = '#0b111b'
-      ctx.fillRect(KEY_WIDTH, velocityTop, width - KEY_WIDTH, VELOCITY_HEIGHT)
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
-      ctx.beginPath()
-      ctx.moveTo(0, Math.floor(velocityTop) + 0.5)
-      ctx.lineTo(width, Math.floor(velocityTop) + 0.5)
-      ctx.stroke()
-      ctx.fillStyle = '#7c8392'
-      ctx.font = '600 9px Inter, system-ui, sans-serif'
-      ctx.fillText(t('VEL'), 22, velocityTop + 15)
+      if (props.track?.type === 'vocal' && (props.track.vocal_clips || []).length > 1) {
+        for (const clip of props.track.vocal_clips) {
+          const cx1 = xForTick(clip.start_ticks)
+          const cx2 = xForTick(clip.start_ticks + clip.duration_ticks)
+          if (cx2 < KEY_WIDTH || cx1 > width) continue
+          const isCurrentClip = clip.id === props.clipId
+          ctx.strokeStyle = isCurrentClip ? 'rgba(0, 200, 255, 0.24)' : 'rgba(255, 255, 255, 0.07)'
+          ctx.setLineDash([4, 4])
+          ctx.beginPath()
+          if (cx1 >= KEY_WIDTH && cx1 <= width) { ctx.moveTo(cx1, RULER_HEIGHT); ctx.lineTo(cx1, velocityTop) }
+          if (cx2 >= KEY_WIDTH && cx2 <= width) { ctx.moveTo(cx2, RULER_HEIGHT); ctx.lineTo(cx2, velocityTop) }
+          ctx.stroke()
+          ctx.setLineDash([])
+          const spanPx = Math.min(width, cx2) - Math.max(KEY_WIDTH, cx1)
+          if (spanPx >= 48 && clip.name) {
+            ctx.fillStyle = isCurrentClip ? '#82dfffcc' : '#7c8aa699'
+            ctx.font = '500 9px Inter, system-ui, sans-serif'
+            ctx.fillText(clip.name, Math.max(KEY_WIDTH, cx1) + 6, RULER_HEIGHT + 11)
+          }
+        }
+      }
 
       if (props.loopRange && props.loopRange.end > props.loopRange.start) {
         const sx = xForTick(props.loopRange.start)
         const ex = xForTick(props.loopRange.end)
         if (ex >= KEY_WIDTH && sx < width) {
           ctx.fillStyle = props.loopEnabled ? '#55c7ff18' : '#55c7ff0a'
-          ctx.fillRect(sx, RULER_HEIGHT, ex - sx, height - RULER_HEIGHT)
+          ctx.fillRect(sx, RULER_HEIGHT, ex - sx, velocityTop - RULER_HEIGHT)
           ctx.strokeStyle = props.loopEnabled ? '#61d5ffcc' : '#61d5ff66'
           ctx.lineWidth = 1.4
           ctx.beginPath()
-          ctx.moveTo(sx, RULER_HEIGHT); ctx.lineTo(sx, height)
-          ctx.moveTo(ex, RULER_HEIGHT); ctx.lineTo(ex, height)
+          ctx.moveTo(sx, RULER_HEIGHT); ctx.lineTo(sx, velocityTop)
+          ctx.moveTo(ex, RULER_HEIGHT); ctx.lineTo(ex, velocityTop)
           ctx.stroke()
           ctx.lineWidth = 1
-          ctx.fillStyle = props.loopEnabled ? '#a8eaff' : '#6ba9bd'
-          ctx.font = '9px Inter, sans-serif'
-          const loopLabelX = Math.abs(sx - KEY_WIDTH) < 18 ? KEY_WIDTH + 18 : Math.max(KEY_WIDTH + 18, sx + 4)
-          ctx.fillText(props.loopEnabled ? t('loop') : t('loop off'), loopLabelX, 11)
         }
       }
 
+      const visibleHoriz: { note: Note; x: number; w: number; selected: boolean }[] = []
       if (props.track) {
-        let visibleNoteCount = 0
+        const trackNoteColor = props.track.color || '#0099d6'
+        const lyricColor = noteTextColor(trackNoteColor)
+        const scrollTicks = scrollTicksRef.current
+        const xScale = props.timeline.pxPerBeat / ppq
+        if (siblingClipNotes.length) {
+          ctx.save()
+          ctx.globalAlpha = 0.56
+          for (const note of siblingClipNotes) {
+            if (!pitchVisibleWhenFolded(note.pitch)) continue
+            const x = xForTick(note.start_ticks)
+            const w = Math.max(5, (note.duration_ticks / ppq) * props.timeline.pxPerBeat)
+            const y = yForPitch(note.pitch)
+            if (x + w < KEY_WIDTH || x > width || y > velocityTop || y + view.rowHeight < RULER_HEIGHT) continue
+            const noteW = Math.max(4, w - 1)
+            const noteH = Math.max(4, view.rowHeight - 2)
+            ctx.fillStyle = trackNoteColor
+            ctx.beginPath()
+            ctx.roundRect(x + 0.5, y + 1, noteW, noteH, 3)
+            ctx.fill()
+            ctx.strokeStyle = 'rgba(232, 243, 255, 0.28)'
+            ctx.stroke()
+            if (note.lyric && w > 20) {
+              ctx.save()
+              ctx.beginPath()
+              ctx.rect(x + 1, y + 1, Math.max(1, w - 2), Math.max(1, view.rowHeight - 2))
+              ctx.clip()
+              ctx.fillStyle = lyricColor
+              ctx.font = `600 ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, system-ui, sans-serif`
+              ctx.fillText(note.lyric, x + 5, y + view.rowHeight * 0.68)
+              ctx.restore()
+            }
+          }
+          ctx.restore()
+        }
+
+        const visibleGridNotes: { note: Note; x: number; w: number; y: number; selected: boolean }[] = []
         for (const note of editorNotes) {
           if (!pitchVisibleWhenFolded(note.pitch)) continue
-          const x = xForTick(note.start_ticks)
-          const w = Math.max(5, (note.duration_ticks / ppq) * props.timeline.pxPerBeat)
+          const x = KEY_WIDTH + (note.start_ticks - scrollTicks) * xScale
+          const w = Math.max(5, note.duration_ticks * xScale)
+          if (x + w < KEY_WIDTH || x > width) continue
+          const selected = selectedSet.has(note.id)
+          visibleHoriz.push({ note, x, w, selected })
           const y = yForPitch(note.pitch)
-          if (!(x + w < KEY_WIDTH || x > width || y > velocityTop || y + view.rowHeight < RULER_HEIGHT)) visibleNoteCount++
+          if (y <= velocityTop && y + view.rowHeight >= RULER_HEIGHT) {
+            visibleGridNotes.push({ note, x, w, y, selected })
+          }
         }
+        const visibleNoteCount = visibleGridNotes.length
         const drawDenseLabels = visibleNoteCount <= 220
         const denseView = visibleNoteCount > 220
-        const trackNoteColor = props.track.color || '#0099d6'
         const selectedNoteColor = shadeColor(trackNoteColor, 0.22)
-        const lyricColor = noteTextColor(trackNoteColor)
-        const velBarColor = colorAlpha(trackNoteColor, 0.50)
-        for (const note of editorNotes) {
-          if (!pitchVisibleWhenFolded(note.pitch)) continue
-          const x = xForTick(note.start_ticks)
-          const w = Math.max(5, (note.duration_ticks / ppq) * props.timeline.pxPerBeat)
-          const y = yForPitch(note.pitch)
-          if (x + w < KEY_WIDTH || x > width || y > velocityTop || y + view.rowHeight < RULER_HEIGHT) continue
-          const selected = selectedSet.has(note.id)
+        const denseNoteH = Math.max(4, Math.floor(view.rowHeight - 2))
+        if (denseView) {
+          const rows = new Map<number, [number, number][]>()
+          for (const { x, w, y, selected } of visibleGridNotes) {
+            if (selected) continue
+            const rawStart = Math.floor(x)
+            const x1 = Math.max(KEY_WIDTH, rawStart)
+            const x2 = Math.min(width, rawStart + Math.max(4, Math.round(w - 1)))
+            if (x2 <= x1) continue
+            const ry = Math.floor(y + 1)
+            let spans = rows.get(ry)
+            if (!spans) {
+              spans = []
+              rows.set(ry, spans)
+            }
+            spans.push([x1, x2])
+          }
+          ctx.fillStyle = trackNoteColor
+          for (const [ry, spans] of rows) {
+            if (spans.length > 1) spans.sort((a, b) => a[0] - b[0])
+            let curStart = spans[0][0]
+            let curEnd = spans[0][1]
+            for (let i = 1; i < spans.length; i++) {
+              const [s, e] = spans[i]
+              if (s <= curEnd) {
+                if (e > curEnd) curEnd = e
+              } else {
+                ctx.fillRect(curStart, ry, curEnd - curStart, denseNoteH)
+                curStart = s
+                curEnd = e
+              }
+            }
+            ctx.fillRect(curStart, ry, curEnd - curStart, denseNoteH)
+          }
+        }
+        const pitchToolActive = tool === 'pitch' || tool === 'pitchBrush' || tool === 'fixedBrush' || tool === 'pitchEraser'
+        for (const { note, x, w, y, selected } of visibleGridNotes) {
           const noteW = Math.max(4, w - 1)
           const noteH = Math.max(4, view.rowHeight - 2)
-          ctx.fillStyle = selected ? selectedNoteColor : trackNoteColor
-          if (denseView && !selected) {
-            ctx.fillRect(x + 0.5, y + 1, noteW, noteH)
-          } else {
+          if (
+            denseView
+            && !selected
+            && !note.vibrato
+            && !note.pitch_curve?.length
+            && !pitchToolActive
+            && tool !== 'modulation'
+            && Math.abs((note.pitch_modulation ?? 1) - 1) <= 0.001
+            && !showPhonemeStrip
+          ) {
+            continue
+          }
+          if (!denseView || selected) {
+            ctx.fillStyle = selected ? selectedNoteColor : trackNoteColor
             ctx.beginPath()
             ctx.roundRect(x + 0.5, y + 1, noteW, noteH, 3)
             ctx.fill()
@@ -1075,24 +1139,14 @@ export default function PianoRoll(props: Props) {
           if (drawDenseLabels && w > 20) {
             const labelBaseline = y + view.rowHeight * 0.68
             if (note.lyric) {
-              ctx.save()
-              ctx.beginPath()
-              ctx.rect(x + 1, y + 1, Math.max(1, w - 2), Math.max(1, view.rowHeight - 2))
-              ctx.clip()
               ctx.fillStyle = lyricColor
               ctx.font = `600 ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, system-ui, sans-serif`
-              ctx.fillText(note.lyric, x + 5, labelBaseline)
-              ctx.restore()
+              ctx.fillText(note.lyric, x + 5, labelBaseline, Math.max(1, w - 7))
             }
             if (note.phonemes?.length && w > 22 && y > RULER_HEIGHT + 10) {
-              ctx.save()
-              ctx.beginPath()
-              ctx.rect(x, RULER_HEIGHT, Math.max(24, w + 18), Math.max(1, y - RULER_HEIGHT))
-              ctx.clip()
               ctx.fillStyle = '#8c92a1'
               ctx.font = '500 9px Inter, system-ui, sans-serif'
-              ctx.fillText(note.phonemes.map(p => `[${p.symbol}]`).join(''), x + 2, y - 3)
-              ctx.restore()
+              ctx.fillText(note.phonemes.map(p => `[${p.symbol}]`).join(''), x + 2, y - 3, Math.max(24, w + 18))
             }
             if (props.track && lyricLanguageMismatch(note.lyric, note.language || props.track.language) && w > 18) {
               ctx.fillStyle = '#ff596d'
@@ -1193,18 +1247,6 @@ export default function PianoRoll(props: Props) {
             }
           }
 
-          const laneBottom = height - 5
-          const maxBar = VELOCITY_HEIGHT - 15
-          const barHeight = Math.max(2, (note.velocity / 127) * maxBar)
-          const bx = x + 2
-          const bw = Math.max(2, w - 4)
-          ctx.fillStyle = selected ? '#ffffff' : velBarColor
-          ctx.fillRect(bx, laneBottom - barHeight, bw, barHeight)
-          if (selected && w > 20) {
-            ctx.fillStyle = '#ffe0a0'
-            ctx.font = '8px Inter, sans-serif'
-            ctx.fillText(String(note.velocity), bx + 2, laneBottom - barHeight - 2)
-          }
           const strip = phonemeStripForNote(note)
           if (strip) {
             for (const ph of note.phonemes) {
@@ -1341,9 +1383,231 @@ export default function PianoRoll(props: Props) {
       }
 
       ctx.restore()
+
+      ctx.fillStyle = '#15161a'
+      ctx.fillRect(KEY_WIDTH, 0, gridW, RULER_HEIGHT)
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)'
+      ctx.fillRect(KEY_WIDTH, RULER_HEIGHT - 1, gridW, 1)
+
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(KEY_WIDTH, 0, gridW, RULER_HEIGHT)
+      ctx.clip()
+      if (rulerBeatXs.length) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)'
+        for (const x of rulerBeatXs) ctx.fillRect(x, RULER_HEIGHT - 3, 1, 3)
+      }
+      for (let bar = barForTick(props.project, scrollTicksRef.current); ticksForBar(props.project, bar) <= endTick; bar++) {
+        const x = xForTick(ticksForBar(props.project, bar))
+        ctx.fillStyle = '#8f95a4'
+        ctx.font = '500 10.5px Inter, system-ui, sans-serif'
+        ctx.fillText(String(bar + 1), x + 5, 19)
+      }
+      if (props.loopRange && props.loopRange.end > props.loopRange.start) {
+        const sx = xForTick(props.loopRange.start)
+        const ex = xForTick(props.loopRange.end)
+        if (ex >= KEY_WIDTH && sx < width) {
+          ctx.fillStyle = props.loopEnabled ? '#55c7ff18' : '#55c7ff0a'
+          ctx.fillRect(sx, 0, ex - sx, RULER_HEIGHT)
+          ctx.strokeStyle = props.loopEnabled ? '#61d5ffcc' : '#61d5ff66'
+          ctx.lineWidth = 1.4
+          ctx.beginPath()
+          ctx.moveTo(sx, 0); ctx.lineTo(sx, RULER_HEIGHT)
+          ctx.moveTo(ex, 0); ctx.lineTo(ex, RULER_HEIGHT)
+          ctx.stroke()
+          ctx.lineWidth = 1
+          ctx.fillStyle = props.loopEnabled ? '#a8eaff' : '#6ba9bd'
+          ctx.font = '9px Inter, sans-serif'
+          const loopLabelX = Math.abs(sx - KEY_WIDTH) < 18 ? KEY_WIDTH + 18 : Math.max(KEY_WIDTH + 18, sx + 4)
+          ctx.fillText(props.loopEnabled ? t('loop') : t('loop off'), loopLabelX, 11)
+        }
+      }
+      ctx.restore()
+
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(KEY_WIDTH, velocityTop, gridW, Math.max(0, height - velocityTop))
+      ctx.clip()
+      ctx.fillStyle = '#0b111b'
+      ctx.fillRect(KEY_WIDTH, velocityTop, gridW, height - velocityTop)
+      if (props.loopRange && props.loopRange.end > props.loopRange.start) {
+        const sx = xForTick(props.loopRange.start)
+        const ex = xForTick(props.loopRange.end)
+        if (ex >= KEY_WIDTH && sx < width) {
+          ctx.fillStyle = props.loopEnabled ? '#55c7ff18' : '#55c7ff0a'
+          ctx.fillRect(sx, velocityTop, ex - sx, height - velocityTop)
+          ctx.strokeStyle = props.loopEnabled ? '#61d5ffcc' : '#61d5ff66'
+          ctx.lineWidth = 1.4
+          ctx.beginPath()
+          ctx.moveTo(sx, velocityTop); ctx.lineTo(sx, height)
+          ctx.moveTo(ex, velocityTop); ctx.lineTo(ex, height)
+          ctx.stroke()
+          ctx.lineWidth = 1
+        }
+      }
+      if (props.track) {
+        const trackNoteColor = props.track.color || '#0099d6'
+        const velBarColor = colorAlpha(trackNoteColor, 0.50)
+        const laneBottom = height - 5
+        const maxBar = VELOCITY_HEIGHT - 15
+        if (siblingClipNotes.length) {
+          ctx.save()
+          ctx.globalAlpha = 0.28
+          ctx.fillStyle = velBarColor
+          for (const note of siblingClipNotes) {
+            if (!pitchVisibleWhenFolded(note.pitch)) continue
+            const x = xForTick(note.start_ticks)
+            const w = Math.max(5, (note.duration_ticks / ppq) * props.timeline.pxPerBeat)
+            if (x + w < KEY_WIDTH || x > width) continue
+            const barHeight = Math.max(2, (note.velocity / 127) * maxBar)
+            ctx.fillRect(x + 2, laneBottom - barHeight, Math.max(2, w - 4), barHeight)
+          }
+          ctx.restore()
+        }
+        ctx.fillStyle = velBarColor
+        if (visibleHoriz.length > 220) {
+          const buckets = new Map<number, number>()
+          for (const { note, x, selected } of visibleHoriz) {
+            if (selected) continue
+            const col = Math.floor((x + 2) / 8) * 8
+            if (col < KEY_WIDTH || col >= width) continue
+            const barHeight = Math.ceil(Math.max(2, (note.velocity / 127) * maxBar))
+            const prev = buckets.get(col) || 0
+            if (barHeight > prev) buckets.set(col, barHeight)
+          }
+          for (const [col, barHeight] of buckets) {
+            ctx.fillRect(col, Math.floor(laneBottom - barHeight), 5, barHeight)
+          }
+        } else if (visibleHoriz.length) {
+          for (const { note, x, w, selected } of visibleHoriz) {
+            if (selected) continue
+            const barHeight = Math.ceil(Math.max(2, (note.velocity / 127) * maxBar))
+            ctx.fillRect(Math.floor(x + 2), Math.floor(laneBottom - barHeight), Math.max(2, Math.round(w - 4)), barHeight)
+          }
+        }
+        for (const { note, x, w, selected } of visibleHoriz) {
+          if (!selected) continue
+          const barHeight = Math.max(2, (note.velocity / 127) * maxBar)
+          const bx = x + 2
+          const bw = Math.max(2, w - 4)
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(bx, laneBottom - barHeight, bw, barHeight)
+          if (w > 20) {
+            ctx.fillStyle = '#ffe0a0'
+            ctx.font = '8px Inter, sans-serif'
+            ctx.fillText(String(note.velocity), bx + 2, laneBottom - barHeight - 2)
+          }
+        }
+      }
+      ctx.restore()
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)'
+      ctx.fillRect(KEY_WIDTH, Math.floor(velocityTop), gridW, 1)
+
+      ctx.restore()
     }
+    drawRef.current = draw
+    interactiveScrollActiveRef.current = false
     draw()
-  }, [props.project, props.track, props.voiceProfile, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, predictedF0, showPhonemeStrip, editorNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, wrapResizeVersion, locale, t])
+  }, [props.project, props.track, props.voiceProfile, props.timeline.pxPerBeat, props.timeline.gridDivision, props.timeline.gridMode, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, predictedF0, showPhonemeStrip, editorNotes, siblingClipNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, wrapResizeVersion, locale, t])
+
+  useEffect(() => {
+    const canvas = keyboardCanvasRef.current
+    if (!canvas) return
+    const wrap = wrapRef.current
+    const heightCss = wrapSizeRef.current.height || wrap?.clientHeight || 420
+    const dpr = window.devicePixelRatio || 1
+    const pixelWidth = Math.max(1, Math.floor(KEY_WIDTH * dpr))
+    const pixelHeight = Math.max(1, Math.floor(heightCss * dpr))
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.save()
+    ctx.scale(dpr, dpr)
+    const width = canvas.width / dpr
+    const height = canvas.height / dpr
+    const velocityTop = Math.max(RULER_HEIGHT + 20, height - VELOCITY_HEIGHT)
+    const gridH = Math.max(0, velocityTop - RULER_HEIGHT)
+    const foldedRows = foldedScalePitches()
+    const rowPitches = foldedRows || ALL_PITCHES
+    const comfortBand = props.track?.type === 'vocal' ? pitchComfortBand(props.voiceProfile) : null
+
+    ctx.fillStyle = '#15161a'
+    ctx.fillRect(0, 0, width, height)
+
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(0, RULER_HEIGHT, KEY_WIDTH, gridH)
+    ctx.clip()
+    const whiteKeyYs: number[] = []
+    for (const pitch of rowPitches) {
+      const y = yForPitch(pitch)
+      if (y < RULER_HEIGHT - view.rowHeight || y > velocityTop) continue
+      const rowY = Math.floor(y) + 0.5
+      ctx.fillStyle = '#15161a'
+      ctx.fillRect(0, y, 32, view.rowHeight)
+      if (comfortBand && pitch >= Math.floor(comfortBand.lowMidi) && pitch <= Math.ceil(comfortBand.highMidi)) {
+        ctx.fillStyle = 'rgba(56, 211, 153, 0.72)'
+        ctx.fillRect(0, y, 3, view.rowHeight)
+        if (Math.abs(pitch - comfortBand.medianMidi) <= 0.5) {
+          ctx.fillStyle = '#8ef5cb'
+          ctx.fillRect(0, y + view.rowHeight * 0.32, 4, Math.max(2, view.rowHeight * 0.36))
+        }
+      }
+      ctx.fillStyle = pitch % 12 === 0 ? '#9ba1ae' : '#565b68'
+      ctx.font = '500 9.5px Inter, system-ui, sans-serif'
+      ctx.fillText(noteName(pitch), 8, y + view.rowHeight * 0.72)
+      if (blackKey(pitch)) {
+        ctx.fillStyle = '#eceff4'
+        ctx.fillRect(51, y, 12, view.rowHeight)
+        ctx.fillStyle = '#15161a'
+        ctx.fillRect(32, y, 20, view.rowHeight)
+      } else {
+        ctx.fillStyle = '#eceff4'
+        ctx.fillRect(32, y, 31, view.rowHeight)
+        whiteKeyYs.push(rowY)
+      }
+    }
+    if (whiteKeyYs.length) {
+      ctx.strokeStyle = '#181a20'
+      ctx.beginPath()
+      for (const ry of whiteKeyYs) { ctx.moveTo(32, ry); ctx.lineTo(63, ry) }
+      ctx.stroke()
+    }
+    ctx.restore()
+
+    ctx.fillStyle = '#7c8392'
+    ctx.font = '600 9px Inter, system-ui, sans-serif'
+    ctx.fillText(t('VEL'), 22, velocityTop + 15)
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)'
+    ctx.fillRect(0, RULER_HEIGHT - 1, width, 1)
+    ctx.fillRect(0, Math.floor(velocityTop), width, 1)
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+    ctx.beginPath()
+    ctx.moveTo(KEY_WIDTH - 0.5, RULER_HEIGHT)
+    ctx.lineTo(KEY_WIDTH - 0.5, height)
+    ctx.stroke()
+
+    ctx.restore()
+  }, [view.topPitch, view.rowHeight, foldedPitches, scaleFoldActive, props.track?.type, props.voiceProfile, yForPitch, wrapResizeVersion, locale, t])
+
+  useEffect(() => {
+    return subscribeTimelineScroll((nextScroll, sourceId) => {
+      scrollTicksRef.current = nextScroll
+      latestTimelineRef.current = { ...latestTimelineRef.current, scrollTicks: nextScroll }
+      interactiveScrollActiveRef.current = sourceId === 'piano-roll'
+      if (!sourceId || sourceId === 'piano-roll') drawRef.current()
+      const el = playheadOverlayRef.current
+      if (el) {
+        const px = xForTickRef.current(playheadTicksRef.current)
+        el.style.transform = `translateX(${px}px)`
+        el.style.display = px >= KEY_WIDTH ? '' : 'none'
+      }
+    })
+  }, [])
 
   function pitchAutomationCentsAt(points: { ticks: number; value: number; absolute_pitch?: number | null }[], ticks: number, referencePitch?: number): number {
     if (!points.length) return 0
@@ -2241,6 +2505,13 @@ export default function PianoRoll(props: Props) {
       }
       audition(hit.pitch, true)
     } else if (tool === 'select') {
+      const siblingHit = !event.shiftKey ? hitSiblingNote(x, y) : null
+      if (siblingHit?.clip_id) {
+        props.onSelectVocalClip?.(siblingHit.clip_id)
+        selectOnly(siblingHit.id)
+        audition(siblingHit.pitch, true)
+        return
+      }
       const secondClick = !!previousEmptyGridClick && !event.shiftKey
         && performance.now() - previousEmptyGridClick.at <= 500
         && Math.hypot(x - previousEmptyGridClick.x, y - previousEmptyGridClick.y) <= 8
@@ -3014,7 +3285,8 @@ export default function PianoRoll(props: Props) {
     if (event.ctrlKey || event.metaKey) {
       const factor = event.deltaY > 0 ? 0.9 : 1.1
       const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-      props.onTimelineChange(zoomTimelineAt(props.timeline, event.clientX - rect.left, KEY_WIDTH, factor, ppq))
+      const current = { ...latestTimelineRef.current, scrollTicks: getLiveScrollTicks() }
+      props.onTimelineChange(zoomTimelineAt(current, event.clientX - rect.left, KEY_WIDTH, factor, ppq))
     } else if (event.altKey) {
       const factor = event.deltaY > 0 ? 0.9 : 1.1
       setView(v => ({ ...v, rowHeight: Math.max(8, Math.min(28, v.rowHeight * factor)) }))
@@ -3031,9 +3303,9 @@ export default function PianoRoll(props: Props) {
         setView(v => ({ ...v, topPitch: Math.max(58, Math.min(MAX_PITCH, v.topPitch + (event.deltaY > 0 ? -2 : 2))) }))
       }
     } else {
-      const next = { ...latestTimelineRef.current, scrollTicks: Math.max(0, latestTimelineRef.current.scrollTicks + event.deltaY * 2 + event.deltaX * 2) }
+      const next = { ...latestTimelineRef.current, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }
       latestTimelineRef.current = next
-      props.onTimelineChange(next)
+      props.onTimelineChange(next, { sourceId: 'piano-roll' })
     }
   }
 
@@ -3467,29 +3739,33 @@ export default function PianoRoll(props: Props) {
     if (tool !== 'vibrato') setSelectedVibratoNoteIds([])
   }, [tool])
 
-  useEffect(() => {
-    const onPaste = (event: ClipboardEvent) => {
-      const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
-      const text = event.clipboardData?.getData('text/plain') || ''
-      const marked = text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND)
-      if (!pianoHoverRef.current && !marked) return
-      if (!marked && !clipboardRef.current.length) return
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      void pasteClipboard(undefined, parsePianoClipboardText(text))
-    }
-    window.addEventListener('paste', onPaste, true)
-    return () => window.removeEventListener('paste', onPaste, true)
-  })
+  const pasteHandlerRef = useRef<(event: ClipboardEvent) => void>(() => {})
+  pasteHandlerRef.current = (event: ClipboardEvent) => {
+    const target = event.target as HTMLElement | null
+    if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
+    const text = event.clipboardData?.getData('text/plain') || ''
+    const marked = text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND)
+    if (!pianoHoverRef.current && !marked) return
+    if (!marked && !clipboardRef.current.length) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    void pasteClipboard(undefined, parsePianoClipboardText(text))
+  }
 
   useEffect(() => {
-    function listener(event: KeyboardEvent) {
-      handleEditorKey(event)
-    }
+    const onPaste = (event: ClipboardEvent) => pasteHandlerRef.current(event)
+    window.addEventListener('paste', onPaste, true)
+    return () => window.removeEventListener('paste', onPaste, true)
+  }, [])
+
+  const editorKeyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
+  editorKeyHandlerRef.current = handleEditorKey
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => editorKeyHandlerRef.current(event)
     window.addEventListener('keydown', listener)
     return () => window.removeEventListener('keydown', listener)
-  })
+  }, [])
 
   function onContextMenu(event: React.MouseEvent) {
     event.preventDefault()
@@ -3725,14 +4001,15 @@ export default function PianoRoll(props: Props) {
           onDoubleClick={onDoubleClick}
           onContextMenu={onContextMenu}
         />
-        {props.track?.type === 'vocal' && editorNotes.length === 0 && (
+        <canvas ref={keyboardCanvasRef} className="piano-roll-keyboard-canvas" aria-hidden="true" />
+        {props.track?.type === 'vocal' && editorNotes.length === 0 && siblingClipNotes.length === 0 && (
           <div className="v2-empty-roll-hint" aria-hidden="true">
             <span>{t('Draw notes on the grid (B or double-click), click notes to type lyrics, then press Space to preview right away')}</span>
           </div>
         )}
         {(() => {
           const px = xForTick(props.playheadTicks)
-          return px >= KEY_WIDTH ? <div className="piano-playhead-overlay" style={{ transform: `translateX(${px}px)` }} aria-hidden="true" /> : null
+          return <div ref={playheadOverlayRef} className="piano-playhead-overlay" style={{ transform: `translateX(${px}px)`, display: px >= KEY_WIDTH ? undefined : 'none' }} aria-hidden="true" />
         })()}
         {menu && (
           <div ref={pianoMenuRef} className="piano-context-menu" style={{ left: menu.x, top: menu.y }}>

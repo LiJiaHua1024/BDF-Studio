@@ -74,7 +74,7 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
             assert metrics["selectValue"] == "violin"
             assert "AI instrument" in metrics["editorTitle"]
             assert "MIDI-DDSP open render" in metrics["truth"]
-            assert "not ACE Studio proprietary" in metrics["text"]
+            assert "Uses Apache-2.0 MIDI-DDSP/URMP at 16kHz for expressive neural instrument synthesis" in metrics["text"]
             assert metrics["renderButtons"] == [{"text": "Render instrument", "disabled": False}]
             assert metrics["horizontalOverflow"] == 0
 
@@ -90,7 +90,7 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
             ai_track = next(item for item in state["tracks"] if item["id"] == track["id"])
             assert ai_track["instrument_unison_enabled"] is True
             assert [layer["instrument_name"] for layer in ai_track["instrument_unison_layers"]] == ["violin", "cello"]
-            assert "centered bounded approximations" in page.locator(".instrument-unison-panel").inner_text()
+            assert "Independent instrument layers synthesized and mixed with stereo Offset and Spread controls." in page.locator(".instrument-unison-panel").inner_text()
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(650)
             page.locator("[data-track-id]").nth(1).click()

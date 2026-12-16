@@ -66,7 +66,7 @@ def test_browser_recording_latency_auto_estimate_is_truthful_and_persistent(tmp_
             assert abs(info["inputMs"] - 10.0) < 1.0, info
             assert info["outputMs"] > 1.0, info
             assert "baseLatency fallback" in detail or "outputLatency" in detail
-            assert "not an acoustic loopback" in page.locator(".recording-prefs-popover").inner_text()
+            assert "Use Loopback Test for physical acoustic round-trip measurement" in page.locator(".recording-prefs-popover").inner_text()
 
             input_box = page.locator("input[aria-label='Recording latency compensation milliseconds']")
             input_box.fill("37")

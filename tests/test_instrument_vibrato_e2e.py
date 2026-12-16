@@ -184,7 +184,7 @@ def test_ai_instrument_vibrato_browser_slice(tmp_path):
             persisted_volume = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("volume", [])
             assert len(persisted_volume) == len(volume_points)
 
-            assert "vibrato/brightness/volume/attack via custom driver" in page.locator(".midi-editor-truth").inner_text()
+            assert "per-note vibrato/brightness/volume/attack" in page.locator(".midi-editor-truth").inner_text()
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_expression_editor.png"), full_page=True)
             page.set_viewport_size({"width": 900, "height": 700})

@@ -19,6 +19,9 @@ def test_tauri_v2_manifest_capabilities_and_icons_valid():
     assert conf["productName"] == "BDF Studio"
     assert conf["version"] == "0.5.0"
     assert conf["app"]["windows"][0]["backgroundColor"] == "#070b12"
+    assert conf["app"]["windows"][0]["decorations"] is False
+    assert conf["app"]["windows"][0]["shadow"] is True
+    assert conf["app"]["windows"][0]["zoomHotkeysEnabled"] is True
     bundle = conf["bundle"]
     assert "nsis" in bundle["targets"]
     # Array syntax preserves nested Python/FFmpeg/app directories instead of flattening
@@ -38,8 +41,26 @@ def test_tauri_v2_manifest_capabilities_and_icons_valid():
     caps = json.loads((TAURI_DIR / "capabilities" / "default.json").read_text(encoding="utf-8"))
     assert caps["local"] is True
     remote_urls = caps["remote"]["urls"]
+    assert "http://127.0.0.1:*" in remote_urls
     assert "http://127.0.0.1:*/*" in remote_urls
+    assert "http://localhost:*" in remote_urls
     assert "http://localhost:*/*" in remote_urls
+    permissions = set(caps["permissions"])
+    for req_perm in (
+        "core:window:allow-start-dragging",
+        "core:window:allow-destroy",
+        "core:webview:allow-set-webview-zoom",
+    ):
+        assert req_perm in permissions
+
+    lib_rs = (TAURI_DIR / "src" / "lib.rs").read_text(encoding="utf-8")
+    for cmd_name in (
+        "desktop_set_dirty",
+        "desktop_ack_close_prompt",
+        "desktop_start_dragging",
+        "desktop_set_zoom",
+    ):
+        assert cmd_name in lib_rs
 
     cargo = (TAURI_DIR / "Cargo.toml").read_text(encoding="utf-8")
     assert 'name = "bdf-studio"' in cargo

@@ -105,11 +105,11 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
             page.screenshot(path=str(ARTIFACTS / "02_room_dragged.png"))
 
             # Continuous marker dragging coalesces into one useful undo/redo transaction.
-            page.locator('button[title="Undo Ctrl+Z"]').click()
+            page.locator('[data-testid="undo-button"]').click()
             page.wait_for_timeout(600)
             assert float(marker.get_attribute("data-room-x") or 9) == 0
             assert float(marker.get_attribute("data-room-distance") or 9) == 0
-            page.locator('button[title^="Redo"]').click()
+            page.locator('[data-testid="redo-button"]').click()
             page.wait_for_timeout(600)
             assert abs(float(marker.get_attribute("data-room-x") or 0) - x) < 0.002
 

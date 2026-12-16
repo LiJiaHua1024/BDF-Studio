@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { barTicks as musicalBarTicks, bpmAt, curveBpmAt, isBeatStart, isMeasureStart, normalizedTempoMap } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
+import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import type { Project, TimelineState } from '../types'
 import { gridStepTicks, snapTicksToStep } from '../types'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
@@ -21,7 +22,7 @@ interface Props {
   project: Project
   timeline: TimelineState
   playheadTicks: number
-  onTimelineChange(timeline: TimelineState): void
+  onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
   beginTransaction(): void
   endTransaction(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean): void
@@ -120,6 +121,8 @@ function displayLimits(project: Project, points: LanePoint[]): { minimum: number
 export default function TempoLane(props: Props) {
   const { locale, t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const wrapSizeRef = useRef({ width: 0, height: 0 })
+  const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
   const dragRef = useRef<DragState | null>(null)
   const clipboardRef = useRef<{ deltaTicks: number; bpm: number; curve: CurveKind; curveMid?: number | null }[]>([])
   const [clipboardVersion, setClipboardVersion] = useState(0)
@@ -137,19 +140,32 @@ export default function TempoLane(props: Props) {
   useDismissibleLayer(rangeOpen, () => setRangeOpen(false), [rangeToggleRef, rangePopoverRef])
   useDismissibleLayer(Boolean(menu), () => setMenu(null), menuRef)
   const ppq = props.project.ppq
-  const scrollTicks = props.timeline.scrollTicks
+  const scrollTicksRef = useRef(props.timeline.scrollTicks)
+  const prevPropScrollRef = useRef(props.timeline.scrollTicks)
+  if (prevPropScrollRef.current !== props.timeline.scrollTicks) {
+    prevPropScrollRef.current = props.timeline.scrollTicks
+    scrollTicksRef.current = props.timeline.scrollTicks
+  }
   const pxPerBeat = props.timeline.pxPerBeat
-  const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
-  const tickForX = (x: number) => Math.max(0, scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
+  const drawRef = useRef<() => void>(() => {})
+  const playheadOverlayRef = useRef<HTMLDivElement | null>(null)
+  const playheadTicksRef = useRef(props.playheadTicks)
+  playheadTicksRef.current = props.playheadTicks
+  const ppqRef = useRef(ppq)
+  ppqRef.current = ppq
+  const pxPerBeatRef = useRef(pxPerBeat)
+  pxPerBeatRef.current = pxPerBeat
+  const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicksRef.current) / ppq) * pxPerBeat
+  const tickForX = (x: number) => Math.max(0, scrollTicksRef.current + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
   const grid = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
   const musicalSnapStep = gridStepTicks(props.timeline, ppq, true)
   const minimumPointStep = musicalSnapStep ?? 1
   const brushStep = Math.max(1, Math.round(ppq / 16))
   const snap = (value: number) => snapTicksToStep(value, musicalSnapStep)
 
-  const points = normalizedTempoMap(props.project)
-  const lanePoints = sortedPositivePoints(props.project)
-  const limits = displayLimits(props.project, lanePoints)
+  const points = useMemo(() => normalizedTempoMap(props.project), [props.project])
+  const lanePoints = useMemo(() => sortedPositivePoints(props.project), [props.project])
+  const limits = useMemo(() => displayLimits(props.project, lanePoints), [props.project, lanePoints])
   const minimum = limits.minimum
   const maximum = limits.maximum
   const yForBpm = (bpm: number) => 8 + (maximum - bpm) / Math.max(1, maximum - minimum) * (HEIGHT - 18)
@@ -171,23 +187,45 @@ export default function TempoLane(props: Props) {
 
   useEffect(() => {
     const canvas = canvasRef.current
+    const parent = canvas?.parentElement
+    if (!canvas || !parent) return
+    const syncSize = () => {
+      const rect = parent.getBoundingClientRect()
+      if (rect.width !== wrapSizeRef.current.width || rect.height !== wrapSizeRef.current.height) {
+        wrapSizeRef.current = { width: rect.width, height: rect.height }
+        setWrapResizeVersion(version => version + 1)
+      }
+    }
+    syncSize()
+    const observer = new ResizeObserver(syncSize)
+    observer.observe(parent)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
     if (!canvas) return
     const parent = canvas.parentElement!
     const draw = () => {
-      const rect = parent.getBoundingClientRect()
+      const cached = wrapSizeRef.current
+      const rect = cached.width > 0 && cached.height > 0 ? cached : parent.getBoundingClientRect()
+      if (cached.width <= 0 || cached.height <= 0) wrapSizeRef.current = { width: rect.width, height: rect.height }
       const dpr = window.devicePixelRatio || 1
-      canvas.width = Math.max(1, Math.floor(rect.width * dpr))
-      canvas.height = Math.max(1, Math.floor(HEIGHT * dpr))
-      canvas.style.width = `${rect.width}px`
-      canvas.style.height = `${HEIGHT}px`
+      const pixelWidth = Math.max(1, Math.floor(rect.width * dpr))
+      const pixelHeight = Math.max(1, Math.floor(HEIGHT * dpr))
+      if (canvas.width !== pixelWidth) canvas.width = pixelWidth
+      if (canvas.height !== pixelHeight) canvas.height = pixelHeight
+      if (canvas.style.width !== `${rect.width}px`) canvas.style.width = `${rect.width}px`
+      if (canvas.style.height !== `${HEIGHT}px`) canvas.style.height = `${HEIGHT}px`
       const ctx = canvas.getContext('2d')
       if (!ctx) return
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
       ctx.fillStyle = '#121316'; ctx.fillRect(0, 0, width, HEIGHT)
-      const visibleEnd = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq
-      const barTicks = musicalBarTicks(props.project, scrollTicks)
-      for (let t = Math.floor(scrollTicks / grid) * grid; t < visibleEnd; t += grid) {
+      const liveScroll = scrollTicksRef.current
+      const visibleEnd = liveScroll + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq
+      const barTicks = musicalBarTicks(props.project, liveScroll)
+      for (let t = Math.floor(liveScroll / grid) * grid; t < visibleEnd; t += grid) {
         const x = Math.floor(xForTick(t)) + 0.5
         ctx.strokeStyle = isMeasureStart(props.project, t) ? 'rgba(255, 255, 255, 0.09)' : isBeatStart(props.project, t) ? 'rgba(255, 255, 255, 0.04)' : 'rgba(255, 255, 255, 0.02)'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
@@ -202,7 +240,7 @@ export default function TempoLane(props: Props) {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'
       ctx.beginPath(); ctx.moveTo(0, HEIGHT - .5); ctx.lineTo(width, HEIGHT - .5); ctx.stroke()
 
-      const start = Math.max(0, scrollTicks - ppq)
+      const start = Math.max(0, liveScroll - ppq)
       const end = visibleEnd
       ctx.strokeStyle = '#3b82f6'
       ctx.lineWidth = 2
@@ -259,11 +297,22 @@ export default function TempoLane(props: Props) {
       ctx.restore()
       ctx.restore()
     }
+    drawRef.current = draw
     draw()
-    const observer = new ResizeObserver(draw)
-    observer.observe(parent)
-    return () => observer.disconnect()
-  }, [props.project, scrollTicks, pxPerBeat, selectedTicks, ppq, grid, points, minimum, maximum, hoverHandleTick, brushActive, locale, t])
+  }, [props.project, pxPerBeat, selectedTicks, ppq, grid, points, minimum, maximum, hoverHandleTick, brushActive, wrapResizeVersion, locale, t])
+
+  useEffect(() => {
+    return subscribeTimelineScroll((nextScroll, sourceId) => {
+      scrollTicksRef.current = nextScroll
+      if (!sourceId || sourceId === 'tempo') drawRef.current()
+      const el = playheadOverlayRef.current
+      if (el) {
+        const px = Math.floor(LABEL_WIDTH + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current)
+        el.style.transform = `translateX(${px}px)`
+        el.style.display = px >= LABEL_WIDTH ? '' : 'none'
+      }
+    })
+  }, [])
 
   function pointer(event: React.PointerEvent | React.MouseEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -633,9 +682,9 @@ export default function TempoLane(props: Props) {
   function onWheel(event: React.WheelEvent) {
     if (event.ctrlKey || event.metaKey) {
       const rect = event.currentTarget.getBoundingClientRect()
-      props.onTimelineChange(zoomTimelineAt(props.timeline, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, props.project.ppq))
+      props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, props.project.ppq))
     } else {
-      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, scrollTicks + event.deltaY * 2 + event.deltaX * 2) })
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'tempo' })
     }
   }
 
@@ -648,7 +697,7 @@ export default function TempoLane(props: Props) {
       <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onWheel={onWheel} />
       {(() => {
         const px = Math.floor(xForTick(props.playheadTicks))
-        return px >= LABEL_WIDTH ? <div className="global-lane-playhead" style={{ transform: `translateX(${px}px)` }} aria-hidden="true" /> : null
+        return <div ref={playheadOverlayRef} className="global-lane-playhead" style={{ transform: `translateX(${px}px)`, display: px >= LABEL_WIDTH ? undefined : 'none' }} aria-hidden="true" />
       })()}
       <div className="tempo-track-controls">
         <button className={brushActive ? 'active' : ''} title={t('Tempo Brush — draw fine-grained tempo points')} aria-label={t('Tempo Brush')} onClick={() => setBrushActive(active => !active)}><PitchCurveIcon size={10} /></button>

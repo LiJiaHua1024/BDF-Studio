@@ -29,6 +29,17 @@ def wait_health(base: str):
     raise RuntimeError("server did not start")
 
 
+def _wait_until(page, predicate, timeout_ms: int = 3000):
+    deadline = time.time() + timeout_ms / 1000.0
+    last = None
+    while time.time() < deadline:
+        last = predicate()
+        if last:
+            return last
+        page.wait_for_timeout(100)
+    return last
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -134,11 +145,14 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             page.wait_for_timeout(700)
             box = page.locator(".arrangement-view canvas").bounding_box()
             assert box
+            def midi_track_state():
+                proj = httpx.get(f"{base}/api/projects/{project.id}").json()
+                return next(item for item in proj["tracks"] if item["type"] == "midi")
+
             page.mouse.click(box["x"] + 344, box["y"] + 41, button="right")
             page.get_by_role("button", name="Paste copied part at cursor").click()
-            page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
-            midi_saved = next(item for item in saved["tracks"] if item["type"] == "midi")
+            _wait_until(page, lambda: len(midi_track_state()["midi_clips"]) == 1)
+            midi_saved = midi_track_state()
             assert len(midi_saved["midi_clips"]) == 1
             assert midi_saved["midi_clips"][0]["start_ticks"] == 1200
             assert midi_saved["midi_clips"][0]["id"] != clip.id
@@ -147,29 +161,28 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             # Duplicate the converted clip immediately after its end, then delete/undo the duplicate.
             page.mouse.click(box["x"] + 400, box["y"] + 41, button="right")
             page.get_by_role("button", name="Duplicate MIDI clip").click()
-            page.wait_for_timeout(550)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
-            midi_saved = next(item for item in saved["tracks"] if item["type"] == "midi")
+            _wait_until(page, lambda: len(midi_track_state()["midi_clips"]) == 2)
+            midi_saved = midi_track_state()
             assert [item["start_ticks"] for item in midi_saved["midi_clips"]] == [1200, 2160]
             page.mouse.click(box["x"] + 580, box["y"] + 41, button="right")
             page.get_by_role("button", name="Delete MIDI clip").click()
-            page.wait_for_timeout(450)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
-            midi_saved = next(item for item in saved["tracks"] if item["type"] == "midi")
+            _wait_until(page, lambda: len(midi_track_state()["midi_clips"]) == 1)
+            midi_saved = midi_track_state()
             assert len(midi_saved["midi_clips"]) == 1
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(450)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
-            midi_saved = next(item for item in saved["tracks"] if item["type"] == "midi")
+            _wait_until(page, lambda: len(midi_track_state()["midi_clips"]) == 2)
+            midi_saved = midi_track_state()
             assert len(midi_saved["midi_clips"]) == 2
 
             # Import a MIDI file as clip content at the first-row arrangement position.
             page.mouse.click(box["x"] + 800, box["y"] + 41, button="right")
             page.get_by_role("button", name="Import MIDI as clip here").click()
             page.set_input_files('input.midi-clip-import-input', str(import_path))
-            page.wait_for_timeout(1300)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
-            midi_saved = next(item for item in saved["tracks"] if item["type"] == "midi")
+            _wait_until(
+                page,
+                lambda: any(any(note["pitch"] == 67 for note in item["notes"]) for item in midi_track_state()["midi_clips"]),
+            )
+            midi_saved = midi_track_state()
             imported = [item for item in midi_saved["midi_clips"] if any(note["pitch"] == 67 for note in item["notes"])]
             assert imported
             assert imported[0]["start_ticks"] > 2500

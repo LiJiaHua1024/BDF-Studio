@@ -99,8 +99,12 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.mouse.down()
             page.mouse.move(box["x"] + 320, box["y"] + 95, steps=5)
             page.mouse.up()
-            page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = {}
+            for _ in range(30):
+                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                if saved["tracks"][1]["clips"][0]["start_ticks"] == 480:
+                    break
+                page.wait_for_timeout(100)
             assert saved["tracks"][1]["clips"][0]["start_ticks"] == 480
 
             page.evaluate(
@@ -161,8 +165,12 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.get_by_role("button", name="Open audio editor").click()
             gain_input = page.locator(".audio-clip-editor-controls input").first
             gain_input.fill("-6")
-            page.wait_for_timeout(500)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = {}
+            for _ in range(30):
+                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                if saved["tracks"][1]["clips"][0]["gain_db"] == -6:
+                    break
+                page.wait_for_timeout(100)
             assert saved["tracks"][1]["clips"][0]["gain_db"] == -6
             gain_input.fill("0")
             page.get_by_role("button", name="Close").click()
@@ -376,12 +384,16 @@ def test_vocal_clip_creation_and_editor_membership_browser_slice(tmp_path):
             assert piano
 
             def create_note(x, y=128):
+                before_notes = len(state()["tracks"][0]["notes"])
                 page.mouse.move(piano["x"] + x, piano["y"] + y)
                 page.mouse.down()
                 page.mouse.up()
                 page.mouse.down()
                 page.mouse.up()
-                page.wait_for_timeout(550)
+                for _ in range(30):
+                    if len(state()["tracks"][0]["notes"]) > before_notes:
+                        break
+                    page.wait_for_timeout(100)
                 page.keyboard.press("Escape")
 
             create_note(800)
@@ -465,8 +477,12 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             assert arrangement
 
             page.mouse.dblclick(arrangement["x"] + 300, arrangement["y"] + 41)
-            page.wait_for_timeout(650)
-            clips = state()["tracks"][0].get("vocal_clips") or []
+            clips = []
+            for _ in range(30):
+                clips = state()["tracks"][0].get("vocal_clips") or []
+                if len(clips) == 1:
+                    break
+                page.wait_for_timeout(100)
             assert len(clips) == 1
             clip = clips[0]
 
@@ -480,7 +496,10 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             page.mouse.up()
             page.mouse.down()
             page.mouse.up()
-            page.wait_for_timeout(600)
+            for _ in range(30):
+                if state()["tracks"][0]["notes"]:
+                    break
+                page.wait_for_timeout(100)
             page.keyboard.press("Escape")
             before = state()["tracks"][0]
             note = before["notes"][0]
@@ -541,7 +560,10 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             # explicit bounded interpretation because ACE does not document an
             # overlap playback winner for vocal clips.
             page.mouse.dblclick(arrangement["x"] + 140, arrangement["y"] + 41)
-            page.wait_for_timeout(450)
+            for _ in range(30):
+                if len(state()["tracks"][0].get("vocal_clips") or []) == 1:
+                    break
+                page.wait_for_timeout(100)
             assert len(state()["tracks"][0].get("vocal_clips") or []) == 1
             # A candidate starting just before that clip but extending into it is
             # rejected rather than selecting a nonexistent clip.
@@ -550,8 +572,12 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             assert len(state()["tracks"][0].get("vocal_clips") or []) == 1
             assert page.locator(".audio-tool-toast", has_text="cannot overlap").count() == 1
             page.mouse.dblclick(arrangement["x"] + 900, arrangement["y"] + 41)
-            page.wait_for_timeout(550)
-            empty_clips = sorted(state()["tracks"][0].get("vocal_clips") or [], key=lambda item: item["start_ticks"])
+            empty_clips = []
+            for _ in range(30):
+                empty_clips = sorted(state()["tracks"][0].get("vocal_clips") or [], key=lambda item: item["start_ticks"])
+                if len(empty_clips) == 2:
+                    break
+                page.wait_for_timeout(100)
             assert len(empty_clips) == 2
             first_end = empty_clips[0]["start_ticks"] + empty_clips[0]["duration_ticks"]
             assert first_end <= empty_clips[1]["start_ticks"]
@@ -620,7 +646,7 @@ def test_whole_vocal_clip_clipboard_browser_slice(tmp_path):
         wait_health(base)
         project = httpx.post(f"{base}/api/projects", json={"title": "Vocal clip clipboard QA"}).json()
         track_id = project["tracks"][0]["id"]
-        for start in (0, 480):
+        for start in (0, 1680):
             response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track_id}/notes", json={"start_ticks": start, "duration_ticks": 480, "pitch": 60, "lyric": "你"})
             assert response.status_code == 200, response.text
 
@@ -644,11 +670,16 @@ def test_whole_vocal_clip_clipboard_browser_slice(tmp_path):
                 page.mouse.click(arrangement["x"] + x, arrangement["y"] + 41, button="right")
                 page.wait_for_timeout(150)
                 page.locator(".arrangement-context-menu button", has_text=name).click()
-                page.wait_for_timeout(700)
+                page.wait_for_timeout(450)
 
             menu_action(100, "Copy vocal clip")
             menu_action(650, "Paste copied part at cursor")
             saved = state()
+            for _ in range(30):
+                saved = state()
+                if len(saved.get("vocal_clips") or []) == 3 and len(saved["notes"]) == 3:
+                    break
+                page.wait_for_timeout(100)
             assert len(saved.get("vocal_clips") or []) == 3
             assert len(saved["notes"]) == 3
             pasted = next(clip for clip in saved["vocal_clips"] if clip["start_ticks"] == 2520)
@@ -656,17 +687,28 @@ def test_whole_vocal_clip_clipboard_browser_slice(tmp_path):
             assert any(note["clip_id"] == pasted["id"] and note["start_ticks"] == 2520 for note in saved["notes"])
 
             menu_action(665, "Duplicate vocal clip")
-            saved = state()
+            for _ in range(30):
+                saved = state()
+                if len(saved.get("vocal_clips") or []) == 4:
+                    break
+                page.wait_for_timeout(100)
             assert len(saved.get("vocal_clips") or []) == 4
             assert any(clip["start_ticks"] == 3000 for clip in saved["vocal_clips"])
 
             menu_action(770, "Delete vocal clip")
-            saved = state()
+            for _ in range(30):
+                saved = state()
+                if len(saved.get("vocal_clips") or []) == 3 and len(saved["notes"]) == 3:
+                    break
+                page.wait_for_timeout(100)
             assert len(saved.get("vocal_clips") or []) == 3
             assert len(saved["notes"]) == 3
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(700)
-            saved = state()
+            for _ in range(30):
+                saved = state()
+                if len(saved.get("vocal_clips") or []) == 4 and len(saved["notes"]) == 4:
+                    break
+                page.wait_for_timeout(100)
             assert len(saved.get("vocal_clips") or []) == 4
             assert len(saved["notes"]) == 4
 

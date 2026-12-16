@@ -34,7 +34,8 @@ import { videoTrack } from './video'
 import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, trackHasSingableNotes, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
 import { frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
 import { beginMidiClockTransport, clockReferenceTicks, correctiveMidiClockSeek, createMidiClockState, midiClockStatusSnapshot, observeMidiClockPulse, resetMidiClockTransport, songPositionTicks, stopMidiClockTransport, type MidiClockStatusSnapshot } from './midiClock'
-import { createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, openSubWindow, parseSubWindowParams, resolveDesktopClose, shouldSuppressDesktopShortcut, takeInitialDesktopOpenFile, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
+import { ackDesktopClosePrompt, createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, openSubWindow, parseSubWindowParams, resolveDesktopClose, setDesktopDirtyState, setDesktopZoom, shouldSuppressDesktopShortcut, takeInitialDesktopOpenFile, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
+import { publishTimelineScroll, setLiveScrollTicks } from './timelineScrollStore'
 import { FIRST_RUN_WELCOME_DISMISSED_KEY, isBlankDefaultProject, shouldShowFirstRunTemplateWizard, builtinTemplateName } from './welcomeTemplates'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from './shortcuts'
 import { useShortcutVersion } from './shortcutHooks'
@@ -48,13 +49,22 @@ function sameJsonValue(a: unknown, b: unknown): boolean {
   return canonicalJson(a) === canonicalJson(b)
 }
 
+function hasStringIds(value: unknown): value is Array<{ id: string }> {
+  return Array.isArray(value) && value.every(item => item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string')
+}
+
 function mergeRecordFields(
   baseObj: Record<string, any> | undefined,
   localObj: Record<string, any> | undefined,
   incomingObj: Record<string, any> | undefined,
   prefix: string,
   conflicts: string[],
-  options?: { maxNumeric?: boolean; nestedObjectKeys?: Set<string> },
+  options?: {
+    maxNumeric?: boolean
+    nestedObjectKeys?: Set<string>
+    idCollectionKeys?: Set<string>
+    nestedIdCollectionObjectKeys?: Set<string>
+  },
 ): Record<string, any> {
   const result: Record<string, any> = {}
   const keys = new Set([
@@ -79,6 +89,28 @@ function mergeRecordFields(
     } else if (sameJsonValue(iVal, bVal)) {
       if (lVal !== undefined) result[key] = clone(lVal)
     } else if (
+      options?.idCollectionKeys?.has(key)
+      && (Array.isArray(bVal) || Array.isArray(lVal) || Array.isArray(iVal))
+      && (bVal === undefined || hasStringIds(bVal))
+      && (lVal === undefined || hasStringIds(lVal))
+      && (iVal === undefined || hasStringIds(iVal))
+    ) {
+      result[key] = mergeIdCollections(
+        Array.isArray(bVal) ? bVal : [],
+        Array.isArray(lVal) ? lVal : [],
+        Array.isArray(iVal) ? iVal : [],
+        `${prefix}.${key}`,
+        conflicts,
+        options.nestedIdCollectionObjectKeys,
+      )
+    } else if (
+      options?.nestedObjectKeys?.has(key)
+      && lVal === undefined
+      && bVal && typeof bVal === 'object' && !Array.isArray(bVal)
+      && iVal && typeof iVal === 'object' && !Array.isArray(iVal)
+    ) {
+      result[key] = clone(iVal)
+    } else if (
       options?.nestedObjectKeys?.has(key)
       && bVal && typeof bVal === 'object' && !Array.isArray(bVal)
       && lVal && typeof lVal === 'object' && !Array.isArray(lVal)
@@ -100,6 +132,8 @@ function mergeIdCollections<T extends { id: string }>(
   prefix: string,
   conflicts: string[],
   nestedObjectKeys?: Set<string>,
+  idCollectionKeys?: Set<string>,
+  nestedIdCollectionObjectKeys?: Set<string>,
 ): T[] {
   const bMap = new Map(baseList.map(item => [item.id, item]))
   const lMap = new Map(localList.map(item => [item.id, item]))
@@ -143,7 +177,7 @@ function mergeIdCollections<T extends { id: string }>(
       if (sameJsonValue(l, i)) merged.push(clone(l))
       else if (sameJsonValue(l, b)) merged.push(clone(i))
       else if (sameJsonValue(i, b)) merged.push(clone(l))
-      else merged.push(mergeRecordFields(b, l, i, `${prefix}.${id}`, conflicts, { nestedObjectKeys }) as T)
+      else merged.push(mergeRecordFields(b, l, i, `${prefix}.${id}`, conflicts, { nestedObjectKeys, idCollectionKeys, nestedIdCollectionObjectKeys }) as T)
     }
   }
   return merged
@@ -223,6 +257,8 @@ function mergeCrossWindowProjects(
     incoming.tracks || [],
     'track',
     conflicts,
+    new Set(['automation']),
+    new Set(['vocal_clips', 'midi_clips', 'clips', 'notes']),
     new Set(['automation']),
   )
   if (base.buses || local.buses || incoming.buses) {
@@ -326,6 +362,11 @@ function closeSharedPlaybackContext() {
   const ctx = sharedPlaybackContext
   sharedPlaybackContext = null
   if (ctx && ctx.state !== 'closed') void ctx.close().catch(() => {})
+}
+
+function suspendSharedPlaybackContext() {
+  const ctx = sharedPlaybackContext
+  if (ctx && ctx.state === 'running') void ctx.suspend().catch(() => {})
 }
 
 function playbackDecodeContext(): BaseAudioContext {
@@ -742,6 +783,7 @@ interface PlaybackGraph {
   startTicks: number
   startContextTime: number
   meterOwner?: object
+  startGuidePump?: () => void
 }
 
 interface PlaybackState {
@@ -749,6 +791,7 @@ interface PlaybackState {
   startTicks: number
   startContextTime: number
   raf: number
+  guideTimer?: number
   sources: (AudioBufferSourceNode | OscillatorNode)[]
   transitionGains: GainNode[]
   ctx?: AudioContext
@@ -1096,9 +1139,15 @@ export default function App() {
   const timelineRef = useRef(timeline)
   timelineRef.current = timeline
   const pendingTimelineRef = useRef<TimelineState | null>(null)
+  const pendingScrollSourceRef = useRef<string | undefined>(undefined)
   const timelineRafRef = useRef<number>(0)
+  const timelineSyncTimerRef = useRef<number | null>(null)
+  useEffect(() => {
+    setLiveScrollTicks(timeline.scrollTicks)
+  }, [timeline.scrollTicks])
   useEffect(() => () => {
     if (timelineRafRef.current) window.cancelAnimationFrame(timelineRafRef.current)
+    if (timelineSyncTimerRef.current !== null) window.clearTimeout(timelineSyncTimerRef.current)
   }, [])
   const [repaintRange, setRepaintRange] = useState({ start: 0, end: 0 })
   const [sourceAudio, setSourceAudio] = useState('')
@@ -1107,6 +1156,8 @@ export default function App() {
   const [loopEnabled, setLoopEnabled] = useState(false)
   const [followPlayback, setFollowPlayback] = useState(() => window.localStorage.getItem('openace_follow_playback') !== 'off')
   const [followSuspended, setFollowSuspended] = useState(false)
+  const followSuspendedRef = useRef(followSuspended)
+  followSuspendedRef.current = followSuspended
   const [globalTracksVisible, setGlobalTracksVisible] = useState(() => window.localStorage.getItem('openace_global_tracks') !== 'off')
   const [clipEditorVisible, setClipEditorVisible] = useState(() => window.localStorage.getItem('openace_clip_editor') !== 'hidden')
   const [studioDrawerTab, setStudioDrawerTab] = useState<StudioDrawerTab | null>(null)
@@ -1248,6 +1299,29 @@ export default function App() {
   saveStateRef.current = saveState
   saveErrorRef.current = saveError
   const [closePrompt, setClosePrompt] = useState<{ open: boolean; busy: boolean; error: string }>({ open: false, busy: false, error: '' })
+  const [uiZoom, setUiZoom] = useState(() => {
+    try {
+      const raw = Number(window.localStorage.getItem('bdf_studio_ui_zoom') || '1')
+      return Number.isFinite(raw) ? Math.max(0.8, Math.min(1.6, Math.round(raw * 10) / 10)) : 1
+    } catch {
+      return 1
+    }
+  })
+  const uiZoomRef = useRef(uiZoom)
+  uiZoomRef.current = uiZoom
+  const [uiZoomNotice, setUiZoomNotice] = useState('')
+  const uiZoomTimerRef = useRef<number | null>(null)
+  const applyUiZoom = useCallback((nextRaw: number) => {
+    const clamped = Math.max(0.8, Math.min(1.6, Math.round(nextRaw * 10) / 10))
+    uiZoomRef.current = clamped
+    setUiZoom(clamped)
+    try { window.localStorage.setItem('bdf_studio_ui_zoom', String(clamped)) } catch {}
+    if (isTauriDesktop()) void setDesktopZoom(clamped)
+    setUiZoomNotice(`${Math.round(clamped * 100)}%`)
+    if (uiZoomTimerRef.current) window.clearTimeout(uiZoomTimerRef.current)
+    uiZoomTimerRef.current = window.setTimeout(() => { setUiZoomNotice('') }, 1400)
+  }, [])
+  const lastPlayedVocalClipIdRef = useRef<string | undefined>(undefined)
   const [importingAudio, setImportingAudio] = useState(false)
   const [virtualKeyboardActive, setVirtualKeyboardActive] = useState(() => window.localStorage.getItem('openace_virtual_midi') === 'on')
   const [virtualKeyboardOctave, setVirtualKeyboardOctave] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_octave') || 0))
@@ -1391,6 +1465,7 @@ export default function App() {
     syncedDirtySeqRef.current = localDirtySeqRef.current
     crossWindowConflictRef.current = null
     setCrossWindowConflict(null)
+    if (isTauriDesktop()) void setDesktopDirtyState(false)
   }, [recordServerSnapshot])
 
   const hasLocalDirtyChanges = useCallback(() => {
@@ -1491,6 +1566,7 @@ export default function App() {
 
   const scheduleSave = useCallback((next: Project) => {
     if (crossWindowConflictRef.current?.projectId === next.id) return
+    if (isTauriDesktop()) void setDesktopDirtyState(true)
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
     const targetId = next.id
     saveTimer.current = window.setTimeout(() => {
@@ -1509,11 +1585,26 @@ export default function App() {
     )
   }, [])
 
+  useEffect(() => {
+    if (!isTauriDesktop()) return
+    void setDesktopDirtyState(desktopHasUnsavedChanges())
+  }, [saveState, crossWindowConflict, project?.id, desktopHasUnsavedChanges])
+
+  useEffect(() => {
+    if (!isTauriDesktop()) return
+    if (Math.abs(uiZoomRef.current - 1) > 1e-3) {
+      void setDesktopZoom(uiZoomRef.current)
+    }
+    return () => {
+      if (uiZoomTimerRef.current) window.clearTimeout(uiZoomTimerRef.current)
+    }
+  }, [])
+
   const finishDesktopClose = useCallback(async (action: 'close' | 'exit' | 'cancel') => {
     setClosePrompt(current => ({ ...current, busy: true, error: '' }))
     const result = await resolveDesktopClose(action)
     if (!result?.ok) {
-      setClosePrompt(current => ({ ...current, busy: false, error: result?.error || tr('Unable to complete the close action') }))
+      setClosePrompt({ open: true, busy: false, error: result?.error || tr('Unable to complete the close action') })
       return false
     }
     if (action === 'cancel') setClosePrompt({ open: false, busy: false, error: '' })
@@ -1561,6 +1652,7 @@ export default function App() {
         void finishDesktopClose('close')
         return true
       }
+      void ackDesktopClosePrompt()
       setClosePrompt({ open: true, busy: false, error: '' })
       return true
     }
@@ -1670,7 +1762,7 @@ export default function App() {
   const reconcileIncomingSseProject = useCallback((incoming: Project) => {
     if (!projectRef.current || incoming.id !== projectRef.current.id) return
     if (Number(incoming.updated_at || 0) <= serverUpdatedAtRef.current + 1e-6) return
-    if (inFlightSaveRef.current) {
+    if (inFlightSaveRef.current || api.hasInFlightLocalProjectMutation()) {
       pendingSseProjectRef.current = incoming
       return
     }
@@ -1731,6 +1823,29 @@ export default function App() {
   }, [applyLoopFromProject, hasLocalDirtyChanges, markCleanServerSnapshot, recordServerSnapshot, rememberUndoSignature, scheduleSave, setProjectRef])
 
   reconcileSseProjectRef.current = reconcileIncomingSseProject
+
+  useEffect(() => {
+    return api.subscribeLocalProjectMutation(event => {
+      if (event.phase !== 'end' || inFlightSaveRef.current) return
+      const serverProject = event.project
+      if (
+        serverProject
+        && projectRef.current
+        && serverProject.id === projectRef.current.id
+        && Number(serverProject.updated_at || 0) > serverUpdatedAtRef.current + 1e-6
+        && (event.isSaveProject || transactionBase.current !== null)
+      ) {
+        recordServerSnapshot(serverProject)
+      }
+      if (!api.hasInFlightLocalProjectMutation()) {
+        const deferred = pendingSseProjectRef.current
+        pendingSseProjectRef.current = null
+        if (deferred && projectRef.current && deferred.id === projectRef.current.id && Number(deferred.updated_at || 0) > serverUpdatedAtRef.current + 1e-6) {
+          queueMicrotask(() => reconcileSseProjectRef.current(deferred))
+        }
+      }
+    })
+  }, [recordServerSnapshot])
 
   useEffect(() => {
     const source = new EventSource('/api/events')
@@ -1940,6 +2055,7 @@ export default function App() {
     })
   }, [project?.id, playing, playheadTicks, loopEnabled, loopRange])
 
+  const hasOpenSubWindows = Boolean(desktopCapabilities?.open_windows?.length)
   useEffect(() => {
     if (!project?.id) return
     let raf = 0
@@ -1962,11 +2078,12 @@ export default function App() {
         },
       })
     }
+    publishLevels()
+    if (!playing && !hasOpenSubWindows) return
     const tick = (time: number) => {
       publishLevels(time)
       raf = requestAnimationFrame(tick)
     }
-    publishLevels()
     raf = requestAnimationFrame(tick)
     // Background windows throttle both rAF and timers differently across browser
     // embeddings. The interval is a fallback for popup-visible/main-hidden cases;
@@ -1976,7 +2093,7 @@ export default function App() {
       cancelAnimationFrame(raf)
       window.clearInterval(timer)
     }
-  }, [project?.id])
+  }, [project?.id, playing, hasOpenSubWindows])
 
   const handlePopOutWindow = useCallback(async (kind: SubWindowKind) => {
     const opened = await openSubWindow(kind, projectRef.current?.id, desktopCapabilities)
@@ -2104,7 +2221,13 @@ export default function App() {
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      api.jobs().then(setJobs).catch(() => {})
+      api.jobs().then(next => {
+        setJobs(prev => {
+          if (prev.length === 0 && next.length === 0) return prev
+          if (prev.length === next.length && JSON.stringify(prev) === JSON.stringify(next)) return prev
+          return next
+        })
+      }).catch(() => {})
     }, 1800)
     return () => window.clearInterval(timer)
   }, [])
@@ -2760,7 +2883,24 @@ export default function App() {
   const activeMidiClip = clipEditorWinner?.kind === 'midi' ? clipEditorWinner.clip : explicitMidiClip || markerMidiClip
   const editorVocalClips = clipEditorTrack?.type === 'vocal' ? (clipEditorTrack.vocal_clips || []) : []
   const markerVocalClip = editorVocalClips.find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + clip.duration_ticks)
-  const activeVocalClip = clipEditorWinner?.kind === 'vocal' ? clipEditorWinner.clip : explicitVocalClip || markerVocalClip || editorVocalClips[0]
+  const playbackAnchor = Math.max(0, Math.round(playheadTicks))
+  const playbackVocalClip = (playing && clipEditorTrack?.type === 'vocal')
+    ? editorVocalClips.find(clip => playbackAnchor >= clip.start_ticks && playbackAnchor < clip.start_ticks + clip.duration_ticks)
+    : undefined
+  if (playing && clipEditorTrack?.type === 'vocal') {
+    if (playbackVocalClip) lastPlayedVocalClipIdRef.current = playbackVocalClip.id
+  } else {
+    lastPlayedVocalClipIdRef.current = undefined
+  }
+  const stickyPlayedVocalClip = (playing && lastPlayedVocalClipIdRef.current)
+    ? editorVocalClips.find(clip => clip.id === lastPlayedVocalClipIdRef.current)
+    : undefined
+  const baseActiveVocalClip = clipEditorWinner?.kind === 'vocal'
+    ? clipEditorWinner.clip
+    : explicitVocalClip || markerVocalClip || editorVocalClips[0]
+  const activeVocalClip = playing
+    ? (playbackVocalClip || stickyPlayedVocalClip || baseActiveVocalClip)
+    : baseActiveVocalClip
 
   const markerAudioTarget = clipEditorWinner?.kind === 'audio' ? { track: clipEditorWinner.track, clip: clipEditorWinner.clip as AudioClip } : undefined
   const markerAudioClip = markerAudioTarget?.clip
@@ -3287,6 +3427,10 @@ export default function App() {
     const oldMeterOwner = playback.current.meterOwner
     const loudnessNode = playback.current.loudnessNode
     playback.current.sources.forEach(source => { try { source.stop() } catch {} })
+    if (playback.current.guideTimer !== undefined) {
+      window.clearInterval(playback.current.guideTimer)
+      playback.current.guideTimer = undefined
+    }
     playback.current.sources = pending.sources
     playback.current.transitionGains = pending.transitionGains
     playback.current.analysers = pending.analysers
@@ -3302,6 +3446,7 @@ export default function App() {
     playback.current.startMs = performance.now() - Math.max(0, ((playback.current.ctx?.currentTime || meta.boundaryClock) - meta.boundaryClock) * 1000)
     playback.current.pendingGraph = undefined
     pendingLoopRestart.current = null
+    pending.startGuidePump?.()
     window.setTimeout(() => {
       unregisterCompressorMeters(oldMeterOwner)
       try { oldMasterAnalyser?.disconnect() } catch {}
@@ -3316,6 +3461,10 @@ export default function App() {
     clearMetronome()
     discardPendingLoopGraph()
     playback.current.generation += 1
+    if (playback.current.guideTimer !== undefined) {
+      window.clearInterval(playback.current.guideTimer)
+      playback.current.guideTimer = undefined
+    }
     unregisterCompressorMeters(playback.current.meterOwner)
     playback.current.meterOwner = undefined
     playback.current.sources.forEach(source => { try { source.stop() } catch {} })
@@ -3996,17 +4145,52 @@ export default function App() {
       }
     }
     let guideNoteCount = 0
+    const pendingGuideNotes: {
+      startClock: number
+      endClock: number
+      pitch: number
+      velocity: number
+      filter: BiquadFilterNode
+    }[] = []
     for (const track of audible) {
       if (!vocalTrackUsesGuidePreview(track, track.playbackSources.length)) continue
+      const filter = ctx.createBiquadFilter()
+      filter.type = 'lowpass'
+      filter.frequency.value = 1800
+      filter.Q.value = 0.7
+      filter.connect(inputForTrack(track))
+      let bucketStart = Number.NEGATIVE_INFINITY
+      let bucketCount = 0
       for (const note of activeVocalGuideNotes(track)) {
         const noteStartSeconds = ticksToSeconds(targetProject, note.start_ticks)
         const noteEndSeconds = ticksToSeconds(targetProject, note.start_ticks + note.duration_ticks)
         const startClock = baseClock + (noteStartSeconds - scheduleOffsetSeconds)
         const endClock = baseClock + (noteEndSeconds - scheduleOffsetSeconds)
         if (endClock <= baseClock + 0.004) continue
-        const start = Math.max(baseClock, startClock)
-        const stop = Math.max(start + 0.03, endClock + 0.06)
-        const frequency = 440 * Math.pow(2, (note.pitch - 69) / 12)
+        if (startClock - bucketStart < 0.015) {
+          if (bucketCount >= 4) continue
+          bucketCount += 1
+        } else {
+          bucketStart = startClock
+          bucketCount = 1
+        }
+        pendingGuideNotes.push({
+          startClock,
+          endClock,
+          pitch: note.pitch,
+          velocity: note.velocity ?? 96,
+          filter,
+        })
+      }
+    }
+    pendingGuideNotes.sort((a, b) => a.startClock - b.startClock)
+    let guideCursor = 0
+    const scheduleGuideChunk = (horizonClock: number, sink: (AudioBufferSourceNode | OscillatorNode)[]) => {
+      while (guideCursor < pendingGuideNotes.length && pendingGuideNotes[guideCursor].startClock <= horizonClock) {
+        const entry = pendingGuideNotes[guideCursor++]
+        const start = Math.max(baseClock, entry.startClock)
+        const stop = Math.max(start + 0.03, entry.endClock + 0.06)
+        const frequency = 440 * Math.pow(2, (entry.pitch - 69) / 12)
         const osc = ctx.createOscillator()
         osc.type = 'triangle'
         osc.frequency.value = frequency
@@ -4015,28 +4199,44 @@ export default function App() {
         harmonic.frequency.value = frequency * 2
         const harmonicGain = ctx.createGain()
         harmonicGain.gain.value = 0.16
-        const filter = ctx.createBiquadFilter()
-        filter.type = 'lowpass'
-        filter.frequency.value = 1800
-        filter.Q.value = 0.7
         const noteGain = ctx.createGain()
-        const velocityGain = 0.05 + (Math.max(1, Math.min(127, note.velocity ?? 96)) / 127) * 0.11
+        const velocityGain = 0.05 + (Math.max(1, Math.min(127, entry.velocity)) / 127) * 0.11
         noteGain.gain.setValueAtTime(0.0001, start)
         noteGain.gain.exponentialRampToValueAtTime(velocityGain, start + 0.014)
         noteGain.gain.setTargetAtTime(Math.max(0.0002, velocityGain * 0.65), start + 0.04, 0.12)
-        noteGain.gain.setTargetAtTime(0.0001, Math.max(start + 0.018, endClock - 0.015), 0.045)
-        osc.connect(filter)
-        harmonic.connect(harmonicGain).connect(filter)
-        filter.connect(noteGain).connect(inputForTrack(track))
+        noteGain.gain.setTargetAtTime(0.0001, Math.max(start + 0.018, entry.endClock - 0.015), 0.045)
+        osc.connect(noteGain)
+        harmonic.connect(harmonicGain).connect(noteGain)
+        noteGain.connect(entry.filter)
         osc.start(start)
         harmonic.start(start)
         osc.stop(stop)
         harmonic.stop(stop)
-        nextSources.push(osc, harmonic)
+        sink.push(osc, harmonic)
         guideNoteCount += 1
       }
+      ;(window as any).__openaceVocalGuidePreviewCount = guideNoteCount
     }
-    ;(window as any).__openaceVocalGuidePreviewCount = guideNoteCount
+    scheduleGuideChunk(baseClock + 1.25, nextSources)
+    const startGuidePump = guideCursor < pendingGuideNotes.length ? () => {
+      if (playback.current.guideTimer !== undefined) {
+        window.clearInterval(playback.current.guideTimer)
+        playback.current.guideTimer = undefined
+      }
+      const timerId = window.setInterval(() => {
+        if (playback.current.generation !== generation || !playback.current.ctx) {
+          window.clearInterval(timerId)
+          if (playback.current.guideTimer === timerId) playback.current.guideTimer = undefined
+          return
+        }
+        scheduleGuideChunk(ctx.currentTime + 1.25, playback.current.sources)
+        if (guideCursor >= pendingGuideNotes.length) {
+          window.clearInterval(timerId)
+          if (playback.current.guideTimer === timerId) playback.current.guideTimer = undefined
+        }
+      }, 250)
+      playback.current.guideTimer = timerId
+    } : undefined
     if (playback.current.generation !== generation) {
       unregisterCompressorMeters(meterOwner)
       nextTransitionGains.forEach(node => { try { node.disconnect() } catch {} })
@@ -4059,12 +4259,17 @@ export default function App() {
       startTicks,
       startContextTime: baseClock,
       meterOwner,
+      startGuidePump,
     }
     if (deferred) {
       playback.current.pendingGraph = graph
       scheduleMetronome(targetProject, startTicks, baseClock, undefined, false)
     } else {
       const oldMeterOwner = playback.current.meterOwner
+      if (playback.current.guideTimer !== undefined) {
+        window.clearInterval(playback.current.guideTimer)
+        playback.current.guideTimer = undefined
+      }
       playback.current.sources = nextSources
       playback.current.transitionGains = nextTransitionGains
       playback.current.analysers = nextAnalysers
@@ -4076,6 +4281,7 @@ export default function App() {
       playback.current.timingProject = targetProject
       playback.current.meterOwner = meterOwner
       if (oldMeterOwner && oldMeterOwner !== meterOwner) window.setTimeout(() => unregisterCompressorMeters(oldMeterOwner), 160)
+      startGuidePump?.()
       scheduleMetronome(targetProject)
     }
     // Commit the graph before starting sources. This makes cancellation race-safe:
@@ -4178,29 +4384,45 @@ export default function App() {
     }
   }, [metronomeEnabled, playing, project, clearMetronome, scheduleMetronome])
 
-  const handleUserTimelineChange = useCallback((next: TimelineState, options?: { systemGenerated?: boolean }) => {
+  const handleUserTimelineChange = useCallback((next: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }) => {
     const prev = timelineRef.current
-    if (playing && !options?.systemGenerated && next.scrollTicks !== prev.scrollTicks && next.pxPerBeat === prev.pxPerBeat) setFollowSuspended(true)
+    if (playing && !options?.systemGenerated && next.scrollTicks !== prev.scrollTicks && next.pxPerBeat === prev.pxPerBeat && !followSuspendedRef.current) setFollowSuspended(true)
     const scrollOnly = next.pxPerBeat === prev.pxPerBeat && next.gridDivision === prev.gridDivision && next.gridMode === prev.gridMode
     timelineRef.current = next
+    setLiveScrollTicks(next.scrollTicks)
     if (!scrollOnly) {
       if (timelineRafRef.current) {
         window.cancelAnimationFrame(timelineRafRef.current)
         timelineRafRef.current = 0
       }
+      if (timelineSyncTimerRef.current !== null) {
+        window.clearTimeout(timelineSyncTimerRef.current)
+        timelineSyncTimerRef.current = null
+      }
       pendingTimelineRef.current = null
+      pendingScrollSourceRef.current = undefined
+      publishTimelineScroll(next.scrollTicks)
       setTimeline(next)
       return
     }
     pendingTimelineRef.current = next
+    pendingScrollSourceRef.current = options?.sourceId
     if (!timelineRafRef.current) {
       timelineRafRef.current = window.requestAnimationFrame(() => {
         timelineRafRef.current = 0
         const flushed = pendingTimelineRef.current
+        const sourceId = pendingScrollSourceRef.current
         pendingTimelineRef.current = null
-        if (flushed) setTimeline(flushed)
+        pendingScrollSourceRef.current = undefined
+        if (flushed) publishTimelineScroll(flushed.scrollTicks, sourceId)
       })
     }
+    if (timelineSyncTimerRef.current !== null) window.clearTimeout(timelineSyncTimerRef.current)
+    timelineSyncTimerRef.current = window.setTimeout(() => {
+      timelineSyncTimerRef.current = null
+      publishTimelineScroll(timelineRef.current.scrollTicks)
+      setTimeline(timelineRef.current)
+    }, 350)
   }, [playing])
 
   useEffect(() => {
@@ -4221,6 +4443,7 @@ export default function App() {
       playback.current.startToken = undefined
       setPlaying(false)
       stopPlaybackAudio()
+      suspendSharedPlaybackContext()
       cancelAnimationFrame(playback.current.raf)
       const pausedTicks = continueFromPause
         ? Math.max(0, Math.round(playheadTicks))
@@ -4283,6 +4506,7 @@ export default function App() {
           } else if (wallNow - playbackClockProbe.current.wall > 750) {
             setPlaying(false)
             stopPlaybackAudio()
+            suspendSharedPlaybackContext()
             cancelAnimationFrame(playback.current.raf)
             invalidatePlaybackOutput()
             if (playbackRecoveryAttempts.current < 1) {
@@ -4698,6 +4922,17 @@ export default function App() {
     function onKey(event: KeyboardEvent) {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement
+      const isTextEditingTarget = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || Boolean(target.closest('[contenteditable="true"], [role="dialog"]'))
+      if (isTauriDesktop() && !isTextEditingTarget && (event.ctrlKey || event.metaKey) && !event.altKey) {
+        const isZoomIn = event.key === '+' || event.key === '=' || event.code === 'Equal' || event.code === 'NumpadAdd'
+        const isZoomOut = event.key === '-' || event.key === '_' || event.code === 'Minus' || event.code === 'NumpadSubtract'
+        const isZoomReset = event.key === '0' || event.code === 'Digit0' || event.code === 'Numpad0'
+        if (isZoomIn || isZoomOut || isZoomReset) {
+          event.preventDefault()
+          applyUiZoom(isZoomReset ? 1.0 : uiZoomRef.current + (isZoomIn ? 0.1 : -0.1))
+          return
+        }
+      }
       const isUndoGesture = matchesShortcut(event, 'edit.undo')
       const isRedoGesture = matchesShortcut(event, 'edit.redo')
       const isRangeInput = target instanceof HTMLInputElement && target.type === 'range'
@@ -4739,7 +4974,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [playToggle, continuePlayToggle, backToStart, toggleLoop, undo, redo, selectedTrack, soloTrackAce, scoreEditorKind, clipEditorVisible, markerAudioClip, setClipEditorVisibility])
+  }, [playToggle, continuePlayToggle, backToStart, toggleLoop, undo, redo, selectedTrack, soloTrackAce, scoreEditorKind, clipEditorVisible, markerAudioClip, setClipEditorVisibility, applyUiZoom])
 
   function effectsUndoKey(effects: EffectInstance[] | undefined, prefix: string): string | undefined {
     return Array.isArray(effects) ? `${prefix}:${effects.map(effect => `${effect.id}:${effect.type}`).join('|')}` : undefined
@@ -5262,10 +5497,20 @@ export default function App() {
             onBounceInPlace={bounceInPlace}
           />
           {contextualClipEditorVisible ? (() => {
+            const effectiveClipWinner = (playing && activeVocalClip && clipEditorTrack?.type === 'vocal' && (!clipEditorWinner || clipEditorWinner.kind === 'vocal'))
+              ? {
+                  kind: 'vocal' as const,
+                  track: clipEditorTrack,
+                  clip: activeVocalClip,
+                  clipId: activeVocalClip.id,
+                  trackIndex: clipEditorWinner?.trackIndex ?? (project?.tracks.indexOf(clipEditorTrack) ?? 0),
+                  clipIndex: editorVocalClips.indexOf(activeVocalClip),
+                }
+              : clipEditorWinner
             const clipHeaderPrefix = (
               <>
                 <span className="v2-clip-accent-pill" aria-hidden="true" />
-                {clipEditorWinner ? (
+                {effectiveClipWinner ? (
                   <button
                     type="button"
                     className="clip-editor-owner-hint v2-clip-title-btn"
@@ -5273,8 +5518,8 @@ export default function App() {
                     title={clipEditorOwnerCandidates.length > 1 ? t('Overlapping clips at the marker line: click to cycle the active editor clip') : t('Active Clip Editor owner')}
                     onClick={cycleClipEditorWinner}
                   >
-                    <strong>{clipEditorWinner.clip.name || clipEditorWinner.clip.label || clipEditorWinner.track.name}</strong>
-                    <span className="v2-clip-meta-sub">{clipEditorWinner.track.name}</span>
+                    <strong>{effectiveClipWinner.clip.name || effectiveClipWinner.clip.label || effectiveClipWinner.track.name}</strong>
+                    <span className="v2-clip-meta-sub">{effectiveClipWinner.track.name}</span>
                     {clipEditorOwnerCandidates.length > 1 && (
                       <span className="v2-clip-cycle-pill">{clipEditorWinnerIndex + 1}/{clipEditorOwnerCandidates.length}</span>
                     )}
@@ -5350,6 +5595,14 @@ export default function App() {
                       loopRange={loopRange}
                       loopEnabled={loopEnabled}
                       onTimelineChange={handleUserTimelineChange}
+                      onSelectVocalClip={clipId => {
+                        setSelectedTrackId(clipEditorTrack.id)
+                        setSelectedVocalClipId(clipId)
+                        setSelectedMidiClipId(undefined)
+                        setSelectedVocalClipAnchorTicks(clipEditorAnchorTicks)
+                        rememberClipEditorCandidate('vocal', clipEditorTrack.id, clipId)
+                        setClipEditorCycleOverride(null)
+                      }}
                       headerPrefix={clipHeaderPrefix}
                       headerSuffix={clipHeaderSuffix}
                       vocalStatusControl={clipEditorTrack.type === 'vocal' ? (() => {
@@ -5519,6 +5772,8 @@ export default function App() {
               drawerPinned={drawerPinned}
               onToggleDrawerPinned={toggleDrawerPinned}
               onPopOutTab={tab => void handlePopOutWindow(tab)}
+              uiZoom={uiZoom}
+              onUiZoomChange={applyUiZoom}
             />
           </div>
         )}
@@ -5694,6 +5949,11 @@ export default function App() {
           >
             {t('Keep my edits & save')}
           </button>
+        </div>
+      )}
+      {uiZoomNotice && (
+        <div className="ui-zoom-toast" role="status" aria-live="polite">
+          {t('Scale {zoom}', { zoom: uiZoomNotice })}
         </div>
       )}
       {error && <div className="error-banner global" onClick={() => setError('')}>{error}</div>}

@@ -1,9 +1,10 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useState, type MouseEvent } from 'react'
 import {
   closeCurrentDesktopWindow,
   getCurrentDesktopWindowState,
   isFramelessDesktopChrome,
   minimizeCurrentDesktopWindow,
+  startDesktopWindowDragging,
   toggleMaximizeCurrentDesktopWindow,
   type DesktopWindowControlResult,
 } from '../desktopBridge'
@@ -105,6 +106,7 @@ function useDesktopWindowActions() {
     }
     refresh()
     const poll = window.setInterval(refresh, 1000)
+    window.addEventListener('resize', refresh)
     const onState = (event: Event) => {
       const detail = (event as CustomEvent<{ maximized?: boolean }>).detail
       if (typeof detail?.maximized === 'boolean') setMaximized(detail.maximized)
@@ -113,6 +115,7 @@ function useDesktopWindowActions() {
     return () => {
       cancelled = true
       window.clearInterval(poll)
+      window.removeEventListener('resize', refresh)
       window.removeEventListener(WINDOW_STATE_EVENT, onState)
     }
   }, [])
@@ -138,16 +141,27 @@ export function DesktopWindowBrand(props: BrandProps) {
 
 function DesktopWindowBrandInner(props: BrandProps) {
   const toggleMaximize = toggleDesktopWindowMaximize
+  const onDragMouseDown = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.button === 0 && event.detail === 1) void startDesktopWindowDragging()
+  }
   return (
     <>
       <div
         className={`desktop-window-brand pywebview-drag-region ${props.compact ? 'is-compact' : ''} ${props.className || ''}`.trim()}
+        data-tauri-drag-region
+        onMouseDown={onDragMouseDown}
         onDoubleClick={toggleMaximize}
       >
         <OpenAceMark size={props.compact ? 19 : 22} />
         <span className="desktop-window-title">{props.title}</span>
       </div>
-      <div className="desktop-window-drag-fill pywebview-drag-region" aria-hidden="true" onDoubleClick={toggleMaximize} />
+      <div
+        className="desktop-window-drag-fill pywebview-drag-region"
+        aria-hidden="true"
+        data-tauri-drag-region
+        onMouseDown={onDragMouseDown}
+        onDoubleClick={toggleMaximize}
+      />
     </>
   )
 }
