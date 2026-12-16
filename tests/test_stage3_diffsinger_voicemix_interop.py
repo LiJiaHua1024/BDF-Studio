@@ -613,3 +613,70 @@ def test_ustx_and_svp_positive_phoneme_durations_and_language_roundtrip(tmp_path
     assert len(phs) == 3
     assert all(p.duration_ms > 0.0 for p in phs)
     assert any(p.is_vowel for p in phs)
+
+
+def test_svp_trilingual_roundtrip_preserves_japanese_kanji_language(tmp_path: Path):
+    proj = Project(title="SVP Language Roundtrip", bpm=120, ppq=480)
+    for name, lang, lyric in (
+        ("ZH Track", "zh", "落花"),
+        ("JA Kanji Track", "ja", "桜"),
+        ("EN Track", "en", "hello"),
+        ("JA Mixed Track", "ja", "桜が咲く"),
+        ("YUE Track", "yue", "你好"),
+    ):
+        proj.add_track(
+            Track(
+                name=name,
+                type=TrackType.VOCAL,
+                language=lang,
+                vocal_engine="diffsinger",
+                notes=[Note(start_ticks=0, duration_ticks=480, pitch=60, lyric=lyric)],
+            )
+        )
+
+    svp_path = tmp_path / "trilingual.svp"
+    export_svp(proj, svp_path)
+    reimported = import_svp(svp_path)
+    assert [t.language for t in reimported.tracks] == ["zh", "ja", "en", "ja", "yue"]
+
+    # External .svp without explicit database.language infers ja for Kanji+Kana and Japanese phoneme cues
+    bare_svp = tmp_path / "external_ja.svp"
+    bare_payload = {
+        "version": 153,
+        "time": {"meter": [{"index": 0, "numerator": 4, "denominator": 4}], "tempo": [{"position": 0, "bpm": 120.0}]},
+        "library": [],
+        "tracks": [
+            {
+                "name": "External Kanji Kana",
+                "mainGroup": {
+                    "uuid": "g1",
+                    "name": "External Kanji Kana",
+                    "notes": [{"onset": 0, "duration": 705600000, "lyrics": "桜が", "pitch": 60, "attributes": {}}],
+                    "parameters": {},
+                },
+                "mainRef": {"groupID": "g1", "database": {"name": "ExtDB"}},
+            },
+            {
+                "name": "External Kanji Phoneme Cue",
+                "mainGroup": {
+                    "uuid": "g2",
+                    "name": "External Kanji Phoneme Cue",
+                    "notes": [
+                        {
+                            "onset": 0,
+                            "duration": 705600000,
+                            "lyrics": "縁",
+                            "phonemes": "e N",
+                            "pitch": 60,
+                            "attributes": {},
+                        }
+                    ],
+                    "parameters": {},
+                },
+                "mainRef": {"groupID": "g2", "database": {"name": "ExtDB"}},
+            },
+        ],
+    }
+    bare_svp.write_text(json.dumps(bare_payload), encoding="utf-8")
+    ext_imported = import_svp(bare_svp)
+    assert [t.language for t in ext_imported.tracks] == ["ja", "ja"]

@@ -652,3 +652,110 @@ def test_qa_p2_07_stems_zip_includes_audible_chord_track_and_skips_muted(tmp_pat
     with zipfile.ZipFile(out_muted_chord) as zf:
         names_muted = set(zf.namelist())
     assert "00_Chord_Track.wav" not in names_muted
+
+
+def test_qa_p1_01_unrelated_put_preserves_patched_vocal_clip_automation(tmp_path: Path, monkeypatch):
+    store = ProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(server_app, "store", store)
+    client = TestClient(server_app.app)
+
+    proj = store.create("AutomationPreservation")
+    zh_track = proj.add_track(Track(name="Lead ZH", type=TrackType.VOCAL, language="zh", vocal_engine="diffsinger"))
+    clip = VocalClip(name="V1", start_ticks=0, duration_ticks=7680)
+    zh_track.vocal_clips = [clip]
+    zh_track.notes = [Note(start_ticks=0, duration_ticks=7680, pitch=60, lyric="风", clip_id=clip.id)]
+    ja_track = proj.add_track(Track(name="Lead JA", type=TrackType.VOCAL, language="ja", vocal_engine="diffsinger"))
+    ja_clip = VocalClip(name="J1", start_ticks=0, duration_ticks=3840)
+    ja_track.vocal_clips = [ja_clip]
+    ja_track.notes = [Note(start_ticks=0, duration_ticks=3840, pitch=62, lyric="桜", clip_id=ja_clip.id)]
+    store.save(proj)
+
+    air_pts = [
+        {"ticks": 0, "value": 0.1, "curve": "linear"},
+        {"ticks": 1920, "value": 0.55, "curve": "linear"},
+        {"ticks": 3840, "value": 0.9, "curve": "linear"},
+        {"ticks": 7680, "value": 0.2, "curve": "linear"},
+    ]
+    tension_pts = [
+        {"ticks": 0, "value": 0.15, "curve": "linear"},
+        {"ticks": 2560, "value": 0.45, "curve": "linear"},
+        {"ticks": 5120, "value": 0.75, "curve": "linear"},
+        {"ticks": 7680, "value": 0.95, "curve": "linear"},
+    ]
+    patch_res = client.patch(
+        f"/api/projects/{proj.id}/tracks/{zh_track.id}",
+        json={"automation": {"air": air_pts, "tension": tension_pts}},
+    )
+    assert patch_res.status_code == 200
+
+    # 1. Unrelated full-project PUT (title rename) preserves all 4+4 effective points
+    body = store.get(proj.id).model_dump(mode="json")
+    body["title"] = "Renamed Project"
+    put_rename = client.put(f"/api/projects/{proj.id}", json=body)
+    assert put_rename.status_code == 200
+    reloaded = store.get(proj.id)
+    assert [(p.ticks, pytest.approx(p.value, abs=1e-6)) for p in reloaded.track(zh_track.id).active_vocal_automation().air] == [
+        (0, 0.1), (1920, 0.55), (3840, 0.9), (7680, 0.2),
+    ]
+    assert [(p.ticks, pytest.approx(p.value, abs=1e-6)) for p in reloaded.track(zh_track.id).active_vocal_automation().tension] == [
+        (0, 0.15), (2560, 0.45), (5120, 0.75), (7680, 0.95),
+    ]
+
+    # 2. Quality preset PUTs (steps 8 -> 12 -> 20) persist steps and preserve all 4+4 points
+    for steps in (8, 12, 20):
+        q_body = store.get(proj.id).model_dump(mode="json")
+        t_idx = next(idx for idx, item in enumerate(q_body["tracks"]) if item["id"] == zh_track.id)
+        q_body["tracks"][t_idx]["diffsinger_steps"] = steps
+        q_res = client.put(f"/api/projects/{proj.id}", json=q_body)
+        assert q_res.status_code == 200
+        q_reloaded = store.get(proj.id)
+        assert q_reloaded.track(zh_track.id).diffsinger_steps == steps
+        assert len(q_reloaded.track(zh_track.id).active_vocal_automation().air) == 4
+        assert len(q_reloaded.track(zh_track.id).active_vocal_automation().tension) == 4
+
+    # 3. PUT editing ONLY track end-boundary (7680) or adding orphan point (9600) preserves clip interior points
+    boundary_body = store.get(proj.id).model_dump(mode="json")
+    t_idx = next(idx for idx, item in enumerate(boundary_body["tracks"]) if item["id"] == zh_track.id)
+    boundary_body["tracks"][t_idx]["automation"]["air"] = [
+        {"ticks": 7680, "value": 0.6, "curve": "linear"},
+        {"ticks": 9600, "value": 0.7, "curve": "linear"},
+    ]
+    b_res = client.put(f"/api/projects/{proj.id}", json=boundary_body)
+    assert b_res.status_code == 200
+    b_reloaded = store.get(proj.id)
+    assert [(p.ticks, pytest.approx(p.value, abs=1e-6)) for p in b_reloaded.track(zh_track.id).active_vocal_automation().air] == [
+        (0, 0.1), (1920, 0.55), (3840, 0.9), (7680, 0.6), (9600, 0.7),
+    ]
+
+    # 4. Clip-editor moving end-boundary point (7680) into clip.automation and clearing track.automation preserves all points
+    clip_move_body = store.get(proj.id).model_dump(mode="json")
+    t_idx = next(idx for idx, item in enumerate(clip_move_body["tracks"]) if item["id"] == zh_track.id)
+    clip_move_body["tracks"][t_idx]["automation"]["air"] = []
+    clip_move_body["tracks"][t_idx]["vocal_clips"][0]["automation"]["air"] = [
+        {"ticks": 0, "value": 0.1, "curve": "linear"},
+        {"ticks": 1920, "value": 0.55, "curve": "linear"},
+        {"ticks": 3840, "value": 0.9, "curve": "linear"},
+        {"ticks": 7680, "value": 0.42, "curve": "linear"},
+    ]
+    cm_res = client.put(f"/api/projects/{proj.id}", json=clip_move_body)
+    assert cm_res.status_code == 200
+    cm_reloaded = store.get(proj.id)
+    assert [(p.ticks, pytest.approx(p.value, abs=1e-6)) for p in cm_reloaded.track(zh_track.id).active_vocal_automation().air] == [
+        (0, 0.1), (1920, 0.55), (3840, 0.9), (7680, 0.42),
+    ]
+
+    # 5. Intentional full track-level interior PUT replacement replaces clip interior points cleanly
+    replace_body = store.get(proj.id).model_dump(mode="json")
+    t_idx = next(idx for idx, item in enumerate(replace_body["tracks"]) if item["id"] == zh_track.id)
+    replace_body["tracks"][t_idx]["automation"]["air"] = [
+        {"ticks": 0, "value": 0.3, "curve": "linear"},
+        {"ticks": 1920, "value": 0.4, "curve": "linear"},
+        {"ticks": 3840, "value": 0.5, "curve": "linear"},
+        {"ticks": 7680, "value": 0.8, "curve": "linear"},
+    ]
+    rep_res = client.put(f"/api/projects/{proj.id}", json=replace_body)
+    assert rep_res.status_code == 200
+    rep_reloaded = store.get(proj.id)
+    assert [(p.ticks, pytest.approx(p.value, abs=1e-6)) for p in rep_reloaded.track(zh_track.id).active_vocal_automation().air] == [
+        (0, 0.3), (1920, 0.4), (3840, 0.5), (7680, 0.8),
+    ]

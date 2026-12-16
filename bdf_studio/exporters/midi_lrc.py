@@ -156,9 +156,9 @@ def export_lrc(project: Project, output_path: Path) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         "[ti:" + project.title + "]",
-        "[ar:OpenACE]",
-        "[al:OpenACE Project]",
-        "[by:OpenACE]",
+        "[ar:BDF Studio]",
+        "[al:BDF Studio Project]",
+        "[by:BDF Studio]",
     ]
     for track in project.vocal_tracks():
         for note in track.active_vocal_notes():

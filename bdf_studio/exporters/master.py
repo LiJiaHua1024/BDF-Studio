@@ -1155,7 +1155,7 @@ def build_karaoke_ass(project: Project, duration: float, time_offset: float = 0.
     if style["show_title"]:
         lines.append(f"Dialogue: 0,0:00:00.00,{video_end},Title,,0,0,0,,{_ass_escape(project.title)}")
     if style["show_brand"]:
-        lines.append(f"Dialogue: 0,0:00:00.00,{video_end},Brand,,0,0,0,,OPENACE")
+        lines.append(f"Dialogue: 0,0:00:00.00,{video_end},Brand,,0,0,0,,BDF STUDIO")
     for lane, _track_id, phrase in laned_phrases:
         phrase_start = phrase[0][0] - time_offset
         phrase_end = phrase[-1][1] - time_offset

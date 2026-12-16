@@ -85,17 +85,66 @@ def _parse_svp_curve(raw_curve: Any, mapper, *, offset_ticks: int = 0) -> list[E
     return out
 
 
+_SVP_LANG_ALIAS = {
+    "japanese": "ja",
+    "ja": "ja",
+    "jp": "ja",
+    "jpn": "ja",
+    "mandarin": "zh",
+    "chinese": "zh",
+    "zh": "zh",
+    "zh-cn": "zh",
+    "cmn": "zh",
+    "english": "en",
+    "en": "en",
+    "eng": "en",
+    "cantonese": "yue",
+    "yue": "yue",
+    "zh-hk": "yue",
+}
+_SVP_PHONESET_LANG = {
+    "romaji": "ja",
+    "arpabet": "en",
+    "jyutping": "yue",
+}
+_VALID_TRACK_LANGUAGES = {"zh", "en", "ja", "yue", "mixed", "mixed-yue"}
+_JA_ONLY_PHONEMES = {"cl", "N", "ky", "gy", "sy", "zy", "ty", "dy", "ny", "hy", "by", "py", "my", "ry"}
+
+
+def _parse_svp_language(main_ref: dict[str, Any]) -> str | None:
+    db = main_ref.get("database") if isinstance(main_ref.get("database"), dict) else {}
+    voice = main_ref.get("voice") if isinstance(main_ref.get("voice"), dict) else {}
+    bdf_lang = str(db.get("bdfLanguage") or "").strip().lower()
+    if bdf_lang in _VALID_TRACK_LANGUAGES:
+        return bdf_lang
+    for candidate in (
+        db.get("languageOverride"),
+        db.get("language"),
+        voice.get("languageOverride"),
+        voice.get("language"),
+    ):
+        mapped = _SVP_LANG_ALIAS.get(str(candidate or "").strip().lower())
+        if mapped:
+            return mapped
+    phoneset = str(db.get("phoneset") or db.get("phonesetOverride") or "").strip().lower()
+    return _SVP_PHONESET_LANG.get(phoneset)
+
+
 def _detect_track_language(notes: list[Note]) -> str:
     joined = "".join(n.lyric or "" for n in notes)
     has_kana = any("\u3040" <= ch <= "\u30ff" for ch in joined)
     has_han = any("\u3400" <= ch <= "\u9fff" for ch in joined)
     has_latin = any("a" <= ch.lower() <= "z" for ch in joined)
-    if has_kana and not has_han:
+    if has_kana:
         return "ja"
-    if has_latin and not has_han and not has_kana:
+    if has_latin and not has_han:
         return "en"
     if has_han and has_latin:
         return "mixed"
+    if has_han:
+        phoneme_tokens = {p.symbol for n in notes for p in n.phonemes if p.symbol}
+        if phoneme_tokens & _JA_ONLY_PHONEMES:
+            return "ja"
     return "zh"
 
 
@@ -255,7 +304,7 @@ def import_svp(path: Path, title: str | None = None) -> Project:
             color=_hex_color(rt.get("dispColor")),
             voice_id="zero-shot-reference",
             openutau_singer=db_name,
-            language=_detect_track_language(notes) if notes else "zh",
+            language=_parse_svp_language(main_ref) or (_detect_track_language(notes) if notes else "zh"),
             mute=bool(mixer.get("mute", False)),
             solo=bool(mixer.get("solo", False)),
             volume=vol,

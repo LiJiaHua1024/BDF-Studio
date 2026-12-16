@@ -329,9 +329,9 @@ def import_ustx(path: Path, title: str | None = None) -> Project:
             has_kana = any("\u3040" <= ch <= "\u30ff" for ch in all_lyrics)
             has_han = any("\u3400" <= ch <= "\u9fff" for ch in all_lyrics)
             has_latin = any("a" <= ch.lower() <= "z" for ch in all_lyrics)
-            if has_kana and not has_han:
+            if has_kana:
                 track.language = "ja"
-            elif has_latin and not has_han and not has_kana:
+            elif has_latin and not has_han:
                 track.language = "en"
 
         for part in sorted(wave_parts_by_track.get(index, []), key=lambda item: _integer(item.get("position", 0), "wave part position")):
