@@ -22,7 +22,11 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
-from bdf_studio.core.platform_utils import env_get, utf8_subprocess_env
+from bdf_studio.core.platform_utils import (
+    configure_torch_compile_cache,
+    env_get,
+    utf8_subprocess_env,
+)
 
 from .base import EngineUnavailable
 from .processes import CancellationToken, JobCancelled, popen_kwargs, terminate_process_tree
@@ -113,11 +117,13 @@ def resolve_soulx_precision(
 ) -> tuple[str, bool]:
     """Resolve SoulX precision policy.
 
-    ``auto`` conservatively selects ``fp32`` so vocal F0/vocoder clarity never
-    suffers from implicit half-precision quantization unless explicitly opted in.
+    On Ampere+ CUDA GPUs (SM >= 8.0), ``auto`` selects native ``bf16`` for the
+    diffusion backbone while isolating mel, vocoder, and WhisperEncoder in fp32
+    with automatic sticky fp32 fallback. Pre-Ampere GPUs (SM < 8.0) and CPU
+    stay strictly in ``fp32``.
     """
     raw = str(raw_precision if raw_precision is not None else env_get(SOULX_PRECISION_ENV, "auto") or "auto").strip().lower()
-    if raw in {"", "auto", "fp32", "float32"}:
+    if raw in {"fp32", "float32"}:
         return "fp32", False
     if is_cuda_available is None or sm_major is None:
         probed_ok, probed_major = _probe_cuda_sm_major(device)
@@ -126,6 +132,10 @@ def resolve_soulx_precision(
         if sm_major is None:
             sm_major = probed_major
     if not is_cuda_available or str(device or "").strip().lower() == "cpu":
+        return "fp32", False
+    if raw in {"", "auto"}:
+        if sm_major is not None and sm_major >= 8:
+            return "bf16", False
         return "fp32", False
     if raw in {"bf16", "bfloat16"}:
         if sm_major is not None and sm_major < 8:
@@ -136,25 +146,175 @@ def resolve_soulx_precision(
     return "fp32", False
 
 
+def _cast_floating_tensors(value: Any, target_dtype: Any) -> Any:
+    try:
+        import torch  # type: ignore
+    except Exception:
+        return value
+    if isinstance(value, torch.Tensor):
+        return value.to(dtype=target_dtype) if value.is_floating_point() and value.dtype != target_dtype else value
+    if isinstance(value, tuple):
+        return tuple(_cast_floating_tensors(item, target_dtype) for item in value)
+    if isinstance(value, list):
+        return [_cast_floating_tensors(item, target_dtype) for item in value]
+    if isinstance(value, dict):
+        return {k: _cast_floating_tensors(v, target_dtype) for k, v in value.items()}
+    return value
+
+
+def _enable_soulx_sdpa_attention(model: Any) -> bool:
+    """Switch patched DiffLlama layers from eager to non-causal PyTorch SDPA when available."""
+    cfm_decoder = getattr(model, "cfm_decoder", None)
+    inner = getattr(cfm_decoder, "model", None)
+    diff_est = getattr(inner, "diff_estimator", None)
+    layers = getattr(diff_est, "layers", None)
+    if not layers:
+        return False
+    updated = False
+    for layer in layers:
+        attn = getattr(layer, "self_attn", None)
+        if attn is None:
+            continue
+        cfg = getattr(attn, "config", None)
+        if cfg is not None and getattr(cfg, "_attn_implementation", None) == "eager":
+            cfg._attn_implementation = "sdpa"
+            updated = True
+        if hasattr(attn, "is_causal") and getattr(attn, "is_causal", False):
+            attn.is_causal = False
+            updated = True
+    return updated
+
+
 def _protect_vocoder_fp32(model: Any) -> None:
-    """Keep vocoder submodules in fp32 when mixed precision is active."""
+    """Keep vocoder submodules in fp32 (and guard forward inputs against mixed-precision dtypes)."""
     for attr in ("vocoder", "hifigan", "mel2wav", "decoder_vocoder"):
         sub = getattr(model, attr, None)
-        if sub is not None and hasattr(sub, "float"):
+        if sub is None:
+            continue
+        if hasattr(sub, "float"):
             try:
                 sub.float()
             except Exception:
                 pass
+        orig_forward = getattr(sub, "forward", None)
+        if callable(orig_forward) and not getattr(sub, "_bdf_fp32_forward_wrapped", False):
+            try:
+                import torch  # type: ignore
+
+                def _fp32_forward(*args, _orig=orig_forward, **kwargs):
+                    ctx = torch.autocast("cuda", enabled=False) if hasattr(torch, "autocast") else nullcontext()
+                    with ctx:
+                        return _orig(
+                            *_cast_floating_tensors(args, torch.float32),
+                            **_cast_floating_tensors(kwargs, torch.float32),
+                        )
+
+                sub.forward = _fp32_forward
+                sub._bdf_fp32_forward_wrapped = True
+            except Exception:
+                pass
+
+
+def _configure_soulx_mixed_precision(model: Any, precision: str) -> None:
+    """Apply native bf16/fp16 to SoulX diffusion weights while isolating mel, vocoder, and Whisper in fp32."""
+    if precision not in {"bf16", "fp16"}:
+        return
+    try:
+        import torch  # type: ignore
+    except Exception:
+        return
+
+    target_dtype = torch.bfloat16 if precision == "bf16" else torch.float16
+    if precision == "bf16":
+        for attr in ("note_text_encoder", "note_pitch_encoder", "note_type_encoder", "f0_encoder", "preflow", "cfm_decoder"):
+            sub = getattr(model, attr, None)
+            if sub is not None and hasattr(sub, "to"):
+                try:
+                    sub.to(dtype=target_dtype)
+                except Exception:
+                    pass
+
+    # Keep mel spectrogram extraction and vocoder strictly in FP32.
+    mel = getattr(model, "mel", None)
+    if mel is not None and hasattr(mel, "float"):
+        try:
+            mel.float()
+        except Exception:
+            pass
+    _protect_vocoder_fp32(model)
+
+    # Keep SVC WhisperEncoder strictly in FP32 (torchaudio resample + numpy cannot handle bf16),
+    # then cast its encoder features to target_dtype for the diffusion backbone.
+    whisper_enc = getattr(model, "whisper_encoder", None)
+    if whisper_enc is not None:
+        w_model = getattr(whisper_enc, "model", None)
+        if w_model is not None and hasattr(w_model, "float"):
+            try:
+                w_model.float()
+            except Exception:
+                pass
+        orig_encode = getattr(whisper_enc, "encode", None)
+        if callable(orig_encode) and not getattr(whisper_enc, "_bdf_fp32_encode_wrapped", False):
+            def _fp32_encode(wav, sr, _orig=orig_encode, _dt=target_dtype):
+                ctx = torch.autocast("cuda", enabled=False) if hasattr(torch, "autocast") else nullcontext()
+                with ctx:
+                    wav_f32 = wav.float() if isinstance(wav, torch.Tensor) and wav.dtype != torch.float32 else wav
+                    feat = _orig(wav_f32, sr)
+                return _cast_floating_tensors(feat, _dt)
+
+            whisper_enc.encode = _fp32_encode
+            whisper_enc._bdf_fp32_encode_wrapped = True
+
+    if precision == "bf16":
+        preflow = getattr(model, "preflow", None)
+        if preflow is not None and callable(getattr(preflow, "forward", None)) and not getattr(preflow, "_bdf_bf16_wrapped", False):
+            orig_pf = preflow.forward
+
+            def _bf16_preflow(*args, _orig=orig_pf, _dt=target_dtype, **kwargs):
+                ctx = torch.autocast("cuda", dtype=_dt) if hasattr(torch, "autocast") else nullcontext()
+                with ctx:
+                    return _orig(
+                        *_cast_floating_tensors(args, _dt),
+                        **_cast_floating_tensors(kwargs, _dt),
+                    )
+
+            preflow.forward = _bf16_preflow
+            preflow._bdf_bf16_wrapped = True
+
+        cfm_decoder = getattr(model, "cfm_decoder", None)
+        orig_rev = getattr(cfm_decoder, "reverse_diffusion", None)
+        if callable(orig_rev) and not getattr(cfm_decoder, "_bdf_bf16_wrapped", False):
+            def _bf16_reverse_diffusion(*args, _orig=orig_rev, _dt=target_dtype, **kwargs):
+                ctx = torch.autocast("cuda", dtype=_dt) if hasattr(torch, "autocast") else nullcontext()
+                with ctx:
+                    out = _orig(
+                        *_cast_floating_tensors(args, _dt),
+                        **_cast_floating_tensors(kwargs, _dt),
+                    )
+                return _cast_floating_tensors(out, torch.float32)
+
+            cfm_decoder.reverse_diffusion = _bf16_reverse_diffusion
+            cfm_decoder._bdf_bf16_wrapped = True
 
 
 def _maybe_compile_soulx_model(model: Any) -> Any:
     if str(env_get(SOULX_COMPILE_ENV, "0") or "0").strip().lower() not in {"1", "true", "yes", "on"}:
         return model
     try:
+        configure_torch_compile_cache()
         import torch  # type: ignore
 
-        if hasattr(torch, "compile"):
-            return torch.compile(model)
+        if not hasattr(torch, "compile"):
+            return model
+        # Upstream invokes `model.infer()` rather than `model.forward()`, so compiling
+        # the top-level wrapper is a no-op; target the 64-call DiffLlama estimator directly.
+        cfm_decoder = getattr(model, "cfm_decoder", None)
+        inner = getattr(cfm_decoder, "model", None)
+        diff_est = getattr(inner, "diff_estimator", None)
+        if diff_est is not None and inner is not None:
+            inner.diff_estimator = torch.compile(diff_est, dynamic=True)
+            return model
+        return torch.compile(model)
     except Exception:
         pass
     return model
@@ -273,9 +433,14 @@ def _ensure_real_model(
     config_path = str(payload.get("config_path") or "soulxsinger/config/soulxsinger.yaml")
     device = str(payload.get("device") or "cuda")
     if force_fp32:
+        requested_precision = "fp32"
         precision, use_fp16 = ("fp32", False)
     else:
         precision, use_fp16 = resolve_soulx_precision(device, payload.get("precision"))
+        requested_precision = precision
+        fallback_keys = cache.setdefault("fallback_fp32_keys", set())
+        if precision != "fp32" and (mode, model_path, config_path, device, precision) in fallback_keys:
+            precision, use_fp16 = ("fp32", False)
 
     if str(repo) not in sys.path:
         sys.path.insert(0, str(repo))
@@ -313,8 +478,9 @@ def _ensure_real_model(
             device=device,
             use_fp16=use_fp16,
         )
-        if use_fp16:
-            _protect_vocoder_fp32(model)
+        _enable_soulx_sdpa_attention(model)
+        if precision in {"bf16", "fp16"}:
+            _configure_soulx_mixed_precision(model, precision)
         model = _maybe_compile_soulx_model(model)
         cache.update(
             {
@@ -323,6 +489,7 @@ def _ensure_real_model(
                 "config_path": config_path,
                 "device": device,
                 "precision": precision,
+                "requested_precision": requested_precision,
                 "use_fp16": use_fp16,
                 "config": config,
                 "model": model,
@@ -372,20 +539,16 @@ def _run_real_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
         )
 
     def _invoke(target_mod, target_cfg, target_model, target_precision: str, target_fp16: bool) -> None:
+        _ = target_precision
         try:
             import torch  # type: ignore
 
             infer_ctx = torch.inference_mode() if hasattr(torch, "inference_mode") else nullcontext()
-            if target_precision == "bf16" and hasattr(torch, "autocast"):
-                autocast_ctx = torch.autocast("cuda", dtype=torch.bfloat16)
-            else:
-                autocast_ctx = nullcontext()
         except Exception:
             infer_ctx = nullcontext()
-            autocast_ctx = nullcontext()
 
         args = _build_args(target_fp16)
-        with infer_ctx, autocast_ctx:
+        with infer_ctx:
             target_mod.process(args, target_cfg, target_model)
 
     infer_t0 = time.perf_counter()
@@ -398,6 +561,16 @@ def _run_real_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
     except Exception:
         if precision == "fp32":
             raise
+        mode_key = "svs" if op == "render_score" else "svc"
+        cache.setdefault("fallback_fp32_keys", set()).add(
+            (
+                mode_key,
+                str(payload["model_path"]),
+                str(payload.get("config_path") or "soulxsinger/config/soulxsinger.yaml"),
+                str(payload.get("device") or "cuda"),
+                precision,
+            )
+        )
         mod, config, model, _warm, precision, use_fp16, reload_ms = _ensure_real_model(payload, op, cache, force_fp32=True)
         load_ms = round(load_ms + reload_ms, 2)
         precision_fallback = "fp32"

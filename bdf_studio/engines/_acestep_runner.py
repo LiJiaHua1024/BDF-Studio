@@ -172,12 +172,23 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             use_flash_attention = False
 
+    compile_model = str(os.environ.get("BDF_STUDIO_ACESTEP_COMPILE") or "0").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+    if compile_model:
+        try:
+            from bdf_studio.core.platform_utils import configure_torch_compile_cache
+
+            configure_torch_compile_cache("torchinductor")
+        except Exception:
+            pass
+
     init_result = dit_handler.initialize_service(
         project_root=str(cfg.get("project_root") or os.getcwd()),
         config_path=model_config,
         device=device,
         use_flash_attention=use_flash_attention,
-        compile_model=str(os.environ.get("BDF_STUDIO_ACESTEP_COMPILE") or "0").strip().lower() in {"1", "true", "yes", "on"},
+        compile_model=compile_model,
         offload_to_cpu=bool(cfg.get("offload_to_cpu", True)),
         offload_dit_to_cpu=bool(cfg.get("offload_dit_to_cpu", True)),
     )

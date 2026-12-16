@@ -433,3 +433,76 @@ def windows_msvc_install_hint() -> str:
         '"--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"'
     )
 
+
+def runtime_cache_dir(subdir: str = "") -> Path:
+    """Return a persistent user-scoped cache directory for compiled graphs and ORT artifacts."""
+    explicit = (env_get("BDF_STUDIO_CACHE_DIR", "") or "").strip()
+    if explicit:
+        base = Path(explicit).expanduser()
+    elif is_windows():
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        base = (Path(local_app_data) if local_app_data else (Path.home() / "AppData" / "Local")) / "bdf-studio" / "cache"
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Caches" / "bdf-studio"
+    else:
+        xdg_cache = os.environ.get("XDG_CACHE_HOME")
+        base = (Path(xdg_cache) if xdg_cache else (Path.home() / ".cache")) / "bdf-studio"
+    target = base / subdir if subdir else base
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def _is_ascii_path(path: Path) -> bool:
+    return str(path).isascii()
+
+
+def configure_torch_compile_cache(subdir: str = "torchinductor") -> Path:
+    """Configure persistent TorchInductor/Triton disk caches (ASCII-safe on Windows)."""
+    existing = (os.environ.get("TORCHINDUCTOR_CACHE_DIR") or "").strip()
+    if existing:
+        cache_dir = Path(existing).expanduser()
+        cache_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        explicit = (env_get("BDF_STUDIO_TORCH_CACHE_DIR", "") or "").strip()
+        if explicit:
+            cache_dir = Path(explicit).expanduser()
+            cache_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            candidate = runtime_cache_dir(subdir)
+            if is_windows() and not _is_ascii_path(candidate):
+                # Triton / MSVC cl.exe on Windows can fail or generate broken paths when
+                # cache directories contain non-ASCII characters (e.g. CJK user profiles).
+                program_data = os.environ.get("ProgramData")
+                fallbacks = []
+                if program_data:
+                    fallbacks.append(Path(program_data) / "bdf-studio" / "cache" / subdir)
+                drive = Path.home().drive or "C:"
+                fallbacks.append(Path(f"{drive}/bdf_studio_cache") / subdir)
+                chosen: Path | None = None
+                for fb in fallbacks:
+                    if not _is_ascii_path(fb):
+                        continue
+                    try:
+                        fb.mkdir(parents=True, exist_ok=True)
+                        probe = fb / f".probe_{os.getpid()}"
+                        probe.write_bytes(b"ok")
+                        probe.unlink(missing_ok=True)
+                        chosen = fb
+                        break
+                    except OSError:
+                        continue
+                cache_dir = chosen or candidate
+            else:
+                cache_dir = candidate
+        os.environ["TORCHINDUCTOR_CACHE_DIR"] = str(cache_dir)
+    os.environ.setdefault("TORCHINDUCTOR_FX_GRAPH_CACHE", "1")
+    if not os.environ.get("TRITON_CACHE_DIR"):
+        triton_dir = cache_dir.parent / "triton"
+        try:
+            triton_dir.mkdir(parents=True, exist_ok=True)
+            os.environ["TRITON_CACHE_DIR"] = str(triton_dir)
+        except OSError:
+            pass
+    return cache_dir
+
+

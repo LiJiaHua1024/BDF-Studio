@@ -198,6 +198,7 @@ class VRAMManager:
         estimated_gb: float,
         *,
         already_resident_gb: float = 0.0,
+        preferred_gb: float | None = None,
     ) -> Iterator[VRAMReservation]:
         """Reserve the GPU stage locally and across cooperating OpenACE processes.
 
@@ -209,7 +210,14 @@ class VRAMManager:
             raise RuntimeError(
                 f"{engine} requires {estimated_gb:.1f}GB, above configured {self.budget_gb:.1f}GB budget"
             )
-        effective_need_gb = max(0.0, float(estimated_gb) - max(0.0, float(already_resident_gb or 0.0)))
+        resident = max(0.0, float(already_resident_gb or 0.0))
+        effective_need_gb = max(0.0, float(estimated_gb) - resident)
+        capped_preferred = (
+            min(float(preferred_gb), self.budget_gb)
+            if preferred_gb is not None
+            else float(estimated_gb)
+        )
+        effective_preferred_gb = max(effective_need_gb, max(0.0, capped_preferred - resident))
         while True:
             with self._lock:
                 if self._active is None:
@@ -230,10 +238,12 @@ class VRAMManager:
             handle = lock_path.open("a+b")
             _acquire_file_lock(handle)
             avail = self.available_gb()
-            if effective_need_gb > avail + 0.25:
-                auto_release = str(env_get("BDF_STUDIO_AUTO_RELEASE_FLASH_VRAM", "1") or "1").strip().lower() not in {
-                    "0", "false", "no", "off",
-                }
+            auto_release = str(env_get("BDF_STUDIO_AUTO_RELEASE_FLASH_VRAM", "1") or "1").strip().lower() not in {
+                "0", "false", "no", "off",
+            }
+            need_exceeds = effective_need_gb > avail + 0.25
+            preferred_exceeds = auto_release and effective_preferred_gb > avail + 0.25
+            if need_exceeds or preferred_exceeds:
                 with self._lock:
                     providers = list(self._external_vram_hints.items())
                     release_hooks = dict(self._external_vram_release_hooks)
@@ -255,9 +265,10 @@ class VRAMManager:
                         except Exception as exc:
                             logger.warning("External VRAM release hook for %s failed: %s", hint_name, exc)
                     if released_any:
+                        target_gb = max(effective_need_gb, effective_preferred_gb)
                         deadline = time.monotonic() + 5.0
                         avail = self.available_gb()
-                        while effective_need_gb > avail + 0.25 and time.monotonic() < deadline:
+                        while target_gb > avail + 0.25 and time.monotonic() < deadline:
                             time.sleep(0.25)
                             avail = self.available_gb()
                 if effective_need_gb > avail + 0.25:

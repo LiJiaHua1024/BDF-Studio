@@ -1,0 +1,200 @@
+diff --git a/soulxsinger/models/modules/llama.py b/soulxsinger/models/modules/llama.py
+--- a/soulxsinger/models/modules/llama.py
++++ b/soulxsinger/models/modules/llama.py
+@@ -159,7 +159,7 @@
+             intermediate_size=hidden_size * 4,
+         )
+         if _TRANSFORMERS_POSITION_EMBEDDINGS:
+-            layer_config._attn_implementation = "eager"
++            layer_config._attn_implementation = "sdpa"
+         self.layers = nn.ModuleList(
+             [
+                 LlamaNARDecoderLayer(
+@@ -206,6 +206,8 @@
+         )
+ 
+         for layer in self.layers:
++            if hasattr(layer, "self_attn") and hasattr(layer.self_attn, "is_causal"):
++                layer.self_attn.is_causal = False
+             layer.input_layernorm = LlamaAdaptiveRMSNorm(
+                 hidden_size, dim_cond=hidden_size
+             )
+@@ -273,13 +275,18 @@
+         output_attentions: Optional[bool] = None,
+         output_hidden_states: Optional[bool] = None,
+         return_dict: Optional[bool] = False,
++        precomputed_cond_emb: Optional[torch.Tensor] = None,
+     ) -> Union[Tuple, BaseModelOutputWithPast]:
+ 
+         # retrieve some shape info
+         batch_size, seq_length, _ = x.shape
+ 
+         # condtion mlp
+-        cond_embedding = self.cond_mlp(cond)  # (B, T, C)
++        cond_embedding = (
++            precomputed_cond_emb
++            if precomputed_cond_emb is not None
++            else self.cond_mlp(cond)
++        )  # (B, T, C)
+ 
+         # condition mel
+         x = self.mel_mlp(x)
+@@ -324,18 +331,13 @@
+             position_ids = position_ids.view(-1, seq_length).long()
+ 
+         # embed positions
+-        if attention_mask is None:
+-            attention_mask = torch.ones(
+-                (batch_size, seq_length_with_past),
+-                dtype=torch.bool,
+-                device=inputs_embeds.device,
+-            )
+-        attention_mask = self._prepare_decoder_attention_mask(
+-            attention_mask,
+-            (batch_size, seq_length),
+-            inputs_embeds,
+-            past_key_values_length,
+-        )
++        if attention_mask is not None:
++            attention_mask = self._prepare_decoder_attention_mask(
++                attention_mask,
++                (batch_size, seq_length),
++                inputs_embeds,
++                past_key_values_length,
++            )
+ 
+         hidden_states = inputs_embeds
+         position_embeddings = (
+@@ -393,7 +395,8 @@
+                 )
+ 
+             hidden_states = layer_outputs[0]
+-            all_layer_hidden_states.append(hidden_states.clone())
++            if return_dict:
++                all_layer_hidden_states.append(hidden_states.clone())
+ 
+             if use_cache:
+                 next_decoder_cache += (layer_outputs[2 if output_attentions else 1],)
+diff --git a/soulxsinger/models/modules/flow_matching.py b/soulxsinger/models/modules/flow_matching.py
+--- a/soulxsinger/models/modules/flow_matching.py
++++ b/soulxsinger/models/modules/flow_matching.py
+@@ -265,13 +265,17 @@
+         prompt_len = prompt.shape[1]
+         target_len = cond.shape[1] - prompt_len
+ 
+-        if x_mask == None:
+-            x_mask = torch.ones(cond.shape[0], target_len).to(cond.device)  # (B, T)
+-        if prompt_mask == None:
+-            prompt_mask = torch.ones(cond.shape[0], prompt_len).to(
+-                cond.device
+-            )  # (B, prompt_len)
+-        xt_mask = torch.cat([prompt_mask, x_mask], dim=1)
++        all_valid_mask = x_mask is None and prompt_mask is None
++        if not all_valid_mask:
++            if x_mask is None:
++                x_mask = torch.ones(cond.shape[0], target_len).to(cond.device)  # (B, T)
++            if prompt_mask is None:
++                prompt_mask = torch.ones(cond.shape[0], prompt_len).to(
++                    cond.device
++                )  # (B, prompt_len)
++            xt_mask = torch.cat([prompt_mask, x_mask], dim=1)
++        else:
++            xt_mask = None
+         z = torch.randn(
+             (cond.shape[0], target_len, self.mel_dim),
+             dtype=cond.dtype,
+@@ -279,6 +283,16 @@
+             requires_grad=False,
+         )
+         xt = z
++        cond_emb = self.diff_estimator.cond_mlp(cond)
++        zero_cond = None
++        uncond_emb = None
++        if cfg > 0:
++            zero_cond = torch.zeros(
++                (cond.shape[0], target_len, cond.shape[2]),
++                dtype=cond.dtype,
++                device=cond.device,
++            )
++            uncond_emb = self.diff_estimator.cond_mlp(zero_cond)
+ 
+         # t from 0 to 1: x0 = z ~ N(0, 1)
+         for i in range(n_timesteps):
+@@ -286,13 +300,15 @@
+             t = (0 + (i + 0.5) * h) * torch.ones(
+                 z.shape[0], dtype=z.dtype, device=z.device
+             )
+-            flow_pred = self.diff_estimator(xt_input, t, cond, xt_mask)
++            flow_pred = self.diff_estimator(
++                xt_input, t, cond, xt_mask, precomputed_cond_emb=cond_emb
++            )
+             flow_pred = flow_pred[:, prompt_len:, :]
+ 
+             # cfg
+             if cfg > 0:
+                 uncond_flow_pred = self.diff_estimator(
+-                    xt, t, torch.zeros_like(cond)[:, : xt.shape[1], :], x_mask
++                    xt, t, zero_cond, x_mask, precomputed_cond_emb=uncond_emb
+                 )
+                 pos_flow_pred_std = flow_pred.std()
+                 flow_pred_cfg = flow_pred + cfg * (flow_pred - uncond_flow_pred)
+@@ -323,13 +339,17 @@
+         prompt_len = prompt.shape[1]
+         target_len = cond.shape[1] - prompt_len * 2
+ 
+-        if x_mask == None:
+-            x_mask = torch.ones(cond.shape[0], target_len).to(cond.device)  # (B, T)
+-        if prompt_mask == None:
+-            prompt_mask = torch.ones(cond.shape[0], prompt_len).to(
+-                cond.device
+-            )  # (B, prompt_len)
+-        xt_mask = torch.cat([prompt_mask, x_mask, prompt_mask], dim=1)
++        all_valid_mask = x_mask is None and prompt_mask is None
++        if not all_valid_mask:
++            if x_mask is None:
++                x_mask = torch.ones(cond.shape[0], target_len).to(cond.device)  # (B, T)
++            if prompt_mask is None:
++                prompt_mask = torch.ones(cond.shape[0], prompt_len).to(
++                    cond.device
++                )  # (B, prompt_len)
++            xt_mask = torch.cat([prompt_mask, x_mask, prompt_mask], dim=1)
++        else:
++            xt_mask = None
+         z = torch.randn(
+             (cond.shape[0], target_len, self.mel_dim),
+             dtype=cond.dtype,
+@@ -337,6 +357,16 @@
+             requires_grad=False,
+         )
+         xt = z
++        cond_emb = self.diff_estimator.cond_mlp(cond)
++        zero_cond = None
++        uncond_emb = None
++        if cfg > 0:
++            zero_cond = torch.zeros(
++                (cond.shape[0], target_len, cond.shape[2]),
++                dtype=cond.dtype,
++                device=cond.device,
++            )
++            uncond_emb = self.diff_estimator.cond_mlp(zero_cond)
+ 
+         # t from 0 to 1: x0 = z ~ N(0, 1)
+         for i in range(n_timesteps):
+@@ -344,13 +374,15 @@
+             t = (0 + (i + 0.5) * h) * torch.ones(
+                 z.shape[0], dtype=z.dtype, device=z.device
+             )
+-            flow_pred = self.diff_estimator(xt_input, t, cond, xt_mask)
++            flow_pred = self.diff_estimator(
++                xt_input, t, cond, xt_mask, precomputed_cond_emb=cond_emb
++            )
+             flow_pred = flow_pred[:, prompt_len:-prompt_len, :]
+ 
+             # cfg
+             if cfg > 0:
+                 uncond_flow_pred = self.diff_estimator(
+-                    xt, t, torch.zeros_like(cond)[:, : xt.shape[1], :], x_mask
++                    xt, t, zero_cond, x_mask, precomputed_cond_emb=uncond_emb
+                 )
+                 pos_flow_pred_std = flow_pred.std()
+                 flow_pred_cfg = flow_pred + cfg * (flow_pred - uncond_flow_pred)

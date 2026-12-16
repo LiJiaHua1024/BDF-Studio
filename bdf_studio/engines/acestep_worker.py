@@ -21,7 +21,11 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
-from bdf_studio.core.platform_utils import env_get, utf8_subprocess_env
+from bdf_studio.core.platform_utils import (
+    configure_torch_compile_cache,
+    env_get,
+    utf8_subprocess_env,
+)
 
 from ._acestep_runner import (
     build_generation_config,
@@ -155,6 +159,14 @@ def _audio_file_is_finite(path: Path) -> bool:
     return bool(data.size > 0 and np.isfinite(data).all())
 
 
+def _offload_mode_label(offload_to_cpu: bool, offload_dit_to_cpu: bool) -> str:
+    if not offload_to_cpu and not offload_dit_to_cpu:
+        return "none"
+    if offload_to_cpu and not offload_dit_to_cpu:
+        return "hybrid"
+    return "full"
+
+
 def _mock_generate(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, Any]:
     delay = float(env_get(ACESTEP_MOCK_DELAY_ENV, "0") or 0.0)
     if delay > 0.0:
@@ -203,6 +215,10 @@ def _mock_generate(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, 
     stereo = np.stack([wave, wave], axis=1)
     sf.write(str(generated), stereo, sr, subtype="PCM_24")
     generate_ms = round((time.perf_counter() - gen_t0) * 1000.0, 2)
+    offload_mode = _offload_mode_label(
+        bool(cfg.get("offload_to_cpu", True)),
+        bool(cfg.get("offload_dit_to_cpu", True)),
+    )
     return {
         "ok": True,
         "output_path": str(generated),
@@ -211,6 +227,7 @@ def _mock_generate(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, 
         "model_config": model_config,
         "precision": precision,
         "precision_fallback": precision_fallback,
+        "offload_mode": offload_mode,
         "stage_timings_ms": {"load_ms": load_ms, "generate_ms": generate_ms},
         "pid": os.getpid(),
     }
@@ -246,12 +263,15 @@ def _ensure_real_handler(cfg: dict[str, Any], cache: dict[str, Any]):
     model_config = resolve_model_config_path(task_type, available, requested_cfg)
 
     key = (model_config, device, offload_to_cpu, offload_dit_to_cpu, precision_label, compile_model)
+    offload_mode = _offload_mode_label(offload_to_cpu, offload_dit_to_cpu)
     warm_hit = cache.get("key") == key and cache.get("handler") is not None
     load_t0 = time.perf_counter()
     if not warm_hit:
         cache["handler"] = None
         _release_torch_cache()
         _configure_acestep_torch_runtime(device)
+        if compile_model:
+            configure_torch_compile_cache("torchinductor")
         dit_handler = AceStepHandler()
         enforce_handler_dtype(dit_handler, forced_dtype, cast_modules=False)
         if cfg.get("use_flash_attention") is not None:
@@ -279,6 +299,7 @@ def _ensure_real_handler(cfg: dict[str, Any], cache: dict[str, Any]):
             "model_config": model_config,
             "forced_dtype": forced_dtype,
             "precision_label": precision_label,
+            "offload_mode": offload_mode,
         })
         load_ms = round((time.perf_counter() - load_t0) * 1000.0, 2)
     else:
@@ -296,6 +317,7 @@ def _ensure_real_handler(cfg: dict[str, Any], cache: dict[str, Any]):
         load_ms,
         cache.get("forced_dtype"),
         str(cache.get("precision_label") or precision_label),
+        str(cache.get("offload_mode") or offload_mode),
         key,
     )
 
@@ -322,6 +344,7 @@ def _run_real_generate(payload: dict[str, Any], cache: dict[str, Any]) -> dict[s
         load_ms,
         forced_dtype,
         precision_label,
+        offload_mode,
         key,
     ) = _ensure_real_handler(cfg, cache)
 
@@ -381,6 +404,7 @@ def _run_real_generate(payload: dict[str, Any], cache: dict[str, Any]) -> dict[s
         "model_config": model_config,
         "precision": precision_label,
         "precision_fallback": precision_fallback,
+        "offload_mode": offload_mode,
         "stage_timings_ms": {"load_ms": load_ms, "generate_ms": generate_ms},
         "pid": os.getpid(),
     }
@@ -469,6 +493,7 @@ class AceStepWorkerManager:
         self._last_used_at: float | None = None
         self._last_precision: str = "auto"
         self._last_precision_fallback: str = ""
+        self._last_offload_mode: str | None = None
         self._last_stage_timings_ms: dict[str, float] = {}
         self._idle_timer: threading.Timer | None = None
         self._stderr_tail: deque[str] = deque(maxlen=200)
@@ -522,6 +547,7 @@ class AceStepWorkerManager:
         )
         self._proc = proc
         self._model_config = None
+        self._last_offload_mode = None
         tail: deque[str] = deque(maxlen=200)
         self._stderr_tail = tail
         self._stderr_thread = self._start_stderr_reader(proc, tail)
@@ -650,6 +676,8 @@ class AceStepWorkerManager:
                     self._model_config = str(response["model_config"])
                 if response.get("precision"):
                     self._last_precision = str(response["precision"])
+                if response.get("offload_mode"):
+                    self._last_offload_mode = str(response["offload_mode"])
                 self._last_precision_fallback = str(response.get("precision_fallback") or "")
                 self._last_stage_timings_ms = dict(response.get("stage_timings_ms") or {})
                 self._schedule_idle_timer_locked(delay_s=max(self.idle_timeout_s, POST_REQUEST_GRACE_S))
@@ -678,6 +706,7 @@ class AceStepWorkerManager:
             if self._proc is proc:
                 self._proc = None
                 self._model_config = None
+                self._last_offload_mode = None
         try:
             terminate_process_tree(proc)
         finally:
@@ -689,6 +718,7 @@ class AceStepWorkerManager:
             proc = self._proc
             self._proc = None
             self._model_config = None
+            self._last_offload_mode = None
         if proc is None:
             return False
         if proc.poll() is None:
@@ -726,6 +756,7 @@ class AceStepWorkerManager:
                 "device": self.device,
                 "last_precision": self._last_precision,
                 "last_precision_fallback": self._last_precision_fallback,
+                "offload_mode": self._last_offload_mode if alive else None,
                 "last_stage_timings_ms": dict(self._last_stage_timings_ms),
             }
 

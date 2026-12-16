@@ -665,6 +665,7 @@ def test_diffsinger_dsdict_fast_stream_flow_fallback_and_lazy_default(tmp_path):
 def test_render_service_auto_vocal_engine_prefers_diffsinger_when_soulx_missing(tmp_path, monkeypatch):
     monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "0")
+    monkeypatch.setenv("BDF_STUDIO_SOULX_REPO", str(tmp_path / "missing_soulx"))
     vb_root = _write_minimal_bank(tmp_path / "diffsinger" / "voicebanks" / "Phase3Singer")
 
     store = ProjectStore(tmp_path / "projects")

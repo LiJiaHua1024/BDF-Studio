@@ -14,7 +14,7 @@ import json
 import logging
 import math
 import os
-import tempfile
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -33,7 +33,7 @@ from bdf_studio.core.diffsinger_library import (
 )
 from bdf_studio.core.models import Project, Track
 from bdf_studio.core.pitch import midi_to_hz, note_expression_cents, pitch_envelope_state
-from bdf_studio.core.platform_utils import atomic_replace, env_get
+from bdf_studio.core.platform_utils import atomic_replace, env_get, is_windows, runtime_cache_dir
 
 from .base import EngineUnavailable
 from .diffsinger_phonemes import (
@@ -60,6 +60,80 @@ DIFFSINGER_PHRASE_REST_SPLIT_MS = 250.0
 DIFFSINGER_PRECISION_ENV = "BDF_STUDIO_DIFFSINGER_PRECISION"
 _MAX_PREDICTOR_CACHE = 32
 _MAX_PHRASE_CACHE = 32
+_WINDOWS_ORT_DLL_DIR_HANDLES: list[object] = []
+_ORT_CUDA_PRELOAD_LOCK = threading.Lock()
+_ORT_CUDA_PRELOADED = False
+
+
+def preload_ort_cuda_libraries(*, force: bool = False) -> list[str]:
+    """Register wheel-installed CUDA/cuDNN DLL directories for ONNX Runtime on Windows.
+
+    Mirrors ``preload_ctranslate2_cuda_libraries`` without importing ``torch``, so
+    ``CUDAExecutionProvider`` finds cuDNN 9 / CUDA 12 libraries shipped inside
+    ``torch/lib`` or ``nvidia/*/bin`` without initializing a PyTorch CUDA context.
+    """
+    global _ORT_CUDA_PRELOADED
+    if not is_windows():
+        return []
+    with _ORT_CUDA_PRELOAD_LOCK:
+        if _ORT_CUDA_PRELOADED and not force:
+            return []
+        added: list[str] = []
+        site_roots: list[Path] = []
+        ort_file = getattr(ort, "__file__", None)
+        if ort_file:
+            try:
+                site_roots.append(Path(ort_file).resolve().parents[1])
+            except Exception:
+                pass
+        prefix_site = Path(sys.prefix) / "Lib" / "site-packages"
+        if prefix_site not in site_roots:
+            site_roots.append(prefix_site)
+
+        rel_dirs = (
+            Path("nvidia") / "cudnn" / "bin",
+            Path("nvidia") / "cublas" / "bin",
+            Path("nvidia") / "cuda_runtime" / "bin",
+            Path("nvidia") / "cufft" / "bin",
+            Path("nvidia") / "curand" / "bin",
+            Path("nvidia") / "cusolver" / "bin",
+            Path("nvidia") / "cusparse" / "bin",
+            Path("nvidia") / "nvjitlink" / "bin",
+            Path("torch") / "lib",
+        )
+        path_entries = [item for item in os.environ.get("PATH", "").split(os.pathsep) if item]
+        add_dll_directory = getattr(os, "add_dll_directory", None)
+        seen: set[str] = set()
+        for root in site_roots:
+            for rel in rel_dirs:
+                candidate = root / rel
+                text = str(candidate)
+                if text in seen or not candidate.is_dir():
+                    continue
+                seen.add(text)
+                if callable(add_dll_directory):
+                    try:
+                        _WINDOWS_ORT_DLL_DIR_HANDLES.append(add_dll_directory(text))
+                    except OSError:
+                        pass
+                if text not in path_entries:
+                    path_entries.insert(0, text)
+                added.append(text)
+        if added:
+            os.environ["PATH"] = os.pathsep.join(path_entries)
+        preload_fn = getattr(ort, "preload_dlls", None)
+        if callable(preload_fn):
+            try:
+                preload_fn(cuda=True, cudnn=True)
+            except TypeError:
+                try:
+                    preload_fn()
+                except Exception:
+                    pass
+            except Exception:
+                pass
+        _ORT_CUDA_PRELOADED = True
+        return added
 
 
 def resolve_diffsinger_quality_steps(
@@ -269,6 +343,7 @@ class DiffSingerEngine:
         self._last_precision_fallback = ""
         self._last_fallback_reason = ""
         self._failed_gpu_provider = ""
+        self._cpu_fallback_models: set[str] = set()
         self._active_providers: tuple[str, ...] = ()
         self._probed_providers: tuple[str, ...] | None = None
         self.vram.register_eviction_hook("diffsinger", self.unload)
@@ -277,6 +352,8 @@ class DiffSingerEngine:
         self._probed_providers = providers
         if not providers or providers[0] == "CPUExecutionProvider":
             return
+        if providers[0] == "CUDAExecutionProvider":
+            preload_ort_cuda_libraries()
         try:
             opts = self._make_session_options(providers[0])
             session = ort.InferenceSession(_IDENTITY_PROBE_ONNX, sess_options=opts, providers=list(providers))
@@ -330,8 +407,7 @@ class DiffSingerEngine:
         avail = set(ort.get_available_providers()) if hasattr(ort, "get_available_providers") else set()
         want_trt = str(env_get("BDF_STUDIO_DIFFSINGER_TRT", "0") or "0").strip().lower() in {"1", "true", "yes", "on"}
         if want_trt and providers and providers[0] == "CUDAExecutionProvider" and "TensorrtExecutionProvider" in avail:
-            trt_cache = Path(tempfile.gettempdir()) / "bdf_studio_ort_trt_cache"
-            trt_cache.mkdir(parents=True, exist_ok=True)
+            trt_cache = runtime_cache_dir("ort_trt")
             entries.append(
                 (
                     "TensorrtExecutionProvider",
@@ -370,8 +446,7 @@ class DiffSingerEngine:
             return resolved, "fp32"
         stat = resolved.stat()
         digest = hashlib.sha256(f"{resolved}:{stat.st_mtime_ns}".encode()).hexdigest()[:16]
-        cache_dir = Path(tempfile.gettempdir()) / "bdf_studio_ort_fp16_cache"
-        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_dir = runtime_cache_dir("ort_fp16")
         fp16_path = cache_dir / f"{resolved.stem}_{digest}.fp16.onnx"
         if fp16_path.is_file():
             return fp16_path, "fp16"
@@ -386,29 +461,128 @@ class DiffSingerEngine:
             logger.debug("Skipping DiffSinger FP16 conversion for %s (%s); keeping FP32", resolved.name, exc)
             return resolved, "fp32"
 
-    def _run_ort_session(self, session: ort.InferenceSession, inputs: dict[str, Any]) -> list[Any]:
-        """Run ORT session using IO Binding on GPU EPs (or when forced), falling back safely."""
-        io_pref = str(env_get("BDF_STUDIO_DIFFSINGER_IO_BINDING", "auto") or "auto").strip().lower()
-        if io_pref in {"0", "false", "no", "off"}:
-            return session.run(None, inputs)
-        force_bind = io_pref in {"1", "true", "yes", "on"}
+    @staticmethod
+    def _io_binding_pref() -> str:
+        return str(env_get("BDF_STUDIO_DIFFSINGER_IO_BINDING", "auto") or "auto").strip().lower()
+
+    @staticmethod
+    def _session_has_gpu_ep(session: ort.InferenceSession) -> str:
         providers = tuple(session.get_providers()) if hasattr(session, "get_providers") else ()
-        has_gpu_ep = any(p in {"CUDAExecutionProvider", "DmlExecutionProvider", "TensorrtExecutionProvider"} for p in providers)
-        if not (force_bind or has_gpu_ep) or not (hasattr(session, "io_binding") and hasattr(session, "run_with_iobinding")):
-            return session.run(None, inputs)
-        try:
-            binding = session.io_binding()
-            keepalive: list[np.ndarray] = []
-            for name, arr in inputs.items():
-                contig = np.ascontiguousarray(arr)
+        for provider in providers:
+            if provider in {"CUDAExecutionProvider", "DmlExecutionProvider", "TensorrtExecutionProvider"}:
+                return provider
+        return ""
+
+    @staticmethod
+    def _session_is_cuda(session: ort.InferenceSession) -> bool:
+        providers = tuple(session.get_providers()) if hasattr(session, "get_providers") else ()
+        return bool(providers and providers[0] == "CUDAExecutionProvider")
+
+    def _can_gpu_chain(self, producer: ort.InferenceSession, consumer: ort.InferenceSession) -> bool:
+        if self._io_binding_pref() in {"0", "false", "no", "off"}:
+            return False
+        if not (self._session_is_cuda(producer) and self._session_is_cuda(consumer)):
+            return False
+        return (
+            hasattr(producer, "io_binding")
+            and hasattr(producer, "run_with_iobinding")
+            and hasattr(consumer, "io_binding")
+            and hasattr(consumer, "run_with_iobinding")
+        )
+
+    def _run_ort_session_cuda_outputs(
+        self,
+        session: ort.InferenceSession,
+        inputs: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Run a CUDA ORT session leaving output OrtValues resident in VRAM for zero-copy chaining."""
+        binding = session.io_binding()
+        keepalive: list[np.ndarray] = []
+        for name, val in inputs.items():
+            if isinstance(val, np.ndarray):
+                contig = np.ascontiguousarray(val)
                 keepalive.append(contig)
                 binding.bind_cpu_input(name, contig)
-            for out_meta in session.get_outputs():
-                binding.bind_output(out_meta.name, "cpu")
-            session.run_with_iobinding(binding)
-            return list(binding.copy_outputs_to_cpu())
-        except Exception:
-            return session.run(None, inputs)
+            else:
+                binding.bind_ortvalue_input(name, val)
+        out_names = [o.name for o in session.get_outputs()]
+        for out_name in out_names:
+            binding.bind_output(out_name, "cuda")
+        session.run_with_iobinding(binding)
+        return dict(zip(out_names, binding.get_outputs(), strict=False))
+
+    def _run_ort_session_with_ortvalues(
+        self,
+        session: ort.InferenceSession,
+        inputs: dict[str, Any],
+    ) -> list[Any]:
+        """Run a CUDA ORT session accepting mixed GPU OrtValue and CPU ndarray inputs."""
+        binding = session.io_binding()
+        keepalive: list[np.ndarray] = []
+        for name, val in inputs.items():
+            if isinstance(val, np.ndarray):
+                contig = np.ascontiguousarray(val)
+                keepalive.append(contig)
+                binding.bind_cpu_input(name, contig)
+            else:
+                binding.bind_ortvalue_input(name, val)
+        for out_meta in session.get_outputs():
+            binding.bind_output(out_meta.name, "cpu")
+        session.run_with_iobinding(binding)
+        return list(binding.copy_outputs_to_cpu())
+
+    def _run_ort_session(
+        self,
+        session: ort.InferenceSession,
+        inputs: dict[str, Any],
+        *,
+        model_path: Path | str | None = None,
+    ) -> list[Any]:
+        """Run an ORT session cleanly, honoring IO Binding preferences and GPU runtime fallback."""
+        io_pref = self._io_binding_pref()
+        force_bind = io_pref in {"1", "true", "yes", "on"}
+        gpu_ep = self._session_has_gpu_ep(session)
+
+        def _execute(target_session: ort.InferenceSession) -> list[Any]:
+            if force_bind and hasattr(target_session, "io_binding") and hasattr(target_session, "run_with_iobinding"):
+                try:
+                    binding = target_session.io_binding()
+                    keepalive: list[np.ndarray] = []
+                    for name, arr in inputs.items():
+                        contig = np.ascontiguousarray(arr)
+                        keepalive.append(contig)
+                        binding.bind_cpu_input(name, contig)
+                    for out_meta in target_session.get_outputs():
+                        binding.bind_output(out_meta.name, "cpu")
+                    target_session.run_with_iobinding(binding)
+                    return list(binding.copy_outputs_to_cpu())
+                except Exception:
+                    return target_session.run(None, inputs)
+            return target_session.run(None, inputs)
+
+        try:
+            return _execute(session)
+        except Exception as exc:
+            if not gpu_ep or model_path is None:
+                raise
+            resolved_str = str(Path(model_path).expanduser().resolve())
+            err_text = exc.__class__.__name__ if isinstance(exc, UnicodeDecodeError) else str(exc)
+            logger.warning(
+                "DiffSinger %s runtime execution failed on %s (%s); falling back cleanly to CPUExecutionProvider",
+                gpu_ep,
+                Path(resolved_str).name,
+                err_text,
+            )
+            with self._lock:
+                self._cpu_fallback_models.add(resolved_str)
+                self._last_fallback_reason = (
+                    f"{gpu_ep} runtime execution failed on {Path(resolved_str).name} ({err_text}); "
+                    "fell back to CPUExecutionProvider"
+                )
+                for key in [k for k in self._sessions if k.startswith(resolved_str + "::")]:
+                    self._sessions.pop(key, None)
+            cpu_sess = self._get_session(model_path, precision_override="fp32", force_cpu_override=True)
+            return cpu_sess.run(None, inputs)
 
     def _make_session_options(self, primary_provider: str) -> ort.SessionOptions:
         opts = ort.SessionOptions()
@@ -448,14 +622,22 @@ class DiffSingerEngine:
                 if any(k.startswith(resolved + "::") for k in self._sessions):
                     self._session_hits += 1
 
-    def _get_session(self, model_path: Path | str, *, precision_override: str | None = None) -> ort.InferenceSession:
+    def _get_session(
+        self,
+        model_path: Path | str,
+        *,
+        precision_override: str | None = None,
+        force_cpu_override: bool = False,
+    ) -> ort.InferenceSession:
         resolved = Path(model_path).expanduser().resolve()
         if not resolved.is_file():
             raise EngineUnavailable(f"DiffSinger ONNX model file missing: {resolved}")
         stat = resolved.stat()
-        providers = self._providers()
-        requested_prec = precision_override or self._resolve_precision()
-        cache_key = f"{resolved}::{requested_prec}"
+        resolved_str = str(resolved)
+        use_cpu_only = force_cpu_override or resolved_str in self._cpu_fallback_models
+        providers = ("CPUExecutionProvider",) if use_cpu_only else self._providers()
+        requested_prec = "fp32" if use_cpu_only else (precision_override or self._resolve_precision())
+        cache_key = f"{resolved}::{requested_prec}::{'cpu' if use_cpu_only else 'auto'}"
         with self._lock:
             existing = self._sessions.get(cache_key)
             if (
@@ -467,17 +649,37 @@ class DiffSingerEngine:
                 self._active_providers = existing.providers
                 self._last_precision = existing.precision
                 return existing.session
+            if providers[0] == "CUDAExecutionProvider":
+                preload_ort_cuda_libraries()
             if providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider"}:
                 self.vram.evict_other_engines(keep_family="diffsinger")
             used_providers = providers
             opts = self._make_session_options(providers[0])
             load_path, effective_prec = self._maybe_fp16_model_path(resolved, providers[0], requested_prec)
             provider_entries = self._build_provider_list(providers)
+
+            def _open_session(target_path: Path) -> ort.InferenceSession:
+                try:
+                    return ort.InferenceSession(str(target_path), sess_options=opts, providers=provider_entries)
+                except TypeError:
+                    return ort.InferenceSession(str(target_path), sess_options=opts, providers=list(providers))
+
             try:
                 try:
-                    session = ort.InferenceSession(str(load_path), sess_options=opts, providers=provider_entries)
-                except TypeError:
-                    session = ort.InferenceSession(str(load_path), sess_options=opts, providers=list(providers))
+                    session = _open_session(load_path)
+                except Exception as fp16_exc:
+                    if effective_prec == "fp16" and load_path != resolved:
+                        logger.warning(
+                            "DiffSinger FP16 model %s failed to load on %s (%s); retrying FP32 on the same provider",
+                            resolved.name,
+                            providers[0],
+                            fp16_exc,
+                        )
+                        self._last_precision_fallback = "fp32"
+                        effective_prec = "fp32"
+                        session = _open_session(resolved)
+                    else:
+                        raise
                 actual_providers = tuple(session.get_providers()) if hasattr(session, "get_providers") else tuple(providers)
                 if providers[0] != "CPUExecutionProvider" and providers[0] not in actual_providers:
                     used_providers = actual_providers or ("CPUExecutionProvider",)
@@ -525,6 +727,7 @@ class DiffSingerEngine:
             self._predictor_cache.clear()
             self._phrase_cache.clear()
             self._failed_gpu_provider = ""
+            self._cpu_fallback_models.clear()
             self._active_providers = ()
             self._probed_providers = None
         if count:
@@ -836,28 +1039,53 @@ class DiffSingerEngine:
             ling_inputs["ph_dur"] = np.array([ph_dur], dtype=np.int64)
         if "languages" in l_names:
             ling_inputs["languages"] = np.array([[int(dur_res.language_id(seg.phoneme)) for seg in segments]], dtype=np.int64)
-        ling_out = self._run_ort_session(ling_sess, ling_inputs)
-        out_names = [o.name for o in ling_sess.get_outputs()]
-        out_map = dict(zip(out_names, ling_out, strict=False))
-        encoder_out = out_map["encoder_out"]
-        x_masks = out_map.get("x_masks", np.ones_like(tokens, dtype=bool))
+        chain_gpu = self._can_gpu_chain(ling_sess, dur_sess)
+        dur_pred: np.ndarray | None = None
+        if chain_gpu:
+            try:
+                gpu_out = self._run_ort_session_cuda_outputs(ling_sess, ling_inputs)
+                enc_val = gpu_out["encoder_out"]
+                enc_shape = enc_val.shape()
+                hidden = int(dur_raw.get("hidden_size", voicebank.raw_config.get("hidden_size", enc_shape[-1])) or enc_shape[-1])
+                d_names = _session_input_names(dur_sess)
+                dur_inputs: dict[str, Any] = {
+                    "encoder_out": enc_val,
+                    "x_masks": gpu_out.get("x_masks", np.ones_like(tokens, dtype=bool)),
+                    "ph_midi": np.array([[int(seg.midi) for seg in segments]], dtype=np.int64),
+                }
+                if "word_div" in d_names:
+                    dur_inputs["word_div"] = word_div
+                if "word_dur" in d_names:
+                    dur_inputs["word_dur"] = word_dur
+                if "spk_embed" in d_names:
+                    vec = self._speaker_vector(voicebank, "dur", speaker_mix, hidden)
+                    dur_inputs["spk_embed"] = np.broadcast_to(vec, (1, len(segments), hidden)).copy()
+                dur_pred = self._run_ort_session_with_ortvalues(dur_sess, dur_inputs)[0].reshape(-1)
+            except Exception:
+                dur_pred = None
+        if dur_pred is None:
+            ling_out = self._run_ort_session(ling_sess, ling_inputs, model_path=ling_path)
+            out_names = [o.name for o in ling_sess.get_outputs()]
+            out_map = dict(zip(out_names, ling_out, strict=False))
+            encoder_out = out_map["encoder_out"]
+            x_masks = out_map.get("x_masks", np.ones_like(tokens, dtype=bool))
 
-        hidden = int(dur_raw.get("hidden_size", voicebank.raw_config.get("hidden_size", encoder_out.shape[-1])) or encoder_out.shape[-1])
-        d_names = _session_input_names(dur_sess)
-        dur_inputs: dict[str, Any] = {
-            "encoder_out": encoder_out,
-            "x_masks": x_masks,
-            "ph_midi": np.array([[int(seg.midi) for seg in segments]], dtype=np.int64),
-        }
-        if "word_div" in d_names:
-            dur_inputs["word_div"] = word_div
-        if "word_dur" in d_names:
-            dur_inputs["word_dur"] = word_dur
-        if "spk_embed" in d_names:
-            vec = self._speaker_vector(voicebank, "dur", speaker_mix, hidden)
-            dur_inputs["spk_embed"] = np.broadcast_to(vec, (1, len(segments), hidden)).copy()
+            hidden = int(dur_raw.get("hidden_size", voicebank.raw_config.get("hidden_size", encoder_out.shape[-1])) or encoder_out.shape[-1])
+            d_names = _session_input_names(dur_sess)
+            dur_inputs = {
+                "encoder_out": encoder_out,
+                "x_masks": x_masks,
+                "ph_midi": np.array([[int(seg.midi) for seg in segments]], dtype=np.int64),
+            }
+            if "word_div" in d_names:
+                dur_inputs["word_div"] = word_div
+            if "word_dur" in d_names:
+                dur_inputs["word_dur"] = word_dur
+            if "spk_embed" in d_names:
+                vec = self._speaker_vector(voicebank, "dur", speaker_mix, hidden)
+                dur_inputs["spk_embed"] = np.broadcast_to(vec, (1, len(segments), hidden)).copy()
 
-        dur_pred = self._run_ort_session(dur_sess, dur_inputs)[0].reshape(-1)
+            dur_pred = self._run_ort_session(dur_sess, dur_inputs, model_path=dur_path)[0].reshape(-1)
         if len(dur_pred) != len(segments):
             return segments
 
@@ -1001,40 +1229,52 @@ class DiffSingerEngine:
             ling_inputs["ph_dur"] = ph_dur
         if "languages" in l_names:
             ling_inputs["languages"] = np.array([[int(pitch_res.language_id(seg.phoneme)) for seg in segments]], dtype=np.int64)
-        ling_out = dict(zip([o.name for o in ling_sess.get_outputs()], self._run_ort_session(ling_sess, ling_inputs), strict=False))
-        encoder_out = ling_out["encoder_out"]
-        hidden = int(pitch_raw.get("hidden_size", voicebank.raw_config.get("hidden_size", encoder_out.shape[-1])) or encoder_out.shape[-1])
 
-        p_names = _session_input_names(pitch_sess)
-        pitch_inputs: dict[str, Any] = {
-            "encoder_out": encoder_out,
-            "ph_dur": ph_dur,
-            "note_midi": note_midi,
-            "note_dur": note_dur,
-            "pitch": np.full((1, total_frames), 60.0, dtype=np.float32),
-            "retake": np.ones((1, total_frames), dtype=bool),
-        }
-        if "expr" in p_names:
-            pitch_inputs["expr"] = np.ones((1, total_frames), dtype=np.float32)
-        if "note_rest" in p_names:
-            pitch_inputs["note_rest"] = note_rest
-        if "spk_embed" in p_names:
-            vec = self._speaker_vector(voicebank, "pitch", speaker_mix, hidden)
-            pitch_inputs["spk_embed"] = np.broadcast_to(vec, (1, total_frames, hidden)).copy()
-        continuous = bool(pitch_raw.get("use_continuous_acceleration", pitch_raw.get("useContinuousAcceleration", True)))
-        if continuous:
-            if "steps" in p_names:
-                pitch_inputs["steps"] = _pack_scalar_or_1d(pitch_sess, "steps", max(1, int(steps)), np.int64)
-            if "depth" in p_names:
-                pitch_inputs["depth"] = _pack_scalar_or_1d(pitch_sess, "depth", 1.0, np.float32)
-        else:
-            speedup, depth_int = _discrete_speedup_and_depth(steps, 1.0, use_variable_depth=False)
-            if "speedup" in p_names:
-                pitch_inputs["speedup"] = _pack_scalar_or_1d(pitch_sess, "speedup", speedup, np.int64)
-            if depth_int is not None and "depth" in p_names:
-                pitch_inputs["depth"] = _pack_scalar_or_1d(pitch_sess, "depth", depth_int, np.int64)
+        def _build_pitch_inputs(enc_val: Any, enc_hidden: int) -> dict[str, Any]:
+            p_names = _session_input_names(pitch_sess)
+            p_in: dict[str, Any] = {
+                "encoder_out": enc_val,
+                "ph_dur": ph_dur,
+                "note_midi": note_midi,
+                "note_dur": note_dur,
+                "pitch": np.full((1, total_frames), 60.0, dtype=np.float32),
+                "retake": np.ones((1, total_frames), dtype=bool),
+            }
+            if "expr" in p_names:
+                p_in["expr"] = np.ones((1, total_frames), dtype=np.float32)
+            if "note_rest" in p_names:
+                p_in["note_rest"] = note_rest
+            if "spk_embed" in p_names:
+                vec = self._speaker_vector(voicebank, "pitch", speaker_mix, enc_hidden)
+                p_in["spk_embed"] = np.broadcast_to(vec, (1, total_frames, enc_hidden)).copy()
+            continuous = bool(pitch_raw.get("use_continuous_acceleration", pitch_raw.get("useContinuousAcceleration", True)))
+            if continuous:
+                if "steps" in p_names:
+                    p_in["steps"] = _pack_scalar_or_1d(pitch_sess, "steps", max(1, int(steps)), np.int64)
+                if "depth" in p_names:
+                    p_in["depth"] = _pack_scalar_or_1d(pitch_sess, "depth", 1.0, np.float32)
+            else:
+                speedup, depth_int = _discrete_speedup_and_depth(steps, 1.0, use_variable_depth=False)
+                if "speedup" in p_names:
+                    p_in["speedup"] = _pack_scalar_or_1d(pitch_sess, "speedup", speedup, np.int64)
+                if depth_int is not None and "depth" in p_names:
+                    p_in["depth"] = _pack_scalar_or_1d(pitch_sess, "depth", depth_int, np.int64)
+            return p_in
 
-        pitch_pred = self._run_ort_session(pitch_sess, pitch_inputs)[0].reshape(-1).astype(np.float32)
+        pitch_pred: np.ndarray | None = None
+        if self._can_gpu_chain(ling_sess, pitch_sess):
+            try:
+                gpu_out = self._run_ort_session_cuda_outputs(ling_sess, ling_inputs)
+                enc_val = gpu_out["encoder_out"]
+                hidden = int(pitch_raw.get("hidden_size", voicebank.raw_config.get("hidden_size", enc_val.shape()[-1])) or enc_val.shape()[-1])
+                pitch_pred = self._run_ort_session_with_ortvalues(pitch_sess, _build_pitch_inputs(enc_val, hidden))[0].reshape(-1).astype(np.float32)
+            except Exception:
+                pitch_pred = None
+        if pitch_pred is None:
+            ling_out = dict(zip([o.name for o in ling_sess.get_outputs()], self._run_ort_session(ling_sess, ling_inputs, model_path=ling_path), strict=False))
+            encoder_out = ling_out["encoder_out"]
+            hidden = int(pitch_raw.get("hidden_size", voicebank.raw_config.get("hidden_size", encoder_out.shape[-1])) or encoder_out.shape[-1])
+            pitch_pred = self._run_ort_session(pitch_sess, _build_pitch_inputs(encoder_out, hidden), model_path=pitch_path)[0].reshape(-1).astype(np.float32)
         if len(pitch_pred) != total_frames:
             return deterministic_midi
         return pitch_pred
@@ -1072,38 +1312,50 @@ class DiffSingerEngine:
             ling_inputs["ph_dur"] = ph_dur
         if "languages" in l_names:
             ling_inputs["languages"] = np.array([[int(var_res.language_id(seg.phoneme)) for seg in segments]], dtype=np.int64)
-        ling_out = dict(zip([o.name for o in ling_sess.get_outputs()], self._run_ort_session(ling_sess, ling_inputs), strict=False))
-        encoder_out = ling_out["encoder_out"]
-        hidden = int(var_raw.get("hidden_size", voicebank.raw_config.get("hidden_size", encoder_out.shape[-1])) or encoder_out.shape[-1])
 
-        v_names = _session_input_names(var_sess)
-        v_shapes = _session_input_shapes(var_sess)
-        var_inputs: dict[str, Any] = {
-            "encoder_out": encoder_out,
-            "ph_dur": ph_dur,
-            "pitch": pitch_midi_frames.reshape(1, total_frames).astype(np.float32),
-        }
-        active_vars: list[str] = []
-        for chan in ("energy", "breathiness", "voicing", "tension"):
-            if chan in v_names:
-                var_inputs[chan] = np.zeros((1, total_frames), dtype=np.float32)
-                active_vars.append(chan)
-        if "retake" in v_names:
-            retake_shape = v_shapes.get("retake", [])
-            n_ch = int(retake_shape[-1]) if len(retake_shape) == 3 and isinstance(retake_shape[-1], int) else max(1, len(active_vars))
-            var_inputs["retake"] = np.ones((1, total_frames, n_ch), dtype=bool)
-        if "spk_embed" in v_names:
-            vec = self._speaker_vector(voicebank, "variance", speaker_mix, hidden)
-            var_inputs["spk_embed"] = np.broadcast_to(vec, (1, total_frames, hidden)).copy()
-        continuous = bool(var_raw.get("use_continuous_acceleration", var_raw.get("useContinuousAcceleration", True)))
-        if continuous and "steps" in v_names:
-            var_inputs["steps"] = _pack_scalar_or_1d(var_sess, "steps", max(1, int(steps)), np.int64)
-        elif "speedup" in v_names:
-            speedup, _ = _discrete_speedup_and_depth(steps, 1.0, use_variable_depth=False)
-            var_inputs["speedup"] = _pack_scalar_or_1d(var_sess, "speedup", speedup, np.int64)
+        def _build_var_inputs(enc_val: Any, enc_hidden: int) -> dict[str, Any]:
+            v_names = _session_input_names(var_sess)
+            v_shapes = _session_input_shapes(var_sess)
+            v_in: dict[str, Any] = {
+                "encoder_out": enc_val,
+                "ph_dur": ph_dur,
+                "pitch": pitch_midi_frames.reshape(1, total_frames).astype(np.float32),
+            }
+            active_vars: list[str] = []
+            for chan in ("energy", "breathiness", "voicing", "tension"):
+                if chan in v_names:
+                    v_in[chan] = np.zeros((1, total_frames), dtype=np.float32)
+                    active_vars.append(chan)
+            if "retake" in v_names:
+                retake_shape = v_shapes.get("retake", [])
+                n_ch = int(retake_shape[-1]) if len(retake_shape) == 3 and isinstance(retake_shape[-1], int) else max(1, len(active_vars))
+                v_in["retake"] = np.ones((1, total_frames, n_ch), dtype=bool)
+            if "spk_embed" in v_names:
+                vec = self._speaker_vector(voicebank, "variance", speaker_mix, enc_hidden)
+                v_in["spk_embed"] = np.broadcast_to(vec, (1, total_frames, enc_hidden)).copy()
+            continuous = bool(var_raw.get("use_continuous_acceleration", var_raw.get("useContinuousAcceleration", True)))
+            if continuous and "steps" in v_names:
+                v_in["steps"] = _pack_scalar_or_1d(var_sess, "steps", max(1, int(steps)), np.int64)
+            elif "speedup" in v_names:
+                speedup, _ = _discrete_speedup_and_depth(steps, 1.0, use_variable_depth=False)
+                v_in["speedup"] = _pack_scalar_or_1d(var_sess, "speedup", speedup, np.int64)
+            return v_in
 
         out_names = [o.name for o in var_sess.get_outputs()]
-        out_vals = self._run_ort_session(var_sess, var_inputs)
+        out_vals: list[Any] | None = None
+        if self._can_gpu_chain(ling_sess, var_sess):
+            try:
+                gpu_out = self._run_ort_session_cuda_outputs(ling_sess, ling_inputs)
+                enc_val = gpu_out["encoder_out"]
+                hidden = int(var_raw.get("hidden_size", voicebank.raw_config.get("hidden_size", enc_val.shape()[-1])) or enc_val.shape()[-1])
+                out_vals = self._run_ort_session_with_ortvalues(var_sess, _build_var_inputs(enc_val, hidden))
+            except Exception:
+                out_vals = None
+        if out_vals is None:
+            ling_out = dict(zip([o.name for o in ling_sess.get_outputs()], self._run_ort_session(ling_sess, ling_inputs, model_path=ling_path), strict=False))
+            encoder_out = ling_out["encoder_out"]
+            hidden = int(var_raw.get("hidden_size", voicebank.raw_config.get("hidden_size", encoder_out.shape[-1])) or encoder_out.shape[-1])
+            out_vals = self._run_ort_session(var_sess, _build_var_inputs(encoder_out, hidden), model_path=var_path)
         preds: dict[str, np.ndarray] = {}
         for o_name, val in zip(out_names, out_vals, strict=False):
             key = o_name.replace("_pred", "")
@@ -1658,41 +1910,71 @@ class DiffSingerEngine:
             raise JobCancelled("cancelled before DiffSinger acoustic inference")
         if progress:
             progress(0.65, f"synthesizing acoustic mel ({req_steps} steps)")
-        ac_t0 = time.perf_counter()
-        mel = np.asarray(self._run_ort_session(acoustic_sess, acoustic_inputs)[0], dtype=np.float32)
-        if prec != "fp32" and not np.isfinite(mel).all():
-            logger.warning("DiffSinger %s acoustic output contained non-finite values; retrying FP32", prec)
-            self._last_precision_fallback = "fp32"
-            fp32_sess = self._get_session(vb.acoustic_path, precision_override="fp32")
-            mel = np.asarray(self._run_ort_session(fp32_sess, acoustic_inputs)[0], dtype=np.float32)
-        acoustic_ms = round((time.perf_counter() - ac_t0) * 1000.0, 2)
-
-        # Convert mel logarithmic base cleanly when acoustic & vocoder differ
+        voc_sess = self._get_session(vocoder.model_path, precision_override="fp32")
         a_base = vb.mel_spec.mel_base
         v_base = vocoder.mel_spec.mel_base
-        if v_base != a_base:
-            if v_base == "e" and a_base == "10":
-                mel = mel * _LN10
-            elif v_base == "10" and a_base == "e":
-                mel = mel * _LOG10E
+        f0_voc_input = shifted_f0.reshape(1, total_frames).astype(np.float32)
 
-        if cancellation is not None and cancellation.cancelled:
-            raise JobCancelled("cancelled before DiffSinger vocoder")
-        if progress:
-            progress(0.84, f"vocoding waveform ({vocoder.name})")
-        voc_t0 = time.perf_counter()
-        voc_sess = self._get_session(vocoder.model_path, precision_override="fp32")
-        waveform = np.asarray(
-            self._run_ort_session(
-                voc_sess,
-                {
-                    "mel": mel,
-                    "f0": shifted_f0.reshape(1, total_frames).astype(np.float32),
-                },
-            )[0],
-            dtype=np.float32,
-        ).reshape(-1)
-        vocoder_ms = round((time.perf_counter() - voc_t0) * 1000.0, 2)
+        ac_t0 = time.perf_counter()
+        waveform: np.ndarray | None = None
+        vocoder_ms = 0.0
+        if v_base == a_base and prec == "fp32" and self._can_gpu_chain(acoustic_sess, voc_sess):
+            try:
+                ac_gpu_out = self._run_ort_session_cuda_outputs(acoustic_sess, acoustic_inputs)
+                acoustic_ms = round((time.perf_counter() - ac_t0) * 1000.0, 2)
+                if cancellation is not None and cancellation.cancelled:
+                    raise JobCancelled("cancelled before DiffSinger vocoder")
+                if progress:
+                    progress(0.84, f"vocoding waveform ({vocoder.name})")
+                voc_t0 = time.perf_counter()
+                mel_gpu = ac_gpu_out.get("mel") or next(iter(ac_gpu_out.values()))
+                waveform = np.asarray(
+                    self._run_ort_session_with_ortvalues(voc_sess, {"mel": mel_gpu, "f0": f0_voc_input})[0],
+                    dtype=np.float32,
+                ).reshape(-1)
+                vocoder_ms = round((time.perf_counter() - voc_t0) * 1000.0, 2)
+            except JobCancelled:
+                raise
+            except Exception:
+                waveform = None
+
+        if waveform is None:
+            ac_t0 = time.perf_counter()
+            mel = np.asarray(
+                self._run_ort_session(acoustic_sess, acoustic_inputs, model_path=vb.acoustic_path)[0],
+                dtype=np.float32,
+            )
+            if prec != "fp32" and not np.isfinite(mel).all():
+                logger.warning("DiffSinger %s acoustic output contained non-finite values; retrying FP32", prec)
+                self._last_precision_fallback = "fp32"
+                fp32_sess = self._get_session(vb.acoustic_path, precision_override="fp32")
+                mel = np.asarray(
+                    self._run_ort_session(fp32_sess, acoustic_inputs, model_path=vb.acoustic_path)[0],
+                    dtype=np.float32,
+                )
+            acoustic_ms = round((time.perf_counter() - ac_t0) * 1000.0, 2)
+
+            # Convert mel logarithmic base cleanly when acoustic & vocoder differ
+            if v_base != a_base:
+                if v_base == "e" and a_base == "10":
+                    mel = mel * _LN10
+                elif v_base == "10" and a_base == "e":
+                    mel = mel * _LOG10E
+
+            if cancellation is not None and cancellation.cancelled:
+                raise JobCancelled("cancelled before DiffSinger vocoder")
+            if progress:
+                progress(0.84, f"vocoding waveform ({vocoder.name})")
+            voc_t0 = time.perf_counter()
+            waveform = np.asarray(
+                self._run_ort_session(
+                    voc_sess,
+                    {"mel": mel, "f0": f0_voc_input},
+                    model_path=vocoder.model_path,
+                )[0],
+                dtype=np.float32,
+            ).reshape(-1)
+            vocoder_ms = round((time.perf_counter() - voc_t0) * 1000.0, 2)
 
         src_sr = int(vocoder.mel_spec.sample_rate)
         hop = int(vb.mel_spec.hop_size)

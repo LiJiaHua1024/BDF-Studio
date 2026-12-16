@@ -323,7 +323,8 @@ def test_acestep_warm_worker_reuse_nan_fallback_precision_and_rest_api(tmp_path:
 
 
 def test_soulx_precision_policy_vocoder_fp32_and_mock_silence_fallback(tmp_path: Path, monkeypatch):
-    assert resolve_soulx_precision("cuda", "auto", is_cuda_available=True, sm_major=8) == ("fp32", False)
+    assert resolve_soulx_precision("cuda", "auto", is_cuda_available=True, sm_major=8) == ("bf16", False)
+    assert resolve_soulx_precision("cuda", "auto", is_cuda_available=True, sm_major=7) == ("fp32", False)
     assert resolve_soulx_precision("cuda", "bf16", is_cuda_available=True, sm_major=7) == ("fp32", False)
     assert resolve_soulx_precision("cuda", "bf16", is_cuda_available=True, sm_major=8) == ("bf16", False)
     assert resolve_soulx_precision("cuda", "fp16", is_cuda_available=True, sm_major=8) == ("fp16", True)

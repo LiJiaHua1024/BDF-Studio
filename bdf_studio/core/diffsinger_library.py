@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import stat
 import tempfile
+import threading
 import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
@@ -403,6 +405,37 @@ class DiffSingerLibrary:
         self.vocoders_dir = Path(vocoders_dir) if vocoders_dir is not None else default_voc
         self.voicebanks_dir.mkdir(parents=True, exist_ok=True)
         self.vocoders_dir.mkdir(parents=True, exist_ok=True)
+        self._cache_lock = threading.RLock()
+        self._vb_cache: tuple[tuple[Any, ...], list[DiffSingerVoicebank]] | None = None
+        self._voc_cache: tuple[tuple[Any, ...], list[DiffSingerVocoderInfo]] | None = None
+
+    def invalidate_cache(self) -> None:
+        with self._cache_lock:
+            self._vb_cache = None
+            self._voc_cache = None
+
+    @staticmethod
+    def _dir_snapshot(root: Path, watched_files: tuple[str, ...] = ()) -> tuple[Any, ...]:
+        if not root.exists():
+            return (False,)
+        try:
+            root_st = root.stat()
+            entries = sorted(
+                (entry.name, entry.is_dir(follow_symlinks=False), entry.stat(follow_symlinks=False).st_mtime_ns)
+                for entry in os.scandir(root)
+            )
+        except OSError:
+            return (False,)
+        file_stats: list[tuple[str, int, int]] = []
+        for path_str in watched_files:
+            if not path_str:
+                continue
+            try:
+                st = os.stat(path_str)
+                file_stats.append((path_str, st.st_mtime_ns, st.st_size))
+            except OSError:
+                file_stats.append((path_str, -1, -1))
+        return (True, root_st.st_mtime_ns, tuple(entries), tuple(file_stats))
 
     def _parse_vocoder_config(self, cfg_path: Path, base_dir: Path, *, source: str = "standalone") -> DiffSingerVocoderInfo | None:
         cfg = _read_yaml_file(cfg_path)
@@ -432,6 +465,17 @@ class DiffSingerLibrary:
         )
 
     def list_vocoders(self) -> list[DiffSingerVocoderInfo]:
+        with self._cache_lock:
+            if self._voc_cache is not None:
+                cached_sig, cached_list = self._voc_cache
+                watched = tuple(v.config_path for v in cached_list)
+                sig = (
+                    self._dir_snapshot(self.vocoders_dir, watched),
+                    self._dir_snapshot(self.voicebanks_dir),
+                )
+                if sig == cached_sig:
+                    return list(cached_list)
+
         vocoders: list[DiffSingerVocoderInfo] = []
         seen_paths: set[Path] = set()
         if self.vocoders_dir.exists():
@@ -452,7 +496,15 @@ class DiffSingerLibrary:
                 info = self._parse_vocoder_config(cfg_path, self.voicebanks_dir, source="bundled")
                 if info is not None and info.ready:
                     vocoders.append(info)
-        return sorted(vocoders, key=lambda v: v.name.lower())
+        result = sorted(vocoders, key=lambda v: v.name.lower())
+        watched = tuple(v.config_path for v in result)
+        sig = (
+            self._dir_snapshot(self.vocoders_dir, watched),
+            self._dir_snapshot(self.voicebanks_dir),
+        )
+        with self._cache_lock:
+            self._voc_cache = (sig, result)
+        return list(result)
 
     def _parse_voicebank_config(self, cfg_path: Path) -> DiffSingerVoicebank:
         config_dir = cfg_path.parent
@@ -606,9 +658,34 @@ class DiffSingerLibrary:
             warnings=warnings,
         )
 
+    @staticmethod
+    def _watched_voicebank_files(banks: list[DiffSingerVoicebank]) -> tuple[str, ...]:
+        paths: list[str] = []
+        for b in banks:
+            if b.config_path:
+                paths.append(b.config_path)
+            if b.root_dir:
+                root_p = Path(b.root_dir)
+                paths.append(str(root_p / "character.yaml"))
+                paths.append(str(root_p / "character.txt"))
+            for cfg in (b.module_configs or {}).values():
+                sub = str((cfg or {}).get("config_path") or "")
+                if sub:
+                    paths.append(sub)
+        return tuple(paths)
+
     def list_voicebanks(self) -> list[DiffSingerVoicebank]:
         if not self.voicebanks_dir.exists():
+            self.invalidate_cache()
             return []
+        with self._cache_lock:
+            if self._vb_cache is not None:
+                cached_sig, cached_list = self._vb_cache
+                watched = self._watched_voicebank_files(cached_list)
+                sig = self._dir_snapshot(self.voicebanks_dir, watched)
+                if sig == cached_sig:
+                    return list(cached_list)
+
         banks: list[DiffSingerVoicebank] = []
         seen_cfgs: set[Path] = set()
         for cfg_path in _find_subbank_configs(self.voicebanks_dir, "dsconfig.yaml"):
@@ -626,7 +703,12 @@ class DiffSingerLibrary:
                 banks.append(self._parse_voicebank_config(cfg_path))
             except ValueError:
                 continue
-        return sorted(banks, key=lambda b: b.name.lower())
+        result = sorted(banks, key=lambda b: b.name.lower())
+        watched = self._watched_voicebank_files(result)
+        sig = self._dir_snapshot(self.voicebanks_dir, watched)
+        with self._cache_lock:
+            self._vb_cache = (sig, result)
+        return list(result)
 
     def get_voicebank(self, voicebank_id: str) -> DiffSingerVoicebank:
         target = str(voicebank_id or "").strip()
@@ -750,6 +832,7 @@ class DiffSingerLibrary:
         if (kind_hint == "vocoder" or (has_voc and not has_ds)):
             dest = self._unique_target_dir(self.vocoders_dir, name_hint)
             shutil.copytree(content_root, dest)
+            self.invalidate_cache()
             imported_vocoders = [
                 self._parse_vocoder_config(p, self.vocoders_dir, source="standalone").to_dict()
                 for p in _find_subbank_configs(dest, "vocoder.yaml")
@@ -763,6 +846,7 @@ class DiffSingerLibrary:
 
         dest = self._unique_target_dir(self.voicebanks_dir, name_hint)
         shutil.copytree(content_root, dest)
+        self.invalidate_cache()
         vb_list: list[dict[str, Any]] = []
         for cfg in _find_subbank_configs(dest, "dsconfig.yaml"):
             parent_name = cfg.parent.name.lower()
@@ -794,6 +878,7 @@ class DiffSingerLibrary:
         if target == root_resolved:
             raise ValueError("refusing to delete DiffSinger voicebanks root directory")
         shutil.rmtree(target)
+        self.invalidate_cache()
         return True
 
     def delete_vocoder(self, vocoder_id: str) -> bool:
@@ -809,4 +894,5 @@ class DiffSingerLibrary:
         if target == root_resolved:
             raise ValueError("refusing to delete DiffSinger vocoders root directory")
         shutil.rmtree(target)
+        self.invalidate_cache()
         return True
