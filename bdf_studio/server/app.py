@@ -6326,17 +6326,32 @@ async def import_audio_clip(project_id: str, file: Annotated[UploadFile, File(..
     await _stream_upload_to_path(file, destination, _max_upload_bytes("media"))
     try:
         def _apply_clip_import():
-            target_track = project.track(track_id) if track_id else project.add_track(Track(name=f"Audio — {Path(safe).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
             info = probe_audio_file(destination)
-            duration_ticks = project.seconds_to_ticks_from(max(0, start_ticks), float(info["duration_seconds"]))
-            clip = AudioClip(path=str(destination), start_ticks=max(0, start_ticks), duration_ticks=duration_ticks, label=Path(safe).stem)
-            auto_analyze_long_clip_tempo(project, clip)
-            target_track.clips.append(clip)
-            target_track.clips.sort(key=lambda item: item.start_ticks)
-            store.save(project)
-            return target_track, clip
+            clamped_start = max(0, start_ticks)
+            initial_duration_ticks = project.seconds_to_ticks_from(clamped_start, float(info["duration_seconds"]))
+            analyzed_clip = AudioClip(path=str(destination), start_ticks=clamped_start, duration_ticks=initial_duration_ticks, label=Path(safe).stem)
+            auto_analyze_long_clip_tempo(project, analyzed_clip)
+            with store_project_mutation_lock(store, project_id):
+                latest = get_project(project_id)
+                if track_id:
+                    try:
+                        target_track = latest.track(track_id)
+                    except KeyError as exc:
+                        raise HTTPException(404, str(exc)) from exc
+                    if target_track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
+                        raise HTTPException(422, "imported audio clips can only be placed on audio/accompaniment tracks; select an audio/accompaniment track or omit track_id")
+                else:
+                    target_track = latest.add_track(Track(name=f"Audio — {Path(safe).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
+                analyzed_clip.duration_ticks = latest.seconds_to_ticks_from(clamped_start, float(info["duration_seconds"]))
+                target_track.clips.append(analyzed_clip)
+                target_track.clips.sort(key=lambda item: item.start_ticks)
+                store.save(latest)
+                return latest, target_track, analyzed_clip
 
-        track, clip = await asyncio.to_thread(_apply_clip_import)
+        project, track, clip = await asyncio.to_thread(_apply_clip_import)
+    except HTTPException:
+        destination.unlink(missing_ok=True)
+        raise
     except ValueError as exc:
         destination.unlink(missing_ok=True)
         raise HTTPException(422, str(exc)) from exc

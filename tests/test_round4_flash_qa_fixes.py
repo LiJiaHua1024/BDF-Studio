@@ -353,3 +353,37 @@ def test_piper_download_voice_delegates_to_run_cancellable(monkeypatch, tmp_path
     monkeypatch.setattr("bdf_studio.engines.speech.run_cancellable", fake_cancel)
     with pytest.raises(JobCancelled):
         engine._download_voice("en_US-lessac-medium", cancellation=tok)
+
+
+def test_import_audio_clip_locks_and_reloads_preserving_concurrent_edit(monkeypatch, tmp_path: Path):
+    client, store, _service = _setup_client(monkeypatch, tmp_path)
+    proj = Project(title="Initial Title", bpm=120.0, ppq=480)
+    audio_track = proj.add_track(Track(name="Audio", type=TrackType.AUDIO))
+    store.save(proj)
+
+    def _concurrent_edit_during_analyze(project_arg, clip_arg):
+        concurrent = store.get(proj.id)
+        concurrent.title = "Concurrently Updated Title"
+        concurrent.tracks[0].notes.append(Note(start_ticks=0, duration_ticks=480, pitch=64, lyric="la"))
+        store.save(concurrent)
+        clip_arg.beat_times = [0.25]
+        clip_arg.downbeat_times = [0.25]
+
+    monkeypatch.setattr(server_app, "auto_analyze_long_clip_tempo", _concurrent_edit_during_analyze)
+
+    res = client.post(
+        f"/api/projects/{proj.id}/clips/import",
+        data={"start_ticks": "480", "track_id": audio_track.id},
+        files={"file": ("take.wav", _wav_bytes(0.5).getvalue(), "audio/wav")},
+    )
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["project"]["title"] == "Concurrently Updated Title"
+    assert len(payload["project"]["tracks"][0]["clips"]) == 1
+    assert len(payload["project"]["tracks"][0]["notes"]) == 1
+
+    persisted = store.get(proj.id)
+    assert persisted.title == "Concurrently Updated Title"
+    assert len(persisted.tracks[0].clips) == 1
+    assert len(persisted.tracks[0].notes) == 1
+

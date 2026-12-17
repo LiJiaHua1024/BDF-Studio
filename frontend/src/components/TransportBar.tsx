@@ -450,7 +450,7 @@ export default function TransportBar(props: Props) {
         const wav = encodeWav(output)
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const file = new File([wav], `recording-${stamp}.wav`, { type: 'audio/wav' })
-        await withTimeout(importAudioClip(props.project.id, file, startTicks, targetTrackId), 10000, t('Recording import'))
+        await withTimeout(importAudioClip(props.project.id, file, startTicks, targetTrackId), 30000, t('Recording import'))
       } finally {
         void decoder.close().catch(() => {})
       }
