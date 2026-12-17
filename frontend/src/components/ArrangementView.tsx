@@ -945,8 +945,8 @@ export default function ArrangementView(props: Props) {
       event.stopImmediatePropagation()
       deleteClip({ trackId: selectedClips[0].trackId, clipId: selectedClips[0].clipId })
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [selectedClips, rangeSelection, warpMarkerSelection, props.project])
 
   useEffect(() => {
@@ -978,8 +978,8 @@ export default function ArrangementView(props: Props) {
       const visibleSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks || 0)
       deleteSelectedWarpMarkers(clipEditorTarget, clip, visibleSeconds)
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [clipEditorTarget, warpMarkerSelection, selectedClips, props.project, props.playheadTicks])
 
   useEffect(() => {

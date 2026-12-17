@@ -3873,7 +3873,7 @@ export default function PianoRoll(props: Props) {
       deleteSelectedPitchAnchors()
       return
     }
-    if (matchesShortcut(event, 'piano.delete') && selectedNoteIds.length && (pianoHoverRef.current || Boolean(target?.closest('.piano-roll-shell')))) {
+    if (matchesShortcut(event, 'piano.delete') && selectedNoteIds.length) {
       event.preventDefault()
       event.stopImmediatePropagation()
       deleteSelection()

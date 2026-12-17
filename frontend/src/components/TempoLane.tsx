@@ -688,8 +688,8 @@ export default function TempoLane(props: Props) {
         deleteSelectedPoints()
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   })
 
   function onWheel(event: React.WheelEvent) {

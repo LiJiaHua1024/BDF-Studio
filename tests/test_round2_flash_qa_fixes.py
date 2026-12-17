@@ -262,11 +262,12 @@ def test_async_http_and_render_service_commit_lock_reentrancy_and_serialization(
                     proj.tracks[0].name = "HTTP First"
                 return service._commit_project_mutation(project.id, _mutate)
 
-            # Reentrant call originating from an endpoint running inside asyncio.to_thread
-            # under the HTTP middleware lock must succeed without deadlocking.
-            committed, _ = await asyncio.to_thread(_same_request_commit)
-            assert committed is not None
-            assert committed.tracks[0].name == "HTTP First"
+            # Reentrant async lock entry on the same project must reuse the async owner token
+            # cleanly without hanging on self-contention.
+            async with async_project_mutation_lock(store, project.id):
+                committed, _ = await asyncio.to_thread(_same_request_commit)
+                assert committed is not None
+                assert committed.tracks[0].name == "HTTP First"
             timeline.append("http_reentrant_committed")
 
             # A background worker (with _ASYNC_LOCK_OWNER cleared as in _drain_job_queue)

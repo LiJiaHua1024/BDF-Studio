@@ -251,7 +251,9 @@ async def async_project_mutation_lock(store: ProjectStore, project_id: str):
     """Cooperatively serialize an async FastAPI project transaction against RenderService/MCP/CLI."""
     lock_key, lock_path = _project_lock_identity(store, project_id)
     state = _lock_state_for(lock_key)
-    async_token = object()
+    existing_async = _ASYNC_LOCK_OWNER.get()
+    reentrant_async = existing_async is not None and existing_async[0] == lock_key
+    async_token = existing_async[1] if reentrant_async else object()
     owner = ("async", async_token)
     while True:
         with state.cond:

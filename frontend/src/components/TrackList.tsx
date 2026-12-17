@@ -643,6 +643,7 @@ function TrackList(props: Props) {
   const menuTop = menu ? Math.max(6, Math.min(menu.y, window.innerHeight - effectiveMenuHeight - 6)) : 0
 
   const showRailToggles = laneTopPadding >= 68
+  const railToggleReserve = showRailToggles ? Math.min(66, laneTopPadding) : 0
 
   return (
     <aside ref={asideRef} className="track-list v2-track-rail">
@@ -757,7 +758,7 @@ function TrackList(props: Props) {
           </button>
         </div>
       )}
-      <div ref={scrollRef} className="tracks-scroll" style={{ paddingTop: laneTopPadding, height: laneViewportHeight || undefined }}>
+      <div ref={scrollRef} className="tracks-scroll" style={{ paddingTop: railToggleReserve, height: laneViewportHeight || undefined }}>
         {showRailToggles && (
           <div className="rail-global-toggles">
             <button
@@ -800,7 +801,7 @@ function TrackList(props: Props) {
             </button>
           </div>
         )}
-        <div className="tracks-lane-clip">
+        <div className="tracks-lane-clip" style={{ paddingTop: Math.max(0, laneTopPadding - railToggleReserve) }}>
           <div ref={laneInnerRef} className="tracks-lane-inner">
         {props.project.tracks.map((track, trackIndex) => (
           <div
