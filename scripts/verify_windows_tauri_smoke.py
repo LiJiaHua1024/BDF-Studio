@@ -321,9 +321,12 @@ def run_smoke(
             page.wait_for_selector(".piano-roll-canvas", timeout=15000)
             piano_box = page.locator(".piano-roll-canvas").bounding_box()
             assert piano_box is not None, "Expected visible .piano-roll-canvas"
+            assert piano_box["height"] >= 135, f"Expected usable piano roll canvas height, got {piano_box}"
+            dy1 = max(36.0, min(58.0, float(piano_box["height"]) - 74.0))
+            dy2 = max(36.0, min(86.0, float(piano_box["height"]) - 62.0))
             page.keyboard.press("b")
             page.wait_for_timeout(80)
-            for dx, dy in ((176, 158), (290, 128)):
+            for dx, dy in ((176, dy1), (290, dy2)):
                 sx = piano_box["x"] + dx
                 sy = piano_box["y"] + dy
                 page.mouse.move(sx, sy)

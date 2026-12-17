@@ -218,6 +218,17 @@ def test_prepare_normalized_reference_transcodes_non_wav_and_handles_missing_ref
     assert resolved.reference_voice_path
     assert Path(resolved.reference_voice_path).exists()
 
+    custom_track = Track(
+        name="Harmony",
+        type=TrackType.VOCAL,
+        language="zh",
+        voice_id="custom-voice-b",
+        reference_voice_path=str(tmp_path / "missing_custom.wav"),
+        notes=[Note(start_ticks=0, duration_ticks=480, pitch=64, lyric="啊")],
+    )
+    resolved_custom = RenderService._resolve_single_vocal_reference(custom_track)
+    assert resolved_custom.voice_id == "custom-voice-b"
+
 
 def test_cpu_only_host_auto_routes_to_diffsinger_when_soulx_requires_cuda(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))

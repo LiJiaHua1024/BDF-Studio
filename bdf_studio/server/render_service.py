@@ -2668,7 +2668,7 @@ class RenderService:
                 resolved.reference_voice_path = matched.path
                 return resolved
         if (not track.reference_voice_path or not Path(track.reference_voice_path).exists()) and (
-            not track.voice_id or track.voice_id == "zero-shot-reference" or bool(track.reference_voice_path)
+            not track.voice_id or track.voice_id == "zero-shot-reference"
         ):
             demo = cls._default_premade_voice_for_track(track)
             if demo is not None:
