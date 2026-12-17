@@ -3,13 +3,13 @@ import { X } from 'lucide-react'
 import { api, renderFileUrl } from '../api'
 import { chordTrack } from '../chords'
 import {
+  applyDesktopOrCssZoom,
   closeSubWindow,
   createStudioSyncChannel,
   isFramelessDesktopChrome,
   isDesktopWebView,
   isTauriDesktop,
   parseSubWindowParams,
-  setDesktopZoom,
   shouldSuppressDesktopShortcut,
   type StudioSyncChannel,
 } from '../desktopBridge'
@@ -258,7 +258,7 @@ export default function SubWindowApp(props: Props) {
     uiZoomRef.current = clamped
     setUiZoom(clamped)
     try { window.localStorage.setItem('bdf_studio_ui_zoom', String(clamped)) } catch {}
-    if (isTauriDesktop()) void setDesktopZoom(clamped)
+    void applyDesktopOrCssZoom(clamped)
   }, [])
   const projectRef = useRef<Project | null>(null)
   const projectLoadGenerationRef = useRef(0)
@@ -307,8 +307,8 @@ export default function SubWindowApp(props: Props) {
 
   useEffect(() => {
     if (!isDesktopWebView()) return
-    if (isTauriDesktop() && Math.abs(uiZoomRef.current - 1) > 1e-3) {
-      void setDesktopZoom(uiZoomRef.current)
+    if (Math.abs(uiZoomRef.current - 1) > 1e-3) {
+      void applyDesktopOrCssZoom(uiZoomRef.current)
     }
     const onContextMenu = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null

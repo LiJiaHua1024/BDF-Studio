@@ -232,13 +232,17 @@ def test_tauri_zoom_hotkeys_dirty_flag_and_visible_close_error(tmp_path):
         tauri_mock = """
 window.__tauriCalls = [];
 window.__tauriFailClose = false;
+window.__tauriZoomSupported = true;
 window.__TAURI_INTERNALS__ = {
   invoke(cmd, args) {
     window.__tauriCalls.push({ cmd, args: args || {} });
     if (cmd === 'get_desktop_token') return Promise.resolve('tauri-test-token');
     if (cmd === 'take_initial_open_file') return Promise.resolve(null);
     if (cmd === 'desktop_window_state') return Promise.resolve({ ok: true, minimized: false, maximized: false, frameless: true });
-    if (cmd === 'desktop_set_zoom') return Promise.resolve(args.zoom);
+    if (cmd === 'desktop_set_zoom') {
+      if (!window.__tauriZoomSupported) return Promise.reject(new Error('not allowed'));
+      return Promise.resolve(args.zoom);
+    }
     if (cmd === 'desktop_resolve_close' && window.__tauriFailClose) {
       return Promise.resolve({ ok: false, error: 'Simulated close failure' });
     }
@@ -255,16 +259,32 @@ window.__TAURI_INTERNALS__ = {
                 page.wait_for_selector(".transport-bar .desktop-window-controls", timeout=8000)
                 page.wait_for_selector(".title-input", timeout=5000)
 
-                # Zoom in with Ctrl+Shift++ (Shift+Equal) -> 1.1, then Ctrl+- -> 1.0, then Ctrl+= -> 1.1, then Ctrl+0 -> 1.0
+                # Clean BDF Studio titlebar without long dash and click-through brand children for drag
+                assert page.locator(".desktop-window-brand .desktop-window-title").inner_text().strip() == "BDF Studio"
+                brand_pe = page.evaluate("""() => ({
+                  title: getComputedStyle(document.querySelector('.desktop-window-brand .desktop-window-title')).pointerEvents,
+                  svg: getComputedStyle(document.querySelector('.desktop-window-brand svg')).pointerEvents,
+                })""")
+                assert brand_pe == {"title": "none", "svg": "none"}
+
+                # Zoom in with Ctrl+Shift++ (Shift+Equal) -> 1.1 (native succeeds, CSS zoom cleared), then Ctrl+0 -> 1.0
                 page.keyboard.press("Control+Shift+Equal")
                 page.wait_for_function("window.__tauriCalls.some(c => c.cmd === 'desktop_set_zoom' && Math.abs(c.args.zoom - 1.1) < 1e-6)")
                 page.wait_for_selector(".ui-zoom-toast", timeout=3000)
                 assert "110%" in page.locator(".ui-zoom-toast").inner_text()
                 assert page.evaluate("window.localStorage.getItem('bdf_studio_ui_zoom')") == "1.1"
+                assert page.evaluate("document.documentElement.style.zoom") == ""
+
+                # If native desktop_set_zoom fails/rejects, CSS zoom fallback engages cleanly
+                page.evaluate("window.__tauriZoomSupported = false")
+                page.keyboard.press("Control+Shift+Equal")
+                page.wait_for_function("document.documentElement.style.zoom === '1.2'", timeout=3000)
+                page.evaluate("window.__tauriZoomSupported = true")
 
                 page.keyboard.press("Control+0")
                 page.wait_for_function("window.__tauriCalls.filter(c => c.cmd === 'desktop_set_zoom').at(-1)?.args.zoom === 1")
                 assert page.evaluate("window.localStorage.getItem('bdf_studio_ui_zoom')") == "1"
+                assert page.evaluate("document.documentElement.style.zoom") == ""
 
                 # Editing project title syncs desktop_set_dirty(true)
                 page.locator(".title-input").fill("Edited Dirty Title")

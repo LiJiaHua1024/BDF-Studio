@@ -781,16 +781,38 @@ async fn desktop_open_subwindow(
         url_str.push_str(&format!("&project={pid}"));
     }
     let url = tauri::Url::parse(&url_str).map_err(|e| e.to_string())?;
-    WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
+    let builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
         .title(title)
         .inner_size(width, height)
         .center()
         .decorations(false)
         .shadow(true)
-        .zoom_hotkeys_enabled(true)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .zoom_hotkeys_enabled(true);
+    #[cfg(target_os = "windows")]
+    let builder = apply_optional_cdp_options(builder);
+    builder.build().map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+#[cfg(target_os = "windows")]
+fn apply_optional_cdp_options<'a, R: tauri::Runtime, M: Manager<R>>(
+    mut builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    if let Some(cdp_port) = std::env::var("BDF_STUDIO_WEBVIEW2_CDP_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .filter(|p| *p >= 1024)
+    {
+        builder = builder.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={cdp_port}"
+        ));
+        if let Some(dir) = std::env::var_os("BDF_STUDIO_WEBVIEW2_DATA_DIR")
+            .filter(|v| !v.is_empty())
+        {
+            builder = builder.data_directory(PathBuf::from(dir));
+        }
+    }
+    builder
 }
 
 #[tauri::command]
@@ -1010,6 +1032,17 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            let win_cfg = app
+                .config()
+                .app
+                .windows
+                .first()
+                .cloned()
+                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "missing main window config"))?;
+            let main_builder = WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?;
+            #[cfg(target_os = "windows")]
+            let main_builder = apply_optional_cdp_options(main_builder);
+            main_builder.build()?;
             let state = app.state::<Arc<SharedState>>();
             spawn_backend_supervisor(app.handle().clone(), Arc::clone(state.inner()));
             Ok(())
@@ -1023,4 +1056,88 @@ pub fn run() {
             kill_child_process(&exit_shared);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn desktop_commands_and_window_controls_are_allowed_for_localhost_and_local_origins() {
+        let mut ctx: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let authority = ctx.runtime_authority_mut();
+
+        let local_origin = tauri::ipc::Origin::Local;
+        let remote_main = tauri::ipc::Origin::Remote {
+            url: tauri::Url::parse("http://127.0.0.1:54321/?desktop=1&shell=tauri&chrome=frameless")
+                .expect("valid loopback main url"),
+        };
+        let remote_sub = tauri::ipc::Origin::Remote {
+            url: tauri::Url::parse(
+                "http://127.0.0.1:54321/?desktop=1&shell=tauri&chrome=frameless&window=setup&project=p1",
+            )
+            .expect("valid loopback subwindow url"),
+        };
+        let untrusted = tauri::ipc::Origin::Remote {
+            url: tauri::Url::parse("https://evil.example.com/").expect("valid untrusted url"),
+        };
+
+        let custom_commands = [
+            "get_backend_status",
+            "get_startup_logs",
+            "retry_backend_start",
+            "open_startup_log_dir",
+            "take_initial_open_file",
+            "get_desktop_token",
+            "desktop_set_dirty",
+            "desktop_ack_close_prompt",
+            "desktop_start_dragging",
+            "desktop_set_zoom",
+            "desktop_window_state",
+            "desktop_minimize",
+            "desktop_toggle_maximize",
+            "desktop_close",
+            "desktop_set_title",
+            "desktop_open_subwindow",
+            "desktop_close_subwindow",
+            "desktop_open_file_dialog",
+            "desktop_open_folder_dialog",
+            "desktop_save_file_dialog",
+            "desktop_reveal_path",
+            "desktop_resolve_close",
+        ];
+
+        for cmd in custom_commands {
+            assert!(
+                authority.resolve_access(cmd, "main", "main", &local_origin).is_some(),
+                "{cmd} should be allowed for local splash origin"
+            );
+            assert!(
+                authority.resolve_access(cmd, "main", "main", &remote_main).is_some(),
+                "{cmd} should be allowed for localhost main origin"
+            );
+            assert!(
+                authority
+                    .resolve_access(cmd, "sub_setup", "sub_setup", &remote_sub)
+                    .is_some(),
+                "{cmd} should be allowed for localhost subwindow origin"
+            );
+            assert!(
+                authority.resolve_access(cmd, "main", "main", &untrusted).is_none(),
+                "{cmd} must be denied for untrusted remote origin"
+            );
+        }
+
+        for core_cmd in [
+            "plugin:window|start_dragging",
+            "plugin:window|internal_toggle_maximize",
+            "plugin:window|toggle_maximize",
+            "plugin:window|minimize",
+            "plugin:window|close",
+            "plugin:webview|set_webview_zoom",
+        ] {
+            assert!(
+                authority.resolve_access(core_cmd, "main", "main", &remote_main).is_some(),
+                "{core_cmd} should be allowed for localhost main origin"
+            );
+        }
+    }
 }

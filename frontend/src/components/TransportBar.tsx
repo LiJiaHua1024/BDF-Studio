@@ -1043,7 +1043,7 @@ export default function TransportBar(props: Props) {
     >
       <div className="transport-group transport-left">
         {framelessDesktopChrome ? (
-          <DesktopWindowBrand title={`BDF Studio — ${props.project.title}`} />
+          <DesktopWindowBrand title="BDF Studio" />
         ) : (
           <div className="brand v2-brand" title={t('BDF Studio (Local)')}>
             <BdfStudioMark size={22} className="brand-mark-icon" />

@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 
+import tomllib
 from PIL import Image
 
 from bdf_studio.core.fx_library import BUILTIN_EFFECTS
@@ -48,12 +49,29 @@ def test_tauri_v2_manifest_capabilities_and_icons_valid():
     permissions = set(caps["permissions"])
     for req_perm in (
         "core:window:allow-start-dragging",
+        "core:window:allow-internal-toggle-maximize",
         "core:window:allow-destroy",
         "core:webview:allow-set-webview-zoom",
+        "allow-desktop-commands",
     ):
         assert req_perm in permissions
 
+    build_rs = (TAURI_DIR / "build.rs").read_text(encoding="utf-8")
+    assert "app_manifest" in build_rs
+
+    perm_doc = tomllib.loads((TAURI_DIR / "permissions" / "desktop-commands.toml").read_text(encoding="utf-8"))
+    allowed_desktop_cmds: set[str] = set()
+    for entry in perm_doc.get("permission", []):
+        if entry.get("identifier") == "allow-desktop-commands":
+            allowed_desktop_cmds.update(entry.get("commands", {}).get("allow", []))
+
     lib_rs = (TAURI_DIR / "src" / "lib.rs").read_text(encoding="utf-8")
+    handler_match = re.search(r"tauri::generate_handler!\[(.*?)\]", lib_rs, re.DOTALL)
+    assert handler_match is not None, "Missing tauri::generate_handler! in src-tauri/src/lib.rs"
+    handler_cmds = [line.strip().rstrip(",") for line in handler_match.group(1).splitlines() if line.strip()]
+    assert handler_cmds, "No commands found inside generate_handler!"
+    for cmd_name in handler_cmds:
+        assert cmd_name in allowed_desktop_cmds, f"Command {cmd_name} missing from permissions/desktop-commands.toml"
     for cmd_name in (
         "desktop_set_dirty",
         "desktop_ack_close_prompt",

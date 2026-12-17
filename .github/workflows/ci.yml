@@ -273,6 +273,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python scripts/stage_tauri_windows_runtime.py
+      - name: Run Rust Tauri ACL and desktop unit tests
+        shell: pwsh
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml
       - name: Install Tauri CLI v2 and build NSIS installer
         shell: pwsh
         run: |
@@ -300,6 +304,18 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 -Path $outExe).Hash.ToLowerInvariant()
           Set-Content -Path "dist_tauri\SHA256SUMS.txt" -Value "$hash  BDFStudio-Setup-x64.exe" -Encoding UTF8
           Write-Host "Built $outExe ($size bytes, sha256=$hash)"
+      - name: Install NSIS bundle and run real WebView2 desktop smoke test
+        shell: pwsh
+        run: |
+          python -m pip install playwright httpx
+          $setupExe = Resolve-Path "dist_tauri\BDFStudio-Setup-x64.exe"
+          Start-Process -Wait -FilePath $setupExe -ArgumentList "/S"
+          $installed = Get-ChildItem -Path $env:LOCALAPPDATA -Filter "bdf-studio.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $installed) {
+            throw "Silent NSIS install did not produce bdf-studio.exe under $env:LOCALAPPDATA"
+          }
+          Write-Host "Running real WebView2 smoke test against $($installed.FullName)"
+          python scripts/verify_windows_tauri_smoke.py --exe "$($installed.FullName)" --data-dir "$env:RUNNER_TEMP\bdf-tauri-smoke"
       - name: Upload BDFStudio-Setup-x64.exe Workflow Artifact
         uses: actions/upload-artifact@v4
         with:

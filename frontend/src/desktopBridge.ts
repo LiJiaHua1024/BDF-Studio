@@ -80,7 +80,8 @@ async function invokeTauriCommand<T>(cmd: string, args?: Record<string, unknown>
   if (!invoke) return null
   try {
     return await invoke<T>(cmd, args)
-  } catch {
+  } catch (err) {
+    console.error('[BDF Studio Tauri IPC]', cmd, err)
     return null
   }
 }
@@ -125,8 +126,8 @@ export async function openSubWindow(
         projectId: projectId || null,
       })
       if (opened) return true
-    } catch {
-      // Fall through cleanly.
+    } catch (err) {
+      console.error('[BDF Studio Tauri IPC] desktop_open_subwindow', err)
     }
   }
   const pywebviewApi = (window as any).pywebview?.api
@@ -138,7 +139,7 @@ export async function openSubWindow(
       // Fall through to HTTP desktop API or browser popup fallback cleanly.
     }
   }
-  if (capabilities?.supports_subwindows) {
+  if (capabilities?.supports_subwindows && capabilities.backend !== 'tauri') {
     try {
       await api.openDesktopWindow(kind, projectId)
       return true
@@ -158,8 +159,8 @@ export async function closeSubWindow(kind: SubWindowKind): Promise<void> {
     try {
       await tauriInvoke('desktop_close_subwindow', { kind })
       return
-    } catch {
-      // Fall through cleanly.
+    } catch (err) {
+      console.error('[BDF Studio Tauri IPC] desktop_close_subwindow', err)
     }
   }
   const pywebviewApi = (window as any).pywebview?.api
@@ -193,10 +194,12 @@ export function updateNativeTitle(
   const tauriInvoke = readTauriInvoke()
   if (tauriInvoke) {
     try {
-      void Promise.resolve(tauriInvoke('desktop_set_title', { title })).catch(() => {})
+      void Promise.resolve(tauriInvoke('desktop_set_title', { title })).catch(err => {
+        console.error('[BDF Studio Tauri IPC] desktop_set_title', err)
+      })
       return
-    } catch {
-      // Fall through cleanly.
+    } catch (err) {
+      console.error('[BDF Studio Tauri IPC] desktop_set_title', err)
     }
   }
   const pywebviewApi = (window as any).pywebview?.api
@@ -208,7 +211,7 @@ export function updateNativeTitle(
       // Ignore bridge errors cleanly.
     }
   }
-  if (capabilities?.desktop_mode) {
+  if (capabilities?.desktop_mode && capabilities.backend !== 'tauri') {
     api.setDesktopTitle(title).catch(() => {})
   }
 }
@@ -363,6 +366,22 @@ export async function startDesktopWindowDragging(): Promise<void> {
 export async function setDesktopZoom(zoom: number): Promise<number | null> {
   if (!readTauriInvoke()) return null
   return invokeTauriCommand<number>('desktop_set_zoom', { zoom })
+}
+
+export function applyCssZoomFallback(scale: number): void {
+  if (typeof document === 'undefined' || !document.documentElement) return
+  document.documentElement.style.zoom = Math.abs(scale - 1) < 1e-3 ? '' : String(scale)
+}
+
+export async function applyDesktopOrCssZoom(scale: number): Promise<void> {
+  if (isTauriDesktop()) {
+    const applied = await setDesktopZoom(scale)
+    if (applied !== null) {
+      applyCssZoomFallback(1)
+      return
+    }
+  }
+  applyCssZoomFallback(scale)
 }
 
 async function desktopFileDialog(kind: 'open' | 'folder' | 'save', payload: DesktopFileDialogPayload): Promise<DesktopFileDialogResult | null> {

@@ -3,6 +3,7 @@ import {
   closeCurrentDesktopWindow,
   getCurrentDesktopWindowState,
   isFramelessDesktopChrome,
+  isTauriDesktop,
   minimizeCurrentDesktopWindow,
   startDesktopWindowDragging,
   toggleMaximizeCurrentDesktopWindow,
@@ -141,6 +142,7 @@ export function DesktopWindowBrand(props: BrandProps) {
 
 function DesktopWindowBrandInner(props: BrandProps) {
   const toggleMaximize = toggleDesktopWindowMaximize
+  const tauriDesktop = isTauriDesktop()
   const onDragMouseDown = (event: MouseEvent<HTMLDivElement>) => {
     if (event.button === 0 && event.detail === 1) void startDesktopWindowDragging()
   }
@@ -149,8 +151,8 @@ function DesktopWindowBrandInner(props: BrandProps) {
       <div
         className={`desktop-window-brand pywebview-drag-region ${props.compact ? 'is-compact' : ''} ${props.className || ''}`.trim()}
         data-tauri-drag-region
-        onMouseDown={onDragMouseDown}
-        onDoubleClick={toggleMaximize}
+        onMouseDown={tauriDesktop ? undefined : onDragMouseDown}
+        onDoubleClick={tauriDesktop ? undefined : toggleMaximize}
       >
         <OpenAceMark size={props.compact ? 19 : 22} />
         <span className="desktop-window-title">{props.title}</span>
@@ -159,8 +161,8 @@ function DesktopWindowBrandInner(props: BrandProps) {
         className="desktop-window-drag-fill pywebview-drag-region"
         aria-hidden="true"
         data-tauri-drag-region
-        onMouseDown={onDragMouseDown}
-        onDoubleClick={toggleMaximize}
+        onMouseDown={tauriDesktop ? undefined : onDragMouseDown}
+        onDoubleClick={tauriDesktop ? undefined : toggleMaximize}
       />
     </>
   )

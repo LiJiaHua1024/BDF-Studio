@@ -34,7 +34,7 @@ import { videoTrack } from './video'
 import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, trackHasSingableNotes, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
 import { frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
 import { beginMidiClockTransport, clockReferenceTicks, correctiveMidiClockSeek, createMidiClockState, midiClockStatusSnapshot, observeMidiClockPulse, resetMidiClockTransport, songPositionTicks, stopMidiClockTransport, type MidiClockStatusSnapshot } from './midiClock'
-import { ackDesktopClosePrompt, createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, openSubWindow, parseSubWindowParams, resolveDesktopClose, setDesktopDirtyState, setDesktopZoom, shouldSuppressDesktopShortcut, takeInitialDesktopOpenFile, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
+import { ackDesktopClosePrompt, applyDesktopOrCssZoom, createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, openSubWindow, parseSubWindowParams, resolveDesktopClose, setDesktopDirtyState, shouldSuppressDesktopShortcut, takeInitialDesktopOpenFile, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
 import { publishTimelineScroll, setLiveScrollTicks } from './timelineScrollStore'
 import { FIRST_RUN_WELCOME_DISMISSED_KEY, isBlankDefaultProject, shouldShowFirstRunTemplateWizard, builtinTemplateName } from './welcomeTemplates'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from './shortcuts'
@@ -1320,7 +1320,7 @@ export default function App() {
     uiZoomRef.current = clamped
     setUiZoom(clamped)
     try { window.localStorage.setItem('bdf_studio_ui_zoom', String(clamped)) } catch {}
-    if (isTauriDesktop()) void setDesktopZoom(clamped)
+    void applyDesktopOrCssZoom(clamped)
     setUiZoomNotice(`${Math.round(clamped * 100)}%`)
     if (uiZoomTimerRef.current) window.clearTimeout(uiZoomTimerRef.current)
     uiZoomTimerRef.current = window.setTimeout(() => { setUiZoomNotice('') }, 1400)
@@ -1595,9 +1595,8 @@ export default function App() {
   }, [saveState, crossWindowConflict, project?.id, desktopHasUnsavedChanges])
 
   useEffect(() => {
-    if (!isTauriDesktop()) return
     if (Math.abs(uiZoomRef.current - 1) > 1e-3) {
-      void setDesktopZoom(uiZoomRef.current)
+      void applyDesktopOrCssZoom(uiZoomRef.current)
     }
     return () => {
       if (uiZoomTimerRef.current) window.clearTimeout(uiZoomTimerRef.current)
@@ -2028,7 +2027,7 @@ export default function App() {
 
   useEffect(() => {
     if (!project?.title) return
-    updateNativeTitle(`BDF Studio — ${project.title}`, desktopCapabilities)
+    updateNativeTitle(project.title ? `${project.title} · BDF Studio` : 'BDF Studio', desktopCapabilities)
   }, [project?.title, desktopCapabilities])
 
   useEffect(() => {
@@ -2101,7 +2100,13 @@ export default function App() {
 
   const handlePopOutWindow = useCallback(async (kind: SubWindowKind) => {
     const opened = await openSubWindow(kind, projectRef.current?.id, desktopCapabilities)
-    if (!opened) return
+    if (!opened) {
+      if (kind === 'mixer') setMixerOpen(true)
+      else if (kind === 'video') setVideoMonitorOpen(true)
+      else if (kind === 'setup') setStudioDrawerTab('system')
+      else if (kind === 'jobs') setStudioDrawerTab('jobs')
+      return
+    }
     if (kind === 'mixer') setMixerOpen(false)
     else if (kind === 'video') setVideoMonitorOpen(false)
     else if (kind === 'setup' || kind === 'jobs') setStudioDrawerTab(null)
@@ -5825,8 +5830,7 @@ export default function App() {
               className="is-primary"
               onClick={() => {
                 setSetupNudgeDismissed(true)
-                if (desktopCapabilities?.supports_subwindows) void handlePopOutWindow('setup')
-                else setStudioDrawerTab('system')
+                setStudioDrawerTab('system')
               }}
             >
               {t('Install AI Vocal')}
