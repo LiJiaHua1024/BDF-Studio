@@ -144,6 +144,7 @@ from bdf_studio.core.phonemes import ensure_note_phonemes
 from bdf_studio.core.pitch import transpose_notes_preserve_intervals
 from bdf_studio.core.platform_utils import configure_utf8_stdio, env_get
 from bdf_studio.core.playback_loop import patch_playback_loop
+from bdf_studio.core.project_locks import project_mutation_lock
 from bdf_studio.core.project_store import (
     ProjectStore,
     normalize_project_folders,
@@ -1247,8 +1248,10 @@ def cmd_ai_instrument(args) -> None:
         return
     project = store.get(args.project)
     if args.operation == "create":
-        track = create_ai_instrument_track(project, args.instrument, args.name)
-        save_and_notify(store, project)
+        with project_mutation_lock(store, args.project):
+            project = store.get(args.project)
+            track = create_ai_instrument_track(project, args.instrument, args.name)
+            save_and_notify(store, project)
         emit(track.model_dump(mode="json"))
         return
     if args.operation == "render":
@@ -1502,9 +1505,9 @@ def cmd_create_video_composer_session(args) -> None:
 def cmd_video_compose(args) -> None:
     store, service = services()
     project = store.get(args.project)
-    session_id = args.session_id or create_video_composer_session(project, args.session_title)["id"]
+    session_id = args.session_id or ""
     existing_session = next((item for item in project.metadata.get("video_composer_sessions", []) if item.get("id") == session_id), None) if session_id else None
-    if args.session_id and existing_session is None:
+    if session_id and existing_session is None:
         raise KeyError("video composer session not found")
     prior_prompts = [message.get("text", "") for message in (existing_session or {}).get("messages", []) if message.get("role") == "user"]
     prepared = prepare_video_music_scoring(project, args.prompt, args.use_loop, prior_prompts, args.backend, flash_client=service.flash_client)
@@ -1516,8 +1519,11 @@ def cmd_video_compose(args) -> None:
         arrangement_start_ticks=prepared["start_ticks"],
         music_backend=args.backend,
     )
-    session = record_video_composer_generation(project, session_id, args.prompt, prepared, job.id)
-    store.save(project)
+    with project_mutation_lock(store, args.project):
+        latest = store.get(args.project)
+        use_session_id = session_id or create_video_composer_session(latest, args.session_title)["id"]
+        session = record_video_composer_generation(latest, use_session_id, args.prompt, prepared, job.id)
+        store.save(latest)
     result = asyncio.run(service.run_music_generation(job.id, None, prepared["caption"]))
     notify_web(store.get(args.project))
     emit({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})
@@ -2736,18 +2742,19 @@ def cmd_flash(args) -> None:
             "meta": started.get("meta"),
         }
         if args.import_to_project:
-            imported = import_flash_session_to_project(
-                client,
-                store,
-                service,
-                project.id,
-                session_id,
-                DATA / "uploads",
-                track_name=args.track_name or "",
-                split_stems=bool(args.split_stems),
-                extract_vocal_midi=bool(args.extract_vocal_midi),
-            )
-            save_and_notify(store, imported["project"])
+            with project_mutation_lock(store, project.id):
+                imported = import_flash_session_to_project(
+                    client,
+                    store,
+                    service,
+                    project.id,
+                    session_id,
+                    DATA / "uploads",
+                    track_name=args.track_name or "",
+                    split_stems=bool(args.split_stems),
+                    extract_vocal_midi=bool(args.extract_vocal_midi),
+                )
+                save_and_notify(store, imported["project"])
             notify_media(core_media_entry(imported["audio_path"]), "created")
             result_payload["track"] = imported["track"].model_dump(mode="json")
             result_payload["clip"] = imported["clip"].model_dump(mode="json")
@@ -4030,12 +4037,37 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_ASYNC_SERVICE_CLI_FUNCS = {
+    cmd_ai_instrument,
+    cmd_render_vocal,
+    cmd_vocal2bgm,
+    cmd_instrument_layer,
+    cmd_add_layer_candidates,
+    cmd_extract_stem,
+    cmd_cover,
+    cmd_text2music,
+    cmd_sound_generate,
+    cmd_speech_generate,
+    cmd_video_compose,
+    cmd_music_enhance,
+    cmd_repaint,
+    cmd_separate,
+    cmd_svc,
+    cmd_flash,
+}
+
+
 def main(argv: list[str] | None = None) -> None:
     configure_utf8_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        args.func(args)
+        project_id = getattr(args, "project", None)
+        if isinstance(project_id, str) and project_id and args.func not in _ASYNC_SERVICE_CLI_FUNCS:
+            with project_mutation_lock(ProjectStore(DATA / "projects"), project_id):
+                args.func(args)
+        else:
+            args.func(args)
     except Exception as exc:
         emit({"error": str(exc), "type": type(exc).__name__})
         raise SystemExit(2) from exc

@@ -22,6 +22,7 @@ from bdf_studio.core.platform_utils import (
     is_absolute_filesystem_path,
     is_windows,
     query_windows_memory_commit,
+    subprocess_no_window_kwargs,
     utf8_subprocess_env,
     windows_msvc_install_hint,
 )
@@ -321,6 +322,7 @@ def _collect_ffmpeg_status() -> dict[str, Any]:
             errors="replace",
             timeout=3,
             check=False,
+            **subprocess_no_window_kwargs(),
         )
         if ver_proc.returncode == 0 and ver_proc.stdout.strip():
             version_line = ver_proc.stdout.splitlines()[0].strip()
@@ -337,6 +339,7 @@ def _collect_ffmpeg_status() -> dict[str, Any]:
             errors="replace",
             timeout=4,
             check=False,
+            **subprocess_no_window_kwargs(),
         )
         filters_out = filt_proc.stdout or ""
         has_rubberband = bool(re.search(r"\brubberband\b", filters_out))

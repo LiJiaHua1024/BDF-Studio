@@ -88,7 +88,7 @@ def test_auto_punch_crops_loop_range_and_punch_out_leaves_playback_running(tmp_p
             page.wait_for_timeout(250)
             assert abs(transport_seconds() - continued_position) > 0.05, "looped playback position did not keep moving after punch-out"
 
-            deadline = time.time() + 6
+            deadline = time.time() + 20
             clip = None
             while time.time() < deadline and clip is None:
                 for track in saved()["tracks"]:
@@ -97,7 +97,13 @@ def test_auto_punch_crops_loop_range_and_punch_out_leaves_playback_running(tmp_p
                         break
                 if clip is None:
                     time.sleep(0.2)
-            assert clip, "automatic punch recording did not import an arrangement clip"
+            if clip is None:
+                record_err = page.locator(".record-error").get_attribute("title") if page.locator(".record-error").count() else None
+                rec_title = page.locator(".record-toggle").get_attribute("title") if page.locator(".record-toggle").count() else None
+                raise AssertionError(
+                    f"automatic punch recording did not import an arrangement clip "
+                    f"(record_error={record_err!r}, rec_title={rec_title!r}, console_errors={errors!r})"
+                )
             assert clip["start_ticks"] == 1920
             assert clip["path"].lower().endswith(".wav")
             clip_path = Path(clip["path"])

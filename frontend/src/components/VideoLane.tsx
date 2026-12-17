@@ -26,6 +26,7 @@ interface Props {
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   onOpenMonitor(): void
   onProjectAdopted(project: Project): void
+  onFlushSave?: () => Promise<boolean>
 }
 
 export default function VideoLane(props: Props) {
@@ -198,6 +199,7 @@ export default function VideoLane(props: Props) {
   async function importVideo(file: File | DesktopLocalFile, startTicks = props.playheadTicks) {
     setBusy(true); setActionError('')
     try {
+      if (props.onFlushSave && !(await props.onFlushSave())) return
       const result = isDesktopLocalImport(file)
         ? await api.importDesktopVideo({ project_id: props.project.id, path: file.path, start_ticks: startTicks }, desktopSessionToken())
         : await api.importVideoTrack(props.project.id, file, startTicks)
@@ -210,6 +212,7 @@ export default function VideoLane(props: Props) {
   async function replaceVideo(file: File | DesktopLocalFile) {
     setBusy(true); setActionError('')
     try {
+      if (props.onFlushSave && !(await props.onFlushSave())) return
       const result = isDesktopLocalImport(file)
         ? await api.importDesktopVideo({ project_id: props.project.id, path: file.path, replace: true }, desktopSessionToken())
         : await api.replaceVideoTrack(props.project.id, file)
@@ -245,6 +248,7 @@ export default function VideoLane(props: Props) {
   async function detachAudio() {
     setBusy(true); setActionError('')
     try {
+      if (props.onFlushSave && !(await props.onFlushSave())) return
       const result = await api.detachVideoAudio(props.project.id)
       props.onProjectAdopted(result.project)
     } catch (error: any) { setActionError(readableError(error)) }
@@ -255,6 +259,7 @@ export default function VideoLane(props: Props) {
   async function reattachAudio() {
     setBusy(true); setActionError('')
     try {
+      if (props.onFlushSave && !(await props.onFlushSave())) return
       const result = await api.reattachVideoAudio(props.project.id)
       props.onProjectAdopted(result.project)
     } catch (error: any) { setActionError(readableError(error)) }

@@ -170,40 +170,36 @@ def import_svp(path: Path, title: str | None = None) -> Project:
 
     meters = _array(time_obj.get("meter"), "time.meter")
     if meters:
-        first_m = _mapping(meters[0], "meter[0]")
-        project.time_signature = TimeSignature(
-            numerator=max(1, _int(first_m.get("numerator", 4), "meter numerator")),
-            denominator=max(1, _int(first_m.get("denominator", 4), "meter denominator")),
-        )
-        sig_pts: list[TimeSignaturePoint] = []
-        for item in meters[1:]:
+        sigs_by_bar: dict[int, tuple[int, int]] = {}
+        for item in meters:
             m = _mapping(item, "meter")
-            bar = _int(m.get("index", 0), "meter index")
-            if bar > 0:
-                sig_pts.append(
-                    TimeSignaturePoint(
-                        bar=bar,
-                        numerator=max(1, _int(m.get("numerator", 4), "meter numerator")),
-                        denominator=max(1, _int(m.get("denominator", 4), "meter denominator")),
-                    )
-                )
-        project.signature_map = sig_pts
+            bar = max(0, _int(m.get("index", 0), "meter index"))
+            num = max(1, _int(m.get("numerator", 4), "meter numerator"))
+            den = max(1, _int(m.get("denominator", 4), "meter denominator"))
+            sigs_by_bar[bar] = (num, den)
+        if 0 in sigs_by_bar:
+            num0, den0 = sigs_by_bar[0]
+            project.time_signature = TimeSignature(numerator=num0, denominator=den0)
+        project.signature_map = [
+            TimeSignaturePoint(bar=bar, numerator=value[0], denominator=value[1])
+            for bar, value in sorted(sigs_by_bar.items())
+            if bar > 0
+        ]
 
     tempos = _array(time_obj.get("tempo"), "time.tempo")
     if tempos:
-        tempo_pts: list[TempoPoint] = []
+        tempos_by_tick: dict[int, float] = {}
         for item in tempos:
             t_item = _mapping(item, "tempo")
-            tempo_pts.append(
-                TempoPoint(
-                    ticks=max(0, _ticks_from_blicks(_float(t_item.get("position", 0), "tempo position"))),
-                    bpm=_clamp(_float(t_item.get("bpm", 120.0), "tempo bpm"), 1.0, 360.0),
-                    curve="step",
-                )
-            )
-        tempo_pts.sort(key=lambda pt: pt.ticks)
-        project.tempo_map = tempo_pts
-        project.bpm = tempo_pts[0].bpm
+            ticks = max(0, _ticks_from_blicks(_float(t_item.get("position", 0), "tempo position")))
+            bpm = _clamp(_float(t_item.get("bpm", 120.0), "tempo bpm"), 1.0, 360.0)
+            tempos_by_tick[ticks] = bpm
+        if tempos_by_tick:
+            ordered_tempos = sorted(tempos_by_tick.items())
+            if ordered_tempos[0][0] != 0:
+                ordered_tempos.insert(0, (0, 120.0))
+            project.tempo_map = [TempoPoint(ticks=tick, bpm=bpm, curve="step") for tick, bpm in ordered_tempos]
+            project.bpm = project.tempo_map[0].bpm
 
     library_groups: dict[str, dict[str, Any]] = {}
     for g in _array(raw.get("library"), "library"):

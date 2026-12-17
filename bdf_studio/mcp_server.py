@@ -108,11 +108,9 @@ from bdf_studio.core.midi_clips import (
 )
 from bdf_studio.core.mixed_file_imports import place_imported_mixed_file_batch
 from bdf_studio.core.models import (
-    Note,
     RenderMode,
     Track,
     TrackType,
-    effective_note_language,
     new_id,
     set_project_master_volume,
     set_project_room_size,
@@ -144,7 +142,6 @@ from bdf_studio.core.partial_clips import (
 )
 from bdf_studio.core.partial_clips import split_clip_time_range as split_clip_time_range_operation
 from bdf_studio.core.payload_validation import coerce_vocal_paste_notes
-from bdf_studio.core.phonemes import ensure_note_phonemes
 from bdf_studio.core.pitch import transpose_notes_preserve_intervals
 from bdf_studio.core.platform_utils import configure_utf8_stdio, env_get
 from bdf_studio.core.playback_loop import patch_playback_loop
@@ -178,7 +175,6 @@ from bdf_studio.core.speech_storyboard import (
     save_speech_storyboard_rows,
 )
 from bdf_studio.core.templates import LocalTemplateLibrary
-from bdf_studio.core.timing import validate_absolute_beat_anchor
 from bdf_studio.core.unison import (
     add_unison_voice,
     apply_unison_preset,
@@ -1576,10 +1572,11 @@ def add_note(project_id: str, track_id: str, start_ticks: int, duration_ticks: i
     store_obj = _store()
     with _project_mutation_lock(project_id):
         project = store_obj.get(project_id)
-        track = project.track(track_id)
-        note = track.add_note(Note(start_ticks=start_ticks, duration_ticks=duration_ticks, pitch=pitch, lyric=lyric, velocity=velocity))
-        ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
-        validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
+        note = editing.add_notes(
+            project,
+            track_id,
+            [{"start_ticks": start_ticks, "duration_ticks": duration_ticks, "pitch": pitch, "lyric": lyric, "velocity": velocity}],
+        )[0]
         store_obj.save(project)
     notify_web(project)
     return dumps(note.model_dump(mode="json"))

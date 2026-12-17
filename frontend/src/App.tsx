@@ -841,6 +841,7 @@ function playbackAudioSnapshot(project: Project, addLayerAudition: AddLayerAudit
       }
       : null,
     time_signature: project.time_signature,
+    signature_map: project.signature_map || [],
     tempo_map: project.tempo_map,
     master_effects: project.master_effects || [],
     room_size: project.room_size || 'studio_8',
@@ -1503,6 +1504,9 @@ export default function App() {
   const lastDirectEdit = useRef<{ key: string; time: number }>({ key: '', time: 0 })
   const locallyDeletingProjectId = useRef<string | null>(null)
   const saveTimer = useRef<number | null>(null)
+  const activeProjectEpochRef = useRef(0)
+  const stopPlaybackAudioRef = useRef<() => void>(() => {})
+  const flushPendingSaveRef = useRef<(() => Promise<boolean>) | null>(null)
   const playback = useRef<PlaybackState>({ startMs: 0, startTicks: 0, startContextTime: 0, raf: 0, sources: [], transitionGains: [], routingDelayNodes: [], maxRoutingDelaySeconds: 0, starting: false, generation: 0, analysers: {}, loudness: emptyLoudnessReading() })
   const resetLoudness = useCallback(() => {
     const loudnessNode = playback.current.loudnessNode
@@ -1645,6 +1649,8 @@ export default function App() {
       return false
     }
     const version = ++saveVersion.current
+    const projectEpoch = activeProjectEpochRef.current
+    const isSameActiveProject = () => activeProjectEpochRef.current === projectEpoch && projectRef.current?.id === next.id
     saveStateRef.current = 'saving'
     saveErrorRef.current = ''
     setSaveState('saving')
@@ -1658,6 +1664,7 @@ export default function App() {
         if (!options?.forceOverwrite && serverUpdatedAtRef.current > 0) {
           const serverLatest = await api.getProject(toSave.id)
           if (serverLatest && serverLatest.id === toSave.id && Number(serverLatest.updated_at || 0) > serverUpdatedAtRef.current + 1e-6) {
+            if (!isSameActiveProject()) return { savedProject: serverLatest, seqAtExec }
             const { merged, conflicts } = mergeCrossWindowProjects(serverBaseProjectRef.current, toSave, serverLatest)
             if (conflicts.length > 0) {
               const conflict = { projectId: serverLatest.id, incoming: serverLatest, conflicts }
@@ -1667,13 +1674,14 @@ export default function App() {
             }
             recordServerSnapshot(serverLatest)
             toSave = merged
-            if (projectRef.current?.id === merged.id && localDirtySeqRef.current === seqAtExec) {
+            if (isSameActiveProject() && localDirtySeqRef.current === seqAtExec) {
               setProjectRef(clone(merged))
             }
           }
         }
         pendingSseProjectRef.current = null
         const savedProject = await api.saveProject(toSave)
+        if (!isSameActiveProject()) return { savedProject, seqAtExec }
         recordServerSnapshot(savedProject)
         rememberUndoSignature(savedProject)
         const activeAfterSave = projectRef.current
@@ -1707,7 +1715,7 @@ export default function App() {
       const { savedProject, seqAtExec } = await request
       void savedProject
       void seqAtExec
-      if (saveVersion.current === version) {
+      if (saveVersion.current === version && isSameActiveProject()) {
         saveStateRef.current = 'saved'
         saveErrorRef.current = ''
         setSaveState('saved')
@@ -1715,7 +1723,7 @@ export default function App() {
       }
       return true
     } catch (e: any) {
-      if (saveVersion.current === version) {
+      if (saveVersion.current === version && isSameActiveProject()) {
         const raw = e?.message || String(e)
         const readable = raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
         saveStateRef.current = 'error'
@@ -1754,6 +1762,7 @@ export default function App() {
     }
     return saveStateRef.current !== 'error'
   }, [saveProjectNow])
+  flushPendingSaveRef.current = flushPendingSave
 
   const desktopHasUnsavedChanges = useCallback(() => {
     return (
@@ -1964,9 +1973,10 @@ export default function App() {
         setCrossWindowConflict(conflict)
         return
       }
+      const previousServerBase = serverBaseProjectRef.current
       recordServerSnapshot(incoming)
-      if (transactionBase.current && transactionBase.current.id === incoming.id) {
-        const baseMerge = mergeCrossWindowProjects(serverBaseProjectRef.current, transactionBase.current, incoming)
+      if (transactionBase.current && transactionBase.current.id === incoming.id && previousServerBase) {
+        const baseMerge = mergeCrossWindowProjects(previousServerBase, transactionBase.current, incoming)
         if (!baseMerge.conflicts.length) transactionBase.current = baseMerge.merged
       }
       if (newlyCreatedJobClipKeys.size && currentProject) {
@@ -2563,27 +2573,35 @@ export default function App() {
     setSourceClipId(clipId)
   }, [])
 
+  const stopPlaybackForProjectSwitch = useCallback(() => {
+    if (playbackRecoveryTimer.current !== null) {
+      window.clearTimeout(playbackRecoveryTimer.current)
+      playbackRecoveryTimer.current = null
+    }
+    playbackRecoveryInFlight.current = false
+    playbackRecoveryGeneration.current += 1
+    playback.current.startToken = undefined
+    playback.current.starting = false
+    setPlaying(false)
+    stopPlaybackAudioRef.current()
+    cancelAnimationFrame(playback.current.raf)
+    setError(current => (current.startsWith('Audio output') || current.startsWith('音频输出')) ? '' : current)
+  }, [])
+
   const openProject = useCallback(async (projectId: string) => {
     try {
-      playback.current.sources.forEach(source => { try { source.stop() } catch {} })
-      playback.current.sources = []
-      playback.current.transitionGains = []
-      cancelAnimationFrame(playback.current.raf)
-      if (playbackRecoveryTimer.current !== null) {
-        window.clearTimeout(playbackRecoveryTimer.current)
-        playbackRecoveryTimer.current = null
+      stopPlaybackForProjectSwitch()
+      if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
+        try { await flushPendingSaveRef.current() } catch {}
       }
-      playbackRecoveryInFlight.current = false
-      playbackRecoveryGeneration.current += 1
-      setError(current => (current.startsWith('Audio output') || current.startsWith('音频输出')) ? '' : current)
-      setPlaying(false)
+      if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+      transactionBase.current = null
+      activeProjectEpochRef.current += 1
+      saveVersion.current += 1
       setPlayheadTicks(0)
       setClipEditorAnchorTicks(0)
       setSourceAudio('')
       setSourceClipId(undefined)
-      if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-      transactionBase.current = null
-      saveVersion.current += 1
       const next = await api.getProject(projectId)
       setProjectRef(next)
       markCleanServerSnapshot(next)
@@ -2591,12 +2609,17 @@ export default function App() {
       setSelectedTrackId(next.tracks[0]?.id)
       setPast([]); setFuture([])
     } catch (e: any) { setError(e.message || String(e)) }
-  }, [setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+  }, [stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const activateNewProject = useCallback(async (loader: () => Promise<Project>): Promise<Project | null> => {
     try {
+      stopPlaybackForProjectSwitch()
+      if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
+        try { await flushPendingSaveRef.current() } catch {}
+      }
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
+      activeProjectEpochRef.current += 1
       saveVersion.current += 1
       const next = await loader()
       const list = await api.listProjects()
@@ -2605,20 +2628,13 @@ export default function App() {
       markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
-      if (playbackRecoveryTimer.current !== null) {
-        window.clearTimeout(playbackRecoveryTimer.current)
-        playbackRecoveryTimer.current = null
-      }
-      playbackRecoveryInFlight.current = false
-      playbackRecoveryGeneration.current += 1
-      setError(current => (current.startsWith('Audio output') || current.startsWith('音频输出')) ? '' : current)
       setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
       setSourceAudio('')
       setSourceClipId(undefined)
       locallyDeletingProjectId.current = null
       return next
     } catch (e: any) { setError(e.message || String(e)); locallyDeletingProjectId.current = null; return null }
-  }, [setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+  }, [stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const createNewProject = useCallback(
     () => activateNewProject(() => api.createProject('Untitled BDF Studio Project')),
@@ -2686,8 +2702,13 @@ export default function App() {
     const sourceId = projectId || projectRef.current?.id
     if (!sourceId) return
     try {
+      stopPlaybackForProjectSwitch()
+      if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
+        try { await flushPendingSaveRef.current() } catch {}
+      }
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
+      activeProjectEpochRef.current += 1
       saveVersion.current += 1
       const next = await api.duplicateProject(sourceId)
       setProjectList(await api.listProjects())
@@ -2695,14 +2716,21 @@ export default function App() {
       markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
+      setPlayheadTicks(0); setClipEditorAnchorTicks(0)
+      setSourceAudio(''); setSourceClipId(undefined)
       setPast([]); setFuture([])
     } catch (e: any) { setError(e.message || String(e)) }
-  }, [setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+  }, [stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const instantiateTemplateById = useCallback(async (templateId: string) => {
     try {
+      stopPlaybackForProjectSwitch()
+      if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
+        try { await flushPendingSaveRef.current() } catch {}
+      }
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
+      activeProjectEpochRef.current += 1
       saveVersion.current += 1
       const next = await api.instantiateTemplate(templateId)
       setProjectList(await api.listProjects())
@@ -2714,7 +2742,7 @@ export default function App() {
       setSourceAudio('')
       setSourceClipId(undefined)
     } catch (e: any) { setError(e.message || String(e)) }
-  }, [setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+  }, [stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const deleteProjectById = useCallback(async (projectId?: string) => {
     const current = projectRef.current
@@ -2723,7 +2751,14 @@ export default function App() {
     const targetTitle = targetId === current?.id ? current.title : (projectList.find(item => item.id === targetId)?.title || targetId)
     if (!window.confirm(tr('Delete project “{title}”? This cannot be undone.', { title: targetTitle }))) return
     try {
-      if (targetId === current?.id) locallyDeletingProjectId.current = targetId
+      if (targetId === current?.id) {
+        stopPlaybackForProjectSwitch()
+        if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+        transactionBase.current = null
+        activeProjectEpochRef.current += 1
+        saveVersion.current += 1
+        locallyDeletingProjectId.current = targetId
+      }
       await api.deleteProject(targetId)
       let list = await api.listProjects()
       if (targetId !== current?.id) {
@@ -2732,7 +2767,6 @@ export default function App() {
       }
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
-      saveVersion.current += 1
       let next: Project
       const loadable = list.filter(item => !item.corrupt && item.openable !== false)
       if (loadable.length) next = await api.getProject(loadable[0].id)
@@ -2746,8 +2780,9 @@ export default function App() {
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
       setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
+      setSourceAudio(''); setSourceClipId(undefined)
     } catch (e: any) { setError(e.message || String(e)) }
-  }, [projectList, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+  }, [projectList, stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const setArrangementLoop = useCallback((range: { start: number; end: number } | null) => {
     if (range && range.end > range.start) {
@@ -3564,13 +3599,31 @@ export default function App() {
         const nowTicks = ctx.currentTime < item.startContextTime
           ? item.startTicks
           : secondsToTicks(item.project, transportStartSeconds + elapsed)
-        const initialUnit = beatUnitTicks(item.project, nowTicks)
-        let tick = Math.max(0, Math.floor(nowTicks / initialUnit) * initialUnit)
-        if (tick < nowTicks - 1) tick += initialUnit
+        let bar = Math.max(0, barForTick(item.project, nowTicks))
+        let barStart = ticksForBar(item.project, bar)
+        let nextBarStart = ticksForBar(item.project, bar + 1)
+        const initialUnit = beatUnitTicks(item.project, barStart)
+        let tick = barStart + Math.max(0, Math.floor((nowTicks - barStart) / initialUnit)) * initialUnit
+        if (tick < nowTicks - 1) {
+          tick += initialUnit
+          if (tick >= nextBarStart - 0.5 && nextBarStart > barStart) {
+            bar += 1
+            barStart = nextBarStart
+            nextBarStart = ticksForBar(item.project, bar + 1)
+            tick = barStart
+          }
+        }
         for (let count = 0; count < 96; count++) {
-          const unit = beatUnitTicks(item.project, tick)
           const clickTick = tick
+          const clickBarStart = barStart
+          const unit = beatUnitTicks(item.project, barStart)
           tick += unit
+          if (tick >= nextBarStart - 0.5 && nextBarStart > barStart) {
+            bar += 1
+            barStart = nextBarStart
+            nextBarStart = ticksForBar(item.project, bar + 1)
+            tick = barStart
+          }
           const at = item.startContextTime + ticksToSeconds(item.project, clickTick) - transportStartSeconds
           if (item.endContextTime !== undefined && at >= item.endContextTime - 0.0005) break
           if (at > horizon) break
@@ -3578,7 +3631,7 @@ export default function App() {
           item.scheduled.add(clickTick)
           const osc = ctx.createOscillator()
           const gain = ctx.createGain()
-          const downbeat = ticksForBar(item.project, barForTick(item.project, clickTick)) === clickTick
+          const downbeat = Math.abs(clickTick - clickBarStart) < 0.5
           osc.frequency.value = downbeat ? 1760 : 1175
           gain.gain.setValueAtTime(0.0001, at)
           gain.gain.exponentialRampToValueAtTime(downbeat ? 0.22 : 0.14, at + 0.003)
@@ -3718,6 +3771,7 @@ export default function App() {
     // Keep the context alive: decoder and node creation are reused across transport starts.
     playback.current.ctx = undefined
   }, [clearMetronome, discardPendingLoopGraph])
+  stopPlaybackAudioRef.current = stopPlaybackAudio
 
   const invalidatePlaybackOutput = useCallback(() => {
     playback.current.loudnessNode = undefined
@@ -5468,16 +5522,24 @@ export default function App() {
   async function handleImportAudio(file: File | DesktopLocalFile) {
     setImportingAudio(true)
     try {
+      stopPlaybackForProjectSwitch()
+      if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
+        try { await flushPendingSaveRef.current() } catch {}
+      }
       const imported = isDesktopLocalImport(file)
         ? await api.importDesktopProject({ kind: 'audio', path: file.path }, desktopSessionToken())
         : await importAudio(file)
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
+      activeProjectEpochRef.current += 1
       saveVersion.current += 1
       setProjectList(await api.listProjects())
       setProjectRef(imported)
       markCleanServerSnapshot(imported)
+      applyLoopFromProject(imported)
       setSelectedTrackId(imported.tracks[0]?.id)
+      setPlayheadTicks(0); setClipEditorAnchorTicks(0)
+      setSourceAudio(''); setSourceClipId(undefined)
       setPast([])
       setFuture([])
     } catch (e: any) { setError(e.message || String(e)) }
@@ -5486,14 +5548,22 @@ export default function App() {
 
   async function handleImportedProject(promise: Promise<Project>) {
     try {
+      stopPlaybackForProjectSwitch()
+      if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
+        try { await flushPendingSaveRef.current() } catch {}
+      }
       const imported = await promise
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
+      activeProjectEpochRef.current += 1
       saveVersion.current += 1
       setProjectList(await api.listProjects())
       setProjectRef(imported)
       markCleanServerSnapshot(imported)
+      applyLoopFromProject(imported)
       setSelectedTrackId(imported.tracks[0]?.id)
+      setPlayheadTicks(0); setClipEditorAnchorTicks(0)
+      setSourceAudio(''); setSourceClipId(undefined)
       setPast([])
       setFuture([])
     } catch (e: any) { setError(e.message || String(e)) }
@@ -5739,6 +5809,7 @@ export default function App() {
             onInputMonitorToggle={toggleInputMonitor}
             onPopOut={() => void handlePopOutWindow('mixer')}
             onProjectAdopted={adoptServerProject}
+            layoutSyncKey={`${globalTracksVisible}:${project.chord_track?.visible !== false}:${project.video_track?.visible === true}:${Boolean(project.video_track?.clip)}`}
           />
         )}
         <main className={`center-workspace ${contextualClipEditorVisible ? '' : 'editor-collapsed'} ${audioEditorOpen ? 'audio-editor-open' : ''}`}>
@@ -5784,6 +5855,7 @@ export default function App() {
                   updateProject={updateProject}
                   onOpenMonitor={() => setVideoMonitorOpen(true)}
                   onProjectAdopted={adoptServerProject}
+                  onFlushSave={flushPendingSave}
                 />
               )}
             </>

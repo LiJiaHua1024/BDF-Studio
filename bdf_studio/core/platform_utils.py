@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 import time
 import uuid
@@ -14,6 +15,14 @@ from pathlib import Path
 def is_windows() -> bool:
     """Return True when running on Windows (helper for clean cross-platform testing)."""
     return os.name == "nt"
+
+
+def subprocess_no_window_kwargs() -> dict[str, int]:
+    """Suppress transient Windows console windows for background helper subprocesses."""
+    if not is_windows():
+        return {}
+    flag = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return {"creationflags": flag} if flag else {}
 
 
 def env_get(name: str, default: str | None = None) -> str | None:

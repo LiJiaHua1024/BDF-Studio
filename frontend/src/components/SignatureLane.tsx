@@ -56,6 +56,7 @@ export default function SignatureLane(props: Props) {
   const laneRef = useRef<HTMLDivElement | null>(null)
   const laneHoverRef = useRef(false)
   const signatureScopeActiveRef = useRef(false)
+  const hoveringArrangementBodyRef = useRef(false)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const wrapSizeRef = useRef({ width: 0, height: 0 })
   const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
@@ -235,24 +236,51 @@ export default function SignatureLane(props: Props) {
 
   useEffect(() => {
     signatureScopeActiveRef.current = false
+    hoveringArrangementBodyRef.current = false
     setSelectedBar(null)
   }, [props.project.id])
 
   useEffect(() => {
     const onOutsidePointerDown = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null
-      if (target && laneRef.current?.contains(target)) return
+      if (target && laneRef.current?.contains(target)) {
+        hoveringArrangementBodyRef.current = false
+        return
+      }
       const arrangement = target?.closest?.('.arrangement-view') as HTMLElement | null
       if (arrangement) {
         const rect = arrangement.getBoundingClientRect()
-        if (event.clientY - rect.top < 24) return
+        if (event.clientY - rect.top < 24) {
+          hoveringArrangementBodyRef.current = false
+          return
+        }
       }
       signatureScopeActiveRef.current = false
+      hoveringArrangementBodyRef.current = false
       setSelectedBar(null)
     }
     window.addEventListener('pointerdown', onOutsidePointerDown)
     return () => window.removeEventListener('pointerdown', onOutsidePointerDown)
   }, [])
+
+  useEffect(() => {
+    if (selectedBar === null) {
+      hoveringArrangementBodyRef.current = false
+      return
+    }
+    const onPointerMove = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null
+      const arrangement = target?.closest?.('.arrangement-view') as HTMLElement | null
+      if (!arrangement) {
+        hoveringArrangementBodyRef.current = false
+        return
+      }
+      const rect = arrangement.getBoundingClientRect()
+      hoveringArrangementBodyRef.current = event.clientY - rect.top >= 24
+    }
+    window.addEventListener('pointermove', onPointerMove, { passive: true })
+    return () => window.removeEventListener('pointermove', onPointerMove)
+  }, [selectedBar])
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -262,10 +290,10 @@ export default function SignatureLane(props: Props) {
       if (!laneHoverRef.current && !focusedInsideLane && !signatureScopeActiveRef.current) return
       const hoveringOtherPanel = Boolean(
         document.querySelector(
-          '.piano-roll:hover, .general-midi-editor:hover, .automation-lane:hover, .tempo-lane:hover, .chord-lane:hover, .track-list:hover, .mixer-panel:hover',
+          '.piano-roll-shell:hover, .general-midi-editor:hover, .automation-panel:hover, .tempo-lane:hover, .chord-lane:hover, .video-lane:hover, .track-list:hover, .mixer-panel:hover',
         ),
       )
-      if (hoveringOtherPanel && !focusedInsideLane) return
+      if ((hoveringOtherPanel || hoveringArrangementBodyRef.current) && !focusedInsideLane) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (selectedBar === null) return
@@ -381,7 +409,7 @@ export default function SignatureLane(props: Props) {
     <div
       ref={laneRef}
       className="signature-lane"
-      onPointerEnter={() => { laneHoverRef.current = true }}
+      onPointerEnter={() => { laneHoverRef.current = true; hoveringArrangementBodyRef.current = false }}
       onPointerLeave={() => { laneHoverRef.current = false }}
     >
       <canvas

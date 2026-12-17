@@ -15,7 +15,7 @@ import numpy as np
 from bdf_studio.core.audio import read_audio, resample_linear
 from bdf_studio.core.models import Note, PitchPoint, Project, Track
 from bdf_studio.core.pitch import correct_octave_errors, hz_to_midi
-from bdf_studio.core.platform_utils import env_get, is_windows
+from bdf_studio.core.platform_utils import env_get, is_windows, subprocess_no_window_kwargs
 
 
 def pitch_points_from_midi(
@@ -297,7 +297,7 @@ def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> tuple[li
             "--output",
             str(payload_path),
         ]
-        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, **subprocess_no_window_kwargs())
         if proc.returncode != 0 or not payload_path.exists():
             detail = (proc.stderr or proc.stdout or "transcription worker exited without output").strip()[-1000:]
             raise RuntimeError(f"isolated lyric transcription failed: {detail}")

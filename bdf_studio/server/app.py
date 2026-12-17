@@ -6185,9 +6185,7 @@ async def import_mixed_arrangement_files_endpoint(
                 raise ValueError("mixed arrangement import supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata and .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif/.ape files")
             if not any(suffix in score_suffixes for suffix in suffixes) or not any(suffix in audio_suffixes for suffix in suffixes):
                 raise ValueError("mixed arrangement import requires at least one supported score file and one supported audio file")
-            parsed_items: list[tuple[str, Any, str] | None] = []
-            audio_sources: list[tuple[Path, str]] = []
-            audio_positions: list[int] = []
+            staged_files: list[tuple[int, Path, str, str]] = []
             max_score_bytes = _max_upload_bytes("score")
             remaining_media_bytes = _max_upload_bytes("media")
             for index, (upload, filename, suffix) in enumerate(zip(files, names, suffixes, strict=False)):
@@ -6197,18 +6195,30 @@ async def import_mixed_arrangement_files_endpoint(
                 remaining_media_bytes -= temp_path.stat().st_size
                 if remaining_media_bytes <= 0 and index + 1 < len(files):
                     raise HTTPException(413, "uploaded arrangement files exceed total size limit")
-                if suffix in score_suffixes:
-                    parsed_items.append(("score", parse_arrangement_score_file(temp_path, filename, split_polyphony), filename))
-                else:
-                    safe = validate_audio_import_filename(filename)
-                    audio_sources.append((temp_path, safe))
-                    audio_positions.append(index)
-                    parsed_items.append(None)
-            copied = copy_audio_imports_to_uploads(audio_sources, UPLOADS)
-            for position, audio_item in zip(audio_positions, copied, strict=False):
-                parsed_items[position] = ("audio", audio_item, audio_item[1])
-            items = [item for item in parsed_items if item is not None]
-            result = place_imported_mixed_file_batch(project, items, start_ticks)
+                staged_files.append((index, temp_path, filename, suffix))
+
+            def _apply_mixed_import():
+                nonlocal copied
+                parsed_items: list[tuple[str, Any, str] | None] = []
+                audio_sources: list[tuple[Path, str]] = []
+                audio_positions: list[int] = []
+                for index, temp_path, filename, suffix in staged_files:
+                    if suffix in score_suffixes:
+                        parsed_items.append(("score", parse_arrangement_score_file(temp_path, filename, split_polyphony), filename))
+                    else:
+                        safe = validate_audio_import_filename(filename)
+                        audio_sources.append((temp_path, safe))
+                        audio_positions.append(index)
+                        parsed_items.append(None)
+                copied = copy_audio_imports_to_uploads(audio_sources, UPLOADS)
+                for position, audio_item in zip(audio_positions, copied, strict=False):
+                    parsed_items[position] = ("audio", audio_item, audio_item[1])
+                items = [item for item in parsed_items if item is not None]
+                result = place_imported_mixed_file_batch(project, items, start_ticks)
+                store.save(project)
+                return result
+
+            result = await asyncio.to_thread(_apply_mixed_import)
         except HTTPException:
             for destination, _ in copied:
                 destination.unlink(missing_ok=True)
@@ -6221,7 +6231,6 @@ async def import_mixed_arrangement_files_endpoint(
         for temp_path, _ in temporary:
             temp_path.unlink(missing_ok=True)
 
-    store.save(project)
     publish_project(project)
     for destination, _ in copied:
         publish_media_library("created", media_entry(destination))
@@ -6264,8 +6273,15 @@ async def import_audio_files_endpoint(
             remaining_bytes -= temp_path.stat().st_size
             if remaining_bytes <= 0 and index + 1 < len(files):
                 raise HTTPException(413, "uploaded audio files exceed total size limit")
-        copied = copy_audio_imports_to_uploads(temporary, UPLOADS)
-        result = place_imported_audio_file_batch(project, copied, track_id or None, start_ticks)
+
+        def _apply_audio_batch_import():
+            nonlocal copied
+            copied = copy_audio_imports_to_uploads(temporary, UPLOADS)
+            result = place_imported_audio_file_batch(project, copied, track_id or None, start_ticks)
+            store.save(project)
+            return result
+
+        result = await asyncio.to_thread(_apply_audio_batch_import)
     except HTTPException:
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
@@ -6282,7 +6298,6 @@ async def import_audio_files_endpoint(
         for temp_path, _ in temporary:
             temp_path.unlink(missing_ok=True)
 
-    store.save(project)
     publish_project(project)
     for destination, _ in copied:
         publish_media_library("created", media_entry(destination))
@@ -6310,15 +6325,33 @@ async def import_audio_clip(project_id: str, file: Annotated[UploadFile, File(..
     destination = UPLOADS / f"{new_id('clip')}_{safe}"
     await _stream_upload_to_path(file, destination, _max_upload_bytes("media"))
     try:
-        info = probe_audio_file(destination)
-        if not track_id:
-            track = project.add_track(Track(name=f"Audio — {Path(safe).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
-        duration_ticks = project.seconds_to_ticks_from(max(0, start_ticks), float(info["duration_seconds"]))
-        clip = AudioClip(path=str(destination), start_ticks=max(0, start_ticks), duration_ticks=duration_ticks, label=Path(safe).stem)
-        auto_analyze_long_clip_tempo(project, clip)
-        track.clips.append(clip)
-        track.clips.sort(key=lambda item: item.start_ticks)
-        store.save(project)
+        def _apply_clip_import():
+            info = probe_audio_file(destination)
+            clamped_start = max(0, start_ticks)
+            initial_duration_ticks = project.seconds_to_ticks_from(clamped_start, float(info["duration_seconds"]))
+            analyzed_clip = AudioClip(path=str(destination), start_ticks=clamped_start, duration_ticks=initial_duration_ticks, label=Path(safe).stem)
+            auto_analyze_long_clip_tempo(project, analyzed_clip)
+            with store_project_mutation_lock(store, project_id):
+                latest = get_project(project_id)
+                if track_id:
+                    try:
+                        target_track = latest.track(track_id)
+                    except KeyError as exc:
+                        raise HTTPException(404, str(exc)) from exc
+                    if target_track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
+                        raise HTTPException(422, "imported audio clips can only be placed on audio/accompaniment tracks; select an audio/accompaniment track or omit track_id")
+                else:
+                    target_track = latest.add_track(Track(name=f"Audio — {Path(safe).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
+                analyzed_clip.duration_ticks = latest.seconds_to_ticks_from(clamped_start, float(info["duration_seconds"]))
+                target_track.clips.append(analyzed_clip)
+                target_track.clips.sort(key=lambda item: item.start_ticks)
+                store.save(latest)
+                return latest, target_track, analyzed_clip
+
+        project, track, clip = await asyncio.to_thread(_apply_clip_import)
+    except HTTPException:
+        destination.unlink(missing_ok=True)
+        raise
     except ValueError as exc:
         destination.unlink(missing_ok=True)
         raise HTTPException(422, str(exc)) from exc
@@ -6402,7 +6435,7 @@ async def import_ufdata_file(file: Annotated[UploadFile, File(...)]):
         store.save(project)
         publish_project(project)
         return project.model_dump(mode="json")
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:
         tmp_path.unlink(missing_ok=True)

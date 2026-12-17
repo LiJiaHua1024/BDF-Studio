@@ -235,34 +235,36 @@ def import_ustx(path: Path, title: str | None = None) -> Project:
     project = Project(title=title or str(raw.get("name") or path.stem), ppq=480)
     tempos = _array(raw.get("tempos"), "tempos")
     if tempos:
-        tempo_points = []
+        tempos_by_tick: dict[int, float] = {}
         for item in tempos:
             item = _mapping(item, "tempo")
-            tempo_points.append(TempoPoint(
-                ticks=_integer(item.get("position", 0), "tempo position"),
-                bpm=_floating(item.get("bpm", 120.0), "tempo bpm"),
-                curve="step",
-            ))
-        project.tempo_map = tempo_points
-        project.bpm = project.tempo_map[0].bpm
+            ticks = max(0, _integer(item.get("position", 0), "tempo position"))
+            bpm = _floating(item.get("bpm", 120.0), "tempo bpm")
+            tempos_by_tick[ticks] = bpm
+        if tempos_by_tick:
+            ordered_tempos = sorted(tempos_by_tick.items())
+            if ordered_tempos[0][0] != 0:
+                fallback_bpm = _floating(raw.get("bpm", 120.0), "bpm") if raw.get("bpm") is not None else 120.0
+                ordered_tempos.insert(0, (0, fallback_bpm))
+            project.tempo_map = [TempoPoint(ticks=tick, bpm=bpm, curve="step") for tick, bpm in ordered_tempos]
+            project.bpm = project.tempo_map[0].bpm
     signatures = _array(raw.get("time_signatures"), "time signatures")
     if signatures:
-        first = _mapping(signatures[0], "time signature")
-        project.time_signature = TimeSignature(
-            numerator=_integer(first.get("beat_per_bar", 4), "time signature beats"),
-            denominator=_integer(first.get("beat_unit", 4), "time signature unit"),
-        )
-        signature_points = []
-        for item in signatures[1:]:
+        sigs_by_bar: dict[int, tuple[int, int]] = {}
+        for item in signatures:
             item = _mapping(item, "time signature")
-            bar = _integer(item.get("bar_position", 0), "time signature bar")
-            if bar > 0:
-                signature_points.append(TimeSignaturePoint(
-                    bar=max(1, bar),
-                    numerator=_integer(item.get("beat_per_bar", 4), "time signature beats"),
-                    denominator=_integer(item.get("beat_unit", 4), "time signature unit"),
-                ))
-        project.signature_map = signature_points
+            bar = max(0, _integer(item.get("bar_position", 0), "time signature bar"))
+            num = _integer(item.get("beat_per_bar", 4), "time signature beats")
+            den = _integer(item.get("beat_unit", 4), "time signature unit")
+            sigs_by_bar[bar] = (num, den)
+        if 0 in sigs_by_bar:
+            num0, den0 = sigs_by_bar[0]
+            project.time_signature = TimeSignature(numerator=num0, denominator=den0)
+        project.signature_map = [
+            TimeSignaturePoint(bar=bar, numerator=value[0], denominator=value[1])
+            for bar, value in sorted(sigs_by_bar.items())
+            if bar > 0
+        ]
 
     voice_parts_by_track: dict[int, list[dict]] = {}
     for part in _array(raw.get("voice_parts"), "voice parts"):

@@ -704,8 +704,8 @@ function AutomationLane(props: Props) {
           const first = phonemes[0]
           if (!first) return
           const fixedEnd = first.start_ms + first.duration_ms
-          const lower = first.is_vowel && !isDiffSingerTrack ? 0 : -120
-          const upper = isDiffSingerTrack ? fixedEnd - minimum : first.is_vowel ? 0 : Math.min(-40, fixedEnd - minimum)
+          const lower = first.is_vowel && !isDiffSingerTrack ? 0 : !isDiffSingerTrack ? -90 : -120
+          const upper = isDiffSingerTrack ? fixedEnd - minimum : first.is_vowel ? 0 : Math.max(-90, Math.min(-40, fixedEnd - minimum))
           const start = Math.max(lower, Math.min(upper, phonemeDrag.originalBoundary + deltaMs))
           first.start_ms = start
           first.duration_ms = fixedEnd - start

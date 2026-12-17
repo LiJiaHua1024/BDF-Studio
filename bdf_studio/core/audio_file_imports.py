@@ -21,6 +21,7 @@ from bdf_studio.core.platform_utils import (
     atomic_replace,
     exclusive_file_lock,
     sanitize_filename_component,
+    subprocess_no_window_kwargs,
 )
 
 AUDIO_DRAG_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
@@ -69,6 +70,7 @@ def probe_audio_file(path: Path, decode_exact: bool = True) -> dict[str, Any]:
             errors="replace",
             timeout=15,
             check=False,
+            **subprocess_no_window_kwargs(),
         )
         if completed.returncode != 0:
             raise ValueError((completed.stderr or "ffprobe failed").strip())
@@ -96,6 +98,7 @@ def probe_audio_file(path: Path, decode_exact: bool = True) -> dict[str, Any]:
             ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-vn", "-map", "0:a:0", "-f", "s16le", "-acodec", "pcm_s16le", "-ac", str(channels), "-"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            **subprocess_no_window_kwargs(),
         )
         pcm_bytes = 0
         stderr_chunks: list[bytes] = []
@@ -201,6 +204,7 @@ def decoded_audio_cache(path: Path, cache_root: Path) -> Path:
                 errors="replace",
                 timeout=120,
                 check=False,
+                **subprocess_no_window_kwargs(),
             )
             if completed.returncode != 0 or not temporary.exists() or temporary.stat().st_size <= 44:
                 raise ValueError((completed.stderr or "ffmpeg could not decode audio").strip())

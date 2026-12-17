@@ -34,6 +34,7 @@ from bdf_studio.core.platform_utils import (
     atomic_replace,
     env_get,
     strip_windows_verbatim_prefix,
+    subprocess_no_window_kwargs,
     utf8_subprocess_env,
 )
 from bdf_studio.core.timing import validate_absolute_beat_anchor
@@ -98,6 +99,7 @@ def _repo_revision(repo: Path) -> str:
             errors="replace",
             timeout=3,
             check=False,
+            **subprocess_no_window_kwargs(),
         )
         revision = result.stdout.strip()
         if result.returncode == 0 and revision:

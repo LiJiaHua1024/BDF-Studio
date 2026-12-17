@@ -21,7 +21,7 @@ from bdf_studio.core.models import (
     new_id,
 )
 from bdf_studio.core.payload_validation import validate_payload_object_fields
-from bdf_studio.core.platform_utils import ffmpeg_install_hint
+from bdf_studio.core.platform_utils import ffmpeg_install_hint, subprocess_no_window_kwargs
 
 AUDIO_CLIP_OPERATIONS = {"analyze_tempo", "normalize", "reverse", "pitch_shift", "formant_shift", "time_stretch", "align_tempo"}
 
@@ -104,7 +104,7 @@ def _rubberband(segment: np.ndarray, sample_rate: int, *, tempo: float = 1.0, pi
             "-af", af, "-ar", str(sample_rate), "-c:a", "pcm_s24le", str(output),
         ]
         try:
-            subprocess.run(cmd, check=True, capture_output=True)
+            subprocess.run(cmd, check=True, capture_output=True, **subprocess_no_window_kwargs())
         except (subprocess.CalledProcessError, FileNotFoundError) as exc:
             detail = ""
             if isinstance(exc, subprocess.CalledProcessError):
