@@ -789,7 +789,7 @@ function AutomationLane(props: Props) {
     if (selectionDragRef.current) {
       if (!selectionDragRef.current.moved) setSelection(null)
       selectionDragRef.current = null
-      canvasRef.current?.releasePointerCapture(event.pointerId)
+      releasePointerCaptureSafe(event.pointerId)
       return
     }
     if (phonemeDragRef.current) {
@@ -805,7 +805,7 @@ function AutomationLane(props: Props) {
       automationPointDragRef.current = null
       props.endTransaction()
       if (canvasRef.current) canvasRef.current.style.cursor = 'grab'
-      canvasRef.current?.releasePointerCapture(event.pointerId)
+      releasePointerCaptureSafe(event.pointerId)
       return
     }
     if (dragRef.current.drawing && tool === 'line' && dragRef.current.lineStart) {
@@ -817,7 +817,17 @@ function AutomationLane(props: Props) {
     }
     if (dragRef.current.drawing) props.endTransaction()
     dragRef.current.drawing = false
-    canvasRef.current?.releasePointerCapture(event.pointerId)
+    releasePointerCaptureSafe(event.pointerId)
+  }
+
+  function releasePointerCaptureSafe(pointerId: number) {
+    try {
+      if (canvasRef.current?.hasPointerCapture?.(pointerId)) {
+        canvasRef.current.releasePointerCapture(pointerId)
+      }
+    } catch {
+      // Ignore already-released or uncaptured pointers.
+    }
   }
 
   function onPointerCancel(event: React.PointerEvent) {
@@ -837,13 +847,7 @@ function AutomationLane(props: Props) {
     dragRef.current.lineStart = undefined
     if (hadTransaction) props.endTransaction()
     if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair'
-    try {
-      if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
-        canvasRef.current.releasePointerCapture(event.pointerId)
-      }
-    } catch {
-      // Ignore already-released pointer captures on cancel.
-    }
+    releasePointerCaptureSafe(event.pointerId)
   }
 
   function automationVoicedAt(source: { ticks: number; voiced?: boolean | null }[], tick: number) {

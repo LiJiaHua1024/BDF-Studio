@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from bdf_studio.core.audio import read_audio
+from bdf_studio.core.chords import validate_chord_track
 from bdf_studio.core.editing import validate_project
 from bdf_studio.core.models import AudioClip, Project, new_id
 from bdf_studio.core.partial_clips import (
@@ -160,8 +161,10 @@ def _subtract_chord_range(project: Project, start: int, end: int, chord_clip_ids
     a documented bounded approximation of sustain, never hidden.
     """
     cut = 0
+    next_clips = []
     for clip in project.chord_track.clips or []:
         if clip.id not in chord_clip_ids:
+            next_clips.append(clip)
             continue
         clip_start = int(clip.start_ticks)
         next_events = []
@@ -184,7 +187,10 @@ def _subtract_chord_range(project: Project, start: int, end: int, chord_clip_ids
                 after.start_ticks = int(end - clip_start)
                 after.duration_ticks = int(event_end - end)
                 next_events.append(after)
-        clip.chords = sorted(next_events, key=lambda item: (item.start_ticks, item.id))
+        if next_events:
+            clip.chords = sorted(next_events, key=lambda item: (item.start_ticks, item.id))
+            next_clips.append(clip)
+    project.chord_track.clips = next_clips
     return cut
 
 
@@ -273,6 +279,7 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
         breaths_removed += _subtract_vocal_breaths(track, set(breath_ids or []), start, end)
     chord_cut = _subtract_chord_range(project, start, end, set(snapshot.get("chord_clip_ids") or []))
     validate_project(project)
+    validate_chord_track(project)
     project.touch()
     return {
         "audio_clips_cut": len(audio_ids),

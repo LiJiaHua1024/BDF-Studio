@@ -203,7 +203,10 @@ def export_ustx(project: Project, output_path: Path) -> Path:
                 "pan": round(max(-100.0, min(100.0, track.pan * 100.0)), 3),
             }
         )
+        frozen_clip_id = track.frozen.audio_clip_id if getattr(track, "frozen", None) is not None else None
         for clip in track.clips:
+            if clip.disabled or clip.id == frozen_clip_id:
+                continue
             wave_parts.append(_wave_part(project, clip, index, tick_scale, output_path))
         if track.type != TrackType.VOCAL:
             continue

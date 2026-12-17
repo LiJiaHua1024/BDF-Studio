@@ -169,6 +169,14 @@ function vocalWaveformSource(project: Project, track: Track, clip: VocalClip | n
 }
 
 const CLIP_COLORS = ['#7c5cff', '#2fb996', '#e6a23c', '#e45c7a', '#46a3ff', '#9b7e46']
+
+function clampClipFades(clip: { duration_ticks?: number | null; fade_in_ticks?: number; fade_out_ticks?: number }) {
+  const dur = Math.max(0, Math.round(clip.duration_ticks || 0))
+  const clampedIn = Math.min(Math.max(0, Math.round(clip.fade_in_ticks || 0)), dur)
+  const clampedOut = Math.min(Math.max(0, Math.round(clip.fade_out_ticks || 0)), Math.max(0, dur - clampedIn))
+  clip.fade_in_ticks = clampedIn
+  clip.fade_out_ticks = clampedOut
+}
 const ACESTEP_STEM_TRACKS = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
 
 const ARRANGEMENT_CLIPBOARD_STORAGE_KEY = 'openace-arrangement-clipboard-v1'
@@ -553,6 +561,7 @@ export default function ArrangementView(props: Props) {
   const loopDragRef = useRef<{ mode: 'create' | 'move' | 'resize-start' | 'resize-end'; anchorTicks: number; startX: number; moved: boolean; originalStart?: number; originalEnd?: number } | null>(null)
   const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({})
   const [waveformFailures, setWaveformFailures] = useState<Record<string, boolean>>({})
+  const [waveformRetryNonce, setWaveformRetryNonce] = useState(0)
   const [menu, setMenu] = useState<{ x: number; y: number; trackId: string; clipId: string | null; midiClipId?: string | null; vocalClipId?: string | null; ticks: number } | null>(null)
   const arrangementMenuRef = useRef<HTMLDivElement | null>(null)
   useDismissibleLayer(Boolean(menu), () => setMenu(null), arrangementMenuRef)
@@ -685,6 +694,34 @@ export default function ArrangementView(props: Props) {
   }, [clipEditorTarget?.trackId, clipEditorTarget?.clipId])
   const stretchInputRef = useRef<HTMLInputElement | null>(null)
   const bpmInputRef = useRef<HTMLInputElement | null>(null)
+  const prevProjectIdRef = useRef(props.project.id)
+  useEffect(() => {
+    if (prevProjectIdRef.current === props.project.id) return
+    prevProjectIdRef.current = props.project.id
+    setRangeSelection(null)
+    setSelectedClips([])
+    setClipEditorTarget(null)
+    setWarpMarkerSelection(null)
+    setMenu(null)
+    setClipEditorMenu(null)
+    setClipToolError('')
+    setClipToolNotice('')
+    setVocalRangeDragPreview(null)
+    setMarquee(null)
+    setWaveformFailures({})
+  }, [props.project.id])
+
+  function retryWaveform(cacheKey: string) {
+    if (!cacheKey) return
+    waveformCache.current.delete(cacheKey)
+    setWaveformFailures(current => {
+      if (!current[cacheKey]) return current
+      const next = { ...current }
+      delete next[cacheKey]
+      return next
+    })
+    setWaveformRetryNonce(count => count + 1)
+  }
   const mediaDropLeaveTimer = useRef<number | null>(null)
   const [initialArrangementClipboard] = useState(loadArrangementClipboard)
   const clipClipboardRef = useRef(initialArrangementClipboard.audio)
@@ -1074,7 +1111,7 @@ export default function ArrangementView(props: Props) {
       }
     }
     for (const [cacheKey, path] of sources) {
-      if (!path || waveforms[cacheKey]) continue
+      if (!path || waveforms[cacheKey] || waveformFailures[cacheKey]) continue
       if (!waveformCache.current.has(cacheKey)) {
         waveformCache.current.set(cacheKey, (async () => {
           const url = renderFileUrl(path)
@@ -1109,7 +1146,15 @@ export default function ArrangementView(props: Props) {
       }
       waveformCache.current.get(cacheKey)!
         .then(peaks => {
-          if (!cancelled) setWaveforms(current => current[cacheKey] ? current : { ...current, [cacheKey]: peaks })
+          if (!cancelled) {
+            setWaveforms(current => current[cacheKey] ? current : { ...current, [cacheKey]: peaks })
+            setWaveformFailures(current => {
+              if (!current[cacheKey]) return current
+              const next = { ...current }
+              delete next[cacheKey]
+              return next
+            })
+          }
         })
         .catch(() => {
           waveformCache.current.delete(cacheKey)
@@ -1117,7 +1162,7 @@ export default function ArrangementView(props: Props) {
         })
     }
     return () => { cancelled = true }
-  }, [props.project, waveforms])
+  }, [props.project, waveforms, waveformFailures, waveformRetryNonce])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -1500,8 +1545,8 @@ export default function ArrangementView(props: Props) {
               const ratio = startRatio + (px / usable) * (endRatio - startRatio)
               const index = Math.min(waveform.peaks.length - 1, Math.floor(ratio * waveform.peaks.length))
               const clipTickPosition = (px / usable) * duration
-              const fadeIn = Math.max(0, clip.fade_in_ticks || 0)
-              const fadeOut = Math.max(0, clip.fade_out_ticks || 0)
+              const fadeIn = Math.min(Math.max(0, clip.fade_in_ticks || 0), duration)
+              const fadeOut = Math.min(Math.max(0, clip.fade_out_ticks || 0), Math.max(0, duration - fadeIn))
               const manualFadeGain = Math.min(
                 fadeIn ? Math.max(0, Math.min(1, clipTickPosition / fadeIn)) : 1,
                 fadeOut ? Math.max(0, Math.min(1, (duration - clipTickPosition) / fadeOut)) : 1,
@@ -1514,7 +1559,7 @@ export default function ArrangementView(props: Props) {
             }
             ctx.stroke()
           } else if (w > 74) {
-            ctx.fillStyle = 'rgba(220, 226, 238, 0.45)'; ctx.font = '8px Inter, system-ui, sans-serif'; ctx.fillText(t('analyzing waveform…'), x + 6, bodyTop + bodyH - 8)
+            ctx.fillStyle = 'rgba(220, 226, 238, 0.45)'; ctx.font = '8px Inter, system-ui, sans-serif'; ctx.fillText(t(waveformFailures[clip.path] ? 'Waveform unavailable' : 'analyzing waveform…'), x + 6, bodyTop + bodyH - 8)
           }
           const transcribedLyrics = clip.transcribed_lyrics || []
           if (transcribedLyrics.length) {
@@ -2839,6 +2884,7 @@ export default function ArrangementView(props: Props) {
           sourceTrack.midi_clips?.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
         } else if (drag.kind === 'midi-resize') {
           clip.duration_ticks = Math.max(snapGrid, drag.originalDuration + deltaTicks)
+          clampClipFades(clip)
           sourceTrack.midi_clips?.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
         } else {
           if (drag.originalFade === undefined) return
@@ -2893,16 +2939,19 @@ export default function ArrangementView(props: Props) {
           clip.start_ticks = drag.originalStart + appliedDelta
           clip.offset_ticks = Math.max(unwarpedBaseOffset, drag.originalOffset + appliedDelta)
           clip.duration_ticks = drag.originalDuration - appliedDelta
+          clampClipFades(clip)
         } else if (drag.kind === 'stretch-right') {
           const minDuration = Math.max(minimum, Math.ceil(drag.originalDuration / 2))
           const maxDuration = Math.max(minDuration, drag.originalDuration * 2)
           clip.duration_ticks = Math.max(minDuration, Math.min(maxDuration, drag.originalDuration + deltaTicks))
+          clampClipFades(clip)
         } else {
           const waveform = waveforms[clip.path]
           const outputOffset = drag.originalOutputOffset ?? drag.originalOffset
           const sourceEndTicks = drag.originalOutputGraphEndTicks ?? (waveform ? Math.round(secondsToTicksFrom(props.project, drag.originalStart - outputOffset, waveform.durationSeconds)) : Infinity)
           const maxDuration = Math.max(minimum, sourceEndTicks - outputOffset)
           clip.duration_ticks = Math.max(minimum, Math.min(maxDuration, drag.originalDuration + deltaTicks))
+          clampClipFades(clip)
         }
       } else if (drag.noteOriginals) {
         const minStart = Math.min(...Object.values(drag.noteOriginals))
@@ -3099,7 +3148,12 @@ export default function ArrangementView(props: Props) {
               // Moving an AI-instrument MIDI clip onto a General MIDI track converts its
               // articulation/expression subset on commit rather than destructively mid-drag.
               movedClip.notes.forEach(note => { note.articulation = 'smart' })
-              delete movedClip.controller_curves?.vibrato
+              if (movedClip.controller_curves) {
+                delete movedClip.controller_curves.vibrato
+                delete movedClip.controller_curves.brightness
+                delete movedClip.controller_curves.volume
+                delete movedClip.controller_curves.attack
+              }
             }, true)
           }
           selectMidiClipExclusive(finalTrackId, finalClipId)
@@ -4121,6 +4175,8 @@ export default function ArrangementView(props: Props) {
       }
       clip.duration_ticks = firstDuration
       clip.fade_out_ticks = 0
+      clampClipFades(clip)
+      clampClipFades(second)
       track.clips.splice(index + 1, 0, second)
     }, false)
     setMenu(null)
@@ -4792,7 +4848,7 @@ export default function ArrangementView(props: Props) {
     event.stopPropagation()
     const ruler = (event.currentTarget as HTMLElement).closest('.audio-clip-ruler') as HTMLElement | null
     const waveform = waveforms[clip.path]
-    if (!ruler || !waveform) return
+    if (!ruler) return
     const rect = ruler.getBoundingClientRect()
     const bounds = clipEditorBounds(clip, editorTotalSeconds)
     const originalStart = clip.start_ticks
@@ -4805,7 +4861,10 @@ export default function ArrangementView(props: Props) {
     const originalEndSeconds = originalOffsetSeconds + originalVisibleSeconds
     const initialEdgeSeconds = edge === 'start' ? originalOffsetSeconds : originalEndSeconds
     const usesUnwarpedWarpSource = clipUsesUnwarpedWarpSource(clip)
-    const endTrimLimitSeconds = usesUnwarpedWarpSource ? Math.max(0.02, unwarpedWarpOutputGraphEndSeconds(clip, originalVisibleSeconds)) : waveform.durationSeconds
+    const fallbackEndSeconds = Math.max(originalEndSeconds, editorTotalSeconds)
+    const endTrimLimitSeconds = usesUnwarpedWarpSource
+      ? Math.max(0.02, unwarpedWarpOutputGraphEndSeconds(clip, originalVisibleSeconds))
+      : (waveform ? waveform.durationSeconds : fallbackEndSeconds)
     const initialClientX = event.clientX
     props.beginTransaction()
     const applyAt = (clientX: number) => {
@@ -4824,11 +4883,13 @@ export default function ArrangementView(props: Props) {
           targetClip.start_ticks = originalStart + delta
           targetClip.offset_ticks = unwarpedBaseOffset + originalOffset + delta
           targetClip.duration_ticks = originalDuration - delta
+          clampClipFades(targetClip)
         } else {
           const boundedTime = Math.max(originalOffsetSeconds + 0.02, Math.min(endTrimLimitSeconds, editorTime))
           const visibleTarget = boundedTime - originalOffsetSeconds
           const maximumTicks = Math.max(minimumTicks, Math.round(secondsToTicksFrom(project, originalStart, Math.max(0.02, endTrimLimitSeconds - originalOffsetSeconds))))
           targetClip.duration_ticks = Math.max(minimumTicks, Math.min(maximumTicks, Math.round(secondsToTicksFrom(project, originalStart, visibleTarget))))
+          clampClipFades(targetClip)
         }
       }, true, true)
     }
@@ -6001,6 +6062,12 @@ export default function ArrangementView(props: Props) {
                       {rightOuterPath && <path d={rightOuterPath} fill={clipAccent} fillOpacity={0.86} stroke={clipAccent} strokeWidth={0.4} strokeOpacity={0.95} />}
                       {rightCorePath && <path d={rightCorePath} fill="#ffffff" fillOpacity={0.14} stroke="none" />}
                     </svg>
+                  ) : waveformFailures[clip.path] ? (
+                    <span className="v2-audio-loading">
+                      {t('Waveform unavailable')}
+                      {' '}
+                      <button type="button" className="mini-action" onClick={event => { event.stopPropagation(); retryWaveform(clip.path) }}>{t('Retry')}</button>
+                    </span>
                   ) : (
                     <span className="v2-audio-loading">{t('Loading waveform…')}</span>
                   )}

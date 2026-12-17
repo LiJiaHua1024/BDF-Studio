@@ -1508,6 +1508,10 @@ export default function App() {
   const projectTransitionSeqRef = useRef(0)
   const stopPlaybackAudioRef = useRef<() => void>(() => {})
   const flushPendingSaveRef = useRef<(() => Promise<boolean>) | null>(null)
+  const transportRecordingControllerRef = useRef<{ cancelActiveRecording: () => void; onLoopBoundary: (endTicks: number) => void } | null>(null)
+  const registerRecordingController = useCallback((ctrl: { cancelActiveRecording: () => void; onLoopBoundary: (endTicks: number) => void } | null) => {
+    transportRecordingControllerRef.current = ctrl
+  }, [])
   const playback = useRef<PlaybackState>({ startMs: 0, startTicks: 0, startContextTime: 0, raf: 0, sources: [], transitionGains: [], routingDelayNodes: [], maxRoutingDelaySeconds: 0, starting: false, generation: 0, analysers: {}, loudness: emptyLoudnessReading() })
   const resetLoudness = useCallback(() => {
     const loudnessNode = playback.current.loudnessNode
@@ -2077,6 +2081,7 @@ export default function App() {
           if (!deletedId) return
           setProjectList(current => current.filter(item => item.id !== deletedId))
           if (projectRef.current?.id === deletedId && locallyDeletingProjectId.current !== deletedId) {
+            stopPlaybackForProjectSwitch()
             void (async () => {
               if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
               transactionBase.current = null
@@ -2162,6 +2167,25 @@ export default function App() {
     return () => window.clearTimeout(timeout)
   }, [handoffExternalAudioHint])
 
+  const postCurrentMixerLevels = useCallback(() => {
+    const currentId = projectRef.current?.id
+    if (!currentId) return
+    const levels: Record<string, number> = {}
+    for (const [trackId, analyser] of Object.entries(playback.current.analysers)) {
+      levels[trackId] = analyserPeakLevel(analyser)
+    }
+    syncChannelRef.current?.post({
+      type: 'mixer_levels',
+      projectId: currentId,
+      levels,
+      master: analyserPeakLevel(playback.current.masterAnalyser),
+      loudness: {
+        ...playback.current.loudness,
+        history: playback.current.loudness.history.slice(-120),
+      },
+    })
+  }, [])
+
   useEffect(() => {
     const channel = createStudioSyncChannel()
     syncChannelRef.current = channel
@@ -2181,6 +2205,7 @@ export default function App() {
             playheadTicks: playheadTicksRef.current,
             loopRange: loopEnabledRef.current ? loopRangeRef.current : null,
           })
+          postCurrentMixerLevels()
         }
         return
       }
@@ -2259,25 +2284,12 @@ export default function App() {
     if (!project?.id) return
     let raf = 0
     let lastPublished = 0
-    const publishLevels = (time = performance.now()) => {
-      if (time - lastPublished < 90) return
+    const publishLevels = (time = performance.now(), force = false) => {
+      if (!force && time - lastPublished < 90) return
       lastPublished = time
-      const levels: Record<string, number> = {}
-      for (const [trackId, analyser] of Object.entries(playback.current.analysers)) {
-        levels[trackId] = analyserPeakLevel(analyser)
-      }
-      syncChannelRef.current?.post({
-        type: 'mixer_levels',
-        projectId: project.id,
-        levels,
-        master: analyserPeakLevel(playback.current.masterAnalyser),
-        loudness: {
-          ...playback.current.loudness,
-          history: playback.current.loudness.history.slice(-120),
-        },
-      })
+      postCurrentMixerLevels()
     }
-    publishLevels()
+    publishLevels(performance.now(), true)
     if (!playing && !hasOpenSubWindows) return
     const tick = (time: number) => {
       publishLevels(time)
@@ -2292,7 +2304,7 @@ export default function App() {
       cancelAnimationFrame(raf)
       window.clearInterval(timer)
     }
-  }, [project?.id, playing, hasOpenSubWindows])
+  }, [project?.id, playing, hasOpenSubWindows, postCurrentMixerLevels])
 
   const handlePopOutWindow = useCallback(async (kind: SubWindowKind) => {
     const opened = await openSubWindow(kind, projectRef.current?.id, desktopCapabilities)
@@ -2577,6 +2589,7 @@ export default function App() {
   }, [])
 
   const stopPlaybackForProjectSwitch = useCallback(() => {
+    transportRecordingControllerRef.current?.cancelActiveRecording()
     if (midiSessionRef.current) {
       midiSessionRef.current.active.clear()
       midiSessionRef.current = null
@@ -4338,11 +4351,14 @@ export default function App() {
         : Math.max(0, item.buffer.duration - sourceOffsetSeconds)
       const localOffset = scheduleOffsetSeconds - sourceStartSeconds
       const clipStartClock = baseClock - localOffset
-      const fadeInSeconds = tickDurationSeconds(targetProject, item.sourceStartTicks, item.fadeInTicks || 0)
-      const clipEndTicks = item.sourceStartTicks + (item.sourceDurationTicks || 0)
+      const sourceDur = Math.max(0, item.sourceDurationTicks || 0)
+      const clampedFadeInTicks = Math.min(Math.max(0, item.fadeInTicks || 0), sourceDur)
+      const clampedFadeOutTicks = Math.min(Math.max(0, item.fadeOutTicks || 0), Math.max(0, sourceDur - clampedFadeInTicks))
+      const fadeInSeconds = tickDurationSeconds(targetProject, item.sourceStartTicks, clampedFadeInTicks)
+      const clipEndTicks = item.sourceStartTicks + sourceDur
       const fadeOutSeconds = item.sourceDurationTicks
-        ? tickDurationSeconds(targetProject, clipEndTicks - (item.fadeOutTicks || 0), item.fadeOutTicks || 0)
-        : tickDurationSeconds(targetProject, item.sourceStartTicks, item.fadeOutTicks || 0)
+        ? tickDurationSeconds(targetProject, clipEndTicks - clampedFadeOutTicks, clampedFadeOutTicks)
+        : tickDurationSeconds(targetProject, item.sourceStartTicks, clampedFadeOutTicks)
       const positionNow = Math.max(0, localOffset)
       const vocalDisabledSpans = !item.clip && item.track.type === 'vocal' && !item.vocalIndependent
         ? ((item.track.vocal_clips || []) as any[]).filter(clip => clip.disabled).map(clip => ({ start: Number(clip.start_ticks), end: Number(clip.start_ticks) + Number(clip.duration_ticks) }))
@@ -4479,9 +4495,12 @@ export default function App() {
             osc.frequency.setValueCurveAtTime(bendCurve, start, bendDuration)
             harmonic.frequency.setValueCurveAtTime(harmonicBendCurve, start, bendDuration)
           }
-          const fadeInSeconds = tickDurationSeconds(targetProject, clip.start_ticks, clip.fade_in_ticks || 0)
-          const clipEndTicks = clip.start_ticks + clip.duration_ticks
-          const fadeOutSeconds = tickDurationSeconds(targetProject, clipEndTicks - (clip.fade_out_ticks || 0), clip.fade_out_ticks || 0)
+          const clipDur = Math.max(0, clip.duration_ticks || 0)
+          const clampedMidiFadeIn = Math.min(Math.max(0, clip.fade_in_ticks || 0), clipDur)
+          const clampedMidiFadeOut = Math.min(Math.max(0, clip.fade_out_ticks || 0), Math.max(0, clipDur - clampedMidiFadeIn))
+          const fadeInSeconds = tickDurationSeconds(targetProject, clip.start_ticks, clampedMidiFadeIn)
+          const clipEndTicks = clip.start_ticks + clipDur
+          const fadeOutSeconds = tickDurationSeconds(targetProject, clipEndTicks - clampedMidiFadeOut, clampedMidiFadeOut)
           const manualFadeAt = (position: number) => Math.min(
             fadeInSeconds ? Math.max(0, Math.min(1, position / fadeInSeconds)) : 1,
             fadeOutSeconds ? Math.max(0, Math.min(1, (clipDurationSeconds - position) / fadeOutSeconds)) : 1,
@@ -4673,7 +4692,13 @@ export default function App() {
     playback.current.startMs = performance.now()
     playbackSnapshotRef.current = playbackAudioSnapshot(current, addLayerAuditionRef.current)
     void schedulePlayback(current, target).then(ok => {
-      if (!ok && playback.current.pendingSeekTicks === target) playback.current.pendingSeekTicks = null
+      if (!ok) {
+        if (playback.current.pendingSeekTicks === target) playback.current.pendingSeekTicks = null
+        if (!playback.current.ctx && !playback.current.starting) {
+          setPlaying(false)
+          cancelAnimationFrame(playback.current.raf)
+        }
+      }
     })
   }, [playing, schedulePlayback, stopPlaybackAudio, selectedVocalClipId])
 
@@ -4934,6 +4959,7 @@ export default function App() {
         if (ctx && pendingLoopRestart.current && ctx.currentTime >= pendingLoopRestart.current.boundaryClock) {
           const midiPunchAtBoundary = midiSessionRef.current
           if (midiPunchAtBoundary && midiPunchAtBoundary.punchOutTicks === pendingLoopRestart.current.endTicks) finishMidiRecording(true)
+          transportRecordingControllerRef.current?.onLoopBoundary(pendingLoopRestart.current.endTicks)
           if (!commitPendingLoopGraph()) pendingLoopRestart.current = null
         }
         if (playback.current.pendingSeekTicks !== null && playback.current.pendingSeekTicks !== undefined) {
@@ -4967,11 +4993,25 @@ export default function App() {
             ticks = activeLoop.end
           } else {
             loopRestarting.current = true
+            transportRecordingControllerRef.current?.onLoopBoundary(activeLoop.end)
             const span = Math.max(1, activeLoop.end - activeLoop.start)
             const restartTicks = activeLoop.start + ((ticks - activeLoop.end) % span)
             ticks = restartTicks
             stopPlaybackAudio()
-            void schedulePlayback(current, restartTicks).finally(() => { loopRestarting.current = false })
+            playback.current.pendingSeekTicks = restartTicks
+            playback.current.startTicks = restartTicks
+            playback.current.startMs = performance.now()
+            void schedulePlayback(current, restartTicks)
+              .then(ok => {
+                if (!ok) {
+                  if (playback.current.pendingSeekTicks === restartTicks) playback.current.pendingSeekTicks = null
+                  if (!playback.current.ctx && !playback.current.starting) {
+                    setPlaying(false)
+                    cancelAnimationFrame(playback.current.raf)
+                  }
+                }
+              })
+              .finally(() => { loopRestarting.current = false })
           }
         }
         setPlayheadTicks(Math.floor(ticks))
@@ -5793,6 +5833,7 @@ export default function App() {
         onShortcutHelp={() => setShortcutHelpOpen(true)}
         getLoudness={getLoudness}
         onResetLoudness={resetLoudness}
+        registerRecordingController={registerRecordingController}
         saveState={saveState}
         saveError={saveError}
         onRetrySave={() => projectRef.current && void saveProjectNow(projectRef.current)}

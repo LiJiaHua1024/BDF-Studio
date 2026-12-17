@@ -136,7 +136,6 @@ function mergeIdCollections<T extends { id: string }>(
     } else if (b && !l && r) {
       if (!sameJsonValue(r, b)) {
         conflicts.push(`${prefix}[${id}]`)
-        merged.push(clone(l ?? r))
       }
     }
   }
@@ -243,6 +242,8 @@ export default function SubWindowApp(props: Props) {
     playheadTicks: number
     loopRange: { start: number; end: number } | null
   }>({ playing: false, playheadTicks: 0, loopRange: null })
+  const transportRef = useRef(transport)
+  transportRef.current = transport
 
   const [crossWindowConflict, setCrossWindowConflict] = useState<{ remote: Project; message: string } | null>(null)
   const [uiZoom, setUiZoom] = useState(() => {
@@ -439,6 +440,8 @@ export default function SubWindowApp(props: Props) {
     const unsubscribe = channel.subscribe(message => {
       if (message.type === 'project_switch') {
         if (projectRef.current?.id !== message.projectId) {
+          syncedMixerLevelsRef.current = null
+          syncedLoudnessRef.current = null
           void loadProjectById(message.projectId)
         }
         return
@@ -845,7 +848,8 @@ export default function SubWindowApp(props: Props) {
 
   const getSyncedLoudness = useCallback(() => {
     const synced = syncedLoudnessRef.current
-    if (!synced || synced.projectId !== projectRef.current?.id || performance.now() - synced.at > 2500) return emptySyncedLoudnessReading()
+    if (!synced || synced.projectId !== projectRef.current?.id) return emptySyncedLoudnessReading()
+    if (transportRef.current.playing && performance.now() - synced.at > 2500) return emptySyncedLoudnessReading()
     return synced.reading
   }, [])
 

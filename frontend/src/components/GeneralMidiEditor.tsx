@@ -1695,6 +1695,16 @@ export default function GeneralMidiEditor(props: Props) {
     }, true)
   }
 
+  function releasePointerCaptureSafe(pointerId: number) {
+    try {
+      if (canvasRef.current?.hasPointerCapture?.(pointerId)) {
+        canvasRef.current.releasePointerCapture(pointerId)
+      }
+    } catch {
+      // Ignore already-released or uncaptured pointers.
+    }
+  }
+
   function onPointerUp(event: React.PointerEvent) {
     if (event.button === 2) {
       const start = rightPressRef.current
@@ -1711,11 +1721,7 @@ export default function GeneralMidiEditor(props: Props) {
           y: Math.max(4, Math.min(event.clientY, window.innerHeight - height - 4)),
         })
       }
-      try {
-        if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
-          canvasRef.current.releasePointerCapture(event.pointerId)
-        }
-      } catch {}
+      releasePointerCaptureSafe(event.pointerId)
       return
     }
     const noteSelectionMarquee = noteMarqueeRef.current
@@ -1735,11 +1741,7 @@ export default function GeneralMidiEditor(props: Props) {
       }
       noteMarqueeRef.current = null
       setNoteMarquee(null)
-      try {
-        if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
-          canvasRef.current.releasePointerCapture(event.pointerId)
-        }
-      } catch {}
+      releasePointerCaptureSafe(event.pointerId)
       return
     }
     const marquee = controlMarqueeRef.current
@@ -1755,11 +1757,7 @@ export default function GeneralMidiEditor(props: Props) {
       }
       controlMarqueeRef.current = null
       setControlMarquee(null)
-      try {
-        if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
-          canvasRef.current.releasePointerCapture(event.pointerId)
-        }
-      } catch {}
+      releasePointerCaptureSafe(event.pointerId)
       return
     }
     if (controlDragRef.current) {
@@ -1777,7 +1775,7 @@ export default function GeneralMidiEditor(props: Props) {
       dragRef.current = null
       props.endTransaction()
     }
-    canvasRef.current?.releasePointerCapture(event.pointerId)
+    releasePointerCaptureSafe(event.pointerId)
   }
 
   function onPointerCancel(event: React.PointerEvent) {
@@ -1795,12 +1793,8 @@ export default function GeneralMidiEditor(props: Props) {
     controlDragRef.current = null
     dragRef.current = null
     if (hadTransaction) props.endTransaction()
-    try {
-      if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
-        canvasRef.current.releasePointerCapture(event.pointerId)
-      }
-    } catch {
-      // Ignore already-released pointer captures on cancel.
+    if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
+      releasePointerCaptureSafe(event.pointerId)
     }
   }
 

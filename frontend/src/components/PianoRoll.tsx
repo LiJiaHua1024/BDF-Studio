@@ -89,6 +89,8 @@ interface DragState {
   originalDuration: number
   originalPitch: number
   createMoved?: boolean
+  additive?: boolean
+  baseIds?: string[]
   originals: Record<string, NoteSnapshot>
 }
 
@@ -538,10 +540,17 @@ export default function PianoRoll(props: Props) {
   const dragRef = useRef<DragState | null>(null)
   const pitchDragRef = useRef<{ noteId: string; pointIndex: number; startX: number; startY: number; originals: { noteId: string; pointIndex: number; offset_ms: number; cents: number }[] } | null>(null)
   const suppressAnchorContextMenuUntilRef = useRef(0)
-  const anchorMarqueeRef = useRef<{ startX: number; startY: number; additive: boolean } | null>(null)
+  const anchorMarqueeRef = useRef<{ startX: number; startY: number; additive: boolean; baseIds: string[] } | null>(null)
   const [anchorMarquee, setAnchorMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
   const [selectedPitchAnchors, setSelectedPitchAnchors] = useState<string[]>([])
   const framedTrackRef = useRef('')
+  function visiblePitchRowsFor(rowHeight: number) {
+    const pianoHeight = Math.max(100, (wrapRef.current?.clientHeight || 320) - RULER_HEIGHT - VELOCITY_HEIGHT)
+    return Math.max(1, Math.floor(pianoHeight / Math.max(1, rowHeight)))
+  }
+  function minTopPitchFor(rowHeight: number) {
+    return Math.min(MAX_PITCH, MIN_PITCH + visiblePitchRowsFor(rowHeight) - 1)
+  }
   const editorTrack = useMemo(() => {
     if (!props.track || !props.clipId) return props.track
     const clip = (props.track.vocal_clips || []).find(item => item.id === props.clipId)
@@ -570,14 +579,13 @@ export default function PianoRoll(props: Props) {
       const pitches = track.notes.map(note => note.pitch)
       const minPitch = Math.min(...pitches)
       const maxPitch = Math.max(...pitches)
-      const pianoHeight = Math.max(100, (wrapRef.current?.clientHeight || 320) - RULER_HEIGHT - VELOCITY_HEIGHT)
-      const rows = Math.max(6, Math.floor(pianoHeight / current.rowHeight))
+      const rows = visiblePitchRowsFor(current.rowHeight)
       const bottomPitch = current.topPitch - rows + 1
       if (minPitch >= bottomPitch && maxPitch <= current.topPitch) return current
       const span = maxPitch - minPitch + 1
       const centeredTop = Math.round((minPitch + maxPitch) / 2 + (rows - 1) / 2)
       const margin = Math.max(2, Math.floor((rows - span) / 2))
-      const topPitch = Math.max(MIN_PITCH + 12, Math.min(MAX_PITCH, span < rows ? maxPitch + margin : centeredTop))
+      const topPitch = Math.max(minTopPitchFor(current.rowHeight), Math.min(MAX_PITCH, span < rows ? maxPitch + margin : centeredTop))
       return { ...current, topPitch }
     })
   }, [props.track?.id])
@@ -587,7 +595,7 @@ export default function PianoRoll(props: Props) {
   const fixedStrokeRef = useRef<{ points: { ticks: number; value: number; curve: string }[]; minTick: number; maxTick: number; spans: { minTick: number; maxTick: number }[]; spanOpen: boolean } | null>(null)
   const fixedSourceF0Ref = useRef<RenderedF0Curve | null>(null)
   const vibratoGestureRef = useRef<{ mode: 'create' | 'depth' | 'phase' | 'frequency' | 'attack' | 'release'; noteId: string; startX: number; startY: number; original: NonNullable<Note['vibrato']> | null; moved: boolean } | null>(null)
-  const vibratoMarqueeRef = useRef<{ startX: number; startY: number; additive: boolean } | null>(null)
+  const vibratoMarqueeRef = useRef<{ startX: number; startY: number; additive: boolean; baseIds: string[] } | null>(null)
   const [vibratoMarquee, setVibratoMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
   const [selectedVibratoNoteIds, setSelectedVibratoNoteIds] = useState<string[]>([])
   const modulationDragRef = useRef<{ noteId: string; startY: number; original: number; moved: boolean } | null>(null)
@@ -1995,15 +2003,22 @@ export default function PianoRoll(props: Props) {
       return ordered.filter(note => note.duration_ticks > 0)
     }
 
+    const disabledClipIds = new Set((track.vocal_clips || []).filter(item => item.disabled).map(item => item.id))
+    const isDisabledClipNote = (note: Note) => Boolean(note.clip_id && disabledClipIds.has(note.clip_id))
+    const byTimeOrder = (a: Note, b: Note) => a.start_ticks - b.start_ticks || a.pitch - b.pitch || a.id.localeCompare(b.id)
+
     const effectiveClipId = activeClipIdOverride ?? props.clipId
     if (!effectiveClipId) {
-      track.notes = resolveMonophonic(track.notes)
+      const disabledNotes = track.notes.filter(isDisabledClipNote)
+      const enabledNotes = track.notes.filter(note => !isDisabledClipNote(note))
+      track.notes = [...disabledNotes, ...resolveMonophonic(enabledNotes)].sort(byTimeOrder)
       return
     }
     const activeNotes = resolveMonophonic(track.notes.filter(note => note.clip_id === effectiveClipId))
+    const disabledSiblingNotes = track.notes.filter(note => note.clip_id !== effectiveClipId && isDisabledClipNote(note))
     const otherNotes = track.notes
-      .filter(note => note.clip_id !== effectiveClipId)
-      .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch || a.id.localeCompare(b.id))
+      .filter(note => note.clip_id !== effectiveClipId && !isDisabledClipNote(note))
+      .sort(byTimeOrder)
     const resolvedActive: Note[] = []
     for (const note of activeNotes) {
       let start = note.start_ticks
@@ -2027,8 +2042,7 @@ export default function PianoRoll(props: Props) {
         resolvedActive.push(note)
       }
     }
-    track.notes = [...otherNotes, ...resolvedActive]
-      .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch || a.id.localeCompare(b.id))
+    track.notes = [...disabledSiblingNotes, ...otherNotes, ...resolvedActive].sort(byTimeOrder)
   }
 
   function pointerPos(event: React.PointerEvent | React.MouseEvent) {
@@ -2479,7 +2493,7 @@ export default function PianoRoll(props: Props) {
         }
       } else {
         setSelectedPitchAnchors([])
-        vibratoMarqueeRef.current = { startX: x, startY: y, additive: event.shiftKey }
+        vibratoMarqueeRef.current = { startX: x, startY: y, additive: event.shiftKey, baseIds: event.shiftKey ? [...selectedVibratoNoteIds] : [] }
         setVibratoMarquee({ x1: x, y1: y, x2: x, y2: y })
       }
       return
@@ -2526,7 +2540,7 @@ export default function PianoRoll(props: Props) {
       const hit = hitNote(x, y)
       if (hit) selectOnly(hit.id)
       setSelectedVibratoNoteIds([])
-      anchorMarqueeRef.current = { startX: x, startY: y, additive: event.shiftKey }
+      anchorMarqueeRef.current = { startX: x, startY: y, additive: event.shiftKey, baseIds: event.shiftKey ? [...selectedPitchAnchors] : [] }
       setAnchorMarquee({ x1: x, y1: y, x2: x, y2: y })
       return
     }
@@ -2713,9 +2727,18 @@ export default function PianoRoll(props: Props) {
         audition(pitch, true)
         return
       }
-      if (!event.shiftKey) { setSelectedNoteIds([]); noteSelectionAnchorRef.current = null }
+      const additive = event.shiftKey
+      if (!additive) { setSelectedNoteIds([]); noteSelectionAnchorRef.current = null }
       dragRef.current = {
-        mode: 'marquee', startX: x, startY: y, originalStart: 0, originalDuration: 0, originalPitch: 0, originals: {},
+        mode: 'marquee',
+        startX: x,
+        startY: y,
+        originalStart: 0,
+        originalDuration: 0,
+        originalPitch: 0,
+        additive,
+        baseIds: additive ? [...selectedNoteIds] : [],
+        originals: {},
       }
       setMarquee({ x1: x, y1: y, x2: x, y2: y })
     }
@@ -2758,7 +2781,7 @@ export default function PianoRoll(props: Props) {
       const marqueeDrag = vibratoMarqueeRef.current
       setVibratoMarquee({ x1: marqueeDrag.startX, y1: marqueeDrag.startY, x2: x, y2: y })
       const hits = vibratoObjectsInRect(marqueeDrag.startX, marqueeDrag.startY, x, y)
-      setSelectedVibratoNoteIds(marqueeDrag.additive ? Array.from(new Set([...selectedVibratoNoteIds, ...hits])) : hits)
+      setSelectedVibratoNoteIds(marqueeDrag.additive ? Array.from(new Set([...marqueeDrag.baseIds, ...hits])) : hits)
       return
     }
 
@@ -2771,7 +2794,7 @@ export default function PianoRoll(props: Props) {
       const marqueeDrag = anchorMarqueeRef.current
       setAnchorMarquee({ x1: marqueeDrag.startX, y1: marqueeDrag.startY, x2: x, y2: y })
       const hits = pitchAnchorsInRect(marqueeDrag.startX, marqueeDrag.startY, x, y)
-      setSelectedPitchAnchors(marqueeDrag.additive ? Array.from(new Set([...selectedPitchAnchors, ...hits])) : hits)
+      setSelectedPitchAnchors(marqueeDrag.additive ? Array.from(new Set([...marqueeDrag.baseIds, ...hits])) : hits)
       return
     }
 
@@ -2869,7 +2892,7 @@ export default function PianoRoll(props: Props) {
         const rect = noteRect(note)
         return rect.x < x2 && rect.x + rect.w > x1 && rect.y < y2 && rect.y + rect.h > y1
       }).map(note => note.id)
-      setSelectedNoteIds(event.shiftKey ? Array.from(new Set([...selectedNoteIds, ...hits])) : hits)
+      setSelectedNoteIds(drag.additive ? Array.from(new Set([...(drag.baseIds || []), ...hits])) : hits)
       return
     }
 
@@ -3595,7 +3618,7 @@ export default function PianoRoll(props: Props) {
           return { ...v, topPitch: folded[next] }
         })
       } else {
-        setView(v => ({ ...v, topPitch: Math.max(MIN_PITCH + 12, Math.min(MAX_PITCH, v.topPitch + (event.deltaY > 0 ? -2 : 2))) }))
+        setView(v => ({ ...v, topPitch: Math.max(minTopPitchFor(v.rowHeight), Math.min(MAX_PITCH, v.topPitch + (event.deltaY > 0 ? -2 : 2))) }))
       }
     } else {
       const next = { ...latestTimelineRef.current, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }
