@@ -29,7 +29,8 @@ from bdf_studio.core.phonemes import (
     phonemes_for_text,
     soulx_mandarin_tone3,
 )
-from bdf_studio.core.pitch import midi_to_hz, note_expression_cents, pitch_envelope_state
+from bdf_studio.core.expression import _seconds_to_ticks_array, _ticks_to_seconds_array
+from bdf_studio.core.pitch import CompiledPitchEnvelope, midi_to_hz, note_expression_cents_array
 from bdf_studio.core.platform_utils import (
     atomic_replace,
     env_get,
@@ -477,27 +478,44 @@ def _envelope_cents(points, tick: float) -> float:
 
 def _f0_for_notes(project: Project, notes: Sequence[Note], end_ms: int, pitch_automation=None, leading_ms: float = 0.0) -> list[float]:
     frames = max(1, int(round(end_ms / HOP_MS)) + 1)
+    if not notes:
+        return [0.0] * frames
     f0 = np.zeros(frames, dtype=np.float64)
-    for note in notes:
-        note_start_ms = project.ticks_to_seconds(note.start_ticks) * 1000.0 + leading_ms
-        note_end_ms = project.ticks_to_seconds(note.end_ticks) * 1000.0 + leading_ms
+    boundary_ticks = np.empty(len(notes) * 2, dtype=np.float64)
+    for idx, note in enumerate(notes):
+        boundary_ticks[2 * idx] = note.start_ticks
+        boundary_ticks[2 * idx + 1] = note.end_ticks
+    boundary_ms = _ticks_to_seconds_array(project, boundary_ticks) * 1000.0 + leading_ms
+
+    compiled_auto = CompiledPitchEnvelope(pitch_automation) if pitch_automation is not None else None
+    if compiled_auto is not None and not compiled_auto.empty:
+        project_s = np.maximum(0.0, np.arange(frames, dtype=np.float64) * HOP_MS - leading_ms) / 1000.0
+        frame_ticks = _seconds_to_ticks_array(project, project_s)
+    else:
+        frame_ticks = None
+
+    for idx, note in enumerate(notes):
+        note_start_ms = float(boundary_ms[2 * idx])
+        note_end_ms = float(boundary_ms[2 * idx + 1])
         note_duration_ms = max(1e-9, note_end_ms - note_start_ms)
-        start = int(round(note_start_ms / HOP_MS))
-        end = int(round(note_end_ms / HOP_MS))
+        start = max(0, int(round(note_start_ms / HOP_MS)))
+        end = min(frames, max(start + 1, int(round(note_end_ms / HOP_MS))))
+        if end <= start:
+            continue
+        offsets_ms = np.arange(start, end, dtype=np.float64) * HOP_MS - note_start_ms
+        cents = note_expression_cents_array(note, offsets_ms, note_duration_ms)
         base = midi_to_hz(note.pitch)
-        for frame in range(max(0, start), min(frames, max(start + 1, end))):
-            absolute_ms = frame * HOP_MS
-            t_ms = absolute_ms - note_start_ms
-            cents = note_expression_cents(note, t_ms, note_duration_ms)
-            voiced = True
-            if pitch_automation is not None:
-                project_ms = max(0.0, absolute_ms - leading_ms)
-                absolute_ticks = project.seconds_to_ticks_float(project_ms / 1000.0)
-                automation_cents, voiced = pitch_envelope_state(pitch_automation, absolute_ticks, note.pitch)
-                cents += automation_cents
-            if voiced:
-                f0[frame] = base * (2.0 ** (cents / 1200.0))
-    return [round(float(x), 1) for x in f0]
+        if compiled_auto is not None and not compiled_auto.empty:
+            auto_cents, voiced = compiled_auto.evaluate_array(frame_ticks[start:end], note.pitch)
+            total_cents = cents + auto_cents
+            if np.all(voiced):
+                f0[start:end] = base * (2.0 ** (total_cents / 1200.0))
+            elif np.any(voiced):
+                sub = f0[start:end]
+                sub[voiced] = base * (2.0 ** (total_cents[voiced] / 1200.0))
+        else:
+            f0[start:end] = base * (2.0 ** (cents / 1200.0))
+    return np.round(f0, 1).tolist()
 
 
 
@@ -674,7 +692,7 @@ def resolve_soulx_control_mode(track: Track) -> Literal["score", "melody"]:
         return "score"
     if mode == "melody":
         return "melody"
-    pitch_points = track.active_vocal_automation().pitch_cents
+    pitch_points = track.active_vocal_lane("pitch_cents", copy_points=False)
     if any(
         abs(float(point.value)) > 1e-6
         or point.voiced is False

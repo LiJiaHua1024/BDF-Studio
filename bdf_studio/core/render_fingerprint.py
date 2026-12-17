@@ -66,7 +66,7 @@ def vocal_render_input_hash(project: Project, track: Track) -> str:
         payload = breath.model_dump(mode="json")
         payload.pop("id", None)
         breaths.append(payload)
-    automation = track.active_vocal_automation().model_dump(mode="json")
+    automation = track.active_vocal_automation(copy_points=False).model_dump(mode="json")
     automation.pop("volume", None)
     automation.pop("pan", None)
     if not automation.get("gender"):

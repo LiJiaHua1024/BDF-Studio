@@ -74,12 +74,19 @@ def stepped_tempo_events(project: Project, resolution_ticks: int = 120) -> list[
     """
     points = project.normalized_tempo_map()
     events: dict[int, float] = {0: float(points[0].bpm)}
+    curve_eval = project._curve_bpm_at
     for previous, point in zip(points, points[1:], strict=False):
-        if point.curve == "linear" and point.ticks > previous.ticks:
-            step = max(1, min(int(resolution_ticks), point.ticks - previous.ticks))
-            positions = list(range(previous.ticks + step, point.ticks, step)) + [point.ticks]
-            for position in positions:
-                events[int(position)] = float(project.bpm_at(position))
+        span = point.ticks - previous.ticks
+        if point.curve == "linear" and span > 0:
+            step = max(1, min(int(resolution_ticks), span))
+            p_start = previous.ticks
+            b_start = previous.bpm
+            b_end = point.bpm
+            mid_bpm = point.curve_mid_bpm
+            inv_span = 1.0 / span
+            for position in range(p_start + step, point.ticks, step):
+                events[int(position)] = float(curve_eval(b_start, b_end, (position - p_start) * inv_span, mid_bpm))
+            events[int(point.ticks)] = float(b_end)
         else:
             events[int(point.ticks)] = float(point.bpm)
     return sorted(events.items())

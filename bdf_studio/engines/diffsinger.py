@@ -317,6 +317,30 @@ class DiffSingerSynthesisResult:
     stage_timings_ms: dict[str, float] = field(default_factory=dict)
 
 
+def _build_word_div_and_dur(segments: list[_PaddedSegment], ph_dur: list[int]) -> tuple[np.ndarray, np.ndarray]:
+    vowel_ids = [
+        i
+        for i in range(1, len(segments) - 1)
+        if segments[i].is_vowel and not segments[i].is_rest and segments[i].phoneme not in {"SP", "AP"}
+    ]
+    if len(segments) <= 2:
+        word_div_list = [1] * len(segments)
+    else:
+        if not vowel_ids:
+            vowel_ids = [max(1, len(segments) - 2)]
+        tail_idx = len(segments) - 1
+        word_div_list = [vowel_ids[0]]
+        word_div_list.extend(b - a for a, b in zip(vowel_ids, vowel_ids[1:], strict=False))
+        word_div_list.append(tail_idx - vowel_ids[-1])
+        word_div_list.append(1)
+    word_dur_list: list[int] = []
+    off = 0
+    for count in word_div_list:
+        word_dur_list.append(max(1, sum(ph_dur[off:off + count])))
+        off += count
+    return np.array([word_div_list], dtype=np.int64), np.array([word_dur_list], dtype=np.int64)
+
+
 class DiffSingerEngine:
     """Thread-safe warm-cached OpenUtau DiffSinger ONNX inference engine."""
 
@@ -1250,9 +1274,15 @@ class DiffSingerEngine:
         pitch_sess = self._get_session(pitch_path)
 
         tokens = np.array([[int(pitch_res.phoneme_to_id.get(seg.phoneme, pitch_res.phoneme_to_id.get("SP", 0))) for seg in segments]], dtype=np.int64)
-        ph_dur = np.array([[int(seg.duration_frames) for seg in segments]], dtype=np.int64)
+        ph_dur_list = [int(seg.duration_frames) for seg in segments]
+        ph_dur = np.array([ph_dur_list], dtype=np.int64)
+        word_div, word_dur = _build_word_div_and_dur(segments, ph_dur_list)
         l_names = _session_input_names(ling_sess)
         ling_inputs: dict[str, Any] = {"tokens": tokens}
+        if "word_div" in l_names:
+            ling_inputs["word_div"] = word_div
+        if "word_dur" in l_names:
+            ling_inputs["word_dur"] = word_dur
         if "ph_dur" in l_names:
             ling_inputs["ph_dur"] = ph_dur
         if "languages" in l_names:
@@ -1333,9 +1363,15 @@ class DiffSingerEngine:
         var_sess = self._get_session(var_path)
 
         tokens = np.array([[int(var_res.phoneme_to_id.get(seg.phoneme, var_res.phoneme_to_id.get("SP", 0))) for seg in segments]], dtype=np.int64)
-        ph_dur = np.array([[int(seg.duration_frames) for seg in segments]], dtype=np.int64)
+        ph_dur_list = [int(seg.duration_frames) for seg in segments]
+        ph_dur = np.array([ph_dur_list], dtype=np.int64)
+        word_div, word_dur = _build_word_div_and_dur(segments, ph_dur_list)
         l_names = _session_input_names(ling_sess)
         ling_inputs: dict[str, Any] = {"tokens": tokens}
+        if "word_div" in l_names:
+            ling_inputs["word_div"] = word_div
+        if "word_dur" in l_names:
+            ling_inputs["word_dur"] = word_dur
         if "ph_dur" in l_names:
             ling_inputs["ph_dur"] = ph_dur
         if "languages" in l_names:
@@ -1458,7 +1494,7 @@ class DiffSingerEngine:
             (n, float(project.ticks_to_seconds(n.start_ticks) * 1000.0), float(project.ticks_to_seconds(n.end_ticks) * 1000.0))
             for n in notes
         ]
-        pitch_auto = list(track.active_vocal_automation().pitch_cents)
+        pitch_auto = track.active_vocal_lane("pitch_cents", copy_points=False)
         abs_pitch_drawn = any(getattr(p, "absolute_pitch", None) is not None for p in pitch_auto)
 
         for i in range(total_frames):
@@ -1810,7 +1846,7 @@ class DiffSingerEngine:
             shifted_f0 = unshifted_f0
 
         frame_times_s = np.maximum(0.0, (origin_ms + np.arange(total_frames, dtype=np.float64) * frame_ms) / 1000.0)
-        eff_auto = track.active_vocal_automation()
+        eff_auto = track.active_vocal_automation(copy_points=False)
         air_vals = _sample_automation_frames(list(eff_auto.air), project, frame_times_s, 0.5)
         tension_vals = _sample_automation_frames(list(eff_auto.tension), project, frame_times_s, 0.5)
         energy_vals = _sample_automation_frames(list(eff_auto.energy), project, frame_times_s, 0.5)

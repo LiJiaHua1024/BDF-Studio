@@ -1,11 +1,172 @@
 from __future__ import annotations
 
+from bisect import bisect_left
+from collections.abc import Sequence
+from operator import attrgetter
+
 import numpy as np
 
 from bdf_studio.core.models import EnvelopePoint, Project, Track
 
 _NEUTRAL = 0.5
 _DYNAMIC_RANGE_DB = 12.0
+_ATTR_TICKS = attrgetter("ticks")
+
+
+def _forward_curved_segment_array(
+    project: Project,
+    ratios: np.ndarray,
+    start_ticks: float,
+    end_ticks: float,
+    start_bpm: float,
+    end_bpm: float,
+    curve_mid_bpm: float,
+) -> np.ndarray:
+    """Vectorized exact forward integral of one 64-piece curved tempo segment from ratio 0."""
+    pieces = 64
+    full_span = end_ticks - start_ticks
+    if full_span == 0:
+        return np.zeros_like(ratios, dtype=np.float64)
+    piece_span = full_span / pieces
+    grid = np.arange(pieces + 1, dtype=np.float64) / pieces
+    boundary_bpm = np.asarray(
+        [project._curve_bpm_at(start_bpm, end_bpm, float(r), curve_mid_bpm) for r in grid],
+        dtype=np.float64,
+    )
+    piece_seconds = np.asarray(
+        [
+            project._linear_piece_seconds(piece_span, float(boundary_bpm[i]), float(boundary_bpm[i + 1]))
+            for i in range(pieces)
+        ],
+        dtype=np.float64,
+    )
+    cumulative = np.concatenate(([0.0], np.cumsum(piece_seconds)))
+    clamped = np.clip(np.asarray(ratios, dtype=np.float64), 0.0, 1.0)
+    scaled = clamped * pieces
+    piece_idx = np.clip(np.floor(scaled).astype(np.int64), 0, pieces - 1)
+    # Exact endpoint ratio == 1.0 evaluates to total cumulative duration without overrun
+    at_end = clamped >= 1.0
+    local_end = scaled - piece_idx
+    b_start = boundary_bpm[piece_idx]
+    b_end = boundary_bpm[piece_idx + 1]
+    p_end_bpm = b_start + (b_end - b_start) * local_end
+    sub_span = piece_span * local_end
+
+    partial = np.zeros_like(clamped, dtype=np.float64)
+    non_zero = (sub_span > 0.0) & (~at_end)
+    if np.any(non_zero):
+        bs_nz = b_start[non_zero]
+        pe_nz = p_end_bpm[non_zero]
+        sp_nz = sub_span[non_zero]
+        const_m = np.abs(pe_nz - bs_nz) < 1e-9
+        sub_out = np.empty_like(sp_nz)
+        if np.any(const_m):
+            sub_out[const_m] = sp_nz[const_m] / project.ppq * 60.0 / bs_nz[const_m]
+        var_m = ~const_m
+        if np.any(var_m):
+            sub_out[var_m] = (
+                (60.0 / project.ppq)
+                * sp_nz[var_m]
+                / (pe_nz[var_m] - bs_nz[var_m])
+                * np.log(pe_nz[var_m] / bs_nz[var_m])
+            )
+        partial[non_zero] = sub_out
+
+    out = cumulative[piece_idx] + partial
+    if np.any(at_end):
+        out[at_end] = cumulative[-1]
+    out[clamped <= 0.0] = 0.0
+    return out
+
+
+def _ticks_to_seconds_array(project: Project, ticks: np.ndarray | Sequence[float]) -> np.ndarray:
+    """Vectorized exact counterpart of Project.ticks_to_seconds across arbitrary tempo maps."""
+    points = project.normalized_tempo_map()
+    samples = np.asarray(ticks, dtype=np.float64)
+    first = points[0]
+    inv_ppq_60 = 60.0 / float(project.ppq)
+    if len(points) == 1:
+        return (samples - first.ticks) * (inv_ppq_60 / first.bpm)
+
+    out = np.empty(samples.shape, dtype=np.float64)
+    before = samples <= first.ticks
+    if np.any(before):
+        out[before] = (samples[before] - first.ticks) * (inv_ppq_60 / first.bpm)
+    if np.all(before):
+        return out
+
+    segments: list[tuple[float, float, float, float, float, bool, float | None]] = []
+    elapsed = 0.0
+    previous = first
+    for point in points[1:]:
+        seg_s = project._segment_seconds(
+            previous.ticks,
+            point.ticks,
+            previous.bpm,
+            point.bpm,
+            point.curve == "linear",
+            point.curve_mid_bpm,
+        )
+        segments.append(
+            (
+                float(previous.ticks),
+                float(point.ticks),
+                elapsed,
+                float(previous.bpm),
+                float(point.bpm),
+                point.curve == "linear",
+                point.curve_mid_bpm,
+            )
+        )
+        elapsed += seg_s
+        previous = point
+
+    end_ticks = np.asarray([seg[1] for seg in segments], dtype=np.float64)
+    rem_mask = ~before
+    rem_samples = samples[rem_mask]
+    rem_out = np.empty(rem_samples.shape, dtype=np.float64)
+    # Project.ticks_to_seconds uses `if ticks <= point.ticks:` -> searchsorted(..., side="left")
+    idxs = np.searchsorted(end_ticks, rem_samples, side="left")
+
+    for row, (s_tick, e_tick, base_s, s_bpm, e_bpm, is_lin, mid_bpm) in enumerate(segments):
+        m = idxs == row
+        if not np.any(m):
+            continue
+        local_t = rem_samples[m] - s_tick
+        span = e_tick - s_tick
+        if not is_lin or span <= 0.0:
+            rem_out[m] = base_s + local_t * (inv_ppq_60 / s_bpm)
+        elif mid_bpm is not None:
+            ratios = local_t / max(1e-9, span)
+            rem_out[m] = base_s + _forward_curved_segment_array(
+                project, ratios, s_tick, e_tick, s_bpm, e_bpm, mid_bpm
+            )
+        else:
+            ratios = local_t / max(1e-9, span)
+            p_end_bpm = s_bpm + (e_bpm - s_bpm) * ratios
+            tick_span = span * ratios
+            seg_res = np.zeros_like(local_t)
+            nz = tick_span != 0.0
+            if np.any(nz):
+                ts_nz = tick_span[nz]
+                pe_nz = p_end_bpm[nz]
+                diff = pe_nz - s_bpm
+                const_m = np.abs(diff) < 1e-9
+                sub = np.empty_like(ts_nz)
+                if np.any(const_m):
+                    sub[const_m] = ts_nz[const_m] * (inv_ppq_60 / s_bpm)
+                var_m = ~const_m
+                if np.any(var_m):
+                    sub[var_m] = inv_ppq_60 * ts_nz[var_m] / diff[var_m] * np.log(pe_nz[var_m] / s_bpm)
+                seg_res[nz] = sub
+            rem_out[m] = base_s + seg_res
+
+    tail_m = idxs >= len(segments)
+    if np.any(tail_m):
+        rem_out[tail_m] = elapsed + (rem_samples[tail_m] - previous.ticks) * (inv_ppq_60 / previous.bpm)
+
+    out[rem_mask] = rem_out
+    return out
 
 
 def _invert_curved_segment_array(
@@ -52,15 +213,20 @@ def _invert_curved_segment_array(
     return start_ticks + full_span * piece_indexes / pieces + offsets
 
 
-def _seconds_to_ticks_array(project: Project, seconds: np.ndarray) -> np.ndarray:
+def _seconds_to_ticks_array(project: Project, seconds: np.ndarray | Sequence[float]) -> np.ndarray:
     """Vectorized exact inverse of Project.ticks_to_seconds for automation DSP."""
     points = project.normalized_tempo_map()
     samples = np.asarray(seconds, dtype=np.float64)
-    result = np.asarray(samples, dtype=np.float64) * points[0].bpm / 60.0 * project.ppq
+    first = points[0]
+    first_rate = first.bpm / 60.0 * project.ppq
+    if len(points) == 1:
+        return first.ticks + samples * first_rate
+
+    result = first.ticks + samples * first_rate
 
     segments = []
     elapsed = 0.0
-    previous = points[0]
+    previous = first
     for point in points[1:]:
         segment_seconds = project._segment_seconds(
             previous.ticks,
@@ -76,10 +242,12 @@ def _seconds_to_ticks_array(project: Project, seconds: np.ndarray) -> np.ndarray
     segments.append((elapsed, np.inf, previous.ticks, previous.ticks, previous.bpm, previous.bpm, False, None))
 
     end_seconds = np.asarray([segment[1] for segment in segments], dtype=np.float64)
-    indexes = np.searchsorted(end_seconds, samples, side="right")
+    # Match Project.seconds_to_ticks_float (`if seconds <= elapsed + segment_seconds:`):
+    # side="left" selects the earliest segment whose end_second >= sample.
+    indexes = np.searchsorted(end_seconds, samples, side="left")
     for row, segment in enumerate(segments):
         start_second, _, start_ticks, end_ticks, start_bpm, end_bpm, linear, curve_mid_bpm = segment
-        mask = (indexes == row) & (samples >= start_second)
+        mask = (indexes == row) & (samples > 0.0)
         if not np.any(mask):
             continue
         local_seconds = samples[mask] - start_second
@@ -102,23 +270,169 @@ def _seconds_to_ticks_array(project: Project, seconds: np.ndarray) -> np.ndarray
     return result
 
 
+class CompiledEnvelope:
+    """Pre-sorted, vectorized automation envelope evaluator with O(log P) / C-level np.interp lookup."""
+
+    __slots__ = (
+        "default",
+        "empty",
+        "first_tick",
+        "first_val",
+        "last_tick",
+        "last_val",
+        "pure_linear",
+        "single",
+        "step_arr",
+        "step_list",
+        "tick_list",
+        "ticks_arr",
+        "val_list",
+        "values_arr",
+    )
+
+    def __init__(
+        self,
+        tick_list: list[float],
+        val_list: list[float],
+        step_list: list[bool],
+        default: float = _NEUTRAL,
+    ) -> None:
+        self.default = float(default)
+        n = len(tick_list)
+        self.empty = n == 0
+        self.single = n == 1
+        self.tick_list = tick_list
+        self.val_list = val_list
+        self.step_list = step_list
+        if n == 0:
+            self.first_tick = 0.0
+            self.last_tick = 0.0
+            self.first_val = self.default
+            self.last_val = self.default
+            self.ticks_arr = np.empty(0, dtype=np.float64)
+            self.values_arr = np.empty(0, dtype=np.float64)
+            self.step_arr = np.empty(0, dtype=bool)
+            self.pure_linear = True
+            return
+        self.first_tick = tick_list[0]
+        self.last_tick = tick_list[-1]
+        self.first_val = val_list[0]
+        self.last_val = val_list[-1]
+        self.ticks_arr = np.asarray(tick_list, dtype=np.float64)
+        self.values_arr = np.asarray(val_list, dtype=np.float64)
+        self.step_arr = np.asarray(step_list, dtype=bool)
+        has_step = any(step_list[:-1]) if n > 1 else False
+        has_dup = bool(n > 1 and np.any(np.diff(self.ticks_arr) <= 0.0))
+        self.pure_linear = (not has_step) and (not has_dup)
+
+    @classmethod
+    def from_points(cls, points: Sequence[EnvelopePoint] | None, default: float = _NEUTRAL) -> CompiledEnvelope:
+        if not points:
+            return cls([], [], [], default=default)
+        ordered = sorted(points, key=_ATTR_TICKS) if len(points) > 1 else list(points)
+        tick_list = [float(p.ticks) for p in ordered]
+        val_list = [float(p.value) for p in ordered]
+        step_list = [getattr(p, "curve", "linear") == "step" for p in ordered]
+        return cls(tick_list, val_list, step_list, default=default)
+
+    def value_at(self, ticks: float) -> float:
+        if self.empty:
+            return self.default
+        t = float(ticks)
+        if t <= self.first_tick:
+            return self.first_val
+        if t >= self.last_tick:
+            return self.last_val
+        idx = bisect_left(self.tick_list, t)
+        left_i = idx - 1
+        r_tick = self.tick_list[idx]
+        if self.step_list[left_i]:
+            return self.val_list[idx] if t >= r_tick else self.val_list[left_i]
+        l_tick = self.tick_list[left_i]
+        span = r_tick - l_tick
+        if span < 1e-9:
+            span = 1e-9
+        l_val = self.val_list[left_i]
+        return l_val + (self.val_list[idx] - l_val) * ((t - l_tick) / span)
+
+    def values_at(self, ticks: np.ndarray | Sequence[float]) -> np.ndarray:
+        arr = np.asarray(ticks, dtype=np.float64)
+        if self.empty:
+            return np.full(arr.shape, self.default, dtype=np.float64)
+        if self.single:
+            return np.full(arr.shape, self.first_val, dtype=np.float64)
+        if self.pure_linear:
+            return np.interp(arr, self.ticks_arr, self.values_arr, left=self.first_val, right=self.last_val)
+
+        out = np.empty(arr.shape, dtype=np.float64)
+        low = arr <= self.first_tick
+        high = arr >= self.last_tick
+        if np.any(low):
+            out[low] = self.first_val
+        if np.any(high):
+            out[high] = self.last_val
+        mid = ~(low | high)
+        if np.any(mid):
+            m_t = arr[mid]
+            r_idx = np.searchsorted(self.ticks_arr, m_t, side="left")
+            l_idx = r_idx - 1
+            l_t = self.ticks_arr[l_idx]
+            r_t = self.ticks_arr[r_idx]
+            l_v = self.values_arr[l_idx]
+            r_v = self.values_arr[r_idx]
+            span = np.maximum(1e-9, r_t - l_t)
+            lin_v = l_v + (r_v - l_v) * ((m_t - l_t) / span)
+            step_m = self.step_arr[l_idx]
+            if np.any(step_m):
+                step_v = np.where(m_t >= r_t, r_v, l_v)
+                out[mid] = np.where(step_m, step_v, lin_v)
+            else:
+                out[mid] = lin_v
+        return out
+
+
+def envelope_values_array(
+    points: Sequence[EnvelopePoint] | None,
+    ticks: np.ndarray | Sequence[float],
+    default: float = _NEUTRAL,
+) -> np.ndarray:
+    """Vectorized batch evaluation of an automation envelope across an array of ticks."""
+    return CompiledEnvelope.from_points(points, default=default).values_at(ticks)
+
+
 def envelope_value(points: list[EnvelopePoint], ticks: float, default: float = _NEUTRAL) -> float:
-    """Linearly interpolate a project-time automation envelope."""
-    if not points:
+    """Linearly (or step) interpolate a project-time automation envelope in O(log P) lookup."""
+    n = len(points)
+    if n == 0:
         return default
-    ordered = sorted(points, key=lambda point: point.ticks)
+    if n == 1:
+        return float(points[0].value)
+    if n == 2:
+        p0, p1 = points[0], points[1]
+        if p0.ticks > p1.ticks:
+            p0, p1 = p1, p0
+        if ticks <= p0.ticks:
+            return float(p0.value)
+        if ticks >= p1.ticks:
+            return float(p1.value)
+        if p0.curve == "step":
+            return float(p1.value if ticks >= p1.ticks else p0.value)
+        span = max(1e-9, p1.ticks - p0.ticks)
+        return float(p0.value + (p1.value - p0.value) * ((ticks - p0.ticks) / span))
+
+    ordered = sorted(points, key=_ATTR_TICKS)
     if ticks <= ordered[0].ticks:
         return float(ordered[0].value)
     if ticks >= ordered[-1].ticks:
         return float(ordered[-1].value)
-    for left, right in zip(ordered, ordered[1:], strict=False):
-        if left.ticks <= ticks <= right.ticks:
-            if left.curve == "step":
-                return float(right.value if ticks >= right.ticks else left.value)
-            span = max(1e-9, right.ticks - left.ticks)
-            ratio = (ticks - left.ticks) / span
-            return float(left.value + (right.value - left.value) * ratio)
-    return float(ordered[-1].value)
+    idx = bisect_left(ordered, ticks, key=_ATTR_TICKS)
+    left = ordered[idx - 1]
+    right = ordered[idx]
+    if left.curve == "step":
+        return float(right.value if ticks >= right.ticks else left.value)
+    span = max(1e-9, right.ticks - left.ticks)
+    ratio = (ticks - left.ticks) / span
+    return float(left.value + (right.value - left.value) * ratio)
 
 
 _VELOCITY_NEUTRAL = 90
@@ -151,11 +465,15 @@ def apply_note_velocity(audio: np.ndarray, sample_rate: int, project: Project, t
     if audio.ndim == 1:
         audio = audio[:, None]
     envelope = np.ones(len(audio), dtype=np.float32)
-    for note, db in zip(notes, gain_db, strict=False):
-        start_seconds = project.ticks_to_seconds(note.start_ticks)
-        end_seconds = project.ticks_to_seconds(note.start_ticks + note.duration_ticks)
-        start = max(0, min(len(audio), int(round(start_seconds * sample_rate))))
-        end = max(start, min(len(audio), int(round(end_seconds * sample_rate))))
+    boundary_ticks = np.empty(len(notes) * 2, dtype=np.float64)
+    for idx, note in enumerate(notes):
+        boundary_ticks[2 * idx] = note.start_ticks
+        boundary_ticks[2 * idx + 1] = note.start_ticks + note.duration_ticks
+    boundary_seconds = _ticks_to_seconds_array(project, boundary_ticks)
+    boundary_samples = np.clip(np.rint(boundary_seconds * sample_rate).astype(np.int64), 0, len(audio))
+    for idx, db in enumerate(gain_db):
+        start = int(boundary_samples[2 * idx])
+        end = max(start, int(boundary_samples[2 * idx + 1]))
         if end > start:
             envelope[start:end] = float(10.0 ** (db / 20.0))
     smooth_width = max(3, int(round(sample_rate * 0.004)) | 1)
@@ -170,20 +488,13 @@ def apply_note_velocity(audio: np.ndarray, sample_rate: int, project: Project, t
 
 
 def apply_dynamic_envelope(audio: np.ndarray, sample_rate: int, project: Project, track: Track) -> tuple[np.ndarray, bool]:
-    """Apply the Dynamic lane as honest post-render gain automation.
-
-    SoulX-Singer does not expose a direct dynamic-conditioning input. Rather than
-    pretending the curve is neural conditioning, OpenACE renders the score and then
-    applies the user-drawn gain envelope in the audio domain. The lane is centered at
-    0.5 and spans ±6 dB. Gain is interpolated at every audio sample in bounded chunks,
-    avoiding zipper noise without requiring large temporary envelope arrays.
-    """
+    """Apply the Dynamic lane as honest post-render gain automation."""
     points = list(track.automation.dynamic)
     if not points or not len(audio):
         return audio, False
     if audio.ndim == 1:
         audio = audio[:, None]
-    ordered = sorted(points, key=lambda point: point.ticks)
+    ordered = sorted(points, key=_ATTR_TICKS)
     point_ticks = np.asarray([point.ticks for point in ordered], dtype=np.float64)
     point_values = np.clip(np.asarray([point.value for point in ordered], dtype=np.float64), 0.0, 1.0)
     processed = np.array(audio, dtype=np.float32, copy=True)
@@ -204,12 +515,7 @@ def apply_dynamic_envelope(audio: np.ndarray, sample_rate: int, project: Project
 
 
 def apply_air_envelope(audio: np.ndarray, sample_rate: int, project: Project, track: Track) -> tuple[np.ndarray, bool]:
-    """Apply Air as time-varying high-frequency emphasis derived from the rendered vocal.
-
-    This is transparently a post-render DSP approximation, not neural conditioning:
-    a 3 kHz high-frequency residue extracted from the actual vocal is reinforced or
-    attenuated according to the lane. No synthetic noise is injected.
-    """
+    """Apply Air as time-varying high-frequency emphasis derived from the rendered vocal."""
     points = list(track.automation.air)
     if not points or not len(audio):
         return audio, False
@@ -221,7 +527,7 @@ def apply_air_envelope(audio: np.ndarray, sample_rate: int, project: Project, tr
     sos = signal.butter(2, min(3000.0, sample_rate * 0.45), btype="lowpass", fs=sample_rate, output="sos")
     low = signal.sosfiltfilt(sos, mono_reference)
     residue = (mono_reference - low)[:, None]
-    ordered = sorted(points, key=lambda point: point.ticks)
+    ordered = sorted(points, key=_ATTR_TICKS)
     point_ticks = np.asarray([point.ticks for point in ordered], dtype=np.float64)
     point_values = np.clip(np.asarray([point.value for point in ordered], dtype=np.float64), 0.0, 1.0)
     processed = np.array(audio, dtype=np.float32, copy=True)
@@ -241,12 +547,7 @@ def apply_air_envelope(audio: np.ndarray, sample_rate: int, project: Project, tr
 
 
 def apply_energy_envelope(audio: np.ndarray, sample_rate: int, project: Project, track: Track) -> tuple[np.ndarray, bool]:
-    """Apply Energy as time-varying harmonic-density DSP.
-
-    Positive values add harmonics through parallel soft saturation of the rendered
-    vocal; negative values blend toward a softened low-passed version. This is an
-    explicit post-render approximation, not neural energy conditioning.
-    """
+    """Apply Energy as time-varying harmonic-density DSP."""
     points = list(track.automation.energy)
     if not points or not len(audio):
         return audio, False
@@ -261,7 +562,7 @@ def apply_energy_envelope(audio: np.ndarray, sample_rate: int, project: Project,
     cutoff = min(5200.0, sample_rate * 0.38)
     sos = signal.butter(2, cutoff, btype="lowpass", fs=sample_rate, output="sos")
     softened = signal.sosfiltfilt(sos, source, axis=0)
-    ordered = sorted(points, key=lambda point: point.ticks)
+    ordered = sorted(points, key=_ATTR_TICKS)
     point_ticks = np.asarray([point.ticks for point in ordered], dtype=np.float64)
     point_values = np.clip(np.asarray([point.value for point in ordered], dtype=np.float64), 0.0, 1.0)
     processed = np.array(source, dtype=np.float32, copy=True)
@@ -283,12 +584,7 @@ def apply_energy_envelope(audio: np.ndarray, sample_rate: int, project: Project,
 
 
 def apply_tension_envelope(audio: np.ndarray, sample_rate: int, project: Project, track: Track) -> tuple[np.ndarray, bool]:
-    """Apply Tension as time-varying vocal presence-band DSP.
-
-    The 0.9–5.5 kHz articulation/presence band extracted from the actual vocal is
-    reinforced or attenuated according to the lane. This is distinct from Air's
-    breathy 3 kHz+ residue and is explicitly not neural tension conditioning.
-    """
+    """Apply Tension as time-varying vocal presence-band DSP."""
     points = list(track.automation.tension)
     if not points or not len(audio):
         return audio, False
@@ -304,7 +600,7 @@ def apply_tension_envelope(audio: np.ndarray, sample_rate: int, project: Project
     low = signal.sosfiltfilt(low_sos, source, axis=0)
     high = signal.sosfiltfilt(high_sos, source, axis=0)
     presence = high - low
-    ordered = sorted(points, key=lambda point: point.ticks)
+    ordered = sorted(points, key=_ATTR_TICKS)
     point_ticks = np.asarray([point.ticks for point in ordered], dtype=np.float64)
     point_values = np.clip(np.asarray([point.value for point in ordered], dtype=np.float64), 0.0, 1.0)
     processed = np.array(source, dtype=np.float32, copy=True)
@@ -324,13 +620,7 @@ def apply_tension_envelope(audio: np.ndarray, sample_rate: int, project: Project
 
 
 def apply_falsetto_envelope(audio: np.ndarray, sample_rate: int, project: Project, track: Track) -> tuple[np.ndarray, bool]:
-    """Apply Falsetto as spectral-tilt DSP without changing the note pitch.
-
-    Positive values thin the low chest-resonance band and reinforce existing upper
-    vocal residue; negative values do the opposite for a chestier/pressed tone. This
-    is a transparent post-render approximation, not neural register conditioning,
-    and it intentionally does not shift F0.
-    """
+    """Apply Falsetto as spectral-tilt DSP without changing the note pitch."""
     points = list(track.automation.falsetto)
     if not points or not len(audio):
         return audio, False
@@ -346,7 +636,7 @@ def apply_falsetto_envelope(audio: np.ndarray, sample_rate: int, project: Projec
     chest = signal.sosfiltfilt(chest_sos, source, axis=0)
     lowpassed_upper = signal.sosfiltfilt(upper_sos, source, axis=0)
     upper = source - lowpassed_upper
-    ordered = sorted(points, key=lambda point: point.ticks)
+    ordered = sorted(points, key=_ATTR_TICKS)
     point_ticks = np.asarray([point.ticks for point in ordered], dtype=np.float64)
     point_values = np.clip(np.asarray([point.value for point in ordered], dtype=np.float64), 0.0, 1.0)
     processed = np.array(source, dtype=np.float32, copy=True)

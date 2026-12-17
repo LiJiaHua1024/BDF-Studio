@@ -901,7 +901,31 @@ class Track(BaseModel):
         disabled_spans = [(int(clip.start_ticks), int(clip.start_ticks) + int(clip.duration_ticks)) for clip in self.vocal_clips or [] if clip.disabled]
         return [breath for breath in self.breaths if not any(start <= int(breath.start_ticks) < end for start, end in disabled_spans)]
 
-    def active_vocal_automation(self) -> VocalAutomation:
+    def active_vocal_lane(self, lane: str, *, copy_points: bool = False) -> list[EnvelopePoint]:
+        """Return effective sounding points for a single Vocal Control lane without copying unused lanes."""
+        base_points: list[EnvelopePoint] = getattr(self.automation, lane)
+        clips = [c for c in (self.vocal_clips or ()) if not c.disabled]
+        if not clips:
+            if copy_points:
+                return sorted((p.model_copy(deep=True) for p in base_points), key=lambda point: point.ticks)
+            return sorted(base_points, key=lambda point: point.ticks) if len(base_points) > 1 else list(base_points)
+
+        clips.sort(key=lambda item: (item.start_ticks, item.id))
+        by_tick: dict[int, EnvelopePoint] = (
+            {int(point.ticks): point.model_copy(deep=True) for point in base_points}
+            if copy_points
+            else {int(point.ticks): point for point in base_points}
+        )
+        for clip in clips:
+            clip_start = int(clip.start_ticks)
+            clip_end = clip_start + int(clip.duration_ticks)
+            for point in getattr(clip.automation, lane):
+                t = int(point.ticks)
+                if clip_start <= t <= clip_end:
+                    by_tick[t] = point.model_copy(deep=True) if copy_points else point
+        return sorted(by_tick.values(), key=lambda point: point.ticks)
+
+    def active_vocal_automation(self, *, copy_points: bool = True) -> VocalAutomation:
         """Effective sounding Vocal Control lanes.
 
         Track-level lanes are legacy/orphan ownership. Clip-owned points sound only
@@ -909,24 +933,19 @@ class Track(BaseModel):
         current shell; this explicit boundary avoids hidden automation leaking into
         neighboring clips after resize/split.
         """
-        effective = self.automation.model_copy(deep=True)
-        lanes = list(CLIP_VOCAL_CONTROL_LANES)
-        # End-boundary vertices are interpolation context, not extra sounding time.
-        # Later clips win exact shared boundaries because the preceding shell is
-        # half-open for audible ownership while still contributing its end vertex.
-        boundary_sorted_clips = sorted(self.vocal_clips or [], key=lambda item: (item.start_ticks, item.id))
-        for lane in lanes:
-            by_tick = {int(point.ticks): point.model_copy(deep=True) for point in getattr(effective, lane)}
-            for clip in boundary_sorted_clips:
-                if clip.disabled:
-                    continue
-                clip_start = int(clip.start_ticks)
-                clip_end = clip_start + int(clip.duration_ticks)
-                for point in getattr(clip.automation, lane):
-                    if clip_start <= int(point.ticks) <= clip_end:
-                        by_tick[int(point.ticks)] = point.model_copy(deep=True)
-            setattr(effective, lane, sorted(by_tick.values(), key=lambda point: point.ticks))
-        return effective
+        # Copy only non-clip lanes up front instead of deepcopying all 7 lanes twice.
+        lane_set = set(CLIP_VOCAL_CONTROL_LANES)
+        init_kwargs: dict[str, object] = {}
+        for field_name in VocalAutomation.model_fields:
+            if field_name in lane_set:
+                init_kwargs[field_name] = self.active_vocal_lane(field_name, copy_points=copy_points)
+            else:
+                raw_val = getattr(self.automation, field_name)
+                if copy_points and isinstance(raw_val, list):
+                    init_kwargs[field_name] = [item.model_copy(deep=True) if hasattr(item, "model_copy") else item for item in raw_val]
+                else:
+                    init_kwargs[field_name] = list(raw_val) if isinstance(raw_val, list) else raw_val
+        return VocalAutomation.model_construct(**init_kwargs)
 
     @field_validator("output_target")
     @classmethod

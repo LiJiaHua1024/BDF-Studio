@@ -18,7 +18,7 @@ def _phoneme_text(note) -> str:
 
 
 def _export_pitch(project: Project, track: Track):
-    points = sorted(track.active_vocal_automation().pitch_cents, key=lambda point: point.ticks)
+    points = sorted(track.active_vocal_lane("pitch_cents", copy_points=False), key=lambda point: point.ticks)
     if not points or any(point.curve != "step" for point in points) or any(point.voiced is False for point in points):
         # Ufdata pitch is optional. Continuous linear OpenACE automation and explicit
         # voiceless regions are intentionally omitted rather than falsely stepped.

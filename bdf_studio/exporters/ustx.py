@@ -4,6 +4,7 @@ import math
 import os
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 from bdf_studio.core.models import Note, Project, TrackType
@@ -43,14 +44,20 @@ def _rgb(color: str) -> tuple[int, int, int] | None:
         return None
 
 
+_OPENUTAU_RGB: tuple[tuple[str, tuple[int, int, int]], ...] = tuple(
+    (name, _rgb(hex_val) or (0, 0, 0)) for name, hex_val in _OPENUTAU_COLORS.items()
+)
+
+
 def _nearest_openutau_color(color: str) -> str:
     source = _rgb(color)
     if source is None:
         return "Blue"
+    sr, sg, sb = source
     return min(
-        _OPENUTAU_COLORS,
-        key=lambda name: sum((a - b) ** 2 for a, b in zip(source, _rgb(_OPENUTAU_COLORS[name]) or (0, 0, 0), strict=False)),
-    )
+        _OPENUTAU_RGB,
+        key=lambda item: (sr - item[1][0]) ** 2 + (sg - item[1][1]) ** 2 + (sb - item[1][2]) ** 2,
+    )[0]
 
 
 def _track_volume_db(volume: float) -> float:
@@ -74,18 +81,18 @@ def _part_duration(project: Project, max_end_tick: int, tick_scale: float) -> in
 
 def _pitch_data(note: Note, previous_note: Note | None = None) -> list[dict[str, float | str]]:
     """Convert cents to OpenUtau pitch units, preserving snap-first semantics."""
-    user_data = [
-        {"x": round(point.offset_ms, 3), "y": round(point.cents / 10.0, 4), "shape": "io"}
-        for point in sorted(note.pitch_curve, key=lambda item: item.offset_ms)
-    ]
+    if note.pitch_curve:
+        user_data = [
+            {"x": round(point.offset_ms, 3), "y": round(point.cents / 10.0, 4), "shape": "io"}
+            for point in sorted(note.pitch_curve, key=lambda item: item.offset_ms)
+        ]
+    else:
+        user_data = []
     if note.pitch_snap_first:
         contiguous = previous_note is not None and previous_note.end_ticks == note.start_ticks
         snap_y = round((previous_note.pitch - note.pitch) * 10 if contiguous else 0, 4)
         automatic_first = {"x": -40, "y": snap_y, "shape": "io"}
-        # The first host point is generated when snap-first is enabled, so it is
-        # not part of OpenACE's user-authored pitch_curve. Replace a colliding
-        # user point at the automatic anchor rather than corrupting its value.
-        remaining = [point for point in user_data if point["x"] != -40]
+        remaining = [point for point in user_data if point["x"] != -40] if user_data else []
         data = [automatic_first] + remaining
     else:
         data = user_data
@@ -94,6 +101,7 @@ def _pitch_data(note: Note, previous_note: Note | None = None) -> list[dict[str,
     if len(data) == 1:
         data.append({"x": 40, "y": 0, "shape": "io"})
     return data
+
 
 def _curve(points, mapper, tick_scale: float) -> dict[str, object]:
     ordered = sorted(points, key=lambda point: point.ticks)
@@ -104,40 +112,44 @@ def _curve(points, mapper, tick_scale: float) -> dict[str, object]:
     }
 
 
+def _curve_vectorized(points, abbr: str, tick_scale: float) -> dict[str, object]:
+    n = len(points)
+    ticks_arr = np.fromiter((p.ticks for p in points), dtype=np.float64, count=n)
+    vals_arr = np.fromiter((p.value for p in points), dtype=np.float64, count=n)
+    if n > 1 and bool(np.any(ticks_arr[1:] < ticks_arr[:-1])):
+        order = np.argsort(ticks_arr, kind="mergesort")
+        ticks_arr = ticks_arr[order]
+        vals_arr = vals_arr[order]
+
+    xs = np.rint(ticks_arr * tick_scale).astype(np.int64).tolist()
+    if abbr == "dyn":
+        ys = np.rint((np.clip(vals_arr, 0.0, 1.0) - 0.5) * 120.0).astype(np.int64).tolist()
+    elif abbr == "pitd":
+        ys = np.rint(np.clip(vals_arr, -1200.0, 1200.0)).astype(np.int64).tolist()
+    elif abbr == "voic":
+        ys = np.rint(100.0 - np.maximum(0.0, (np.clip(vals_arr, 0.0, 1.0) - 0.5) * 200.0)).astype(np.int64).tolist()
+    else:
+        ys = np.rint((np.clip(vals_arr, 0.0, 1.0) - 0.5) * 200.0).astype(np.int64).tolist()
+    return {"abbr": abbr, "xs": xs, "ys": ys}
+
+
 def _part_curves(track, tick_scale: float) -> list[dict[str, object]]:
     curves: list[dict[str, object]] = []
-    auto = track.active_vocal_automation()
+    auto = track.active_vocal_automation(copy_points=False)
     if auto.dynamic:
-        # OpenACE: normalized 0..1, 0.5 neutral, ±6dB.
-        # OpenUtau dyn: decibels * 10 (descriptor range -240..120).
-        curve = _curve(auto.dynamic, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 120.0, tick_scale)
-        curve["abbr"] = "dyn"
-        curves.append(curve)
+        curves.append(_curve_vectorized(auto.dynamic, "dyn", tick_scale))
     if auto.pitch_cents:
-        # Both systems use cents for pitch deviation.
-        curve = _curve(auto.pitch_cents, lambda value: max(-1200.0, min(1200.0, value)), tick_scale)
-        curve["abbr"] = "pitd"
-        curves.append(curve)
+        curves.append(_curve_vectorized(auto.pitch_cents, "pitd", tick_scale))
     if auto.air:
-        curve = _curve(auto.air, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 200.0, tick_scale)
-        curve["abbr"] = "brec"
-        curves.append(curve)
+        curves.append(_curve_vectorized(auto.air, "brec", tick_scale))
     if auto.tension:
-        curve = _curve(auto.tension, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 200.0, tick_scale)
-        curve["abbr"] = "tenc"
-        curves.append(curve)
+        curves.append(_curve_vectorized(auto.tension, "tenc", tick_scale))
     if auto.energy:
-        curve = _curve(auto.energy, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 200.0, tick_scale)
-        curve["abbr"] = "ene"
-        curves.append(curve)
+        curves.append(_curve_vectorized(auto.energy, "ene", tick_scale))
     if auto.falsetto:
-        curve = _curve(auto.falsetto, lambda value: 100.0 - max(0.0, (max(0.0, min(1.0, value)) - 0.5) * 200.0), tick_scale)
-        curve["abbr"] = "voic"
-        curves.append(curve)
+        curves.append(_curve_vectorized(auto.falsetto, "voic", tick_scale))
     if getattr(auto, "gender", None):
-        curve = _curve(auto.gender, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 200.0, tick_scale)
-        curve["abbr"] = "genc"
-        curves.append(curve)
+        curves.append(_curve_vectorized(auto.gender, "genc", tick_scale))
     return curves
 
 
@@ -187,14 +199,12 @@ def export_ustx(project: Project, output_path: Path) -> Path:
     voice_parts = []
     wave_parts = []
     tick_scale = 480.0 / project.ppq
+    default_vibrato = {"length": 0, "period": 175, "depth": 25, "in": 10, "out": 10, "shift": 0, "drift": 0, "vol_link": 0}
     for index, track in enumerate(project.tracks):
         tracks.append(
             {
                 "track_name": track.name,
                 "track_color": _nearest_openutau_color(track.color),
-                # OpenACE voice ids are not OpenUtau singer ids. Only explicit
-                # host-interop mapping may populate these fields; otherwise the
-                # host safely shows Select Singer/default phonemizer.
                 "singer": track.openutau_singer or track.diffsinger_voicebank_id,
                 "phonemizer": track.openutau_phonemizer or "OpenUtau.Core.DefaultPhonemizer",
                 "mute": track.mute,
@@ -212,6 +222,7 @@ def export_ustx(project: Project, output_path: Path) -> Path:
             continue
         notes = []
         sorted_notes = track.active_vocal_notes()
+        max_end = 480
         for note_index, note in enumerate(sorted_notes):
             previous_note = sorted_notes[note_index - 1] if note_index else None
             if note.vibrato:
@@ -227,10 +238,14 @@ def export_ustx(project: Project, output_path: Path) -> Path:
                     "vol_link": 0,
                 }
             else:
-                vibrato = {"length": 0, "period": 175, "depth": 25, "in": 10, "out": 10, "shift": 0, "drift": 0, "vol_link": 0}
+                vibrato = dict(default_vibrato)
+            pos = int(round(note.start_ticks * tick_scale))
+            dur = max(1, int(round(note.duration_ticks * tick_scale)))
+            if pos + dur > max_end:
+                max_end = pos + dur
             item = {
-                "position": int(round(note.start_ticks * tick_scale)),
-                "duration": max(1, int(round(note.duration_ticks * tick_scale))),
+                "position": pos,
+                "duration": dur,
                 "tone": note.pitch,
                 "lyric": note.lyric,
                 "pitch": {"data": _pitch_data(note, previous_note), "snap_first": note.pitch_snap_first},
@@ -245,23 +260,16 @@ def export_ustx(project: Project, output_path: Path) -> Path:
                     )
                     for i, ph in enumerate(note.phonemes)
                     if ph.symbol
-                ],
+                ] if note.phonemes else [],
             }
             notes.append(item)
-        max_end = max(
-            (
-                int(round(note.start_ticks * tick_scale)) + max(1, int(round(note.duration_ticks * tick_scale)))
-                for note in sorted_notes
-            ),
-            default=480,
-        )
         voice_parts.append(
             {
                 "name": track.name,
                 "comment": f"BDF Studio voice_id: {track.voice_id} | lang={track.language} | engine={track.vocal_engine}",
                 "track_no": index,
                 "position": 0,
-                "duration": _part_duration(project, max_end, tick_scale),
+                "duration": _part_duration(project, max_end if sorted_notes else 480, tick_scale),
                 "notes": notes,
                 "curves": _part_curves(track, tick_scale),
                 "masked_curves": [],
@@ -294,5 +302,5 @@ def export_ustx(project: Project, output_path: Path) -> Path:
         "voice_parts": voice_parts,
         "wave_parts": wave_parts,
     }
-    output_path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    output_path.write_text(yaml.dump(data, Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper), sort_keys=False, allow_unicode=True), encoding="utf-8")
     return output_path

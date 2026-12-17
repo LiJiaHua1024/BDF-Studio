@@ -51,62 +51,76 @@ def export_svp(project: Project, output_path: Path) -> Path:
     tracks = []
     for index, track in enumerate(project.tracks):
         is_vocal = track.type == TrackType.VOCAL
-        notes = []
-        for note in track.active_vocal_notes():
-            phonemes = " ".join(p.symbol for p in note.phonemes)
-            note_seconds = project.tick_duration_seconds(note.start_ticks, note.duration_ticks)
-            attributes: dict[str, object] = {
-                "evenSyllableDuration": False,
-                "tF0Left": 0.04,
-                "tF0Right": 0.04,
-                "dF0Left": 0.0,
-                "dF0Right": 0.0,
-                "dF0Vbr": (note.vibrato.depth_cents / 100.0) if note.vibrato else 0.0,
-                "fF0Vbr": note.vibrato.frequency_hz if note.vibrato else 5.5,
-                "tF0VbrStart": (note.vibrato.start_ratio * note_seconds) if note.vibrato else 0.25,
-            }
-            if note.phonemes and any(p.locked and p.duration_ms > 0 for p in note.phonemes):
-                positive = [max(5.0, float(p.duration_ms)) for p in note.phonemes]
-                avg_dur = sum(positive) / len(positive)
-                attributes["dur"] = [round(d / avg_dur, 4) for d in positive]
-            notes.append(
-                {
-                    "musicalType": "singing",
-                    "onset": _units(project, note.start_ticks),
-                    "duration": _units(project, note.duration_ticks),
-                    "lyrics": note.lyric,
-                    "phonemes": phonemes,
-                    "accent": "",
-                    "pitch": note.pitch,
-                    "detune": 0,
-                    "instantMode": True,
-                    "attributes": attributes,
-                    "systemAttributes": {},
-                    "pitchTakes": {"activeTakeId": 0, "takes": []},
-                    "timbreTakes": {"activeTakeId": 0, "takes": []},
-                    "expressionTakes": {"activeTakeId": 0, "takes": []},
-                }
-            )
         group_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"openace-svp-group/{project.id}/{track.id}"))
-        group = {
-            "uuid": group_uuid,
-            "name": track.name,
-            "notes": notes,
-            "parameters": {
-                # pitchDelta is cents; loudness is dB; tension/breathiness are -1..1.
-                "pitchDelta": _svp_curve(project, track.active_vocal_automation().pitch_cents, lambda value: value),
-                "loudness": _svp_curve(project, track.active_vocal_automation().dynamic, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 12.0),
-                "tension": _svp_curve(project, track.active_vocal_automation().tension, _centered_unit),
-                "breathiness": _svp_curve(project, track.active_vocal_automation().air, _centered_unit),
-                "voicing": _svp_curve(
-                    project,
-                    track.active_vocal_automation().falsetto,
-                    lambda value: 1.0 - max(0.0, (max(0.0, min(1.0, value)) - 0.5) * 2.0),
-                ),
-                "gender": {"mode": "linear", "points": []},
-                "toneShift": {"mode": "linear", "points": []},
-            },
-        }
+        if is_vocal:
+            from bdf_studio.core.expression import _ticks_to_seconds_array
+            import numpy as np
+            active_notes = track.active_vocal_notes()
+            if active_notes:
+                bt = np.empty(len(active_notes) * 2, dtype=np.float64)
+                for n_i, n_obj in enumerate(active_notes):
+                    bt[2 * n_i] = n_obj.start_ticks
+                    bt[2 * n_i + 1] = n_obj.start_ticks + n_obj.duration_ticks
+                bs = _ticks_to_seconds_array(project, bt)
+                note_durs_s = (bs[1::2] - bs[0::2]).tolist()
+            else:
+                note_durs_s = []
+            notes = []
+            for note, note_seconds in zip(active_notes, note_durs_s, strict=False):
+                phonemes = " ".join(p.symbol for p in note.phonemes)
+                attributes: dict[str, object] = {
+                    "evenSyllableDuration": False,
+                    "tF0Left": 0.04,
+                    "tF0Right": 0.04,
+                    "dF0Left": 0.0,
+                    "dF0Right": 0.0,
+                    "dF0Vbr": (note.vibrato.depth_cents / 100.0) if note.vibrato else 0.0,
+                    "fF0Vbr": note.vibrato.frequency_hz if note.vibrato else 5.5,
+                    "tF0VbrStart": (note.vibrato.start_ratio * note_seconds) if note.vibrato else 0.25,
+                }
+                if note.phonemes and any(p.locked and p.duration_ms > 0 for p in note.phonemes):
+                    positive = [max(5.0, float(p.duration_ms)) for p in note.phonemes]
+                    avg_dur = sum(positive) / len(positive)
+                    attributes["dur"] = [round(d / avg_dur, 4) for d in positive]
+                notes.append(
+                    {
+                        "musicalType": "singing",
+                        "onset": _units(project, note.start_ticks),
+                        "duration": _units(project, note.duration_ticks),
+                        "lyrics": note.lyric,
+                        "phonemes": phonemes,
+                        "accent": "",
+                        "pitch": note.pitch,
+                        "detune": 0,
+                        "instantMode": True,
+                        "attributes": attributes,
+                        "systemAttributes": {},
+                        "pitchTakes": {"activeTakeId": 0, "takes": []},
+                        "timbreTakes": {"activeTakeId": 0, "takes": []},
+                        "expressionTakes": {"activeTakeId": 0, "takes": []},
+                    }
+                )
+            eff_auto = track.active_vocal_automation(copy_points=False)
+            group = {
+                "uuid": group_uuid,
+                "name": track.name,
+                "notes": notes,
+                "parameters": {
+                    "pitchDelta": _svp_curve(project, eff_auto.pitch_cents, lambda value: value),
+                    "loudness": _svp_curve(project, eff_auto.dynamic, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 12.0),
+                    "tension": _svp_curve(project, eff_auto.tension, _centered_unit),
+                    "breathiness": _svp_curve(project, eff_auto.air, _centered_unit),
+                    "voicing": _svp_curve(
+                        project,
+                        eff_auto.falsetto,
+                        lambda value: 1.0 - max(0.0, (max(0.0, min(1.0, value)) - 0.5) * 2.0),
+                    ),
+                    "gender": {"mode": "linear", "points": []},
+                    "toneShift": {"mode": "linear", "points": []},
+                },
+            }
+        else:
+            group = {"uuid": group_uuid, "name": track.name, "notes": [], "parameters": {}}
         lang_code = str(track.language or "zh").strip().lower() or "zh"
         svp_lang = _SVP_LANGUAGE_BY_CODE.get(lang_code, "mandarin")
         svp_phoneset = _SVP_PHONESET_BY_CODE.get(lang_code, "xsampa")
