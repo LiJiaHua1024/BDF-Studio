@@ -480,6 +480,13 @@
   color: var(--bdf-text-primary);
 }
 
+.piano-context-menu,
+.vibrato-editor {
+  max-height: calc(100% - 12px);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
 .piano-context-menu button:hover:not(:disabled),
 .warp-context-menu button:hover:not(:disabled) {
   background: var(--bdf-bg-control);

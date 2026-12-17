@@ -1663,7 +1663,7 @@ export default function PianoRoll(props: Props) {
   }
 
   function absolutePitchAutomationAt(points: { ticks: number; absolute_pitch?: number | null }[], ticks: number): number | null {
-    const ordered = points.filter(point => point.absolute_pitch != null).sort((a, b) => a.ticks - b.ticks)
+    const ordered = [...points].sort((a, b) => a.ticks - b.ticks)
     if (!ordered.length) return null
     if (ticks <= ordered[0].ticks) return ordered[0].absolute_pitch ?? null
     if (ticks >= ordered[ordered.length - 1].ticks) return ordered[ordered.length - 1].absolute_pitch ?? null
@@ -1671,8 +1671,9 @@ export default function PianoRoll(props: Props) {
       const left = ordered[index]
       const right = ordered[index + 1]
       if (left.ticks <= ticks && ticks <= right.ticks) {
+        if (left.absolute_pitch == null || right.absolute_pitch == null) return null
         const ratio = (ticks - left.ticks) / Math.max(1, right.ticks - left.ticks)
-        return (left.absolute_pitch ?? 0) + ((right.absolute_pitch ?? 0) - (left.absolute_pitch ?? 0)) * ratio
+        return left.absolute_pitch + (right.absolute_pitch - left.absolute_pitch) * ratio
       }
     }
     return null
@@ -1835,10 +1836,16 @@ export default function PianoRoll(props: Props) {
       const outside = existing.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
       const next = [...outside]
       const middleTick = stroke.minTick + (stroke.maxTick - stroke.minTick) / 2
-      const leaksOutsidePitch = [stroke.minTick, middleTick, stroke.maxTick].some(tick => Math.abs(pitchAutomationCentsAt(outside, tick)) >= 0.5)
+      const leaksOutsidePitch = [stroke.minTick, middleTick, stroke.maxTick].some(tick =>
+        Math.abs(pitchAutomationCentsAt(outside, tick)) >= 0.5
+        || !pitchAutomationVoicedAt(outside, tick)
+        || absolutePitchAutomationAt(outside, tick) != null,
+      )
       if (leaksOutsidePitch) {
-        next.push({ ticks: stroke.minTick, value: 0, curve: 'linear' })
-        if (stroke.maxTick !== stroke.minTick) next.push({ ticks: stroke.maxTick, value: 0, curve: 'linear' })
+        next.push({ ticks: stroke.minTick, value: 0, curve: 'linear', voiced: true, absolute_pitch: null })
+        if (stroke.maxTick !== stroke.minTick) {
+          next.push({ ticks: stroke.maxTick, value: 0, curve: 'linear', voiced: true, absolute_pitch: null })
+        }
       }
       vocalAutomationTarget(track, props.clipId).pitch_cents = next.sort((a, b) => a.ticks - b.ticks)
       for (const note of track.notes) {
@@ -3145,7 +3152,7 @@ export default function PianoRoll(props: Props) {
         track.notes.push(note)
       }
       track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
-      resolveNoteOverlaps(track)
+      resolveNoteOverlaps(track, new Set(newIds))
       survivingIds = track.notes.filter(note => newIds.includes(note.id)).map(note => note.id)
     }, true)
     setSelectedNoteIds(survivingIds)
@@ -3387,7 +3394,7 @@ export default function PianoRoll(props: Props) {
         note.duration_ticks = Math.max(step, snap(note.duration_ticks, step))
       }
       track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
-      resolveNoteOverlaps(track)
+      resolveNoteOverlaps(track, new Set(ids))
     }, true)
     props.endTransaction()
   }
@@ -3445,8 +3452,8 @@ export default function PianoRoll(props: Props) {
     }
     setVibratoEditor({
       noteId: selectedNoteIds[0],
-      x: Math.max(8, Math.min(x, width - editorWidth - 8)),
-      y: Math.max(34, Math.min(y, height - editorHeight - 8)),
+      x: Math.max(8, Math.min(x, Math.max(8, width - editorWidth - 8))),
+      y: Math.max(8, Math.min(y, Math.max(8, height - editorHeight - 8))),
     })
     setMenu(null)
   }
@@ -3543,10 +3550,16 @@ export default function PianoRoll(props: Props) {
       && activeTargetRef.current.projectId === reqProjectId
       && activeTargetRef.current.trackId === reqTrackId
     try {
-      await api.saveProject(props.project)
+      if (props.onFlushSave) {
+        if (!(await props.onFlushSave())) return
+      } else {
+        const saved = await api.saveProject(props.project)
+        props.onSyncServerSnapshot?.(saved)
+      }
       if (!isStillCurrent()) return
       const result = await api.applyPronunciationOverride(props.project.id, props.track.id, noteId, candidate.syllable)
       if (!isStillCurrent()) return
+      if (result.project) props.onSyncServerSnapshot?.(result.project)
       props.updateProject(project => adoptServerNoteMutation(project, result.project, reqTrackId, reqProjectId), false, true, `pronunciation:${noteId}:${candidate.token}`)
       setPhonemeEditor(current => current && current.noteId === noteId ? { ...current, value: candidate.token, error: undefined } : current)
     } catch (error) {
@@ -3594,10 +3607,16 @@ export default function PianoRoll(props: Props) {
       && activeTargetRef.current.projectId === reqProjectId
       && activeTargetRef.current.trackId === reqTrackId
     try {
-      await api.saveProject(props.project)
+      if (props.onFlushSave) {
+        if (!(await props.onFlushSave())) return
+      } else {
+        const saved = await api.saveProject(props.project)
+        props.onSyncServerSnapshot?.(saved)
+      }
       if (!isStillCurrent()) return
       const result = await api.resetPronunciationOverride(reqProjectId, reqTrackId, noteId)
       if (!isStillCurrent()) return
+      if (result.project) props.onSyncServerSnapshot?.(result.project)
       props.updateProject(project => adoptServerNoteMutation(project, result.project, reqTrackId, reqProjectId), false, true, `pronunciation-reset:${noteId}`)
       setPhonemeEditor(null)
     } catch (error) {
@@ -3619,13 +3638,19 @@ export default function PianoRoll(props: Props) {
     setSyncingPhonemes(true)
     setSplitError(null)
     try {
-      await api.saveProject(props.project)
+      if (props.onFlushSave) {
+        if (!(await props.onFlushSave())) return
+      } else {
+        const saved = await api.saveProject(props.project)
+        props.onSyncServerSnapshot?.(saved)
+      }
       if (!isStillCurrent()) return
       const result = await api.applyPredictedPhonemes(reqProjectId, reqTrackId, {
         voicebank_id: track.diffsinger_voicebank_id || '',
         steps: Math.max(1, Math.min(50, Math.round(track.diffsinger_steps ?? 12))),
       })
       if (!isStillCurrent()) return
+      if (result.project) props.onSyncServerSnapshot?.(result.project)
       props.updateProject(project => adoptServerNoteMutation(project, result.project, reqTrackId, reqProjectId), false, true, `sync-ai-phonemes:${reqTrackId}`)
       setPredictedF0(result.predicted)
       window.dispatchEvent(new CustomEvent('openace:predicted-f0-updated', {
@@ -3661,7 +3686,12 @@ export default function PianoRoll(props: Props) {
     setBakingAiPitch(true)
     setSplitError(null)
     try {
-      await api.saveProject(props.project)
+      if (props.onFlushSave) {
+        if (!(await props.onFlushSave())) return
+      } else {
+        const saved = await api.saveProject(props.project)
+        props.onSyncServerSnapshot?.(saved)
+      }
       if (!isStillCurrent()) return
       if (recalculate) {
         const pred = await api.predictDiffSingerPitch(reqProjectId, reqTrackId, {
@@ -3689,6 +3719,7 @@ export default function PianoRoll(props: Props) {
           recalculate: false,
         })
         if (!isStillCurrent()) return
+        if (result.project) props.onSyncServerSnapshot?.(result.project)
         props.updateProject(
           project => adoptServerNoteMutation(project, result.project, reqTrackId, reqProjectId),
           false,
@@ -3715,7 +3746,7 @@ export default function PianoRoll(props: Props) {
       const step = Math.max(1, Math.round(ppq / gridDivision))
       const rawDelta = direction === 'left' ? -step : step
       if (octave) {
-        const maxShrink = Math.min(...notes.map(note => note.duration_ticks - step))
+        const maxShrink = Math.max(0, Math.min(...notes.map(note => note.duration_ticks - step)))
         const delta = Math.max(rawDelta, -maxShrink)
         mutateTrack(track => {
           for (const note of track.notes) {
@@ -3723,7 +3754,7 @@ export default function PianoRoll(props: Props) {
             if (selectedSet.has(note.id)) note.duration_ticks = Math.max(step, note.duration_ticks + delta)
           }
           track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
-          resolveNoteOverlaps(track)
+          resolveNoteOverlaps(track, selectedSet)
         }, true)
       } else {
         const minStart = Math.min(...notes.map(note => note.start_ticks))
@@ -3734,7 +3765,7 @@ export default function PianoRoll(props: Props) {
             if (selectedSet.has(note.id)) note.start_ticks = Math.max(0, note.start_ticks + delta)
           }
           track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
-          resolveNoteOverlaps(track)
+          resolveNoteOverlaps(track, selectedSet)
         }, true)
       }
     } else {
@@ -3768,7 +3799,7 @@ export default function PianoRoll(props: Props) {
   }
 
   function handleEditorKey(event: KeyboardEvent) {
-    if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
+    if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
     const target = event.target as HTMLElement | null
     if (!target || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable || target.closest('[role="dialog"]')) return
     if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.startsWith('Arrow')) {
@@ -3842,7 +3873,11 @@ export default function PianoRoll(props: Props) {
       deleteSelectedPitchAnchors()
       return
     }
-    if (matchesShortcut(event, 'piano.delete') && selectedNoteIds.length) deleteSelection()
+    if (matchesShortcut(event, 'piano.delete') && selectedNoteIds.length && (pianoHoverRef.current || Boolean(target?.closest('.piano-roll-shell')))) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      deleteSelection()
+    }
   }
 
   useEffect(() => {
@@ -3895,7 +3930,12 @@ export default function PianoRoll(props: Props) {
     const { x, y } = pointerPos(event)
     const hit = hitNote(x, y)
     if (hit && !selectedSet.has(hit.id)) selectOnly(hit.id)
-    setMenu({ x, y, noteId: hit?.id, splitTicks: hit ? Math.round(tickForX(x)) : undefined })
+    const wrapRect = wrapRef.current?.getBoundingClientRect()
+    const maxMenuW = 168
+    const maxMenuH = 260
+    const clampedX = wrapRect ? Math.max(8, Math.min(x, Math.max(8, wrapRect.width - maxMenuW))) : x
+    const clampedY = wrapRect ? Math.max(8, Math.min(y, Math.max(8, wrapRect.height - maxMenuH))) : y
+    setMenu({ x: clampedX, y: clampedY, noteId: hit?.id, splitTicks: hit ? Math.round(tickForX(x)) : undefined })
   }
 
   function menuAction(action: () => void) {

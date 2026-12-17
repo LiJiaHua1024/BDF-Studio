@@ -2050,6 +2050,7 @@ def export_video(
     """Export the project video with the project master mix using documented ACE Export Video controls."""
     project = _store().get(project_id)
     settings = VideoExportSettings(
+        file_type=file_type,
         video_codec=video_codec,
         audio_codec=audio_codec,
         width=width or None,

@@ -11,6 +11,12 @@ from typing import Any
 
 from bdf_studio.core.freeze import strip_frozen_cache_clip, validate_frozen_tracks
 from bdf_studio.core.instruments import validate_instrument_name
+from bdf_studio.core.midi_clips import (
+    control_value_at,
+    normalize_controller_key,
+    slice_controller_curves,
+    validate_midi_clip_fades,
+)
 from bdf_studio.core.models import (
     CLIP_VOCAL_CONTROL_LANES,
     AudioClip,
@@ -19,6 +25,8 @@ from bdf_studio.core.models import (
     EffectInstance,
     EnvelopePoint,
     MidiClip,
+    MidiControlPoint,
+    MidiNote,
     Note,
     Phoneme,
     PitchPoint,
@@ -31,6 +39,7 @@ from bdf_studio.core.models import (
     TrackType,
     Vibrato,
     VocalAutomation,
+    VocalClip,
     effective_note_language,
     new_id,
 )
@@ -1484,12 +1493,98 @@ def _envelope_value(points: list[EnvelopePoint], ticks: int) -> float | None:
     return float(ordered[-1].value)
 
 
+def _slice_midi_clip_span(
+    clip: MidiClip,
+    local_start: int,
+    local_end: int,
+    new_start_ticks: int,
+    *,
+    fresh_id: bool,
+) -> MidiClip | None:
+    """Extract a bounded slice of a MidiClip using clip-local ticks [local_start, local_end)."""
+    duration = int(local_end) - int(local_start)
+    if duration <= 0:
+        return None
+    piece = clip.model_copy(deep=True)
+    if fresh_id:
+        piece.id = new_id("midiclip")
+    piece.start_ticks = max(0, int(new_start_ticks))
+    piece.duration_ticks = duration
+    piece_notes: list[MidiNote] = []
+    for note in clip.notes:
+        n_start = max(0, int(note.start_ticks))
+        n_end = int(note.end_ticks)
+        if n_end <= local_start or n_start >= local_end:
+            continue
+        clipped_start = max(local_start, n_start)
+        clipped_end = min(local_end, n_end)
+        if clipped_end > clipped_start:
+            piece_notes.append(
+                note.model_copy(
+                    update={
+                        "id": new_id("midinote") if fresh_id else note.id,
+                        "start_ticks": clipped_start - local_start,
+                        "duration_ticks": clipped_end - clipped_start,
+                    }
+                )
+            )
+    piece.notes = piece_notes
+    raw_curves = clip.controller_curves or {}
+    piece.controller_curves = slice_controller_curves(raw_curves, local_start, local_end)
+    for key, raw_points in raw_curves.items():
+        norm_key = normalize_controller_key(key)
+        if norm_key in piece.controller_curves and raw_points and local_end < clip.duration_ticks:
+            edge_val = int(round(control_value_at(raw_points, local_end, norm_key)))
+            merged = [pt for pt in piece.controller_curves[norm_key] if pt.tick != duration]
+            merged.append(MidiControlPoint(tick=duration, value=edge_val))
+            piece.controller_curves[norm_key] = sorted(merged, key=lambda item: (item.tick, item.id))
+    piece.fade_in_ticks = min(clip.fade_in_ticks if local_start == 0 else 0, duration)
+    piece.fade_out_ticks = min(clip.fade_out_ticks if local_end == clip.duration_ticks else 0, duration)
+    validate_midi_clip_fades(piece)
+    return piece
+
+
+def _ripple_vocal_automation(
+    automation: VocalAutomation,
+    start_ticks: int,
+    end_ticks: int,
+    ripple: int,
+    removed: dict[str, int],
+    *,
+    anchor_boundary: bool = True,
+) -> None:
+    """Ripple-delete [start_ticks, end_ticks) across every VocalAutomation lane in place."""
+    for lane_name in AUTOMATION_KEYS:
+        lane = getattr(automation, lane_name)
+        end_value = _envelope_value(lane, end_ticks) if anchor_boundary else None
+        kept = []
+        for point in lane:
+            if point.ticks < start_ticks:
+                kept.append(point)
+            elif point.ticks >= end_ticks:
+                point.ticks = max(0, point.ticks - ripple)
+                kept.append(point)
+            else:
+                removed["automation_points"] += 1
+        if end_value is not None and not any(point.ticks == start_ticks for point in kept):
+            kept.append(EnvelopePoint(ticks=start_ticks, value=end_value))
+        setattr(automation, lane_name, sorted(kept, key=lambda point: point.ticks))
+
+
+def _clear_vocal_clip_render(clip: VocalClip) -> None:
+    clip.render_path = None
+    clip.render_revision = 0
+    clip.render_fingerprint = None
+    clip.render_preroll_seconds = 0.0
+
+
 def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int) -> dict:
     """Destructively ripple-delete a musical time range across every track.
 
     Vocal notes crossing either boundary are split with the same vowel-continuity
     rules as manual note splitting; invalid boundary positions fail loudly rather
-    than creating lyrically impossible notes. Audio clips are cut source-accurately.
+    than creating lyrically impossible notes. Audio, MIDI, and vocal clips are cut
+    and shifted consistently.
     """
     start_ticks = int(start_ticks)
     end_ticks = int(end_ticks)
@@ -1559,6 +1654,38 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                 removed["clips"] += 1
         track.clips = sorted(new_clips, key=lambda item: item.start_ticks)
 
+        new_midi_clips: list[MidiClip] = []
+        for original in sorted(track.midi_clips or [], key=lambda item: (item.start_ticks, item.id)):
+            clip_start = original.start_ticks
+            clip_end = original.start_ticks + original.duration_ticks
+            if clip_end <= start_ticks:
+                new_midi_clips.append(original.model_copy(deep=True))
+            elif clip_start >= end_ticks:
+                shifted = original.model_copy(deep=True)
+                shifted.start_ticks = max(0, clip_start - ripple)
+                new_midi_clips.append(shifted)
+            elif clip_start >= start_ticks and clip_end <= end_ticks:
+                removed["clips"] += 1
+            elif clip_start < start_ticks and clip_end <= end_ticks:
+                left = _slice_midi_clip_span(original, 0, start_ticks - clip_start, clip_start, fresh_id=False)
+                if left is not None:
+                    new_midi_clips.append(left)
+                removed["clips"] += 1
+            elif clip_start >= start_ticks and clip_end > end_ticks:
+                right = _slice_midi_clip_span(original, end_ticks - clip_start, original.duration_ticks, start_ticks, fresh_id=False)
+                if right is not None:
+                    new_midi_clips.append(right)
+                removed["clips"] += 1
+            else:
+                left = _slice_midi_clip_span(original, 0, start_ticks - clip_start, clip_start, fresh_id=False)
+                right = _slice_midi_clip_span(original, end_ticks - clip_start, original.duration_ticks, start_ticks, fresh_id=True)
+                if left is not None:
+                    new_midi_clips.append(left)
+                if right is not None:
+                    new_midi_clips.append(right)
+                removed["clips"] += 1
+        track.midi_clips = sorted(new_midi_clips, key=lambda item: (item.start_ticks, item.id))
+
         kept_notes = []
         for note in track.notes:
             note_end = note.start_ticks + note.duration_ticks
@@ -1570,6 +1697,75 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
             else:
                 removed["notes"] += 1
         track.notes = sorted(kept_notes, key=lambda item: (item.start_ticks, item.pitch))
+
+        new_vocal_clips: list[VocalClip] = []
+        split_clip_id_map: dict[str, str] = {}
+        for original in sorted(track.vocal_clips or [], key=lambda item: (item.start_ticks, item.id)):
+            v_clip = original.model_copy(deep=True)
+            v_start = v_clip.start_ticks
+            v_end = v_start + v_clip.duration_ticks
+            if v_end <= start_ticks:
+                _ripple_vocal_automation(v_clip.automation, start_ticks, end_ticks, ripple, removed, anchor_boundary=False)
+                new_vocal_clips.append(v_clip)
+            elif v_start >= end_ticks:
+                v_clip.start_ticks = max(0, v_start - ripple)
+                _ripple_vocal_automation(v_clip.automation, start_ticks, end_ticks, ripple, removed, anchor_boundary=True)
+                new_vocal_clips.append(v_clip)
+            elif v_start >= start_ticks and v_end <= end_ticks:
+                removed["clips"] += 1
+            elif v_start < start_ticks and v_end <= end_ticks:
+                v_clip.duration_ticks = start_ticks - v_start
+                _clear_vocal_clip_render(v_clip)
+                _ripple_vocal_automation(v_clip.automation, start_ticks, end_ticks, ripple, removed, anchor_boundary=False)
+                if v_clip.duration_ticks > 0:
+                    new_vocal_clips.append(v_clip)
+                removed["clips"] += 1
+            elif v_start >= start_ticks and v_end > end_ticks:
+                v_clip.start_ticks = start_ticks
+                v_clip.duration_ticks = v_end - end_ticks
+                _clear_vocal_clip_render(v_clip)
+                _ripple_vocal_automation(v_clip.automation, start_ticks, end_ticks, ripple, removed, anchor_boundary=True)
+                if v_clip.duration_ticks > 0:
+                    new_vocal_clips.append(v_clip)
+                removed["clips"] += 1
+            else:
+                right = v_clip.model_copy(deep=True)
+                right.id = new_id("vocalclip")
+                split_clip_id_map[v_clip.id] = right.id
+                right.start_ticks = start_ticks
+                right.duration_ticks = v_end - end_ticks
+                v_clip.duration_ticks = start_ticks - v_start
+                _clear_vocal_clip_render(v_clip)
+                _clear_vocal_clip_render(right)
+                for lane_name in AUTOMATION_KEYS:
+                    lane = getattr(original.automation, lane_name)
+                    left_val = _envelope_value(lane, start_ticks)
+                    right_val = _envelope_value(lane, end_ticks)
+                    left_points = [pt.model_copy(deep=True) for pt in lane if pt.ticks < start_ticks]
+                    if left_val is not None and not any(pt.ticks == start_ticks for pt in left_points):
+                        left_points.append(EnvelopePoint(ticks=start_ticks, value=left_val))
+                    right_points = []
+                    for pt in lane:
+                        if pt.ticks >= end_ticks:
+                            shifted_pt = pt.model_copy(deep=True)
+                            shifted_pt.ticks = max(0, pt.ticks - ripple)
+                            right_points.append(shifted_pt)
+                        elif start_ticks <= pt.ticks < end_ticks:
+                            removed["automation_points"] += 1
+                    if right_val is not None and not any(pt.ticks == start_ticks for pt in right_points):
+                        right_points.append(EnvelopePoint(ticks=start_ticks, value=right_val))
+                    setattr(v_clip.automation, lane_name, sorted(left_points, key=lambda pt: pt.ticks))
+                    setattr(right.automation, lane_name, sorted(right_points, key=lambda pt: pt.ticks))
+                if v_clip.duration_ticks > 0:
+                    new_vocal_clips.append(v_clip)
+                if right.duration_ticks > 0:
+                    new_vocal_clips.append(right)
+                removed["clips"] += 1
+        if split_clip_id_map:
+            for note in track.notes:
+                if note.clip_id in split_clip_id_map and note.start_ticks >= start_ticks:
+                    note.clip_id = split_clip_id_map[note.clip_id]
+        track.vocal_clips = sorted(new_vocal_clips, key=lambda item: (item.start_ticks, item.id))
 
         kept_breaths = []
         for breath in track.breaths:
@@ -1583,21 +1779,7 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                 removed["breaths"] += 1
         track.breaths = sorted(kept_breaths, key=lambda item: item.start_ticks)
 
-        for lane_name in AUTOMATION_KEYS:
-            lane = getattr(track.automation, lane_name)
-            end_value = _envelope_value(lane, end_ticks)
-            kept = []
-            for point in lane:
-                if point.ticks < start_ticks:
-                    kept.append(point)
-                elif point.ticks >= end_ticks:
-                    point.ticks = max(0, point.ticks - ripple)
-                    kept.append(point)
-                else:
-                    removed["automation_points"] += 1
-            if end_value is not None and not any(point.ticks == start_ticks for point in kept):
-                kept.append(EnvelopePoint(ticks=start_ticks, value=end_value))
-            setattr(track.automation, lane_name, sorted(kept, key=lambda point: point.ticks))
+        _ripple_vocal_automation(track.automation, start_ticks, end_ticks, ripple, removed, anchor_boundary=True)
 
     if candidate.tempo_map:
         kept_tempo = []

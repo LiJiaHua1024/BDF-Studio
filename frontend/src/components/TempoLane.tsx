@@ -135,11 +135,18 @@ export default function TempoLane(props: Props) {
   const rangePopoverRef = useRef<HTMLDivElement | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; tick: number } | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const tempoLaneRef = useRef<HTMLDivElement | null>(null)
+  const tempoEditorRef = useRef<HTMLDivElement | null>(null)
+  const tempoHoverRef = useRef(false)
   const [hoverHandleTick, setHoverHandleTick] = useState<number | null>(null)
   const [tempoNotice, setTempoNotice] = useState('')
   const [tickDraft, setTickDraft] = useState('')
   useDismissibleLayer(rangeOpen, () => setRangeOpen(false), [rangeToggleRef, rangePopoverRef])
   useDismissibleLayer(Boolean(menu), () => setMenu(null), menuRef)
+  useDismissibleLayer(selectedTicks.length > 0, () => {
+    setSelectedTicks([])
+    selectionAnchorRef.current = null
+  }, [tempoLaneRef, tempoEditorRef, menuRef])
   const ppq = props.project.ppq
   const scrollTicksRef = useRef(props.timeline.scrollTicks)
   const prevPropScrollRef = useRef(props.timeline.scrollTicks)
@@ -660,19 +667,24 @@ export default function TempoLane(props: Props) {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
+      if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
+      const inTempoLane = tempoHoverRef.current || Boolean(target?.closest('.tempo-lane, .tempo-editor, .tempo-context-menu'))
+      if (!inTempoLane) return
       const key = event.key.toLowerCase()
       const fixedPasteChord = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && key === 'v'
       if (matchesShortcut(event, 'arrangement.copy') && !hasActiveTextSelection() && positiveSelectedPoints.length) {
         event.preventDefault()
+        event.stopImmediatePropagation()
         copySelectedPoints()
       } else if (fixedPasteChord && clipboardRef.current.length) {
         event.preventDefault()
+        event.stopImmediatePropagation()
         pasteCopiedPoints()
       } else if (matchesShortcut(event, 'arrangement.delete') && positiveSelectedPoints.length) {
         event.preventDefault()
+        event.stopImmediatePropagation()
         deleteSelectedPoints()
       }
     }
@@ -694,7 +706,13 @@ export default function TempoLane(props: Props) {
   const menuPoint = menu ? (menu.tick === 0 ? { ticks: 0, bpm: props.project.bpm, curve: 'step' as CurveKind, curve_mid_bpm: null } : sortedPositivePoints(props.project).find(point => point.ticks === menu.tick) || null) : null
 
   return (
-    <div className="tempo-lane" onContextMenu={event => event.preventDefault()}>
+    <div
+      ref={tempoLaneRef}
+      className="tempo-lane"
+      onPointerEnter={() => { tempoHoverRef.current = true }}
+      onPointerLeave={() => { tempoHoverRef.current = false }}
+      onContextMenu={event => event.preventDefault()}
+    >
       <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onWheel={onWheel} />
       {(() => {
         const px = Math.floor(xForTick(props.playheadTicks))
@@ -727,7 +745,7 @@ export default function TempoLane(props: Props) {
         </>
       )}
       {selectedPoint && (
-        <div className={`tempo-editor ${editorOnLeft ? 'left' : ''}`}>
+        <div ref={tempoEditorRef} className={`tempo-editor ${editorOnLeft ? 'left' : ''}`}>
           <label>{t('Tick')}<input type="number" min={selectedPoint.ticks === 0 ? 0 : minimumPointStep} step={minimumPointStep} value={selectedPoint.ticks === 0 ? 0 : tickDraft} disabled={selectedPoint.ticks === 0} onChange={event => { setTickDraft(event.target.value); setTempoNotice('') }} onBlur={() => {
             if (!selectedPoint || selectedPoint.ticks === 0) return
             const parsed = Number(tickDraft.trim())

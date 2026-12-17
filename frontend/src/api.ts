@@ -209,7 +209,7 @@ export const api = {
   flashSessionEvents: (sessionId: string, since = 0) =>
     request<{ events: FlashSessionEvent[]; status: string }>(`/api/flash/sessions/${encodeURIComponent(sessionId)}/events?since=${Math.max(0, Math.round(since))}`),
   flashSessionPcm: async (sessionId: string, start: number, end: number, mix: 'preview' | 'track' = 'preview'): Promise<ArrayBuffer> => {
-    const response = await fetch(`/api/flash/sessions/${encodeURIComponent(sessionId)}/pcm?start=${Math.max(0, Math.round(start))}&end=${Math.max(1, Math.round(end))}&mix=${mix}`)
+    const response = await authedFetch(`/api/flash/sessions/${encodeURIComponent(sessionId)}/pcm?start=${Math.max(0, Math.round(start))}&end=${Math.max(1, Math.round(end))}&mix=${mix}`)
     if (!response.ok) {
       const text = await response.text()
       throw new Error(`${response.status}: ${text}`)
@@ -348,7 +348,7 @@ export const api = {
   speechGenerate: (projectId: string, arrangementStartTicks: number, script: string, options?: { voice?: string; speed?: number; pitch?: number; loudness?: number; rows?: SpeechStoryboardRowPayload[] }) => request<RenderJob>(`/api/projects/${projectId}/render/speech-generate`, json({ method: 'POST', body: JSON.stringify({ arrangement_start_ticks: Math.max(0, Math.round(arrangementStartTicks)), caption: script, speech_voice: options?.voice || 'en_US-lessac-medium', speech_speed: options?.speed ?? 1, speech_pitch: options?.pitch ?? 0, speech_loudness: options?.loudness ?? 1, ...(options?.rows ? { speech_rows: options.rows } : {}) }) })),
   speechParse: (projectId: string, script: string, defaultVoice: string) => request<{ rows: SpeechStoryboardRowPayload[] }>(`/api/projects/${projectId}/speech/parse`, json({ method: 'POST', body: JSON.stringify({ script, default_voice: defaultVoice }) })),
   speechPreviewLineUrl: async (projectId: string, row: SpeechStoryboardRowPayload): Promise<string> => {
-    const response = await fetch(`/api/projects/${projectId}/speech/preview-line`, json({ method: 'POST', body: JSON.stringify({ voice: row.voice, text: row.text, speed: row.speed, pitch: row.pitch }) }))
+    const response = await authedFetch(`/api/projects/${projectId}/speech/preview-line`, json({ method: 'POST', body: JSON.stringify({ voice: row.voice, text: row.text, speed: row.speed, pitch: row.pitch }) }))
     if (!response.ok) {
       const detail = await response.json().catch(() => null)
       throw new Error((detail && detail.detail) || `speech line preview failed (${response.status})`)
@@ -380,7 +380,7 @@ export const api = {
     const body = new FormData()
     body.append('file', file)
     body.append('kind', kind)
-    const response = await fetch('/api/diffsinger/import-archive', { method: 'POST', body })
+    const response = await authedFetch('/api/diffsinger/import-archive', { method: 'POST', body })
     if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`)
     return response.json()
   },

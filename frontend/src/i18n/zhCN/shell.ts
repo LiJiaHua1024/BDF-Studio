@@ -563,5 +563,13 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Picture transform and visual fades': '画面变换与视觉淡入淡出',
   'non-destructive': '非破坏性',
   'OpenUtau, UtaFormatix, or Synthesizer V vocal project': '导入 OpenUtau、UtaFormatix 或 Synthesizer V 人声工程',
+  'Another window saved conflicting changes. Choose whether to keep your edits or reload the newer version.': '另一个窗口已保存冲突更改。请选择保留您的修改，或重新加载较新版本。',
+  'Another window saved newer conflicting changes to this project. Choose whether to load the external version or keep your local edits.': '另一个窗口已向此工程保存较新的冲突更改。请选择加载外部版本，或保留您的本地修改。',
+  'Load newer version': '加载较新版本',
+  'Keep my edits & save': '保留我的修改并保存',
+  'Please fix save errors before rendering.': '请先解决保存错误后再渲染。',
+  'Please save the project before rendering.': '请先保存工程后再渲染。',
+  'Please save the project before predicting pitch.': '请先保存工程后再预测音高。',
+  'Unable to play audio: {reason}': '无法播放音频：{reason}',
 
 }

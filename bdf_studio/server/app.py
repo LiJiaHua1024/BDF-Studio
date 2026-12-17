@@ -309,7 +309,7 @@ from bdf_studio.importers.ustx import import_ustx
 
 from .bootstrap_manager import BootstrapInstallManager
 from .events import event_bus
-from .render_service import RenderService
+from .render_service import RenderService, async_project_mutation_lock
 
 sanitize_windows_verbatim_runtime_paths()
 ROOT = Path(__file__).resolve().parents[2]
@@ -496,28 +496,26 @@ def should_serialize_project_mutation(method: str, path: str) -> bool:
     return True
 
 
+def _project_id_for_serialized_mutation(method: str, path: str) -> str | None:
+    if not should_serialize_project_mutation(method, path):
+        return None
+    parts = [part for part in path.split("/") if part]
+    return parts[2] if len(parts) >= 3 and parts[:2] == ["api", "projects"] else None
+
+
 @app.middleware("http")
 async def serialize_existing_project_mutations(request: Request, call_next):
-    """Serialize existing-project write transactions without blocking the event loop.
+    """Serialize existing-project write transactions across HTTP, RenderService, and MCP.
 
-    FastAPI executes synchronous endpoints in a threadpool. Atomic replacement makes
-    each individual write byte-safe, but without a transaction boundary two requests
-    can load the same project, mutate independent copies, and silently overwrite one
-    another. A primitive threading lock is held only across the downstream write
-    transaction; waiting writers poll cooperatively so cancellation cannot strand it.
+    Uses the shared per-project reentrant/file lock via cooperative polling so
+    FastAPI HTTP mutations cannot overwrite concurrent RenderService job commits
+    or MCP/CLI edits while avoiding threadpool reentrancy deadlocks.
     """
-    if not should_serialize_project_mutation(request.method, request.url.path):
+    project_id = _project_id_for_serialized_mutation(request.method, request.url.path)
+    if not project_id:
         return await call_next(request)
-    # Cooperatively poll the primitive lock instead of awaiting a blocking thread
-    # acquisition. If the request is cancelled while another writer holds the lock,
-    # cancellation can only happen during the sleep before ownership is acquired;
-    # an abandoned to_thread acquisition therefore cannot leak the mutex forever.
-    while not project_mutation_lock.acquire(blocking=False):
-        await asyncio.sleep(0.005)
-    try:
+    async with async_project_mutation_lock(store, project_id):
         return await call_next(request)
-    finally:
-        project_mutation_lock.release()
 
 
 _ACTIVE_UPLOAD_EXTENSIONS = frozenset(
@@ -5047,16 +5045,12 @@ def update_note_phoneme_timings_endpoint(
 
 async def _create_and_enqueue_job(project_id: str, mode: RenderMode, *args, **kwargs) -> dict[str, Any]:
     """Run synchronous job creation & disk persistence off the FastAPI event loop."""
-    while not project_mutation_lock.acquire(blocking=False):
-        await asyncio.sleep(0.005)
-    try:
+    async with async_project_mutation_lock(store, project_id):
         await asyncio.to_thread(get_project, project_id)
         try:
             job = await asyncio.to_thread(render_service.create_job, project_id, mode, *args, **kwargs)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-    finally:
-        project_mutation_lock.release()
     render_service.enqueue_job(job.id)
     return job.model_dump(mode="json")
 

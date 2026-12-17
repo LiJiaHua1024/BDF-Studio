@@ -66,7 +66,7 @@ ZERO_INITIAL_SYLLABLES = {
     "you": "iou", "yan": "ian", "yang": "iang", "yong": "iong",
     "wu": "u", "wa": "ua", "wo": "uo", "wai": "uai", "wei": "uei",
     "wan": "uan", "wen": "un", "wang": "uang", "weng": "ueng",
-    "yu": "v", "yue": "ve", "yuan": "van", "yun": "vn",
+    "yu": "v", "yue": "ve", "yuan": "van", "yun": "vn", "yo": "o",
     "n": "en", "ng": "en", "hng": "en", "m": "m̩", "hm": "m̩",
 }
 
@@ -115,7 +115,7 @@ def _is_vowel(symbol: str) -> bool:
         return False
     if bare.lower() in _ARPABET_VOWELS:
         return True
-    return core in {"ʂɻ̩", "sɿ", "m̩", "ŋ̩"} or any(ch in VOWEL_CHARS for ch in core)
+    return core in {"ʂɻ̩", "sɿ", "m̩", "ŋ̩", "ɴ"} or any(ch in VOWEL_CHARS for ch in core)
 
 
 def track_allows_flexible_phoneme_timing(track) -> bool:

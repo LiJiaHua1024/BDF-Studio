@@ -354,11 +354,29 @@ function syncServerNormalizedProjectMetadata(
       }
 
       const finalClipIds = new Set(((next ? next.tracks[tIndex] : localTrack).vocal_clips || []).map(clip => clip.id))
+      const newlyAdoptedSingleClipId = localClipIds.size === 0 && savedClipsToAdopt.length === 1
+        ? savedClipsToAdopt[0].id
+        : null
       const savedNoteMap = new Map((savedTrack.notes || []).map(note => [note.id, note]))
       for (let nIndex = 0; nIndex < (localTrack.notes || []).length; nIndex += 1) {
         const localNote = localTrack.notes[nIndex]
         const savedNote = savedNoteMap.get(localNote.id)
-        if (!savedNote) continue
+        if (!savedNote) {
+          if (!localNote.clip_id && newlyAdoptedSingleClipId && finalClipIds.has(newlyAdoptedSingleClipId)) {
+            const targetTrack = ensureMutable().tracks[tIndex]
+            targetTrack.notes[nIndex].clip_id = newlyAdoptedSingleClipId
+            const targetClip = (targetTrack.vocal_clips || []).find(clip => clip.id === newlyAdoptedSingleClipId)
+            if (targetClip) {
+              const noteEnd = localNote.start_ticks + localNote.duration_ticks
+              const clipEnd = targetClip.start_ticks + targetClip.duration_ticks
+              const newStart = Math.min(targetClip.start_ticks, localNote.start_ticks)
+              const newEnd = Math.max(clipEnd, noteEnd)
+              targetClip.start_ticks = newStart
+              targetClip.duration_ticks = Math.max(1, newEnd - newStart)
+            }
+          }
+          continue
+        }
         if (!localNote.clip_id && savedNote.clip_id && finalClipIds.has(savedNote.clip_id)) {
           ensureMutable().tracks[tIndex].notes[nIndex].clip_id = savedNote.clip_id
         }
@@ -927,7 +945,12 @@ interface PlaybackState {
   loudness: LoudnessReading
   pendingGraph?: PlaybackGraph
   timingProject?: Project
+  pendingSeekTicks?: number | null
   meterOwner?: object
+}
+
+function tempoMapSignature(project: Project): string {
+  return JSON.stringify([project.ppq, project.bpm, (project.tempo_map || []).map(pt => [pt.ticks, pt.bpm, pt.curve || 'step'])])
 }
 
 function emptyLoudnessReading(): LoudnessReading {
@@ -1244,6 +1267,7 @@ export default function App() {
   const [selectedVocalClipAnchorTicks, setSelectedVocalClipAnchorTicks] = useState(0)
   const [audioEditorRequest, setAudioEditorRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
   const [audioEditorToggleRequest, setAudioEditorToggleRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
+  const [audioEditorCloseNonce, setAudioEditorCloseNonce] = useState(0)
   const [audioEditorDockNode, setAudioEditorDockNode] = useState<HTMLDivElement | null>(null)
   const [audioEditorOwner, setAudioEditorOwner] = useState<{ trackId: string; clipId: string; anchorTicks: number } | null>(null)
   const [audioEditorOpen, setAudioEditorOpen] = useState(false)
@@ -1461,7 +1485,7 @@ export default function App() {
   const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('openace_mixer_open') === 'on')
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([])
   const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
-  const inputMonitorGraphsRef = useRef<Map<string, { stream: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string; meterOwner: object }>>(new Map())
+  const inputMonitorGraphsRef = useRef<Map<string, { stream: MediaStream; source: MediaStreamAudioSourceNode; chainInput: AudioNode; inputRoutingNodes: AudioNode[]; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string; meterOwner: object }>>(new Map())
   const inputMonitorRequestsRef = useRef<Map<string, number>>(new Map())
   const midiMonitorNotesRef = useRef<Map<string, { trackId: string; pitch: number; velocity: number; sourceInputId: string | null; oscillators: OscillatorNode[]; envelope: GainNode; audibility: GainNode; filter: BiquadFilterNode; panner: StereoPannerNode; startedAt: number }>>(new Map())
   const selectedTrackIdRef = useRef(selectedTrackId)
@@ -1589,6 +1613,11 @@ export default function App() {
     syncedDirtySeqRef.current = localDirtySeqRef.current
     crossWindowConflictRef.current = null
     setCrossWindowConflict(null)
+    saveStateRef.current = 'saved'
+    saveErrorRef.current = ''
+    setSaveState('saved')
+    setSaveError('')
+    setError(current => (current.startsWith('save failed:') || current.startsWith('保存失败：')) ? '' : current)
     if (isTauriDesktop()) void setDesktopDirtyState(false)
   }, [recordServerSnapshot])
 
@@ -2819,6 +2848,7 @@ export default function App() {
       unregisterCompressorMeters(graph.meterOwner)
       graph.stream.getTracks().forEach(track => track.stop())
       try { graph.source.disconnect() } catch {}
+      graph.inputRoutingNodes.forEach(node => { try { node.disconnect() } catch {} })
       graph.effectNodes.forEach(node => { try { node.disconnect() } catch {} })
       try { graph.gain.disconnect() } catch {}
       try { graph.panner.disconnect() } catch {}
@@ -2890,11 +2920,10 @@ export default function App() {
         gain.gain.value = audible && currentProject ? track.volume * projectMasterVolume(currentProject) : 0
         const effectNodes: AudioNode[] = []
         const meterOwner = {}
-        effectNodes.push(...inputRoutingNodes)
         effectChainTail(ctx, chainInput, track.effects, effectNodes, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(currentProject, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(gain)
         gain.connect(panner).connect(analyser)
         analyser.connect(ctx.destination)
-        inputMonitorGraphsRef.current.set(trackId, { stream, source, gain, panner, analyser, effectNodes, effectSignature: JSON.stringify((currentProject?.tracks || []).map(item => item.effects || [])), meterOwner })
+        inputMonitorGraphsRef.current.set(trackId, { stream, source, chainInput, inputRoutingNodes, gain, panner, analyser, effectNodes, effectSignature: JSON.stringify((currentProject?.tracks || []).map(item => item.effects || [])), meterOwner })
         stream.getAudioTracks().forEach(item => item.addEventListener('ended', () => stopInputMonitor(trackId)))
         setInputMonitorStates(current => ({ ...current, [trackId]: { active: true, error: '' } }))
       } catch (error: any) {
@@ -2918,10 +2947,10 @@ export default function App() {
         const signature = JSON.stringify(current.tracks.map(item => item.effects || []))
         if (signature !== graph.effectSignature) {
           unregisterCompressorMeters(graph.meterOwner)
-          try { graph.source.disconnect() } catch {}
+          try { graph.chainInput.disconnect() } catch {}
           graph.effectNodes.forEach(node => { try { node.disconnect() } catch {} })
           const effectNodes: AudioNode[] = []
-          effectChainTail(ctx, graph.source, track.effects, effectNodes, graph.meterOwner, Math.max(0, maxTrackEffectLatencySeconds(current, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(graph.gain)
+          effectChainTail(ctx, graph.chainInput, track.effects, effectNodes, graph.meterOwner, Math.max(0, maxTrackEffectLatencySeconds(current, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(graph.gain)
           graph.effectNodes = effectNodes
           graph.effectSignature = signature
         }
@@ -3633,6 +3662,7 @@ export default function App() {
     clearMetronome()
     discardPendingLoopGraph()
     playback.current.generation += 1
+    playback.current.pendingSeekTicks = null
     if (playback.current.guideTimer !== undefined) {
       window.clearInterval(playback.current.guideTimer)
       playback.current.guideTimer = undefined
@@ -4036,6 +4066,7 @@ export default function App() {
       playback.current.loudness.available = false
     }
     if (!continuous && !deferred) {
+      playback.current.pendingSeekTicks = null
       playback.current.startMs = performance.now()
       playback.current.startTicks = startTicks
       playback.current.startContextTime = ctx?.currentTime || 0
@@ -4484,8 +4515,13 @@ export default function App() {
     const current = projectRef.current
     if (!current) return
     stopPlaybackAudio()
+    playback.current.pendingSeekTicks = target
+    playback.current.startTicks = target
+    playback.current.startMs = performance.now()
     playbackSnapshotRef.current = playbackAudioSnapshot(current, addLayerAuditionRef.current)
-    void schedulePlayback(current, target)
+    void schedulePlayback(current, target).then(ok => {
+      if (!ok && playback.current.pendingSeekTicks === target) playback.current.pendingSeekTicks = null
+    })
   }, [playing, schedulePlayback, stopPlaybackAudio, selectedVocalClipId])
 
   seekTransportRef.current = seekTransport
@@ -4527,9 +4563,10 @@ export default function App() {
         }
         const elapsed = ctx ? ctx.currentTime - playback.current.startContextTime : (performance.now() - playback.current.startMs) / 1000
         const timingProject = playback.current.timingProject || current
+        const tempoChanged = tempoMapSignature(timingProject) !== tempoMapSignature(current)
         const ticks = secondsToTicks(timingProject, ticksToSeconds(timingProject, playback.current.startTicks) + elapsed)
         fadeOutPlaybackGraph()
-        await schedulePlayback(current, ticks, true, 0.09)
+        await schedulePlayback(current, ticks, !tempoChanged, 0.09)
       })()
     }
     playbackRebuildTimer.current = window.setTimeout(attemptRebuild, 120)
@@ -4738,6 +4775,11 @@ export default function App() {
           if (midiPunchAtBoundary && midiPunchAtBoundary.punchOutTicks === pendingLoopRestart.current.endTicks) finishMidiRecording(true)
           if (!commitPendingLoopGraph()) pendingLoopRestart.current = null
         }
+        if (playback.current.pendingSeekTicks !== null && playback.current.pendingSeekTicks !== undefined) {
+          setPlayheadTicks(Math.floor(playback.current.pendingSeekTicks))
+          playback.current.raf = requestAnimationFrame(step)
+          return
+        }
         const elapsed = ctx ? ctx.currentTime - playback.current.startContextTime : (performance.now() - playback.current.startMs) / 1000
         const timingProject = playback.current.timingProject || current
         let ticks = secondsToTicks(timingProject, ticksToSeconds(timingProject, playback.current.startTicks) + elapsed)
@@ -4746,8 +4788,8 @@ export default function App() {
           finishMidiRecording(true)
         }
         if (activeLoop && ctx && !pendingLoopRestart.current) {
-          const epochStartSeconds = ticksToSeconds(current, playback.current.startTicks)
-          const boundaryClock = playback.current.startContextTime + ticksToSeconds(current, activeLoop.end) - epochStartSeconds
+          const epochStartSeconds = ticksToSeconds(timingProject, playback.current.startTicks)
+          const boundaryClock = playback.current.startContextTime + ticksToSeconds(timingProject, activeLoop.end) - epochStartSeconds
           const timeUntilBoundary = boundaryClock - ctx.currentTime
           if (timeUntilBoundary > 0.025 && timeUntilBoundary < 0.45) {
             const pendingRestart = { startTicks: activeLoop.start, endTicks: activeLoop.end, boundaryClock, scheduling: true }
@@ -5154,8 +5196,14 @@ export default function App() {
       }
       if (matchesShortcut(event, 'app.toggle-clip-editor')) {
         event.preventDefault()
-        if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
-        else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+        if (audioEditorOpen) {
+          setAudioEditorCloseNonce(n => n + 1)
+          setAudioEditorOpen(false)
+        } else if (scoreEditorKind) {
+          setClipEditorVisibility(!clipEditorVisible)
+        } else if (markerAudioClip && selectedTrack) {
+          setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+        }
         return
       }
       if (matchesShortcut(event, 'transport.continue-play')) { event.preventDefault(); continuePlayToggle() }
@@ -5169,7 +5217,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [playToggle, continuePlayToggle, backToStart, toggleLoop, undo, redo, selectedTrack, soloTrackAce, scoreEditorKind, clipEditorVisible, markerAudioClip, setClipEditorVisibility, applyUiZoom])
+  }, [playToggle, continuePlayToggle, backToStart, toggleLoop, undo, redo, selectedTrack, soloTrackAce, scoreEditorKind, clipEditorVisible, audioEditorOpen, markerAudioClip, markerAudioTarget, setClipEditorVisibility, applyUiZoom])
 
   function effectsUndoKey(effects: EffectInstance[] | undefined, prefix: string): string | undefined {
     return Array.isArray(effects) ? `${prefix}:${effects.map(effect => `${effect.id}:${effect.type}`).join('|')}` : undefined
@@ -5406,9 +5454,15 @@ export default function App() {
   }, [updateProject, defaultVoices])
 
   const handleDockToggleClipEditor = useCallback(() => {
-    if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
-    else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
-  }, [scoreEditorKind, clipEditorVisible, markerAudioClip, selectedTrack, markerAudioTarget, setClipEditorVisibility])
+    if (audioEditorOpen) {
+      setAudioEditorCloseNonce(n => n + 1)
+      setAudioEditorOpen(false)
+    } else if (scoreEditorKind) {
+      setClipEditorVisibility(!clipEditorVisible)
+    } else if (markerAudioClip && selectedTrack) {
+      setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+    }
+  }, [audioEditorOpen, scoreEditorKind, clipEditorVisible, markerAudioClip, selectedTrack, markerAudioTarget, setClipEditorVisibility])
 
   const handleDockToggleVideo = useCallback(() => {
     updateProject(next => { videoTrack(next).visible = !videoTrack(next).visible }, false)
@@ -5539,6 +5593,7 @@ export default function App() {
             setSelectedTrackId(trackId)
             const chosen = project?.tracks.find(item => item.id === trackId)
             if (chosen && (chosen.type === 'vocal' || chosen.type === 'midi' || chosen.type === 'ai_instrument')) {
+              setAudioEditorCloseNonce(n => n + 1)
               setAudioEditorOpen(false)
               setClipEditorCycleOverride(null)
             }
@@ -5659,6 +5714,7 @@ export default function App() {
             editorAnchorTicks={clipEditorAnchorTicks}
             audioEditorRequest={audioEditorRequest}
             audioEditorToggleRequest={audioEditorToggleRequest}
+            audioEditorCloseNonce={audioEditorCloseNonce}
             clipEditorWinnerKind={clipEditorWinner?.kind || null}
             clipEditorWinnerTrackId={clipEditorWinner?.track.id}
             clipEditorWinnerClipId={clipEditorWinner?.clipId}
@@ -6012,8 +6068,8 @@ export default function App() {
           onJobCreated={handleJobCreated}
         />
       </div>
-      {diagnostics && !vocalEngineReady && !setupNudgeDismissed && studioDrawerTab === null && installState?.status !== 'running' && (
-        <div className="oa-setup-nudge" role="status" aria-live="polite">
+      {diagnostics && !vocalEngineReady && !setupNudgeDismissed && !firstRunWelcomeOpen && studioDrawerTab === null && installState?.status !== 'running' && (
+        <div className={`oa-setup-nudge ${contextualClipEditorVisible || audioEditorOpen ? 'above-editor-bar' : ''}`} role="status" aria-live="polite">
           <div className="oa-setup-nudge-head">
             <Sparkles size={14} aria-hidden="true" />
             <strong>{t('Live melody preview active · Install AI Vocal to sing')}</strong>
