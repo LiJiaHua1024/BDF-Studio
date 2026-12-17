@@ -462,18 +462,21 @@ def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -
     preprocess_status = (
         "ready" if preprocess_ready else ("partial" if preprocess_dir.exists() else "missing")
     )
-    preprocess_dependency_missing = _missing_python_modules([
+    preprocess_required_modules = [
         "ToJyutping",
         "g2pM",
         "g2p_en",
         "funasr",
-        "nemo",
+        *([] if is_windows() else ["nemo"]),
         "pyworld",
         "parselmouth",
         "pretty_midi",
         "mido",
         "webrtcvad",
-    ])
+    ]
+    preprocess_dependency_missing = _missing_python_modules(preprocess_required_modules)
+    if is_windows() and importlib.util.find_spec("nemo") is None and importlib.util.find_spec("faster_whisper") is None:
+        preprocess_dependency_missing.append("nemo (or faster_whisper)")
     if preprocess_status == "ready" and preprocess_dependency_missing:
         preprocess_status = "partial"
     preprocess_missing = [] if preprocess_ready else [str(preprocess_dir.relative_to(root))]

@@ -33,7 +33,7 @@ function mergeAuthHeaders(headers?: HeadersInit): HeadersInit | undefined {
   return { ...auth, ...headers }
 }
 
-function authedFetch(url: string, init?: RequestInit): Promise<Response> {
+export function authedFetch(url: string, init?: RequestInit): Promise<Response> {
   const headers = mergeAuthHeaders(init?.headers)
   return fetch(url, headers ? { ...(init || {}), headers } : init)
 }
@@ -297,7 +297,7 @@ export const api = {
   updateNote: (projectId: string, trackId: string, noteId: string, patch: Partial<Note>) => request<Note>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}`, json({ method: 'PATCH', body: JSON.stringify(patch) })),
   deleteNote: (projectId: string, trackId: string, noteId: string) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}`, { method: 'DELETE' }),
   independentVocalMix: (project: Project, trackId: string) => request<{ path: string }>(`/api/projects/${project.id}/tracks/${trackId}/independent-vocal-mix`, json({ method: 'POST', body: JSON.stringify(project) })),
-  splitNote: (projectId: string, trackId: string, noteId: string, splitTicks: number) => request<{ first: Note; second: Note }>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}/split`, json({ method: 'POST', body: JSON.stringify({ split_ticks: splitTicks }) })),
+  splitNote: (projectId: string, trackId: string, noteId: string, splitTicks: number) => request<{ first: Note; second: Note; project?: Project }>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}/split`, json({ method: 'POST', body: JSON.stringify({ split_ticks: splitTicks }) })),
   copyVocalRange: (projectId: string, trackId: string, startTicks: number, endTicks: number) => request<{ notes: Note[]; count: number }>(`/api/projects/${projectId}/tracks/${trackId}/vocal-range/copy`, json({ method: 'POST', body: JSON.stringify({ start_ticks: startTicks, end_ticks: endTicks }) })),
   vocalRangeOperation: (projectId: string, trackId: string, operation: 'split' | 'delete' | 'move', payload: { start_ticks: number; end_ticks: number; delta_ticks?: number }) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-range/${operation}`, json({ method: 'POST', body: JSON.stringify(payload) })),
   splitVocalClip: (projectId: string, trackId: string, clipId: string, splitTicks: number) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-clips/${clipId}/split`, json({ method: 'POST', body: JSON.stringify({ split_ticks: splitTicks }) })),
@@ -313,7 +313,7 @@ export const api = {
   pasteVocalNotes: (projectId: string, trackId: string, notes: Note[], startTicks: number) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-notes/paste`, json({ method: 'POST', body: JSON.stringify({ notes, start_ticks: startTicks }) })),
   pasteVocalNoteRanges: (projectId: string, operations: { track_id: string; notes: Note[]; start_ticks: number }[]) => request<any>(`/api/projects/${projectId}/vocal-notes/paste-multi`, json({ method: 'POST', body: JSON.stringify({ operations }) })),
   pasteArrangementRange: (projectId: string, payload: { audio_items: { track_id: string; clip: AudioClip; relative_start: number }[]; midi_items: { track_id: string; clip: MidiClip; relative_start: number }[]; vocal_items: { track_id: string; notes: Note[]; relative_start: number }[] }, cursorTicks: number) => request<any>(`/api/projects/${projectId}/arrangement-range/paste`, json({ method: 'POST', body: JSON.stringify({ ...payload, cursor_ticks: cursorTicks }) })),
-  insertMelisma: (projectId: string, trackId: string, noteId: string, payload: { start_ticks: number; duration_ticks: number; pitch: number }) => request<{ melisma: Note; notes: Note[] }>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}/melisma`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  insertMelisma: (projectId: string, trackId: string, noteId: string, payload: { start_ticks: number; duration_ticks: number; pitch: number }) => request<{ melisma: Note; notes: Note[]; project?: Project }>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}/melisma`, json({ method: 'POST', body: JSON.stringify(payload) })),
   mergeNotes: (projectId: string, trackId: string, noteIds: string[]) => request<Note>(`/api/projects/${projectId}/tracks/${trackId}/notes/merge`, json({ method: 'POST', body: JSON.stringify({ note_ids: noteIds }) })),
   rippleDeleteRange: (projectId: string, startTicks: number, endTicks: number) => request<any>(`/api/projects/${projectId}/editing/ripple-delete-range`, json({ method: 'POST', body: JSON.stringify({ start_ticks: Math.round(startTicks), end_ticks: Math.round(endTicks) }) })),
   processClip: (projectId: string, trackId: string, clipId: string, payload: { operation: string; pitch_semitones?: number; formant_semitones?: number; tempo_factor?: number }) => request<{ project: Project; track: Track; clip: AudioClip; media: MediaFile | null; analyzed_bpm: number | null }>(`/api/projects/${projectId}/tracks/${trackId}/clips/${clipId}/process`, json({ method: 'POST', body: JSON.stringify(payload) })),
@@ -587,11 +587,13 @@ export function renderFileUrl(path?: string | null): string | null {
   if (!path) return null
   const normalized = path.replace(/\\/g, '/')
   for (const marker of ['/renders/', '/uploads/']) {
-    const index = normalized.indexOf(marker)
+    const index = normalized.lastIndexOf(marker)
     if (index >= 0) {
       const name = normalized.slice(index + marker.length)
+      if (!name) return null
       if (marker === '/uploads/' && name.toLowerCase().endsWith('.ape')) return `/api/uploads/${encodeURIComponent(name)}/decoded-audio`
-      return marker + name
+      const encodedName = name.split('/').map(segment => encodeURIComponent(segment)).join('/')
+      return marker + encodedName
     }
   }
   return null

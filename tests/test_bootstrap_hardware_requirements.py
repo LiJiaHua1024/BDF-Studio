@@ -1,6 +1,6 @@
 import importlib.util
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 SPEC = importlib.util.spec_from_file_location(
     "bootstrap_models", Path(__file__).resolve().parents[1] / "scripts" / "bootstrap_models.py"
@@ -38,7 +38,12 @@ def test_flash_attention_is_removed_on_turing(tmp_path: Path):
 def test_nltk_g2p_data_downloads_only_when_missing():
     with patch("nltk.data.find", side_effect=LookupError("missing")), patch("nltk.download", return_value=True) as download:
         bootstrap.ensure_nltk_g2p_data()
-    download.assert_called_once_with("averaged_perceptron_tagger_eng", quiet=True)
+    download.assert_has_calls([
+        call("averaged_perceptron_tagger_eng", quiet=True),
+        call("averaged_perceptron_tagger", quiet=True),
+        call("cmudict", quiet=True),
+    ])
+    assert download.call_count == 3
 
 
 def test_nltk_g2p_data_noop_when_present():

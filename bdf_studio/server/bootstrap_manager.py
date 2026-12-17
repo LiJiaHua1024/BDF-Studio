@@ -268,6 +268,10 @@ class BootstrapInstallManager:
     ) -> None:
         env = utf8_subprocess_env()
         env["PYTHONUNBUFFERED"] = "1"
+        for idx, item in enumerate(cmd):
+            if str(item) == "--hf-endpoint" and idx + 1 < len(cmd):
+                env["HF_ENDPOINT"] = str(cmd[idx + 1])
+                break
         try:
             proc = subprocess.Popen(
                 [str(item) for item in cmd],

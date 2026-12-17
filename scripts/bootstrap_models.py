@@ -635,17 +635,22 @@ def apply_git_patch_stack(repo: Path, patches: list[Path]) -> None:
 
 
 def ensure_nltk_g2p_data() -> None:
-    """Install the small NLTK tagger payload required by SoulX English G2P."""
+    """Install the small NLTK tagger and lexicon payloads required by SoulX English G2P."""
     import nltk
 
-    resource = "taggers/averaged_perceptron_tagger_eng"
-    try:
-        nltk.data.find(resource)
-        print(f"NLTK resource present: {resource}")
-    except LookupError:
-        if not nltk.download("averaged_perceptron_tagger_eng", quiet=True):
-            raise RuntimeError(f"Unable to download NLTK resource: {resource}") from None
-        print(f"Downloaded NLTK resource: {resource}")
+    resources = [
+        ("taggers/averaged_perceptron_tagger_eng", "averaged_perceptron_tagger_eng"),
+        ("taggers/averaged_perceptron_tagger", "averaged_perceptron_tagger"),
+        ("corpora/cmudict", "cmudict"),
+    ]
+    for resource_path, package_name in resources:
+        try:
+            nltk.data.find(resource_path)
+            print(f"NLTK resource present: {resource_path}")
+        except LookupError:
+            if not nltk.download(package_name, quiet=True):
+                raise RuntimeError(f"Unable to download NLTK resource: {resource_path}") from None
+            print(f"Downloaded NLTK resource: {resource_path}")
 
 
 def _verify_scientific_abi_subprocess() -> tuple[bool, str]:
@@ -684,15 +689,15 @@ def _ensure_scientific_abi_or_repair(pypi_mirror: str = "") -> None:
 def _ensure_nltk_g2p_data_subprocess() -> None:
     code = (
         "import sys, nltk\n"
-        "resource = 'taggers/averaged_perceptron_tagger_eng'\n"
-        "try:\n"
-        "    nltk.data.find(resource)\n"
-        "    print(f'NLTK resource present: {resource}')\n"
-        "except LookupError:\n"
-        "    if not nltk.download('averaged_perceptron_tagger_eng', quiet=True):\n"
-        "        print(f'Unable to download NLTK resource: {resource}', file=sys.stderr)\n"
-        "        raise SystemExit(1)\n"
-        "    print(f'Downloaded NLTK resource: {resource}')\n"
+        "for resource, pkg in [('taggers/averaged_perceptron_tagger_eng', 'averaged_perceptron_tagger_eng'), ('taggers/averaged_perceptron_tagger', 'averaged_perceptron_tagger'), ('corpora/cmudict', 'cmudict')]:\n"
+        "    try:\n"
+        "        nltk.data.find(resource)\n"
+        "        print(f'NLTK resource present: {resource}')\n"
+        "    except LookupError:\n"
+        "        if not nltk.download(pkg, quiet=True):\n"
+        "            print(f'Unable to download NLTK resource: {resource}', file=sys.stderr)\n"
+        "            raise SystemExit(1)\n"
+        "        print(f'Downloaded NLTK resource: {resource}')\n"
     )
     run([sys.executable, "-c", code])
 

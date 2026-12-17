@@ -398,3 +398,12 @@ export function vocalRenderIsStale(project: Project, track: Track): boolean {
   if (!track.render_fingerprint) return true
   return track.render_fingerprint !== vocalRenderInputHash(project, track)
 }
+
+export function vocalRenderPathUsableForPlayback(project: Project, track: Track): boolean {
+  if (track.type !== 'vocal' || !track.render_path) return false
+  const disabled = new Set((((track as any).vocal_clips || []) as any[]).filter(clip => clip.disabled).map(clip => clip.id))
+  const activeNotes = (track.notes || []).filter(note => !(note as any).clip_id || !disabled.has((note as any).clip_id))
+  if (!activeNotes.length) return false
+  if (track.render_fingerprint && track.render_fingerprint !== vocalRenderInputHash(project, track)) return false
+  return true
+}

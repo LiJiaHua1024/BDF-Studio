@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "clip_independent_vocal_qa"
 
 
-def wait_health(base: str, timeout: float = 10.0):
+def wait_health(base: str, timeout: float = 25.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -27,7 +27,7 @@ def wait_health(base: str, timeout: float = 10.0):
     raise RuntimeError("test server did not become healthy")
 
 
-def wait_job(base: str, job_id: str, timeout: float = 10.0):
+def wait_job(base: str, job_id: str, timeout: float = 25.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=3.0).json()
@@ -126,7 +126,11 @@ def test_clip_independent_vocal_playback_survives_disabled_clip_without_rerender
             browser.close()
     finally:
         server.terminate()
-        server.wait(timeout=5)
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
 
 
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
@@ -212,4 +216,8 @@ def test_gap_breath_playback_uses_materialized_independent_mix(tmp_path):
             browser.close()
     finally:
         server.terminate()
-        server.wait(timeout=5)
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)

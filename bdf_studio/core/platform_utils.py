@@ -312,6 +312,29 @@ def utf8_subprocess_env(base: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(base if base is not None else os.environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    for data_key in ("BDF_STUDIO_DATA_DIR", "OPENACE_DATA_DIR"):
+        raw_data = env.get(data_key)
+        if raw_data:
+            cleaned = strip_windows_verbatim_prefix(raw_data) if is_windows() else raw_data
+            env[data_key] = str(Path(cleaned).expanduser().resolve())
+    if is_windows():
+        for path_list_key in ("PATH", "PYTHONPATH"):
+            raw_list = env.get(path_list_key)
+            if raw_list:
+                env[path_list_key] = os.pathsep.join(
+                    strip_windows_verbatim_prefix(part) for part in raw_list.split(os.pathsep)
+                )
+        for path_key in (
+            "PYTHONHOME",
+            "BDF_STUDIO_FRONTEND_DIST",
+            "TMP",
+            "TEMP",
+            "USERPROFILE",
+            "HOME",
+        ):
+            raw_val = env.get(path_key)
+            if raw_val:
+                env[path_key] = strip_windows_verbatim_prefix(raw_val)
     return env
 
 

@@ -19,16 +19,23 @@ import soundfile as sf
 from pypinyin import Style, lazy_pinyin
 from scipy import signal as scipy_signal
 
+from bdf_studio.core.audio import read_audio
 from bdf_studio.core.models import Note, Phoneme, Project, Track, effective_note_language
 from bdf_studio.core.phonemes import (
     PhonemeError,
+    _rule_based_english,
     cantonese_jyutping_syllables,
     ensure_note_phonemes,
     phonemes_for_text,
     soulx_mandarin_tone3,
 )
 from bdf_studio.core.pitch import midi_to_hz, note_expression_cents, pitch_envelope_state
-from bdf_studio.core.platform_utils import atomic_replace, env_get, utf8_subprocess_env
+from bdf_studio.core.platform_utils import (
+    atomic_replace,
+    env_get,
+    strip_windows_verbatim_prefix,
+    utf8_subprocess_env,
+)
 from bdf_studio.core.timing import validate_absolute_beat_anchor
 
 from .base import EngineUnavailable
@@ -169,8 +176,16 @@ def _best_effort_atomic_copy(source: Path, destination: Path) -> Path:
         return source
 
 
+def _clean_path(path: Path | str) -> Path:
+    return Path(strip_windows_verbatim_prefix(str(Path(path).expanduser().resolve())))
+
+
+def _clean_python_executable() -> str:
+    return strip_windows_verbatim_prefix(sys.executable)
+
+
 def soulx_repo_path() -> Path:
-    return Path(env_get("BDF_STUDIO_SOULX_REPO", external_dir() / "SoulX-Singer")).resolve()
+    return _clean_path(env_get("BDF_STUDIO_SOULX_REPO", external_dir() / "SoulX-Singer"))
 
 
 def _load_phoneset(repo: Path) -> set[str]:
@@ -178,6 +193,15 @@ def _load_phoneset(repo: Path) -> set[str]:
     if not path.exists():
         raise EngineUnavailable(f"SoulX-Singer phone set missing: {path}; run scripts/bootstrap_models.py")
     return set(json.loads(path.read_text(encoding="utf-8")))
+
+
+_NASAL_MANDARIN_FALLBACKS = {
+    "n": "en",
+    "ng": "en",
+    "hng": "en",
+    "m": "en",
+    "hm": "en",
+}
 
 
 def _mandarin_syllables(text: str, phoneset: set[str]) -> list[str]:
@@ -193,6 +217,15 @@ def _mandarin_syllables(text: str, phoneset: set[str]) -> list[str]:
             raise PhonemeError(f"invalid Mandarin pronunciation '{values[0]}' for '{char}'")
         token = "zh_" + syllable
         if token not in phoneset:
+            tone = syllable[-1] if syllable[-1:].isdigit() else "5"
+            stem = syllable[:-1] if syllable[-1:].isdigit() else syllable
+            fallback_stem = _NASAL_MANDARIN_FALLBACKS.get(stem)
+            if fallback_stem:
+                for candidate in (f"zh_{fallback_stem}{tone}", f"zh_{fallback_stem}5", f"zh_{fallback_stem}2", f"zh_{fallback_stem}4"):
+                    if candidate in phoneset:
+                        token = candidate
+                        break
+        if token not in phoneset:
             raise PhonemeError(f"phoneme '{token}' for '{char}' is not in SoulX-Singer phoneset")
         syllables.append(token)
     if not syllables:
@@ -203,24 +236,31 @@ def _mandarin_syllables(text: str, phoneset: set[str]) -> list[str]:
 def _english_words(text: str, phoneset: set[str]) -> list[str]:
     try:
         import cmudict  # type: ignore
-    except ImportError as exc:
-        raise PhonemeError("English score rendering requires the cmudict package") from exc
+
+        lexicon = cmudict.dict()
+    except Exception:
+        lexicon = {}
     import re
 
-    lexicon = cmudict.dict()
+    remainder = re.sub(r"[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", str(text or "").replace("’", "'").replace("‘", "'"))
+    if remainder:
+        raise PhonemeError(f"English lyrics contain unsupported character '{remainder[0]}'")
+    normalized = str(text or "").replace("’", "'").replace("‘", "'").lower()
     words: list[str] = []
-    for word in re.findall(r"[A-Za-z']+", text.lower()):
-        if word not in lexicon:
-            raise PhonemeError(f"English word '{word}' is not in CMUdict; no fallback lyric is allowed")
-        phones = []
-        for phone in lexicon[word][0]:
-            if not re.search(r"\d$", phone) and phone in {"AA", "AE", "AH", "AO", "AW", "AY", "EH", "ER", "EY", "IH", "IY", "OW", "OY", "UH", "UW"}:
-                phone = phone + "0"
-            token = "en_" + phone
-            if token not in phoneset:
-                raise PhonemeError(f"English phone '{token}' is not in SoulX-Singer phoneset")
-            phones.append(token[3:])
-        words.append("en_" + "-".join(phones))
+    for word in re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)*", normalized):
+        if word in lexicon:
+            phones = []
+            for phone in lexicon[word][0]:
+                if not re.search(r"\d$", phone) and phone in {"AA", "AE", "AH", "AO", "AW", "AY", "EH", "ER", "EY", "IH", "IY", "OW", "OY", "UH", "UW"}:
+                    phone = phone + "0"
+                token = "en_" + phone
+                if token not in phoneset:
+                    raise PhonemeError(f"English phone '{token}' is not in SoulX-Singer phoneset")
+                phones.append(token[3:])
+            words.append("en_" + "-".join(phones))
+        else:
+            ipa_symbols = _rule_based_english(word)
+            words.extend(_english_override_tokens(ipa_symbols, phoneset))
     if not words:
         raise PhonemeError(f"no English words in '{text}'")
     return words
@@ -332,7 +372,7 @@ _EN_IPA_TO_ARPA = {
     "æ": ("AE0",), "ɝ": ("ER0",), "ɚ": ("ER0",), "aɪ": ("AY0",), "eɪ": ("EY0",),
     "aʊ": ("AW0",), "oʊ": ("OW0",), "ɔɪ": ("OY0",),
     "θ": ("TH",), "ð": ("DH",), "ʃ": ("SH",), "ʒ": ("ZH",), "tʃ": ("CH",),
-    "dʒ": ("JH",), "ŋ": ("NG",), "j": ("Y",), "ɹ": ("R",), "r": ("R",),
+    "dʒ": ("JH",), "ŋ": ("NG",), "h": ("HH",), "j": ("Y",), "ɹ": ("R",), "r": ("R",),
     "ks": ("K", "S"),
 }
 
@@ -473,10 +513,20 @@ def continuation_seed_pair(continuation_seed: dict, track_language: str, phonese
     return seed_tokens[-1], seed_note.lyric
 
 
+_SOULX_REST_LYRICS = frozenset({"", "_", "sp", "ap", "sil", "pau", "br"})
+
+
+def _is_soulx_rest_note(note: Note) -> bool:
+    return note.lyric.strip().lower() in _SOULX_REST_LYRICS and not note.phonemes
+
+
 def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: Path, preroll_s: float = SCORE_PREROLL_S, continuation_seed: tuple[str, str] | None = None) -> list[dict]:
-    notes = track.sorted_notes()
-    if not notes:
+    raw_notes = track.sorted_notes()
+    if not raw_notes:
         raise ValueError("cannot render an empty vocal track")
+    notes = [note for note in raw_notes if not _is_soulx_rest_note(note)]
+    if not notes:
+        raise ValueError("cannot render a vocal track with no singable lyrics")
     for note in notes:
         if note.lyric.strip() != "-":
             ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
@@ -647,11 +697,14 @@ def prepare_normalized_reference(
     cache_root: Path | None = None,
 ) -> Path:
     """Return a non-destructively normalized cached WAV when a reference is too quiet or clipping."""
-    src = Path(reference)
+    src = _clean_path(reference)
     try:
         data, sr = sf.read(str(src), dtype="float32", always_2d=False)
     except Exception:
-        return src
+        try:
+            data, sr = read_audio(src)
+        except Exception:
+            return src
 
     arr = np.asarray(data, dtype=np.float32)
     if arr.size == 0 or not np.all(np.isfinite(arr)) or int(sr) <= 0:
@@ -665,36 +718,42 @@ def prepare_normalized_reference(
         return src
 
     pre_peak = float(np.max(np.abs(arr)))
-    if not (pre_rms_db < float(low_rms_threshold_db) or pre_peak > 0.99 or pre_rms_db > -12.0):
+    needs_normalize = pre_rms_db < float(low_rms_threshold_db) or pre_peak > 0.99 or pre_rms_db > -12.0
+    needs_wav_transcode = src.suffix.lower() != ".wav"
+    if not needs_normalize and not needs_wav_transcode:
         return src
 
-    key_payload = f"{_sha256_file(src)}:norm-v1:{float(target_rms_db):.2f}:{float(low_rms_threshold_db):.2f}"
+    tag = "norm-v1" if needs_normalize else "wav-v1"
+    key_payload = f"{_sha256_file(src)}:{tag}:{float(target_rms_db):.2f}:{float(low_rms_threshold_db):.2f}"
     digest = hashlib.sha256(key_payload.encode("utf-8")).hexdigest()
     root = Path(cache_root) if cache_root is not None else _cache_root()
-    cached = root / "normalized-reference" / f"{digest}.wav"
+    cached = _clean_path(root / "normalized-reference" / f"{digest}.wav")
     try:
         if cached.exists() and cached.stat().st_size > 44:
             return cached
     except OSError:
         pass
 
-    filtered = arr
-    if filtered.shape[0] > 24 and int(sr) >= 200:
-        cutoff_norm = min(0.95, 60.0 / (float(sr) / 2.0))
-        if cutoff_norm > 0.0:
-            sos = scipy_signal.butter(2, cutoff_norm, btype="highpass", output="sos")
-            filtered = scipy_signal.sosfiltfilt(sos, filtered, axis=0).astype(np.float32)
+    if not needs_normalize:
+        normalized = np.clip(arr, -0.99, 0.99).astype(np.float32)
+    else:
+        filtered = arr
+        if filtered.shape[0] > 24 and int(sr) >= 200:
+            cutoff_norm = min(0.95, 60.0 / (float(sr) / 2.0))
+            if cutoff_norm > 0.0:
+                sos = scipy_signal.butter(2, cutoff_norm, btype="highpass", output="sos")
+                filtered = scipy_signal.sosfiltfilt(sos, filtered, axis=0).astype(np.float32)
 
-    mono_post = np.mean(filtered, axis=1) if filtered.ndim > 1 else filtered
-    post_rms = float(np.sqrt(np.mean(np.square(mono_post), dtype=np.float64)))
-    if not np.isfinite(post_rms) or post_rms <= 1e-8:
-        return src
-    post_peak = float(np.max(np.abs(filtered)))
-    target_rms = 10.0 ** (float(target_rms_db) / 20.0)
-    gain = target_rms / post_rms
-    if post_peak > 0.0:
-        gain = min(gain, 0.891 / post_peak)
-    normalized = np.clip(filtered * np.float32(gain), -0.891, 0.891).astype(np.float32)
+        mono_post = np.mean(filtered, axis=1) if filtered.ndim > 1 else filtered
+        post_rms = float(np.sqrt(np.mean(np.square(mono_post), dtype=np.float64)))
+        if not np.isfinite(post_rms) or post_rms <= 1e-8:
+            return src
+        post_peak = float(np.max(np.abs(filtered)))
+        target_rms = 10.0 ** (float(target_rms_db) / 20.0)
+        gain = target_rms / post_rms
+        if post_peak > 0.0:
+            gain = min(gain, 0.891 / post_peak)
+        normalized = np.clip(filtered * np.float32(gain), -0.891, 0.891).astype(np.float32)
 
     temporary = cached.with_name(f".{cached.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     try:
@@ -722,7 +781,7 @@ class SoulXSingerEngine:
         warm_worker: bool | None = None,
         idle_timeout_s: float | None = None,
     ):
-        self.repo = (repo_path or soulx_repo_path()).resolve()
+        self.repo = _clean_path(repo_path or soulx_repo_path())
         self.device = device
         self.vram = vram or VRAMManager()
         self._warm_worker_override = warm_worker
@@ -811,6 +870,8 @@ class SoulXSingerEngine:
         return path
 
     def preprocess_reference(self, reference_voice: Path, work_dir: Path, language: str = "Mandarin", cancellation: CancellationToken | None = None, progress=None) -> Path:
+        reference_voice = _clean_path(reference_voice)
+        work_dir = _clean_path(work_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
         canonical_language = _canonical_language(language)
         cache_path = _cached_artifact(reference_voice, "reference-metadata", canonical_language, self.repo, self.device, ".json")
@@ -825,13 +886,13 @@ class SoulXSingerEngine:
         local_reference = work_dir / f"reference_input{reference_voice.suffix or '.wav'}"
         shutil.copy2(reference_voice, local_reference)
         cmd = [
-            sys.executable,
+            _clean_python_executable(),
             "-m",
             "preprocess.pipeline",
             "--audio_path",
-            str(local_reference),
+            str(_clean_path(local_reference)),
             "--save_dir",
-            str(work_dir),
+            str(_clean_path(work_dir)),
             "--language",
             canonical_language,
             "--device",
@@ -844,7 +905,8 @@ class SoulXSingerEngine:
             "True",
         ]
         env = utf8_subprocess_env()
-        env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
+        existing_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = str(self.repo) + (os.pathsep + existing_pp if existing_pp else "")
         if progress:
             progress(0.12, "preprocessing reference voice")
         _run_checked(cmd, cancellation, self.repo, env, "SoulX reference preprocessing")
@@ -858,36 +920,39 @@ class SoulXSingerEngine:
     def render_score(self, project: Project, track: Track, output_path: Path, reference_voice: Path | None = None, cancellation: CancellationToken | None = None, progress=None, continuation_seed: dict | None = None, keep_preroll_s: float = 0.0) -> Path:
         self._require()
         model = self._model_path(svc=False)
-        reference = reference_voice or (Path(track.reference_voice_path) if track.reference_voice_path else None)
+        raw_ref = reference_voice or (Path(track.reference_voice_path) if track.reference_voice_path else None)
+        reference = _clean_path(raw_ref) if raw_ref is not None else None
         if reference is None or not reference.exists():
             raise EngineUnavailable("zero-shot SVS requires a reference voice audio file")
         phoneset_path = self.repo / "soulxsinger/utils/phoneme/phone_set.json"
         phoneset = set(json.loads(phoneset_path.read_text(encoding="utf-8")))
         seed_pair = continuation_seed_pair(continuation_seed, track.language, phoneset) if continuation_seed else None
         metadata = build_soulx_target_metadata(project, track, phoneset_path, continuation_seed=seed_pair)
+        output_path = _clean_path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        effective_reference = prepare_normalized_reference(reference)
+        effective_reference = _clean_path(prepare_normalized_reference(reference))
         pitch_shift = int(getattr(track, "vocal_pitch_shift", 0) or 0)
         auto_shift = bool(getattr(track, "vocal_auto_shift", False)) and pitch_shift == 0
         with tempfile.TemporaryDirectory(prefix="openace-soulx-") as tmp:
-            tmpdir = Path(tmp)
+            tmpdir = _clean_path(tmp)
             target_path = tmpdir / "target.json"
             target_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
             if progress:
                 progress(0.08, "waiting for SoulX-Singer VRAM slot")
             with self._acquire_vram("soulx-singer", 5.5, "svs", cancellation=cancellation):
-                prompt_meta = self.preprocess_reference(effective_reference, tmpdir / "prompt", _metadata_language_for_track(track), cancellation, progress)
+                prompt_meta = _clean_path(self.preprocess_reference(effective_reference, tmpdir / "prompt", _metadata_language_for_track(track), cancellation, progress))
                 if progress:
                     progress(0.28, "preparing SoulX-Singer inference")
                 save_dir = tmpdir / "generated"
                 env = utf8_subprocess_env()
-                env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
+                existing_pp = env.get("PYTHONPATH", "")
+                env["PYTHONPATH"] = str(self.repo) + (os.pathsep + existing_pp if existing_pp else "")
                 control_mode = resolve_soulx_control_mode(track)
                 precision_label, use_fp16 = resolve_soulx_precision(self.device)
                 # Keep upstream's FP32 default unless policy enables FP16 on CUDA: FP16
                 # measurably degrades dense-F0 melody adherence on Turing-class GPUs.
                 cmd = [
-                    sys.executable,
+                    _clean_python_executable(),
                     "-m",
                     "cli.inference",
                     "--device",
@@ -956,9 +1021,11 @@ class SoulXSingerEngine:
         return output_path
 
     def _extract_f0_with_preprocess(self, audio: Path, work_dir: Path, cancellation: CancellationToken | None = None, progress=None) -> Path:
+        audio = _clean_path(audio)
+        work_dir = _clean_path(work_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
         cmd = [
-            sys.executable,
+            _clean_python_executable(),
             "-m",
             "preprocess.pipeline",
             "--audio_path",
@@ -978,7 +1045,8 @@ class SoulXSingerEngine:
         if _cache_hit(cache_path, _valid_f0_cache):
             return cache_path
         env = utf8_subprocess_env()
-        env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
+        existing_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = str(self.repo) + (os.pathsep + existing_pp if existing_pp else "")
         _run_checked(cmd, cancellation, self.repo, env, "SoulX F0 preprocessing")
         f0 = work_dir / "vocal_f0.npy"
         if not f0.exists():
@@ -988,30 +1056,33 @@ class SoulXSingerEngine:
     def convert_voice(self, source_audio: Path, reference_voice: Path, output_path: Path, cancellation: CancellationToken | None = None, progress=None, pitch_shift: int = 0, auto_shift: bool = False) -> Path:
         self._require()
         model = self._model_path(svc=True)
+        output_path = _clean_path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        effective_reference = prepare_normalized_reference(reference_voice)
+        source_audio = _clean_path(source_audio)
+        effective_reference = _clean_path(prepare_normalized_reference(_clean_path(reference_voice)))
         effective_auto_shift = bool(auto_shift and int(pitch_shift) == 0)
         with tempfile.TemporaryDirectory(prefix="openace-svc-") as tmp:
-            tmpdir = Path(tmp)
+            tmpdir = _clean_path(tmp)
             if progress:
                 progress(0.08, "waiting for SoulX-Singer-SVC VRAM slot")
             with self._acquire_vram("soulx-singer-svc", 5.5, "svc", cancellation=cancellation):
                 if progress:
                     progress(0.12, "extracting reference-voice F0")
-                prompt_f0 = self._extract_f0_with_preprocess(effective_reference, tmpdir / "prompt", cancellation)
+                prompt_f0 = _clean_path(self._extract_f0_with_preprocess(effective_reference, tmpdir / "prompt", cancellation))
                 if progress:
                     progress(0.26, "extracting source-voice F0")
-                target_f0 = self._extract_f0_with_preprocess(source_audio, tmpdir / "target", cancellation)
+                target_f0 = _clean_path(self._extract_f0_with_preprocess(source_audio, tmpdir / "target", cancellation))
                 if progress:
                     progress(0.40, "preparing SoulX-Singer-SVC inference")
                 save_dir = tmpdir / "generated"
                 env = utf8_subprocess_env()
-                env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
+                existing_pp = env.get("PYTHONPATH", "")
+                env["PYTHONPATH"] = str(self.repo) + (os.pathsep + existing_pp if existing_pp else "")
                 precision_label, use_fp16 = resolve_soulx_precision(self.device)
                 # Match SVS precision: exact source/reference F0 conditioning is part
                 # of the conversion contract and is not an optional quality tradeoff.
                 cmd = [
-                    sys.executable,
+                    _clean_python_executable(),
                     "-m",
                     "cli.inference_svc",
                     "--device",

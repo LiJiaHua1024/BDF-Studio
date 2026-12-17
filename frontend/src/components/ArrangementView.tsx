@@ -4861,7 +4861,8 @@ export default function ArrangementView(props: Props) {
     }
     if (track.type === 'vocal') {
       const tick = tickForX(pos.x)
-      const existing = vocalClipViews(track, ppq).find(group => group.id && tick >= group.start && tick < group.end)
+      const clipViews = vocalClipViews(track, ppq)
+      const existing = clipViews.find(group => tick >= group.start && tick < group.end)
       if (existing?.id) {
         setClipEditorTarget(null)
         selectVocalClipExclusive(track.id, existing.id)
@@ -4871,9 +4872,12 @@ export default function ArrangementView(props: Props) {
       }
       const ticks = snapMusicalTicks(tick)
       const durationTicks = musicalBarTicks(props.project, ticks)
+      const targetStart = existing ? Math.min(ticks, existing.start) : ticks
+      const targetEnd = existing ? Math.max(ticks + durationTicks, existing.end) : ticks + durationTicks
+      const targetDuration = Math.max(1, targetEnd - targetStart)
       const wouldOverlap = (track.vocal_clips || []).some(clip => {
         const clipEnd = clip.start_ticks + clip.duration_ticks
-        return ticks < clipEnd && ticks + durationTicks > clip.start_ticks
+        return targetStart < clipEnd && targetEnd > clip.start_ticks
       })
       if (wouldOverlap) {
         setClipToolError(t('Vocal clip cannot overlap an existing vocal clip'))
@@ -4884,13 +4888,31 @@ export default function ArrangementView(props: Props) {
       props.updateProject(project => {
         const mutableTrack = project.tracks.find(item => item.id === track.id)
         if (!mutableTrack || mutableTrack.type !== 'vocal') return
-        mutableTrack.vocal_clips = [...(mutableTrack.vocal_clips || []), {
-          id,
-          name: 'Vocal Clip',
-          start_ticks: ticks,
-          duration_ticks: durationTicks,
-          disabled: false,
-        }].sort((a, b) => a.start_ticks - b.start_ticks)
+        const createdClips = [...(mutableTrack.vocal_clips || [])]
+        const adoptGroupClip = (groupStart: number, groupEnd: number, clipId: string, clipDuration: number) => {
+          createdClips.push({
+            id: clipId,
+            name: 'Vocal Clip',
+            start_ticks: groupStart,
+            duration_ticks: clipDuration,
+            disabled: false,
+          })
+          for (const note of mutableTrack.notes) {
+            if (!note.clip_id && note.start_ticks >= groupStart && note.start_ticks < groupEnd) {
+              note.clip_id = clipId
+            }
+          }
+        }
+        // Preserve any other unclipped orphan groups alongside the targeted clip so
+        // creating the first durable VocalClip never hides unclipped notes elsewhere.
+        for (const group of clipViews) {
+          if (group.id) continue
+          if (existing && group.start === existing.start && group.end === existing.end) continue
+          const siblingId = `vocalclip_${crypto.randomUUID().slice(0, 12)}`
+          adoptGroupClip(group.start, group.end, siblingId, Math.max(1, group.end - group.start))
+        }
+        adoptGroupClip(targetStart, targetEnd, id, targetDuration)
+        mutableTrack.vocal_clips = createdClips.sort((a, b) => a.start_ticks - b.start_ticks)
       }, false)
       setClipEditorTarget(null)
       selectVocalClipExclusive(track.id, id)

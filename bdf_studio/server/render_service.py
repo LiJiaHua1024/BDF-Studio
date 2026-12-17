@@ -135,6 +135,7 @@ from bdf_studio.engines.midi_ddsp import MidiDDSPEngine
 from bdf_studio.engines.processes import CancellationToken, JobCancelled
 from bdf_studio.engines.separation import DemucsStemSeparator
 from bdf_studio.engines.soulx import SoulXSingerEngine
+from bdf_studio.engines.soulx_worker import _probe_cuda_sm_major
 from bdf_studio.engines.speech import PiperSpeechEngine
 from bdf_studio.engines.vram import vram_manager
 from bdf_studio.exporters.abc_score import project_to_abc
@@ -2011,6 +2012,15 @@ class RenderService:
             if self.diffsinger_engine.availability_error(language="ja") is None:
                 return "diffsinger", None
         if not self.fixture_mode:
+            if isinstance(self.vocal_engine, SoulXSingerEngine):
+                device = str(getattr(self.vocal_engine, "device", "cuda") or "cuda").strip().lower()
+                if device != "cpu":
+                    cuda_ok, _ = _probe_cuda_sm_major(device)
+                    if not cuda_ok and (
+                        self.diffsinger_engine.availability_error(language=ds_lang) is None
+                        or self.diffsinger_engine.availability_error() is None
+                    ):
+                        return "diffsinger", None
             avail_fn = getattr(self.vocal_engine, "availability_error", None)
             soulx_err = avail_fn() if callable(avail_fn) else None
             if soulx_err is not None and (
@@ -2657,7 +2667,9 @@ class RenderService:
                 resolved = track.model_copy(deep=True)
                 resolved.reference_voice_path = matched.path
                 return resolved
-        if not track.reference_voice_path and (not track.voice_id or track.voice_id == "zero-shot-reference"):
+        if (not track.reference_voice_path or not Path(track.reference_voice_path).exists()) and (
+            not track.voice_id or track.voice_id == "zero-shot-reference"
+        ):
             demo = cls._default_premade_voice_for_track(track)
             if demo is not None:
                 resolved = track.model_copy(deep=True)
