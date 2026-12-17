@@ -57,7 +57,9 @@ test('PianoRoll, AutomationLane, and GeneralMidiEditor input, sequence, and brus
   assert.match(auto, /canvas\.addEventListener\('wheel', listener, \{ passive: false \}\)/)
 
   assert.match(gm, /!event\.shiftKey && !event\.ctrlKey && !event\.metaKey && !hitNote\(x, y, rect\.height\)\)/)
-  assert.doesNotMatch(gm, /id => !valid\.has\(id\) \|\| !knownIds\.has\(id\)/)
+  assert.match(gm, /const next = current\.filter\(id => visibleIds\.has\(id\) \|\| !knownIds\.has\(id\)\)/)
+  assert.match(gm, /const activeSelectedNoteIds = useMemo\(/)
+  assert.match(gm, /disabled=\{!activeSelectedNoteIds\.length\}/)
   assert.match(gm, /props\.project\]\)/)
 })
 
