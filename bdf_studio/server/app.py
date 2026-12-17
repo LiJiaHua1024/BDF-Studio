@@ -310,6 +310,7 @@ from bdf_studio.importers.ustx import import_ustx
 from .bootstrap_manager import BootstrapInstallManager
 from .events import event_bus
 from .render_service import RenderService, async_project_mutation_lock
+from .render_service import project_mutation_lock as store_project_mutation_lock
 
 sanitize_windows_verbatim_runtime_paths()
 ROOT = Path(__file__).resolve().parents[2]
@@ -2222,36 +2223,44 @@ async def desktop_import_project(payload: DesktopProjectImportRequest, request: 
 @app.post("/api/desktop/import/audio-clip")
 def desktop_import_audio_clip(payload: DesktopAudioClipImportRequest, request: Request) -> dict[str, Any]:
     _desktop_file_manager(request)
-    project = get_project(payload.project_id)
+    get_project(payload.project_id)
+    destination: Path | None = None
     try:
         source = validate_readable_file(payload.path, label="audio clip import")
         safe = validate_audio_import_filename(source.name)
-        if payload.track_id:
-            try:
-                track = project.track(payload.track_id)
-            except KeyError as exc:
-                raise HTTPException(404, str(exc)) from exc
-            if track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
-                raise HTTPException(422, "imported audio clips can only be placed on audio/accompaniment tracks; select an audio/accompaniment track or omit track_id")
         destination = UPLOADS / f"{new_id('clip')}_{safe}"
         shutil.copyfile(source, destination)
         try:
             info = probe_audio_file(destination)
         except ValueError as exc:
             destination.unlink(missing_ok=True)
+            destination = None
             raise HTTPException(422, str(exc)) from exc
-        if not payload.track_id:
-            track = project.add_track(Track(name=f"Audio — {Path(safe).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
-        duration_ticks = project.seconds_to_ticks_from(max(0, payload.start_ticks), float(info["duration_seconds"]))
-        clip = AudioClip(path=str(destination), start_ticks=max(0, payload.start_ticks), duration_ticks=duration_ticks, label=Path(safe).stem)
-        auto_analyze_long_clip_tempo(project, clip)
-        track.clips.append(clip)
-        track.clips.sort(key=lambda item: item.start_ticks)
+        with store_project_mutation_lock(store, payload.project_id):
+            project = get_project(payload.project_id)
+            if payload.track_id:
+                try:
+                    track = project.track(payload.track_id)
+                except KeyError as exc:
+                    raise HTTPException(404, str(exc)) from exc
+                if track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
+                    raise HTTPException(422, "imported audio clips can only be placed on audio/accompaniment tracks; select an audio/accompaniment track or omit track_id")
+            else:
+                track = project.add_track(Track(name=f"Audio — {Path(safe).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
+            duration_ticks = project.seconds_to_ticks_from(max(0, payload.start_ticks), float(info["duration_seconds"]))
+            clip = AudioClip(path=str(destination), start_ticks=max(0, payload.start_ticks), duration_ticks=duration_ticks, label=Path(safe).stem)
+            auto_analyze_long_clip_tempo(project, clip)
+            track.clips.append(clip)
+            track.clips.sort(key=lambda item: item.start_ticks)
+            store.save(project)
     except HTTPException:
+        if destination is not None:
+            destination.unlink(missing_ok=True)
         raise
     except (OSError, TypeError, ValueError) as exc:
+        if destination is not None:
+            destination.unlink(missing_ok=True)
         raise HTTPException(422, str(exc)) from exc
-    store.save(project)
     publish_project(project)
     publish_media_library("created", media_entry(destination))
     return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
@@ -2260,14 +2269,17 @@ def desktop_import_audio_clip(payload: DesktopAudioClipImportRequest, request: R
 @app.post("/api/desktop/import/audio-files")
 def desktop_import_audio_files(payload: DesktopAudioFilesImportRequest, request: Request) -> dict[str, Any]:
     _desktop_file_manager(request)
-    project = get_project(payload.project_id)
+    get_project(payload.project_id)
     if not payload.paths:
         raise HTTPException(400, "audio file import requires at least one audio file")
     copied: list[tuple[Path, str]] = []
     try:
         sources = [(validate_readable_file(path, label="audio import"), Path(path).name) for path in payload.paths]
         copied = copy_audio_imports_to_uploads(sources, UPLOADS)
-        result = place_imported_audio_file_batch(project, copied, payload.track_id or None, payload.start_ticks)
+        with store_project_mutation_lock(store, payload.project_id):
+            project = get_project(payload.project_id)
+            result = place_imported_audio_file_batch(project, copied, payload.track_id or None, payload.start_ticks)
+            store.save(project)
     except KeyError as exc:
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
@@ -2276,7 +2288,6 @@ def desktop_import_audio_files(payload: DesktopAudioFilesImportRequest, request:
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
         raise HTTPException(422, str(exc)) from exc
-    store.save(project)
     publish_project(project)
     for destination, _ in copied:
         publish_media_library("created", media_entry(destination))
@@ -2292,17 +2303,19 @@ def desktop_import_audio_files(payload: DesktopAudioFilesImportRequest, request:
 @app.post("/api/desktop/import/midi-clips")
 def desktop_import_midi_clips(payload: DesktopMidiClipImportRequest, request: Request) -> dict[str, Any]:
     _desktop_file_manager(request)
-    project = get_project(payload.project_id)
+    get_project(payload.project_id)
     try:
         source = validate_readable_file(payload.path, {".mid", ".midi"}, label="MIDI clip import")
     except (OSError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
     imported = _import_midi_safe(source, title=source.stem, general_midi=True)
-    try:
-        result = place_imported_midi_project(project, imported, payload.track_id or None, payload.start_ticks)
-    except (KeyError, TypeError, ValueError) as exc:
-        raise _midi_clip_error(exc) from exc
-    store.save(project)
+    with store_project_mutation_lock(store, payload.project_id):
+        project = get_project(payload.project_id)
+        try:
+            result = place_imported_midi_project(project, imported, payload.track_id or None, payload.start_ticks)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise _midi_clip_error(exc) from exc
+        store.save(project)
     publish_project(project)
     return {
         "project": project.model_dump(mode="json"),
@@ -2316,16 +2329,21 @@ def desktop_import_midi_clips(payload: DesktopMidiClipImportRequest, request: Re
 @app.post("/api/desktop/import/video")
 def desktop_import_video(payload: DesktopVideoImportRequest, request: Request) -> dict[str, Any]:
     _desktop_file_manager(request)
-    project = get_project(payload.project_id)
+    get_project(payload.project_id)
     try:
         source = validate_readable_file(payload.path, VIDEO_SUFFIXES, label="video import")
-        if payload.replace:
-            clip = replace_video_clip(project, source, UPLOADS, source.stem, move_source=False)
-        else:
-            clip = import_video_clip(project, source, UPLOADS, payload.start_ticks, source.stem, move_source=False)
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         raise _video_error(exc) from exc
-    store.save(project)
+    with store_project_mutation_lock(store, payload.project_id):
+        project = get_project(payload.project_id)
+        try:
+            if payload.replace:
+                clip = replace_video_clip(project, source, UPLOADS, source.stem, move_source=False)
+            else:
+                clip = import_video_clip(project, source, UPLOADS, payload.start_ticks, source.stem, move_source=False)
+        except Exception as exc:
+            raise _video_error(exc) from exc
+        store.save(project)
     publish_project(project)
     return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
 
@@ -4668,7 +4686,7 @@ def vocal_doubles(project_id: str, track_id: str, request: VocalDoublesRequest):
         created = create_vocal_doubles(project, track_id, request.count, request.similarity, request.randomize_user_pitch, request.seed)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    except (ValueError, PhonemeError) as exc:
+    except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     store.save(project)
     publish_project(project)
@@ -4723,7 +4741,7 @@ def generate_harmony(project_id: str, track_id: str, request: HarmonyGenerateReq
         harmony = create_harmony_track(project, track_id, request.mode, request.delay_ticks, request.volume, request.scale_root, request.scale_type, request.name)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    except (ValueError, PhonemeError) as exc:
+    except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     store.save(project)
     publish_project(project)
@@ -4820,7 +4838,7 @@ def split_note(project_id: str, track_id: str, note_id: str, request: SplitNoteR
         first, second = split_note_operation(project, track_id, note_id, request.split_ticks)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    except (ValueError, PhonemeError) as exc:
+    except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     store.save(project)
     publish_project(project)
@@ -4834,7 +4852,7 @@ def insert_melisma(project_id: str, track_id: str, note_id: str, request: Melism
         melisma, notes = insert_melismatic_note(project, track_id, note_id, request.start_ticks, request.duration_ticks, request.pitch)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    except (ValueError, PhonemeError) as exc:
+    except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     store.save(project)
     publish_project(project)
@@ -4848,7 +4866,7 @@ def merge_notes(project_id: str, track_id: str, request: MergeNotesRequest):
         merged = merge_notes_operation(project, track_id, request.note_ids)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    except (ValueError, PhonemeError) as exc:
+    except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     store.save(project)
     publish_project(project)

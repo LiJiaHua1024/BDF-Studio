@@ -46,11 +46,11 @@ export default function AddLayerPanel(props: Props) {
   const selectionStart = Number(props.selection.start)
   const selectionEnd = Number(props.selection.end)
   const selectionSeconds = selectionEnd - selectionStart
-  const selectionValid = addLayerSelectionValid(selectionStart, selectionEnd)
+  const selectionValid = addLayerSelectionValid(selectionStart, selectionEnd, useFullProjectContext)
   const groups = useMemo(() => groupAddLayerCandidates(props.jobs, props.project.id), [props.jobs, props.project.id])
 
   const validateForm = (): string => {
-    const key = validateAddLayerForm({ layerType, customInstrument, caption, lyrics, selectionStart, selectionEnd })
+    const key = validateAddLayerForm({ layerType, customInstrument, caption, lyrics, selectionStart, selectionEnd, useFullProjectContext })
     return key ? t(key) : ''
   }
 

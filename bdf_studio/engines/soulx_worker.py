@@ -644,8 +644,16 @@ def _worker_main() -> int:
                 reply = _run_real_op(payload, cache)
             _emit_protocol(protocol_out, reply)
         except _ProtocolFallbackError as exc:
+            cache["model"] = None
+            cache["config"] = None
+            cache["mode"] = None
+            _release_torch_cache()
             _emit_protocol(protocol_out, {"ok": False, "error": str(exc), "protocol_fallback": True})
         except Exception as exc:
+            cache["model"] = None
+            cache["config"] = None
+            cache["mode"] = None
+            _release_torch_cache()
             _emit_protocol(protocol_out, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
     return 0
 
@@ -808,11 +816,6 @@ class SoulXWorkerManager:
                     self._unload_locked()
                     raise SoulXWorkerProtocolError("SoulX worker pipes are unavailable")
 
-                with self._state_lock:
-                    self._current_mode = requested_mode
-                    if payload.get("model_path"):
-                        self._model_path = str(payload["model_path"])
-
                 result_queue: queue.Queue[tuple[str | None, BaseException | None]] = queue.Queue(maxsize=1)
 
                 def _read_reply() -> None:
@@ -884,6 +887,8 @@ class SoulXWorkerManager:
                             str(response.get("error") or "SoulX worker protocol fallback requested")
                         )
                     with self._state_lock:
+                        self._current_mode = None
+                        self._model_path = None
                         self._schedule_idle_timer_locked(delay_s=max(self.idle_timeout_s, POST_REQUEST_GRACE_S))
                     raise EngineUnavailable(str(response.get("error") or "SoulX worker inference failed"))
 
@@ -892,8 +897,9 @@ class SoulXWorkerManager:
                     if response.get("warm_hit"):
                         self._warm_hits += 1
                     self._last_used_at = time.time()
-                    if response.get("mode"):
-                        self._current_mode = str(response["mode"])
+                    self._current_mode = str(response.get("mode") or requested_mode) if (response.get("mode") or requested_mode) else None
+                    if payload.get("model_path"):
+                        self._model_path = str(payload["model_path"])
                     if response.get("precision"):
                         self._last_precision = str(response["precision"])
                     self._last_precision_fallback = str(response.get("precision_fallback") or "")

@@ -146,6 +146,7 @@ export default function VideoLane(props: Props) {
   }
 
   function onPointerDown(event: React.PointerEvent) {
+    if (event.button !== 0) return
     const rect = event.currentTarget.getBoundingClientRect()
     const x = event.clientX - rect.left, y = event.clientY - rect.top
     if (!clip || !clipHit(x, y)) return
@@ -309,7 +310,7 @@ export default function VideoLane(props: Props) {
 
   return (
     <div className="video-lane" onDragOver={onDragOver} onDrop={onDrop}>
-      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={() => clip && props.onOpenMonitor()} onWheel={onWheel} />
+      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onContextMenu={event => event.preventDefault()} onDoubleClick={() => clip && props.onOpenMonitor()} onWheel={onWheel} />
       <div className="video-lane-controls" onPointerDown={event => event.stopPropagation()}>
         <button className={state.mute ? 'toggle active' : 'toggle'} title={t('Mute video audio')} onClick={() => props.updateProject(project => { videoTrack(project).mute = !videoTrack(project).mute }, false)}>M</button>
         <button className={state.solo ? 'toggle active solo' : 'toggle solo'} title={t('Solo video audio')} onClick={() => props.updateProject(project => { const state = videoTrack(project); state.solo = !state.solo; if (state.solo) project.tracks.forEach(track => { track.solo = false }) }, false)}>S</button>

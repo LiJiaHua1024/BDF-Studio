@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { api, renderFileUrl } from '../api'
+import { api, renderFileUrl, whenAuthSessionReady } from '../api'
 import { chordTrack } from '../chords'
 import {
   applyDesktopOrCssZoom,
@@ -495,37 +495,45 @@ export default function SubWindowApp(props: Props) {
   const reconcileIncomingProjectRef = useRef<(incoming: Project) => void>(() => {})
 
   useEffect(() => {
-    const source = new EventSource('/api/events')
-    source.addEventListener('project_updated', event => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data)
-        const incoming = data.payload?.project as Project | undefined
-        const current = projectRef.current
-        if (incoming) {
-          reconcileIncomingProjectRef.current(incoming)
-        } else if (data.payload?.project_id && current?.id === data.payload.project_id) {
-          const loadGen = projectLoadGenerationRef.current
-          void api.getProject(current.id).then(fetched => {
-            if (projectLoadGenerationRef.current !== loadGen) return
-            reconcileIncomingProjectRef.current(fetched)
-          }).catch(() => {})
-        }
-      } catch {}
+    let disposed = false
+    let source: EventSource | null = null
+    void whenAuthSessionReady().then(() => {
+      if (disposed) return
+      source = new EventSource('/api/events')
+      source.addEventListener('project_updated', event => {
+        try {
+          const data = JSON.parse((event as MessageEvent).data)
+          const incoming = data.payload?.project as Project | undefined
+          const current = projectRef.current
+          if (incoming) {
+            reconcileIncomingProjectRef.current(incoming)
+          } else if (data.payload?.project_id && current?.id === data.payload.project_id) {
+            const loadGen = projectLoadGenerationRef.current
+            void api.getProject(current.id).then(fetched => {
+              if (projectLoadGenerationRef.current !== loadGen) return
+              reconcileIncomingProjectRef.current(fetched)
+            }).catch(() => {})
+          }
+        } catch {}
+      })
+      source.addEventListener('render_job', event => {
+        try {
+          const data = JSON.parse((event as MessageEvent).data)
+          const job = data.payload as RenderJob
+          setJobs(current => [job, ...current.filter(item => item.id !== job.id)])
+        } catch {}
+      })
+      source.addEventListener('system_install', event => {
+        try {
+          const data = JSON.parse((event as MessageEvent).data)
+          if (data.payload) setInstallState(data.payload as BootstrapInstallState)
+        } catch {}
+      })
     })
-    source.addEventListener('render_job', event => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data)
-        const job = data.payload as RenderJob
-        setJobs(current => [job, ...current.filter(item => item.id !== job.id)])
-      } catch {}
-    })
-    source.addEventListener('system_install', event => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data)
-        if (data.payload) setInstallState(data.payload as BootstrapInstallState)
-      } catch {}
-    })
-    return () => source.close()
+    return () => {
+      disposed = true
+      source?.close()
+    }
   }, [setProjectRef])
 
   useEffect(() => {

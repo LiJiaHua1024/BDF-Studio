@@ -459,6 +459,7 @@ interface Props {
   onScoreSelectionChange?(selection: ArrangementScoreSelection | null): void
   voicePlacement?: { id: string; name: string; path: string } | null
   onVoicePlacementChange?(voice: { id: string; name: string; path: string } | null): void
+  onFlushSave?: () => Promise<boolean>
   onBounceInPlace?(trackId: string, clipId: string | null, destination: 'replace' | 'new_track'): Promise<void>
 }
 
@@ -476,6 +477,7 @@ interface DragState {
   originalFade?: number
   pairedClipId?: string
   pairedOriginalFade?: number
+  originalMidiSourceType?: Track['type']
   noteOriginals?: Record<string, number>
   automationOriginals?: Record<string, number[]>
   clipOriginals?: { trackId: string; trackIndex: number; clipId: string; startTicks: number; durationTicks: number }[]
@@ -892,7 +894,7 @@ export default function ArrangementView(props: Props) {
     const onKeyDownCapture = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
       if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
-      if (!matchesShortcut(event, 'arrangement.consolidate') || !selectedClips.length) return
+      if (!arrangementHoverRef.current || !matchesShortcut(event, 'arrangement.consolidate') || !selectedClips.length) return
       event.preventDefault()
       event.stopImmediatePropagation()
       void consolidateClips({ trackId: selectedClips[0].trackId, clipId: selectedClips[0].clipId })
@@ -1988,9 +1990,24 @@ export default function ArrangementView(props: Props) {
     }
   }
 
+  async function flushBeforeServerOp(): Promise<boolean> {
+    if (props.onFlushSave) {
+      const ok = await props.onFlushSave()
+      if (!ok) setClipToolError(t('Save failed; could not sync latest arrangement edits before server operation'))
+      return ok
+    }
+    await api.saveProject(props.project)
+    return true
+  }
+
   function beginRangeMove(track: Track, pos: { x: number; y: number }, sourceClipId: string, sourceKind: 'audio' | 'midi') {
     if (!rangeSelection) return
     if (beginVocalRangeMove(track, pos, true)) return
+    const movableRangeItems = rangeSelection.items.filter(item => {
+      const owner = props.project.tracks.find(candidate => candidate.id === item.trackId)
+      return owner && !owner.frozen
+    })
+    if (!movableRangeItems.length) return
     props.beginTransaction()
     dragRef.current = {
       kind: 'range-move',
@@ -2002,7 +2019,7 @@ export default function ArrangementView(props: Props) {
       rangeSourceKind: sourceKind,
       rangeStartTicks: rangeSelection.startTicks,
       rangeEndTicks: rangeSelection.endTicks,
-      rangeItems: rangeSelection.items.map(item => ({ ...item })),
+      rangeItems: movableRangeItems.map(item => ({ ...item })),
       rangePieces: [],
       rangeSplitDone: false,
       rangeDeltaTicks: 0,
@@ -2272,7 +2289,7 @@ export default function ArrangementView(props: Props) {
         selectMidiClipExclusive(track.id, midiClip.id)
         setRangeSelection(null)
         props.beginTransaction()
-        dragRef.current = { kind: 'midi-clip', trackId: track.id, startX: pos.x, startY: pos.y, clipId: midiClip.id, originalStart: midiClip.start_ticks, originalDuration: midiClip.duration_ticks, clipAssignments: { [midiClip.id]: track.id } }
+        dragRef.current = { kind: 'midi-clip', trackId: track.id, startX: pos.x, startY: pos.y, clipId: midiClip.id, originalStart: midiClip.start_ticks, originalDuration: midiClip.duration_ticks, originalMidiSourceType: track.type, clipAssignments: { [midiClip.id]: track.id } }
         canvasRef.current?.setPointerCapture(event.pointerId)
         return
       }
@@ -2559,11 +2576,16 @@ export default function ArrangementView(props: Props) {
     if (drag.kind === 'range-move' && deltaTicks === 0 && !drag.rangeSplitDone) return
     props.updateProject(project => {
       if (drag.kind === 'range-move') {
+        const hasMovableRangeTrack = (drag.rangeItems || []).some(item => {
+          const rangeTrack = project.tracks.find(trackItem => trackItem.id === item.trackId)
+          return Boolean(rangeTrack && !rangeTrack.frozen)
+        })
+        if (!drag.rangeSplitDone && !hasMovableRangeTrack) return
         if (!drag.rangeSplitDone) {
           const movedPieces: { trackId: string; kind: 'audio' | 'midi'; clipId: string; originalStart: number }[] = []
           for (const item of drag.rangeItems || []) {
             const rangeTrack = project.tracks.find(trackItem => trackItem.id === item.trackId)
-            if (!rangeTrack) continue
+            if (!rangeTrack || rangeTrack.frozen) continue
             if (item.kind === 'audio') {
               const clipIndex = rangeTrack.clips.findIndex(clipItem => clipItem.id === item.clipId)
               const source = clipIndex >= 0 ? rangeTrack.clips[clipIndex] : undefined
@@ -2603,7 +2625,7 @@ export default function ArrangementView(props: Props) {
         drag.rangeDeltaTicks = allowedDelta
         for (const piece of pieces) {
           const rangeTrack = project.tracks.find(trackItem => trackItem.id === piece.trackId)
-          if (!rangeTrack) continue
+          if (!rangeTrack || rangeTrack.frozen) continue
           if (piece.kind === 'audio') {
             const clip = rangeTrack.clips.find(item => item.id === piece.clipId)
             if (clip) clip.start_ticks = Math.max(0, piece.originalStart + allowedDelta)
@@ -2621,11 +2643,10 @@ export default function ArrangementView(props: Props) {
         const allowedDelta = Math.max(deltaTicks, -minStart)
         const rawTrackDelta = (pos.y - drag.startY) / ROW_HEIGHT
         const requestedTrackDelta = rawTrackDelta >= 0 ? Math.floor(rawTrackDelta + 0.5) : Math.ceil(rawTrackDelta - 0.5)
-        const compatibleIndexes = project.tracks
+        const laneIndexes = project.tracks
           .map((trackItem, index) => ({ trackItem, index }))
-          .filter(item => item.trackItem.type === 'audio' || item.trackItem.type === 'accompaniment')
+          .filter(item => !item.trackItem.frozen && (item.trackItem.type === 'audio' || item.trackItem.type === 'accompaniment'))
           .map(item => item.index)
-        const laneIndexes = compatibleIndexes.length ? compatibleIndexes : project.tracks.map((_, index) => index)
         const lanePositions = drag.clipOriginals.map(item => laneIndexes.indexOf(item.trackIndex))
         const movablePositions = lanePositions.filter(position => position >= 0)
         const minLanePosition = movablePositions.length ? Math.min(...movablePositions) : 0
@@ -2637,12 +2658,12 @@ export default function ArrangementView(props: Props) {
           const currentTrackId = drag.clipAssignments?.[original.clipId] || original.trackId
           const sourceTrack = project.tracks.find(item => item.id === currentTrackId)
           const clipIndex = sourceTrack?.clips.findIndex(item => item.id === original.clipId) ?? -1
-          if (!sourceTrack || clipIndex < 0) continue
+          if (!sourceTrack || sourceTrack.frozen || clipIndex < 0) continue
           const originalLanePosition = laneIndexes.indexOf(original.trackIndex)
           const targetTrack = originalLanePosition >= 0
             ? project.tracks[laneIndexes[originalLanePosition + trackDelta]]
             : sourceTrack
-          if (!targetTrack) continue
+          if (!targetTrack || targetTrack.frozen) continue
           const [clip] = sourceTrack.clips.splice(clipIndex, 1)
           clip.start_ticks = original.startTicks + allowedDelta
           targetTrack.clips.push(clip)
@@ -2679,14 +2700,14 @@ export default function ArrangementView(props: Props) {
             }
           }
         }
-        if (!sourceTrack || !clip) return
+        if (!sourceTrack || sourceTrack.frozen || !clip) return
         const memberIds = new Set(Object.keys(drag.noteOriginals || {}))
         const memberNotes = sourceTrack.notes.filter(note => memberIds.has(note.id))
         const allowedDelta = Math.max(deltaTicks, -drag.originalStart)
         const originalTrackIndex = project.tracks.findIndex(item => item.id === drag.trackId)
         const vocalLaneIndexes = project.tracks
           .map((trackItem, index) => ({ trackItem, index }))
-          .filter(item => item.trackItem.type === 'vocal')
+          .filter(item => !item.trackItem.frozen && item.trackItem.type === 'vocal')
           .map(item => item.index)
         const originalLanePosition = vocalLaneIndexes.indexOf(originalTrackIndex)
         const rawTrackDelta = (pos.y - drag.startY) / ROW_HEIGHT
@@ -2695,7 +2716,7 @@ export default function ArrangementView(props: Props) {
           ? Math.max(0, Math.min(vocalLaneIndexes.length - 1, originalLanePosition + requestedTrackDelta))
           : vocalLaneIndexes.indexOf(project.tracks.indexOf(sourceTrack))
         const requestedTarget = targetLanePosition >= 0 ? project.tracks[vocalLaneIndexes[targetLanePosition]] : sourceTrack
-        const candidates = [requestedTarget, sourceTrack].filter((item, index, items): item is Track => Boolean(item) && items.indexOf(item) === index)
+        const candidates = [requestedTarget, sourceTrack].filter((item, index, items): item is Track => Boolean(item) && !item.frozen && items.indexOf(item) === index)
         const destination = candidates.find(candidate => vocalClipMoveValid(candidate, memberNotes, allowedDelta, memberIds, drag.noteOriginals || {}, drag.clipId, Math.max(0, drag.originalStart + allowedDelta), drag.originalDuration || clip.duration_ticks))
         if (!destination) return
         if (destination.id !== sourceTrack.id) {
@@ -2731,13 +2752,13 @@ export default function ArrangementView(props: Props) {
         const currentTrackId = drag.clipId ? (drag.clipAssignments?.[drag.clipId] || drag.trackId) : drag.trackId
         const sourceTrack = project.tracks.find(item => item.id === currentTrackId)
         const clip = (sourceTrack?.midi_clips || []).find(item => item.id === drag.clipId)
-        if (!sourceTrack || !clip || drag.originalDuration === undefined) return
+        if (!sourceTrack || sourceTrack.frozen || !clip || drag.originalDuration === undefined) return
         if (drag.kind === 'midi-clip') {
           clip.start_ticks = Math.max(0, drag.originalStart + deltaTicks)
           const originalTrackIndex = project.tracks.findIndex(item => item.id === drag.trackId)
           const laneIndexes = project.tracks
             .map((trackItem, index) => ({ trackItem, index }))
-            .filter(item => item.trackItem.type === 'midi' || item.trackItem.type === 'ai_instrument')
+            .filter(item => !item.trackItem.frozen && (item.trackItem.type === 'midi' || item.trackItem.type === 'ai_instrument'))
             .map(item => item.index)
           const originalLanePosition = laneIndexes.indexOf(originalTrackIndex)
           const rawTrackDelta = (pos.y - drag.startY) / ROW_HEIGHT
@@ -2745,13 +2766,9 @@ export default function ArrangementView(props: Props) {
           if (originalLanePosition >= 0 && laneIndexes.length) {
             const targetLanePosition = Math.max(0, Math.min(laneIndexes.length - 1, originalLanePosition + requestedTrackDelta))
             const targetTrack = project.tracks[laneIndexes[targetLanePosition]]
-            if (targetTrack && targetTrack.id !== sourceTrack.id) {
+            if (targetTrack && !targetTrack.frozen && targetTrack.id !== sourceTrack.id) {
               const clipIndex = sourceTrack.midi_clips.findIndex(item => item.id === clip.id)
               if (clipIndex >= 0) {
-                // Moving a MIDI clip onto another MIDI-capable track type is ACE's documented
-                // type-conversion path. General MIDI cannot truthfully consume the bounded
-                // AI-instrument articulation/expression performance subset, so conversion strips them.
-                if (targetTrack.type === 'midi' && sourceTrack.type !== targetTrack.type) { clip.notes.forEach(note => { note.articulation = 'smart' }); delete clip.controller_curves?.vibrato }
                 sourceTrack.midi_clips.splice(clipIndex, 1)
                 targetTrack.midi_clips ||= []
                 targetTrack.midi_clips.push(clip)
@@ -2879,7 +2896,7 @@ export default function ArrangementView(props: Props) {
             const clipX1 = xForTick(clipStart)
             const clipX2 = clipX1 + Math.max(14, (duration / ppq) * pxPerBeat)
             if (clipX2 >= x1 && clipX1 <= x2) hits.push({ trackId: track.id, clipId: clip.id })
-            if (clipEnd > startTicks && clipStart < endTicks) rangeItems.push({ trackId: track.id, clipId: clip.id, kind: 'audio' })
+            if (!track.frozen && clipEnd > startTicks && clipStart < endTicks) rangeItems.push({ trackId: track.id, clipId: clip.id, kind: 'audio' })
           }
           if (!frozenSourceHidden(track)) {
             for (const clip of track.midi_clips || []) {
@@ -2919,12 +2936,21 @@ export default function ArrangementView(props: Props) {
         const endTicks = startTicks + (clip?.duration_ticks ?? drag.originalDuration ?? 1)
         dragRef.current = null
         canvasRef.current?.releasePointerCapture(event.pointerId)
-        if (startTicks === drag.originalStart && endTicks === drag.originalStart + (drag.originalDuration || 0)) {
+        if (track?.frozen || (startTicks === drag.originalStart && endTicks === drag.originalStart + (drag.originalDuration || 0))) {
           props.endTransaction()
           return
         }
+        props.updateProject(project => {
+          const restoreTrack = project.tracks.find(item => item.id === drag.trackId)
+          const restoreClip = restoreTrack?.vocal_clips?.find(item => item.id === drag.clipId)
+          if (restoreClip) {
+            restoreClip.start_ticks = drag.originalStart
+            restoreClip.duration_ticks = drag.originalDuration || restoreClip.duration_ticks
+          }
+        }, true, true)
         void (async () => {
           try {
+            if (!(await flushBeforeServerOp())) return
             const response = await api.resizeVocalClip(props.project.id, drag.trackId, drag.clipId!, startTicks, endTicks)
             props.updateProject(project => {
               const target = project.tracks.find(item => item.id === drag.trackId)
@@ -3003,7 +3029,21 @@ export default function ArrangementView(props: Props) {
       if (assignments) {
         setSelectedClips(current => current.map(item => assignments[item.clipId] ? { trackId: assignments[item.clipId], clipId: item.clipId } : item))
         if (drag.kind === 'midi-clip' && drag.clipId && assignments[drag.clipId]) {
-          selectMidiClipExclusive(assignments[drag.clipId], drag.clipId)
+          const finalTrackId = assignments[drag.clipId]
+          const finalClipId = drag.clipId
+          if (drag.originalMidiSourceType === 'ai_instrument') {
+            props.updateProject(project => {
+              const finalTrack = project.tracks.find(item => item.id === finalTrackId)
+              if (!finalTrack || finalTrack.frozen || finalTrack.type !== 'midi') return
+              const movedClip = (finalTrack.midi_clips || []).find(item => item.id === finalClipId)
+              if (!movedClip) return
+              // Moving an AI-instrument MIDI clip onto a General MIDI track converts its
+              // articulation/expression subset on commit rather than destructively mid-drag.
+              movedClip.notes.forEach(note => { note.articulation = 'smart' })
+              delete movedClip.controller_curves?.vibrato
+            }, true)
+          }
+          selectMidiClipExclusive(finalTrackId, finalClipId)
         }
         if (drag.kind === 'vocal-clip' && drag.clipId && assignments[drag.clipId]) {
           selectVocalClipExclusive(assignments[drag.clipId], drag.clipId)
@@ -4111,15 +4151,19 @@ export default function ArrangementView(props: Props) {
     if (endTicks <= startTicks) return
     props.beginTransaction()
     try {
+      if (!(await flushBeforeServerOp())) return
       await api.rippleDeleteRange(props.project.id, startTicks, endTicks)
       const updated = await api.getProject(props.project.id)
       props.updateProject(project => {
         project.tracks = updated.tracks
         project.tempo_map = updated.tempo_map
       }, true)
-    } catch {}
-    props.endTransaction()
-    setMenu(null)
+    } catch (error: any) {
+      setClipToolError(arrangementErrorDetail(error))
+    } finally {
+      props.endTransaction()
+      setMenu(null)
+    }
   }
 
   function inspectFrozenSource(menuItem: { trackId: string; ticks?: number }) {
@@ -4194,6 +4238,7 @@ export default function ArrangementView(props: Props) {
     setClipProcessing('consolidate')
     props.beginTransaction()
     try {
+      if (!(await flushBeforeServerOp())) return
       const result = await api.consolidateProjectClips(props.project.id, items.map(item => item.clip.id))
       props.updateProject(project => {
         for (const row of result.results || []) {
@@ -4219,6 +4264,7 @@ export default function ArrangementView(props: Props) {
     setClipProcessing(operation)
     props.beginTransaction()
     try {
+      if (!(await flushBeforeServerOp())) return
       const result = await api.processClip(props.project.id, menuItem.trackId, menuItem.clipId, {
         operation,
         pitch_semitones: options.pitchSemitones || 0,
@@ -4246,6 +4292,7 @@ export default function ArrangementView(props: Props) {
     setClipProcessing(label)
     props.beginTransaction()
     try {
+      if (!(await flushBeforeServerOp())) return
       const result = await api.warpClip(props.project.id, targetItem.trackId, targetItem.clipId, payload)
       props.updateProject(project => {
         const track = project.tracks.find(item => item.id === targetItem.trackId)
@@ -4702,7 +4749,8 @@ export default function ArrangementView(props: Props) {
         if (edge === 'start') {
           const boundedTime = Math.max(0, Math.min(originalEndSeconds - 0.02, editorTime))
           const newOffset = Math.max(0, Math.round(secondsToTicksFrom(project, sourceOriginTicks, boundedTime)))
-          const delta = Math.max(-originalOffset, Math.min(originalDuration - minimumTicks, newOffset - originalOffset))
+          const minDelta = -Math.min(originalOffset, originalStart)
+          const delta = Math.max(minDelta, Math.min(originalDuration - minimumTicks, newOffset - originalOffset))
           targetClip.start_ticks = originalStart + delta
           targetClip.offset_ticks = unwarpedBaseOffset + originalOffset + delta
           targetClip.duration_ticks = originalDuration - delta
@@ -4774,6 +4822,7 @@ export default function ArrangementView(props: Props) {
     setClipProcessing('vocal_to_midi')
     props.beginTransaction()
     try {
+      if (!(await flushBeforeServerOp())) return
       const result = await api.clipVocalToMidi(props.project.id, menuItem.trackId, menuItem.clipId)
       props.updateProject(project => {
         project.metadata = result.project.metadata

@@ -8,7 +8,7 @@ import { zoomTimelineAt } from '../timelineZoom'
 import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { hasFreshIndependentVocalRender, vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 import { countBlankLyrics, defaultBeginnerLyric, fillBlankNoteLyrics, pitchComfortBand } from '../vocalAssist'
-import { vocalAutomationTarget } from '../vocalAutomation'
+import { vocalAutomationPointsForLane, writeVocalAutomationLanePoints } from '../vocalAutomation'
 import { noteHasSingableContent } from '../vocalGuidePreview'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses, validScaleType } from '../scales'
@@ -474,6 +474,12 @@ export default function PianoRoll(props: Props) {
   const mutationSeqRef = useRef(0)
   const vibratoTransactionOpenRef = useRef(false)
   const vibratoProjectIdRef = useRef<string | null>(null)
+  const anchorSessionRef = useRef<{ noteId: string } | null>(null)
+  const anchorProjectIdRef = useRef<string | null>(null)
+  const vibratoEditorStateRef = useRef(vibratoEditor)
+  vibratoEditorStateRef.current = vibratoEditor
+  const endTransactionRef = useRef(props.endTransaction)
+  endTransactionRef.current = props.endTransaction
 
   useDismissibleLayer(actionsMenuOpen, () => setActionsMenuOpen(false), actionsWrapRef)
   useDismissibleLayer(Boolean(menu), () => setMenu(null), pianoMenuRef)
@@ -483,21 +489,38 @@ export default function PianoRoll(props: Props) {
 
   useEffect(() => {
     mutationSeqRef.current += 1
-    if (vibratoTransactionOpenRef.current) {
-      if (vibratoProjectIdRef.current === props.project.id) props.endTransaction()
-      vibratoTransactionOpenRef.current = false
-      vibratoProjectIdRef.current = null
-    }
-    setVibratoEditor(null)
     setPhonemeEditor(null)
     setEditing(null)
     setSyncingPhonemes(false)
     setBakingAiPitch(false)
     setSplitError(null)
   }, [props.project.id, props.track?.id])
+
+  useEffect(() => {
+    if (vibratoTransactionOpenRef.current) {
+      if (vibratoProjectIdRef.current === props.project.id) props.endTransaction()
+      vibratoTransactionOpenRef.current = false
+      vibratoProjectIdRef.current = null
+    }
+    if (anchorSessionRef.current) {
+      if (anchorProjectIdRef.current === props.project.id) props.endTransaction()
+      anchorSessionRef.current = null
+      anchorProjectIdRef.current = null
+    }
+    setVibratoEditor(null)
+  }, [props.project.id, props.track?.id, props.clipId])
+
+  useEffect(() => () => {
+    if (vibratoTransactionOpenRef.current || anchorSessionRef.current) {
+      vibratoTransactionOpenRef.current = false
+      vibratoProjectIdRef.current = null
+      anchorSessionRef.current = null
+      anchorProjectIdRef.current = null
+      endTransactionRef.current()
+    }
+  }, [])
   const dragRef = useRef<DragState | null>(null)
   const pitchDragRef = useRef<{ noteId: string; pointIndex: number; startX: number; startY: number; originals: { noteId: string; pointIndex: number; offset_ms: number; cents: number }[] } | null>(null)
-  const anchorSessionRef = useRef<{ noteId: string } | null>(null)
   const suppressAnchorContextMenuUntilRef = useRef(0)
   const anchorMarqueeRef = useRef<{ startX: number; startY: number; additive: boolean } | null>(null)
   const [anchorMarquee, setAnchorMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
@@ -506,7 +529,14 @@ export default function PianoRoll(props: Props) {
   const editorTrack = useMemo(() => {
     if (!props.track || !props.clipId) return props.track
     const clip = (props.track.vocal_clips || []).find(item => item.id === props.clipId)
-    return { ...props.track, notes: props.track.notes.filter(note => note.clip_id === props.clipId), automation: clip?.automation || props.track.automation }
+    return {
+      ...props.track,
+      notes: props.track.notes.filter(note => note.clip_id === props.clipId),
+      automation: {
+        ...(clip?.automation || props.track.automation),
+        pitch_cents: vocalAutomationPointsForLane(props.track, props.clipId, 'pitch_cents'),
+      },
+    }
   }, [props.track, props.clipId])
   const editorNotes = useMemo(() => editorTrack?.notes || [], [editorTrack])
   const siblingClipNotes = useMemo(() => {
@@ -626,7 +656,9 @@ export default function PianoRoll(props: Props) {
       const next = current.filter(key => visibleIds.has(key.split(':')[0]))
       return next.length === current.length ? current : next
     })
-    setVibratoEditor(current => current && !visibleIds.has(current.noteId) ? null : current)
+    if (vibratoEditorStateRef.current && !visibleIds.has(vibratoEditorStateRef.current.noteId)) {
+      closeVibratoEditor()
+    }
     setPhonemeEditor(current => current && !visibleIds.has(current.noteId) ? null : current)
     setEditing(current => current && !visibleIds.has(current.note.id) ? null : current)
   }, [editorNotes, scaleFoldActive, foldedPitchClasses, props.track])
@@ -1720,12 +1752,13 @@ export default function PianoRoll(props: Props) {
     else if (!last || Math.abs(ticks - last.ticks) >= 6 || Math.abs(drawnPitch - (last.drawn_pitch ?? drawnPitch)) * 100 >= 3 || last.voiced !== voiced) stroke.points.push(point)
     else return
     mutateTrack(track => {
-      const outside = vocalAutomationTarget(track, props.clipId).pitch_cents.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
+      const existing = vocalAutomationPointsForLane(track, props.clipId, 'pitch_cents')
+      const outside = existing.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
       const rewritten = new Map(stroke.points.map(point => {
         const { drawn_pitch, ...automationPoint } = point
         return [point.ticks, automationPoint] as const
       }))
-      vocalAutomationTarget(track, props.clipId).pitch_cents = [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks)
+      writeVocalAutomationLanePoints(track, props.clipId, 'pitch_cents', [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks))
     }, true)
     setPitchReadout(note
       ? t('{ticks} ticks · {cents}¢ {voicing} pitch', { ticks, cents: `${cents > 0 ? '+' : ''}${cents}`, voicing: voiced ? t('voiced') : t('voiceless') })
@@ -1739,9 +1772,14 @@ export default function PianoRoll(props: Props) {
     if (!rightmost || rightmost.voiced !== false) return
     const boundaryTick = stroke.maxTick + 1
     mutateTrack(track => {
-      if (!vocalAutomationTarget(track, props.clipId).pitch_cents.some(point => point.ticks === boundaryTick)) {
-        vocalAutomationTarget(track, props.clipId).pitch_cents.push({ ticks: boundaryTick, value: rightmost.value, curve: 'linear', voiced: true })
-        vocalAutomationTarget(track, props.clipId).pitch_cents.sort((a, b) => a.ticks - b.ticks)
+      const existing = vocalAutomationPointsForLane(track, props.clipId, 'pitch_cents')
+      if (!existing.some(point => point.ticks === boundaryTick)) {
+        writeVocalAutomationLanePoints(
+          track,
+          props.clipId,
+          'pitch_cents',
+          [...existing, { ticks: boundaryTick, value: rightmost.value, curve: 'linear', voiced: true }].sort((a, b) => a.ticks - b.ticks),
+        )
       }
     }, true)
   }
@@ -1818,9 +1856,10 @@ export default function PianoRoll(props: Props) {
     else if (!last || Math.abs(ticks - last.ticks) >= 3 || Math.abs(cents - last.value) >= 1) stroke.points.push({ ticks, value: cents, curve: 'linear' })
     else return
     mutateTrack(track => {
-      const outside = vocalAutomationTarget(track, props.clipId).pitch_cents.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
+      const existing = vocalAutomationPointsForLane(track, props.clipId, 'pitch_cents')
+      const outside = existing.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
       const rewritten = new Map(stroke.points.map(point => [point.ticks, point]))
-      vocalAutomationTarget(track, props.clipId).pitch_cents = [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks)
+      writeVocalAutomationLanePoints(track, props.clipId, 'pitch_cents', [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks))
     }, true)
     setPitchReadout(t('{ticks} ticks · fixed {source} pitch {cents}¢', { ticks, source: fixedSourceF0Ref.current ? t('rendered') : t('target'), cents: `${cents > 0 ? '+' : ''}${cents}` }))
   }
@@ -1832,7 +1871,7 @@ export default function PianoRoll(props: Props) {
     stroke.minTick = Math.min(stroke.minTick, ticks)
     stroke.maxTick = Math.max(stroke.maxTick, ticks)
     mutateTrack(track => {
-      const existing = vocalAutomationTarget(track, props.clipId).pitch_cents
+      const existing = vocalAutomationPointsForLane(track, props.clipId, 'pitch_cents')
       const outside = existing.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
       const next = [...outside]
       const middleTick = stroke.minTick + (stroke.maxTick - stroke.minTick) / 2
@@ -1847,7 +1886,7 @@ export default function PianoRoll(props: Props) {
           next.push({ ticks: stroke.maxTick, value: 0, curve: 'linear', voiced: true, absolute_pitch: null })
         }
       }
-      vocalAutomationTarget(track, props.clipId).pitch_cents = next.sort((a, b) => a.ticks - b.ticks)
+      writeVocalAutomationLanePoints(track, props.clipId, 'pitch_cents', next.sort((a, b) => a.ticks - b.ticks))
       for (const note of track.notes) {
         if (props.clipId && note.clip_id !== props.clipId) continue
         const noteStartSeconds = ticksToSeconds(props.project, note.start_ticks)
@@ -2209,7 +2248,8 @@ export default function PianoRoll(props: Props) {
       if (note) note.pitch_curve.sort((a, b) => a.offset_ms - b.offset_ms)
     }, true)
     anchorSessionRef.current = null
-    props.endTransaction()
+    if (anchorProjectIdRef.current === props.project.id) props.endTransaction()
+    anchorProjectIdRef.current = null
   }
 
   function selectedAnchorIndices() {
@@ -2972,6 +3012,7 @@ export default function PianoRoll(props: Props) {
       if (!anchorSessionRef.current) {
         props.beginTransaction()
         anchorSessionRef.current = { noteId: hit.id }
+        anchorProjectIdRef.current = props.project.id
       }
       selectOnly(hit.id)
       const existing = hitPitchPoint(x, y)

@@ -186,6 +186,7 @@ function RenderPanel(props: Props) {
   const seenCompletedSoundJobs = useRef<Set<string>>(new Set())
   const speechRowsRef = useRef<SpeechStoryboardRowPayload[]>([])
   const [speechRowCount, setSpeechRowCount] = useState(0)
+  const [speechHasBlankRow, setSpeechHasBlankRow] = useState(false)
   const [speechVoice, setSpeechVoice] = useState('en_US-lessac-medium')
   const [speechPitch, setSpeechPitch] = useState('0')
   const [speechLoudness, setSpeechLoudness] = useState('1')
@@ -289,6 +290,11 @@ function RenderPanel(props: Props) {
       if (dsPollTimerRef.current !== null) {
         window.clearInterval(dsPollTimerRef.current)
         dsPollTimerRef.current = null
+      }
+      if (sampleAuditionAudio.current) {
+        sampleAuditionAudio.current.pause()
+        sampleAuditionAudio.current.src = ''
+        sampleAuditionAudio.current = null
       }
     }
   }, [])
@@ -536,25 +542,29 @@ function RenderPanel(props: Props) {
 
   async function bakeDiffSingerAiPitch() {
     if (!props.track) return
+    const targetProject = props.project
+    const targetProjectId = targetProject.id
+    const targetTrackId = props.track.id
     setError('')
     setDsNotice('')
     setDsBusy('bake')
     try {
-      await api.saveProject(props.project)
-      const result = await api.bakeDiffSingerPitch(props.project.id, props.track.id, {
+      await api.saveProject(targetProject)
+      const result = await api.bakeDiffSingerPitch(targetProjectId, targetTrackId, {
         voicebank_id: props.track.diffsinger_voicebank_id || '',
         steps: Math.max(1, Math.min(50, Math.round(props.track.diffsinger_steps ?? 12))),
         recalculate: false,
       })
       props.updateProject(project => {
+        if (project.id !== targetProjectId) return
         const index = project.tracks.findIndex(item => item.id === result.track.id)
         if (index >= 0) project.tracks[index] = result.track
       }, false)
-      setDsNotice(t('Baked {count} editable AI pitch points', { count: result.baked_points }))
+      if (mountedRef.current) setDsNotice(t('Baked {count} editable AI pitch points', { count: result.baked_points }))
     } catch (e: any) {
-      setError(readableError(e))
+      if (mountedRef.current) setError(readableError(e))
     } finally {
-      setDsBusy(null)
+      if (mountedRef.current) setDsBusy(null)
     }
   }
 
@@ -706,18 +716,21 @@ function RenderPanel(props: Props) {
 
   async function applySavedUnisonPreset(presetId: string) {
     if (!props.track) return
+    const targetProjectId = props.project.id
+    const targetTrackId = props.track.id
     setPresetError('')
     setPresetMessage('')
     props.beginTransaction?.()
     try {
-      const result = await api.applyUnisonPreset(props.project.id, props.track.id, presetId)
+      const result = await api.applyUnisonPreset(targetProjectId, targetTrackId, presetId)
       props.updateProject(project => {
+        if (project.id !== targetProjectId) return
         const index = project.tracks.findIndex(item => item.id === result.track.id)
         if (index >= 0) project.tracks[index] = result.track
       }, true)
-      setPresetMessage(t('Applied local Unison preset “{name}”.', { name: result.preset.name }))
+      if (mountedRef.current) setPresetMessage(t('Applied local Unison preset “{name}”.', { name: result.preset.name }))
     } catch (error: any) {
-      setPresetError(readableError(error))
+      if (mountedRef.current) setPresetError(readableError(error))
     } finally {
       props.endTransaction?.()
     }
@@ -764,16 +777,19 @@ function RenderPanel(props: Props) {
 
   async function applySavedInstrumentUnisonPreset(presetId: string) {
     if (!props.track) return
+    const targetProjectId = props.project.id
+    const targetTrackId = props.track.id
     setPresetError(''); setPresetMessage('')
     props.beginTransaction?.()
     try {
-      const result = await api.applyInstrumentUnisonPreset(props.project.id, props.track.id, presetId)
+      const result = await api.applyInstrumentUnisonPreset(targetProjectId, targetTrackId, presetId)
       props.updateProject(project => {
+        if (project.id !== targetProjectId) return
         const index = project.tracks.findIndex(item => item.id === result.track.id)
         if (index >= 0) project.tracks[index] = result.track
       }, true)
-      setPresetMessage(t('Applied local instrument Unison preset “{name}”.', { name: result.preset.name }))
-    } catch (error: any) { setPresetError(readableError(error)) } finally { props.endTransaction?.() }
+      if (mountedRef.current) setPresetMessage(t('Applied local instrument Unison preset “{name}”.', { name: result.preset.name }))
+    } catch (error: any) { if (mountedRef.current) setPresetError(readableError(error)) } finally { props.endTransaction?.() }
   }
 
   async function renameSavedInstrumentUnisonPreset(preset: InstrumentUnisonPreset) {
@@ -1077,28 +1093,36 @@ function RenderPanel(props: Props) {
     audio.onerror = () => { if (sampleAuditionAudio.current === audio) { sampleAuditionAudio.current = null; setAuditionSampleId(''); setSampleMessage(t('sample audio could not be decoded by this browser')) } }
     try {
       await audio.play()
+      if (!mountedRef.current) {
+        audio.pause()
+        audio.src = ''
+        if (sampleAuditionAudio.current === audio) sampleAuditionAudio.current = null
+      }
     } catch {
       if (sampleAuditionAudio.current === audio) { sampleAuditionAudio.current = null; setAuditionSampleId('') }
-      setSampleMessage(t('sample audio playback was blocked or failed'))
+      if (mountedRef.current) setSampleMessage(t('sample audio playback was blocked or failed'))
     }
   }
 
   async function insertMediaSampleAtPlayhead(sample: any) {
+    const targetProject = props.project
+    const targetProjectId = targetProject.id
     props.beginTransaction?.()
     try {
-      await api.saveProject(props.project)
+      await api.saveProject(targetProject)
       const result = sample.kind === 'video'
-        ? await api.insertVideoSample(props.project.id, sample.id, Math.max(0, Math.round(props.playheadTicks)))
-        : await api.insertAudioSample(props.project.id, sample.id, Math.max(0, Math.round(props.playheadTicks)))
+        ? await api.insertVideoSample(targetProjectId, sample.id, Math.max(0, Math.round(props.playheadTicks)))
+        : await api.insertAudioSample(targetProjectId, sample.id, Math.max(0, Math.round(props.playheadTicks)))
       props.updateProject(project => {
+        if (project.id !== targetProjectId) return
         for (const key of Object.keys(project)) delete (project as any)[key]
         Object.assign(project, result.project)
       }, true)
       props.endTransaction?.()
-      setSampleMessage(sample.kind === 'video' ? t('Inserted video sample into the lane at the playhead') : t('Inserted audio sample on a fresh track at the playhead'))
+      if (mountedRef.current) setSampleMessage(sample.kind === 'video' ? t('Inserted video sample into the lane at the playhead') : t('Inserted audio sample on a fresh track at the playhead'))
     } catch (insertError: any) {
       props.endTransaction?.()
-      setSampleMessage(insertError?.message || String(insertError))
+      if (mountedRef.current) setSampleMessage(insertError?.message || String(insertError))
     }
   }
 
@@ -1117,21 +1141,24 @@ function RenderPanel(props: Props) {
       setSampleMessage(vocalSample ? t('Choose a vocal target track for this vocal sample') : t('Choose a MIDI or AI-instrument target track for this MIDI sample'))
       return
     }
+    const targetProject = props.project
+    const targetProjectId = targetProject.id
     props.beginTransaction?.()
     try {
-      await api.saveProject(props.project)
-      const result = await api.insertSample(props.project.id, sample.id, { target_track_id: activeSampleTarget.id, start_ticks: Math.max(0, Math.round(props.playheadTicks)) })
+      await api.saveProject(targetProject)
+      const result = await api.insertSample(targetProjectId, sample.id, { target_track_id: activeSampleTarget.id, start_ticks: Math.max(0, Math.round(props.playheadTicks)) })
       // The server may publish this mutation over SSE before the POST continuation
       // resumes. Adopt the exact server project transiently, then close the
       // transaction so the undo snapshot is the pre-insertion project rather than
       // the already-inserted SSE state.
       props.updateProject(project => {
+        if (project.id !== targetProjectId) return
         for (const key of Object.keys(project)) delete (project as any)[key]
         Object.assign(project, result.project)
       }, true)
-      setSampleMessage(t('Inserted “{name}” at the playhead', { name: sample.name }))
+      if (mountedRef.current) setSampleMessage(t('Inserted “{name}” at the playhead', { name: sample.name }))
     } catch (sampleError: any) {
-      setSampleMessage(sampleError?.message || String(sampleError))
+      if (mountedRef.current) setSampleMessage(sampleError?.message || String(sampleError))
     } finally {
       props.endTransaction?.()
     }
@@ -1422,31 +1449,36 @@ function RenderPanel(props: Props) {
 
   async function convertCorrectedClipToMidi(clipId: string) {
     if (!props.track) return
+    const targetProjectId = props.project.id
+    const targetTrackId = props.track.id
     setBusy('corrected-vocal-midi')
     setLyricsError('')
     setLyricsNotice('')
     props.beginTransaction?.()
     try {
-      const result = await api.clipVocalToMidi(props.project.id, props.track.id, clipId)
+      const result = await api.clipVocalToMidi(targetProjectId, targetTrackId, clipId)
       props.updateProject(project => {
+        if (project.id !== targetProjectId) return
         project.metadata = result.project.metadata
         const index = project.tracks.findIndex(item => item.id === result.track.id)
         if (index >= 0) project.tracks[index] = result.track
         else project.tracks.push(result.track)
       }, true)
-      const noteCount = Number(result.provenance.note_count || result.track.notes.length)
-      const assigned = Number(result.provenance.assigned_word_count || 0)
-      const source = String(result.provenance.lyric_source || '')
-      setLyricsNotice(source === 'corrected_clip_words'
-        ? (assigned === 1
-          ? t('Created {count} editable notes from corrected clip words; 1 word assigned and phonemes will regenerate from the corrected lyrics.', { count: noteCount })
-          : t('Created {count} editable notes from corrected clip words; {assigned} words assigned and phonemes will regenerate from the corrected lyrics.', { count: noteCount, assigned }))
-        : t('Created {count} editable notes; corrected words were unavailable, so fresh ASR was used.', { count: noteCount }))
+      if (mountedRef.current) {
+        const noteCount = Number(result.provenance.note_count || result.track.notes.length)
+        const assigned = Number(result.provenance.assigned_word_count || 0)
+        const source = String(result.provenance.lyric_source || '')
+        setLyricsNotice(source === 'corrected_clip_words'
+          ? (assigned === 1
+            ? t('Created {count} editable notes from corrected clip words; 1 word assigned and phonemes will regenerate from the corrected lyrics.', { count: noteCount })
+            : t('Created {count} editable notes from corrected clip words; {assigned} words assigned and phonemes will regenerate from the corrected lyrics.', { count: noteCount, assigned }))
+          : t('Created {count} editable notes; corrected words were unavailable, so fresh ASR was used.', { count: noteCount }))
+      }
     } catch (error: any) {
-      setLyricsError(error?.message || String(error))
+      if (mountedRef.current) setLyricsError(error?.message || String(error))
     } finally {
       props.endTransaction?.()
-      setBusy(null)
+      if (mountedRef.current) setBusy(null)
     }
   }
 
@@ -2914,7 +2946,10 @@ function RenderPanel(props: Props) {
             defaultVoice={speechVoice}
             rowsRef={speechRowsRef}
             refreshToken={props.speechStoryboardSyncVersion || 0}
-            onRowsChange={rows => setSpeechRowCount(rows.length)}
+            onRowsChange={rows => {
+              setSpeechRowCount(rows.length)
+              setSpeechHasBlankRow(rows.some(row => !row.text.trim()))
+            }}
           />
           <div className="repaint-grid sound-settings-grid speech-settings-grid">
             <label>{t('Pitch')} <span className="hint-inline">{Number(speechPitch) || 0}st</span>
@@ -2948,7 +2983,7 @@ function RenderPanel(props: Props) {
             </label>
           </div>
           <button
-            disabled={!speechRowCount || speechRowsRef.current.some(row => !row.text.trim()) || busy === 'speech-generate'}
+            disabled={!speechRowCount || speechHasBlankRow || busy === 'speech-generate'}
             className="wide-action secondary speech-generate-button"
             title={t('Concatenate all storyboard lines with exact pauses and insert aligned at the arrangement playhead as one undoable clip')}
             onClick={() => {
