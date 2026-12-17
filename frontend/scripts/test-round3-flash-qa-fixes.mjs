@@ -110,6 +110,7 @@ test('ArrangementView handles frozen drags, trim bounds, Mod+J hover scope, and 
 test('SignatureLane, ChordLane, and VideoLane interaction guards (H2-4, H2-6, H2-7)', () => {
   const sig = readFileSync(join(frontendDir, 'src/components/SignatureLane.tsx'), 'utf-8')
   assert.ok(sig.includes('laneHoverRef.current'))
+  assert.ok(sig.includes('signatureScopeActiveRef.current'))
   assert.ok(sig.includes('event.defaultPrevented'))
   assert.ok(sig.includes('stopImmediatePropagation()'))
 

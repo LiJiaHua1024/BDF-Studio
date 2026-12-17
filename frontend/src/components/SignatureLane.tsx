@@ -55,6 +55,7 @@ export default function SignatureLane(props: Props) {
   const { locale, t } = useI18n()
   const laneRef = useRef<HTMLDivElement | null>(null)
   const laneHoverRef = useRef(false)
+  const signatureScopeActiveRef = useRef(false)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const wrapSizeRef = useRef({ width: 0, height: 0 })
   const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
@@ -233,25 +234,38 @@ export default function SignatureLane(props: Props) {
   }
 
   useEffect(() => {
+    signatureScopeActiveRef.current = false
     setSelectedBar(null)
   }, [props.project.id])
 
   useEffect(() => {
     const onOutsidePointerDown = (event: PointerEvent) => {
-      if (selectedBar === null) return
-      const target = event.target as Node | null
+      const target = event.target instanceof Element ? event.target : null
       if (target && laneRef.current?.contains(target)) return
+      const arrangement = target?.closest?.('.arrangement-view') as HTMLElement | null
+      if (arrangement) {
+        const rect = arrangement.getBoundingClientRect()
+        if (event.clientY - rect.top < 24) return
+      }
+      signatureScopeActiveRef.current = false
       setSelectedBar(null)
     }
     window.addEventListener('pointerdown', onOutsidePointerDown)
     return () => window.removeEventListener('pointerdown', onOutsidePointerDown)
-  }, [selectedBar])
+  }, [])
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const active = document.activeElement
-      if (!laneHoverRef.current && !(active && laneRef.current?.contains(active))) return
+      const focusedInsideLane = Boolean(active && laneRef.current?.contains(active))
+      if (!laneHoverRef.current && !focusedInsideLane && !signatureScopeActiveRef.current) return
+      const hoveringOtherPanel = Boolean(
+        document.querySelector(
+          '.piano-roll:hover, .general-midi-editor:hover, .automation-lane:hover, .tempo-lane:hover, .chord-lane:hover, .track-list:hover, .mixer-panel:hover',
+        ),
+      )
+      if (hoveringOtherPanel && !focusedInsideLane) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (selectedBar === null) return
@@ -273,13 +287,14 @@ export default function SignatureLane(props: Props) {
         props.updateProject(project => {
           project.signature_map = sortedPositive(project).filter(point => point.bar !== selectedBar)
         }, false)
+        signatureScopeActiveRef.current = false
         setSelectedBar(null)
         event.preventDefault()
         event.stopImmediatePropagation()
       }
     }
-    window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
   }, [selectedBar, props.project, props.playheadTicks, props.updateProject])
 
   function onPointerDown(event: React.PointerEvent) {
@@ -289,6 +304,7 @@ export default function SignatureLane(props: Props) {
     if (event.button !== 0) return
     const hit = markerHit(pos.x, pos.y)
     if (hit) {
+      signatureScopeActiveRef.current = true
       setSelectedBar(hit.bar)
       props.beginTransaction()
       dragRef.current = { originalBar: hit.bar, currentBar: hit.bar, startX: pos.x, moved: false }
@@ -299,9 +315,11 @@ export default function SignatureLane(props: Props) {
     if (addBar !== null) {
       const previous = signatureAtBar(props.project, addBar - 1)
       props.updateProject(project => writeMarker(project, null, { bar: addBar, numerator: previous.numerator, denominator: previous.denominator }), false)
+      signatureScopeActiveRef.current = true
       setSelectedBar(addBar)
       return
     }
+    signatureScopeActiveRef.current = false
     setSelectedBar(null)
   }
 
@@ -310,6 +328,7 @@ export default function SignatureLane(props: Props) {
     const pos = { x: event.clientX - rect.left, y: event.clientY - rect.top }
     const hit = markerHit(pos.x, pos.y)
     if (!hit) return
+    signatureScopeActiveRef.current = true
     setSelectedBar(hit.bar)
     setEditError('')
     setEditing({ bar: hit.bar, numerator: String(hit.numerator), denominator: String(hit.denominator) })

@@ -489,6 +489,14 @@ export default function PianoRoll(props: Props) {
 
   useEffect(() => {
     mutationSeqRef.current += 1
+    setPhonemeEditor(null)
+    setEditing(null)
+    setSyncingPhonemes(false)
+    setBakingAiPitch(false)
+    setSplitError(null)
+  }, [props.project.id, props.track?.id])
+
+  useEffect(() => {
     if (vibratoTransactionOpenRef.current) {
       if (vibratoProjectIdRef.current === props.project.id) props.endTransaction()
       vibratoTransactionOpenRef.current = false
@@ -500,11 +508,6 @@ export default function PianoRoll(props: Props) {
       anchorProjectIdRef.current = null
     }
     setVibratoEditor(null)
-    setPhonemeEditor(null)
-    setEditing(null)
-    setSyncingPhonemes(false)
-    setBakingAiPitch(false)
-    setSplitError(null)
   }, [props.project.id, props.track?.id, props.clipId])
 
   useEffect(() => () => {

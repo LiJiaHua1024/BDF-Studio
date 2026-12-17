@@ -178,10 +178,13 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
             page.wait_for_selector(".latency-calibration-success", timeout=2000)
             modal.get_by_role("button", name="Close", exact=True).click()
 
-            applied = str(round(measured))
+            applied_match = re.search(r"Applied precision\s+(\d+)\s*ms", result_text)
+            assert applied_match is not None, result_text
+            applied = applied_match.group(1)
+            assert abs(int(applied) - measured) <= 0.55, (applied, measured, result_text)
             assert page.evaluate("window.localStorage.getItem('openace_record_latency_comp_ms')") == applied
             stored = page.evaluate("JSON.parse(window.localStorage.getItem('openace_record_latency_acoustic_measurement'))")
-            assert stored["appliedMs"] == round(measured)
+            assert stored["appliedMs"] == int(applied)
             assert stored["quality"] == "high"
             assert stored["confidence"] >= 70
             assert int(page.locator('[data-testid="undo-button"]').get_attribute("data-undo-depth") or "0") == undo_depth_before
