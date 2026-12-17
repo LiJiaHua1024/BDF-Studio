@@ -62,7 +62,7 @@ def test_video_composer_browser_music_scoring_and_sessions(tmp_path):
 
             assert "LOCAL MUSIC SCORING" in page.locator(".video-composer summary").inner_text()
             assert "Full video" in page.locator(".video-composer-range").inner_text()
-            assert "Sound effects unavailable locally" in page.locator(".video-composer-toolbar select").inner_text()
+            assert "Sound effects unavailable locally" in page.locator('.video-composer-toolbar select[aria-label="Video composer mode"]').inner_text()
             page.locator(".video-composer-loop-toggle").check()
             assert "Loop range" in page.locator(".video-composer-range").inner_text()
             page.locator(".video-composer-prompt").fill("brooding piano pulse for the moving test pattern")

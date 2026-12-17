@@ -1137,13 +1137,17 @@ export default function App() {
   const [videoMonitorOpen, setVideoMonitorOpen] = useState(false)
   const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('openace_grid_division') || 4), gridMode: (window.localStorage.getItem('openace_grid_mode') || 'fixed') as TimelineState['gridMode'] })
   const timelineRef = useRef(timeline)
-  timelineRef.current = timeline
   const pendingTimelineRef = useRef<TimelineState | null>(null)
   const pendingScrollSourceRef = useRef<string | undefined>(undefined)
   const timelineRafRef = useRef<number>(0)
   const timelineSyncTimerRef = useRef<number | null>(null)
+  if (timelineSyncTimerRef.current === null && !timelineRafRef.current) {
+    timelineRef.current = timeline
+  }
   useEffect(() => {
-    setLiveScrollTicks(timeline.scrollTicks)
+    if (timelineSyncTimerRef.current === null && !timelineRafRef.current) {
+      setLiveScrollTicks(timeline.scrollTicks)
+    }
   }, [timeline.scrollTicks])
   useEffect(() => () => {
     if (timelineRafRef.current) window.cancelAnimationFrame(timelineRafRef.current)
@@ -4363,10 +4367,14 @@ export default function App() {
     const visibleTicks = (width / Math.max(1, timeline.pxPerBeat)) * project.ppq
     const leadIn = visibleTicks * 0.05
     const leadOut = visibleTicks * 0.85
-    const position = playheadTicks - timeline.scrollTicks
+    const currentScroll = timelineRef.current.scrollTicks
+    const position = playheadTicks - currentScroll
     if (position < leadIn || position > leadOut) {
       const targetScroll = Math.max(0, playheadTicks - visibleTicks * 0.18)
-      if (Math.abs(targetScroll - timeline.scrollTicks) > 1) {
+      if (Math.abs(targetScroll - currentScroll) > 1) {
+        timelineRef.current = { ...timelineRef.current, scrollTicks: targetScroll }
+        setLiveScrollTicks(targetScroll)
+        publishTimelineScroll(targetScroll)
         setTimeline(current => ({ ...current, scrollTicks: targetScroll }))
       }
     }

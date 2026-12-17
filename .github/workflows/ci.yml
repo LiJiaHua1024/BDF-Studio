@@ -150,6 +150,27 @@ jobs:
           chrome_path=$(python -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
           test -x "$chrome_path"
           echo "BDF_STUDIO_CHROME=$chrome_path" >> "$GITHUB_ENV"
+      - name: Pre-warm matplotlib font cache and audio analysis JIT
+        run: |
+          python - <<'PY'
+          import numpy as np
+          import matplotlib
+          matplotlib.use("Agg")
+          import matplotlib.font_manager as fm
+          import matplotlib.pyplot as plt
+          fm._load_fontmanager(try_read_cache=False)
+          fig, ax = plt.subplots(figsize=(2, 1))
+          ax.plot([0, 1], [0, 1])
+          plt.close(fig)
+          try:
+              import librosa
+              sr = 22050
+              y = np.sin(2 * np.pi * 220.0 * np.arange(sr // 2) / sr).astype(np.float32)
+              librosa.yin(y, fmin=80.0, fmax=600.0, sr=sr)
+              librosa.beat.beat_track(y=y, sr=sr)
+          except Exception as exc:
+              print("optional librosa warmup skipped:", exc)
+          PY
       - name: Run full E2E shard
         run: python scripts/run_e2e_shard.py --shard ${{ matrix.shard }} --total 5 --timeout 120
 

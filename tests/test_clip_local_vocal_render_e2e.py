@@ -24,7 +24,7 @@ def wait_health(base: str, timeout: float = 10.0):
     raise RuntimeError("test server did not become healthy")
 
 
-def wait_job(base: str, job_id: str, timeout: float = 10.0):
+def wait_job(base: str, job_id: str, timeout: float = 25.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=3.0).json()
@@ -80,7 +80,7 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
             open_studio_tab(page, "voice")
             page.wait_for_selector(".render-button", timeout=5000)
             page.locator(".render-button").click()
-            deadline = time.time() + 8
+            deadline = time.time() + 20
             first_job = None
             while time.time() < deadline:
                 jobs = httpx.get(f"{base}/api/jobs").json()
@@ -113,7 +113,7 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
             assert state["tracks"][0]["notes"][-1]["lyric"] == "喂"
             open_studio_tab(page, "voice")
             page.locator(".render-button").click()
-            deadline = time.time() + 8
+            deadline = time.time() + 20
             second_job = None
             while time.time() < deadline:
                 jobs = httpx.get(f"{base}/api/jobs").json()

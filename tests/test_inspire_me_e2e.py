@@ -49,7 +49,7 @@ def test_inspire_me_instrumental_and_lyric_guided_generation(tmp_path):
             page.wait_for_selector(".inspire-me-panel", timeout=5000)
             page.locator(".instrumental-duration-input").fill("1")
             page.locator(".instrumental-generate-button").click()
-            deadline = time.time() + 8
+            deadline = time.time() + 20
             labels = []
             while time.time() < deadline:
                 state = httpx.get(f"{base}/api/projects/{project['id']}").json()
@@ -62,7 +62,7 @@ def test_inspire_me_instrumental_and_lyric_guided_generation(tmp_path):
             page.locator(".inspire-instrumental-input").uncheck()
             page.locator(".inspire-lyrics-input").fill("La la la\nWe sing tonight")
             page.locator(".instrumental-generate-button").click()
-            deadline = time.time() + 8
+            deadline = time.time() + 20
             jobs = []
             while time.time() < deadline:
                 state = httpx.get(f"{base}/api/projects/{project['id']}").json()

@@ -34,6 +34,7 @@ export default function LoudnessMeter(props: Props) {
   const unitRef = useRef<HTMLSpanElement | null>(null)
   const getReadingRef = useRef(props.getReading)
   getReadingRef.current = props.getReading
+  const paintRef = useRef<() => void>(() => {})
 
   useEffect(() => {
     let raf = 0
@@ -134,6 +135,7 @@ export function CompactLoudnessMeter(props: Props) {
   const unitRef = useRef<HTMLSpanElement | null>(null)
   const getReadingRef = useRef(props.getReading)
   getReadingRef.current = props.getReading
+  const paintRef = useRef<() => void>(() => {})
 
   useEffect(() => {
     let lastValue = ''
@@ -151,9 +153,11 @@ export function CompactLoudnessMeter(props: Props) {
         unitRef.current.textContent = nextUnit
       }
     }
+    paintRef.current = paint
     paint()
     const timer = window.setInterval(() => paint(), 250)
     return () => {
+      paintRef.current = () => {}
       window.clearInterval(timer)
     }
   }, [locale])
@@ -165,7 +169,10 @@ export function CompactLoudnessMeter(props: Props) {
       className="transport-loudness-pill"
       title={t('Realtime master loudness monitor. Click to reset the measurement; open the Mixer for the full M/S/I history graph. True peak is approximate.')}
       aria-label={t('Reset realtime loudness measurement')}
-      onClick={props.onReset}
+      onClick={() => {
+        props.onReset()
+        paintRef.current()
+      }}
     >
       <span ref={unitRef} className="transport-loudness-unit">{reading.available ? (reading.exact48k ? 'LUFS' : 'LUFS≈') : 'LUFS —'}</span>
       <span ref={valueRef} className="transport-loudness-value">I {formatCompact(reading.integrated)} · TP≈ {formatCompact(reading.truePeakDb)}</span>
