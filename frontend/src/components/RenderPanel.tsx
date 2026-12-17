@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Copy, ExternalLink, FolderOpen, Pin, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, FolderOpen, Pin, Plus, X } from 'lucide-react'
+import { copyTextToClipboard } from '../clipboard'
 import SoundPool from './SoundPool'
 import SpeechStoryboard, { type SpeechVoiceOption } from './SpeechStoryboard'
 import type { SpeechStoryboardRowPayload } from '../api'
@@ -269,6 +270,7 @@ function RenderPanel(props: Props) {
   const [instrumentLayerLyrics, setInstrumentLayerLyrics] = useState('')
   const [extractTrack, setExtractTrack] = useState('vocals')
   const [coverStrength, setCoverStrength] = useState('1.0')
+  const [copiedErrorKey, setCopiedErrorKey] = useState('')
   const referenceInput = useRef<HTMLInputElement | null>(null)
   const dsArchiveInput = useRef<HTMLInputElement | null>(null)
   const lyricListRef = useRef<HTMLDivElement | null>(null)
@@ -2288,25 +2290,29 @@ function RenderPanel(props: Props) {
                         const jobState = item.job?.state || 'idle'
                         const active = jobState === 'downloading' || jobState === 'verifying' || jobState === 'installing' || dsBusy === `catalog:${item.id}`
                         const mb = Math.max(1, Math.round(item.size_bytes / (1024 * 1024)))
+                        const displayName = locale === 'zh-CN' ? item.name_zh : item.name
                         return (
                           <div key={item.id} className="ds-voicemix-row">
                             <div className="ds-voicemix-meta">
-                              <span>{locale === 'zh-CN' ? item.name_zh : item.name} ({mb} MB)</span>
+                              <span title={displayName}>{displayName}</span>
                               {item.installed ? (
                                 <span className="vocal-assist-pill">{t('Installed')}</span>
                               ) : (
                                 <button
                                   type="button"
                                   className="tiny-button"
+                                  data-catalog-install-id={item.id}
+                                  aria-label={t('One-Click Install')}
+                                  title={t('One-Click Install')}
                                   disabled={active}
                                   onClick={() => void installDiffSingerCatalogPackage(item.id)}
                                 >
-                                  {active ? `${Math.round((item.job?.progress || 0.05) * 100)}%` : t('One-Click Install')}
+                                  {active ? `${Math.round((item.job?.progress || 0.05) * 100)}%` : t('Install')}
                                 </button>
                               )}
                             </div>
                             <div className="unison-hint">
-                              {locale === 'zh-CN' ? (item.notes_zh || item.notes) : item.notes} · {item.license}
+                              {mb} MB · {locale === 'zh-CN' ? (item.notes_zh || item.notes) : item.notes}
                             </div>
                           </div>
                         )
@@ -2385,7 +2391,7 @@ function RenderPanel(props: Props) {
               </div>
             )}
             {selectedTrackVocalJob?.status === 'failed' && (() => {
-              const classified = classifyRenderFailure(selectedTrackVocalJob.error)
+              const classified = classifyRenderFailure(selectedTrackVocalJob.error, { vocalEngineReady: props.vocalEngineReady })
               const actionTab = classified.actionKind === 'open_jobs' ? 'jobs' : 'system'
               const actionLabel = classified.actionKind === 'install_vocal'
                 ? t('Install AI Vocal')
@@ -2394,8 +2400,26 @@ function RenderPanel(props: Props) {
                   : t('View Jobs')
               return (
                 <div className="v2-track-job-status is-error">
-                  <div>{t('Vocal render failed: {error}', { error: selectedTrackVocalJob.error || selectedTrackVocalJob.message })}</div>
-                  <button type="button" onClick={() => setTab(actionTab)}>{actionLabel}</button>
+                  <div className="v2-track-job-error-text">{t('Vocal render failed: {error}', { error: selectedTrackVocalJob.error || selectedTrackVocalJob.message })}</div>
+                  <div className="v2-track-job-actions">
+                    <button type="button" onClick={() => setTab(actionTab)}>{actionLabel}</button>
+                    <button
+                      type="button"
+                      className="v2-copy-inline-btn"
+                      onClick={() => {
+                        const raw = selectedTrackVocalJob.error || selectedTrackVocalJob.message
+                        void copyTextToClipboard(raw).then(ok => {
+                          if (!ok) return
+                          const key = `vocal:${selectedTrackVocalJob.id}`
+                          setCopiedErrorKey(key)
+                          window.setTimeout(() => setCopiedErrorKey(cur => (cur === key ? '' : cur)), 1800)
+                        })
+                      }}
+                    >
+                      {copiedErrorKey === `vocal:${selectedTrackVocalJob.id}` ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
+                      <span>{copiedErrorKey === `vocal:${selectedTrackVocalJob.id}` ? t('Copied') : t('Copy error')}</span>
+                    </button>
+                  </div>
                 </div>
               )
             })()}
@@ -3115,6 +3139,26 @@ function RenderPanel(props: Props) {
             <div className="job-row"><strong>{t(job.mode)}{job.fixture ? ` · ${t('CI FIXTURE')}` : ''}</strong><span>{tStatus(job.status, locale)} · {Math.round(job.progress * 100)}%</span></div>
             <div className="progress"><div style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
             <div className="job-message">{job.error || job.message}</div>
+            {(job.status === 'failed' || Boolean(job.error)) && (
+              <div className="job-error-actions">
+                <button
+                  type="button"
+                  className="v2-copy-inline-btn"
+                  onClick={() => {
+                    const raw = job.error || job.message
+                    void copyTextToClipboard(raw).then(ok => {
+                      if (!ok) return
+                      const key = `job:${job.id}`
+                      setCopiedErrorKey(key)
+                      window.setTimeout(() => setCopiedErrorKey(cur => (cur === key ? '' : cur)), 1800)
+                    })
+                  }}
+                >
+                  {copiedErrorKey === `job:${job.id}` ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
+                  <span>{copiedErrorKey === `job:${job.id}` ? t('Copied') : t('Copy error')}</span>
+                </button>
+              </div>
+            )}
             {job.mode === 'svc' && <div className="job-message svc-key-mode">{t('key:')} {job.auto_shift ? t('auto-match reference') : ((job.pitch_shift || 0) === 0 ? t('preserve source') : t('{shift} semitones', { shift: `${(job.pitch_shift || 0) > 0 ? '+' : ''}${job.pitch_shift}` }))}</div>}
             {job.mode === 'vocal2bgm' && !!job.music_track_classes?.length && <div className="job-message bgm-job-tracks">{t('tracks:')} {job.music_track_classes.map(name => t(name.replace('_', ' '))).join(', ')}</div>}
             {job.mode === 'instrument_layer' && !!job.music_track && <div className="job-message bgm-job-tracks">{t('layer:')} {t(job.music_track.replace('_', ' '))}</div>}

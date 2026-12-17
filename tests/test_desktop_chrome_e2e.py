@@ -273,6 +273,7 @@ def test_frameless_subwindow_chrome_replaces_legacy_close_topbar(tmp_path):
                 }))()""")
                 assert setup_metrics["horizontalOverflow"] == 0, setup_metrics
                 assert setup_metrics["logButtons"] == 2, setup_metrics
+                assert setup.locator(".sys-log-copy-btn").count() == 1
                 setup.screenshot(path=str(ARTIFACTS / "frameless_setup_runtime_log.png"), full_page=True)
                 setup.close()
             finally:
@@ -603,6 +604,183 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
                 discard.wait_for_timeout(350)
                 assert httpx.get(f"{base}/api/projects/{project['id']}").json()["title"] == "Saved close title"
                 discard.close()
+            finally:
+                browser.close()
+    finally:
+        server.kill()
+        server.wait(timeout=5)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_desktop_zh_setup_no_overflow_titlebar_dblclick_and_copyable_logs(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    log_dir = tmp_path / "data" / "logs"
+    log_dir.mkdir(parents=True)
+    (log_dir / "bdf-studio.log").write_text("Runtime log line A\nRuntime log line B\n", encoding="utf-8")
+    server, base = _start_server(tmp_path)
+    try:
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                page.add_init_script(PYWEBVIEW_CONTROL_MOCK)
+                page.goto(f"{base}/?desktop=1&chrome=frameless&lang=zh-CN", wait_until="networkidle")
+                page.wait_for_selector("header.transport-bar .desktop-window-controls", timeout=8000)
+
+                welcome_close = page.locator(".first-run-welcome-close")
+                if welcome_close.count() > 0 and welcome_close.first.is_visible():
+                    welcome_close.first.click()
+                    page.wait_for_selector(".first-run-welcome", state="detached", timeout=5000)
+
+                chrome_info = page.evaluate("""(() => {
+                  const brand = document.querySelector('.desktop-window-brand')
+                  const fill = document.querySelector('.desktop-window-drag-fill')
+                  const bar = document.querySelector('header.transport-bar')
+                  const rect = bar.getBoundingClientRect()
+                  let blank = null
+                  const sampleYs = [Math.round(rect.top + rect.height / 2), Math.round(rect.top + 4)]
+                  for (const y of sampleYs) {
+                    for (let x = Math.floor(rect.left + rect.width * 0.55); x <= Math.floor(rect.right - 120); x += 6) {
+                      const el = document.elementFromPoint(x, y)
+                      if (!el) continue
+                      if (el.closest('button, input, select, a, .daw-select-wrap, .transport-meter-wrap, .desktop-window-controls, .desktop-window-brand')) continue
+                      blank = { x, y }
+                      break
+                    }
+                    if (blank) break
+                  }
+                  return {
+                    brandCursor: brand ? getComputedStyle(brand).cursor : null,
+                    fillCursor: fill ? getComputedStyle(fill).cursor : null,
+                    barCursor: bar ? getComputedStyle(bar).cursor : null,
+                    blank,
+                  }
+                })()""")
+                assert chrome_info["brandCursor"] == "default", chrome_info
+                assert chrome_info["fillCursor"] == "default", chrome_info
+                assert chrome_info["barCursor"] == "default", chrome_info
+                assert chrome_info["blank"] is not None, chrome_info
+                page.mouse.dblclick(float(chrome_info["blank"]["x"]), float(chrome_info["blank"]["y"]))
+                page.wait_for_function("window.__openaceWindowCalls.includes('toggle')", timeout=3000)
+
+                page.locator(".studio-drawer-toggle").click()
+                page.locator(".studio-drawer nav button", has_text="环境").first.click()
+                page.wait_for_selector('.sys-diag-panel [data-catalog-install-id]', timeout=8000)
+
+                overflow = page.evaluate("""(() => {
+                  const bad = []
+                  const targets = document.querySelectorAll(
+                    '.transport-bar button, .sys-diag-panel button, .sys-diag-panel .sys-diag-status-chip, .sys-diag-panel .sys-diag-pill, .sys-diag-panel .sys-catalog-meta-pill'
+                  )
+                  for (const el of targets) {
+                    const st = getComputedStyle(el)
+                    if (st.display === 'none' || st.visibility === 'hidden') continue
+                    const r = el.getBoundingClientRect()
+                    if (r.width < 2 || r.height < 2) continue
+                    if (el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + 2) {
+                      bad.push({ cls: el.className, text: (el.textContent || '').trim(), sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight })
+                    }
+                  }
+                  return bad
+                })()""")
+                assert overflow == [], f"Unexpected zh-CN button/chip overflow: {overflow}"
+
+                def assert_topbar_invariants(label: str) -> None:
+                    topbar = page.evaluate("""(() => {
+                      const isVisible = el => {
+                        const st = getComputedStyle(el)
+                        if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false
+                        const r = el.getBoundingClientRect()
+                        return r.width >= 2 && r.height >= 2
+                      }
+                      const emptyButtons = []
+                      for (const btn of document.querySelectorAll('header.transport-bar button')) {
+                        if (!isVisible(btn)) continue
+                        if (btn.classList.contains('save-state')) {
+                          const dot = btn.querySelector('.save-dot')
+                          if (dot && isVisible(dot)) continue
+                        }
+                        const text = (btn.innerText || btn.textContent || '').trim()
+                        const visibleSvg = Array.from(btn.querySelectorAll('svg')).some(svg => {
+                          const st = getComputedStyle(svg)
+                          if (st.display === 'none' || st.visibility === 'hidden') return false
+                          const r = svg.getBoundingClientRect()
+                          return r.width >= 6 && r.height >= 6
+                        })
+                        if (!text && !visibleSvg) {
+                          emptyButtons.push({ cls: btn.className, aria: btn.getAttribute('aria-label') || '' })
+                        }
+                      }
+                      const controls = Array.from(
+                        document.querySelectorAll(
+                          'header.transport-bar button, header.transport-bar input, header.transport-bar .position-readout, header.transport-bar .desktop-window-brand'
+                        )
+                      ).filter(isVisible)
+                      const overlaps = []
+                      for (let i = 0; i < controls.length; i += 1) {
+                        const a = controls[i]
+                        const ra = a.getBoundingClientRect()
+                        for (let j = i + 1; j < controls.length; j += 1) {
+                          const b = controls[j]
+                          if (a.contains(b) || b.contains(a)) continue
+                          const rb = b.getBoundingClientRect()
+                          if (ra.left < rb.right - 1 && ra.right > rb.left + 1 && ra.top < rb.bottom - 1 && ra.bottom > rb.top + 1) {
+                            overlaps.push({
+                              a: a.className || a.tagName,
+                              aRect: [Math.round(ra.left), Math.round(ra.right)],
+                              b: b.className || b.tagName,
+                              bRect: [Math.round(rb.left), Math.round(rb.right)],
+                            })
+                          }
+                        }
+                      }
+                      return { emptyButtons, overlaps }
+                    })()""")
+                    assert topbar["emptyButtons"] == [], f"[{label}] Empty top-bar buttons: {topbar['emptyButtons']}"
+                    assert topbar["overlaps"] == [], f"[{label}] Overlapping top-bar controls: {topbar['overlaps']}"
+
+                assert_topbar_invariants("1440x900")
+                page.set_viewport_size({"width": 1028, "height": 779})
+                page.wait_for_timeout(120)
+                assert_topbar_invariants("1028x779")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.wait_for_timeout(120)
+
+                # Expand runtime log & Quick Setup Commands, verify right-click & Ctrl+C copyability
+                page.locator(".sys-log-view-btn").click()
+                page.wait_for_selector(".sys-runtime-log-content", timeout=5000)
+                assert page.locator(".sys-log-copy-btn").count() == 1
+                page.locator(".sys-diag-panel .sys-diag-details-summary").first.click()
+                page.wait_for_selector(".sys-diag-panel .sys-diag-cmd-code", timeout=5000)
+
+                copy_state = page.evaluate("""(() => {
+                  const logEl = document.querySelector('.sys-runtime-log-content')
+                  const ctxEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+                  const allowed = logEl.dispatchEvent(ctxEv)
+                  window.__bdfCopyDefaultPrevented = null
+                  window.addEventListener('copy', e => { window.__bdfCopyDefaultPrevented = e.defaultPrevented }, { once: true })
+                  const sel = window.getSelection()
+                  sel.removeAllRanges()
+                  const range = document.createRange()
+                  range.selectNodeContents(logEl)
+                  sel.addRange(range)
+                  return {
+                    userSelect: getComputedStyle(logEl).userSelect,
+                    contextMenuAllowed: allowed,
+                    selected: sel.toString().trim(),
+                  }
+                })()""")
+                assert copy_state["userSelect"] == "text", copy_state
+                assert copy_state["contextMenuAllowed"] is True, copy_state
+                assert "Runtime log line A" in copy_state["selected"], copy_state
+                page.keyboard.press("Control+c")
+                page.wait_for_timeout(120)
+                after = page.evaluate("() => ({ sel: window.getSelection()?.toString().trim() || '', prevented: window.__bdfCopyDefaultPrevented })")
+                assert "Runtime log line A" in after["sel"], after
+                assert after["prevented"] is False, after
             finally:
                 browser.close()
     finally:

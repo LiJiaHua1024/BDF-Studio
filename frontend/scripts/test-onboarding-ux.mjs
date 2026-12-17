@@ -123,6 +123,16 @@ test('classifyRenderFailure distinguishes missing engines, ffmpeg, and generic e
     classifyRenderFailure('unexpected CUDA OOM error').actionKind,
     'open_jobs',
   )
+  assert.equal(
+    classifyRenderFailure(
+      String.raw`OSError: [Errno 22] Invalid argument: '\\?\C:\Users\李家华\AppData\Local\BDF Studio\resources\runtime\python\Lib\site-packages\g2pM/digest_cedict.pkl' (in soulx_worker.py)`,
+    ).actionKind,
+    'open_jobs',
+  )
+  assert.equal(
+    classifyRenderFailure('SoulX runtime exited cleanly=False', { vocalEngineReady: true }).actionKind,
+    'open_jobs',
+  )
 })
 
 test('shouldDismissOnTarget respects container boundaries and DawSelect/modal portals', () => {

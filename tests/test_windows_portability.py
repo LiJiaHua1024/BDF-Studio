@@ -679,3 +679,48 @@ def test_karaoke_export_bounds_gradient_duration_and_decouples_visualizer_input(
     assert "[scenebg][visualizer]overlay=0:" in fc
     assert ":format=auto:eof_action=pass[scene]" in fc
 
+
+def test_strip_and_sanitize_windows_verbatim_paths(tmp_path: Path, monkeypatch):
+    from bdf_studio.core import platform_utils
+
+    cjk_verbatim = r"\\?\C:\Users\李家华\AppData\Local\BDF Studio\resources\runtime\python\Lib\site-packages"
+    assert (
+        platform_utils.strip_windows_verbatim_prefix(cjk_verbatim)
+        == r"C:\Users\李家华\AppData\Local\BDF Studio\resources\runtime\python\Lib\site-packages"
+    )
+    assert platform_utils.strip_windows_verbatim_prefix(r"\\?\UNC\server\share\dir") == r"\\server\share\dir"
+    long_verbatim = "\\\\?\\C:\\" + ("a" * 250) + "\\site-packages"
+    assert platform_utils.strip_windows_verbatim_prefix(long_verbatim) == long_verbatim
+
+    g2pm_dir = tmp_path / "测试用户" / "g2pM"
+    g2pm_dir.mkdir(parents=True)
+    cedict = g2pm_dir / "digest_cedict.pkl"
+    cedict.write_bytes(b"g2pm-test-cedict")
+
+    monkeypatch.setattr(platform_utils, "is_windows", lambda: True)
+    fake_site_entry = "\\\\?\\" + str(g2pm_dir.parent)
+    fake_sys_path = [fake_site_entry, *sys.path]
+    monkeypatch.setattr(platform_utils.sys, "path", fake_sys_path)
+    monkeypatch.setenv("PYTHONPATH", fake_site_entry)
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", "\\\\?\\" + str(tmp_path / "data"))
+
+    cleaned = platform_utils.sanitize_windows_verbatim_runtime_paths()
+    assert cleaned[0] == str(g2pm_dir.parent)
+    assert fake_sys_path[0] == str(g2pm_dir.parent)
+    assert not os.environ["PYTHONPATH"].startswith("\\\\?\\")
+    assert not os.environ["BDF_STUDIO_DATA_DIR"].startswith("\\\\?\\")
+
+    if os.name == "nt":
+        import errno
+
+        broken_concat = "\\\\?\\" + str(g2pm_dir) + "/digest_cedict.pkl"
+        try:
+            with open(broken_concat, "rb"):
+                raise AssertionError("Expected Win32 CreateFileW to reject mixed \\\\?\\ and /")
+        except OSError as exc:
+            assert exc.errno == errno.EINVAL
+
+        sanitized_dir = platform_utils.strip_windows_verbatim_prefix("\\\\?\\" + str(g2pm_dir))
+        with open(sanitized_dir + "/digest_cedict.pkl", "rb") as handle:
+            assert handle.read() == b"g2pm-test-cedict"
+

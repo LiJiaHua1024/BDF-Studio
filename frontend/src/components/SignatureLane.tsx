@@ -5,6 +5,7 @@ import { zoomTimelineAt } from '../timelineZoom'
 import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import type { Project, TimelineState } from '../types'
 import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
+import { hasActiveTextSelection } from '../clipboard'
 
 const HEIGHT = 42
 const LABEL_WIDTH = 64
@@ -238,7 +239,7 @@ export default function SignatureLane(props: Props) {
       const marker = normalizedSignatureMap(props.project).find(point => point.bar === selectedBar)
       if (!marker) return
       const fixedPasteChord = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v'
-      if (matchesShortcut(event, 'arrangement.copy')) {
+      if (matchesShortcut(event, 'arrangement.copy') && !hasActiveTextSelection()) {
         clipboardRef.current = { numerator: marker.numerator, denominator: marker.denominator }
         event.preventDefault()
         event.stopPropagation()

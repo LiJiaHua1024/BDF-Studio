@@ -14,10 +14,13 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 #[cfg(target_os = "windows")]
+use std::os::windows::io::AsRawHandle;
+#[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const WINDOWS_SAFE_PATH_THRESHOLD: usize = 248;
 const MAX_LOG_LINES: usize = 300;
 const CLOSE_REQUEST_HOOK_JS: &str = "if (window.__bdfStudioCloseRequested) { window.__bdfStudioCloseRequested(); } else if (window.__TAURI__ && window.__TAURI__.core) { window.__TAURI__.core.invoke('desktop_resolve_close', { action: 'close' }); } else if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) { window.__TAURI_INTERNALS__.invoke('desktop_resolve_close', { action: 'close' }); }";
 
@@ -103,10 +106,109 @@ struct RuntimePaths {
     log_dir: PathBuf,
 }
 
+fn strip_windows_verbatim_str(raw: &str) -> String {
+    if let Some(rest) = raw
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| raw.strip_prefix(r"\\?\unc\"))
+    {
+        let normalized = format!(r"\\{rest}");
+        if normalized.chars().count() < WINDOWS_SAFE_PATH_THRESHOLD {
+            return normalized;
+        }
+        return raw.to_string();
+    }
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        if rest.chars().count() < WINDOWS_SAFE_PATH_THRESHOLD {
+            return rest.to_string();
+        }
+    }
+    raw.to_string()
+}
+
+fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    match path.to_str() {
+        Some(raw) => PathBuf::from(strip_windows_verbatim_str(raw)),
+        None => path,
+    }
+}
+
+#[cfg(target_os = "windows")]
+struct SidecarJobObject {
+    handle: windows_sys::Win32::Foundation::HANDLE,
+}
+
+#[cfg(target_os = "windows")]
+unsafe impl Send for SidecarJobObject {}
+
+#[cfg(target_os = "windows")]
+unsafe impl Sync for SidecarJobObject {}
+
+#[cfg(target_os = "windows")]
+impl SidecarJobObject {
+    fn new() -> std::io::Result<Self> {
+        use std::mem::{size_of, zeroed};
+        use std::ptr;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+
+        unsafe {
+            let handle = CreateJobObjectW(ptr::null_mut(), ptr::null());
+            if handle.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                handle,
+                JobObjectExtendedLimitInformation,
+                (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                let err = std::io::Error::last_os_error();
+                let _ = CloseHandle(handle);
+                return Err(err);
+            }
+            Ok(Self { handle })
+        }
+    }
+
+    fn assign_child(&self, child: &Child) -> std::io::Result<()> {
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+
+        unsafe {
+            let proc_handle = child.as_raw_handle() as HANDLE;
+            let ok = AssignProcessToJobObject(self.handle, proc_handle);
+            if ok == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for SidecarJobObject {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        unsafe {
+            if !self.handle.is_null() {
+                let _ = CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
 struct SharedState {
     status: Mutex<BackendStatusPayload>,
     logs: Mutex<VecDeque<String>>,
     child: Mutex<Option<Child>>,
+    #[cfg(target_os = "windows")]
+    sidecar_job: Mutex<Option<SidecarJobObject>>,
     data_dir: Mutex<Option<PathBuf>>,
     log_dir: Mutex<Option<PathBuf>>,
     generation: Mutex<u64>,
@@ -131,6 +233,8 @@ impl Default for SharedState {
             }),
             logs: Mutex::new(VecDeque::with_capacity(MAX_LOG_LINES)),
             child: Mutex::new(None),
+            #[cfg(target_os = "windows")]
+            sidecar_job: Mutex::new(SidecarJobObject::new().ok()),
             data_dir: Mutex::new(None),
             log_dir: Mutex::new(None),
             generation: Mutex::new(0),
@@ -196,7 +300,7 @@ fn find_repo_root_fallback() -> Option<PathBuf> {
 }
 
 fn resolve_runtime_paths(app: &AppHandle) -> Result<RuntimePaths, String> {
-    let data_dir = match std::env::var_os("BDF_STUDIO_DATA_DIR")
+    let raw_data_dir = match std::env::var_os("BDF_STUDIO_DATA_DIR")
         .filter(|v| !v.is_empty())
         .or_else(|| std::env::var_os("OPENACE_DATA_DIR").filter(|v| !v.is_empty()))
     {
@@ -209,22 +313,24 @@ fn resolve_runtime_paths(app: &AppHandle) -> Result<RuntimePaths, String> {
             local_base.join("BDFStudioData")
         }
     };
-    let log_dir = data_dir.join("logs");
+    let data_dir = strip_windows_verbatim_prefix(raw_data_dir);
+    let log_dir = strip_windows_verbatim_prefix(data_dir.join("logs"));
     let _ = fs::create_dir_all(&log_dir);
 
-    if let Ok(resource_dir) = app.path().resource_dir() {
+    if let Ok(raw_resource_dir) = app.path().resource_dir() {
+        let resource_dir = strip_windows_verbatim_prefix(raw_resource_dir);
         for runtime_dir in [
             resource_dir.join("resources").join("runtime"),
             resource_dir.join("runtime"),
         ] {
             #[cfg(target_os = "windows")]
-            let bundled_python = runtime_dir.join("python").join("python.exe");
+            let bundled_python = strip_windows_verbatim_prefix(runtime_dir.join("python").join("python.exe"));
             #[cfg(not(target_os = "windows"))]
             let bundled_python = runtime_dir.join("python").join("bin").join("python3");
 
-            let bundled_app = runtime_dir.join("app");
+            let bundled_app = strip_windows_verbatim_prefix(runtime_dir.join("app"));
             if bundled_python.is_file() && bundled_app.join("bdf_studio").is_dir() {
-                let ffmpeg_dir = runtime_dir.join("ffmpeg").join("bin");
+                let ffmpeg_dir = strip_windows_verbatim_prefix(runtime_dir.join("ffmpeg").join("bin"));
                 return Ok(RuntimePaths {
                     python_exe: bundled_python,
                     app_root: bundled_app,
@@ -236,9 +342,10 @@ fn resolve_runtime_paths(app: &AppHandle) -> Result<RuntimePaths, String> {
         }
     }
 
-    if let Some(repo_root) = find_repo_root_fallback() {
+    if let Some(raw_repo_root) = find_repo_root_fallback() {
+        let repo_root = strip_windows_verbatim_prefix(raw_repo_root);
         #[cfg(target_os = "windows")]
-        let venv_python = repo_root.join(".venv").join("Scripts").join("python.exe");
+        let venv_python = strip_windows_verbatim_prefix(repo_root.join(".venv").join("Scripts").join("python.exe"));
         #[cfg(not(target_os = "windows"))]
         let venv_python = repo_root.join(".venv").join("bin").join("python");
 
@@ -435,6 +542,8 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
         cmd.current_dir(&paths.app_root)
             .args(["-m", "bdf_studio.server.app", "--host", "127.0.0.1", "--port", &port.to_string()])
             .env("PYTHONPATH", &paths.app_root)
+            .env("PYTHONNOUSERSITE", "1")
+            .env_remove("PYTHONHOME")
             .env("BDF_STUDIO_PORT", port.to_string())
             .env("BDF_STUDIO_HOST", "127.0.0.1")
             .env("BDF_STUDIO_DATA_DIR", &paths.data_dir)
@@ -471,6 +580,22 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                 return;
             }
         };
+
+        #[cfg(target_os = "windows")]
+        if let Ok(mut job_guard) = shared.sidecar_job.lock() {
+            if job_guard.is_none() {
+                *job_guard = SidecarJobObject::new().ok();
+            }
+            if let Some(job) = job_guard.as_ref() {
+                if let Err(err) = job.assign_child(&child) {
+                    push_log(
+                        &shared,
+                        format!("[BDF Studio] Warning: failed to bind sidecar to Job Object: {err}"),
+                        Some(&log_file),
+                    );
+                }
+            }
+        }
 
         if let Some(stdout) = child.stdout.take() {
             let s_clone = Arc::clone(&shared);
@@ -1139,5 +1264,24 @@ mod tests {
                 "{core_cmd} should be allowed for localhost main origin"
             );
         }
+    }
+
+    #[test]
+    fn strip_windows_verbatim_str_handles_cjk_unc_normal_and_long_paths() {
+        let cjk = r"\\?\C:\Users\李家华\AppData\Local\BDF Studio\resources\runtime\python\python.exe";
+        assert_eq!(
+            super::strip_windows_verbatim_str(cjk),
+            r"C:\Users\李家华\AppData\Local\BDF Studio\resources\runtime\python\python.exe"
+        );
+
+        let unc = r"\\?\UNC\server\share\dir";
+        assert_eq!(super::strip_windows_verbatim_str(unc), r"\\server\share\dir");
+
+        let normal = r"C:\Users\Alice\AppData\Local\BDF Studio";
+        assert_eq!(super::strip_windows_verbatim_str(normal), normal);
+
+        let long_rest = format!(r"C:\{}\python.exe", "a".repeat(250));
+        let long_verbatim = format!(r"\\?\{long_rest}");
+        assert_eq!(super::strip_windows_verbatim_str(&long_verbatim), long_verbatim);
     }
 }

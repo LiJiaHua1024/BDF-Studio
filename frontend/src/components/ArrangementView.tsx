@@ -17,6 +17,7 @@ import { readSystemClipboardTextSafe } from '../clipboard'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, saveDesktopFileDialog } from '../desktopBridge'
 import { chooseArrangementSnapDelta, type ArrangementSnapEdge } from '../arrangementSnap'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
+import { hasActiveTextSelection } from '../clipboard'
 import { useShortcutVersion } from '../shortcutHooks'
 import { edgeAxisScrollVelocity, edgeScrollDistancePx } from '../edgeAutoScroll'
 
@@ -898,7 +899,7 @@ export default function ArrangementView(props: Props) {
     const onClipboardShortcut = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
       if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
-      if (!matchesShortcut(event, 'arrangement.copy')) return
+      if (!matchesShortcut(event, 'arrangement.copy') || hasActiveTextSelection()) return
       if (!arrangementHoverRef.current) return
       const handled = copyArrangementSelectionShortcut()
       if (!handled) return

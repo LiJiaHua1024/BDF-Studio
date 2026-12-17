@@ -25,11 +25,15 @@ import soundfile as sf
 from bdf_studio.core.platform_utils import (
     configure_torch_compile_cache,
     env_get,
+    sanitize_windows_verbatim_runtime_paths,
+    strip_windows_verbatim_prefix,
     utf8_subprocess_env,
 )
 
 from .base import EngineUnavailable
 from .processes import CancellationToken, JobCancelled, popen_kwargs, terminate_process_tree
+
+sanitize_windows_verbatim_runtime_paths()
 
 DEFAULT_SOULX_IDLE_TIMEOUT_S = 300.0
 DEFAULT_SOULX_REQUEST_TIMEOUT_S = 900.0
@@ -427,7 +431,8 @@ def _ensure_real_model(
     *,
     force_fp32: bool = False,
 ):
-    repo = Path(str(payload["repo"])).resolve()
+    repo = Path(strip_windows_verbatim_prefix(str(payload["repo"]))).resolve()
+    repo = Path(strip_windows_verbatim_prefix(str(repo)))
     mode = "svs" if op == "render_score" else "svc"
     model_path = str(payload["model_path"])
     config_path = str(payload.get("config_path") or "soulxsinger/config/soulxsinger.yaml")
@@ -444,6 +449,7 @@ def _ensure_real_model(
 
     if str(repo) not in sys.path:
         sys.path.insert(0, str(repo))
+    sanitize_windows_verbatim_runtime_paths()
     if Path.cwd().resolve() != repo and repo.is_dir():
         os.chdir(repo)
 
@@ -593,6 +599,7 @@ def _run_real_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
 
 
 def _worker_main() -> int:
+    sanitize_windows_verbatim_runtime_paths()
     protocol_out = sys.stdout
     sys.stdout = sys.stderr
     backend = (env_get(WORKER_BACKEND_ENV, "real") or "real").strip().lower() or "real"
