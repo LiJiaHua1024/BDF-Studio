@@ -781,16 +781,38 @@ async fn desktop_open_subwindow(
         url_str.push_str(&format!("&project={pid}"));
     }
     let url = tauri::Url::parse(&url_str).map_err(|e| e.to_string())?;
-    WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
+    let builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
         .title(title)
         .inner_size(width, height)
         .center()
         .decorations(false)
         .shadow(true)
-        .zoom_hotkeys_enabled(true)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .zoom_hotkeys_enabled(true);
+    #[cfg(target_os = "windows")]
+    let builder = apply_optional_cdp_options(builder);
+    builder.build().map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+#[cfg(target_os = "windows")]
+fn apply_optional_cdp_options<'a, R: tauri::Runtime, M: Manager<R>>(
+    mut builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    if let Some(cdp_port) = std::env::var("BDF_STUDIO_WEBVIEW2_CDP_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .filter(|p| *p >= 1024)
+    {
+        builder = builder.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={cdp_port}"
+        ));
+        if let Some(dir) = std::env::var_os("BDF_STUDIO_WEBVIEW2_DATA_DIR")
+            .filter(|v| !v.is_empty())
+        {
+            builder = builder.data_directory(PathBuf::from(dir));
+        }
+    }
+    builder
 }
 
 #[tauri::command]
@@ -1010,6 +1032,17 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            let win_cfg = app
+                .config()
+                .app
+                .windows
+                .first()
+                .cloned()
+                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "missing main window config"))?;
+            let main_builder = WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?;
+            #[cfg(target_os = "windows")]
+            let main_builder = apply_optional_cdp_options(main_builder);
+            main_builder.build()?;
             let state = app.state::<Arc<SharedState>>();
             spawn_backend_supervisor(app.handle().clone(), Arc::clone(state.inner()));
             Ok(())

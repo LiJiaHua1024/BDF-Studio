@@ -40,7 +40,7 @@ def _wait_cdp_ready(cdp_port: int, proc: subprocess.Popen[str], timeout: float) 
         if rc is not None:
             raise RuntimeError(f"Installed BDF Studio process exited prematurely with code {rc}")
         try:
-            resp = httpx.get(url, timeout=1.5)
+            resp = httpx.get(url, timeout=3.0)
             if resp.status_code == 200:
                 targets = resp.json()
                 for target in targets:
@@ -49,7 +49,7 @@ def _wait_cdp_ready(cdp_port: int, proc: subprocess.Popen[str], timeout: float) 
                         if page_url.startswith("http://127.0.0.1:") and "shell=tauri" in page_url:
                             return page_url
         except Exception as exc:
-            last_error = str(exc)
+            last_error = f"{type(exc).__name__}: {exc}"
         time.sleep(0.35)
     raise TimeoutError(f"Timed out waiting {timeout:.0f}s for WebView2 CDP target at {url} ({last_error})")
 
@@ -101,6 +101,8 @@ def run_smoke(exe: Path, data_dir: Path, cdp_port: int, timeout: float) -> None:
     env = os.environ.copy()
     env.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
     env.pop("OPENACE_CI_SYNTH_FIXTURE", None)
+    env["BDF_STUDIO_WEBVIEW2_CDP_PORT"] = str(cdp_port)
+    env["BDF_STUDIO_WEBVIEW2_DATA_DIR"] = str(wv2_dir)
     env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={cdp_port}"
     env["WEBVIEW2_USER_DATA_FOLDER"] = str(wv2_dir)
     env["BDF_STUDIO_DATA_DIR"] = str(app_data_dir)
