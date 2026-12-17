@@ -8,7 +8,7 @@ import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfade
 import type { ArrangementScoreSelection, AudioClip, MidiClip, Note, Project, RenderJob, TimelineState, Track, VocalClip, WarpMarker } from '../types'
 import { frozenTrackIsFresh } from '../freeze'
 import { gridStepTicks, snapTicksToStep, sliceMidiControllerCurves, type GridSnapMode } from '../types'
-import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
+import { barForTick, barTicks as musicalBarTicks, beatUnitTicks, isBeatStart, isMeasureStart, signatureAtTick, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { closeAudioContextRef } from '../audioContextCleanup'
@@ -460,6 +460,7 @@ interface Props {
   voicePlacement?: { id: string; name: string; path: string } | null
   onVoicePlacementChange?(voice: { id: string; name: string; path: string } | null): void
   onFlushSave?: () => Promise<boolean>
+  onProjectAdopted?(project: Project, undoBase?: Project): void
   onBounceInPlace?(trackId: string, clipId: string | null, destination: 'replace' | 'new_track'): Promise<void>
 }
 
@@ -979,10 +980,13 @@ export default function ArrangementView(props: Props) {
       const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
       const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)
       if (!clip) return
+      const visibleSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks || 0)
+      const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
+      const removable = markers.some((item, index) => index > 0 && index < markers.length - 1 && warpMarkerSelection.ids.includes(item.id))
+      if (!removable) return
       event.preventDefault()
       event.stopPropagation()
       event.stopImmediatePropagation()
-      const visibleSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks || 0)
       deleteSelectedWarpMarkers(clipEditorTarget, clip, visibleSeconds)
     }
     window.addEventListener('keydown', onKeyDown, true)
@@ -1149,10 +1153,21 @@ export default function ArrangementView(props: Props) {
       const beatXs: number[] = []
       const subXs: number[] = []
       for (let t = Math.floor(liveScroll / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
-        const x = Math.floor(xForTick(t)) + 0.5
-        if (isMeasureStart(props.project, t)) barXs.push(x)
-        else if (isBeatStart(props.project, t)) beatXs.push(x)
-        else subXs.push(x)
+        if (!isMeasureStart(props.project, t) && !isBeatStart(props.project, t)) {
+          subXs.push(Math.floor(xForTick(t)) + 0.5)
+        }
+      }
+      const firstGridBar = Math.max(0, barForTick(props.project, liveScroll))
+      for (let bar = firstGridBar; ; bar++) {
+        const barStart = ticksForBar(props.project, bar)
+        if (barStart >= endTicks) break
+        if (barStart >= liveScroll - barTicks) barXs.push(Math.floor(xForTick(barStart)) + 0.5)
+        const unit = beatUnitTicks(props.project, barStart)
+        const nextBarStart = ticksForBar(props.project, bar + 1)
+        for (let bt = barStart + unit; bt < nextBarStart - 0.5; bt += unit) {
+          if (bt >= endTicks) break
+          if (bt >= liveScroll - unit) beatXs.push(Math.floor(xForTick(bt)) + 0.5)
+        }
       }
       if (subXs.length) {
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)'
@@ -1407,10 +1422,15 @@ export default function ArrangementView(props: Props) {
           const duration = clip.duration_ticks || ppq * 8
           const x = xForTick(clip.start_ticks)
           const w = Math.max(14, (duration / ppq) * pxPerBeat)
+          if (x + w <= LABEL_WIDTH) continue
+          const ax1 = Math.max(LABEL_WIDTH, x)
+          const aw = x + w - ax1
+          const offscreenAudioEdge = x < LABEL_WIDTH
           const r = Math.min(5, w / 2)
           const clipColor = clip.color || track.color || '#25b995'
           const clipSelected = selectedClips.some(item => item.trackId === track.id && item.clipId === clip.id)
           ctx.save()
+          ctx.beginPath(); ctx.rect(LABEL_WIDTH, clipTop, Math.max(0, width - LABEL_WIDTH), clipH); ctx.clip()
           ctx.beginPath(); ctx.roundRect(x, clipTop, w, clipH, r); ctx.clip()
           ctx.fillStyle = clip.disabled ? 'rgba(67, 70, 79, 0.45)' : colorAlpha(clipColor, 0.38)
           ctx.fillRect(x, clipTop, w, clipH)
@@ -1545,7 +1565,10 @@ export default function ArrangementView(props: Props) {
           ctx.restore()
           ctx.strokeStyle = clipSelected ? '#ffffff' : (clip.disabled ? '#555863' : colorAlpha(clipColor, 0.76))
           ctx.lineWidth = clipSelected ? 1.8 : 1
-          ctx.beginPath(); ctx.roundRect(x + 0.5, clipTop + 0.5, Math.max(1, w - 1), clipH - 1, r); ctx.stroke()
+          ctx.beginPath()
+          if (offscreenAudioEdge) ctx.rect(ax1 + 0.5, clipTop + 0.5, Math.max(1, aw - 1), clipH - 1)
+          else ctx.roundRect(x + 0.5, clipTop + 0.5, Math.max(1, w - 1), clipH - 1, r)
+          ctx.stroke()
           ctx.lineWidth = 1
         }
       })
@@ -1637,12 +1660,18 @@ export default function ArrangementView(props: Props) {
       ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
       ctx.beginPath(); ctx.moveTo(0, arrangementScrollTop + RULER_HEIGHT - .5); ctx.lineTo(width, arrangementScrollTop + RULER_HEIGHT - .5); ctx.stroke()
-      for (let t = Math.floor(liveScroll / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
-        if (!isBeatStart(props.project, t)) continue
-        const x = Math.floor(xForTick(t)) + 0.5
-        if (x < LABEL_WIDTH || x > width) continue
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
-        ctx.beginPath(); ctx.moveTo(x, arrangementScrollTop + RULER_HEIGHT - 3); ctx.lineTo(x, arrangementScrollTop + RULER_HEIGHT); ctx.stroke()
+      for (let bar = Math.max(0, barForTick(props.project, liveScroll)); ; bar++) {
+        const barStart = ticksForBar(props.project, bar)
+        if (barStart >= endTicks) break
+        const unit = beatUnitTicks(props.project, barStart)
+        const nextBarStart = ticksForBar(props.project, bar + 1)
+        for (let bt = barStart; bt < nextBarStart - 0.5; bt += unit) {
+          if (bt >= endTicks) break
+          const x = Math.floor(xForTick(bt)) + 0.5
+          if (x < LABEL_WIDTH || x > width) continue
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
+          ctx.beginPath(); ctx.moveTo(x, arrangementScrollTop + RULER_HEIGHT - 3); ctx.lineTo(x, arrangementScrollTop + RULER_HEIGHT); ctx.stroke()
+        }
       }
       ctx.fillStyle = '#8e94a3'
       ctx.font = '500 10px Inter, system-ui, sans-serif'
@@ -2144,7 +2173,7 @@ export default function ArrangementView(props: Props) {
     setClipToolError('')
     props.beginTransaction()
     try {
-      await api.saveProject(props.project)
+      if (!(await flushBeforeServerOp())) return
       // The copy atom shares the same boundary splitter and performs the
       // non-mutating sustained-vowel/vibrato validation before move commits.
       for (const trackId of trackIds) {
@@ -2197,6 +2226,7 @@ export default function ArrangementView(props: Props) {
   function handleCanvasPointerDown(event: React.PointerEvent) {
     edgePointerRef.current = { clientX: event.clientX, clientY: event.clientY }
     const pos = pointer(event)
+    setWarpMarkerSelection(null)
     if (event.button !== 0) return
     if (event.altKey && pos.x >= LABEL_WIDTH) {
       const ticks = tickForX(pos.x)
@@ -2522,7 +2552,8 @@ export default function ArrangementView(props: Props) {
     }
     const drag = dragRef.current
     if (!drag) {
-      const hoverTrack = trackAt(pos.y)
+      const inStickyRuler = pos.y >= arrangementScrollTop && pos.y < arrangementScrollTop + RULER_HEIGHT
+      const hoverTrack = inStickyRuler ? null : trackAt(pos.y)
       const edge = hoverTrack && pos.x >= LABEL_WIDTH ? clipEdgeAt(hoverTrack, pos.x) : null
       const hoverClip = hoverTrack && pos.x >= LABEL_WIDTH ? clipAt(hoverTrack, pos.x) : null
       const midiEdge = (hoverTrack?.type === 'midi' || hoverTrack?.type === 'ai_instrument') && pos.x >= LABEL_WIDTH ? midiClipRightEdgeAt(hoverTrack, pos.x) : null
@@ -3153,11 +3184,17 @@ export default function ArrangementView(props: Props) {
   async function runMidiClipImport(file: File | null, localPath: string, target: { trackId: string; ticks: number }) {
     setClipProcessing('midi-import')
     setClipToolError('')
+    const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
     try {
+      if (!(await flushBeforeServerOp())) return
+      let imported: { project: Project } | null = null
       if (localPath) {
-        await api.importDesktopMidiClips({ project_id: props.project.id, path: localPath, start_ticks: target.ticks, track_id: target.trackId }, desktopSessionToken())
+        imported = await api.importDesktopMidiClips({ project_id: props.project.id, path: localPath, start_ticks: target.ticks, track_id: target.trackId }, desktopSessionToken())
       } else if (file) {
-        await api.importMidiClips(props.project.id, file, target.ticks, target.trackId)
+        imported = await api.importMidiClips(props.project.id, file, target.ticks, target.trackId)
+      }
+      if (imported?.project && imported.project.id === undoBase.id) {
+        props.onProjectAdopted?.(imported.project, undoBase)
       }
     } catch (error) {
       setClipToolError(error instanceof Error ? error.message : String(error))
@@ -3397,7 +3434,7 @@ export default function ArrangementView(props: Props) {
       // The backend transaction needs the current arrangement truth, including any
       // not-yet-saved local clip edits. Saving first is content-neutral; the actual
       // duplicate is still one server-side atomic operation.
-      await api.saveProject(props.project)
+      if (!(await flushBeforeServerOp())) return
       const mediaTrackIds = mixedRangeMediaTrackIds(selection)
       const vocalTrackIds = vocalRangeTrackIds(selection).filter(trackId => {
         const track = props.project.tracks.find(item => item.id === trackId)
@@ -3492,7 +3529,7 @@ export default function ArrangementView(props: Props) {
     setClipToolError('')
     props.beginTransaction()
     try {
-      await api.saveProject(props.project)
+      if (!(await flushBeforeServerOp())) return
       const response = await api.setVocalClipDisabled(props.project.id, item.track.id, item.clip.id, !item.clip.disabled)
       props.updateProject(project => {
         const target = project.tracks.find(track => track.id === item.track.id)
@@ -3512,7 +3549,7 @@ export default function ArrangementView(props: Props) {
     setClipToolError('')
     props.beginTransaction()
     try {
-      await api.saveProject(props.project)
+      if (!(await flushBeforeServerOp())) return
       const response = await api.splitVocalClip(props.project.id, menuItem.trackId, menuItem.vocalClipId, snapMusicalTicks(menuItem.ticks))
       props.updateProject(project => {
         const target = project.tracks.find(track => track.id === menuItem.trackId)
@@ -3534,7 +3571,7 @@ export default function ArrangementView(props: Props) {
     const item = vocalMenuClip(menuItem)
     if (!item) return
     try {
-      await api.saveProject(props.project)
+      if (!(await flushBeforeServerOp())) return
       const payload = await api.copyVocalClip(props.project.id, item.track.id, item.clip.id)
       vocalWholeClipClipboardRef.current = { sourceTrackId: item.track.id, payload }
       vocalRangeClipboardRef.current = []
@@ -3555,7 +3592,7 @@ export default function ArrangementView(props: Props) {
     setClipToolError('')
     props.beginTransaction()
     try {
-      await api.saveProject(props.project)
+      if (!(await flushBeforeServerOp())) return
       const shift = Math.max(snapGrid, item.clip.duration_ticks)
       const response = await api.duplicateVocalClip(props.project.id, item.track.id, item.clip.id, item.clip.start_ticks + shift)
       props.updateProject(project => {
@@ -3583,7 +3620,7 @@ export default function ArrangementView(props: Props) {
     setClipToolError('')
     props.beginTransaction()
     try {
-      await api.saveProject(props.project)
+      if (!(await flushBeforeServerOp())) return
       const response = await api.deleteVocalClip(props.project.id, item.track.id, item.clip.id)
       props.updateProject(project => {
         const target = project.tracks.find(track => track.id === item.track.id)
@@ -3606,7 +3643,7 @@ export default function ArrangementView(props: Props) {
   async function copyVocalSelection(selection: RangeSelectionState) {
     const vocalTrackIds = vocalRangeTrackIds(selection)
     if (!vocalTrackIds.length) return []
-    await api.saveProject(props.project)
+    if (!(await flushBeforeServerOp())) throw new Error(t('Save failed; could not sync latest arrangement edits before server operation'))
     const items: { sourceTrackId: string; notes: Note[]; rangeRelativeStart?: number }[] = []
     for (const trackId of vocalTrackIds) {
       const result = await api.copyVocalRange(props.project.id, trackId, selection.startTicks, selection.endTicks)
@@ -3623,7 +3660,7 @@ export default function ArrangementView(props: Props) {
   async function runVocalRangeMutation(selection: RangeSelectionState, operation: 'split' | 'delete' | 'move', deltaTicks = 0) {
     const vocalTrackIds = vocalRangeTrackIds(selection)
     if (!vocalTrackIds.length) return null
-    await api.saveProject(props.project)
+    if (!(await flushBeforeServerOp())) throw new Error(t('Save failed; could not sync latest arrangement edits before server operation'))
     // Copy is a non-mutating validation pass using the same boundary splitter. It
     // catches sustained-vowel/vibrato transition failures before any track is mutated.
     for (const trackId of vocalTrackIds) {
@@ -3751,7 +3788,7 @@ export default function ArrangementView(props: Props) {
     setClipToolError('')
     props.beginTransaction()
     try {
-      await api.saveProject(props.project)
+      if (!(await flushBeforeServerOp())) return
       const groupStart = snapMusicalTicks(menuItem.ticks)
       if (wholeVocalClipboard) {
         const response = await api.pasteVocalClip(props.project.id, menuTrack.id, wholeVocalClipboard.payload, groupStart)
@@ -4354,6 +4391,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function beginClipEditorRulerDrag(event: React.PointerEvent, clip: AudioClip, totalSeconds: number) {
+    setWarpMarkerSelection(null)
     if (event.button !== 0) return
     event.preventDefault()
     const element = event.currentTarget as HTMLElement
@@ -4725,6 +4763,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function beginClipEditorTrimDrag(event: React.PointerEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, edge: 'start' | 'end', editorTotalSeconds: number) {
+    setWarpMarkerSelection(null)
     if (event.button !== 0) return
     event.preventDefault()
     event.stopPropagation()
@@ -4898,6 +4937,7 @@ export default function ArrangementView(props: Props) {
   function onDoubleClick(event: React.MouseEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
     const pos = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    if (pos.y >= arrangementScrollTop && pos.y < arrangementScrollTop + RULER_HEIGHT) return
     const track = trackAt(pos.y)
     if (!track || pos.x < LABEL_WIDTH) return
     if (frozenSourceHidden(track)) {
@@ -5019,6 +5059,7 @@ export default function ArrangementView(props: Props) {
     event.preventDefault()
     const rect = canvasRef.current!.getBoundingClientRect()
     const pos = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    if (pos.y >= arrangementScrollTop && pos.y < arrangementScrollTop + RULER_HEIGHT) return
     const track = trackAt(pos.y)
     if (!track || pos.x < LABEL_WIDTH) return
     const midiClip = track.type === 'midi' || track.type === 'ai_instrument' ? midiClipAt(track, pos.x) : undefined
@@ -5158,7 +5199,7 @@ export default function ArrangementView(props: Props) {
     try {
       // Persist in-flight local edits first so the server transaction sees the same
       // arrangement truth; imported files themselves remain one atomic backend operation.
-      await api.saveProject(props.project)
+      if (!(await flushBeforeServerOp())) return true
       let response: { project: Project; tracks: Track[] }
       if (mixedFiles) {
         if (pos.track) {
@@ -5282,14 +5323,18 @@ export default function ArrangementView(props: Props) {
       const separator = sampleDrag.indexOf(':')
       const kind = separator > 0 ? sampleDrag.slice(0, separator) : 'audio'
       const sampleId = separator > 0 ? sampleDrag.slice(separator + 1) : sampleDrag
+      const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
       try {
-        if (kind === 'video') {
-          await api.insertVideoSample(props.project.id, sampleId, pos.ticks)
-        } else {
-          const sampleTarget = pos.track && (pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track : undefined
-          await api.insertAudioSample(props.project.id, sampleId, pos.ticks, sampleTarget?.id)
+        if (!(await flushBeforeServerOp())) return
+        const result = kind === 'video'
+          ? await api.insertVideoSample(props.project.id, sampleId, pos.ticks)
+          : await api.insertAudioSample(props.project.id, sampleId, pos.ticks, pos.track && (pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track.id : undefined)
+        if (result?.project && result.project.id === undoBase.id) {
+          props.onProjectAdopted?.(result.project, undoBase)
         }
-      } catch {}
+      } catch (error) {
+        setClipToolError(arrangementErrorDetail(error))
+      }
       return
     }
     const soundPoolEntryId = event.dataTransfer.getData('application/x-openace-soundpool')
@@ -5298,9 +5343,16 @@ export default function ArrangementView(props: Props) {
       const pos = mediaDropPosition(event)
       clearMediaDropIndicator()
       const soundTarget = pos.track && (pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track : undefined
+      const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
       try {
-        await api.placeSoundPoolEntry(props.project.id, soundPoolEntryId, pos.ticks, soundTarget?.id)
-      } catch {}
+        if (!(await flushBeforeServerOp())) return
+        const result = await api.placeSoundPoolEntry(props.project.id, soundPoolEntryId, pos.ticks, soundTarget?.id)
+        if (result?.project && result.project.id === undoBase.id) {
+          props.onProjectAdopted?.(result.project, undoBase)
+        }
+      } catch (error) {
+        setClipToolError(arrangementErrorDetail(error))
+      }
       return
     }
     const mediaName = event.dataTransfer.getData('application/x-openace-media')
@@ -5312,9 +5364,16 @@ export default function ArrangementView(props: Props) {
     const pos = mediaDropPosition(event)
     clearMediaDropIndicator()
     const targetTrack = pos.track && (pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track : undefined
+    const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
     try {
-      await api.placeMediaClip(props.project.id, mediaName, pos.ticks, targetTrack?.id)
-    } catch {}
+      if (!(await flushBeforeServerOp())) return
+      const result = await api.placeMediaClip(props.project.id, mediaName, pos.ticks, targetTrack?.id)
+      if (result?.project && result.project.id === undoBase.id) {
+        props.onProjectAdopted?.(result.project, undoBase)
+      }
+    } catch (error) {
+      setClipToolError(arrangementErrorDetail(error))
+    }
   }
 
   const vocalRenderOverlays = props.project.tracks.flatMap((track, trackIndex) => {
@@ -5605,22 +5664,32 @@ export default function ArrangementView(props: Props) {
         const leftCorePath = stereoEnvelopePolygonPath(waveformSamples, 'L', 50, 44, 0.40)
         const rightOuterPath = stereoEnvelopePolygonPath(waveformSamples, 'R', 150, 44, 1)
         const rightCorePath = stereoEnvelopePolygonPath(waveformSamples, 'R', 150, 44, 0.40)
-        const beatSec = 60 / Math.max(20, props.project.bpm || 120)
-        const beatsPerBar = Math.max(1, props.project.time_signature?.numerator || 4)
-        const rawBeatCount = editorBounds.span / beatSec
+        const clipStartSeconds = ticksToSeconds(props.project, clip.start_ticks)
+        const rulerMinSeconds = Math.max(0, clipStartSeconds + (editorBounds.start - sourceOffsetSeconds))
+        const rulerMaxSeconds = Math.max(rulerMinSeconds, clipStartSeconds + (editorBounds.start + editorBounds.span - sourceOffsetSeconds))
+        const rulerStartTick = Math.max(0, secondsToTicks(props.project, rulerMinSeconds))
+        const rulerEndTick = Math.max(rulerStartTick, secondsToTicks(props.project, rulerMaxSeconds))
+        const startBar = Math.max(0, barForTick(props.project, rulerStartTick))
+        const endBar = Math.max(startBar, barForTick(props.project, rulerEndTick))
+        const approxBeatSec = (60 / Math.max(20, props.project.bpm || 120)) * (4 / Math.max(1, props.project.time_signature?.denominator || 4))
+        const rawBeatCount = editorBounds.span / Math.max(0.05, approxBeatSec)
         const beatStep = rawBeatCount > 36 ? 4 : rawBeatCount > 18 ? 2 : 1
-        const startBeatIndex = Math.max(0, Math.floor(editorBounds.start / beatSec))
-        const endBeatIndex = Math.ceil((editorBounds.start + editorBounds.span) / beatSec)
         const audioRulerTicks: { label: string; xPct: number; isBar: boolean }[] = []
-        for (let b = startBeatIndex; b <= endBeatIndex; b++) {
-          const isBar = b % beatsPerBar === 0
-          if (!isBar && b % beatStep !== 0) continue
-          const timeSec = b * beatSec
-          const xPct = xForEditorTime(timeSec)
-          if (xPct < 0 || xPct > 100) continue
-          const barNum = Math.floor(b / beatsPerBar) + 1
-          const beatInBar = (b % beatsPerBar) + 1
-          audioRulerTicks.push({ label: isBar ? String(barNum) : `${barNum}.${beatInBar}`, xPct, isBar })
+        for (let bar = startBar; bar <= endBar; bar++) {
+          const barStart = ticksForBar(props.project, bar)
+          const unit = beatUnitTicks(props.project, barStart)
+          const sig = signatureAtTick(props.project, barStart)
+          const beatsInBar = Math.max(1, sig.numerator)
+          for (let beat = 0; beat < beatsInBar; beat++) {
+            const isBar = beat === 0
+            if (!isBar && beat % beatStep !== 0) continue
+            const tick = barStart + beat * unit
+            if (tick > rulerEndTick + unit * 0.1) break
+            const timeSec = sourceOffsetSeconds + (ticksToSeconds(props.project, tick) - clipStartSeconds)
+            const xPct = xForEditorTime(timeSec)
+            if (xPct < 0 || xPct > 100) continue
+            audioRulerTicks.push({ label: isBar ? String(bar + 1) : `${bar + 1}.${beat + 1}`, xPct, isBar })
+          }
         }
         return (
           <div

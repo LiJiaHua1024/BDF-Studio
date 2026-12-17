@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
-import { barTicks as musicalBarTicks, bpmAt, curveBpmAt, isBeatStart, isMeasureStart, normalizedTempoMap } from '../tempo'
+import { barForTick, barTicks as musicalBarTicks, beatUnitTicks, bpmAt, curveBpmAt, isBeatStart, isMeasureStart, normalizedTempoMap, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import type { Project, TimelineState } from '../types'
@@ -234,9 +234,30 @@ export default function TempoLane(props: Props) {
       const visibleEnd = liveScroll + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq
       const barTicks = musicalBarTicks(props.project, liveScroll)
       for (let t = Math.floor(liveScroll / grid) * grid; t < visibleEnd; t += grid) {
+        if (isMeasureStart(props.project, t) || isBeatStart(props.project, t)) continue
         const x = Math.floor(xForTick(t)) + 0.5
-        ctx.strokeStyle = isMeasureStart(props.project, t) ? 'rgba(255, 255, 255, 0.09)' : isBeatStart(props.project, t) ? 'rgba(255, 255, 255, 0.04)' : 'rgba(255, 255, 255, 0.02)'
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.02)'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
+      }
+      const firstBar = Math.max(0, barForTick(props.project, liveScroll))
+      for (let bar = firstBar; ; bar++) {
+        const barStart = ticksForBar(props.project, bar)
+        if (barStart >= visibleEnd) break
+        if (barStart >= liveScroll - barTicks) {
+          const x = Math.floor(xForTick(barStart)) + 0.5
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)'
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
+        }
+        const unit = beatUnitTicks(props.project, barStart)
+        const nextBarStart = ticksForBar(props.project, bar + 1)
+        for (let bt = barStart + unit; bt < nextBarStart - 0.5; bt += unit) {
+          if (bt >= visibleEnd) break
+          if (bt >= liveScroll - unit) {
+            const bx = Math.floor(xForTick(bt)) + 0.5
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)'
+            ctx.beginPath(); ctx.moveTo(bx, 0); ctx.lineTo(bx, HEIGHT); ctx.stroke()
+          }
+        }
       }
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
       ctx.setLineDash([3, 4])

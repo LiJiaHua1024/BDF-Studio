@@ -1505,6 +1505,7 @@ export default function App() {
   const locallyDeletingProjectId = useRef<string | null>(null)
   const saveTimer = useRef<number | null>(null)
   const activeProjectEpochRef = useRef(0)
+  const projectTransitionSeqRef = useRef(0)
   const stopPlaybackAudioRef = useRef<() => void>(() => {})
   const flushPendingSaveRef = useRef<(() => Promise<boolean>) | null>(null)
   const playback = useRef<PlaybackState>({ startMs: 0, startTicks: 0, startContextTime: 0, raf: 0, sources: [], transitionGains: [], routingDelayNodes: [], maxRoutingDelaySeconds: 0, starting: false, generation: 0, analysers: {}, loudness: emptyLoudnessReading() })
@@ -1880,9 +1881,11 @@ export default function App() {
                     ? 'musicxml'
                     : (lower.endsWith('.ustx') || lower.endsWith('.zip'))
                       ? 'ustx'
-                      : /\.(wav|mp3|flac|ogg|m4a|aac|aiff|aif|ape)$/i.test(lower)
-                        ? 'audio'
-                        : null
+                      : (lower.endsWith('.bdfproj') || lower.endsWith('.openace') || lower.endsWith('.openace.json'))
+                        ? 'bdfproj'
+                        : /\.(wav|mp3|flac|ogg|m4a|aac|aiff|aif|ape)$/i.test(lower)
+                          ? 'audio'
+                          : null
             if (kind) {
               try {
                 const imported = await api.importDesktopProject({ kind, path: openFilePath }, desktopToken || desktopSessionToken())
@@ -2574,6 +2577,11 @@ export default function App() {
   }, [])
 
   const stopPlaybackForProjectSwitch = useCallback(() => {
+    if (midiSessionRef.current) {
+      midiSessionRef.current.active.clear()
+      midiSessionRef.current = null
+      setMidiRecording(false)
+    }
     if (playbackRecoveryTimer.current !== null) {
       window.clearTimeout(playbackRecoveryTimer.current)
       playbackRecoveryTimer.current = null
@@ -2589,40 +2597,49 @@ export default function App() {
   }, [])
 
   const openProject = useCallback(async (projectId: string) => {
+    const transitionSeq = ++projectTransitionSeqRef.current
     try {
       stopPlaybackForProjectSwitch()
       if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
         try { await flushPendingSaveRef.current() } catch {}
       }
+      if (projectTransitionSeqRef.current !== transitionSeq) return
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
-      activeProjectEpochRef.current += 1
+      const epoch = ++activeProjectEpochRef.current
       saveVersion.current += 1
       setPlayheadTicks(0)
       setClipEditorAnchorTicks(0)
       setSourceAudio('')
       setSourceClipId(undefined)
       const next = await api.getProject(projectId)
+      if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
       setProjectRef(next)
       markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
       setPast([]); setFuture([])
-    } catch (e: any) { setError(e.message || String(e)) }
+    } catch (e: any) {
+      if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
+    }
   }, [stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const activateNewProject = useCallback(async (loader: () => Promise<Project>): Promise<Project | null> => {
+    const transitionSeq = ++projectTransitionSeqRef.current
     try {
       stopPlaybackForProjectSwitch()
       if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
         try { await flushPendingSaveRef.current() } catch {}
       }
+      if (projectTransitionSeqRef.current !== transitionSeq) return null
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
-      activeProjectEpochRef.current += 1
+      const epoch = ++activeProjectEpochRef.current
       saveVersion.current += 1
       const next = await loader()
+      if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return null
       const list = await api.listProjects()
+      if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return null
       setProjectList(list)
       setProjectRef(next)
       markCleanServerSnapshot(next)
@@ -2633,7 +2650,11 @@ export default function App() {
       setSourceClipId(undefined)
       locallyDeletingProjectId.current = null
       return next
-    } catch (e: any) { setError(e.message || String(e)); locallyDeletingProjectId.current = null; return null }
+    } catch (e: any) {
+      if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
+      locallyDeletingProjectId.current = null
+      return null
+    }
   }, [stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const createNewProject = useCallback(
@@ -2701,17 +2722,22 @@ export default function App() {
   const duplicateProjectById = useCallback(async (projectId?: string) => {
     const sourceId = projectId || projectRef.current?.id
     if (!sourceId) return
+    const transitionSeq = ++projectTransitionSeqRef.current
     try {
       stopPlaybackForProjectSwitch()
       if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
         try { await flushPendingSaveRef.current() } catch {}
       }
+      if (projectTransitionSeqRef.current !== transitionSeq) return
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
-      activeProjectEpochRef.current += 1
+      const epoch = ++activeProjectEpochRef.current
       saveVersion.current += 1
       const next = await api.duplicateProject(sourceId)
-      setProjectList(await api.listProjects())
+      if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
+      const list = await api.listProjects()
+      if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
+      setProjectList(list)
       setProjectRef(next)
       markCleanServerSnapshot(next)
       applyLoopFromProject(next)
@@ -2719,21 +2745,28 @@ export default function App() {
       setPlayheadTicks(0); setClipEditorAnchorTicks(0)
       setSourceAudio(''); setSourceClipId(undefined)
       setPast([]); setFuture([])
-    } catch (e: any) { setError(e.message || String(e)) }
+    } catch (e: any) {
+      if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
+    }
   }, [stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const instantiateTemplateById = useCallback(async (templateId: string) => {
+    const transitionSeq = ++projectTransitionSeqRef.current
     try {
       stopPlaybackForProjectSwitch()
       if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
         try { await flushPendingSaveRef.current() } catch {}
       }
+      if (projectTransitionSeqRef.current !== transitionSeq) return
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
-      activeProjectEpochRef.current += 1
+      const epoch = ++activeProjectEpochRef.current
       saveVersion.current += 1
       const next = await api.instantiateTemplate(templateId)
-      setProjectList(await api.listProjects())
+      if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
+      const list = await api.listProjects()
+      if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
+      setProjectList(list)
       setProjectRef(next)
       markCleanServerSnapshot(next)
       applyLoopFromProject(next)
@@ -2741,7 +2774,9 @@ export default function App() {
       setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
       setSourceAudio('')
       setSourceClipId(undefined)
-    } catch (e: any) { setError(e.message || String(e)) }
+    } catch (e: any) {
+      if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
+    }
   }, [stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const deleteProjectById = useCallback(async (projectId?: string) => {
@@ -2750,21 +2785,25 @@ export default function App() {
     if (!targetId) return
     const targetTitle = targetId === current?.id ? current.title : (projectList.find(item => item.id === targetId)?.title || targetId)
     if (!window.confirm(tr('Delete project “{title}”? This cannot be undone.', { title: targetTitle }))) return
+    const deletingActive = targetId === current?.id
+    const transitionSeq = deletingActive ? ++projectTransitionSeqRef.current : projectTransitionSeqRef.current
+    let epoch = activeProjectEpochRef.current
     try {
-      if (targetId === current?.id) {
+      if (deletingActive) {
         stopPlaybackForProjectSwitch()
         if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
         transactionBase.current = null
-        activeProjectEpochRef.current += 1
+        epoch = ++activeProjectEpochRef.current
         saveVersion.current += 1
         locallyDeletingProjectId.current = targetId
       }
       await api.deleteProject(targetId)
       let list = await api.listProjects()
-      if (targetId !== current?.id) {
+      if (!deletingActive) {
         setProjectList(list)
         return
       }
+      if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
       let next: Project
@@ -2774,6 +2813,7 @@ export default function App() {
         next = await api.createProject('Untitled BDF Studio Project')
         list = await api.listProjects()
       }
+      if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
       setProjectList(list)
       setProjectRef(next)
       markCleanServerSnapshot(next)
@@ -2781,7 +2821,11 @@ export default function App() {
       setSelectedTrackId(next.tracks[0]?.id)
       setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
       setSourceAudio(''); setSourceClipId(undefined)
-    } catch (e: any) { setError(e.message || String(e)) }
+    } catch (e: any) {
+      if (!deletingActive || projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
+    } finally {
+      if (deletingActive && locallyDeletingProjectId.current === targetId) locallyDeletingProjectId.current = null
+    }
   }, [projectList, stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const setArrangementLoop = useCallback((range: { start: number; end: number } | null) => {
@@ -3936,6 +3980,7 @@ export default function App() {
           if (!frozenClip) return { ...track, playbackSources: [] }
           return {
             ...track,
+            clips: [frozenClip],
             notes: [],
             midi_clips: [],
             effects: [],
@@ -3949,7 +3994,7 @@ export default function App() {
               fadeInTicks: 0,
               fadeOutTicks: 0,
               gainDb: 0,
-              clip: frozenClip,
+              clip: null,
             }],
           }
         }
@@ -4044,11 +4089,11 @@ export default function App() {
       }
       if (isStale()) return false
     }
-    if (!deferred) {
+    if (!deferred && !continuous) {
       playback.current.startMs = performance.now()
       playback.current.startTicks = startTicks
       playback.current.startContextTime = ctx?.currentTime || 0
-      if (!continuous) playback.current.timingProject = targetProject
+      playback.current.timingProject = targetProject
     }
     const decodeFailures: string[] = []
     const tracksAndBuffers = await Promise.all(audible.flatMap(track => track.playbackSources.map(async sourceSpec => {
@@ -5520,20 +5565,25 @@ export default function App() {
   }
 
   async function handleImportAudio(file: File | DesktopLocalFile) {
+    const transitionSeq = ++projectTransitionSeqRef.current
     setImportingAudio(true)
     try {
       stopPlaybackForProjectSwitch()
       if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
         try { await flushPendingSaveRef.current() } catch {}
       }
+      if (projectTransitionSeqRef.current !== transitionSeq) return
+      if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+      transactionBase.current = null
+      const epoch = ++activeProjectEpochRef.current
+      saveVersion.current += 1
       const imported = isDesktopLocalImport(file)
         ? await api.importDesktopProject({ kind: 'audio', path: file.path }, desktopSessionToken())
         : await importAudio(file)
-      if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-      transactionBase.current = null
-      activeProjectEpochRef.current += 1
-      saveVersion.current += 1
-      setProjectList(await api.listProjects())
+      if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
+      const list = await api.listProjects()
+      if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
+      setProjectList(list)
       setProjectRef(imported)
       markCleanServerSnapshot(imported)
       applyLoopFromProject(imported)
@@ -5542,22 +5592,30 @@ export default function App() {
       setSourceAudio(''); setSourceClipId(undefined)
       setPast([])
       setFuture([])
-    } catch (e: any) { setError(e.message || String(e)) }
-    finally { setImportingAudio(false) }
+    } catch (e: any) {
+      if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
+    } finally {
+      setImportingAudio(false)
+    }
   }
 
   async function handleImportedProject(promise: Promise<Project>) {
+    const transitionSeq = ++projectTransitionSeqRef.current
     try {
       stopPlaybackForProjectSwitch()
       if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
         try { await flushPendingSaveRef.current() } catch {}
       }
-      const imported = await promise
+      if (projectTransitionSeqRef.current !== transitionSeq) return
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
-      activeProjectEpochRef.current += 1
+      const epoch = ++activeProjectEpochRef.current
       saveVersion.current += 1
-      setProjectList(await api.listProjects())
+      const imported = await promise
+      if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
+      const list = await api.listProjects()
+      if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
+      setProjectList(list)
       setProjectRef(imported)
       markCleanServerSnapshot(imported)
       applyLoopFromProject(imported)
@@ -5566,7 +5624,9 @@ export default function App() {
       setSourceAudio(''); setSourceClipId(undefined)
       setPast([])
       setFuture([])
-    } catch (e: any) { setError(e.message || String(e)) }
+    } catch (e: any) {
+      if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
+    }
   }
 
   const addTrackByType = useCallback((type: 'vocal' | 'accompaniment' | 'audio' | 'midi' | 'ai_instrument', afterTrackId?: string) => {
@@ -5809,6 +5869,7 @@ export default function App() {
             onInputMonitorToggle={toggleInputMonitor}
             onPopOut={() => void handlePopOutWindow('mixer')}
             onProjectAdopted={adoptServerProject}
+            onFlushSave={flushPendingSave}
             layoutSyncKey={`${globalTracksVisible}:${project.chord_track?.visible !== false}:${project.video_track?.visible === true}:${Boolean(project.video_track?.clip)}`}
           />
         )}
@@ -5906,6 +5967,7 @@ export default function App() {
             onScoreSelectionChange={setArrangementScoreSelection}
             voicePlacement={voicePlacement}
             onVoicePlacementChange={setVoicePlacement}
+            onProjectAdopted={adoptServerProject}
             onFlushSave={flushPendingSave}
             onBounceInPlace={bounceInPlace}
           />

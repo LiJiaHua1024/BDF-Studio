@@ -20,6 +20,7 @@ from bdf_studio.core.phonemes import (
     cantonese_jyutping_syllables,
     english_tokens,
     japanese_moras,
+    phonemes_for_text,
 )
 
 _RESOURCES_LOCK = threading.RLock()
@@ -778,18 +779,25 @@ def resolve_note_diffsinger_phonemes(
 ) -> tuple[list[str], bool]:
     """Resolve one OpenACE Note's lyrics/manual phonemes into voicebank DiffSinger tokens."""
     if note.phonemes:
-        lang = _effective_lang(note, track_language, diffsinger_language).split("-")[0]
-        resources.ensure_language_loaded(lang)
-        resolved: list[str] = []
-        all_found = True
-        for ph in note.phonemes:
-            sym = resources.normalize_symbol(ph.symbol, lang) or resources.normalize_symbol(ph.symbol, "")
-            if sym is None:
-                all_found = False
-                break
-            resolved.append(sym)
-        if all_found and resolved:
-            return resolved, False
+        auto_lang = _effective_lang(note, track_language, "")
+        try:
+            automatic = [token.symbol for token in phonemes_for_text(note.lyric, auto_lang)]
+        except PhonemeError:
+            automatic = []
+        current = [ph.symbol for ph in note.phonemes]
+        if not (automatic and current == automatic):
+            lang = _effective_lang(note, track_language, diffsinger_language).split("-")[0]
+            resources.ensure_language_loaded(lang)
+            resolved: list[str] = []
+            all_found = True
+            for ph in note.phonemes:
+                sym = resources.normalize_symbol(ph.symbol, lang) or resources.normalize_symbol(ph.symbol, "")
+                if sym is None:
+                    all_found = False
+                    break
+                resolved.append(sym)
+            if all_found and resolved:
+                return resolved, False
 
     raw = str(note.lyric or "").strip()
     if not raw:
@@ -860,11 +868,24 @@ def build_diffsinger_note_sequence(
     ordered = sorted(notes, key=lambda n: (n.start_ticks, n.pitch, n.id))
     result: list[ResolvedNotePhonemes] = []
     last_vowel: str | None = None
+    prev_auto_vowel: str | None = None
     for idx, note in enumerate(ordered):
         start_ms = float(project.ticks_to_seconds(note.start_ticks) * 1000.0)
         end_ms = float(project.ticks_to_seconds(note.end_ticks) * 1000.0)
         raw = str(note.lyric or "").strip()
-        if raw in {"-", "+"} and not note.phonemes:
+        note_unlocked = not any(bool(getattr(p, "locked", False)) for p in (note.phonemes or []))
+        is_auto_continuation = (
+            raw in {"-", "+"}
+            and (
+                not note.phonemes
+                or (
+                    note_unlocked
+                    and prev_auto_vowel is not None
+                    and [ph.symbol for ph in note.phonemes] == [prev_auto_vowel]
+                )
+            )
+        )
+        if is_auto_continuation:
             if last_vowel is None:
                 raise PhonemeError(f"melisma continuation '{raw}' cannot appear before a sung lyric note")
             result.append(
@@ -895,6 +916,15 @@ def build_diffsinger_note_sequence(
             for p, v in zip(phones, is_v, strict=False):
                 if v and p not in {"SP", "AP"}:
                     last_vowel = p
+            auto_vowels = [ph.symbol for ph in (note.phonemes or []) if getattr(ph, "is_vowel", False)]
+            if not auto_vowels:
+                try:
+                    auto_lang = _effective_lang(note, track_language, "")
+                    auto_vowels = [tok.symbol for tok in phonemes_for_text(note.lyric, auto_lang) if tok.is_vowel]
+                except PhonemeError:
+                    auto_vowels = []
+            if auto_vowels:
+                prev_auto_vowel = auto_vowels[-1]
         manual_durs: list[float] | None = None
         manual_first_onset: float | None = None
         manual_locked = False
