@@ -147,6 +147,10 @@
   .transport-bar.is-frameless-desktop .desktop-window-title {
     max-width: 106px;
   }
+  .transport-bar.is-frameless-desktop .desktop-window-drag-fill {
+    min-width: 8px;
+    flex: 1 1 8px;
+  }
 }
 
 @media (max-width: 1120px) {

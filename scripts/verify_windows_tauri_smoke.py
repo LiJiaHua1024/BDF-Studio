@@ -361,6 +361,65 @@ def run_smoke(
             )
             assert not overflow_issues, f"UI button/chip text overflow detected in zh-CN: {overflow_issues}"
 
+            topbar_invariants = page.evaluate(
+                """() => {
+                  const isVisible = el => {
+                    const st = getComputedStyle(el)
+                    if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false
+                    const r = el.getBoundingClientRect()
+                    return r.width >= 2 && r.height >= 2
+                  }
+                  const emptyButtons = []
+                  for (const btn of document.querySelectorAll('header.transport-bar button')) {
+                    if (!isVisible(btn)) continue
+                    if (btn.classList.contains('save-state')) {
+                      const dot = btn.querySelector('.save-dot')
+                      if (dot && isVisible(dot)) continue
+                    }
+                    const text = (btn.innerText || btn.textContent || '').trim()
+                    const visibleSvg = Array.from(btn.querySelectorAll('svg')).some(svg => {
+                      const st = getComputedStyle(svg)
+                      if (st.display === 'none' || st.visibility === 'hidden') return false
+                      const r = svg.getBoundingClientRect()
+                      return r.width >= 6 && r.height >= 6
+                    })
+                    if (!text && !visibleSvg) {
+                      emptyButtons.push({ cls: btn.className, aria: btn.getAttribute('aria-label') || '' })
+                    }
+                  }
+                  const controls = Array.from(
+                    document.querySelectorAll(
+                      'header.transport-bar button, header.transport-bar input, header.transport-bar .position-readout, header.transport-bar .desktop-window-brand'
+                    )
+                  ).filter(isVisible)
+                  const overlaps = []
+                  for (let i = 0; i < controls.length; i += 1) {
+                    const a = controls[i]
+                    const ra = a.getBoundingClientRect()
+                    for (let j = i + 1; j < controls.length; j += 1) {
+                      const b = controls[j]
+                      if (a.contains(b) || b.contains(a)) continue
+                      const rb = b.getBoundingClientRect()
+                      if (ra.left < rb.right - 1 && ra.right > rb.left + 1 && ra.top < rb.bottom - 1 && ra.bottom > rb.top + 1) {
+                        overlaps.push({
+                          a: a.className || a.tagName,
+                          aRect: [Math.round(ra.left), Math.round(ra.right)],
+                          b: b.className || b.tagName,
+                          bRect: [Math.round(rb.left), Math.round(rb.right)],
+                        })
+                      }
+                    }
+                  }
+                  return { emptyButtons, overlaps }
+                }"""
+            )
+            assert not topbar_invariants["emptyButtons"], (
+                f"Empty visible top-bar button(s) detected: {topbar_invariants['emptyButtons']}"
+            )
+            assert not topbar_invariants["overlaps"], (
+                f"Overlapping top-bar control(s) detected: {topbar_invariants['overlaps']}"
+            )
+
             if screenshot_dir is not None:
                 page.screenshot(path=str(screenshot_dir / "win_setup_drawer_zh.png"))
                 page.evaluate(
