@@ -557,9 +557,8 @@ export default function GeneralMidiEditor(props: Props) {
   useEffect(() => {
     if (!clip) return
     const visibleIds = new Set(notes.filter(note => note.start_ticks < clip.duration_ticks && pitchVisibleWhenFolded(note.pitch)).map(note => note.id))
-    const knownIds = new Set(notes.map(note => note.id))
     setSelectedNoteIds(current => {
-      const next = current.filter(id => visibleIds.has(id) || !knownIds.has(id))
+      const next = current.filter(id => visibleIds.has(id))
       return next.length === current.length ? current : next
     })
   }, [clip?.id, notes, scaleFoldActive, foldedPitchClasses])
@@ -1782,7 +1781,7 @@ export default function GeneralMidiEditor(props: Props) {
     const controlLaneIndex = laneIndexForY(y, rect.height)
     if (controlLaneIndex < 0) {
       const noteAreaBottom = rect.height - controllerAreaHeight()
-      if (tool === 'select' && y >= RULER_HEIGHT && y < noteAreaBottom) {
+      if (tool === 'select' && y >= RULER_HEIGHT && y < noteAreaBottom && !event.shiftKey && !event.ctrlKey && !event.metaKey && !hitNote(x, y, rect.height)) {
         const cell = musicalStep ?? snapStep
         const start = Math.max(0, Math.min(clip.duration_ticks - 1, snapTicksToStep(localTickForX(x), musicalStep)))
         const duration = Math.max(1, Math.min(Math.max(1, Math.floor(cell / 2)), clip.duration_ticks - start))
@@ -1927,7 +1926,7 @@ export default function GeneralMidiEditor(props: Props) {
     }
     canvas.addEventListener('wheel', onWheel, { passive: false })
     return () => canvas.removeEventListener('wheel', onWheel)
-  }, [props.timeline, ppq, scaleFoldActive, scaleRoot, scaleType, scaleMode])
+  }, [props.timeline, ppq, scaleFoldActive, scaleRoot, scaleType, scaleMode, controlLanes, foldedPitchClasses, props.project])
 
   function duplicateClip() {
     if (!clip) return

@@ -968,13 +968,23 @@ export default function SubWindowApp(props: Props) {
             style={{ marginLeft: 6 }}
             onClick={() => {
               const remoteSnapshot = crossWindowConflict.remote
+              const current = projectRef.current
+              const base = serverBaseProjectRef.current
               recordServerSnapshot(remoteSnapshot)
               crossWindowConflictRef.current = null
               setCrossWindowConflict(null)
-              const current = projectRef.current
               if (current) {
+                const nextProject = base && base.id === current.id
+                  ? mergeCrossWindowProjects(base, current, remoteSnapshot).merged
+                  : clone(current)
+                nextProject.updated_at = Math.max(
+                  Number(current.updated_at || 0),
+                  Number(remoteSnapshot.updated_at || 0),
+                  Date.now() / 1000,
+                )
+                setProjectRef(nextProject)
                 localDirtySeqRef.current += 1
-                persistProject(current)
+                persistProject(nextProject)
               }
             }}
           >

@@ -2169,7 +2169,11 @@ def _import_ustx_project_from_source(source_path: Path) -> tuple[Project, Path |
         package_dir = UPLOADS / "ustx_packages" / f"pkg_{new_id('ustx')}"
         resolved_source = _extract_ustx_package_source(source_path, package_dir)
     try:
-        return import_ustx(resolved_source), package_dir
+        return import_ustx(
+            resolved_source,
+            allowed_wave_root=package_dir,
+            allow_external_waves=(package_dir is None),
+        ), package_dir
     except Exception:
         if package_dir is not None:
             shutil.rmtree(package_dir, ignore_errors=True)
@@ -2180,12 +2184,18 @@ def _import_ustx_project_from_source(source_path: Path) -> tuple[Project, Path |
 async def desktop_import_project(payload: DesktopProjectImportRequest, request: Request) -> dict[str, Any]:
     _desktop_file_manager(request)
     kind = payload.kind.strip().lower()
+    lower_path = payload.path.strip().lower()
     suffix = Path(payload.path).suffix.lower()
     package_dir: Path | None = None
     try:
         if kind == "audio":
             source = validate_readable_file(payload.path, PROJECT_AUDIO_IMPORT_SUFFIXES, label="audio import")
             project = await asyncio.to_thread(project_from_audio, source, source.stem)
+        elif kind in {"bdfproj", "openace", "openace_json"} or lower_path.endswith((".bdfproj", ".openace", ".openace.json")):
+            source = validate_readable_file(payload.path, {".bdfproj", ".openace", ".json"}, label="BDF Studio project import")
+            project = Project.load(source)
+            if store.path_for(project.id).exists():
+                project.id = new_id("proj")
         elif kind in {"midi", "mid"} or suffix in {".mid", ".midi"}:
             source = validate_readable_file(payload.path, {".mid", ".midi"}, label="MIDI import")
             project = _import_midi_safe(source, title=source.stem, general_midi=payload.general_midi)
@@ -6029,15 +6039,35 @@ def bounce_in_place_endpoint(project_id: str, track_id: str, request: BounceInPl
     }
 
 
+def _ensure_tracks_unfrozen_before_audio_edit(tracks: list[Track]) -> None:
+    for track in tracks:
+        if track.frozen is not None:
+            raise FrozenTrackLockError(f"track '{track.name}' is frozen; unfreeze it before editing notes, clips, or effects")
+
+
+def _cleanup_generated_audio_outputs(paths: list[Path], preserve_paths: set[str] | None = None) -> None:
+    preserved = preserve_paths or set()
+    for path in paths:
+        if str(path) not in preserved:
+            path.unlink(missing_ok=True)
+
+
 @app.post("/api/projects/{project_id}/clips/consolidate")
 def consolidate_project_clip_selection(project_id: str, request: ConsolidateClipsRequest):
     project = get_project(project_id)
+    selected_ids = set(request.clip_ids)
+    affected_tracks = [track for track in project.tracks if any(clip.id in selected_ids for clip in track.clips)]
+    _ensure_tracks_unfrozen_before_audio_edit(affected_tracks)
     try:
         results = consolidate_project_clips(project, request.clip_ids, UPLOADS)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    validate_project_editing_invariants(project)
-    store.save(project)
+    try:
+        validate_project_editing_invariants(project)
+        store.save(project)
+    except Exception:
+        _cleanup_generated_audio_outputs([output for _track, _clip, output in results])
+        raise
     publish_project(project)
     return _consolidation_payload(project, results)
 
@@ -6049,12 +6079,17 @@ def consolidate_clips(project_id: str, track_id: str, request: ConsolidateClipsR
         track = project.track(track_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+    _ensure_tracks_unfrozen_before_audio_edit([track])
     try:
         consolidated, output = consolidate_track_clips(project, track, request.clip_ids, UPLOADS)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    validate_project_editing_invariants(project)
-    store.save(project)
+    try:
+        validate_project_editing_invariants(project)
+        store.save(project)
+    except Exception:
+        _cleanup_generated_audio_outputs([output])
+        raise
     publish_project(project)
     result_track = project.track(track_id)
     return _consolidation_payload(project, [(result_track, consolidated, output)])
@@ -6070,6 +6105,8 @@ def process_clip(project_id: str, track_id: str, clip_id: str, request: AudioCli
     clip = next((item for item in track.clips if item.id == clip_id), None)
     if clip is None:
         raise HTTPException(404, f"audio clip not found: {clip_id}")
+    _ensure_tracks_unfrozen_before_audio_edit([track])
+    original_path = clip.path
     try:
         updated, output, analyzed_bpm = process_audio_clip(
             project,
@@ -6082,8 +6119,13 @@ def process_clip(project_id: str, track_id: str, clip_id: str, request: AudioCli
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    validate_project_editing_invariants(project)
-    store.save(project)
+    try:
+        validate_project_editing_invariants(project)
+        store.save(project)
+    except Exception:
+        if output is not None:
+            _cleanup_generated_audio_outputs([output], preserve_paths={original_path})
+        raise
     publish_project(project)
     media = None
     if output is not None:
@@ -6108,6 +6150,8 @@ def warp_clip(project_id: str, track_id: str, clip_id: str, request: AudioClipWa
     clip = next((item for item in track.clips if item.id == clip_id), None)
     if clip is None:
         raise HTTPException(404, f"audio clip not found: {clip_id}")
+    _ensure_tracks_unfrozen_before_audio_edit([track])
+    original_path = clip.path
     output = None
     try:
         if request.reset:
@@ -6128,8 +6172,13 @@ def warp_clip(project_id: str, track_id: str, clip_id: str, request: AudioClipWa
             raise ValueError("warp request requires enabled, markers, mode, set_clip_start, slide, reset, or sync_project")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    validate_project_editing_invariants(project)
-    store.save(project)
+    try:
+        validate_project_editing_invariants(project)
+        store.save(project)
+    except Exception:
+        if output is not None:
+            _cleanup_generated_audio_outputs([output], preserve_paths={original_path})
+        raise
     publish_project(project)
     media = None
     if output is not None:
@@ -6404,7 +6453,11 @@ async def import_ustx_file(file: Annotated[UploadFile, File(...)]):
         if suffix.lower() == ".zip":
             package_dir = UPLOADS / "ustx_packages" / f"pkg_{new_id('ustx')}"
             source_path = _extract_ustx_package_source(tmp_path, package_dir)
-        project = import_ustx(source_path)
+        project = import_ustx(
+            source_path,
+            allowed_wave_root=package_dir,
+            allow_external_waves=False,
+        )
         store.save(project)
         publish_project(project)
         return project.model_dump(mode="json")
@@ -6513,30 +6566,33 @@ def _write_project_export(
         raise HTTPException(422, "export range must satisfy 0 <= start_ticks < end_ticks")
     if start_ticks is not None and fmt in {"mp4", "lrc", "ustx", "svp", "vpr", "abc"}:
         raise HTTPException(422, f"range export is currently supported for audio masters/stems plus MIDI/UFDATA score slices, not {fmt}")
-    if track_ids and start_ticks is None:
+    parsed_track_ids = [item.strip() for item in track_ids.split(",") if item.strip()] if track_ids is not None else None
+    if track_ids is not None and track_ids != "" and not parsed_track_ids:
+        raise HTTPException(422, "track_ids must specify at least one track id")
+    if parsed_track_ids and start_ticks is None:
         raise HTTPException(422, "track_ids requires a MIDI/UFDATA score export range")
-    if track_ids and fmt not in {"mid", "ufdata"}:
+    if parsed_track_ids and fmt not in {"mid", "ufdata"}:
         raise HTTPException(422, "track_ids is currently supported only for MIDI/UFDATA score-range export")
-    if fmt == "wav":
-        path = export_dir / f"{safe_title}.wav"
-        export_master_wav(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
-    elif fmt == "stems":
-        path = export_dir / f"{safe_title}_stems.zip"
-        export_stems_zip(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
-    elif fmt in {"mp3", "flac", "ogg"}:
-        path = export_dir / f"{safe_title}.{fmt}"
-        export_compressed_master(project, path, fmt, start_ticks=start_ticks, end_ticks=end_ticks)
-    elif fmt == "mp4":
-        # CLI/MCP karaoke export always renders the current master. REST must follow
-        # the same contract: reusing a same-title cached WAV here silently burns stale
-        # audio into videos after the project is edited.
-        with tempfile.TemporaryDirectory(prefix="openace_mp4_master_") as temporary:
-            wav = Path(temporary) / "master.wav"
-            export_master_wav(project, wav)
-            path = export_dir / f"{safe_title}.mp4"
-            export_lyrics_video(project, wav, path)
-    elif fmt == "video":
-        try:
+    try:
+        if fmt == "wav":
+            path = export_dir / f"{safe_title}.wav"
+            export_master_wav(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
+        elif fmt == "stems":
+            path = export_dir / f"{safe_title}_stems.zip"
+            export_stems_zip(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
+        elif fmt in {"mp3", "flac", "ogg"}:
+            path = export_dir / f"{safe_title}.{fmt}"
+            export_compressed_master(project, path, fmt, start_ticks=start_ticks, end_ticks=end_ticks)
+        elif fmt == "mp4":
+            # CLI/MCP karaoke export always renders the current master. REST must follow
+            # the same contract: reusing a same-title cached WAV here silently burns stale
+            # audio into videos after the project is edited.
+            with tempfile.TemporaryDirectory(prefix="openace_mp4_master_") as temporary:
+                wav = Path(temporary) / "master.wav"
+                export_master_wav(project, wav)
+                path = export_dir / f"{safe_title}.mp4"
+                export_lyrics_video(project, wav, path)
+        elif fmt == "video":
             settings = VideoExportSettings(
                 file_type=file_type,
                 video_codec=video_codec,
@@ -6551,30 +6607,27 @@ def _write_project_export(
             suffix = settings.file_type
             path = export_dir / f"{safe_title}_video.{suffix}"
             export_project_video(project, path, range_mode=range_mode, settings=settings, start_ticks=start_ticks, end_ticks=end_ticks)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-    elif fmt in mapping:
-        func, path = mapping[fmt]
-        export_project_value = project
-        if start_ticks is not None and fmt in {"mid", "ufdata"}:
-            selected_track_ids = [item.strip() for item in (track_ids or "").split(",") if item.strip()] if track_ids is not None else None
-            if selected_track_ids is not None:
-                known_ids = {track.id for track in project.tracks}
-                unknown = [track_id for track_id in selected_track_ids if track_id not in known_ids]
-                if unknown:
-                    raise HTTPException(422, f"unknown score export track ids: {', '.join(unknown)}")
-            export_project_value = slice_project_score_range(project, start_ticks, end_ticks, track_ids=selected_track_ids)
-        if fmt == "ufdata":
-            func(export_project_value, path, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
-        elif fmt == "abc":
-            try:
+        elif fmt in mapping:
+            func, path = mapping[fmt]
+            export_project_value = project
+            if start_ticks is not None and fmt in {"mid", "ufdata"}:
+                selected_track_ids = parsed_track_ids if parsed_track_ids else None
+                if selected_track_ids is not None:
+                    known_ids = {track.id for track in project.tracks}
+                    unknown = [track_id for track_id in selected_track_ids if track_id not in known_ids]
+                    if unknown:
+                        raise HTTPException(422, f"unknown score export track ids: {', '.join(unknown)}")
+                export_project_value = slice_project_score_range(project, start_ticks, end_ticks, track_ids=selected_track_ids)
+            if fmt == "ufdata":
+                func(export_project_value, path, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
+            else:
                 func(export_project_value, path)
-            except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
         else:
-            func(export_project_value, path)
-    else:
-        raise HTTPException(400, f"unsupported export format: {fmt}")
+            raise HTTPException(400, f"unsupported export format: {fmt}")
+    except HTTPException:
+        raise
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
     return path
 
 

@@ -4,7 +4,7 @@ import type { BuiltInEffectType, BusTrack, EffectInstance, FxChainPreset, FxLibr
 import { projectMasterVolume } from '../types'
 import LevelMeter from './LevelMeter'
 import LoudnessMeter from './LoudnessMeter'
-import { api } from '../api'
+import { api, whenAuthSessionReady } from '../api'
 import { tr, useI18n } from '../i18n'
 import { DawKnob, DawSelect, DawSlider } from './daw'
 import { isImeComposing } from '../shortcuts'
@@ -49,6 +49,7 @@ interface Props {
   onInputMonitorToggle?(trackId: string): void
   onPopOut?(): void
   onProjectAdopted?(project: Project, undoBase?: Project): void
+  onFlushSave?: () => Promise<boolean>
   isSubWindow?: boolean
   layoutSyncKey?: string
 }
@@ -835,7 +836,7 @@ function ExternalPluginEffectControls(props: {
   )
 }
 
-function EffectsEditor(props: { project: Project; title: string; ownerKind: 'track' | 'bus' | 'master'; ownerId?: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; onProjectAdopted?(project: Project, undoBase?: Project): void; roomSection?: ReactNode; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
+function EffectsEditor(props: { project: Project; title: string; ownerKind: 'track' | 'bus' | 'master'; ownerId?: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; onFlushSave?: () => Promise<boolean>; onProjectAdopted?(project: Project, undoBase?: Project): void; roomSection?: ReactNode; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
   const { locale, t } = useI18n()
   const [focusedEqBands, setFocusedEqBands] = useState<Record<string, EqBandKey>>({})
   const [selectedFxIds, setSelectedFxIds] = useState<string[]>([])
@@ -861,6 +862,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
   useEffect(() => {
     if (!libraryOpen) return
     let cancelled = false
+    let events: EventSource | null = null
     setLibraryError('')
     const loadLibrary = () => {
       api.fxLibrary().then(library => {
@@ -870,11 +872,14 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
       })
     }
     loadLibrary()
-    const events = new EventSource('/api/events')
-    events.addEventListener('fx_library', loadLibrary)
+    void whenAuthSessionReady().then(() => {
+      if (cancelled) return
+      events = new EventSource('/api/events')
+      events.addEventListener('fx_library', loadLibrary)
+    })
     return () => {
       cancelled = true
-      events.close()
+      events?.close()
     }
   }, [libraryOpen])
   const blurLibraryFocus = () => {
@@ -889,7 +894,11 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
   const insertExternalPlugin = async (plugin: PluginDescriptor) => {
     if (!props.onProjectAdopted) throw new Error(t('Native plugin insertion is available in the main mixer window.'))
     const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
-    await api.saveProject(props.project)
+    if (props.onFlushSave) {
+      if (!(await props.onFlushSave())) throw new Error(t('Save failed; please retry saving before inserting a native plugin.'))
+    } else {
+      await api.saveProject(props.project)
+    }
     await api.addExternalPluginEffect(props.project.id, {
       path: plugin.path,
       plugin_name: plugin.plugin_name || '',
@@ -2344,6 +2353,7 @@ export default function MixerPanel(props: Props) {
           onChange={changeFxEffects}
           onClose={() => setFxTarget(null)}
           onProjectAdopted={props.onProjectAdopted}
+          onFlushSave={props.onFlushSave}
           roomSection={embeddedRoomNode}
           getCompressorMeter={props.getCompressorMeter}
           getLimiterMeter={props.getLimiterMeter}

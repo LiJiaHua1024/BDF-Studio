@@ -17,6 +17,8 @@ use tauri_plugin_opener::OpenerExt;
 use std::os::windows::io::AsRawHandle;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
+#[cfg(not(target_os = "windows"))]
+use std::os::unix::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -389,11 +391,62 @@ fn kill_child_process(shared: &SharedState) {
                 .stderr(Stdio::null())
                 .creation_flags(CREATE_NO_WINDOW);
             let _ = tk.status();
+            let _ = child.kill();
+            let _ = child.wait();
         }
         #[cfg(not(target_os = "windows"))]
-        let _ = pid;
-        let _ = child.kill();
-        let _ = child.wait();
+        {
+            let pgid_target = format!("-{pid}");
+            let _ = Command::new("kill")
+                .args(["-TERM", &pgid_target])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let _ = Command::new("kill")
+                .args(["-TERM", &pid.to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let deadline = Instant::now() + Duration::from_millis(1500);
+            let mut exited = false;
+            while Instant::now() < deadline {
+                if let Ok(Some(_)) = child.try_wait() {
+                    exited = true;
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            if !exited {
+                let _ = Command::new("kill")
+                    .args(["-KILL", &pgid_target])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
+fn stream_child_pipe<R: Read>(pipe: R, shared: Arc<SharedState>, log_file: PathBuf) {
+    let mut reader = BufReader::new(pipe);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&buf)
+                    .trim_end_matches(['\r', '\n'])
+                    .to_string();
+                push_log(&shared, line, Some(&log_file));
+            }
+            Err(_) => break,
+        }
     }
 }
 
@@ -570,6 +623,8 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
 
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
+        #[cfg(not(target_os = "windows"))]
+        cmd.process_group(0);
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -601,18 +656,14 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
             let s_clone = Arc::clone(&shared);
             let log_clone = log_file.clone();
             thread::spawn(move || {
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    push_log(&s_clone, line, Some(&log_clone));
-                }
+                stream_child_pipe(stdout, s_clone, log_clone);
             });
         }
         if let Some(stderr) = child.stderr.take() {
             let s_clone = Arc::clone(&shared);
             let log_clone = log_file.clone();
             thread::spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    push_log(&s_clone, line, Some(&log_clone));
-                }
+                stream_child_pipe(stderr, s_clone, log_clone);
             });
         }
 

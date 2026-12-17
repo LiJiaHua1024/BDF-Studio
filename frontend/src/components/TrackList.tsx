@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AudioWaveform, Heart, Info, Layers, Menu, Mic, MoreHorizontal, Music2, Plus, SlidersVertical, Snowflake, Sparkles, Volume2, VolumeX, X } from 'lucide-react'
-import { api } from '../api'
+import { api, whenAuthSessionReady } from '../api'
 import { useI18n } from '../i18n'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
@@ -78,10 +78,20 @@ function uid(prefix: string) {
   return `${prefix}_${crypto.randomUUID().slice(0, 12)}`
 }
 
-function cloneTrackModel(track: Track, copiedName = false): Track {
+function cloneTrackModel(track: Track, copiedName = false, validBusIds?: Set<string>): Track {
   const copy = JSON.parse(JSON.stringify(track)) as Track
   copy.id = uid('track')
   if (copiedName) copy.name = `${track.name} copy`
+  if (validBusIds) {
+    if (copy.output_target && copy.output_target !== 'master' && !validBusIds.has(copy.output_target)) {
+      copy.output_target = 'master'
+    }
+    if (Array.isArray(copy.sends)) {
+      copy.sends = copy.sends
+        .filter(send => validBusIds.has(send.target_bus_id))
+        .map(send => ({ ...send, id: uid('send') }))
+    }
+  }
   const copiedFreezeClipId = copy.frozen?.audio_clip_id || null
   const vocalClipIdMap = new Map<string, string>()
   if (copy.vocal_clips) {
@@ -277,15 +287,19 @@ function TrackList(props: Props) {
   useEffect(() => {
     if (!voiceLibraryOpen) return
     let cancelled = false
+    let events: EventSource | null = null
     const refresh = () => {
       api.voiceLibrary()
         .then(payload => { if (!cancelled) { setVoices(payload.voices); setVoiceLibraryState(payload); setVoiceLibraryError('') } })
         .catch(error => { if (!cancelled) setVoiceLibraryError(error?.message || String(error)) })
     }
     refresh()
-    const events = new EventSource('/api/events')
-    events.addEventListener('voice_library', refresh)
-    return () => { cancelled = true; events.close() }
+    void whenAuthSessionReady().then(() => {
+      if (cancelled) return
+      events = new EventSource('/api/events')
+      events.addEventListener('voice_library', refresh)
+    })
+    return () => { cancelled = true; events?.close() }
   }, [voiceLibraryOpen])
 
   function voiceDropPayload(event: React.DragEvent): VoiceProfile | null {
@@ -447,7 +461,8 @@ function TrackList(props: Props) {
     props.updateProject(project => {
       const index = project.tracks.findIndex(track => track.id === targetTrackId)
       if (index < 0) return
-      const pasted = trackClipboardRef.current.map(track => cloneTrackModel(track, false))
+      const validBusIds = new Set((project.buses || []).map(bus => bus.id))
+      const pasted = trackClipboardRef.current.map(track => cloneTrackModel(track, false, validBusIds))
       pastedIds.push(...pasted.map(track => track.id))
       project.tracks.splice(index + 1, 0, ...pasted)
     }, false)
@@ -465,7 +480,8 @@ function TrackList(props: Props) {
     props.updateProject(project => {
       const sourceTracks = project.tracks.filter(track => ordered.includes(track.id))
       if (!sourceTracks.length) return
-      const copies = sourceTracks.map(track => cloneTrackModel(track, true))
+      const validBusIds = new Set((project.buses || []).map(bus => bus.id))
+      const copies = sourceTracks.map(track => cloneTrackModel(track, true, validBusIds))
       duplicatedIds.push(...copies.map(track => track.id))
       const lastIndex = Math.max(...sourceTracks.map(source => project.tracks.findIndex(track => track.id === source.id)))
       project.tracks.splice(lastIndex + 1, 0, ...copies)

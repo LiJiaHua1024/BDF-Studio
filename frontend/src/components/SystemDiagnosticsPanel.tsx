@@ -88,6 +88,8 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const pollTimersRef = useRef<number[]>([])
   const dsPollTimerRef = useRef<number | null>(null)
   const dsPollGenRef = useRef(0)
+  const sfPollTimerRef = useRef<number | null>(null)
+  const sfPollGenRef = useRef(0)
   const prevInstallStatusRef = useRef<string | undefined>(undefined)
   const updateCheckGenerationRef = useRef(0)
   const updateCheckActiveRef = useRef(true)
@@ -122,42 +124,69 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
         window.clearInterval(dsPollTimerRef.current)
         dsPollTimerRef.current = null
       }
+      sfPollGenRef.current += 1
+      if (sfPollTimerRef.current !== null) {
+        window.clearInterval(sfPollTimerRef.current)
+        sfPollTimerRef.current = null
+      }
       for (const id of pollTimersRef.current) window.clearInterval(id)
       pollTimersRef.current = []
     }
   }, [])
 
   const handleInstallSoundFont = async (itemId: string) => {
+    if (sfPollTimerRef.current !== null) {
+      window.clearInterval(sfPollTimerRef.current)
+      sfPollTimerRef.current = null
+    }
+    const pollGen = ++sfPollGenRef.current
     setSfBusy(itemId)
     setSfError('')
     try {
       await api.installSystemSoundFont({ item_id: itemId, wait: false })
-      if (!mountedRef.current) return
+      if (!mountedRef.current || sfPollGenRef.current !== pollGen) return
+      let graceTicks = 0
+      let pollInFlight = false
+      const stopPolling = () => {
+        if (sfPollTimerRef.current !== null) {
+          window.clearInterval(sfPollTimerRef.current)
+          sfPollTimerRef.current = null
+        }
+      }
       const poll = window.setInterval(() => {
-        if (!mountedRef.current) {
-          window.clearInterval(poll)
+        if (!mountedRef.current || sfPollGenRef.current !== pollGen) {
+          stopPolling()
           return
         }
+        if (pollInFlight) return
+        pollInFlight = true
         api.listSystemSoundFonts().then(info => {
-          if (!mountedRef.current) return
+          pollInFlight = false
+          if (!mountedRef.current || sfPollGenRef.current !== pollGen) return
           setSoundfontsInfo(info)
           const entry = info.catalog?.find(item => item.id === itemId)
-          const running = entry?.job?.state === 'downloading' || entry?.job?.state === 'verifying' || entry?.job?.state === 'installing'
+          const state = entry?.job?.state
+          const running = state === 'downloading' || state === 'verifying' || state === 'installing' || state === 'queued'
+          if (!running && !entry?.installed && state !== 'error' && graceTicks < 2) {
+            graceTicks += 1
+            return
+          }
           if (!running) {
-            window.clearInterval(poll)
+            stopPolling()
             setSfBusy('')
             if (entry?.job?.error) setSfError(entry.job.error)
           }
         }).catch(err => {
-          if (!mountedRef.current) return
-          window.clearInterval(poll)
+          pollInFlight = false
+          if (!mountedRef.current || sfPollGenRef.current !== pollGen) return
+          stopPolling()
           setSfBusy('')
           setSfError(err instanceof Error ? err.message : String(err))
         })
       }, 900)
-      pollTimersRef.current.push(poll)
+      sfPollTimerRef.current = poll
     } catch (err) {
-      if (mountedRef.current) {
+      if (mountedRef.current && sfPollGenRef.current === pollGen) {
         setSfError(err instanceof Error ? err.message : String(err))
         setSfBusy('')
       }

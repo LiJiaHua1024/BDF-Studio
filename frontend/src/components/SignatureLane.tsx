@@ -296,19 +296,21 @@ export default function SignatureLane(props: Props) {
       if ((hoveringOtherPanel || hoveringArrangementBodyRef.current) && !focusedInsideLane) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
-      if (selectedBar === null) return
-      const marker = normalizedSignatureMap(props.project).find(point => point.bar === selectedBar)
-      if (!marker) return
       const fixedPasteChord = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v'
-      if (matchesShortcut(event, 'arrangement.copy') && !hasActiveTextSelection()) {
-        clipboardRef.current = { numerator: marker.numerator, denominator: marker.denominator }
-        event.preventDefault()
-        event.stopImmediatePropagation()
-      } else if (fixedPasteChord && clipboardRef.current) {
+      if (fixedPasteChord && clipboardRef.current) {
         const bar = Math.max(1, barForTick(props.project, props.playheadTicks))
         const clip = clipboardRef.current
         props.updateProject(project => writeMarker(project, null, { bar, ...clip }), false)
         setSelectedBar(bar)
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        return
+      }
+      if (selectedBar === null) return
+      const marker = normalizedSignatureMap(props.project).find(point => point.bar === selectedBar)
+      if (!marker) return
+      if (matchesShortcut(event, 'arrangement.copy') && !hasActiveTextSelection()) {
+        clipboardRef.current = { numerator: marker.numerator, denominator: marker.denominator }
         event.preventDefault()
         event.stopImmediatePropagation()
       } else if (matchesShortcut(event, 'arrangement.delete') && selectedBar > 0) {

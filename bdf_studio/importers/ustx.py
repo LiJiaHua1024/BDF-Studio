@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 import yaml
@@ -213,17 +214,44 @@ def _import_curves(raw_curves, part_position: int) -> dict[str, list[EnvelopePoi
     }
 
 
-def _resolve_wave_path(ustx_path: Path, relative_path: object) -> str:
+def _resolve_wave_path(
+    ustx_path: Path,
+    relative_path: object,
+    *,
+    allowed_root: Path | None = None,
+    allow_external: bool = True,
+) -> str:
     value = str(relative_path or "").replace("\\", "/")
     if not value:
         return ""
-    source = Path(value)
-    if not source.is_absolute():
-        source = (ustx_path.parent / source).resolve()
+    raw_path = Path(value)
+    is_abs_or_drive = raw_path.is_absolute() or value.startswith(("/", "\\")) or bool(re.match(r"^[A-Za-z]:", value))
+    if is_abs_or_drive:
+        if not allow_external:
+            raise RuntimeError(f"USTX wave part path must be relative, not absolute: {value}")
+        source = raw_path.resolve()
+    else:
+        if not allow_external and ".." in raw_path.parts:
+            raise RuntimeError(f"USTX wave part path cannot traverse outside project directory: {value}")
+        source = (ustx_path.parent / raw_path).resolve()
+    if allowed_root is not None:
+        root_resolved = allowed_root.resolve()
+        if not source.is_relative_to(root_resolved):
+            raise RuntimeError(f"USTX wave part path escapes allowed package root: {value}")
+    elif not allow_external:
+        base_resolved = ustx_path.parent.resolve()
+        if not source.is_relative_to(base_resolved):
+            raise RuntimeError(f"USTX wave part path escapes project directory: {value}")
     return str(source)
 
 
-def import_ustx(path: Path, title: str | None = None) -> Project:
+def import_ustx(
+    path: Path,
+    title: str | None = None,
+    *,
+    allowed_wave_root: Path | None = None,
+    allow_external_waves: bool = True,
+) -> Project:
     """Import a real OpenUtau 0.10 USTX project into OpenACE timeline semantics."""
     path = Path(path)
     try:
@@ -346,7 +374,12 @@ def import_ustx(path: Path, title: str | None = None) -> Project:
             file_end_ticks = project.seconds_to_ticks_float(file_start_seconds + file_seconds)
             full_ticks = int(round(file_end_ticks - file_start_ticks))
             duration = max(1, full_ticks - skip - trim)
-            source = _resolve_wave_path(path, part.get("relative_path"))
+            source = _resolve_wave_path(
+                path,
+                part.get("relative_path"),
+                allowed_root=allowed_wave_root,
+                allow_external=allow_external_waves,
+            )
             if not source:
                 raise RuntimeError(f"USTX wave part {part.get('name') or '<unnamed>'} has no audio source path")
             imported_clip = AudioClip(

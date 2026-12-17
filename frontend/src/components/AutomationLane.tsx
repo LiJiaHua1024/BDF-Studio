@@ -154,7 +154,16 @@ function AutomationLane(props: Props) {
   const snapGrid = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
   const musicalSnapStep = gridStepTicks(props.timeline, ppq, true)
   const snapMusicalTicks = (ticks: number) => snapTicksToStep(ticks, musicalSnapStep)
-  const isDiffSingerTrack = Boolean(props.track && (props.track.vocal_engine === 'diffsinger' || (props.track.vocal_engine !== 'soulx' && Boolean(props.track.diffsinger_voicebank_id))))
+  const trackLanguage = (props.track?.diffsinger_language || props.track?.language || '').trim().toLowerCase()
+  const isDiffSingerTrack = Boolean(
+    props.track && (
+      props.track.vocal_engine === 'diffsinger'
+      || (
+        props.track.vocal_engine !== 'soulx'
+        && (Boolean(props.track.diffsinger_voicebank_id) || ['ja', 'jp', 'japanese'].includes(trackLanguage))
+      )
+    ),
+  )
 
   const xForTick = useCallback((ticks: number) => KEY_WIDTH + ((ticks - scrollTicksRef.current) / ppq) * props.timeline.pxPerBeat, [props.timeline.pxPerBeat, ppq])
   const tickForX = useCallback((x: number) => Math.max(0, Math.round(scrollTicksRef.current + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq)), [props.timeline.pxPerBeat, ppq])
@@ -1064,14 +1073,26 @@ function AutomationLane(props: Props) {
     return () => window.removeEventListener('paste', onPaste, true)
   })
 
-  function onWheel(event: React.WheelEvent) {
+  const wheelHandlerRef = useRef<(event: WheelEvent) => void>(() => {})
+  wheelHandlerRef.current = (event: WheelEvent) => {
+    event.preventDefault()
+    const canvas = canvasRef.current
+    if (!canvas) return
     if (event.ctrlKey || event.metaKey) {
-      const rect = event.currentTarget.getBoundingClientRect()
+      const rect = canvas.getBoundingClientRect()
       props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, KEY_WIDTH, event.deltaY > 0 ? 0.9 : 1.1, props.project.ppq))
     } else {
       props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'automation' })
     }
   }
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const listener = (event: WheelEvent) => wheelHandlerRef.current(event)
+    canvas.addEventListener('wheel', listener, { passive: false })
+    return () => canvas.removeEventListener('wheel', listener)
+  }, [])
   function applyGlobalOffset(nextPct: number) {
     const rounded = Math.round(nextPct)
     const deltaPct = rounded - prevGlobalPctRef.current
@@ -1107,7 +1128,7 @@ function AutomationLane(props: Props) {
   return (
     <section className="automation-panel v2-automation-panel" onPointerEnter={() => { automationHoverRef.current = true }} onPointerLeave={() => { automationHoverRef.current = false }}>
       <div className="automation-canvas-wrap">
-        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onWheel={onWheel} onContextMenu={e => e.preventDefault()} />
+        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onContextMenu={e => e.preventDefault()} />
         {tab !== 'breath' && (
           <div
             className="v2-auto-left-gutter"

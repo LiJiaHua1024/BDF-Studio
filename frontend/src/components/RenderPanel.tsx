@@ -1,10 +1,10 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, type MouseEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, FolderOpen, Pin, Plus, X } from 'lucide-react'
 import { copyTextToClipboard } from '../clipboard'
 import SoundPool from './SoundPool'
 import SpeechStoryboard, { type SpeechVoiceOption } from './SpeechStoryboard'
 import type { SpeechStoryboardRowPayload } from '../api'
-import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
+import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl, whenAuthSessionReady } from '../api'
 import { tStatus, useI18n } from '../i18n'
 import { barForTick, bpmAt, secondsToTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import type { ArrangementScoreSelection, BootstrapInstallState, DesktopExportResult, DesktopLocalFile, DiffSingerVoicebank, DiffSingerVocoder, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
@@ -300,6 +300,8 @@ function RenderPanel(props: Props) {
   }, [])
 
   useEffect(() => {
+    let disposed = false
+    let events: EventSource | null = null
     const refresh = () => {
       api.listVoices().then(setVoices).catch(() => {})
       api.listDiffSingerVoicebanks?.().then(setDsVoicebanks).catch(() => {})
@@ -314,13 +316,19 @@ function RenderPanel(props: Props) {
       api.listSamples().then(setSamples).catch(() => {})
     }
     refresh()
-    const events = new EventSource('/api/events')
-    events.addEventListener('voice_library', refresh)
-    events.addEventListener('diffsinger_library', refresh)
-    events.addEventListener('instrument_library', refresh)
-    events.addEventListener('media_library', refresh)
-    events.addEventListener('sample_library', refresh)
-  return () => events.close()
+    void whenAuthSessionReady().then(() => {
+      if (disposed) return
+      events = new EventSource('/api/events')
+      events.addEventListener('voice_library', refresh)
+      events.addEventListener('diffsinger_library', refresh)
+      events.addEventListener('instrument_library', refresh)
+      events.addEventListener('media_library', refresh)
+      events.addEventListener('sample_library', refresh)
+    })
+    return () => {
+      disposed = true
+      events?.close()
+    }
   }, [])
 
   const instrumentOptions = instrumentCatalog?.instruments?.length ? instrumentCatalog.instruments : [{ name: 'violin', category: 'Strings' }]
@@ -393,15 +401,16 @@ function RenderPanel(props: Props) {
     }
     const targetProject = props.project
     const targetTrackId = props.track.id
-    void run('vocal', async () => {
-      if (props.onFlushSave) {
-        const ok = await props.onFlushSave()
-        if (!ok) throw new Error(t('Please save the project before rendering.'))
-      } else {
-        await api.saveProject(targetProject)
-      }
-      return api.renderVocal(targetProject.id, targetTrackId)
-    })
+    void run('vocal', () => api.renderVocal(targetProject.id, targetTrackId))
+  }
+
+  async function flushOrSaveProject(targetProject: Project, errorMessage: string) {
+    if (props.onFlushSave) {
+      const ok = await props.onFlushSave()
+      if (!ok) throw new Error(errorMessage)
+      return
+    }
+    await api.saveProject(targetProject)
   }
 
   async function applyVocalPolishChain() {
@@ -413,7 +422,7 @@ function RenderPanel(props: Props) {
     setPolishNotice('')
     setError('')
     try {
-      await api.saveProject(targetProject)
+      await flushOrSaveProject(targetProject, t('Please save the project before applying effects.'))
       const result = await api.applyFxChain(targetProjectId, 'openace_vocal_polish', targetTrackId)
       if (!mountedRef.current) return
       const returnedTrack = result?.project?.tracks?.find(item => item.id === targetTrackId)
@@ -444,26 +453,42 @@ function RenderPanel(props: Props) {
     if (!props.track) return
     const targetProject = props.project
     const targetTrackId = props.track.id
-    void run('instrument', async () => {
-      if (props.onFlushSave) {
-        const ok = await props.onFlushSave()
-        if (!ok) throw new Error(t('Please save the project before rendering.'))
-      } else {
-        await api.saveProject(targetProject)
-      }
-      return api.renderInstrument(targetProject.id, targetTrackId)
-    })
+    void run('instrument', () => api.renderInstrument(targetProject.id, targetTrackId))
   }
 
   async function run(name: string, fn: () => Promise<RenderJob>) {
     setBusy(name); setError('')
     try {
+      await flushOrSaveProject(props.project, t('Please save the project before rendering.'))
       props.onJobCreated(await fn())
     } catch (e: any) {
       setError(readableError(e))
     } finally {
       setBusy(null)
     }
+  }
+
+  function handleExportLinkClick(event: MouseEvent<HTMLAnchorElement>, href: string) {
+    if (!props.onFlushSave || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    void (async () => {
+      try {
+        const ok = await props.onFlushSave?.()
+        if (!ok) {
+          if (mountedRef.current) setError(t('Please save the project before exporting.'))
+          return
+        }
+        if (mountedRef.current) setError('')
+        const anchor = document.createElement('a')
+        anchor.href = href
+        anchor.style.display = 'none'
+        document.body.appendChild(anchor)
+        anchor.click()
+        anchor.remove()
+      } catch (e: any) {
+        if (mountedRef.current) setError(readableError(e))
+      }
+    })()
   }
 
 
@@ -1449,11 +1474,21 @@ function RenderPanel(props: Props) {
 
   async function convertCorrectedClipToMidi(clipId: string) {
     if (!props.track) return
-    const targetProjectId = props.project.id
+    const targetProject = props.project
+    const targetProjectId = targetProject.id
     const targetTrackId = props.track.id
     setBusy('corrected-vocal-midi')
     setLyricsError('')
     setLyricsNotice('')
+    try {
+      await flushOrSaveProject(targetProject, t('Please save the project before converting.'))
+    } catch (error: any) {
+      if (mountedRef.current) {
+        setLyricsError(error?.message || String(error))
+        setBusy(null)
+      }
+      return
+    }
     props.beginTransaction?.()
     try {
       const result = await api.clipVocalToMidi(targetProjectId, targetTrackId, clipId)
@@ -1672,15 +1707,24 @@ function RenderPanel(props: Props) {
   async function runDesktopExport(fmt: string) {
     const isVideo = fmt === 'video'
     const browserUrl = isVideo ? exportVideoHref() : api.exportUrl(props.project.id, fmt, rangeForExportFormat(fmt), exportParamsForFormat(fmt))
+    setError('')
     if (!isDesktopWebView()) {
-      window.location.href = browserUrl
+      setDesktopExportBusy(fmt)
+      try {
+        await flushOrSaveProject(props.project, t('Please save the project before exporting.'))
+        window.location.href = browserUrl
+      } catch (exportError: any) {
+        setError(readableError(exportError))
+      } finally {
+        setDesktopExportBusy('')
+      }
       return
     }
     const extension = desktopExportExtension(fmt)
     setDesktopExportBusy(fmt)
     setDesktopExportResult(null)
-    setError('')
     try {
+      await flushOrSaveProject(props.project, t('Please save the project before exporting.'))
       const dialog = await saveDesktopFileDialog({
         save_filename: desktopExportFilename(fmt),
         file_types: desktopExportFileTypes(fmt),
@@ -3258,7 +3302,8 @@ function RenderPanel(props: Props) {
             if (isDesktopWebView()) {
               return <button key={fmt} type="button" className="export-button" disabled={Boolean(desktopExportBusy)} onClick={() => void runDesktopExport(fmt)}>{desktopExportBusy === fmt ? t('EXPORTING…') : label}</button>
             }
-            return <a key={fmt} className="export-button" href={api.exportUrl(props.project.id, fmt, rangeForExportFormat(fmt), exportParamsForFormat(fmt))}>{label}</a>
+            const href = api.exportUrl(props.project.id, fmt, rangeForExportFormat(fmt), exportParamsForFormat(fmt))
+            return <a key={fmt} className="export-button" href={href} onClick={event => handleExportLinkClick(event, href)}>{label}</a>
           })}
         </div>
         {desktopExportResult && (
@@ -3419,9 +3464,10 @@ function RenderPanel(props: Props) {
             />
             {isDesktopWebView() ? (
               <button type="button" className="export-button video-export-button" disabled={Boolean(desktopExportBusy)} onClick={() => void runDesktopExport('video')}>{desktopExportBusy === 'video' ? t('EXPORTING…') : t('EXPORT VIDEO')}</button>
-            ) : (
-              <a className="export-button video-export-button" href={exportVideoHref()}>{t('EXPORT VIDEO')}</a>
-            )}
+            ) : (() => {
+              const videoHref = exportVideoHref()
+              return <a className="export-button video-export-button" href={videoHref} onClick={event => handleExportLinkClick(event, videoHref)}>{t('EXPORT VIDEO')}</a>
+            })()}
             <div className="export-range-hint">{t('Export audio mixes the active transport and master output (including video audio unless detached or muted). Video Range starts at the clip boundary.')}</div>
           </div>
         )}

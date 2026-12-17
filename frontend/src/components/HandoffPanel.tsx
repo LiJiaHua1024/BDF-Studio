@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { Download, FolderOpen, RefreshCw } from 'lucide-react'
-import { api, importAudioClip } from '../api'
+import { api, importAudioClip, whenAuthSessionReady } from '../api'
 import { useI18n } from '../i18n'
 import type { HandoffArtifact, HandoffSettings, HandoffStatus, Project } from '../types'
 import { desktopSessionToken, isDesktopWebView, openDesktopFolderDialog, revealDesktopPath } from '../desktopBridge'
@@ -70,13 +70,19 @@ function HandoffPanel(props: Props) {
   }, [])
 
   useEffect(() => {
-    void refresh()
-    const events = new EventSource('/api/events')
+    let disposed = false
+    let events: EventSource | null = null
     const listener = () => { void refresh() }
-    events.addEventListener('handoff', listener)
+    void refresh()
+    void whenAuthSessionReady().then(() => {
+      if (disposed) return
+      events = new EventSource('/api/events')
+      events.addEventListener('handoff', listener)
+    })
     return () => {
-      events.removeEventListener('handoff', listener)
-      events.close()
+      disposed = true
+      events?.removeEventListener('handoff', listener)
+      events?.close()
     }
   }, [refresh])
 

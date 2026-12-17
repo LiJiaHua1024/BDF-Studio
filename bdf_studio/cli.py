@@ -842,22 +842,25 @@ def cmd_plugins(args) -> None:
             raise ValueError("plugins add-effect requires PROJECT and PLUGIN_PATH")
         project_id, plugin_path = args.arguments
         project = store.get(project_id)
-        owner_ref = _validate_plugin_owner(project, args.owner, args.owner_id)
+        _validate_plugin_owner(project, args.owner, args.owner_id)
         descriptor = inspect_plugin_isolated(plugin_path, plugin_name=args.plugin_name or None)
-        project = store.get(project_id)
-        owner_ref = _validate_plugin_owner(project, args.owner, args.owner_id)
-        result = add_external_plugin_effect(project, descriptor, owner_ref).model_dump(mode="json")
+        with project_mutation_lock(store, project_id):
+            project = store.get(project_id)
+            owner_ref = _validate_plugin_owner(project, args.owner, args.owner_id)
+            result = add_external_plugin_effect(project, descriptor, owner_ref).model_dump(mode="json")
+            save_and_notify(store, project)
     elif args.operation == "set-parameter":
         if len(args.arguments) != 4:
             raise ValueError("plugins set-parameter requires PROJECT EFFECT_ID NAME VALUE")
         project_id, effect_id, name, raw_value = args.arguments
-        project = store.get(project_id)
-        owner_kind, owner_ref, _effect = locate_effect(project, effect_id)
-        del owner_kind
-        result = update_effect(project, effect_id, {"plugin_parameters": {name: _plugin_scalar(raw_value)}}, owner_ref).model_dump(mode="json")
+        with project_mutation_lock(store, project_id):
+            project = store.get(project_id)
+            owner_kind, owner_ref, _effect = locate_effect(project, effect_id)
+            del owner_kind
+            result = update_effect(project, effect_id, {"plugin_parameters": {name: _plugin_scalar(raw_value)}}, owner_ref).model_dump(mode="json")
+            save_and_notify(store, project)
     else:
         raise ValueError(f"unsupported plugin operation: {args.operation}")
-    save_and_notify(store, project)
     emit(result)
 
 
@@ -4062,7 +4065,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        project_id = getattr(args, "project", None)
+        project_id = getattr(args, "project", None) or getattr(args, "project_id", None)
         if isinstance(project_id, str) and project_id and args.func not in _ASYNC_SERVICE_CLI_FUNCS:
             with project_mutation_lock(ProjectStore(DATA / "projects"), project_id):
                 args.func(args)

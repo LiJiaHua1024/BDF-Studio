@@ -254,6 +254,17 @@ export default function ChordLane(props: Props) {
       if (repeatIndex === 0 && (!next || next.start_ticks > chord.start_ticks + chord.duration_ticks + 1) && x >= chordEndX && x <= chordEndX + 16) return { kind: 'insert', clip, chord }
       return { kind: 'chord', clip, chord }
     }
+    const ordered = sortedChords(clip)
+    for (let index = 0; index < ordered.length; index++) {
+      const item = ordered[index]
+      const chordEndTicks = item.start_ticks + item.duration_ticks
+      const chordEndX = baseX + (chordEndTicks / clip.duration_ticks) * cycleW
+      if (Math.abs(x - chordEndX) <= 5) return { kind: 'chord-end', clip, chord: item }
+      const next = ordered[index + 1]
+      if (chordEndTicks < clip.duration_ticks - 1 && (!next || next.start_ticks > chordEndTicks + 1) && x >= chordEndX && x <= chordEndX + 16) {
+        return { kind: 'insert', clip, chord: item }
+      }
+    }
     return { kind: 'clip', clip }
   }
 

@@ -34,7 +34,7 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-import { api, importAudioClip } from '../api'
+import { api, importAudioClip, whenAuthSessionReady } from '../api'
 import {
   desktopSessionToken,
   isDesktopWebView,
@@ -71,7 +71,7 @@ interface Props {
   canUndo: boolean
   canRedo: boolean
   undoDepth: number
-  onPlayToggle(): void
+  onPlayToggle(continueFromPause?: boolean): void
   onStop(): void
   onBackToStart?(): void
   onSeek(ticks: number): void
@@ -615,7 +615,7 @@ export default function TransportBar(props: Props) {
         setRecordBusy(false)
         if (!propsRef.current.playing) {
           recordingStartedPlaybackRef.current = true
-          propsRef.current.onPlayToggle()
+          propsRef.current.onPlayToggle(true)
         }
       }
       if (preCountBars > 0) {
@@ -770,7 +770,11 @@ export default function TransportBar(props: Props) {
       setRecordChoiceOpen(false)
       return
     }
-    if (!recording && !preCounting && !props.midiRecording && props.recordingTrackEmpty && props.armedTrackId && props.recordingTrackType !== 'midi' && props.recordingTrackType !== 'ai_instrument') {
+    if (recording || preCounting || props.midiRecording) {
+      stopRecordingAndPlayback()
+      return
+    }
+    if (props.recordingTrackEmpty && props.armedTrackId && props.recordingTrackType !== 'midi' && props.recordingTrackType !== 'ai_instrument') {
       setManagerOpen(false)
       setImportMenuOpen(false)
       setRecordPrefsOpen(false)
@@ -778,23 +782,10 @@ export default function TransportBar(props: Props) {
       return
     }
     if (props.recordingTrackType === 'vocal' || props.recordingTrackType === 'midi' || props.recordingTrackType === 'ai_instrument') {
-      if (preCounting) {
-        stopRecordingAndPlayback()
-        return
-      }
-      const wasRecording = Boolean(props.midiRecording)
-      if (wasRecording) {
-        clearPunchStopTimer()
-        props.onMidiRecordToggle?.()
-        const shouldStopPlayback = props.playing || recordingStartedPlaybackRef.current
-        recordingStartedPlaybackRef.current = false
-        if (shouldStopPlayback) props.onStop()
-      } else {
-        void startMidiRecording()
-      }
+      void startMidiRecording()
       return
     }
-    recording || preCounting ? stopRecordingAndPlayback() : void startRecording()
+    void startRecording()
   }
 
   const anyRecording = recording || preCounting || Boolean(props.midiRecording)
@@ -843,15 +834,19 @@ export default function TransportBar(props: Props) {
   useEffect(() => {
     if (!managerOpen) return
     let cancelled = false
+    let events: EventSource | null = null
     const loadTemplates = () => {
       api.listTemplates().then(items => { if (!cancelled) setTemplates(items) }).catch(() => { if (!cancelled) setTemplates([]) })
     }
     loadTemplates()
-    const events = new EventSource('/api/events')
-    events.addEventListener('template_library', loadTemplates)
+    void whenAuthSessionReady().then(() => {
+      if (cancelled) return
+      events = new EventSource('/api/events')
+      events.addEventListener('template_library', loadTemplates)
+    })
     return () => {
       cancelled = true
-      events.close()
+      events?.close()
     }
   }, [managerOpen])
 
@@ -1345,7 +1340,7 @@ export default function TransportBar(props: Props) {
           <button type="button" className="icon-button transport-icon back-start-button" title={`${t('Back to start')} — ${bindingHint('transport.back-to-start')}`} aria-label={t('Back to start')} onClick={props.onBackToStart}>
             <SkipBack size={14} strokeWidth={1.8} aria-hidden="true" />
           </button>
-          <button type="button" className={`play-button ${props.playing ? 'playing' : ''}`} title={`${t('Play / Pause')} — ${bindingHint('transport.play-pause')}`} aria-label={props.playing ? t('Pause') : t('Play')} onClick={props.onPlayToggle}>
+          <button type="button" className={`play-button ${props.playing ? 'playing' : ''}`} title={`${t('Play / Pause')} — ${bindingHint('transport.play-pause')}`} aria-label={props.playing ? t('Pause') : t('Play')} onClick={() => props.onPlayToggle(true)}>
             {props.playing
               ? <Pause size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
               : <Play size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />}

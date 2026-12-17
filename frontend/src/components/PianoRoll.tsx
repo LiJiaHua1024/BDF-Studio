@@ -472,6 +472,9 @@ export default function PianoRoll(props: Props) {
   const activeTargetRef = useRef({ projectId: props.project.id, trackId: props.track?.id || '' })
   activeTargetRef.current = { projectId: props.project.id, trackId: props.track?.id || '' }
   const mutationSeqRef = useRef(0)
+  const pasteSeqRef = useRef(0)
+  const syncPhonemeSeqRef = useRef(0)
+  const bakePitchSeqRef = useRef(0)
   const asyncTxSeqRef = useRef<number | null>(null)
   const asyncTxProjectIdRef = useRef<string | null>(null)
   const vibratoTransactionOpenRef = useRef(false)
@@ -491,6 +494,9 @@ export default function PianoRoll(props: Props) {
 
   useEffect(() => {
     mutationSeqRef.current += 1
+    pasteSeqRef.current += 1
+    syncPhonemeSeqRef.current += 1
+    bakePitchSeqRef.current += 1
     if (asyncTxSeqRef.current !== null) {
       const openProjectId = asyncTxProjectIdRef.current
       asyncTxSeqRef.current = null
@@ -576,9 +582,9 @@ export default function PianoRoll(props: Props) {
     })
   }, [props.track?.id])
 
-  const pitchStrokeRef = useRef<{ points: { ticks: number; value: number; curve: string; voiced?: boolean; absolute_pitch?: number | null; drawn_pitch?: number }[]; minTick: number; maxTick: number } | null>(null)
+  const pitchStrokeRef = useRef<{ points: { ticks: number; value: number; curve: string; voiced?: boolean; absolute_pitch?: number | null; drawn_pitch?: number }[]; minTick: number; maxTick: number; spans: { minTick: number; maxTick: number }[]; spanOpen: boolean } | null>(null)
   const pitchEraseRef = useRef<{ minTick: number; maxTick: number } | null>(null)
-  const fixedStrokeRef = useRef<{ points: { ticks: number; value: number; curve: string }[]; minTick: number; maxTick: number } | null>(null)
+  const fixedStrokeRef = useRef<{ points: { ticks: number; value: number; curve: string }[]; minTick: number; maxTick: number; spans: { minTick: number; maxTick: number }[]; spanOpen: boolean } | null>(null)
   const fixedSourceF0Ref = useRef<RenderedF0Curve | null>(null)
   const vibratoGestureRef = useRef<{ mode: 'create' | 'depth' | 'phase' | 'frequency' | 'attack' | 'release'; noteId: string; startX: number; startY: number; original: NonNullable<Note['vibrato']> | null; moved: boolean } | null>(null)
   const vibratoMarqueeRef = useRef<{ startX: number; startY: number; additive: boolean } | null>(null)
@@ -1739,13 +1745,24 @@ export default function PianoRoll(props: Props) {
     if (!stroke || !props.track) return
     const rawTick = tickForX(x)
     const occupyingNote = editorNotes.find(item => rawTick >= item.start_ticks && rawTick < item.start_ticks + item.duration_ticks)
-    if (occupyingNote && !pitchVisibleWhenFolded(occupyingNote.pitch)) return
+    if (occupyingNote && !pitchVisibleWhenFolded(occupyingNote.pitch)) {
+      stroke.spanOpen = false
+      return
+    }
     const note = occupyingNote
     const ticks = Math.max(0, Math.round(rawTick))
     const drawnPitch = Math.max(0, Math.min(127, continuousPitchForY(y - view.rowHeight / 2)))
     const cents = note ? Math.max(-600, Math.min(600, Math.round((drawnPitch - note.pitch) * 100))) : 0
     stroke.minTick = Math.min(stroke.minTick, ticks)
     stroke.maxTick = Math.max(stroke.maxTick, ticks)
+    if (stroke.spanOpen && stroke.spans.length) {
+      const currentSpan = stroke.spans[stroke.spans.length - 1]
+      currentSpan.minTick = Math.min(currentSpan.minTick, ticks)
+      currentSpan.maxTick = Math.max(currentSpan.maxTick, ticks)
+    } else {
+      stroke.spans.push({ minTick: ticks, maxTick: ticks })
+      stroke.spanOpen = true
+    }
     const last = stroke.points[stroke.points.length - 1]
     const voiced = altKey ? shiftKey : (note ? !isVoicelessConsonantAt(note, ticks) : true)
     const point = {
@@ -1766,7 +1783,7 @@ export default function PianoRoll(props: Props) {
     else return
     mutateTrack(track => {
       const existing = vocalAutomationPointsForLane(track, props.clipId, 'pitch_cents')
-      const outside = existing.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
+      const outside = existing.filter(point => !stroke.spans.some(span => point.ticks >= span.minTick && point.ticks <= span.maxTick))
       const rewritten = new Map(stroke.points.map(point => {
         const { drawn_pitch, ...automationPoint } = point
         return [point.ticks, automationPoint] as const
@@ -1860,17 +1877,28 @@ export default function PianoRoll(props: Props) {
     if (!stroke || !props.track) return
     const ticks = Math.max(0, Math.round(tickForX(x)))
     const note = editorNotes.find(item => ticks >= item.start_ticks && ticks < item.start_ticks + item.duration_ticks)
-    if (!note || !pitchVisibleWhenFolded(note.pitch)) return
+    if (!note || !pitchVisibleWhenFolded(note.pitch)) {
+      stroke.spanOpen = false
+      return
+    }
     const cents = Math.max(-600, Math.min(600, Math.round(fixedPitchCentsAt(note, ticks))))
     stroke.minTick = Math.min(stroke.minTick, ticks)
     stroke.maxTick = Math.max(stroke.maxTick, ticks)
+    if (stroke.spanOpen && stroke.spans.length) {
+      const currentSpan = stroke.spans[stroke.spans.length - 1]
+      currentSpan.minTick = Math.min(currentSpan.minTick, ticks)
+      currentSpan.maxTick = Math.max(currentSpan.maxTick, ticks)
+    } else {
+      stroke.spans.push({ minTick: ticks, maxTick: ticks })
+      stroke.spanOpen = true
+    }
     const last = stroke.points[stroke.points.length - 1]
     if (last && last.ticks === ticks) last.value = cents
     else if (!last || Math.abs(ticks - last.ticks) >= 3 || Math.abs(cents - last.value) >= 1) stroke.points.push({ ticks, value: cents, curve: 'linear' })
     else return
     mutateTrack(track => {
       const existing = vocalAutomationPointsForLane(track, props.clipId, 'pitch_cents')
-      const outside = existing.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
+      const outside = existing.filter(point => !stroke.spans.some(span => point.ticks >= span.minTick && point.ticks <= span.maxTick))
       const rewritten = new Map(stroke.points.map(point => [point.ticks, point]))
       writeVocalAutomationLanePoints(track, props.clipId, 'pitch_cents', [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks))
     }, true)
@@ -2392,14 +2420,14 @@ export default function PianoRoll(props: Props) {
 
     if (tool === 'pitchBrush') {
       props.beginTransaction()
-      pitchStrokeRef.current = { points: [], minTick: Number.POSITIVE_INFINITY, maxTick: Number.NEGATIVE_INFINITY }
+      pitchStrokeRef.current = { points: [], minTick: Number.POSITIVE_INFINITY, maxTick: Number.NEGATIVE_INFINITY, spans: [], spanOpen: false }
       writePitchBrushAt(x, y, event.altKey, event.shiftKey)
       return
     }
 
     if (tool === 'fixedBrush') {
       props.beginTransaction()
-      fixedStrokeRef.current = { points: [], minTick: Number.POSITIVE_INFINITY, maxTick: Number.NEGATIVE_INFINITY }
+      fixedStrokeRef.current = { points: [], minTick: Number.POSITIVE_INFINITY, maxTick: Number.NEGATIVE_INFINITY, spans: [], spanOpen: false }
       fixedSourceF0Ref.current = freshRenderedF0
       writeFixedBrushAt(x)
       return
@@ -3026,6 +3054,68 @@ export default function PianoRoll(props: Props) {
     }
   }
 
+  function onPointerCancel(event: React.PointerEvent) {
+    let shouldEndTransaction = false
+    if (pianoPhonemeDragRef.current) {
+      pianoPhonemeDragRef.current = null
+      shouldEndTransaction = true
+    }
+    if (melismaGestureRef.current) {
+      melismaGestureRef.current = null
+      setMelismaDraft(null)
+      shouldEndTransaction = true
+    }
+    if (pitchStrokeRef.current) {
+      pitchStrokeRef.current = null
+      shouldEndTransaction = true
+    }
+    if (fixedStrokeRef.current) {
+      fixedStrokeRef.current = null
+      fixedSourceF0Ref.current = null
+      shouldEndTransaction = true
+    }
+    if (pitchEraseRef.current) {
+      pitchEraseRef.current = null
+      shouldEndTransaction = true
+    }
+    if (modulationDragRef.current) {
+      modulationDragRef.current = null
+      shouldEndTransaction = true
+    }
+    if (vibratoMarqueeRef.current) {
+      vibratoMarqueeRef.current = null
+      setVibratoMarquee(null)
+    }
+    if (vibratoGestureRef.current) {
+      vibratoGestureRef.current = null
+      shouldEndTransaction = true
+    }
+    if (anchorMarqueeRef.current) {
+      anchorMarqueeRef.current = null
+      setAnchorMarquee(null)
+    }
+    if (pitchDragRef.current) {
+      pitchDragRef.current = null
+      shouldEndTransaction = true
+    }
+    const hadDrag = dragRef.current
+    if (hadDrag && hadDrag.mode !== 'marquee') shouldEndTransaction = true
+    dragRef.current = null
+    setMarquee(null)
+    newlyCreatedNoteIdRef.current = null
+    emptyGridClickRef.current = null
+    if (shouldEndTransaction) props.endTransaction()
+    if (canvasRef.current) canvasRef.current.style.cursor = ''
+    try {
+      if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
+        canvasRef.current.releasePointerCapture(event.pointerId)
+      }
+    } catch {
+      // Ignore already-released pointer captures on cancel.
+    }
+    setPitchReadout(null)
+  }
+
   function onDoubleClick(event: React.MouseEvent) {
     if (!props.track) return
     const { x, y } = pointerPos(event)
@@ -3228,9 +3318,9 @@ export default function PianoRoll(props: Props) {
   async function pasteClipboard(targetStart?: number, systemOverride?: { notes: Note[] | null; error: string }) {
     const reqProjectId = props.project.id
     const reqTrackId = props.track?.id || ''
-    const reqSeq = ++mutationSeqRef.current
+    const reqSeq = ++pasteSeqRef.current
     const systemClipboard = systemOverride ?? await readSystemPianoNoteClipboard()
-    if (mutationSeqRef.current !== reqSeq || activeTargetRef.current.projectId !== reqProjectId || activeTargetRef.current.trackId !== reqTrackId) return
+    if (pasteSeqRef.current !== reqSeq || activeTargetRef.current.projectId !== reqProjectId || activeTargetRef.current.trackId !== reqTrackId) return
     if (systemClipboard.error) {
       setSplitError(systemClipboard.error)
       return
@@ -3722,9 +3812,9 @@ export default function PianoRoll(props: Props) {
     const track = props.track
     const reqProjectId = props.project.id
     const reqTrackId = track.id
-    const reqSeq = ++mutationSeqRef.current
+    const reqSeq = ++syncPhonemeSeqRef.current
     const isStillCurrent = () =>
-      mutationSeqRef.current === reqSeq
+      syncPhonemeSeqRef.current === reqSeq
       && activeTargetRef.current.projectId === reqProjectId
       && activeTargetRef.current.trackId === reqTrackId
     setSyncingPhonemes(true)
@@ -3756,7 +3846,7 @@ export default function PianoRoll(props: Props) {
       if (!isStillCurrent()) return
       setSplitError(error instanceof Error ? error.message : String(error))
     } finally {
-      if (mutationSeqRef.current === reqSeq) setSyncingPhonemes(false)
+      if (syncPhonemeSeqRef.current === reqSeq) setSyncingPhonemes(false)
     }
   }
 
@@ -3765,9 +3855,9 @@ export default function PianoRoll(props: Props) {
     const track = props.track
     const reqProjectId = props.project.id
     const reqTrackId = track.id
-    const reqSeq = ++mutationSeqRef.current
+    const reqSeq = ++bakePitchSeqRef.current
     const isStillCurrent = () =>
-      mutationSeqRef.current === reqSeq
+      bakePitchSeqRef.current === reqSeq
       && activeTargetRef.current.projectId === reqProjectId
       && activeTargetRef.current.trackId === reqTrackId
     const selectedNotes = selectedNoteIds.length
@@ -3825,7 +3915,7 @@ export default function PianoRoll(props: Props) {
       if (!isStillCurrent()) return
       setSplitError(error instanceof Error ? error.message : String(error))
     } finally {
-      if (mutationSeqRef.current === reqSeq) setBakingAiPitch(false)
+      if (bakePitchSeqRef.current === reqSeq) setBakingAiPitch(false)
     }
   }
 
@@ -4244,7 +4334,7 @@ export default function PianoRoll(props: Props) {
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
+          onPointerCancel={onPointerCancel}
           onDoubleClick={onDoubleClick}
           onContextMenu={onContextMenu}
         />
