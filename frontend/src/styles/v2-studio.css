@@ -3160,15 +3160,21 @@
 .sys-diag-copy-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
   gap: 4px;
-  height: 22px;
-  padding: 0 8px;
+  min-height: 24px;
+  height: auto;
+  padding: 3px 9px;
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: #1a1c22;
   color: var(--bdf-text-secondary);
   font-size: 10.5px;
   font-weight: 500;
+  line-height: 1.15;
+  white-space: nowrap;
+  box-sizing: border-box;
   cursor: pointer;
 }
 
@@ -3268,6 +3274,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
   font-size: 11.5px;
   color: var(--bdf-text-primary);
 }
@@ -3331,18 +3338,98 @@
   color: var(--bdf-text-secondary);
 }
 
+.sys-diag-warnings {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10.5px;
+  color: #fcd34d;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
 .sys-diag-model-name {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 500;
 }
 
-.sys-diag-status-chip {
-  font-size: 10px;
-  font-weight: 600;
+.sys-catalog-row {
+  gap: 5px;
+}
+
+.sys-catalog-install-btn {
+  background: rgba(0, 200, 255, 0.14);
+  border-color: rgba(0, 200, 255, 0.36);
+  color: #e8f3ff;
+}
+
+.sys-catalog-install-btn:hover:not(:disabled) {
+  background: rgba(0, 200, 255, 0.24);
+  border-color: rgba(0, 245, 255, 0.65);
+}
+
+.sys-catalog-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 1px;
+}
+
+.sys-catalog-meta-pill {
+  font-size: 9.5px;
+  line-height: 1.25;
   padding: 1px 6px;
   border-radius: 999px;
+  background: #12151c;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--bdf-text-muted);
+  white-space: nowrap;
+}
+
+.sys-diag-status-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.sys-diag-details-summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 4px 0;
+  user-select: none;
+}
+
+.sys-diag-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.sys-diag-details-summary::after {
+  content: '▸';
+  margin-left: auto;
+  font-size: 10px;
+  opacity: 0.7;
+  transition: transform 0.15s ease;
+}
+
+.sys-diag-details[open] .sys-diag-details-summary::after {
+  transform: rotate(90deg);
 }
 
 .sys-diag-status-chip.is-ready {
@@ -3380,6 +3467,9 @@
   font-size: 10.5px;
   white-space: pre-wrap;
   word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .sys-diag-refresh-btn .spin {
@@ -3463,6 +3553,15 @@
 
 .sys-install-mirror-toggle input {
   accent-color: #0099d6;
+}
+
+.sys-install-mirror-note {
+  font-size: 9.5px;
+  line-height: 1.38;
+  color: var(--bdf-text-muted);
+  margin-top: -4px;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .sys-install-actions {
@@ -3578,6 +3677,9 @@
   border-radius: 6px;
   font-size: 10.5px;
   line-height: 1.4;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
   overflow-wrap: anywhere;
 }
 
@@ -3611,6 +3713,13 @@
   min-width: 0;
 }
 
+.sys-install-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .sys-install-log-title {
   font-size: 10px;
   font-weight: 600;
@@ -3631,6 +3740,9 @@
   line-height: 1.38;
   white-space: pre-wrap;
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .sys-log-card {
@@ -3669,17 +3781,21 @@
 .sys-log-btn {
   display: inline-flex;
   align-items: center;
+  flex: 0 0 auto;
   gap: 4px;
-  height: 22px;
-  padding: 0 7px;
+  min-height: 24px;
+  height: auto;
+  padding: 3px 8px;
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: #1a1c22;
   color: var(--bdf-text-secondary);
   font-size: 10px;
   font-weight: 500;
+  line-height: 1.15;
   cursor: pointer;
   white-space: nowrap;
+  box-sizing: border-box;
 }
 
 .sys-log-btn:hover:not(:disabled) {
@@ -3697,6 +3813,9 @@
   font-size: 9.5px;
   line-height: 1.35;
   word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .sys-log-view {
@@ -3717,6 +3836,9 @@
   line-height: 1.38;
   white-space: pre-wrap;
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .v2-track-job-status {
@@ -3732,6 +3854,38 @@
   box-sizing: border-box;
   overflow-wrap: anywhere;
   text-align: left;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.v2-track-job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.v2-copy-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  min-height: 22px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.v2-copy-inline-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
 }
 
 .v2-track-job-status.is-warn {
@@ -3937,10 +4091,17 @@
   flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
+.oa-render-alert-copy,
 .oa-render-alert-action {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 4px 9px;
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.24);
@@ -3948,6 +4109,7 @@
   color: #ffffff;
   font-size: 10.5px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
 }
 

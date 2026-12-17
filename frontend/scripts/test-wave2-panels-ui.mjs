@@ -1751,7 +1751,7 @@ test('RenderPanel Apply Vocal Polish FX flushes dirty state and applies returned
     assert.equal(liveProject.tracks[0].effects[0].id, 'fx_polish_1')
 
     // Trigger DiffSinger catalog install and confirm polling waits past voicebank installed until vocoder fails and surfaces error
-    const installBtn = mounted.host.querySelectorAll('button').find(b => b.textContent.includes('One-Click Install'))
+    const installBtn = mounted.host.querySelectorAll('button').find(b => b.getAttribute('data-catalog-install-id') || b.textContent.includes('One-Click Install'))
     assert.ok(installBtn)
     act(() => { installBtn.click() })
     await waitMs(2300)
@@ -1800,7 +1800,7 @@ test('RenderPanel Apply Vocal Polish FX flushes dirty state and applies returned
       }),
     )
     await flushMicrotasks()
-    const installBtn2 = mounted2.host.querySelectorAll('button').find(b => b.textContent.includes('One-Click Install'))
+    const installBtn2 = mounted2.host.querySelectorAll('button').find(b => b.getAttribute('data-catalog-install-id') || b.textContent.includes('One-Click Install'))
     act(() => { installBtn2.click() })
     await waitMs(1100)
     await mounted2.unmount()
@@ -1882,7 +1882,7 @@ test('SystemDiagnosticsPanel recovers UpdateCheck if remounted while checking an
     assert.equal(mounted.host.querySelector('.sys-update-check-btn').disabled, false)
 
     // Click DiffSinger install -> poll errors -> interval clears and surfaces error
-    const dsBtn = mounted.host.querySelectorAll('button').find(b => b.textContent.includes('One-Click Install'))
+    const dsBtn = mounted.host.querySelectorAll('button').find(b => b.getAttribute('data-catalog-install-id') || b.textContent.includes('One-Click Install'))
     assert.ok(dsBtn)
     act(() => { dsBtn.click() })
     await waitMs(1050)

@@ -315,7 +315,89 @@ jobs:
             throw "Silent NSIS install did not produce bdf-studio.exe under $env:LOCALAPPDATA"
           }
           Write-Host "Running real WebView2 smoke test against $($installed.FullName)"
-          python scripts/verify_windows_tauri_smoke.py --exe "$($installed.FullName)" --data-dir "$env:RUNNER_TEMP\bdf-tauri-smoke"
+          python scripts/verify_windows_tauri_smoke.py --exe "$($installed.FullName)" --data-dir "$env:RUNNER_TEMP\bdf-tauri-smoke" --screenshot-dir "$env:RUNNER_TEMP\bdf-win-screenshots"
+      - name: Verify Win32 Job Object sidecar cleanup and live overwrite-upgrade
+        shell: pwsh
+        run: |
+          $setupExe = Resolve-Path "dist_tauri\BDFStudio-Setup-x64.exe"
+          $installed = Get-ChildItem -Path $env:LOCALAPPDATA -Filter "bdf-studio.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $installed) {
+            throw "Installed bdf-studio.exe not found under $env:LOCALAPPDATA"
+          }
+          $installRoot = [System.IO.Path]::GetFullPath($installed.DirectoryName).TrimEnd('\') + '\'
+          function Get-InstallPythonProcs {
+            @(Get-CimInstance Win32_Process | Where-Object {
+              $_.Name -match '^python' -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installRoot, [System.StringComparison]::OrdinalIgnoreCase)
+            })
+          }
+          function Wait-ForInstallPython {
+            $deadline = (Get-Date).AddSeconds(30)
+            while ((Get-Date) -lt $deadline) {
+              $py = Get-InstallPythonProcs
+              if ($py.Count -gt 0) { return $py }
+              Start-Sleep -Milliseconds 300
+            }
+            throw "Timed out waiting for bundled python.exe under $installRoot"
+          }
+
+          # Test A: Win32 Job Object must automatically kill python sidecar if bdf-studio.exe is force-killed alone
+          $env:BDF_STUDIO_DATA_DIR = "$env:RUNNER_TEMP\bdf-job-test"
+          $env:BDF_STUDIO_WEBVIEW2_DATA_DIR = "$env:RUNNER_TEMP\bdf-job-wv2"
+          New-Item -ItemType Directory -Force -Path $env:BDF_STUDIO_DATA_DIR, $env:BDF_STUDIO_WEBVIEW2_DATA_DIR | Out-Null
+          $appProc = Start-Process -PassThru -FilePath $installed.FullName -WorkingDirectory $installed.DirectoryName
+          $pyProcs = Wait-ForInstallPython
+          Write-Host "Force-killing ONLY bdf-studio.exe PID $($appProc.Id) with active python PIDs: $($pyProcs.ProcessId -join ', ')"
+          Stop-Process -Id $appProc.Id -Force
+          $killDeadline = (Get-Date).AddSeconds(8)
+          while ((Get-Date) -lt $killDeadline) {
+            if ((Get-InstallPythonProcs).Count -eq 0) { break }
+            Start-Sleep -Milliseconds 200
+          }
+          $survivors = Get-InstallPythonProcs
+          if ($survivors.Count -gt 0) {
+            $survivors | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            throw "Win32 Job Object failed: orphaned python.exe survived force-kill of bdf-studio.exe ($($survivors.ProcessId -join ', '))"
+          }
+          Write-Host "Win32 Job Object verified: bundled python.exe exited automatically on parent force-kill."
+
+          # Test B: Silent overwrite-upgrade must succeed with exit code 0 while bdf-studio.exe + python.exe are actively running
+          $env:BDF_STUDIO_DATA_DIR = "$env:RUNNER_TEMP\bdf-upgrade-test"
+          $env:BDF_STUDIO_WEBVIEW2_DATA_DIR = "$env:RUNNER_TEMP\bdf-upgrade-wv2"
+          $env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP\bdf-upgrade-wv2"
+          New-Item -ItemType Directory -Force -Path $env:BDF_STUDIO_DATA_DIR, $env:BDF_STUDIO_WEBVIEW2_DATA_DIR | Out-Null
+          $appProc2 = Start-Process -PassThru -FilePath $installed.FullName -WorkingDirectory $installed.DirectoryName
+          $pyProcs2 = Wait-ForInstallPython
+          $upgradeLog = Join-Path $env:BDF_STUDIO_DATA_DIR "logs\desktop_sidecar.log"
+          $readyDeadline = (Get-Date).AddSeconds(35)
+          while ((Get-Date) -lt $readyDeadline) {
+            if ((Test-Path $upgradeLog) -and ((Get-Content $upgradeLog -Raw -ErrorAction SilentlyContinue) -match "Uvicorn running|Application startup complete")) {
+              break
+            }
+            Start-Sleep -Milliseconds 300
+          }
+          Start-Sleep -Seconds 2
+          Write-Host "Running live silent overwrite-upgrade while bdf-studio.exe ($($appProc2.Id)) and python ($($pyProcs2.ProcessId -join ', ')) are active..."
+          $upgrade = Start-Process -Wait -PassThru -FilePath $setupExe -ArgumentList "/S"
+          if ($upgrade.ExitCode -ne 0) {
+            throw "Live silent overwrite-upgrade failed with exit code $($upgrade.ExitCode)"
+          }
+          $leftovers = @(Get-CimInstance Win32_Process | Where-Object {
+            $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installRoot, [System.StringComparison]::OrdinalIgnoreCase)
+          })
+          if ($leftovers.Count -gt 0) {
+            throw "Expected NSIS preinstall hook to clear all processes under $installRoot, found $($leftovers.ProcessId -join ', ')"
+          }
+          if (-not (Test-Path $installed.FullName)) {
+            throw "Expected $($installed.FullName) to exist after live overwrite-upgrade"
+          }
+          Write-Host "Live overwrite-upgrade verified: exit code 0 with zero locked .pyd errors."
+      - name: Upload Real Windows Smoke Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BDFStudio-Windows-Smoke-Screenshots
+          path: ${{ runner.temp }}/bdf-win-screenshots
+          if-no-files-found: ignore
       - name: Upload BDFStudio-Setup-x64.exe Workflow Artifact
         uses: actions/upload-artifact@v4
         with:

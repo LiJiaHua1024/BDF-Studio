@@ -54,13 +54,34 @@ export interface ClassifiedRenderFailure {
   actionKind: 'install_vocal' | 'install_full' | 'open_setup' | 'open_jobs'
 }
 
-export function classifyRenderFailure(rawError: string | null | undefined): ClassifiedRenderFailure {
+export interface ClassifyRenderFailureOptions {
+  vocalEngineReady?: boolean
+  musicEngineReady?: boolean
+}
+
+const RUNTIME_CRASH_PATTERN =
+  /(oserror|errno\s*\d+|invalid argument|traceback|runtimeerror|valueerror|typeerror|keyerror|attributeerror|importerror|modulenotfounderror|out of memory|cuda error|cublas|cudnn|permissionerror|brokenpipeerror|timed out|timeout)/
+
+const MISSING_INSTALL_PATTERN =
+  /(missing|not installed|not found|does not exist|no such file|bootstrap_models|install in setup|please install|winerror 2|cannot find the file|系统找不到)/
+
+export function classifyRenderFailure(
+  rawError: string | null | undefined,
+  options?: ClassifyRenderFailureOptions,
+): ClassifiedRenderFailure {
   const lower = String(rawError || '').toLowerCase()
-  if (
-    lower.includes('soulx-singer') ||
-    lower.includes('soulx') ||
-    lower.includes('model.pt') ||
+  const isRuntimeCrash = RUNTIME_CRASH_PATTERN.test(lower)
+  const hasMissingCue = MISSING_INSTALL_PATTERN.test(lower)
+  const explicitMissingVocal =
     lower.includes('bootstrap_models')
+    || lower.includes('no diffsinger voicebank')
+    || lower.includes('soulx-singer source is missing')
+    || ((lower.includes('soulx') || lower.includes('model.pt') || lower.includes('diffsinger')) && hasMissingCue)
+
+  if (
+    explicitMissingVocal
+    && !isRuntimeCrash
+    && (options?.vocalEngineReady !== true || lower.includes('no diffsinger voicebank') || lower.includes('soulx-singer source is missing'))
   ) {
     return {
       kind: 'missing_vocal_engine',
@@ -68,14 +89,17 @@ export function classifyRenderFailure(rawError: string | null | undefined): Clas
       actionKind: 'install_vocal',
     }
   }
-  if (lower.includes('ace-step') || lower.includes('acestep') || lower.includes('checkpoints')) {
+  const explicitMissingMusic =
+    (lower.includes('ace-step') || lower.includes('acestep') || lower.includes('checkpoints'))
+    && (hasMissingCue || lower.includes('checkpoint missing'))
+  if (explicitMissingMusic && !isRuntimeCrash && options?.musicEngineReady !== true) {
     return {
       kind: 'missing_music_engine',
       messageKey: 'ACE-Step BGM/music engine is not installed — install the Full AI Suite in Setup.',
       actionKind: 'install_full',
     }
   }
-  if (lower.includes('ffmpeg') || lower.includes('ffprobe')) {
+  if ((lower.includes('ffmpeg') || lower.includes('ffprobe')) && hasMissingCue) {
     return {
       kind: 'missing_ffmpeg',
       messageKey: 'FFmpeg is missing — audio/vocal rendering needs FFmpeg installed.',

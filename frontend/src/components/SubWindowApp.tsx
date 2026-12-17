@@ -15,6 +15,7 @@ import {
 } from '../desktopBridge'
 import { tStatus, useI18n } from '../i18n'
 import { canonicalJson } from '../renderFingerprint'
+import { isCopyableContextMenuTarget } from '../clipboard'
 import type {
   BootstrapInstallState,
   BusTrack,
@@ -312,7 +313,7 @@ export default function SubWindowApp(props: Props) {
     }
     const onContextMenu = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, [contenteditable="true"]')) return
+      if (isCopyableContextMenuTarget(target)) return
       event.preventDefault()
     }
     const onKeyDown = (event: KeyboardEvent) => {

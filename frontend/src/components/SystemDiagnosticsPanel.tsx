@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Copy, Cpu, Download, FileText, Film, FolderOpen, HardDrive, RefreshCw, Square, Terminal, Zap } from 'lucide-react'
 import { api } from '../api'
+import { copyTextToClipboard } from '../clipboard'
 import { useI18n } from '../i18n'
 import { DawCheckbox } from './daw'
 import type { BootstrapInstallState, FlashStatus, RuntimeDiagnostics, RuntimeLogTail, RuntimeModelStatus, SoulxWorkerStatus, SystemUpdateCheckState } from '../types'
@@ -14,24 +15,19 @@ interface Props {
   onUiZoomChange?(zoom: number): void
 }
 
-async function copyText(value: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(value)
-      return
-    } catch {
-      // Fallback below handles non-secure contexts cleanly.
-    }
+function shortLicenseBadge(license: string, locale: string): string {
+  const raw = String(license || '').trim()
+  if (!raw) return locale === 'zh-CN' ? '开源许可' : 'Open License'
+  for (const known of ['Apache-2.0', 'CC BY-NC-SA 4.0', 'CC0-1.0', 'LGPL-2.1', 'MIT']) {
+    if (raw.includes(known)) return known
   }
-  const textarea = document.createElement('textarea')
-  textarea.value = value
-  textarea.setAttribute('readonly', '')
-  textarea.style.position = 'fixed'
-  textarea.style.left = '-9999px'
-  document.body.appendChild(textarea)
-  textarea.select()
-  document.execCommand('copy')
-  document.body.removeChild(textarea)
+  const lower = raw.toLowerCase()
+  if (lower.includes('non-commercial')) return locale === 'zh-CN' ? '非商用免费' : 'Non-Commercial'
+  if (lower.includes('creator') || lower.includes('free') || lower.includes('terms')) {
+    return locale === 'zh-CN' ? '免费创作许可' : 'Creator Terms'
+  }
+  if (lower.includes('generaluser')) return 'GeneralUser v2.0'
+  return raw.length > 22 ? `${raw.slice(0, 21)}…` : raw
 }
 
 function overallBadgeClass(status: RuntimeDiagnostics['overall_status']): string {
@@ -72,13 +68,20 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [dsCatalog, setDsCatalog] = useState<import('../types').OpenCatalogItem[]>([])
   const [dsBusy, setDsBusy] = useState('')
   const [dsError, setDsError] = useState('')
+  const mirrorExplicitRef = useRef(false)
   const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem('openace.chinaMirror')
-      if (saved === '1') return true
-      if (saved === '0') return false
+      if (saved === '1') {
+        mirrorExplicitRef.current = true
+        return true
+      }
+      if (saved === '0') {
+        mirrorExplicitRef.current = true
+        return false
+      }
     } catch {}
-    return locale === 'zh-CN'
+    return locale === 'zh-CN' || (typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh'))
   })
   const logRef = useRef<HTMLPreElement | null>(null)
   const mountedRef = useRef(true)
@@ -293,10 +296,18 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   }, [refresh])
 
   useEffect(() => {
+    if (!mirrorExplicitRef.current && locale === 'zh-CN') {
+      setUseChinaMirror(true)
+    }
+  }, [locale])
+
+  const handleToggleChinaMirror = useCallback((next: boolean) => {
+    mirrorExplicitRef.current = true
+    setUseChinaMirror(next)
     try {
-      window.localStorage.setItem('openace.chinaMirror', useChinaMirror ? '1' : '0')
+      window.localStorage.setItem('openace.chinaMirror', next ? '1' : '0')
     } catch {}
-  }, [useChinaMirror])
+  }, [])
 
   useEffect(() => {
     if (props.installState !== undefined) return
@@ -448,7 +459,8 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   }
 
   const handleCopy = async (key: string, command: string) => {
-    await copyText(command)
+    const ok = await copyTextToClipboard(command)
+    if (!ok) return
     setCopiedKey(key)
     window.setTimeout(() => {
       setCopiedKey(current => (current === key ? null : current))
@@ -539,9 +551,14 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           className="sys-install-mirror-toggle"
           checked={useChinaMirror}
           disabled={installRunning}
-          onChange={setUseChinaMirror}
+          onChange={handleToggleChinaMirror}
           label={t('Use China mirror (HF-Mirror + Tsinghua PyPI)')}
         />
+        <div className="sys-install-mirror-note">
+          {useChinaMirror
+            ? t('Mirror active: Hugging Face weights use hf-mirror.com and Python packages use Tsinghua PyPI. GitHub releases and PyTorch wheels still fetch upstream.')
+            : t('Using official Hugging Face, PyPI, and GitHub upstream sources.')}
+        </div>
         <div className="sys-install-actions">
           <button
             type="button"
@@ -615,7 +632,26 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
 
         {Boolean(effectiveInstall?.logs?.length) && (
           <div className="sys-install-log-wrap">
-            <div className="sys-install-log-title">{t('Installer Log')}</div>
+            <div className="sys-install-log-head">
+              <div className="sys-install-log-title">{t('Installer Log')}</div>
+              <button
+                type="button"
+                className="sys-diag-copy-btn"
+                onClick={() => void handleCopy('install_log', (effectiveInstall?.logs || []).join('\n'))}
+              >
+                {copiedKey === 'install_log' ? (
+                  <>
+                    <Check size={11} aria-hidden="true" />
+                    <span>{t('Copied')}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy size={11} aria-hidden="true" />
+                    <span>{t('Copy log')}</span>
+                  </>
+                )}
+              </button>
+            </div>
             <pre ref={logRef} className="sys-install-log">
               {(effectiveInstall?.logs || []).join('\n')}
             </pre>
@@ -677,6 +713,16 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
               <FileText size={12} aria-hidden="true" />
               <span>{t('View runtime log')}</span>
             </button>
+            {runtimeLogOpen && runtimeLog?.exists && Boolean(runtimeLog.content) && (
+              <button
+                type="button"
+                className="sys-diag-copy-btn sys-log-copy-btn"
+                onClick={() => void handleCopy('runtime_log', runtimeLog.content)}
+              >
+                {copiedKey === 'runtime_log' ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                <span>{copiedKey === 'runtime_log' ? t('Copied') : t('Copy log')}</span>
+              </button>
+            )}
             <button
               type="button"
               className="sys-log-btn sys-log-open-dir-btn"
@@ -841,29 +887,36 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
               {dsCatalog.filter(item => item.category === 'diffsinger_voicebank').map(item => {
                 const running = dsBusy === item.id || item.job?.state === 'downloading' || item.job?.state === 'verifying' || item.job?.state === 'installing'
                 const mb = Math.max(1, Math.round(item.size_bytes / (1024 * 1024)))
+                const displayName = locale === 'zh-CN' ? item.name_zh : item.name
                 return (
-                  <div key={item.id} className="sys-diag-model-row">
+                  <div key={item.id} className="sys-diag-model-row sys-catalog-row">
                     <div className="sys-diag-model-top">
-                      <span className="sys-diag-model-name">
-                        {locale === 'zh-CN' ? item.name_zh : item.name} ({mb} MB)
+                      <span className="sys-diag-model-name" title={displayName}>
+                        {displayName}
                       </span>
                       <div className="sys-diag-inline-actions">
-                        <span className="sys-diag-sub">{item.license}</span>
                         {item.installed ? (
                           <span className="sys-diag-status-chip is-ready">{t('Installed')}</span>
                         ) : (
                           <button
                             type="button"
-                            className="sys-diag-copy-btn"
+                            className="sys-diag-copy-btn sys-catalog-install-btn"
+                            data-catalog-install-id={item.id}
+                            aria-label={t('One-Click Install')}
+                            title={t('One-Click Install')}
                             disabled={running}
                             onClick={() => void handleInstallDiffSinger(item.id)}
                           >
-                            {running ? `${Math.round((item.job?.progress || 0.05) * 100)}%` : t('One-Click Install')}
+                            {running ? `${Math.round((item.job?.progress || 0.05) * 100)}%` : t('Install')}
                           </button>
                         )}
                       </div>
                     </div>
                     <div className="sys-diag-sub">{locale === 'zh-CN' ? (item.notes_zh || item.notes) : item.notes}</div>
+                    <div className="sys-catalog-meta">
+                      <span className="sys-catalog-meta-pill">{mb} MB</span>
+                      <span className="sys-catalog-meta-pill" title={item.license}>{shortLicenseBadge(item.license, locale)}</span>
+                    </div>
                   </div>
                 )
               })}
@@ -896,29 +949,36 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
               {(soundfontsInfo?.catalog || []).map(item => {
                 const running = sfBusy === item.id || item.job?.state === 'downloading' || item.job?.state === 'verifying' || item.job?.state === 'installing'
                 const mb = Math.max(1, Math.round(item.size_bytes / (1024 * 1024)))
+                const displayName = locale === 'zh-CN' ? item.name_zh : item.name
                 return (
-                  <div key={item.id} className="sys-diag-model-row">
+                  <div key={item.id} className="sys-diag-model-row sys-catalog-row">
                     <div className="sys-diag-model-top">
-                      <span className="sys-diag-model-name">
-                        {locale === 'zh-CN' ? item.name_zh : item.name} ({mb} MB)
+                      <span className="sys-diag-model-name" title={displayName}>
+                        {displayName}
                       </span>
                       <div className="sys-diag-inline-actions">
-                        <span className="sys-diag-sub">{item.license}</span>
                         {item.installed ? (
                           <span className="sys-diag-status-chip is-ready">{t('Installed')}</span>
                         ) : (
                           <button
                             type="button"
-                            className="sys-diag-copy-btn"
+                            className="sys-diag-copy-btn sys-catalog-install-btn"
+                            data-catalog-install-id={item.id}
+                            aria-label={t('One-Click Install')}
+                            title={t('One-Click Install')}
                             disabled={running}
                             onClick={() => void handleInstallSoundFont(item.id)}
                           >
-                            {running ? `${Math.round((item.job?.progress || 0.05) * 100)}%` : t('One-Click Install')}
+                            {running ? `${Math.round((item.job?.progress || 0.05) * 100)}%` : t('Install')}
                           </button>
                         )}
                       </div>
                     </div>
                     <div className="sys-diag-sub">{locale === 'zh-CN' ? (item.notes_zh || item.notes) : item.notes}</div>
+                    <div className="sys-catalog-meta">
+                      <span className="sys-catalog-meta-pill">{mb} MB</span>
+                      <span className="sys-catalog-meta-pill" title={item.license}>{shortLicenseBadge(item.license, locale)}</span>
+                    </div>
                   </div>
                 )
               })}
@@ -1014,11 +1074,11 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
             </div>
           )}
 
-          <div className="sys-diag-section">
-            <div className="sys-diag-section-title">
+          <details className="sys-diag-section sys-diag-details">
+            <summary className="sys-diag-section-title sys-diag-details-summary">
               <Terminal size={12} aria-hidden="true" />
               <span>{t('Quick Setup Commands')}</span>
-            </div>
+            </summary>
             <div className="sys-diag-cmd-list">
               {setupEntries.map(entry => (
                 <div key={entry.key} className="sys-diag-cmd-card">
@@ -1046,13 +1106,13 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                 </div>
               ))}
             </div>
-          </div>
+          </details>
 
-          <div className="sys-diag-section">
-            <div className="sys-diag-section-title">
+          <details className="sys-diag-section sys-diag-details">
+            <summary className="sys-diag-section-title sys-diag-details-summary">
               <FileText size={12} aria-hidden="true" />
               <span>{t('Open-Source Engines & Licenses')}</span>
-            </div>
+            </summary>
             <div className="sys-diag-cmd-list">
               <div className="sys-diag-cmd-card">
                 <div className="sys-diag-cmd-head">
@@ -1063,7 +1123,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                 </div>
               </div>
             </div>
-          </div>
+          </details>
         </>
       )}
     </section>

@@ -2102,6 +2102,7 @@
 .sys-diag-inline-actions {
   display: inline-flex;
   align-items: center;
+  flex: 0 0 auto;
   gap: 6px;
 }
 
@@ -2165,8 +2166,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
   font-size: 11px;
   color: #aeb9ca;
+}
+
+.ds-voicemix-meta .tiny-button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 22px;
+  height: auto;
+  padding: 2px 8px;
 }
 
 .ds-voicemix-meta > span:first-child {

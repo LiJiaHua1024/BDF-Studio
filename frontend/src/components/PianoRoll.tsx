@@ -20,6 +20,7 @@ import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
 import { DawCheckbox, DawSelect, DawSlider, PitchCurveIcon, VibratoIcon } from './daw'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
+import { hasActiveTextSelection } from '../clipboard'
 import { useShortcutVersion } from '../shortcutHooks'
 
 const KEY_WIDTH = 64
@@ -3688,6 +3689,7 @@ export default function PianoRoll(props: Props) {
       return
     }
     if (matchesShortcut(event, 'piano.copy')) {
+      if (hasActiveTextSelection()) return
       event.preventDefault(); copySelection(); return
     }
     if (matchesShortcut(event, 'piano.duplicate')) {

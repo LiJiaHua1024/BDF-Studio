@@ -34,7 +34,16 @@ import {
   X,
 } from 'lucide-react'
 import { api, importAudioClip } from '../api'
-import { desktopSessionToken, isDesktopWebView, isFramelessDesktopChrome, openDesktopFileDialog, saveDesktopFileDialog, startDesktopWindowDragging } from '../desktopBridge'
+import {
+  desktopSessionToken,
+  isDesktopWebView,
+  isFramelessDesktopChrome,
+  isTauriDesktop,
+  openDesktopFileDialog,
+  saveDesktopFileDialog,
+  startDesktopWindowDragging,
+  toggleMaximizeCurrentDesktopWindow,
+} from '../desktopBridge'
 import { tr, useI18n } from '../i18n'
 import type { DesktopLocalFile, LoudnessReading, Project } from '../types'
 import type { StudioDrawerTab } from './StudioDock'
@@ -1031,17 +1040,28 @@ export default function TransportBar(props: Props) {
     try { event.currentTarget.releasePointerCapture(event.pointerId) } catch {}
   }
 
+  const dragRegionAttr = framelessDesktopChrome ? '' : undefined
+
   return (
     <header
       className={`transport-bar ${framelessDesktopChrome ? 'is-frameless-desktop' : ''}`.trim()}
+      data-tauri-drag-region={dragRegionAttr}
       onMouseDown={framelessDesktopChrome ? event => {
-        if (event.button !== 0 || event.detail !== 1) return
+        if (event.button !== 0) return
         const target = event.target as HTMLElement | null
-        if (target?.closest('button, input, select, textarea, a, [role="button"], [role="combobox"], .daw-select-wrap, .transport-meter-wrap, .desktop-window-brand, .desktop-window-drag-fill')) return
-        void startDesktopWindowDragging()
+        if (isTauriDesktop() && target?.hasAttribute('data-tauri-drag-region')) return
+        if (target?.closest('button, input, select, textarea, a, [role="button"], [role="combobox"], [role="dialog"], [role="menu"], .daw-select-wrap, .transport-meter-wrap, .desktop-window-brand, .desktop-window-drag-fill, .desktop-window-controls')) return
+        if (event.detail === 2) {
+          event.preventDefault()
+          void toggleMaximizeCurrentDesktopWindow()
+          return
+        }
+        if (event.detail === 1) {
+          void startDesktopWindowDragging()
+        }
       } : undefined}
     >
-      <div className="transport-group transport-left">
+      <div className="transport-group transport-left" data-tauri-drag-region={dragRegionAttr}>
         {framelessDesktopChrome ? (
           <DesktopWindowBrand title="BDF Studio" />
         ) : (
@@ -1242,8 +1262,8 @@ export default function TransportBar(props: Props) {
         </>
       )}
 
-      <div className="transport-group transport-center">
-        <div className="transport-meter-pills">
+      <div className="transport-group transport-center" data-tauri-drag-region={dragRegionAttr}>
+        <div className="transport-meter-pills" data-tauri-drag-region={dragRegionAttr}>
           <label className="tempo-box" title={t('Drag vertically to adjust tempo; double-click to type an exact value')}>
             <input
               type="number"
@@ -1299,7 +1319,7 @@ export default function TransportBar(props: Props) {
           />
         </div>
 
-        <div className="transport-controls">
+        <div className="transport-controls" data-tauri-drag-region={dragRegionAttr}>
           <button type="button" className="icon-button transport-icon back-start-button" title={`${t('Back to start')} — ${bindingHint('transport.back-to-start')}`} aria-label={t('Back to start')} onClick={props.onBackToStart}>
             <SkipBack size={14} strokeWidth={1.8} aria-hidden="true" />
           </button>
@@ -1495,13 +1515,13 @@ export default function TransportBar(props: Props) {
           )}
         </div>
 
-        <div className="position-readout" title={t('Bar.Beat.Subdivision / Elapsed time')}>
+        <div className="position-readout" data-tauri-drag-region={dragRegionAttr} title={t('Bar.Beat.Subdivision / Elapsed time')}>
           <strong>{bars}.{beats}.{subdivisions}</strong>
           <span>{formatTime(props.project, props.playheadTicks)}</span>
         </div>
       </div>
 
-      <div className="transport-group transport-right">
+      <div className="transport-group transport-right" data-tauri-drag-region={dragRegionAttr}>
         {recordError && <button type="button" className="record-error" title={recordError} onClick={() => setRecordError('')}>{t('Record failed')}</button>}
         <button type="button" data-testid="undo-button" data-undo-depth={props.undoDepth} className="icon-button transport-icon" title={`${t('Undo')} — ${bindingHint('edit.undo')}`} aria-label={t('Undo')} disabled={!props.canUndo} onClick={props.onUndo}>
           <Undo2 size={13} strokeWidth={1.85} aria-hidden="true" />

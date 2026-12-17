@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { AlertTriangle, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Sparkles, X } from 'lucide-react'
+import { copyTextToClipboard, isCopyableContextMenuTarget } from './clipboard'
 import { api, importAudio, importMidi, importMusicXML, importSvp, importUfdata, importUstx, renderFileUrl } from './api'
 import ArrangementView from './components/ArrangementView'
 import AddLayerPanel from './components/AddLayerPanel'
@@ -1188,8 +1189,10 @@ export default function App() {
   const [renderAlert, setRenderAlert] = useState<{
     jobId?: string
     message: string
+    rawError?: string
     actionKind: ClassifiedRenderFailure['actionKind']
   } | null>(null)
+  const [renderAlertCopied, setRenderAlertCopied] = useState(false)
   const autoRenderAttemptsRef = useRef<Record<string, string>>({})
   const seenFailedJobIdsRef = useRef<Set<string>>(new Set())
   const jobsInitializedRef = useRef(false)
@@ -2011,7 +2014,7 @@ export default function App() {
     if (!isDesktopWebView() && !desktopCapabilities?.desktop_mode) return
     const onContextMenu = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, [contenteditable="true"]')) return
+      if (isCopyableContextMenuTarget(target)) return
       event.preventDefault()
     }
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2132,6 +2135,7 @@ export default function App() {
   const soulxReady = Boolean(diagnostics?.models?.find(m => m.id === 'soulx_singer')?.status === 'ready')
   const diffsingerReady = Boolean(diagnostics?.diffsinger?.ready)
   const vocalEngineReady = Boolean(diagnostics?.fixture_mode || soulxReady || diffsingerReady)
+  const musicEngineReady = Boolean(diagnostics?.fixture_mode || diagnostics?.models?.find(m => m.id === 'acestep_15')?.status === 'ready')
   const effectiveAutoRender = autoRenderPref === 'on' || (autoRenderPref === 'auto' && Boolean(diagnostics && !diagnostics.fixture_mode))
 
   const handleAutoRenderChange = useCallback((enabled: boolean) => {
@@ -2218,15 +2222,20 @@ export default function App() {
       if (seenFailedJobIdsRef.current.has(job.id)) continue
       if (job.project_id !== currentProjectId && !localRenderJobIds.current.has(job.id)) continue
       seenFailedJobIdsRef.current.add(job.id)
-      const classified = classifyRenderFailure(job.error || job.message)
+      const rawErr = job.error || job.message
+      const classified = classifyRenderFailure(rawErr, {
+        vocalEngineReady: diagnostics ? vocalEngineReady : undefined,
+        musicEngineReady: diagnostics ? musicEngineReady : undefined,
+      })
       setRenderAlert({
         jobId: job.id,
-        message: t(classified.messageKey, { error: job.error || job.message }),
+        message: t(classified.messageKey, { error: rawErr }),
+        rawError: rawErr,
         actionKind: classified.actionKind,
       })
       break
     }
-  }, [jobs, project?.id, t])
+  }, [jobs, project?.id, diagnostics, vocalEngineReady, musicEngineReady, t])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -5644,7 +5653,7 @@ export default function App() {
                             <button
                               type="button"
                               className="v2-vocal-status-pill is-error"
-                              onClick={() => setStudioDrawerTab(classifyRenderFailure(trackJob.error).actionKind === 'open_jobs' ? 'jobs' : 'system')}
+                              onClick={() => setStudioDrawerTab(classifyRenderFailure(trackJob.error, { vocalEngineReady: diagnostics ? vocalEngineReady : undefined, musicEngineReady: diagnostics ? musicEngineReady : undefined }).actionKind === 'open_jobs' ? 'jobs' : 'system')}
                               title={trackJob.error || trackJob.message}
                             >
                               <AlertTriangle size={11} aria-hidden="true" />
@@ -5848,6 +5857,22 @@ export default function App() {
         <div className="oa-render-alert" role="alert">
           <AlertTriangle size={14} aria-hidden="true" />
           <span className="oa-render-alert-msg">{renderAlert.message}</span>
+          <button
+            type="button"
+            className="oa-render-alert-copy"
+            title={t('Copy error')}
+            aria-label={t('Copy error')}
+            onClick={() => {
+              void copyTextToClipboard(renderAlert.rawError || renderAlert.message).then(ok => {
+                if (!ok) return
+                setRenderAlertCopied(true)
+                window.setTimeout(() => setRenderAlertCopied(false), 1800)
+              })
+            }}
+          >
+            {renderAlertCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+            <span>{renderAlertCopied ? t('Copied') : t('Copy')}</span>
+          </button>
           <button
             type="button"
             className="oa-render-alert-action"

@@ -315,6 +315,54 @@ def utf8_subprocess_env(base: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+_WINDOWS_SAFE_PATH_THRESHOLD = 248
+
+
+def strip_windows_verbatim_prefix(path_str: str) -> str:
+    """Strip Win32 verbatim ``\\\\?\\`` prefixes when safely under MAX_PATH.
+
+    Native Win32 APIs in Tauri/Rust return ``\\\\?\\C:\\...`` paths; forwarding
+    them into Python ``sys.path`` breaks third-party packages like ``g2pM`` that
+    concatenate ``os.path.dirname(__file__) + "/digest_cedict.pkl"`` because
+    Win32 ``CreateFileW`` rejects forward slashes in verbatim extended paths.
+    """
+    text = str(path_str or "")
+    if text.startswith("\\\\?\\UNC\\") or text.startswith("\\\\?\\unc\\"):
+        normalized = "\\\\" + text[8:]
+        return normalized if len(normalized) < _WINDOWS_SAFE_PATH_THRESHOLD else text
+    if text.startswith("\\\\?\\"):
+        normalized = text[4:]
+        return normalized if len(normalized) < _WINDOWS_SAFE_PATH_THRESHOLD else text
+    return text
+
+
+def sanitize_windows_verbatim_runtime_paths() -> list[str]:
+    """Normalize ``\\\\?\\`` prefixes out of ``sys.path`` and key env vars on Windows."""
+    if not is_windows():
+        return list(sys.path)
+
+    cleaned_sys_path = [strip_windows_verbatim_prefix(entry) for entry in sys.path]
+    sys.path[:] = cleaned_sys_path
+
+    for key in (
+        "PYTHONPATH",
+        "BDF_STUDIO_DATA_DIR",
+        "OPENACE_DATA_DIR",
+        "BDF_STUDIO_FRONTEND_DIST",
+        "TMP",
+        "TEMP",
+    ):
+        raw = os.environ.get(key)
+        if not raw:
+            continue
+        if key == "PYTHONPATH":
+            parts = [strip_windows_verbatim_prefix(part) for part in raw.split(os.pathsep)]
+            os.environ[key] = os.pathsep.join(parts)
+        else:
+            os.environ[key] = strip_windows_verbatim_prefix(raw)
+    return cleaned_sys_path
+
+
 def configure_utf8_stdio() -> None:
     """Ensure stdout/stderr use UTF-8 on Windows consoles without failing on restricted streams."""
     for stream in (sys.stdout, sys.stderr):

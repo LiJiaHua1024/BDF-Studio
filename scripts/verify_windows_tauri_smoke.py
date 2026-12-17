@@ -86,7 +86,13 @@ def _dump_diagnostics(data_dir: Path, console_errors: list[str], page_errors: li
             print(err, file=sys.stderr)
 
 
-def run_smoke(exe: Path, data_dir: Path, cdp_port: int, timeout: float) -> None:
+def run_smoke(
+    exe: Path,
+    data_dir: Path,
+    cdp_port: int,
+    timeout: float,
+    screenshot_dir: Path | None = None,
+) -> None:
     from playwright.sync_api import sync_playwright
 
     if not exe.is_file():
@@ -152,23 +158,71 @@ def run_smoke(exe: Path, data_dir: Path, cdp_port: int, timeout: float) -> None:
                 welcome_close.first.click()
                 page.wait_for_selector(".first-run-welcome", state="detached", timeout=5000)
 
-            # 1. Clean titlebar brand without long project-name dash
+            # 1. Clean titlebar brand without long project-name dash & native cursor (default, NOT move)
             title_text = page.locator(".desktop-window-brand .desktop-window-title").first.inner_text().strip()
             assert title_text == "BDF Studio", f"Expected clean 'BDF Studio' titlebar brand, got {title_text!r}"
 
-            # 2. Brand child elements must pass pointer events through to drag region
-            pointer_events = page.evaluate(
+            chrome_styles = page.evaluate(
                 """() => {
+                  const brand = document.querySelector('.desktop-window-brand')
+                  const fill = document.querySelector('.desktop-window-drag-fill')
+                  const bar = document.querySelector('header.transport-bar')
                   const title = document.querySelector('.desktop-window-brand .desktop-window-title')
                   const svg = document.querySelector('.desktop-window-brand svg')
                   return {
-                    title: title ? getComputedStyle(title).pointerEvents : null,
-                    svg: svg ? getComputedStyle(svg).pointerEvents : null,
+                    brandCursor: brand ? getComputedStyle(brand).cursor : null,
+                    fillCursor: fill ? getComputedStyle(fill).cursor : null,
+                    barCursor: bar ? getComputedStyle(bar).cursor : null,
+                    barHasDragRegion: Boolean(bar?.hasAttribute('data-tauri-drag-region')),
+                    titlePointerEvents: title ? getComputedStyle(title).pointerEvents : null,
+                    svgPointerEvents: svg ? getComputedStyle(svg).pointerEvents : null,
                   }
                 }"""
             )
-            assert pointer_events == {"title": "none", "svg": "none"}, (
-                f"Expected brand children pointerEvents=='none' for dragging, got {pointer_events}"
+            assert chrome_styles["brandCursor"] == "default", (
+                f"Expected native cursor 'default' on titlebar brand, got {chrome_styles['brandCursor']!r}"
+            )
+            assert chrome_styles["fillCursor"] == "default", (
+                f"Expected native cursor 'default' on drag fill, got {chrome_styles['fillCursor']!r}"
+            )
+            assert chrome_styles["barCursor"] == "default", (
+                f"Expected native cursor 'default' on transport bar, got {chrome_styles['barCursor']!r}"
+            )
+            assert chrome_styles["barHasDragRegion"] is True, (
+                "Expected <header.transport-bar> to expose data-tauri-drag-region"
+            )
+            assert chrome_styles["titlePointerEvents"] == "none" and chrome_styles["svgPointerEvents"] == "none", (
+                f"Expected brand children pointerEvents=='none' for dragging, got {chrome_styles}"
+            )
+
+            # 2. Sidecar log & live /api/system/diagnostics must contain ZERO Win32 \\?\ verbatim paths
+            sidecar_log = data_dir / "data" / "logs" / "desktop_sidecar.log"
+            assert sidecar_log.is_file(), f"Missing sidecar log at {sidecar_log}"
+            sidecar_lines = [
+                line for line in sidecar_log.read_text(encoding="utf-8", errors="replace").splitlines()
+                if "Starting sidecar python=" in line
+            ]
+            assert sidecar_lines, "Expected 'Starting sidecar python=' line in desktop_sidecar.log"
+            assert not any("\\\\?\\" in line for line in sidecar_lines), (
+                f"Win32 verbatim prefix \\\\?\\ leaked into sidecar launch paths: {sidecar_lines}"
+            )
+            diag_payload = page.evaluate(
+                """async () => {
+                  const token = window.sessionStorage?.getItem('bdf_studio_api_token') || ''
+                  const headers = token ? { 'X-BDF-Studio-Token': token } : {}
+                  const resp = await fetch('/api/system/diagnostics', { headers })
+                  if (!resp.ok) return { error: resp.status }
+                  return await resp.json()
+                }"""
+            )
+            assert diag_payload and not diag_payload.get("error"), f"Diagnostics API failed: {diag_payload}"
+            py_exe_reported = str((diag_payload.get("platform") or {}).get("python_executable") or "")
+            ff_exe_reported = str((diag_payload.get("ffmpeg") or {}).get("ffmpeg_path") or "")
+            assert py_exe_reported and not py_exe_reported.startswith("\\\\?\\"), (
+                f"Reported python_executable still has verbatim prefix: {py_exe_reported!r}"
+            )
+            assert not ff_exe_reported.startswith("\\\\?\\"), (
+                f"Reported ffmpeg_path still has verbatim prefix: {ff_exe_reported!r}"
             )
 
             # 3. Real Tauri v2 Remote ACL allows desktop_window_state over http://127.0.0.1
@@ -179,12 +233,53 @@ def run_smoke(exe: Path, data_dir: Path, cdp_port: int, timeout: float) -> None:
                 f"Unexpected desktop_window_state: {win_state}"
             )
 
-            # 4. Real Tauri drag.js double-click on brand region maximizes window, then button restores it
+            # 4. Double-clicking brand region AND exposed middle/right top-bar blank area maximizes & restores
             max_btn = page.locator(".transport-bar .desktop-window-control-maximize")
             page.locator(".desktop-window-brand").first.dblclick()
             _wait_maximized(page, True, "Double-clicking .desktop-window-brand did not maximize via drag.js")
             max_btn.click()
             _wait_maximized(page, False, "Restore button did not unmaximize after brand double-click")
+
+            blank_point = page.evaluate(
+                """() => {
+                  const bar = document.querySelector('header.transport-bar')
+                  if (!bar) return null
+                  const rect = bar.getBoundingClientRect()
+                  const sampleYs = [
+                    Math.round(rect.top + rect.height / 2),
+                    Math.round(rect.top + 4),
+                    Math.round(rect.top + rect.height - 4),
+                  ]
+                  const ranges = [
+                    [Math.floor(rect.left + rect.width * 0.55), Math.floor(rect.right - 120)],
+                    [Math.floor(rect.left + rect.width * 0.30), Math.floor(rect.right - 120)],
+                  ]
+                  for (const [minX, maxX] of ranges) {
+                    for (const y of sampleYs) {
+                      for (let x = minX; x <= maxX; x += 6) {
+                        const el = document.elementFromPoint(x, y)
+                        if (!el || !el.hasAttribute('data-tauri-drag-region')) continue
+                        if (el.closest('button, input, select, textarea, a, .daw-select-wrap, .transport-meter-wrap, .desktop-window-controls, .desktop-window-brand')) continue
+                        return { x, y, tag: el.tagName, cls: el.className }
+                      }
+                    }
+                  }
+                  return null
+                }"""
+            )
+            assert blank_point is not None, "Expected an exposed blank drag point in middle/right of .transport-bar"
+            page.mouse.dblclick(float(blank_point["x"]), float(blank_point["y"]))
+            _wait_maximized(
+                page,
+                True,
+                f"Double-clicking middle/right blank transport point {blank_point} did not maximize window",
+            )
+            page.mouse.dblclick(float(blank_point["x"]), float(blank_point["y"]))
+            _wait_maximized(
+                page,
+                False,
+                "Second double-click on middle/right blank transport point did not restore window",
+            )
 
             # 5. Real Maximize / Restore buttons work
             max_btn.click()
@@ -222,13 +317,105 @@ def run_smoke(exe: Path, data_dir: Path, cdp_port: int, timeout: float) -> None:
                 f"Ctrl+0 did not reset zoom cleanly (initial={initial_width}, reset={reset_width})"
             )
 
-            # 6. Real 'Install AI Vocal' nudge opens inline Setup card instead of vanishing silently
+            # 7. Switch to zh-CN, capture main window screenshot, open Setup drawer & verify universal DOM overflow
+            lang_btn = page.locator(".lang-toggle").first
+            if lang_btn.get_attribute("data-locale") != "zh-CN":
+                lang_btn.click()
+                page.wait_for_selector('.lang-toggle[data-locale="zh-CN"]', timeout=5000)
+            if screenshot_dir is not None:
+                screenshot_dir.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(screenshot_dir / "win_main_zh.png"))
+
             nudge_btn = page.locator(".oa-setup-nudge button.is-primary")
             nudge_btn.wait_for(state="visible", timeout=10000)
             nudge_btn.click()
             page.locator(".sys-install-card").wait_for(state="visible", timeout=6000)
+            page.locator('.sys-diag-panel [data-catalog-install-id]').first.wait_for(state="visible", timeout=10000)
+            page.wait_for_timeout(300)
 
-            # 7. Zero Tauri IPC / ACL denial console errors
+            overflow_issues = page.evaluate(
+                """() => {
+                  const bad = []
+                  const targets = document.querySelectorAll(
+                    '.transport-bar button, .sys-diag-panel button, .sys-diag-panel .sys-diag-status-chip, .sys-diag-panel .sys-diag-pill, .sys-diag-panel .sys-catalog-meta-pill'
+                  )
+                  for (const el of targets) {
+                    const style = getComputedStyle(el)
+                    if (style.display === 'none' || style.visibility === 'hidden') continue
+                    const rect = el.getBoundingClientRect()
+                    if (rect.width < 2 || rect.height < 2) continue
+                    if (el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + 2) {
+                      bad.push({
+                        tag: el.tagName,
+                        cls: el.className,
+                        text: (el.textContent || '').trim().slice(0, 60),
+                        scrollWidth: el.scrollWidth,
+                        clientWidth: el.clientWidth,
+                        scrollHeight: el.scrollHeight,
+                        clientHeight: el.clientHeight,
+                      })
+                    }
+                  }
+                  return bad
+                }"""
+            )
+            assert not overflow_issues, f"UI button/chip text overflow detected in zh-CN: {overflow_issues}"
+
+            if screenshot_dir is not None:
+                page.screenshot(path=str(screenshot_dir / "win_setup_drawer_zh.png"))
+                page.evaluate(
+                    """() => {
+                      const catalogBtn = document.querySelector('.sys-diag-panel [data-catalog-install-id]')
+                      if (catalogBtn) catalogBtn.scrollIntoView({ block: 'center' })
+                    }"""
+                )
+                page.wait_for_timeout(200)
+                page.screenshot(path=str(screenshot_dir / "win_setup_catalog_zh.png"))
+
+            # 8. Copyability invariant: user-select: text and Ctrl+C NOT hijacked by PianoRoll while text selected
+            details_summary = page.locator(".sys-diag-panel .sys-diag-details-summary").first
+            details_summary.scroll_into_view_if_needed()
+            details_summary.click()
+            page.locator(".sys-diag-panel .sys-diag-cmd-code").first.wait_for(state="visible", timeout=5000)
+
+            copy_check = page.evaluate(
+                """() => {
+                  const codeEl = document.querySelector('.sys-diag-panel .sys-diag-cmd-code')
+                  const logBtn = document.querySelector('.sys-diag-panel .sys-diag-sub')
+                  const codeSelect = codeEl ? getComputedStyle(codeEl).userSelect : null
+                  const subSelect = logBtn ? getComputedStyle(logBtn).userSelect : null
+                  window.__bdfCopyDefaultPrevented = null
+                  window.addEventListener('copy', event => {
+                    window.__bdfCopyDefaultPrevented = event.defaultPrevented
+                  }, { once: true })
+                  const sel = window.getSelection()
+                  sel.removeAllRanges()
+                  const range = document.createRange()
+                  range.selectNodeContents(codeEl)
+                  sel.addRange(range)
+                  return {
+                    codeSelect,
+                    subSelect,
+                    selected: sel.toString().trim(),
+                  }
+                }"""
+            )
+            assert copy_check["codeSelect"] == "text", f"Expected cmd code userSelect=='text', got {copy_check}"
+            assert copy_check["selected"], "Failed to highlight command text in Setup drawer"
+            page.keyboard.press("Control+c")
+            page.wait_for_timeout(150)
+            after_copy = page.evaluate(
+                """() => ({
+                  selected: window.getSelection()?.toString().trim() || '',
+                  defaultPrevented: window.__bdfCopyDefaultPrevented,
+                })"""
+            )
+            assert after_copy["selected"], "Selection disappeared on Ctrl+C"
+            assert after_copy["defaultPrevented"] is False, (
+                f"Expected Ctrl+C copy event NOT to be defaultPrevented by DAW shortcut handler, got {after_copy}"
+            )
+
+            # 9. Zero Tauri IPC / ACL denial console errors
             bad_ipc = [
                 err
                 for err in console_errors
@@ -236,7 +423,7 @@ def run_smoke(exe: Path, data_dir: Path, cdp_port: int, timeout: float) -> None:
             ]
             assert not bad_ipc, f"Tauri IPC / ACL errors detected: {bad_ipc}"
 
-            # 8. Real Close (X) button exits app cleanly without force kill
+            # 10. Real Close (X) button exits app cleanly without force kill
             page.locator(".transport-bar .desktop-window-control-close").click()
             exit_code = proc.wait(timeout=15)
             assert exit_code == 0, f"Expected clean exit code 0 on close button click, got {exit_code}"
@@ -259,8 +446,10 @@ def main() -> int:
     parser.add_argument("--data-dir", required=True, help="Temporary data directory for smoke run")
     parser.add_argument("--cdp-port", type=int, default=9222, help="WebView2 CDP port")
     parser.add_argument("--timeout", type=float, default=90.0, help="Startup wait timeout in seconds")
+    parser.add_argument("--screenshot-dir", default="", help="Optional directory to save real Windows zh-CN screenshots")
     args = parser.parse_args()
-    run_smoke(Path(args.exe), Path(args.data_dir), args.cdp_port, args.timeout)
+    shot_dir = Path(args.screenshot_dir) if args.screenshot_dir else None
+    run_smoke(Path(args.exe), Path(args.data_dir), args.cdp_port, args.timeout, shot_dir)
     return 0
 
 

@@ -14,7 +14,7 @@
   padding: 0 5px 0 1px;
   color: var(--bdf-text-primary);
   user-select: none;
-  cursor: move;
+  cursor: default;
 }
 
 .desktop-window-brand > * {
@@ -35,7 +35,7 @@
   flex: 1 1 28px;
   min-width: 28px;
   align-self: stretch;
-  cursor: move;
+  cursor: default;
   user-select: none;
 }
 
@@ -79,6 +79,15 @@
   height: 40px;
   min-height: 40px;
   padding-right: 5px;
+  cursor: default;
+}
+
+.transport-bar.is-frameless-desktop .transport-group {
+  height: 100%;
+}
+
+.transport-bar.is-frameless-desktop .position-readout > * {
+  pointer-events: none;
 }
 
 .transport-bar.is-frameless-desktop .brand.v2-brand {

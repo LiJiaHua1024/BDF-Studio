@@ -8,6 +8,7 @@ import { gridStepTicks, snapTicksToStep } from '../types'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { DawSelect, PitchCurveIcon } from './daw'
 import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
+import { hasActiveTextSelection } from '../clipboard'
 
 const HEIGHT = 42
 const LABEL_WIDTH = 64
@@ -664,7 +665,7 @@ export default function TempoLane(props: Props) {
       if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
       const key = event.key.toLowerCase()
       const fixedPasteChord = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && key === 'v'
-      if (matchesShortcut(event, 'arrangement.copy') && positiveSelectedPoints.length) {
+      if (matchesShortcut(event, 'arrangement.copy') && !hasActiveTextSelection() && positiveSelectedPoints.length) {
         event.preventDefault()
         copySelectedPoints()
       } else if (fixedPasteChord && clipboardRef.current.length) {

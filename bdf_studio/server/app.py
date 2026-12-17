@@ -206,6 +206,7 @@ from bdf_studio.core.platform_utils import (
     env_get,
     read_text_shared,
     sanitize_filename_component,
+    sanitize_windows_verbatim_runtime_paths,
 )
 from bdf_studio.core.project_store import (
     CorruptProjectError,
@@ -310,6 +311,7 @@ from .bootstrap_manager import BootstrapInstallManager
 from .events import event_bus
 from .render_service import RenderService
 
+sanitize_windows_verbatim_runtime_paths()
 ROOT = Path(__file__).resolve().parents[2]
 DATA = Path(env_get("BDF_STUDIO_DATA_DIR", ROOT / "data"))
 PROJECTS = DATA / "projects"
@@ -6727,6 +6729,7 @@ mount_frontend()
 
 def run(argv: list[str] | None = None) -> None:
     configure_utf8_stdio()
+    sanitize_windows_verbatim_runtime_paths()
     parser = argparse.ArgumentParser(prog="bdf-server")
     parser.add_argument("--host", default=env_get("BDF_STUDIO_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(env_get("BDF_STUDIO_PORT", "8787")))

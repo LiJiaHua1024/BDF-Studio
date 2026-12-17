@@ -13,8 +13,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from bdf_studio.core.platform_utils import env_get, utf8_subprocess_env
+from bdf_studio.core.platform_utils import (
+    env_get,
+    sanitize_windows_verbatim_runtime_paths,
+    utf8_subprocess_env,
+)
 from bdf_studio.engines.processes import popen_kwargs, terminate_process_tree
+
+sanitize_windows_verbatim_runtime_paths()
 
 TRUSTED_HF_HOSTS = frozenset({"huggingface.co", "hf-mirror.com"})
 TRUSTED_PYPI_HOSTS = frozenset(
@@ -183,6 +189,7 @@ class BootstrapInstallManager:
         hf_endpoint: str = "",
         pypi_mirror: str = "",
     ) -> dict[str, Any]:
+        sanitize_windows_verbatim_runtime_paths()
         normalized_profile = str(profile or "vocal").strip().lower()
         if normalized_profile not in {"vocal", "full"}:
             raise ValueError(f"unsupported install profile: {profile!r}")

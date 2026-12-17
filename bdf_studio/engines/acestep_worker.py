@@ -25,6 +25,7 @@ import soundfile as sf
 from bdf_studio.core.platform_utils import (
     configure_torch_compile_cache,
     env_get,
+    sanitize_windows_verbatim_runtime_paths,
     utf8_subprocess_env,
 )
 
@@ -36,6 +37,8 @@ from ._acestep_runner import (
 )
 from .base import EngineUnavailable
 from .processes import CancellationToken, JobCancelled, popen_kwargs, terminate_process_tree
+
+sanitize_windows_verbatim_runtime_paths()
 
 DEFAULT_ACESTEP_IDLE_TIMEOUT_S = 300.0
 DEFAULT_ACESTEP_REQUEST_TIMEOUT_S = 900.0
@@ -451,6 +454,7 @@ def _run_real_generate(payload: dict[str, Any], cache: dict[str, Any]) -> dict[s
 
 
 def _worker_main() -> int:
+    sanitize_windows_verbatim_runtime_paths()
     protocol_out = sys.stdout
     sys.stdout = sys.stderr
     backend = (env_get(ACESTEP_WORKER_BACKEND_ENV, "real") or "real").strip().lower() or "real"

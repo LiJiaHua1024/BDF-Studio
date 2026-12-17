@@ -11,6 +11,7 @@ import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import { tr, useI18n } from '../i18n'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
+import { hasActiveTextSelection } from '../clipboard'
 import { useShortcutVersion } from '../shortcutHooks'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { readSystemClipboardTextSafe } from '../clipboard'
@@ -1818,7 +1819,7 @@ export default function GeneralMidiEditor(props: Props) {
       if (matchesShortcut(event, 'piano.tool-erase')) {
         event.preventDefault(); setTool('erase'); return
       }
-      if (matchesShortcut(event, 'piano.copy') && selectedNoteIds.length) {
+      if (matchesShortcut(event, 'piano.copy') && !hasActiveTextSelection() && selectedNoteIds.length) {
         event.preventDefault(); copySelectedNotes(); return
       }
       if (matchesShortcut(event, 'midi.cut-selection') && selectedNoteIds.length) {
@@ -1827,7 +1828,7 @@ export default function GeneralMidiEditor(props: Props) {
       if (matchesShortcut(event, 'piano.duplicate') && selectedNoteIds.length) {
         event.preventDefault(); duplicateSelectedNotes(); return
       }
-      if (matchesShortcut(event, 'piano.copy') && selectedControlIds.length) {
+      if (matchesShortcut(event, 'piano.copy') && !hasActiveTextSelection() && selectedControlIds.length) {
         event.preventDefault()
         copySelectedControlPoints()
         return

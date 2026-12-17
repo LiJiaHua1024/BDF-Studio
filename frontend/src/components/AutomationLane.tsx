@@ -8,6 +8,7 @@ import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollSt
 import { vocalAutomationPointsForLane, writeVocalAutomationLanePoints } from '../vocalAutomation'
 import { DawKnob, DawSelect, DawSlider } from './daw'
 import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
+import { hasActiveTextSelection } from '../clipboard'
 import { readSystemClipboardTextSafe } from '../clipboard'
 
 const KEY_WIDTH = 64
@@ -1039,7 +1040,7 @@ function AutomationLane(props: Props) {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
-      if (!matchesShortcut(event, 'arrangement.copy')) return
+      if (!matchesShortcut(event, 'arrangement.copy') || hasActiveTextSelection()) return
       if (!automationHoverRef.current || !selection || tab === 'breath') return
       copyAutomationSelection()
       event.preventDefault()
