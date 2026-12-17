@@ -8,6 +8,7 @@ import { desktopSessionToken, isDesktopWebView, openDesktopFolderDialog, revealD
 interface Props {
   project: Project
   playheadTicks: number
+  onFlushSave?: () => Promise<boolean>
 }
 
 interface ClipOption {
@@ -240,6 +241,9 @@ function HandoffPanel(props: Props) {
     setError('')
     setNotice('')
     try {
+      if (props.onFlushSave && !(await props.onFlushSave())) {
+        throw new Error(t('Please save the project before creating handoff artifacts.'))
+      }
       let next: HandoffArtifact
       if (kind === 'package') next = await api.createHandoffPackage(props.project.id)
       else if (kind === 'stems') next = await api.createHandoffStems(props.project.id)

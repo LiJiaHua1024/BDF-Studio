@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import weakref
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -155,7 +156,10 @@ class VRAMManager:
         self._lock = threading.Lock()
         self._active: VRAMReservation | None = None
         self._last_engine: str | None = None
-        self._eviction_hooks: dict[str, Callable[[], None]] = {}
+        self._eviction_hooks: dict[
+            str,
+            list[tuple[str | None, Callable[[], None], weakref.ReferenceType[Any] | None]],
+        ] = {}
         self._external_vram_hints: dict[str, Callable[[], tuple[float, str]]] = {}
         self._external_vram_release_hooks: dict[str, Callable[[], Any]] = {}
 
@@ -182,33 +186,90 @@ class VRAMManager:
             self._external_vram_hints.pop(key, None)
             self._external_vram_release_hooks.pop(key, None)
 
-    def register_eviction_hook(self, engine_family: str, callback: Callable[[], None]) -> None:
+    def register_eviction_hook(
+        self,
+        engine_family: str,
+        callback: Callable[[], None],
+        *,
+        owner_id: str | None = None,
+        owner: Any | None = None,
+    ) -> None:
         key = str(engine_family or "").strip()
         if not key:
             raise ValueError("eviction hook engine family must not be empty")
+        owner_key = str(owner_id).strip() if owner_id is not None else None
+        owner_ref: weakref.ReferenceType[Any] | None = None
+        if owner is not None:
+            try:
+                owner_ref = weakref.ref(owner)
+            except TypeError:
+                owner_ref = None
         with self._lock:
-            self._eviction_hooks[key] = callback
+            entries = self._eviction_hooks.setdefault(key, [])
+            for idx, (existing_owner, _cb, _ref) in enumerate(entries):
+                if existing_owner == owner_key:
+                    entries[idx] = (owner_key, callback, owner_ref)
+                    return
+            entries.append((owner_key, callback, owner_ref))
 
-    def unregister_eviction_hook(self, engine_family: str) -> None:
+    def unregister_eviction_hook(self, engine_family: str, *, owner_id: str | None = None) -> None:
         key = str(engine_family or "").strip()
+        owner_key = str(owner_id).strip() if owner_id is not None else None
         with self._lock:
-            self._eviction_hooks.pop(key, None)
+            if owner_key is None:
+                self._eviction_hooks.pop(key, None)
+                return
+            entries = self._eviction_hooks.get(key)
+            if not entries:
+                return
+            remaining = [entry for entry in entries if entry[0] != owner_key]
+            if remaining:
+                self._eviction_hooks[key] = remaining
+            else:
+                self._eviction_hooks.pop(key, None)
 
-    def evict_other_engines(self, keep_family: str | None = None) -> list[str]:
-        """Invoke resident eviction hooks for engine families other than keep_family."""
+    def evict_other_engines(
+        self,
+        keep_family: str | None = None,
+        *,
+        keep_owner: str | None = None,
+    ) -> list[str]:
+        """Invoke resident eviction hooks for other engine families or other owners."""
+        keep_owner_key = str(keep_owner).strip() if keep_owner is not None else None
         with self._lock:
-            targets = [
-                (name, callback)
-                for name, callback in self._eviction_hooks.items()
-                if keep_family is None or name != keep_family
-            ]
+            targets: list[tuple[str, str | None, Callable[[], None], bool]] = []
+            for name, entries in self._eviction_hooks.items():
+                for owner_key, callback, owner_ref in entries:
+                    owner_dead = owner_ref is not None and owner_ref() is None
+                    different_family = keep_family is None or name != keep_family
+                    different_owner = (
+                        keep_owner_key is not None
+                        and owner_key is not None
+                        and owner_key != keep_owner_key
+                    )
+                    if owner_dead or different_family or different_owner:
+                        targets.append((name, owner_key, callback, owner_dead))
         evicted: list[str] = []
-        for name, callback in targets:
+        seen: set[str] = set()
+        for name, _owner_key, callback, _owner_dead in targets:
             try:
                 callback()
-                evicted.append(name)
+                if name not in seen:
+                    seen.add(name)
+                    evicted.append(name)
             except Exception as exc:
                 logger.warning("VRAM eviction hook for %s failed: %s", name, exc)
+        with self._lock:
+            for name in list(self._eviction_hooks):
+                alive = [
+                    entry
+                    for entry in self._eviction_hooks[name]
+                    if entry[2] is None or entry[2]() is not None
+                ]
+                if alive:
+                    self._eviction_hooks[name] = alive
+                else:
+                    self._eviction_hooks.pop(name, None)
         return evicted
 
     def evict_all(self) -> list[str]:
@@ -240,6 +301,7 @@ class VRAMManager:
         already_resident_gb: float = 0.0,
         preferred_gb: float | None = None,
         cancel_check: Callable[[], bool] | None = None,
+        owner_id: str | None = None,
     ) -> Iterator[VRAMReservation]:
         """Reserve the GPU stage locally and across cooperating OpenACE processes.
 
@@ -277,7 +339,7 @@ class VRAMManager:
                 raise JobCancelled(f"VRAM reservation cancelled for {engine}")
             lock_path = Path(env_get("BDF_STUDIO_VRAM_LOCK_PATH", Path(tempfile.gettempdir()) / "bdf-studio-vram.lock"))
             lock_path.parent.mkdir(parents=True, exist_ok=True)
-            self.evict_other_engines(keep_family=engine)
+            self.evict_other_engines(keep_family=engine, keep_owner=owner_id)
             # Resolve the availability backend before entering the cross-process lock:
             # importing torch for the first time can take seconds, and doing that while
             # holding the lock needlessly serializes unrelated cooperating processes.

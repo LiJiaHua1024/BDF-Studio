@@ -324,6 +324,8 @@ export default function GeneralMidiEditor(props: Props) {
   const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('openace_scale_fold') === 'on')
   const controllerLayoutMetadataKey = props.track.type === 'ai_instrument' ? 'ai_instrument_controller_lane_layout' : GM_CONTROLLER_LAYOUT_METADATA_KEY
   const controllerLayoutStorageKey = props.track.type === 'ai_instrument' ? 'openace_instrument_controller_lanes' : 'openace_midi_controller_lanes'
+  const layoutScopeKey = `${props.project.id}|${controllerLayoutMetadataKey}`
+  const appliedLayoutScopeRef = useRef(layoutScopeKey)
   const [controlLanes, setControlLanes] = useState<ControllerLaneState[]>(() => projectControllerLanes(props.project, controllerLayoutMetadataKey) || loadControllerLanes(controllerLayoutStorageKey))
   const controllerLayoutDirtyRef = useRef(false)
   const [activeControlLaneId, setActiveControlLaneId] = useState('lane_1')
@@ -365,12 +367,14 @@ export default function GeneralMidiEditor(props: Props) {
     if (laneKey === 'other') setOtherCcInput(String(otherController))
   }, [laneKey, otherController, activeControlLaneId])
 
-  useEffect(() => {
-    if (props.track.type === 'ai_instrument') return
-    if (!controlLanes.some(lane => lane.key === 'vibrato' || lane.key === 'brightness' || lane.key === 'volume' || lane.key === 'attack')) return
-    setControlLanes(lanes => lanes.map(lane => lane.key === 'vibrato' || lane.key === 'brightness' || lane.key === 'volume' || lane.key === 'attack' ? { ...lane, key: 'velocity' } : lane))
-    setSelectedControlIds([])
-  }, [props.track.type, controlLanes])
+  function sanitizeControllerLanesForTrack(lanes: ControllerLaneState[]) {
+    if (props.track.type === 'ai_instrument') return lanes
+    return lanes.map(lane =>
+      lane.key === 'vibrato' || lane.key === 'brightness' || lane.key === 'volume' || lane.key === 'attack'
+        ? { ...lane, key: 'velocity' }
+        : lane,
+    )
+  }
 
 
   function audition(pitch: number, force = false) {
@@ -459,10 +463,32 @@ export default function GeneralMidiEditor(props: Props) {
 
   useEffect(() => {
     const projectLanes = projectControllerLanes(props.project, controllerLayoutMetadataKey)
-    if (projectLanes && serializedControllerLanes(projectLanes) !== serializedControllerLanes(controlLanes)) setControlLanes(projectLanes)
-  }, [props.project.metadata?.[controllerLayoutMetadataKey], controllerLayoutMetadataKey])
+    if (appliedLayoutScopeRef.current !== layoutScopeKey) {
+      controllerLayoutDirtyRef.current = false
+      appliedLayoutScopeRef.current = layoutScopeKey
+      const nextLanes = sanitizeControllerLanesForTrack(projectLanes || loadControllerLanes(controllerLayoutStorageKey))
+      if (serializedControllerLanes(nextLanes) !== serializedControllerLanes(controlLanes)) {
+        setControlLanes(nextLanes)
+      }
+      setSelectedControlIds([])
+      return
+    }
+    if (projectLanes) {
+      const sanitizedProject = sanitizeControllerLanesForTrack(projectLanes)
+      if (serializedControllerLanes(sanitizedProject) !== serializedControllerLanes(controlLanes)) {
+        setControlLanes(sanitizedProject)
+      }
+      return
+    }
+    const sanitized = sanitizeControllerLanesForTrack(controlLanes)
+    if (serializedControllerLanes(sanitized) !== serializedControllerLanes(controlLanes)) {
+      setControlLanes(sanitized)
+      setSelectedControlIds([])
+    }
+  }, [layoutScopeKey, props.track.type, props.project.metadata?.[controllerLayoutMetadataKey], controllerLayoutStorageKey])
 
   useEffect(() => {
+    if (!controllerLayoutDirtyRef.current || appliedLayoutScopeRef.current !== layoutScopeKey) return
     const normalized = controlLanes.map(lane => ({ id: lane.id, key: lane.key, height: controllerLaneHeight(lane.height) }))
     window.localStorage.setItem(controllerLayoutStorageKey, JSON.stringify(normalized))
     const existing = projectControllerLanes(props.project, controllerLayoutMetadataKey)
@@ -470,13 +496,12 @@ export default function GeneralMidiEditor(props: Props) {
     // opening an editor. Legacy projects may contain score data that cannot pass
     // current whole-project validation; passive viewer mounts therefore remain
     // read-only until the user explicitly changes the lane layout.
-    if (!controllerLayoutDirtyRef.current) return
     if (existing && serializedControllerLanes(existing) === serializedControllerLanes(normalized)) return
     props.updateProject(project => {
       project.metadata ||= {}
       project.metadata[controllerLayoutMetadataKey] = { version: 1, lanes: normalized }
     }, true)
-  }, [controlLanes, props.project.id, controllerLayoutMetadataKey, controllerLayoutStorageKey])
+  }, [controlLanes, layoutScopeKey, props.project.id, controllerLayoutMetadataKey, controllerLayoutStorageKey])
 
   const scrollTicksRef = useRef(props.timeline.scrollTicks)
   const prevPropScrollRef = useRef(props.timeline.scrollTicks)

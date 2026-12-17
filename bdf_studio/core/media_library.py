@@ -297,6 +297,19 @@ def list_media(root: Path) -> list[dict[str, Any]]:
     return [media_entry(path) for path in sorted(root.iterdir(), key=lambda item: item.stat().st_mtime, reverse=True) if path.is_file() and path.suffix.lower() in AUDIO_MEDIA_EXTENSIONS]
 
 
+def _clip_referenced_media_paths(clip: AudioClip) -> set[str]:
+    paths: set[str] = set()
+    clip_path = str(getattr(clip, "path", "") or "").strip()
+    if clip_path:
+        paths.add(str(Path(clip_path).resolve()))
+    warp_source = getattr(clip, "warp_source", None)
+    if isinstance(warp_source, dict):
+        original_path = str(warp_source.get("path") or "").strip()
+        if original_path:
+            paths.add(str(Path(original_path).resolve()))
+    return paths
+
+
 def projects_using_media(store: ProjectStore, path: Path) -> list[str]:
     target = str(path.resolve())
     users = []
@@ -310,7 +323,7 @@ def projects_using_media(store: ProjectStore, path: Path) -> list[str]:
         except Exception:
             unreadable.append(str(summary.get("id") or "unknown"))
             continue
-        if any(str(Path(clip.path).resolve()) == target for track in project.tracks for clip in track.clips):
+        if any(target in _clip_referenced_media_paths(clip) for track in project.tracks for clip in track.clips):
             users.append(project.id)
     if unreadable:
         shown = ", ".join(unreadable[:3])

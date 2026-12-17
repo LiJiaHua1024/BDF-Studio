@@ -14,6 +14,7 @@ interface Props {
   auditionJobId?: string | null
   onClose(): void
   onJobCreated(job: RenderJob): void
+  onFlushSave?: () => Promise<boolean>
   onAudition(job: RenderJob): void
   onStopAudition(): void
 }
@@ -63,6 +64,13 @@ export default function AddLayerPanel(props: Props) {
     setGenerating(true)
     setFormError('')
     try {
+      if (props.onFlushSave) {
+        const ok = await props.onFlushSave()
+        if (!ok) {
+          setFormError(t('Please save the project before generating.'))
+          return
+        }
+      }
       const response = await api.createAddLayerCandidates(props.project.id, {
         layer_type: layerType,
         caption: caption.trim(),

@@ -19,6 +19,7 @@ interface Props {
   playheadTicks: number
   onClose(): void
   onJobCreated(job: RenderJob): void
+  onFlushSave?: () => Promise<boolean>
 }
 
 const FLASH_STYLE_PRESETS = [
@@ -196,6 +197,15 @@ export default function FlashScorePanel(props: Props) {
     setAbcLoading(true)
     setAbcError('')
     try {
+      if (props.onFlushSave) {
+        const ok = await props.onFlushSave()
+        if (seq !== abcFetchSeqRef.current || activeProjectIdRef.current !== projectId) return
+        if (!ok) {
+          setAbcMeta(null)
+          setAbcError(t('Please save the project before exporting.'))
+          return
+        }
+      }
       const next = await api.exportProjectAbc(projectId, {
         track_id: selectedTrackId || null,
         include_chords: includeChords,
@@ -221,7 +231,7 @@ export default function FlashScorePanel(props: Props) {
         setAbcLoading(false)
       }
     }
-  }, [props.project.id, selectedTrackId, includeChords, includeIns])
+  }, [props.project.id, selectedTrackId, includeChords, includeIns, props.onFlushSave, t])
 
   useEffect(() => {
     if (prevProjectIdRef.current === props.project.id) return
@@ -265,6 +275,14 @@ export default function FlashScorePanel(props: Props) {
     try {
       let content = abcDraft
       if (!abcDirtyRef.current && (!content.trim() || abcSyncedKeyRef.current !== currentKey)) {
+        if (props.onFlushSave) {
+          const ok = await props.onFlushSave()
+          if (activeProjectIdRef.current !== projectId) return
+          if (!ok) {
+            setAbcError(t('Please save the project before exporting.'))
+            return
+          }
+        }
         const exported = await api.exportProjectAbc(projectId, {
           track_id: selectedTrackId || null,
           include_chords: includeChords,
@@ -292,7 +310,7 @@ export default function FlashScorePanel(props: Props) {
         setAbcError(responseErrorMessage(error))
       }
     }
-  }, [abcDraft, includeChords, includeIns, props.project.id, props.project.title, selectedTrackId, t])
+  }, [abcDraft, includeChords, includeIns, props.onFlushSave, props.project.id, props.project.title, selectedTrackId, t])
 
   useEffect(() => {
     if (!props.open || !sessionId || !shouldPollFlashStatus(sessionStatus)) {
@@ -397,6 +415,14 @@ export default function FlashScorePanel(props: Props) {
     const metaDuration = abcMeta?.duration_seconds && Number.isFinite(abcMeta.duration_seconds) ? abcMeta.duration_seconds : 0
     setTotalSeconds(parsedDur !== null && Number.isFinite(parsedDur) ? parsedDur : metaDuration)
     try {
+      if (props.onFlushSave) {
+        const ok = await props.onFlushSave()
+        if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== epoch) return
+        if (!ok) {
+          setSessionError(t('Please save the project before generating.'))
+          return
+        }
+      }
       const seedVal = seedInput.trim() ? Number(seedInput) : null
       const result = await api.createFlashSession(targetProjectId, {
         caption: caption.trim(),

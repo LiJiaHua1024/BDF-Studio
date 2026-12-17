@@ -544,12 +544,7 @@ function RenderPanel(props: Props) {
     setDsNotice('')
     setDsBusy('predict')
     try {
-      if (props.onFlushSave) {
-        const ok = await props.onFlushSave()
-        if (!ok) throw new Error(t('Please save the project before predicting pitch.'))
-      } else {
-        await api.saveProject(props.project)
-      }
+      await flushOrSaveProject(props.project, t('Please save the project before predicting pitch.'))
       const payload = await api.predictDiffSingerPitch(props.project.id, props.track.id, {
         voicebank_id: props.track.diffsinger_voicebank_id || '',
         steps: Math.max(1, Math.min(50, Math.round(props.track.diffsinger_steps ?? 12))),
@@ -574,7 +569,7 @@ function RenderPanel(props: Props) {
     setDsNotice('')
     setDsBusy('bake')
     try {
-      await api.saveProject(targetProject)
+      await flushOrSaveProject(targetProject, t('Please save the project before baking pitch.'))
       const result = await api.bakeDiffSingerPitch(targetProjectId, targetTrackId, {
         voicebank_id: props.track.diffsinger_voicebank_id || '',
         steps: Math.max(1, Math.min(50, Math.round(props.track.diffsinger_steps ?? 12))),
@@ -726,6 +721,7 @@ function RenderPanel(props: Props) {
     setPresetError('')
     setPresetMessage('')
     try {
+      await flushOrSaveProject(props.project, t('Please save the project before syncing presets.'))
       const preset = await api.saveUnisonPreset(props.project.id, props.track.id, {
         name: presetName.trim(),
         tags: parsePresetTags(presetTags),
@@ -745,6 +741,12 @@ function RenderPanel(props: Props) {
     const targetTrackId = props.track.id
     setPresetError('')
     setPresetMessage('')
+    try {
+      await flushOrSaveProject(props.project, t('Please save the project before syncing presets.'))
+    } catch (error: any) {
+      if (mountedRef.current) setPresetError(readableError(error))
+      return
+    }
     props.beginTransaction?.()
     try {
       const result = await api.applyUnisonPreset(targetProjectId, targetTrackId, presetId)
@@ -793,6 +795,7 @@ function RenderPanel(props: Props) {
     }
     setPresetError(''); setPresetMessage('')
     try {
+      await flushOrSaveProject(props.project, t('Please save the project before syncing presets.'))
       const preset = await api.saveInstrumentUnisonPreset(props.project.id, props.track.id, { name: presetName.trim(), tags: parsePresetTags(presetTags) })
       setInstrumentUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)])
       setPresetName('')
@@ -805,6 +808,12 @@ function RenderPanel(props: Props) {
     const targetProjectId = props.project.id
     const targetTrackId = props.track.id
     setPresetError(''); setPresetMessage('')
+    try {
+      await flushOrSaveProject(props.project, t('Please save the project before syncing presets.'))
+    } catch (error: any) {
+      if (mountedRef.current) setPresetError(readableError(error))
+      return
+    }
     props.beginTransaction?.()
     try {
       const result = await api.applyInstrumentUnisonPreset(targetProjectId, targetTrackId, presetId)
@@ -1038,7 +1047,7 @@ function RenderPanel(props: Props) {
     }
     const name = sampleName.trim() || activeSampleSource.label.replace(/ · .*/, '')
     try {
-      await api.saveProject(props.project)
+      await flushOrSaveProject(props.project, t('Please save the project before saving or inserting samples.'))
       const common = { name, description: sampleDescription, tags: sampleTags.split(',').map(tag => tag.trim()).filter(Boolean) }
       const clipId = activeSampleSource.id.slice(activeSampleSource.id.indexOf(':') + 1)
       const selection = layerTimeSelection
@@ -1079,7 +1088,7 @@ function RenderPanel(props: Props) {
       return
     }
     try {
-      await api.saveProject(props.project)
+      await flushOrSaveProject(props.project, t('Please save the project before saving or inserting samples.'))
       const saved = await api.saveArrangementSample(props.project.id, {
         track_id: track.id,
         start_ticks: selection.startTicks,
@@ -1132,9 +1141,14 @@ function RenderPanel(props: Props) {
   async function insertMediaSampleAtPlayhead(sample: any) {
     const targetProject = props.project
     const targetProjectId = targetProject.id
+    try {
+      await flushOrSaveProject(targetProject, t('Please save the project before saving or inserting samples.'))
+    } catch (insertError: any) {
+      if (mountedRef.current) setSampleMessage(insertError?.message || String(insertError))
+      return
+    }
     props.beginTransaction?.()
     try {
-      await api.saveProject(targetProject)
       const result = sample.kind === 'video'
         ? await api.insertVideoSample(targetProjectId, sample.id, Math.max(0, Math.round(props.playheadTicks)))
         : await api.insertAudioSample(targetProjectId, sample.id, Math.max(0, Math.round(props.playheadTicks)))
@@ -1168,9 +1182,14 @@ function RenderPanel(props: Props) {
     }
     const targetProject = props.project
     const targetProjectId = targetProject.id
+    try {
+      await flushOrSaveProject(targetProject, t('Please save the project before saving or inserting samples.'))
+    } catch (sampleError: any) {
+      if (mountedRef.current) setSampleMessage(sampleError?.message || String(sampleError))
+      return
+    }
     props.beginTransaction?.()
     try {
-      await api.saveProject(targetProject)
       const result = await api.insertSample(targetProjectId, sample.id, { target_track_id: activeSampleTarget.id, start_ticks: Math.max(0, Math.round(props.playheadTicks)) })
       // The server may publish this mutation over SSE before the POST continuation
       // resumes. Adopt the exact server project transiently, then close the
@@ -3339,7 +3358,7 @@ function RenderPanel(props: Props) {
         {exportRangeMode === 'arrangement' && arrangementScoreRange && <div className="export-range-hint">{t('MIDI/UFDATA export ticks {start}–{end} from the arrangement marquee selection across {count} selected score track(s); overlapping notes/clips are trimmed and aligned to zero.', { start: arrangementScoreRange.start, end: arrangementScoreRange.end, count: props.arrangementScoreSelection?.trackIds.length || 0 })}</div>}
         {exportRangeMode === 'arrangement' && !arrangementScoreRange && <div className="export-range-hint warning">{t('No active arrangement score selection. Drag a marquee across vocal or MIDI score clips first.')}</div>}
         <div className="handoff-export-section">
-          <HandoffPanel project={props.project} playheadTicks={props.playheadTicks} />
+          <HandoffPanel project={props.project} playheadTicks={props.playheadTicks} onFlushSave={props.onFlushSave} />
         </div>
         {videoClip && (
           <div className="video-export-editor">

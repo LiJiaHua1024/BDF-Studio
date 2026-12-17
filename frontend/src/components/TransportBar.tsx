@@ -733,7 +733,7 @@ export default function TransportBar(props: Props) {
       propsRef.current.onMidiRecordToggle?.(trackIdOverride, livePunchRange ? { startTicks: effectivePunchStartTicks, endTicks: punchOutTicks } : undefined)
       if (!propsRef.current.playing) {
         recordingStartedPlaybackRef.current = true
-        propsRef.current.onPlayToggle()
+        propsRef.current.onPlayToggle(true)
       }
     }
     if (preCountBars <= 0) {
