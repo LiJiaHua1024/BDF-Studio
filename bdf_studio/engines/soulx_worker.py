@@ -562,8 +562,8 @@ def _run_real_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
     try:
         _invoke(mod, config, model, precision, use_fp16)
         generated = save_dir / "generated.wav"
-        if not generated.exists() or (precision != "fp32" and not _generated_wav_is_usable(generated)):
-            raise RuntimeError("mixed precision produced missing, non-finite, or silent vocal output")
+        if not generated.exists() or not _generated_wav_is_usable(generated):
+            raise RuntimeError(f"{precision} produced missing, non-finite, or silent vocal output")
     except Exception:
         if precision == "fp32":
             raise
@@ -581,6 +581,8 @@ def _run_real_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
         load_ms = round(load_ms + reload_ms, 2)
         precision_fallback = "fp32"
         _invoke(mod, config, model, "fp32", False)
+        if not generated.exists() or not _generated_wav_is_usable(generated):
+            raise RuntimeError("fp32 fallback produced missing, non-finite, or silent vocal output") from None
 
     infer_ms = round((time.perf_counter() - infer_t0) * 1000.0, 2)
     generated = save_dir / "generated.wav"
@@ -728,16 +730,17 @@ class SoulXWorkerManager:
     def _spawn_locked(self) -> subprocess.Popen:
         if self._on_start is not None:
             self._on_start()
-        openace_root = str(Path(__file__).resolve().parents[2])
+        openace_root = strip_windows_verbatim_prefix(str(Path(__file__).resolve().parents[2]))
+        clean_repo = strip_windows_verbatim_prefix(str(self.repo.resolve()))
         env = utf8_subprocess_env()
-        extra_paths = [str(self.repo), openace_root]
+        extra_paths = [clean_repo, openace_root]
         existing = env.get("PYTHONPATH", "")
         if existing:
-            extra_paths.append(existing)
+            extra_paths.extend(strip_windows_verbatim_prefix(part) for part in existing.split(os.pathsep) if part)
         env["PYTHONPATH"] = os.pathsep.join(extra_paths)
 
-        cmd = [sys.executable, "-m", "bdf_studio.engines.soulx_worker"]
-        cwd = str(self.repo) if self.repo.is_dir() else None
+        cmd = [strip_windows_verbatim_prefix(sys.executable), "-m", "bdf_studio.engines.soulx_worker"]
+        cwd = clean_repo if self.repo.is_dir() else None
         proc = subprocess.Popen(
             cmd,
             cwd=cwd,

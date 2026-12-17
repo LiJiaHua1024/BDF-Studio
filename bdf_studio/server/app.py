@@ -1521,6 +1521,21 @@ def merge_unacknowledged_render_outputs(current: Project, incoming: Project) -> 
         incoming_track.render_path = current_track.render_path
         incoming_track.render_revision = current_track.render_revision
         incoming_track.render_fingerprint = current_track.render_fingerprint
+        if current_track.vocal_render_mode:
+            incoming_track.vocal_render_mode = current_track.vocal_render_mode
+
+        current_vocal_clips = {clip.id: clip for clip in (current_track.vocal_clips or [])}
+        for incoming_vc in incoming_track.vocal_clips or []:
+            current_vc = current_vocal_clips.get(incoming_vc.id)
+            if current_vc is None:
+                continue
+            current_rev = int(current_vc.render_revision or 0)
+            incoming_rev = int(incoming_vc.render_revision or 0)
+            if current_rev >= incoming_rev or (current_vc.render_path and not incoming_vc.render_path):
+                incoming_vc.render_path = current_vc.render_path
+                incoming_vc.render_revision = current_vc.render_revision
+                incoming_vc.render_fingerprint = current_vc.render_fingerprint
+                incoming_vc.render_preroll_seconds = current_vc.render_preroll_seconds
 
         incoming_clips = {clip.id: clip for clip in incoming_track.clips}
         for current_clip in current_track.clips:
@@ -4811,7 +4826,7 @@ def split_note(project_id: str, track_id: str, note_id: str, request: SplitNoteR
         raise HTTPException(422, str(exc)) from exc
     store.save(project)
     publish_project(project)
-    return {"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")}
+    return {"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json"), "project": project.model_dump(mode="json")}
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/notes/{note_id}/melisma")
@@ -4825,7 +4840,7 @@ def insert_melisma(project_id: str, track_id: str, note_id: str, request: Melism
         raise HTTPException(422, str(exc)) from exc
     store.save(project)
     publish_project(project)
-    return {"melisma": melisma.model_dump(mode="json"), "notes": [note.model_dump(mode="json") for note in notes]}
+    return {"melisma": melisma.model_dump(mode="json"), "notes": [note.model_dump(mode="json") for note in notes], "project": project.model_dump(mode="json")}
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/notes/merge")
@@ -5032,11 +5047,16 @@ def update_note_phoneme_timings_endpoint(
 
 async def _create_and_enqueue_job(project_id: str, mode: RenderMode, *args, **kwargs) -> dict[str, Any]:
     """Run synchronous job creation & disk persistence off the FastAPI event loop."""
-    await asyncio.to_thread(get_project, project_id)
+    while not project_mutation_lock.acquire(blocking=False):
+        await asyncio.sleep(0.005)
     try:
-        job = await asyncio.to_thread(render_service.create_job, project_id, mode, *args, **kwargs)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+        await asyncio.to_thread(get_project, project_id)
+        try:
+            job = await asyncio.to_thread(render_service.create_job, project_id, mode, *args, **kwargs)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    finally:
+        project_mutation_lock.release()
     render_service.enqueue_job(job.id)
     return job.model_dump(mode="json")
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { AlertTriangle, Check, Copy, Sparkles, X } from 'lucide-react'
 import { copyTextToClipboard, isCopyableContextMenuTarget } from './clipboard'
-import { api, importAudio, importMidi, importMusicXML, importSvp, importUfdata, importUstx, renderFileUrl } from './api'
+import { api, authedFetch, importAudio, importMidi, importMusicXML, importSvp, importUfdata, importUstx, renderFileUrl } from './api'
 import ArrangementView from './components/ArrangementView'
 import AddLayerPanel from './components/AddLayerPanel'
 import FlashScorePanel from './components/FlashScorePanel'
@@ -25,7 +25,7 @@ import FirstRunWelcomeCard from './components/FirstRunWelcomeCard'
 import ShortcutHelp from './components/ShortcutHelp'
 import { DawModal } from './components/daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
-import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale } from './renderFingerprint'
+import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale, vocalRenderPathUsableForPlayback } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
 import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, BusTrack, BuiltinProjectTemplate, DesktopCapabilities, DesktopLocalFile, EffectInstance, HarmonyGenerateOptions, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
@@ -276,6 +276,123 @@ function mergeCrossWindowProjects(
 }
 
 
+function syncServerNormalizedProjectMetadata(
+  local: Project,
+  saved: Project,
+  options?: { allowStructuralBoundsSync?: boolean },
+): { next: Project; changed: boolean } {
+  if (!local || !saved || local.id !== saved.id) return { next: local, changed: false }
+  const allowBoundsSync = Boolean(options?.allowStructuralBoundsSync)
+  let next: Project | null = null
+  const ensureMutable = () => {
+    if (!next) next = clone(local)
+    return next
+  }
+
+  const savedTracks = new Map((saved.tracks || []).map(track => [track.id, track]))
+  for (let tIndex = 0; tIndex < (local.tracks || []).length; tIndex += 1) {
+    const localTrack = local.tracks[tIndex]
+    const savedTrack = savedTracks.get(localTrack.id)
+    if (!savedTrack) continue
+
+    if (localTrack.type === 'vocal') {
+      const localNoteMap = new Map((localTrack.notes || []).map(note => [note.id, note]))
+      const localClipIds = new Set((localTrack.vocal_clips || []).map(clip => clip.id))
+      const savedClipsToAdopt = (savedTrack.vocal_clips || []).filter(savedClip => {
+        if (localClipIds.has(savedClip.id)) return false
+        return (savedTrack.notes || []).some(savedNote => {
+          if (savedNote.clip_id !== savedClip.id) return false
+          const localNote = localNoteMap.get(savedNote.id)
+          return Boolean(localNote && (!localNote.clip_id || localNote.clip_id === savedClip.id))
+        })
+      })
+
+      if (savedClipsToAdopt.length) {
+        const targetTrack = ensureMutable().tracks[tIndex]
+        const existingIds = new Set((targetTrack.vocal_clips || []).map(clip => clip.id))
+        const combined = [...(targetTrack.vocal_clips || [])]
+        for (const clip of savedClipsToAdopt) {
+          if (!existingIds.has(clip.id)) {
+            combined.push(clone(clip))
+            existingIds.add(clip.id)
+          }
+        }
+        targetTrack.vocal_clips = combined.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+      }
+
+      const savedClipMap = new Map((savedTrack.vocal_clips || []).map(clip => [clip.id, clip]))
+      const currentClips = (next ? next.tracks[tIndex] : localTrack).vocal_clips || []
+      for (let cIndex = 0; cIndex < currentClips.length; cIndex += 1) {
+        const localClip = currentClips[cIndex]
+        const savedClip = savedClipMap.get(localClip.id)
+        if (!savedClip) continue
+        if (allowBoundsSync) {
+          const savedEnd = savedClip.start_ticks + savedClip.duration_ticks
+          const localEnd = localClip.start_ticks + localClip.duration_ticks
+          if (savedClip.start_ticks < localClip.start_ticks || savedEnd > localEnd) {
+            const targetClip = ensureMutable().tracks[tIndex].vocal_clips![cIndex]
+            targetClip.start_ticks = savedClip.start_ticks
+            targetClip.duration_ticks = savedClip.duration_ticks
+          }
+        }
+        const savedRev = Number(savedClip.render_revision || 0)
+        const localRev = Number(localClip.render_revision || 0)
+        if (
+          (savedRev > localRev || (savedClip.render_path && !localClip.render_path))
+          && (
+            savedClip.render_path !== localClip.render_path
+            || savedRev !== localRev
+            || savedClip.render_fingerprint !== localClip.render_fingerprint
+          )
+        ) {
+          const targetClip = ensureMutable().tracks[tIndex].vocal_clips![cIndex]
+          targetClip.render_path = savedClip.render_path
+          targetClip.render_revision = savedClip.render_revision
+          targetClip.render_fingerprint = savedClip.render_fingerprint
+          targetClip.render_preroll_seconds = savedClip.render_preroll_seconds
+        }
+      }
+
+      const finalClipIds = new Set(((next ? next.tracks[tIndex] : localTrack).vocal_clips || []).map(clip => clip.id))
+      const savedNoteMap = new Map((savedTrack.notes || []).map(note => [note.id, note]))
+      for (let nIndex = 0; nIndex < (localTrack.notes || []).length; nIndex += 1) {
+        const localNote = localTrack.notes[nIndex]
+        const savedNote = savedNoteMap.get(localNote.id)
+        if (!savedNote) continue
+        if (!localNote.clip_id && savedNote.clip_id && finalClipIds.has(savedNote.clip_id)) {
+          ensureMutable().tracks[tIndex].notes[nIndex].clip_id = savedNote.clip_id
+        }
+        if (localNote.lyric === savedNote.lyric && !(localNote.phonemes?.length) && savedNote.phonemes?.length) {
+          ensureMutable().tracks[tIndex].notes[nIndex].phonemes = clone(savedNote.phonemes)
+        }
+      }
+    }
+
+    const savedTrackRev = Number(savedTrack.render_revision || 0)
+    const localTrackRev = Number(localTrack.render_revision || 0)
+    if (
+      (savedTrackRev > localTrackRev || (savedTrack.render_path && !localTrack.render_path))
+      && (
+        savedTrack.render_path !== localTrack.render_path
+        || savedTrackRev !== localTrackRev
+        || savedTrack.render_fingerprint !== localTrack.render_fingerprint
+      )
+    ) {
+      const targetTrack = ensureMutable().tracks[tIndex]
+      targetTrack.render_path = savedTrack.render_path
+      targetTrack.render_revision = savedTrack.render_revision
+      targetTrack.render_fingerprint = savedTrack.render_fingerprint
+    }
+    if (savedTrack.vocal_render_mode && !localTrack.vocal_render_mode) {
+      ensureMutable().tracks[tIndex].vocal_render_mode = savedTrack.vocal_render_mode
+    }
+  }
+
+  if (!next) return { next: local, changed: false }
+  next.updated_at = saved.updated_at
+  return { next, changed: true }
+}
+
 function emptyVocalAutomationLanes() {
   return { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] }
 }
@@ -378,7 +495,7 @@ function playbackDecodeContext(): BaseAudioContext {
 function decodePlaybackBuffer(ctx: BaseAudioContext, url: string): Promise<AudioBuffer> {
   let cached = decodedPlaybackBuffers.get(url)
   if (!cached) {
-    cached = fetch(url)
+    cached = authedFetch(url)
       .then(response => {
         if (!response.ok) throw new Error(`audio fetch failed: ${response.status}`)
         return response.arrayBuffer()
@@ -738,7 +855,7 @@ function playbackAudioSnapshot(project: Project, addLayerAudition: AddLayerAudit
         duration_ticks: clip.duration_ticks,
         disabled: clip.disabled,
       })),
-      guide_notes: track.type === 'vocal' && !track.render_path && !hasFreshIndependentVocalRender(project, track)
+      guide_notes: track.type === 'vocal' && !vocalRenderPathUsableForPlayback(project, track) && !hasFreshIndependentVocalRender(project, track)
         ? activeVocalGuideNotes(track).map(note => ({
           id: note.id,
           start_ticks: note.start_ticks,
@@ -1529,11 +1646,21 @@ export default function App() {
         const savedProject = await api.saveProject(toSave)
         recordServerSnapshot(savedProject)
         rememberUndoSignature(savedProject)
+        const activeAfterSave = projectRef.current
         if (localDirtySeqRef.current === seqAtExec) {
           syncedDirtySeqRef.current = seqAtExec
-          if (projectRef.current?.id === savedProject.id) projectRef.current.updated_at = savedProject.updated_at
         } else {
           syncedDirtySeqRef.current = Math.max(syncedDirtySeqRef.current, seqAtExec)
+        }
+        if (activeAfterSave?.id === savedProject.id) {
+          const synced = syncServerNormalizedProjectMetadata(activeAfterSave, savedProject, {
+            allowStructuralBoundsSync: localDirtySeqRef.current === seqAtExec,
+          })
+          if (synced.changed) {
+            setProjectRef(synced.next)
+          } else if (localDirtySeqRef.current === seqAtExec) {
+            activeAfterSave.updated_at = savedProject.updated_at
+          }
         }
         return { savedProject, seqAtExec }
       } finally {
@@ -1581,6 +1708,21 @@ export default function App() {
       const latest = projectRef.current
       if (latest && latest.id === targetId) void saveProjectNow(latest)
     }, 220)
+  }, [saveProjectNow])
+
+  const flushPendingSave = useCallback(async (): Promise<boolean> => {
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+    await saveChain.current.catch(() => {})
+    const latest = projectRef.current
+    if (!latest) return false
+    if (crossWindowConflictRef.current?.projectId === latest.id) return false
+    if (localDirtySeqRef.current !== syncedDirtySeqRef.current || saveStateRef.current === 'saving') {
+      return saveProjectNow(latest)
+    }
+    return saveStateRef.current !== 'error'
   }, [saveProjectNow])
 
   const desktopHasUnsavedChanges = useCallback(() => {
@@ -2154,6 +2296,14 @@ export default function App() {
   }, [])
 
   const triggerVocalRender = useCallback(async (trackId: string): Promise<RenderJob | null> => {
+    const flushed = await flushPendingSave()
+    if (!flushed) {
+      setRenderAlert({
+        message: saveErrorRef.current || t('Please fix save errors before rendering.'),
+        actionKind: 'open_jobs',
+      })
+      return null
+    }
     const current = projectRef.current
     if (!current) return null
     const track = current.tracks.find(item => item.id === trackId)
@@ -2183,28 +2333,32 @@ export default function App() {
     handleJobCreated(job)
     setRenderAlert(null)
     return job
-  }, [diagnostics, vocalEngineReady, handleJobCreated, t])
+  }, [diagnostics, flushPendingSave, vocalEngineReady, handleJobCreated, t])
 
   useEffect(() => {
     if (!effectiveAutoRender || !vocalEngineReady || !project) return
+    if (inFlightSaveRef.current || saveStateRef.current === 'error' || crossWindowConflictRef.current !== null) return
     const timer = window.setTimeout(() => {
       void (async () => {
-        for (const track of project.tracks) {
+        if (!(await flushPendingSave())) return
+        const latest = projectRef.current
+        if (!latest || latest.id !== project.id) return
+        for (const track of latest.tracks) {
           if (track.type !== 'vocal' || track.frozen || !trackHasSingableNotes(track)) {
             delete autoRenderAttemptsRef.current[track.id]
             continue
           }
-          const fingerprint = vocalRenderInputHash(project, track)
-          const stale = !track.render_path || vocalRenderIsStale(project, track)
-          if (!stale || hasFreshIndependentVocalRender(project, track)) {
+          const fingerprint = vocalRenderInputHash(latest, track)
+          const stale = !track.render_path || vocalRenderIsStale(latest, track)
+          if (!stale || hasFreshIndependentVocalRender(latest, track)) {
             delete autoRenderAttemptsRef.current[track.id]
             continue
           }
-          const active = jobs.some(job => job.project_id === project.id && job.track_id === track.id && job.mode === 'svs_score' && (job.status === 'queued' || job.status === 'running'))
+          const active = jobs.some(job => job.project_id === latest.id && job.track_id === track.id && job.mode === 'svs_score' && (job.status === 'queued' || job.status === 'running'))
           if (active || autoRenderAttemptsRef.current[track.id] === fingerprint) continue
           autoRenderAttemptsRef.current[track.id] = fingerprint
           try {
-            handleJobCreated(await api.renderVocal(project.id, track.id))
+            handleJobCreated(await api.renderVocal(latest.id, track.id))
           } catch (err: any) {
             setError(t('Auto render: {error}', { error: err?.message || String(err) }))
           }
@@ -2212,7 +2366,7 @@ export default function App() {
       })()
     }, 1500)
     return () => window.clearTimeout(timer)
-  }, [effectiveAutoRender, vocalEngineReady, project, jobs, handleJobCreated, t])
+  }, [effectiveAutoRender, flushPendingSave, vocalEngineReady, project, jobs, handleJobCreated, t])
 
   useEffect(() => {
     if (!jobsInitializedRef.current) return
@@ -3689,7 +3843,7 @@ export default function App() {
         }
         const independentVocalSources = independentVocalPlaybackSources(targetProject, track, independentMixPaths.get(track.id))
         if (independentVocalSources) sources.push(...independentVocalSources)
-        else if (track.render_path && !clipPaths.has(track.render_path)) sources.push({ path: track.render_path, startTicks: 0, offsetTicks: 0, durationTicks: null, fadeInTicks: 0, fadeOutTicks: 0, gainDb: 0, clip: null })
+        else if (track.render_path && !clipPaths.has(track.render_path) && (track.type !== 'vocal' || vocalRenderPathUsableForPlayback(targetProject, track))) sources.push({ path: track.render_path, startTicks: 0, offsetTicks: 0, durationTicks: null, fadeInTicks: 0, fadeOutTicks: 0, gainDb: 0, clip: null })
         return { ...track, playbackSources: sources }
       })
     const activeAddLayerAudition = addLayerAuditionRef.current
@@ -3782,13 +3936,17 @@ export default function App() {
       playback.current.startContextTime = ctx?.currentTime || 0
       if (!continuous) playback.current.timingProject = targetProject
     }
+    const decodeFailures: string[] = []
     const tracksAndBuffers = await Promise.all(audible.flatMap(track => track.playbackSources.map(async sourceSpec => {
       const url = renderFileUrl(sourceSpec.path)
       if (!url || !ctx) return null
       try {
         const buffer = await decodePlaybackBuffer(ctx, url)
         return { track, buffer, sourceStartTicks: sourceSpec.startTicks, sourceOffsetTicks: sourceSpec.offsetTicks, sourceDurationTicks: sourceSpec.durationTicks, fadeInTicks: sourceSpec.fadeInTicks, fadeOutTicks: sourceSpec.fadeOutTicks, gainDb: sourceSpec.gainDb, clip: sourceSpec.clip, vocalIndependent: sourceSpec.vocalIndependent, prerollSeconds: sourceSpec.prerollSeconds || 0 }
-      } catch { return null }
+      } catch (err: any) {
+        decodeFailures.push(`${track.name}: ${err?.message || String(err)}`)
+        return null
+      }
     })))
     if (playback.current.generation !== generation) return false
     const chordState = targetProject.chord_track
@@ -3799,6 +3957,9 @@ export default function App() {
     const nextAnalysers: Record<string, AnalyserNode> = {}
     const meterOwner = {}
     const decodedTrackIds = new Set(tracksAndBuffers.flatMap(item => item ? [item.track.id] : []))
+    if (decodeFailures.length > 0 && decodedTrackIds.size === 0 && !chordBuffer && !audible.some(track => (track.type === 'midi' && (track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)) || vocalTrackUsesGuidePreview(track, track.playbackSources.length))) {
+      setError(tr('Unable to play audio: {reason}', { reason: decodeFailures[0] }))
+    }
     const zeroLatencyDirectMasterSourceIds: string[] = []
     if (audible.some(track => track.id === 'openace-video-track') && decodedTrackIds.has('openace-video-track')) zeroLatencyDirectMasterSourceIds.push('openace-video-track')
     if (audible.some(track => track.id === 'openace-add-layer-audition') && decodedTrackIds.has('openace-add-layer-audition')) zeroLatencyDirectMasterSourceIds.push('openace-add-layer-audition')
@@ -4472,6 +4633,18 @@ export default function App() {
         : (playbackAnchorTicksRef.current !== null ? playbackAnchorTicksRef.current : Math.max(0, Math.round(playheadTicks)))
       setPlayheadTicks(pausedTicks)
       setClipEditorAnchorTicks(pausedTicks)
+      if (selectedTrackIdRef.current) {
+        const pausedTrack = project.tracks.find(item => item.id === selectedTrackIdRef.current)
+        if (pausedTrack?.type === 'vocal') {
+          const clipAtPause = (pausedTrack.vocal_clips || []).find(
+            clip => !clip.disabled && pausedTicks >= clip.start_ticks && pausedTicks < clip.start_ticks + clip.duration_ticks,
+          )
+          if (clipAtPause) {
+            setSelectedVocalClipId(clipAtPause.id)
+            setSelectedVocalClipAnchorTicks(pausedTicks)
+          }
+        }
+      }
       return
     }
     if (playback.current.starting) return
@@ -5362,7 +5535,14 @@ export default function App() {
         <TrackList
           project={project}
           selectedTrackId={selectedTrack?.id}
-          onSelect={setSelectedTrackId}
+          onSelect={trackId => {
+            setSelectedTrackId(trackId)
+            const chosen = project?.tracks.find(item => item.id === trackId)
+            if (chosen && (chosen.type === 'vocal' || chosen.type === 'midi' || chosen.type === 'ai_instrument')) {
+              setAudioEditorOpen(false)
+              setClipEditorCycleOverride(null)
+            }
+          }}
           onSelectionChange={setFirstSelectedTrackId}
           onAddTrack={addTrackByType}
           onPatchTrack={patchTrack}
@@ -5613,6 +5793,8 @@ export default function App() {
                       beginTransaction={beginTransaction}
                       endTransaction={endTransaction}
                       updateProject={updateProject}
+                      onFlushSave={flushPendingSave}
+                      onSyncServerSnapshot={recordServerSnapshot}
                       timeline={timeline}
                       loopRange={loopRange}
                       loopEnabled={loopEnabled}
@@ -5681,7 +5863,10 @@ export default function App() {
                             <button
                               type="button"
                               className="v2-vocal-status-pill is-action"
-                              onClick={() => void triggerVocalRender(clipEditorTrack.id)}
+                              onClick={() => void triggerVocalRender(clipEditorTrack.id).catch((err: any) => {
+                                const msg = err?.message || String(err)
+                                setRenderAlert({ message: msg, rawError: msg, actionKind: 'open_jobs' })
+                              })}
                               title={t('Render vocal')}
                             >
                               <Sparkles size={11} aria-hidden="true" />
@@ -5791,6 +5976,7 @@ export default function App() {
               onCancelInstall={cancelSystemInstall}
               onDiagnosticsUpdated={setDiagnostics}
               onTriggerVocalRender={triggerVocalRender}
+              onFlushSave={flushPendingSave}
               drawerPinned={drawerPinned}
               onToggleDrawerPinned={toggleDrawerPinned}
               onPopOutTab={tab => void handlePopOutWindow(tab)}

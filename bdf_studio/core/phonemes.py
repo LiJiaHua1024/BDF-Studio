@@ -67,6 +67,7 @@ ZERO_INITIAL_SYLLABLES = {
     "wu": "u", "wa": "ua", "wo": "uo", "wai": "uai", "wei": "uei",
     "wan": "uan", "wen": "un", "wang": "uang", "weng": "ueng",
     "yu": "v", "yue": "ve", "yuan": "van", "yun": "vn",
+    "n": "en", "ng": "en", "hng": "en", "m": "m̩", "hm": "m̩",
 }
 
 APICAL_SYLLABLES = {"zhi", "chi", "shi", "ri", "zi", "ci", "si"}
@@ -80,6 +81,8 @@ EN_LEXICON = {
     "heart": ["h", "ɑ", "r", "t"], "time": ["t", "aɪ", "m"],
     "light": ["l", "aɪ", "t"], "night": ["n", "aɪ", "t"],
     "forever": ["f", "ɔ", "r", "ɛ", "v", "ɝ"], "moon": ["m", "u", "n"],
+    "oh": ["oʊ"], "ah": ["ɑ"], "uh": ["ʌ"], "yeah": ["j", "æ"],
+    "la": ["l", "ɑ"], "na": ["n", "ɑ"], "hmm": ["h", "ə", "m"], "mm": ["m", "ə"],
 }
 
 KANA_ROMAJI = {
@@ -143,6 +146,8 @@ def _split_pinyin(syllable: str) -> list[str]:
         return [ZH_INITIALS[initial], apical]
     if syllable in ZERO_INITIAL_SYLLABLES:
         final = ZERO_INITIAL_SYLLABLES[syllable]
+        if final == "m̩":
+            return ["m̩"]
         if final not in ZH_FINALS:
             raise PhonemeError(f"unsupported Mandarin final: {final}")
         return [ZH_FINALS[final]]
@@ -249,6 +254,9 @@ def _rule_based_english(word: str) -> list[str]:
         else:
             ch = word[i]
             if ch == "'" and 0 < i < len(word) - 1 and word[i - 1].isalpha() and word[i + 1].isalpha():
+                i += 1
+                continue
+            if ch == "h" and i > 0 and i == len(word) - 1 and word[i - 1] in "aeiouy":
                 i += 1
                 continue
             simple = {
@@ -820,6 +828,9 @@ def ensure_note_phonemes(
     return note.phonemes
 
 
+_ORDERED_REST_LYRICS = frozenset({"", "_", "sp", "ap", "sil", "pau", "br"})
+
+
 def ensure_ordered_note_phonemes(
     notes: list[Note],
     language,
@@ -841,6 +852,8 @@ def ensure_ordered_note_phonemes(
             if sustained_vowel is None:
                 raise PhonemeError("melisma continuation '-' cannot appear before a sung lyric note")
             note.phonemes = timed_phonemes([PhonemeToken(symbol=sustained_vowel, is_vowel=True)], duration_ms_for_note(note))
+        elif lyric.lower() in _ORDERED_REST_LYRICS and not note.phonemes:
+            continue
         elif lyric:
             ensure_note_phonemes(
                 note,

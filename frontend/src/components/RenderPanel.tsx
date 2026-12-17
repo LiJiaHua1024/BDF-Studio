@@ -48,6 +48,7 @@ interface Props {
   onCancelInstall?(): Promise<void> | void
   onDiagnosticsUpdated?(diagnostics: RuntimeDiagnostics): void
   onTriggerVocalRender?(trackId: string): Promise<RenderJob | null>
+  onFlushSave?: () => Promise<boolean>
   drawerPinned?: boolean
   onToggleDrawerPinned?(): void
   onPopOutTab?(kind: 'setup' | 'jobs'): void
@@ -384,7 +385,17 @@ function RenderPanel(props: Props) {
         .finally(() => setBusy(null))
       return
     }
-    void run('vocal', () => api.renderVocal(props.project.id, props.track!.id))
+    const targetProject = props.project
+    const targetTrackId = props.track.id
+    void run('vocal', async () => {
+      if (props.onFlushSave) {
+        const ok = await props.onFlushSave()
+        if (!ok) throw new Error(t('Please save the project before rendering.'))
+      } else {
+        await api.saveProject(targetProject)
+      }
+      return api.renderVocal(targetProject.id, targetTrackId)
+    })
   }
 
   async function applyVocalPolishChain() {
@@ -425,7 +436,17 @@ function RenderPanel(props: Props) {
 
   function renderInstrumentManually() {
     if (!props.track) return
-    void run('instrument', () => api.renderInstrument(props.project.id, props.track!.id))
+    const targetProject = props.project
+    const targetTrackId = props.track.id
+    void run('instrument', async () => {
+      if (props.onFlushSave) {
+        const ok = await props.onFlushSave()
+        if (!ok) throw new Error(t('Please save the project before rendering.'))
+      } else {
+        await api.saveProject(targetProject)
+      }
+      return api.renderInstrument(targetProject.id, targetTrackId)
+    })
   }
 
   async function run(name: string, fn: () => Promise<RenderJob>) {
@@ -492,6 +513,12 @@ function RenderPanel(props: Props) {
     setDsNotice('')
     setDsBusy('predict')
     try {
+      if (props.onFlushSave) {
+        const ok = await props.onFlushSave()
+        if (!ok) throw new Error(t('Please save the project before predicting pitch.'))
+      } else {
+        await api.saveProject(props.project)
+      }
       const payload = await api.predictDiffSingerPitch(props.project.id, props.track.id, {
         voicebank_id: props.track.diffsinger_voicebank_id || '',
         steps: Math.max(1, Math.min(50, Math.round(props.track.diffsinger_steps ?? 12))),

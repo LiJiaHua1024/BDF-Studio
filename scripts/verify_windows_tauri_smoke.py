@@ -317,6 +317,74 @@ def run_smoke(
                 f"Ctrl+0 did not reset zoom cleanly (initial={initial_width}, reset={reset_width})"
             )
 
+            # 6b. Real Windows beginner drawing, autosave sync, clip double-click & Play/Pause smoke
+            page.wait_for_selector(".piano-roll-canvas", timeout=15000)
+            piano_box = page.locator(".piano-roll-canvas").bounding_box()
+            assert piano_box is not None, "Expected visible .piano-roll-canvas"
+            page.keyboard.press("b")
+            page.wait_for_timeout(80)
+            for dx, dy in ((176, 158), (290, 128)):
+                sx = piano_box["x"] + dx
+                sy = piano_box["y"] + dy
+                page.mouse.move(sx, sy)
+                page.mouse.down()
+                page.mouse.move(sx + 28, sy, steps=3)
+                page.mouse.up()
+                page.wait_for_timeout(80)
+                if page.locator(".lyric-editor").count() > 0:
+                    page.keyboard.press("Escape")
+                    page.wait_for_timeout(60)
+
+            def _fetch_projects() -> list[dict]:
+                return page.evaluate(
+                    """async () => {
+                      const token = window.sessionStorage?.getItem('bdf_studio_api_token') || ''
+                      const headers = token ? { 'X-BDF-Studio-Token': token } : {}
+                      const listResp = await fetch('/api/projects', { headers })
+                      if (!listResp.ok) return []
+                      const summaries = await listResp.json()
+                      const out = []
+                      for (const item of summaries) {
+                        const r = await fetch(`/api/projects/${item.id}`, { headers })
+                        if (r.ok) out.push(await r.json())
+                      }
+                      return out
+                    }"""
+                )
+
+            draw_deadline = time.time() + 10.0
+            synced_track = None
+            while time.time() < draw_deadline:
+                projs = _fetch_projects()
+                if projs and projs[0].get("tracks"):
+                    candidate_track = projs[0]["tracks"][0]
+                    if (
+                        len(candidate_track.get("notes") or []) >= 2
+                        and len(candidate_track.get("vocal_clips") or []) >= 1
+                        and all(n.get("clip_id") for n in candidate_track["notes"])
+                        and all((n.get("lyric") or "").strip() for n in candidate_track["notes"])
+                    ):
+                        synced_track = candidate_track
+                        break
+                time.sleep(0.2)
+            assert synced_track is not None, (
+                f"Drawn notes did not autosave with vocal_clips/clip_id/default lyrics: {_fetch_projects()}"
+            )
+
+            arr_box = page.locator(".arrangement-view canvas").bounding_box()
+            assert arr_box is not None, "Expected visible .arrangement-view canvas"
+            page.mouse.dblclick(arr_box["x"] + 210.0, arr_box["y"] + 45.0)
+            page.wait_for_timeout(400)
+            assert page.locator(".conflict-banner").count() == 0, "Unexpected conflict banner after Arrangement double-click"
+            after_arr = _fetch_projects()
+            assert len(after_arr[0]["tracks"][0].get("notes") or []) >= 2, (
+                "Notes disappeared after ArrangementView double-click"
+            )
+            page.keyboard.press("Space")
+            page.wait_for_timeout(250)
+            page.keyboard.press("Space")
+            page.wait_for_timeout(150)
+
             # 7. Switch to zh-CN, capture main window screenshot, open Setup drawer & verify universal DOM overflow
             lang_btn = page.locator(".lang-toggle").first
             if lang_btn.get_attribute("data-locale") != "zh-CN":
@@ -474,13 +542,20 @@ def run_smoke(
                 f"Expected Ctrl+C copy event NOT to be defaultPrevented by DAW shortcut handler, got {after_copy}"
             )
 
-            # 9. Zero Tauri IPC / ACL denial console errors
+            # 9. Zero JS pageerror, zero Tauri IPC / ACL denial, and zero unexpected console errors
+            assert not page_errors, f"Uncaught JS pageerror(s) detected in WebView2: {page_errors}"
             bad_ipc = [
                 err
                 for err in console_errors
                 if "[BDF Studio Tauri IPC]" in err or "not allowed" in err.lower()
             ]
             assert not bad_ipc, f"Tauri IPC / ACL errors detected: {bad_ipc}"
+            unexpected_console = [
+                err
+                for err in console_errors
+                if "/api/events" not in err and "favicon" not in err.lower()
+            ]
+            assert not unexpected_console, f"Unexpected browser console error(s): {unexpected_console}"
 
             # 10. Real Close (X) button exits app cleanly without force kill
             page.locator(".transport-bar .desktop-window-control-close").click()
