@@ -20,6 +20,7 @@ interface Props {
   selection: { start: number; end: number }
   onClose(): void
   onJobCreated(job: RenderJob): void
+  onFlushSave?: () => Promise<boolean>
 }
 
 function responseErrorMessage(error: unknown): string {
@@ -84,19 +85,30 @@ export default function MusicEnhancerPanel(props: Props) {
     setAnalysis(null)
     setAnalysisError('')
     const timer = window.setTimeout(() => {
-      api.analyzeMusicEnhancement(props.project.id, { startS: selectionStart, endS: selectionEnd })
-        .then(result => {
-          if (!stale) {
-            setAnalysis(result)
-            setAnalysisError('')
-          }
-        })
-        .catch(error => {
-          if (!stale) {
+      void (async () => {
+        if (props.onFlushSave) {
+          const ok = await props.onFlushSave()
+          if (stale) return
+          if (!ok) {
             setAnalysis(null)
-            setAnalysisError(responseErrorMessage(error))
+            setAnalysisError(t('Please save the project before generating.'))
+            return
           }
-        })
+        }
+        api.analyzeMusicEnhancement(props.project.id, { startS: selectionStart, endS: selectionEnd })
+          .then(result => {
+            if (!stale) {
+              setAnalysis(result)
+              setAnalysisError('')
+            }
+          })
+          .catch(error => {
+            if (!stale) {
+              setAnalysis(null)
+              setAnalysisError(responseErrorMessage(error))
+            }
+          })
+      })()
     }, 350)
     return () => { stale = true; window.clearTimeout(timer) }
   }, [props.open, props.project.id, selectionStart, selectionEnd, selectionValid])
@@ -144,6 +156,13 @@ export default function MusicEnhancerPanel(props: Props) {
     setGenerating(true)
     setFormError('')
     try {
+      if (props.onFlushSave) {
+        const ok = await props.onFlushSave()
+        if (!ok) {
+          setFormError(t('Please save the project before generating.'))
+          return
+        }
+      }
       const job = await api.musicEnhance(props.project.id, { startS: selectionStart, endS: selectionEnd }, caption.trim(), lyrics, consistency, keyOverride.trim(), musicBackend)
       props.onJobCreated(job)
     } catch (error) {

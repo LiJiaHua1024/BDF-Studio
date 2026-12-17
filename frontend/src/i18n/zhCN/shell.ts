@@ -570,6 +570,14 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Please fix save errors before rendering.': '请先解决保存错误后再渲染。',
   'Please save the project before rendering.': '请先保存工程后再渲染。',
   'Please save the project before predicting pitch.': '请先保存工程后再预测音高。',
+  'Please save the project before applying effects.': '请先保存工程后再应用效果。',
+  'Please save the project before exporting.': '请先保存工程后再导出。',
+  'Please save the project before converting.': '请先保存工程后再转换。',
+  'Please save the project before baking pitch.': '请先保存工程后再落盘音高。',
+  'Please save the project before saving or inserting samples.': '请先保存工程后再保存或插入素材。',
+  'Please save the project before syncing presets.': '请先保存工程后再同步预设。',
+  'Please save the project before generating.': '请先保存工程后再生成。',
+  'Please save the project before creating handoff artifacts.': '请先保存工程后再创建交接产物。',
   'Unable to play audio: {reason}': '无法播放音频：{reason}',
 
 }

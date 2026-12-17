@@ -118,7 +118,8 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
                 range_semitones = bend_range.get(channel, 2.0)
                 scale = 8192.0 if msg.pitch < 0 else 8191.0
                 cents = msg.pitch / scale * range_semitones * 100.0
-                data.setdefault("pitch_cents", []).append(EnvelopePoint(ticks=abs_ticks, value=round(cents, 3)))
+                clamped_cents = max(-600.0, min(600.0, round(cents, 3)))
+                data.setdefault("pitch_cents", []).append(EnvelopePoint(ticks=abs_ticks, value=clamped_cents))
                 data.setdefault("controllers", {}).setdefault("pitch_bend", []).append(MidiControlPoint(tick=abs_ticks, value=msg.pitch))
             elif msg.type == "note_on" and msg.velocity > 0:
                 active.setdefault((channel, msg.note), []).append((abs_ticks, msg.velocity, pending_lyric))

@@ -6266,6 +6266,7 @@ export default function App() {
           auditionJobId={addLayerAudition?.jobId || null}
           onClose={closeAddLayerPanel}
           onJobCreated={handleJobCreated}
+          onFlushSave={flushPendingSave}
           onAudition={startAddLayerAudition}
           onStopAudition={stopAddLayerAudition}
         />
@@ -6276,6 +6277,7 @@ export default function App() {
           selection={repaintRange}
           onClose={closeEnhancerPanel}
           onJobCreated={handleJobCreated}
+          onFlushSave={flushPendingSave}
         />
         <FlashScorePanel
           open={flashPanelOpen}
@@ -6283,6 +6285,7 @@ export default function App() {
           playheadTicks={coarsePlayheadTicks}
           onClose={closeFlashPanel}
           onJobCreated={handleJobCreated}
+          onFlushSave={flushPendingSave}
         />
       </div>
       {diagnostics && !vocalEngineReady && !setupNudgeDismissed && !firstRunWelcomeOpen && studioDrawerTab === null && installState?.status !== 'running' && (

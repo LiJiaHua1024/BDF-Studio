@@ -294,7 +294,7 @@ def import_svp(path: Path, title: str | None = None) -> Project:
                 notes.append(note_obj)
 
             params = _mapping(grp.get("parameters") or {}, "parameters")
-            pitch_auto.extend(_parse_svp_curve(params.get("pitchDelta"), lambda v: _clamp(v, -1200.0, 1200.0), offset_ticks=offset_ticks))
+            pitch_auto.extend(_parse_svp_curve(params.get("pitchDelta"), lambda v: _clamp(v, -600.0, 600.0), offset_ticks=offset_ticks))
             dyn_auto.extend(_parse_svp_curve(params.get("loudness"), lambda v: _clamp(0.5 + v / 12.0, 0.0, 1.0), offset_ticks=offset_ticks))
             tension_auto.extend(_parse_svp_curve(params.get("tension"), lambda v: _clamp(0.5 + v / 2.0, 0.0, 1.0), offset_ticks=offset_ticks))
             air_auto.extend(_parse_svp_curve(params.get("breathiness"), lambda v: _clamp(0.5 + v / 2.0, 0.0, 1.0), offset_ticks=offset_ticks))

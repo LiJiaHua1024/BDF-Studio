@@ -3930,10 +3930,17 @@ export default function PianoRoll(props: Props) {
       if (octave) {
         const maxShrink = Math.max(0, Math.min(...notes.map(note => note.duration_ticks - step)))
         const delta = Math.max(rawDelta, -maxShrink)
+        if (delta === 0) {
+          props.endTransaction()
+          return
+        }
         mutateTrack(track => {
           for (const note of track.notes) {
             if (props.clipId && note.clip_id !== props.clipId) continue
-            if (selectedSet.has(note.id)) note.duration_ticks = Math.max(step, note.duration_ticks + delta)
+            if (selectedSet.has(note.id)) {
+              const floor = delta < 0 ? Math.min(step, note.duration_ticks) : step
+              note.duration_ticks = Math.max(floor, note.duration_ticks + delta)
+            }
           }
           track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
           resolveNoteOverlaps(track, selectedSet)

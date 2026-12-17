@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,7 @@ from .acestep_worker import (
 from .base import EngineUnavailable
 from .downloader import external_dir
 from .processes import CancellationToken, run_cancellable
-from .vram import VRAMManager
+from .vram import VRAMManager, vram_manager
 
 _DEFAULT_RUN_CANCELLABLE = run_cancellable
 
@@ -417,12 +418,31 @@ class ACEStepEngine:
     ):
         self.repo = (repo_path or acestep_repo_path()).resolve()
         self.device = device
-        self.vram = vram or VRAMManager()
+        self.vram = vram or vram_manager
+        self._vram_owner_id = f"acestep:{uuid.uuid4().hex}"
         self._warm_worker_override = warm_worker
         self.last_stage_timings_ms: dict[str, float] = {}
         self._worker = AceStepWorkerManager(self.repo, device=self.device, idle_timeout_s=idle_timeout_s)
         if hasattr(self.vram, "register_eviction_hook"):
-            self.vram.register_eviction_hook("ace-step-1.5", self.unload_worker)
+            worker = self._worker
+
+            def _evict_worker(w=worker) -> None:
+                w.unload()
+
+            if self._vram_method_accepts(self.vram.register_eviction_hook, "owner_id"):
+                self.vram.register_eviction_hook("ace-step-1.5", _evict_worker, owner_id=self._vram_owner_id, owner=self)
+            else:
+                self.vram.register_eviction_hook("ace-step-1.5", _evict_worker)
+
+    @staticmethod
+    def _vram_method_accepts(method: Any, param_name: str) -> bool:
+        try:
+            sig = inspect.signature(method)
+        except (TypeError, ValueError):
+            return False
+        return param_name in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
 
     def _should_use_warm_worker(self) -> bool:
         raw_env = str(env_get("BDF_STUDIO_ACESTEP_KEEP_WARM", "") or "").strip().lower()
@@ -487,6 +507,8 @@ class ACEStepEngine:
                 kwargs["preferred_gb"] = preferred_gb
             if cancellation is not None and ("cancel_check" in sig.parameters or has_var_kw):
                 kwargs["cancel_check"] = lambda: cancellation.cancelled
+            if "owner_id" in sig.parameters or has_var_kw:
+                kwargs["owner_id"] = self._vram_owner_id
         except (TypeError, ValueError):
             pass
         return self.vram.acquire("ace-step-1.5", **kwargs)
@@ -500,7 +522,10 @@ class ACEStepEngine:
     def shutdown(self) -> None:
         self._worker.unload()
         if hasattr(self.vram, "unregister_eviction_hook"):
-            self.vram.unregister_eviction_hook("ace-step-1.5")
+            if self._vram_method_accepts(self.vram.unregister_eviction_hook, "owner_id"):
+                self.vram.unregister_eviction_hook("ace-step-1.5", owner_id=self._vram_owner_id)
+            else:
+                self.vram.unregister_eviction_hook("ace-step-1.5")
 
     def _require(self) -> None:
         if not (self.repo / "cli.py").exists() or not (self.repo / "acestep/inference.py").exists():

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
-import { api, renderFileUrl } from '../api'
+import { api, authedFetch, renderFileUrl } from '../api'
 import { tStatus, tr, useI18n } from '../i18n'
 import { DawKnob, DawSelect, SegmentedControl } from './daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
@@ -584,6 +584,15 @@ export default function ArrangementView(props: Props) {
   }, [props.audioEditorToggleRequest])
 
   useEffect(() => {
+    if (!clipEditorTarget) return
+    const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
+    const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)
+    if (!track || !clip || (track.type !== 'audio' && track.type !== 'accompaniment')) {
+      setClipEditorTarget(null)
+    }
+  }, [props.project, clipEditorTarget])
+
+  useEffect(() => {
     props.onAudioEditorOwnerChange?.(clipEditorTarget ? { ...clipEditorTarget, anchorTicks: clipEditorOpenedAnchorRef.current } : null)
   }, [clipEditorTarget])
 
@@ -643,8 +652,10 @@ export default function ArrangementView(props: Props) {
   useDismissibleLayer(Boolean(clipEditorMenu), () => setClipEditorMenu(null), clipEditorMenuRef)
   const [clipExtractTrack, setClipExtractTrack] = useState('vocals')
   const [clipEditorViews, setClipEditorViews] = useState<Record<string, { start: number; zoom: number }>>({})
-  const [pitchShiftDraft, setPitchShiftDraft] = useState(2)
-  const [formantShiftDraft, setFormantShiftDraft] = useState(3)
+  const [pitchShiftDraft, setPitchShiftDraft] = useState(0)
+  const [formantShiftDraft, setFormantShiftDraft] = useState(0)
+  const [gainDraft, setGainDraft] = useState('0')
+  const gainInputFocusedRef = useRef(false)
   const [audioToolsOpen, setAudioToolsOpen] = useState(false)
   const audioToolsTriggerRef = useRef<HTMLButtonElement | null>(null)
   const audioToolsPopoverRef = useRef<HTMLDivElement | null>(null)
@@ -652,11 +663,22 @@ export default function ArrangementView(props: Props) {
   const pitchShiftInputRef = useRef<HTMLInputElement | null>(null)
   const formantShiftInputRef = useRef<HTMLInputElement | null>(null)
 
+  const activeEditorClip = clipEditorTarget
+    ? props.project.tracks.find(item => item.id === clipEditorTarget.trackId)?.clips.find(item => item.id === clipEditorTarget.clipId)
+    : undefined
+  const activeEditorGain = activeEditorClip?.gain_db || 0
+
   useEffect(() => {
-    setPitchShiftDraft(2)
-    setFormantShiftDraft(3)
+    setPitchShiftDraft(0)
+    setFormantShiftDraft(0)
+    if (pitchShiftInputRef.current) pitchShiftInputRef.current.value = '0'
+    if (formantShiftInputRef.current) formantShiftInputRef.current.value = '0'
     setAudioToolsOpen(false)
   }, [clipEditorTarget?.clipId])
+
+  useEffect(() => {
+    if (!gainInputFocusedRef.current) setGainDraft(String(activeEditorGain))
+  }, [clipEditorTarget?.clipId, activeEditorGain])
 
   useEffect(() => {
     setWarpMarkerSelection(current => (current && clipEditorTarget && current.clipId === clipEditorTarget.clipId ? current : null))
@@ -1057,7 +1079,7 @@ export default function ArrangementView(props: Props) {
         waveformCache.current.set(cacheKey, (async () => {
           const url = renderFileUrl(path)
           if (!url) throw new Error('no render URL')
-          const response = await fetch(url)
+          const response = await authedFetch(url)
           if (!response.ok) throw new Error(`waveform fetch failed: ${response.status}`)
           audioContextRef.current ||= new AudioContext()
           const buffer = await audioContextRef.current.decodeAudioData(await response.arrayBuffer())
@@ -1090,6 +1112,7 @@ export default function ArrangementView(props: Props) {
           if (!cancelled) setWaveforms(current => current[cacheKey] ? current : { ...current, [cacheKey]: peaks })
         })
         .catch(() => {
+          waveformCache.current.delete(cacheKey)
           if (!cancelled) setWaveformFailures(current => current[cacheKey] ? current : { ...current, [cacheKey]: true })
         })
     }
@@ -5763,20 +5786,34 @@ export default function ArrangementView(props: Props) {
                         value={clip.gain_db || 0}
                         label=""
                         ariaLabel={t('Clip gain dB')}
-                        onChange={value => updateClipGain(target, value)}
+                        onChange={value => {
+                          setGainDraft(String(value))
+                          updateClipGain(target, value)
+                        }}
                       />
                       <div className="v2-knob-meta">
                         <div className="audio-knob-input-row v2-audio-inline-val">
                           <input
-                            key={`panel-gain-${clip.id}:${clip.gain_db || 0}`}
+                            key={`panel-gain-${clip.id}`}
                             type="number"
                             min="-24"
                             max="12"
                             step="0.5"
-                            defaultValue={clip.gain_db || 0}
+                            value={gainDraft}
+                            onFocus={() => {
+                              gainInputFocusedRef.current = true
+                            }}
+                            onBlur={() => {
+                              gainInputFocusedRef.current = false
+                              setGainDraft(String(clip.gain_db || 0))
+                            }}
                             onChange={event => {
                               const raw = event.target.value
-                              if (raw !== '' && raw !== '-') updateClipGain(target, Number(raw))
+                              setGainDraft(raw)
+                              if (raw !== '' && raw !== '-') {
+                                const parsed = Number(raw)
+                                if (Number.isFinite(parsed)) updateClipGain(target, parsed)
+                              }
                             }}
                           />
                           <span className="audio-knob-unit">dB</span>

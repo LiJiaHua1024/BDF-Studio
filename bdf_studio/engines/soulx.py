@@ -48,7 +48,7 @@ from .soulx_worker import (
     SoulXWorkerProtocolError,
     resolve_soulx_precision,
 )
-from .vram import VRAMManager
+from .vram import VRAMManager, vram_manager
 
 logger = logging.getLogger(__name__)
 _DEFAULT_RUN_CANCELLABLE = run_cancellable
@@ -786,13 +786,38 @@ class SoulXSingerEngine:
     ):
         self.repo = _clean_path(repo_path or soulx_repo_path())
         self.device = device
-        self.vram = vram or VRAMManager()
+        self.vram = vram or vram_manager
+        self._vram_owner_id = f"soulx:{uuid.uuid4().hex}"
         self._warm_worker_override = warm_worker
         self.last_stage_timings_ms: dict[str, float] = {}
         self._worker = SoulXWorkerManager(self.repo, device=self.device, idle_timeout_s=idle_timeout_s)
         if hasattr(self.vram, "register_eviction_hook"):
-            self.vram.register_eviction_hook("soulx-singer", lambda: self._evict_if_mode("svs"))
-            self.vram.register_eviction_hook("soulx-singer-svc", lambda: self._evict_if_mode("svc"))
+            worker = self._worker
+
+            def _evict_svs(w=worker) -> None:
+                if w.current_mode in {"svs", None}:
+                    w.unload()
+
+            def _evict_svc(w=worker) -> None:
+                if w.current_mode in {"svc", None}:
+                    w.unload()
+
+            if self._vram_method_accepts(self.vram.register_eviction_hook, "owner_id"):
+                self.vram.register_eviction_hook("soulx-singer", _evict_svs, owner_id=self._vram_owner_id, owner=self)
+                self.vram.register_eviction_hook("soulx-singer-svc", _evict_svc, owner_id=self._vram_owner_id, owner=self)
+            else:
+                self.vram.register_eviction_hook("soulx-singer", _evict_svs)
+                self.vram.register_eviction_hook("soulx-singer-svc", _evict_svc)
+
+    @staticmethod
+    def _vram_method_accepts(method: Any, param_name: str) -> bool:
+        try:
+            sig = inspect.signature(method)
+        except (TypeError, ValueError):
+            return False
+        return param_name in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
 
     def _warm_resident_gb(self, mode: str) -> float:
         """Return already-reserved SoulX VRAM when the warm worker already holds this model."""
@@ -819,6 +844,8 @@ class SoulXSingerEngine:
                 kwargs["already_resident_gb"] = resident_gb
             if cancellation is not None and ("cancel_check" in sig.parameters or has_var_kw):
                 kwargs["cancel_check"] = lambda: cancellation.cancelled
+            if "owner_id" in sig.parameters or has_var_kw:
+                kwargs["owner_id"] = self._vram_owner_id
         except (TypeError, ValueError):
             pass
         return self.vram.acquire(family, **kwargs)
@@ -846,8 +873,12 @@ class SoulXSingerEngine:
     def shutdown(self) -> None:
         self._worker.unload()
         if hasattr(self.vram, "unregister_eviction_hook"):
-            self.vram.unregister_eviction_hook("soulx-singer")
-            self.vram.unregister_eviction_hook("soulx-singer-svc")
+            if self._vram_method_accepts(self.vram.unregister_eviction_hook, "owner_id"):
+                self.vram.unregister_eviction_hook("soulx-singer", owner_id=self._vram_owner_id)
+                self.vram.unregister_eviction_hook("soulx-singer-svc", owner_id=self._vram_owner_id)
+            else:
+                self.vram.unregister_eviction_hook("soulx-singer")
+                self.vram.unregister_eviction_hook("soulx-singer-svc")
 
     def availability_error(self) -> str | None:
         try:

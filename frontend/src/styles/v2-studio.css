@@ -4309,6 +4309,12 @@
   height: 100%;
 }
 
+.oa-subwindow-mixer-wrap .mixer-panel.v2-mixer-panel.is-subwindow .mixer-strips {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
 .video-monitor-shell.is-subwindow {
   position: static;
   flex: 1 1 auto;

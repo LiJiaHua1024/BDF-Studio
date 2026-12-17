@@ -191,7 +191,7 @@ def _import_curves(raw_curves, part_position: int) -> dict[str, list[EnvelopePoi
             if abbr == "dyn":
                 dynamic.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + val_y / 120.0, 0.0, 1.0)))
             elif abbr == "pitd":
-                pitch.append(EnvelopePoint(ticks=ticks, value=_clamp(val_y, -1200.0, 1200.0)))
+                pitch.append(EnvelopePoint(ticks=ticks, value=_clamp(val_y, -600.0, 600.0)))
             elif abbr in {"brec", "bre"}:
                 air.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + val_y / 200.0, 0.0, 1.0)))
             elif abbr in {"tenc", "ten"}:
