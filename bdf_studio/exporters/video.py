@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bdf_studio.core.models import Project
-from bdf_studio.core.platform_utils import atomic_replace
+from bdf_studio.core.platform_utils import atomic_replace, subprocess_no_window_kwargs
 from bdf_studio.core.video import validate_video_track
 from bdf_studio.exporters.master import export_master_wav
 
@@ -55,7 +55,7 @@ def _resolve(path_value: str) -> Path:
 def probe_video_export_source(path: Path) -> dict:
     cmd = ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, **subprocess_no_window_kwargs())
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError(f"ffprobe invocation failed for export video source: {exc}") from exc
     if result.returncode != 0:
@@ -361,7 +361,7 @@ def export_project_video(
         staged = tempdir / output_path.name
         cmd.append(str(staged))
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise RuntimeError(f"ffmpeg Export Video invocation failed: {exc}") from exc
         if result.returncode != 0:

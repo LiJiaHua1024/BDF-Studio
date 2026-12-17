@@ -30,6 +30,7 @@ from bdf_studio.core.platform_utils import (
     ffmpeg_filter_path,
     ffmpeg_install_hint,
     sanitize_filename_component,
+    subprocess_no_window_kwargs,
 )
 from bdf_studio.core.routing import (
     MASTER_OUTPUT_TARGET,
@@ -88,7 +89,7 @@ def _ffmpeg_loudness_measurement(path: Path) -> dict[str, float]:
         "-af", f"loudnorm=I={LOUDNESS_TARGET_LUFS}:TP={LOUDNESS_TRUE_PEAK_TARGET_DBTP}:LRA={LOUDNESS_LRA_TARGET}:print_format=json", "-f", "null", "-",
     ]
     try:
-        result = subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        result = subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
     except FileNotFoundError as exc:
         raise RuntimeError(f"ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export ({ffmpeg_install_hint()})") from exc
     except subprocess.CalledProcessError as exc:
@@ -140,7 +141,7 @@ def _run_two_pass_loudnorm(input_path: Path, output_path: Path, sample_rate: int
         "-af", loudnorm, "-ar", str(sample_rate), "-c:a", "pcm_s24le", str(output_path),
     ]
     try:
-        subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
     except FileNotFoundError as exc:
         raise RuntimeError(f"ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export ({ffmpeg_install_hint()})") from exc
     except subprocess.CalledProcessError as exc:
@@ -177,7 +178,7 @@ def _run_adaptive_peak_limited_master(input_path: Path, output_path: Path, sampl
             "-af", chain, "-ar", str(sample_rate), "-c:a", "pcm_s24le", str(output_path),
         ]
         try:
-            subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
         except FileNotFoundError as exc:
             raise RuntimeError(f"ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export ({ffmpeg_install_hint()})") from exc
         except subprocess.CalledProcessError as exc:
@@ -286,7 +287,7 @@ def _decode_embedded_video_audio(path: Path, sample_rate: int) -> np.ndarray:
             "-c:a", "pcm_s16le", str(wav),
         ]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, **subprocess_no_window_kwargs())
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise RuntimeError(f"ffmpeg embedded-video audio decode failed: {exc}") from exc
         if result.returncode != 0 or not wav.exists():
@@ -939,7 +940,7 @@ def export_compressed_master(project: Project, output_path: Path, fmt: str, samp
         export_master_wav(project, wav, sample_rate=sample_rate, start_ticks=start_ticks, end_ticks=end_ticks)
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(wav), *codec_args[fmt], str(staged)]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise RuntimeError(f"ffmpeg {fmt.upper()} encode failed: {exc}") from exc
         if result.returncode != 0:
@@ -1687,7 +1688,7 @@ def _render_lyrics_composition(
                 str(output_path),
             ])
         try:
-            subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
         except (subprocess.CalledProcessError, FileNotFoundError) as exc:
             detail = ""
             if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:

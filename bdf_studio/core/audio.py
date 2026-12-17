@@ -10,7 +10,11 @@ import numpy as np
 import soundfile as sf
 from scipy.signal import resample, resample_poly
 
-from bdf_studio.core.platform_utils import ffmpeg_filter_path, ffmpeg_install_hint
+from bdf_studio.core.platform_utils import (
+    ffmpeg_filter_path,
+    ffmpeg_install_hint,
+    subprocess_no_window_kwargs,
+)
 
 TARGET_LUFS = -14.0
 TRUE_PEAK_CEILING_DBTP = -1.0
@@ -127,6 +131,7 @@ def _read_audio_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:
         errors="replace",
         timeout=15,
         check=False,
+        **subprocess_no_window_kwargs(),
     )
     if probe.returncode != 0:
         raise ValueError((probe.stderr or "ffprobe failed").strip())
@@ -144,6 +149,7 @@ def _read_audio_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:
         capture_output=True,
         timeout=120,
         check=False,
+        **subprocess_no_window_kwargs(),
     )
     if decoded.returncode != 0 or not decoded.stdout:
         raise ValueError((decoded.stderr or b"ffmpeg could not decode audio").decode("utf-8", "replace").strip())
@@ -243,6 +249,6 @@ def export_video_with_lyrics(audio_path: Path, lyrics_path: Path, output_path: P
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(output_path),
     ]
     try:
-        subprocess.run(cmd, check=True, capture_output=True)
+        subprocess.run(cmd, check=True, capture_output=True, **subprocess_no_window_kwargs())
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
         raise RuntimeError(f"ffmpeg MP4 export failed; {ffmpeg_install_hint('libx264')}") from exc

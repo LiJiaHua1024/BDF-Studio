@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from bdf_studio.core.models import Project
+from bdf_studio.core.project_locks import project_mutation_lock
 from bdf_studio.core.project_store import ProjectStore
 from bdf_studio.core.voice_library import VoiceLibrary, VoiceProfile
 
@@ -49,37 +50,42 @@ def delete_voice_with_project_cleanup(
         project, track = usages[0]
         raise RuntimeError(f"voice is in use by project '{project.title}' track '{track.name}'")
     if usages:
-        changed_projects = {project.id: project for project, _ in usages}
-        for project in changed_projects.values():
-            changed = False
-            for track in project.tracks:
-                if track.voice_id == voice.id:
-                    track.voice_id = ""
-                    changed = True
-                if voice.path and track.reference_voice_path == voice.path:
-                    track.reference_voice_path = None
-                    changed = True
-                if track.unison_voices:
-                    remaining_unison = []
-                    unison_changed = False
-                    for uv in track.unison_voices:
-                        if uv.voice_id == voice.id:
-                            unison_changed = True
-                            continue
-                        if voice.path and uv.reference_voice_path == voice.path:
-                            uv.reference_voice_path = None
-                            unison_changed = True
-                        remaining_unison.append(uv)
-                    if unison_changed:
-                        track.unison_voices = remaining_unison
-                        if not track.unison_voices and track.unison_enabled:
-                            track.unison_enabled = False
-                            track.unison_offset_ms = 12.0
-                            track.unison_spread = 0.5
+        affected_ids = list(dict.fromkeys(project.id for project, _ in usages))
+        published_projects: list[Project] = []
+        for project_id in affected_ids:
+            with project_mutation_lock(store, project_id):
+                project = store.get(project_id)
+                changed = False
+                for track in project.tracks:
+                    if track.voice_id == voice.id:
+                        track.voice_id = ""
                         changed = True
-            if changed:
-                store.save(project)
-                if publish_project:
-                    publish_project(project)
+                    if voice.path and track.reference_voice_path == voice.path:
+                        track.reference_voice_path = None
+                        changed = True
+                    if track.unison_voices:
+                        remaining_unison = []
+                        unison_changed = False
+                        for uv in track.unison_voices:
+                            if uv.voice_id == voice.id:
+                                unison_changed = True
+                                continue
+                            if voice.path and uv.reference_voice_path == voice.path:
+                                uv.reference_voice_path = None
+                                unison_changed = True
+                            remaining_unison.append(uv)
+                        if unison_changed:
+                            track.unison_voices = remaining_unison
+                            if not track.unison_voices and track.unison_enabled:
+                                track.unison_enabled = False
+                                track.unison_offset_ms = 12.0
+                                track.unison_spread = 0.5
+                            changed = True
+                if changed:
+                    store.save(project)
+                    published_projects.append(project)
+        if publish_project:
+            for project in published_projects:
+                publish_project(project)
     deleted = voice_library.delete(voice_id)
     return {"deleted": deleted.model_dump(mode="json"), "unassigned": len(usages)}

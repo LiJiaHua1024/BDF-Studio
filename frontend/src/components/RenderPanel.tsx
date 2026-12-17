@@ -2104,11 +2104,11 @@ function RenderPanel(props: Props) {
                 || readyVbs[0]
               const caps = (selectedVb?.variance_capabilities || {}) as Record<string, any>
               const supportedChannels = [
-                caps.use_breathiness_embed ? 'Air' : null,
-                caps.use_tension_embed ? 'Tension' : null,
-                caps.use_energy_embed ? 'Energy' : null,
-                caps.use_voicing_embed ? 'Falsetto' : null,
-                caps.use_key_shift_embed ? 'Gender' : null,
+                caps.use_breathiness_embed ? t('Air') : null,
+                caps.use_tension_embed ? t('Tension') : null,
+                caps.use_energy_embed ? t('Energy') : null,
+                caps.use_voicing_embed ? t('Falsetto') : null,
+                caps.use_key_shift_embed ? t('Gender') : null,
               ].filter(Boolean) as string[]
               const maxDepth = Math.max(0.05, Math.min(1, Number(caps.use_variable_depth ? (caps.max_depth || 1) : 1)))
               const currentSteps = Math.max(1, Math.min(100, Math.round(props.track!.diffsinger_steps ?? 20)))

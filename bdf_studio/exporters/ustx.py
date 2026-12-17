@@ -165,7 +165,7 @@ def _wave_part(project: Project, clip, track_index: int, tick_scale: float, outp
     trim = max(0, full_duration - skip - duration)
     try:
         relative_path = os.path.relpath(source.resolve(), output_path.parent.resolve())
-    except OSError:
+    except (OSError, ValueError):
         relative_path = str(source)
     return {
         "name": clip.label or source.name,

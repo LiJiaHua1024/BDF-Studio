@@ -472,6 +472,8 @@ export default function PianoRoll(props: Props) {
   const activeTargetRef = useRef({ projectId: props.project.id, trackId: props.track?.id || '' })
   activeTargetRef.current = { projectId: props.project.id, trackId: props.track?.id || '' }
   const mutationSeqRef = useRef(0)
+  const asyncTxSeqRef = useRef<number | null>(null)
+  const asyncTxProjectIdRef = useRef<string | null>(null)
   const vibratoTransactionOpenRef = useRef(false)
   const vibratoProjectIdRef = useRef<string | null>(null)
   const anchorSessionRef = useRef<{ noteId: string } | null>(null)
@@ -489,6 +491,12 @@ export default function PianoRoll(props: Props) {
 
   useEffect(() => {
     mutationSeqRef.current += 1
+    if (asyncTxSeqRef.current !== null) {
+      const openProjectId = asyncTxProjectIdRef.current
+      asyncTxSeqRef.current = null
+      asyncTxProjectIdRef.current = null
+      if (openProjectId === props.project.id) props.endTransaction()
+    }
     setPhonemeEditor(null)
     setEditing(null)
     setSyncingPhonemes(false)
@@ -511,11 +519,13 @@ export default function PianoRoll(props: Props) {
   }, [props.project.id, props.track?.id, props.clipId])
 
   useEffect(() => () => {
-    if (vibratoTransactionOpenRef.current || anchorSessionRef.current) {
+    if (vibratoTransactionOpenRef.current || anchorSessionRef.current || asyncTxSeqRef.current !== null) {
       vibratoTransactionOpenRef.current = false
       vibratoProjectIdRef.current = null
       anchorSessionRef.current = null
       anchorProjectIdRef.current = null
+      asyncTxSeqRef.current = null
+      asyncTxProjectIdRef.current = null
       endTransactionRef.current()
     }
   }, [])
@@ -769,18 +779,21 @@ export default function PianoRoll(props: Props) {
 
   const freshRenderedF0 = renderedF0 && renderedF0Available ? renderedF0 : null
 
+  const trackLanguage = (props.track?.diffsinger_language || props.track?.language || '').toLowerCase()
+  const isDiffSingerTrack = Boolean(
+    props.track &&
+      (props.track.vocal_engine === 'diffsinger' ||
+        (props.track.vocal_engine !== 'soulx' &&
+          (Boolean(props.track.diffsinger_voicebank_id) || ['ja', 'jp', 'japanese'].includes(trackLanguage)))),
+  )
+
   useEffect(() => {
     let cancelled = false
     if (!props.track || props.track.type !== 'vocal') {
       setPredictedF0(null)
       return
     }
-    const lang = (props.track.diffsinger_language || props.track.language || '').toLowerCase()
-    const targetsDiffSinger = (
-      props.track.vocal_engine === 'diffsinger' ||
-      (props.track.vocal_engine !== 'soulx' &&
-        (Boolean(props.track.diffsinger_voicebank_id) || ['ja', 'jp', 'japanese'].includes(lang)))
-    )
+    const targetsDiffSinger = isDiffSingerTrack
     if (!targetsDiffSinger) {
       setPredictedF0(null)
     } else {
@@ -2062,6 +2075,13 @@ export default function PianoRoll(props: Props) {
       }
       candidates.push({ edge: 'end', index: note.phonemes.length - 1, boundaryMs: last.start_ms + last.duration_ms })
       for (const candidate of candidates) {
+        const next = note.phonemes[candidate.index + 1]
+        const anchoredVowelBoundary = !isDiffSingerTrack && (
+          candidate.edge === 'start'
+            ? first.is_vowel && Math.abs(first.start_ms) < 0.75
+            : candidate.edge === 'between' && next?.is_vowel && Math.abs(next.start_ms) < 0.75
+        )
+        if (anchoredVowelBoundary) continue
         const bx = strip.x + candidate.boundaryMs * strip.pxPerMs
         const distance = Math.abs(bx - x)
         if (distance <= 6 && (!best || distance < best.distance)) {
@@ -2776,6 +2796,7 @@ export default function PianoRoll(props: Props) {
           const left = phonemes[pianoPhonemeDrag.index]
           const right = phonemes[pianoPhonemeDrag.index + 1]
           if (!left || !right) return
+          if (!isDiffSingerTrack && right.is_vowel && Math.abs(right.start_ms) < 0.75) return
           const rightEnd = right.start_ms + right.duration_ms
           const boundary = Math.max(left.start_ms + minimum, Math.min(rightEnd - minimum, pianoPhonemeDrag.originalBoundary + deltaMs))
           left.duration_ms = boundary - left.start_ms
@@ -2785,8 +2806,11 @@ export default function PianoRoll(props: Props) {
         } else if (pianoPhonemeDrag.edge === 'start') {
           const first = phonemes[0]
           if (!first) return
+          if (!isDiffSingerTrack && first.is_vowel && Math.abs(first.start_ms) < 0.75) return
           const fixedEnd = first.start_ms + first.duration_ms
-          const start = Math.max(-120, Math.min(fixedEnd - minimum, pianoPhonemeDrag.originalBoundary + deltaMs))
+          const lower = !isDiffSingerTrack ? (first.is_vowel ? 0 : -90) : -120
+          const upper = !isDiffSingerTrack ? (first.is_vowel ? 0 : Math.max(-90, Math.min(-40, fixedEnd - minimum))) : fixedEnd - minimum
+          const start = Math.max(lower, Math.min(upper, pianoPhonemeDrag.originalBoundary + deltaMs))
           first.start_ms = start
           first.duration_ms = fixedEnd - start
           setPitchReadout(t('{symbol} start · {ms} ms (locked)', { symbol: first.symbol, ms: Math.round(start) }))
@@ -3234,6 +3258,8 @@ export default function PianoRoll(props: Props) {
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
     const reqSeq = ++mutationSeqRef.current
+    asyncTxSeqRef.current = reqSeq
+    asyncTxProjectIdRef.current = reqProjectId
     const isStillCurrent = () =>
       mutationSeqRef.current === reqSeq
       && activeTargetRef.current.projectId === reqProjectId
@@ -3270,7 +3296,11 @@ export default function PianoRoll(props: Props) {
       setSplitError(detail.includes('sustained vowel') ? t('Melisma boundaries must land inside a sustained vowel') : detail)
       window.setTimeout(() => setSplitError(null), 3600)
     } finally {
-      if (activeTargetRef.current.projectId === reqProjectId) props.endTransaction()
+      if (asyncTxSeqRef.current === reqSeq) {
+        asyncTxSeqRef.current = null
+        asyncTxProjectIdRef.current = null
+        if (activeTargetRef.current.projectId === reqProjectId) props.endTransaction()
+      }
     }
   }
 
@@ -3286,11 +3316,15 @@ export default function PianoRoll(props: Props) {
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
     const reqSeq = ++mutationSeqRef.current
+    asyncTxSeqRef.current = reqSeq
+    asyncTxProjectIdRef.current = reqProjectId
     const isStillCurrent = () =>
       mutationSeqRef.current === reqSeq
       && activeTargetRef.current.projectId === reqProjectId
       && activeTargetRef.current.trackId === reqTrackId
     setSplitError(null)
+    asyncTxSeqRef.current = reqSeq
+    asyncTxProjectIdRef.current = reqProjectId
     props.beginTransaction()
     try {
       if (props.onFlushSave) {
@@ -3319,7 +3353,11 @@ export default function PianoRoll(props: Props) {
       setSplitError(detail.includes('sustained vowel') ? t('Split must land inside a sustained vowel') : detail)
       window.setTimeout(() => setSplitError(null), 3200)
     } finally {
-      if (activeTargetRef.current.projectId === reqProjectId) props.endTransaction()
+      if (asyncTxSeqRef.current === reqSeq) {
+        asyncTxSeqRef.current = null
+        asyncTxProjectIdRef.current = null
+        if (activeTargetRef.current.projectId === reqProjectId) props.endTransaction()
+      }
     }
   }
 
@@ -3334,6 +3372,8 @@ export default function PianoRoll(props: Props) {
       && activeTargetRef.current.projectId === reqProjectId
       && activeTargetRef.current.trackId === reqTrackId
     setSplitError(null)
+    asyncTxSeqRef.current = reqSeq
+    asyncTxProjectIdRef.current = reqProjectId
     props.beginTransaction()
     try {
       if (props.onFlushSave) {
@@ -3366,7 +3406,11 @@ export default function PianoRoll(props: Props) {
       setSplitError(detail)
       window.setTimeout(() => setSplitError(null), 3600)
     } finally {
-      if (activeTargetRef.current.projectId === reqProjectId) props.endTransaction()
+      if (asyncTxSeqRef.current === reqSeq) {
+        asyncTxSeqRef.current = null
+        asyncTxProjectIdRef.current = null
+        if (activeTargetRef.current.projectId === reqProjectId) props.endTransaction()
+      }
     }
   }
 
@@ -3578,6 +3622,7 @@ export default function PianoRoll(props: Props) {
     if (!incoming || !target) return
     target.notes = incoming.notes
     target.vocal_clips = incoming.vocal_clips
+    if (incoming.automation) target.automation = incoming.automation
   }
 
   async function applyPronunciationCandidate(candidate: PronunciationCandidate) {
@@ -3586,6 +3631,8 @@ export default function PianoRoll(props: Props) {
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
     const reqSeq = ++mutationSeqRef.current
+    asyncTxSeqRef.current = reqSeq
+    asyncTxProjectIdRef.current = reqProjectId
     const isStillCurrent = () =>
       mutationSeqRef.current === reqSeq
       && activeTargetRef.current.projectId === reqProjectId
@@ -3617,6 +3664,8 @@ export default function PianoRoll(props: Props) {
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
     const reqSeq = ++mutationSeqRef.current
+    asyncTxSeqRef.current = reqSeq
+    asyncTxProjectIdRef.current = reqProjectId
     const isStillCurrent = () =>
       mutationSeqRef.current === reqSeq
       && activeTargetRef.current.projectId === reqProjectId
@@ -3643,6 +3692,8 @@ export default function PianoRoll(props: Props) {
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
     const reqSeq = ++mutationSeqRef.current
+    asyncTxSeqRef.current = reqSeq
+    asyncTxProjectIdRef.current = reqProjectId
     const isStillCurrent = () =>
       mutationSeqRef.current === reqSeq
       && activeTargetRef.current.projectId === reqProjectId

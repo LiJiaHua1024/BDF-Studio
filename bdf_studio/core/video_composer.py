@@ -14,6 +14,7 @@ from typing import Any, Literal
 import numpy as np
 
 from bdf_studio.core.models import Project, new_id
+from bdf_studio.core.platform_utils import subprocess_no_window_kwargs
 
 MAX_SCORING_SECONDS = 180.0
 MAX_FLASH_SCORING_SECONDS = 600.0
@@ -144,7 +145,7 @@ def analyze_video_motion(
         "-ss", f"{start:.6f}", "-t", f"{duration:.6f}", "-i", str(path),
         "-vf", "fps=1,scale=16:16", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
     ]
-    result = subprocess.run(command, capture_output=True, timeout=60)
+    result = subprocess.run(command, capture_output=True, timeout=60, **subprocess_no_window_kwargs())
     if result.returncode != 0 or not result.stdout:
         detail = (result.stderr or b"").decode("utf-8", errors="replace")[-240:]
         raise ValueError("video frame analysis failed" + (f": {detail}" if detail else ""))

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata
+import json
 import os
 import re
 import shutil
@@ -20,6 +21,7 @@ from bdf_studio.core.platform_utils import (  # noqa: E402
     find_nvidia_smi,
     is_windows,
     query_windows_memory_commit,
+    subprocess_no_window_kwargs,
     utf8_subprocess_env,
     windows_msvc_install_hint,
 )
@@ -33,17 +35,56 @@ from bdf_studio.engines.downloader import (  # noqa: E402
 
 def run(cmd, cwd=None, env=None):
     print("+", " ".join(map(str, cmd)))
-    subprocess.run([str(x) for x in cmd], cwd=cwd, env=utf8_subprocess_env(env), check=True)
+    subprocess.run([str(x) for x in cmd], cwd=cwd, env=utf8_subprocess_env(env), check=True, **subprocess_no_window_kwargs())
+
+
+def _probe_torch_cuda_subprocess() -> dict[str, object]:
+    """Inspect PyTorch / CUDA availability in an isolated subprocess so DLLs stay unlocked."""
+    if "torch" in sys.modules:
+        stub = sys.modules.get("torch")
+        if stub is None:
+            return {"installed": False, "cuda": False, "capability": None}
+        if getattr(stub, "__file__", None) is None:
+            try:
+                avail = bool(stub.cuda.is_available())
+                cap_fn = getattr(stub.cuda, "get_device_capability", None)
+                cap = list(cap_fn(0)) if avail and callable(cap_fn) else None
+                return {"installed": True, "cuda": avail, "capability": cap}
+            except Exception:
+                return {"installed": False, "cuda": False, "capability": None}
+    probe = (
+        "import json\n"
+        "try:\n"
+        " import torch\n"
+        " avail = bool(torch.cuda.is_available())\n"
+        " cap = list(torch.cuda.get_device_capability(0)) if avail else None\n"
+        " print(json.dumps({'installed': True, 'cuda': avail, 'capability': cap}))\n"
+        "except Exception:\n"
+        " print(json.dumps({'installed': False, 'cuda': False, 'capability': None}))\n"
+    )
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=utf8_subprocess_env(),
+            timeout=20,
+            check=False,
+            **subprocess_no_window_kwargs(),
+        )
+        if completed.returncode == 0 and completed.stdout.strip():
+            return json.loads(completed.stdout.strip().splitlines()[-1])
+    except Exception:
+        pass
+    return {"installed": False, "cuda": False, "capability": None}
 
 
 def _cuda_compute_capability() -> tuple[int, int] | None:
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            return tuple(torch.cuda.get_device_capability(0))
-    except Exception:
-        pass
+    cap = _probe_torch_cuda_subprocess().get("capability")
+    if isinstance(cap, (list, tuple)) and len(cap) >= 2:
+        return (int(cap[0]), int(cap[1]))
     return None
 
 
@@ -302,15 +343,10 @@ def _ensure_windows_cuda_torch(torch_index_url: str) -> bool:
     """Install CUDA-enabled PyTorch wheels on Windows NVIDIA machines, replacing CPU-only wheels."""
     if not is_windows() or find_nvidia_smi() is None:
         return False
-    cpu_torch_installed = False
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            return False
-        cpu_torch_installed = True
-    except Exception:
-        pass
+    probe = _probe_torch_cuda_subprocess()
+    if probe.get("cuda"):
+        return False
+    cpu_torch_installed = bool(probe.get("installed"))
     if cpu_torch_installed:
         print("Detected CPU-only PyTorch on a Windows NVIDIA machine; replacing with CUDA wheels...")
         run([sys.executable, "-m", "pip", "uninstall", "-y", "torch", "torchaudio"])

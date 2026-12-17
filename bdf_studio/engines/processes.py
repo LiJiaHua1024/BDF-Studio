@@ -8,7 +8,7 @@ import threading
 import time
 from typing import Any
 
-from bdf_studio.core.platform_utils import is_windows
+from bdf_studio.core.platform_utils import is_windows, subprocess_no_window_kwargs
 
 
 class JobCancelled(Exception):
@@ -110,6 +110,7 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
                     stderr=subprocess.DEVNULL,
                     timeout=5,
                     check=False,
+                    **subprocess_no_window_kwargs(),
                 )
             except (OSError, subprocess.SubprocessError):
                 pass
@@ -126,6 +127,7 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
                 stderr=subprocess.DEVNULL,
                 timeout=5,
                 check=False,
+                **subprocess_no_window_kwargs(),
             )
             taskkill_ran = True
         except (OSError, subprocess.SubprocessError):
@@ -175,7 +177,8 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
 
 def popen_kwargs() -> dict:
     if is_windows():
-        return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        return {"creationflags": flags}
     return {"start_new_session": True}
 
 

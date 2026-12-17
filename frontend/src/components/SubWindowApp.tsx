@@ -13,7 +13,8 @@ import {
   shouldSuppressDesktopShortcut,
   type StudioSyncChannel,
 } from '../desktopBridge'
-import { tStatus, useI18n } from '../i18n'
+import { tr, tStatus, useI18n } from '../i18n'
+import { frozenTrackLockViolation } from '../freeze'
 import { canonicalJson } from '../renderFingerprint'
 import { isCopyableContextMenuTarget } from '../clipboard'
 import type {
@@ -706,6 +707,11 @@ export default function SubWindowApp(props: Props) {
     if (!current) return
     const next = clone(current)
     mutator(next)
+    const frozenViolation = frozenTrackLockViolation(current, next)
+    if (frozenViolation) {
+      setError(tr('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: frozenViolation.name }))
+      return
+    }
     next.updated_at = Date.now() / 1000
     const now = performance.now()
     const key = undoKey || mutator.toString()

@@ -11,7 +11,12 @@ from pathlib import Path, PurePosixPath
 
 import httpx
 
-from bdf_studio.core.platform_utils import find_git, is_windows, utf8_subprocess_env
+from bdf_studio.core.platform_utils import (
+    find_git,
+    is_windows,
+    subprocess_no_window_kwargs,
+    utf8_subprocess_env,
+)
 
 from .base import EngineUnavailable
 
@@ -134,11 +139,12 @@ def clone_or_update(url: str, destination: Path) -> Path:
             text=True,
             encoding="utf-8",
             errors="replace",
+            **subprocess_no_window_kwargs(),
         )
         if status.stdout.strip():
             print(f"Keeping local downstream patches in {destination}; skipping git pull")
         else:
-            subprocess.run([git_exe, "-C", str(destination), "pull", "--ff-only"], check=True)
+            subprocess.run([git_exe, "-C", str(destination), "pull", "--ff-only"], check=True, **subprocess_no_window_kwargs())
     elif not destination.exists() or not any(destination.iterdir()):
         if git_exe is not None:
             print(f"+ {git_exe} clone --depth 1 {url} {destination}")
@@ -146,6 +152,7 @@ def clone_or_update(url: str, destination: Path) -> Path:
                 [git_exe, "clone", "-c", "core.autocrlf=false", "--depth", "1", url, str(destination)],
                 check=True,
                 env=utf8_subprocess_env(),
+                **subprocess_no_window_kwargs(),
             )
         else:
             print(f"git not found; downloading source archive for {url}...")

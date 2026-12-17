@@ -20,6 +20,7 @@ from bdf_studio.core.platform_utils import (
     find_nvidia_smi,
     is_windows,
     release_file_lock,
+    subprocess_no_window_kwargs,
 )
 from bdf_studio.engines.processes import JobCancelled
 
@@ -90,6 +91,7 @@ def query_nvidia_gpu(index: int | str = 0) -> dict[str, object] | None:
             errors="replace",
             timeout=3,
             check=False,
+            **subprocess_no_window_kwargs(),
         )
     except (OSError, subprocess.SubprocessError):
         return None

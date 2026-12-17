@@ -712,7 +712,7 @@ export default function FlashScorePanel(props: Props) {
                 max={600}
                 step={0.5}
                 value={durationOverride}
-                placeholder={abcMeta && Number.isFinite(abcMeta.duration_seconds) ? String(Math.round(abcMeta.duration_seconds)) : 'auto'}
+                placeholder={abcMeta && Number.isFinite(abcMeta.duration_seconds) ? String(Math.round(abcMeta.duration_seconds)) : t('auto')}
                 onChange={event => setDurationOverride(event.target.value)}
               />
             </label>

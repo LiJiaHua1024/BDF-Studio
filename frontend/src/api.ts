@@ -131,7 +131,9 @@ export function recentLocalProjectMutation() {
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || 'GET').toUpperCase()
-  const projectMutation = method !== 'GET' && url.includes('/api/projects/')
+  const projectMutation =
+    method !== 'GET'
+    && (url.includes('/api/projects/') || /^\/api\/desktop\/import\/(audio-clip|audio-files|midi-clips|video)(\?|$)/.test(url))
   const isSaveProject = method === 'PUT' && /^\/api\/projects\/[^/?#]+$/.test(url.split('?')[0])
   let serverProject: Project | undefined
   if (projectMutation) {
@@ -613,7 +615,5 @@ export async function importAudioClip(projectId: string, file: File, startTicks:
   body.append('file', file)
   body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
   if (trackId) body.append('track_id', trackId)
-  const response = await authedFetch(`/api/projects/${projectId}/clips/import`, { method: 'POST', body })
-  if (!response.ok) throw new Error(await response.text())
-  return response.json()
+  return request<{ project: Project; track: Track; clip: AudioClip }>(`/api/projects/${projectId}/clips/import`, { method: 'POST', body })
 }

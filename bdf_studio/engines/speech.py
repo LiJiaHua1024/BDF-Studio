@@ -14,9 +14,7 @@ from bdf_studio.core.speech import parse_speech_script
 from bdf_studio.engines.processes import (
     CancellationToken,
     JobCancelled,
-    popen_kwargs,
     run_cancellable,
-    terminate_process_tree,
 )
 
 
@@ -48,28 +46,22 @@ class PiperSpeechEngine:
 
     def _download_voice(self, voice_id: str, cancellation: CancellationToken | None = None) -> None:
         command = [sys.executable, "-m", "piper_tts.download_voices", voice_id, "--download-dir", str(self.voices_root)]
-        process = subprocess.Popen(
-            command,
-            env=utf8_subprocess_env(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            **popen_kwargs(),
-        )
-        deadline = time.time() + 300
-        while process.poll() is None:
-            if cancellation is not None and cancellation.cancelled:
-                terminate_process_tree(process)
-                raise JobCancelled("render job cancelled")
-            if time.time() > deadline:
-                terminate_process_tree(process)
-                raise RuntimeError(f"Piper voice '{voice_id}' download timed out")
-            time.sleep(0.05)
-        stdout, stderr = process.communicate()
-        if process.returncode != 0:
-            raise RuntimeError((stderr or stdout or f"Piper voice '{voice_id}' download failed").strip())
+        try:
+            completed = run_cancellable(
+                command,
+                token=cancellation,
+                env=utf8_subprocess_env(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=300,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"Piper voice '{voice_id}' download timed out") from exc
+        if completed.returncode != 0:
+            raise RuntimeError((completed.stderr or completed.stdout or f"Piper voice '{voice_id}' download failed").strip())
 
     def _load_voice(self, voice_id: str, cancellation: CancellationToken | None = None):
         try:

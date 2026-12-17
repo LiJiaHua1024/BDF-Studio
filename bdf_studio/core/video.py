@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 from bdf_studio.core.models import AudioClip, Project, Track, TrackType, VideoClip, new_id
-from bdf_studio.core.platform_utils import sanitize_filename_component
+from bdf_studio.core.platform_utils import sanitize_filename_component, subprocess_no_window_kwargs
 
 VIDEO_SUFFIXES = {".mp4", ".webm", ".mov", ".m4v"}
 MAX_VIDEO_SECONDS = 45 * 60
@@ -25,7 +25,7 @@ def probe_video(path: Path) -> dict:
         "-show_format", "-show_streams", str(path),
     ]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, **subprocess_no_window_kwargs())
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError("video metadata probe failed") from exc
     if result.returncode != 0:
@@ -263,7 +263,7 @@ def detach_video_audio(project: Project, media_root: Path) -> AudioClip:
     output = media_root / f"{new_id('videoaudio')}_{safe_stem}.wav"
     command = ["ffmpeg", "-y", "-v", "error", "-i", str(source), "-vn", "-ac", "2", "-acodec", "pcm_s16le", str(output)]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, **subprocess_no_window_kwargs())
     except (OSError, subprocess.TimeoutExpired) as exc:
         output.unlink(missing_ok=True)
         raise ValueError("embedded video audio extraction failed") from exc

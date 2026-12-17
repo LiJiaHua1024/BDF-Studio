@@ -656,6 +656,10 @@ export default function ArrangementView(props: Props) {
     setFormantShiftDraft(3)
     setAudioToolsOpen(false)
   }, [clipEditorTarget?.clipId])
+
+  useEffect(() => {
+    setWarpMarkerSelection(current => (current && clipEditorTarget && current.clipId === clipEditorTarget.clipId ? current : null))
+  }, [clipEditorTarget?.trackId, clipEditorTarget?.clipId])
   const stretchInputRef = useRef<HTMLInputElement | null>(null)
   const bpmInputRef = useRef<HTMLInputElement | null>(null)
   const mediaDropLeaveTimer = useRef<number | null>(null)
@@ -942,14 +946,15 @@ export default function ArrangementView(props: Props) {
       const targetElement = event.target as HTMLElement | null
       if (!matchesShortcut(event, 'arrangement.delete')) return
       if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
-      if (!arrangementHoverRef.current || rangeSelection || warpMarkerSelection?.ids.length || !selectedClips.length) return
+      const activeWarpSelection = Boolean(clipEditorTarget && warpMarkerSelection && warpMarkerSelection.clipId === clipEditorTarget.clipId && warpMarkerSelection.ids.length)
+      if (!arrangementHoverRef.current || rangeSelection || activeWarpSelection || !selectedClips.length) return
       event.preventDefault()
       event.stopImmediatePropagation()
       deleteClip({ trackId: selectedClips[0].trackId, clipId: selectedClips[0].clipId })
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [selectedClips, rangeSelection, warpMarkerSelection, props.project])
+  }, [selectedClips, rangeSelection, warpMarkerSelection, clipEditorTarget, props.project])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2047,7 +2052,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function verticalVocalRangeTargets(trackIds: string[], requestedTrackDelta: number) {
-    const vocalLanes = props.project.tracks.map((track, index) => ({ track, index })).filter(item => item.track.type === 'vocal')
+    const vocalLanes = props.project.tracks.map((track, index) => ({ track, index })).filter(item => item.track.type === 'vocal' && !item.track.frozen)
     const lanePositions = trackIds.map(trackId => vocalLanes.findIndex(item => item.track.id === trackId))
     if (!vocalLanes.length || lanePositions.some(position => position < 0)) return { trackDelta: 0, targetIds: trackIds }
     const minimum = Math.min(...lanePositions)
@@ -2059,7 +2064,7 @@ export default function ArrangementView(props: Props) {
 
   function verticalArrangementRangeTargets(mediaTrackIds: string[], vocalTrackIds: string[], items: RangeClipItem[], requestedTrackDelta: number) {
     const typedTargets = (trackIds: string[], types: string[]) => {
-      const lanes = props.project.tracks.filter(track => types.includes(track.type))
+      const lanes = props.project.tracks.filter(track => types.includes(track.type) && !track.frozen)
       const positions = trackIds.map(trackId => lanes.findIndex(track => track.id === trackId))
       if (!trackIds.length || !lanes.length || positions.some(position => position < 0)) {
         return { targetIds: trackIds, trackDelta: 0 }
@@ -2879,7 +2884,7 @@ export default function ArrangementView(props: Props) {
       const x2 = Math.max(marquee.startX, marquee.currentX)
       const y1 = Math.min(marquee.startY, marquee.currentY)
       const y2 = Math.max(marquee.startY, marquee.currentY)
-      if (x2 - x1 > 4 && y2 - y1 > 0) {
+      if (x2 - x1 > 4) {
         const hits: { trackId: string; clipId: string }[] = []
         const rangeItems: RangeClipItem[] = []
         const scoreTrackIds = new Set<string>()
@@ -4063,7 +4068,8 @@ export default function ArrangementView(props: Props) {
 
 
   function rippleDeleteAcrossTracks(menuItem: { trackId: string; clipId: string | null }) {
-    const items = operationClips(menuItem)
+    const frozenTrackIds = new Set(props.project.tracks.filter(track => track.frozen).map(track => track.id))
+    const items = operationClips(menuItem).filter(item => !frozenTrackIds.has(item.trackId))
     if (!items.length) return
     const ordered = [...items].sort((a, b) => a.clip.start_ticks - b.clip.start_ticks)
     const intervals: { start: number; end: number }[] = []
@@ -4077,11 +4083,13 @@ export default function ArrangementView(props: Props) {
     const selectedIds = new Set(items.map(item => item.clipId))
     props.updateProject(project => {
       for (const track of project.tracks) {
+        if (track.frozen) continue
         track.clips = track.clips.filter(candidate => !selectedIds.has(candidate.id))
       }
       for (const interval of [...intervals].reverse()) {
         const ripple = interval.end - interval.start
         for (const track of project.tracks) {
+          if (track.frozen) continue
           for (const later of track.clips) {
             if (later.start_ticks >= interval.end) later.start_ticks = Math.max(0, later.start_ticks - ripple)
           }

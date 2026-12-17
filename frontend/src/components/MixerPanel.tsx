@@ -50,6 +50,7 @@ interface Props {
   onPopOut?(): void
   onProjectAdopted?(project: Project, undoBase?: Project): void
   isSubWindow?: boolean
+  layoutSyncKey?: string
 }
 
 function defaultEq3(): EffectInstance {
@@ -1920,14 +1921,15 @@ export default function MixerPanel(props: Props) {
     updateMixerGeometry()
     window.addEventListener('resize', updateMixerGeometry)
     const arrangement = document.querySelector('.arrangement-view')
-    const observer = arrangement ? new ResizeObserver(updateMixerGeometry) : null
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateMixerGeometry) : null
     if (arrangement && observer) observer.observe(arrangement)
     if (mixerScrollRef.current && observer) observer.observe(mixerScrollRef.current)
+    if (mixerHeadroomRef.current && observer) observer.observe(mixerHeadroomRef.current)
     return () => {
       window.removeEventListener('resize', updateMixerGeometry)
       observer?.disconnect()
     }
-  }, [props.project.tracks.length])
+  }, [props.project.tracks.length, props.layoutSyncKey, Boolean(props.project.video_track?.clip)])
 
   useEffect(() => {
     const scroll = mixerScrollRef.current
