@@ -430,6 +430,7 @@ interface Props {
   editorAnchorTicks?: number
   audioEditorRequest?: { trackId: string; clipId: string; nonce: number } | null
   audioEditorToggleRequest?: { trackId: string; clipId: string; nonce: number } | null
+  audioEditorCloseNonce?: number
   clipEditorWinnerKind?: 'audio' | 'midi' | 'vocal' | null
   clipEditorWinnerTrackId?: string
   clipEditorWinnerClipId?: string
@@ -582,6 +583,11 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     props.onAudioEditorOwnerChange?.(clipEditorTarget ? { ...clipEditorTarget, anchorTicks: clipEditorOpenedAnchorRef.current } : null)
   }, [clipEditorTarget])
+
+  useEffect(() => {
+    if (!props.audioEditorCloseNonce) return
+    setClipEditorTarget(null)
+  }, [props.audioEditorCloseNonce])
 
   useEffect(() => {
     if (!clipEditorTarget) return
@@ -939,8 +945,8 @@ export default function ArrangementView(props: Props) {
       event.stopImmediatePropagation()
       deleteClip({ trackId: selectedClips[0].trackId, clipId: selectedClips[0].clipId })
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [selectedClips, rangeSelection, warpMarkerSelection, props.project])
 
   useEffect(() => {
@@ -972,8 +978,8 @@ export default function ArrangementView(props: Props) {
       const visibleSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks || 0)
       deleteSelectedWarpMarkers(clipEditorTarget, clip, visibleSeconds)
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [clipEditorTarget, warpMarkerSelection, selectedClips, props.project, props.playheadTicks])
 
   useEffect(() => {
@@ -985,29 +991,32 @@ export default function ArrangementView(props: Props) {
       if (!matchesShortcut(event, 'arrangement.delete') || !rangeSelection || !arrangementHoverRef.current) return
       event.preventDefault()
       event.stopPropagation()
+      event.stopImmediatePropagation()
       deleteSelectedRange()
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [rangeSelection, props.project, clipEditorTarget, warpMarkerSelection])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
+      if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const targetElement = event.target as HTMLElement | null
       if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (!matchesShortcut(event, 'arrangement.toggle-disabled')) return
       if (rangeSelection && arrangementHoverRef.current) {
         event.preventDefault()
+        event.stopImmediatePropagation()
         toggleSelectedRangeDisabled()
         return
       }
-      if (!selectedClips.length) return
+      if (!selectedClips.length || !arrangementHoverRef.current) return
       event.preventDefault()
+      event.stopImmediatePropagation()
       toggleSelectedClipsDisabled()
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   })
 
   useEffect(() => {
@@ -2863,7 +2872,7 @@ export default function ArrangementView(props: Props) {
           const rowTop = RULER_HEIGHT + trackIndex * ROW_HEIGHT + 6
           const rowBottom = rowTop + ROW_HEIGHT - 12
           if (rowBottom < y1 || rowTop > y2) return
-          for (const clip of track.clips) {
+          for (const clip of hitAudioClipList(track)) {
             const duration = clipDuration(clip)
             const clipStart = clip.start_ticks
             const clipEnd = clipStart + duration
@@ -2872,15 +2881,17 @@ export default function ArrangementView(props: Props) {
             if (clipX2 >= x1 && clipX1 <= x2) hits.push({ trackId: track.id, clipId: clip.id })
             if (clipEnd > startTicks && clipStart < endTicks) rangeItems.push({ trackId: track.id, clipId: clip.id, kind: 'audio' })
           }
-          for (const clip of track.midi_clips || []) {
-            const clipEnd = clip.start_ticks + clip.duration_ticks
-            if (clipEnd > startTicks && clip.start_ticks < endTicks) {
-              rangeItems.push({ trackId: track.id, clipId: clip.id, kind: 'midi' })
+          if (!frozenSourceHidden(track)) {
+            for (const clip of track.midi_clips || []) {
+              const clipEnd = clip.start_ticks + clip.duration_ticks
+              if (clipEnd > startTicks && clip.start_ticks < endTicks) {
+                rangeItems.push({ trackId: track.id, clipId: clip.id, kind: 'midi' })
+                scoreTrackIds.add(track.id)
+              }
+            }
+            if (track.type === 'vocal' && vocalClipViews(track, ppq).some(group => group.end > startTicks && group.start < endTicks)) {
               scoreTrackIds.add(track.id)
             }
-          }
-          if (track.type === 'vocal' && vocalClipViews(track, ppq).some(group => group.end > startTicks && group.start < endTicks)) {
-            scoreTrackIds.add(track.id)
           }
         })
         setSelectedClips(current => marquee.additive ? Array.from(new Map([...current, ...hits].map(item => [`${item.trackId}:${item.clipId}`, item])).values()) : hits)
@@ -4832,6 +4843,11 @@ export default function ArrangementView(props: Props) {
     const pos = { x: event.clientX - rect.left, y: event.clientY - rect.top }
     const track = trackAt(pos.y)
     if (!track || pos.x < LABEL_WIDTH) return
+    if (frozenSourceHidden(track)) {
+      const clip = clipAt(track, pos.x)
+      if (clip) openClipEditor({ trackId: track.id, clipId: clip.id })
+      return
+    }
     if (track.type === 'midi' || track.type === 'ai_instrument') {
       const existing = midiClipAt(track, pos.x)
       if (existing) {

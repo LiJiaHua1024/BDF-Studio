@@ -201,6 +201,7 @@ _NASAL_MANDARIN_FALLBACKS = {
     "hng": "en",
     "m": "en",
     "hm": "en",
+    "yo": "o",
 }
 
 

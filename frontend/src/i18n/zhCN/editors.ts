@@ -418,4 +418,6 @@ export const EDITORS_ZH_CN: Record<string, string> = {
   '{symbol} start · {ms} ms (locked)': '{symbol} 起点 · {ms} ms（已锁定）',
   '{symbol} end · {ms} ms (locked)': '{symbol} 终点 · {ms} ms（已锁定）',
   'Enter lyrics; each CJK character maps to the next note, - extends the note, _ leaves a blank lyric': '输入整句歌词；每个汉字分配到下一个音符，- 表示延音，_ 表示空歌词',
+  'Offset pasted tempo points by +{ticks}t to avoid overwriting existing points': '已将粘贴的速度点偏移 +{ticks}t 以避免覆盖现有速度点',
+  'A tempo point already exists at tick {tick}; choose a different tick': '位置 {tick}t 已存在速度点，请选择其他位置',
 }

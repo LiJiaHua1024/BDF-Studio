@@ -559,9 +559,9 @@ def _run_real_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
 
     infer_t0 = time.perf_counter()
     precision_fallback = ""
+    generated = save_dir / "generated.wav"
     try:
         _invoke(mod, config, model, precision, use_fp16)
-        generated = save_dir / "generated.wav"
         if not generated.exists() or not _generated_wav_is_usable(generated):
             raise RuntimeError(f"{precision} produced missing, non-finite, or silent vocal output")
     except Exception:

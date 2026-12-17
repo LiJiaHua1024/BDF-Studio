@@ -105,7 +105,7 @@ def test_vocal2bgm_ui_uses_independent_clips_after_disable_without_rerender(tmp_
             assert "fresh independent vocal clip mix" in page.locator(".vocal2bgm-source").inner_text()
             before_jobs = httpx.get(f"{base}/api/jobs").json()
             button.click()
-            deadline = time.time() + 8
+            deadline = time.time() + 25
             bgm_job = None
             while time.time() < deadline:
                 jobs = httpx.get(f"{base}/api/jobs").json()

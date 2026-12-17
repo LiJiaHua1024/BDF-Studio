@@ -143,6 +143,8 @@ function AutomationLane(props: Props) {
   const [globalOffsetPct, setGlobalOffsetPct] = useState(0)
   const prevGlobalPctRef = useRef(0)
   const automationHoverRef = useRef(false)
+  const globalPointerTxRef = useRef(false)
+  const breathPointerTxRef = useRef(false)
 
   useEffect(() => {
     setGlobalOffsetPct(0)
@@ -1103,7 +1105,7 @@ function AutomationLane(props: Props) {
         value: Math.max(minVal, Math.min(maxVal, point.value + deltaVal)),
       }))
       writeVocalAutomationLanePoints(track, props.clipId, lane, points)
-    }, true)
+    }, globalPointerTxRef.current)
   }
 
   return (
@@ -1111,7 +1113,25 @@ function AutomationLane(props: Props) {
       <div className="automation-canvas-wrap">
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onWheel={onWheel} onContextMenu={e => e.preventDefault()} />
         {tab !== 'breath' && (
-          <div className="v2-auto-left-gutter" onPointerDown={() => props.beginTransaction()}>
+          <div
+            className="v2-auto-left-gutter"
+            onPointerDown={() => {
+              globalPointerTxRef.current = true
+              props.beginTransaction()
+            }}
+            onPointerUp={() => {
+              if (globalPointerTxRef.current) {
+                globalPointerTxRef.current = false
+                props.endTransaction()
+              }
+            }}
+            onPointerCancel={() => {
+              if (globalPointerTxRef.current) {
+                globalPointerTxRef.current = false
+                props.endTransaction()
+              }
+            }}
+          >
             <DawKnob
               size={30}
               bipolar
@@ -1124,14 +1144,37 @@ function AutomationLane(props: Props) {
               ariaLabel={t('Global expression offset')}
               formatValue={v => `${v >= 0 ? '+' : ''}${Math.round(v)}%`}
               onChange={applyGlobalOffset}
-              onCommit={() => props.endTransaction()}
+              onCommit={() => {
+                if (globalPointerTxRef.current) {
+                  globalPointerTxRef.current = false
+                  props.endTransaction()
+                }
+              }}
             />
           </div>
         )}
         {tab === 'breath' && selectedBreath && (
           <div className="breath-inspector" title={t('Honest post-render shaping of real donor aspiration; not neural breath synthesis')}>
             <span>{t('Intensity')}</span>
-            <span className="breath-slider-wrap" onPointerDown={props.beginTransaction} onPointerUp={props.endTransaction}>
+            <span
+              className="breath-slider-wrap"
+              onPointerDown={() => {
+                breathPointerTxRef.current = true
+                props.beginTransaction()
+              }}
+              onPointerUp={() => {
+                if (breathPointerTxRef.current) {
+                  breathPointerTxRef.current = false
+                  props.endTransaction()
+                }
+              }}
+              onPointerCancel={() => {
+                if (breathPointerTxRef.current) {
+                  breathPointerTxRef.current = false
+                  props.endTransaction()
+                }
+              }}
+            >
               <DawSlider
                 ariaLabel={t('Breath intensity')}
                 min={0}
@@ -1140,8 +1183,13 @@ function AutomationLane(props: Props) {
                 defaultValue={1}
                 value={selectedBreath.intensity ?? 1}
                 showValue={false}
-                onChange={value => updateSelectedBreath(breath => { breath.intensity = value })}
-                onCommit={() => props.endTransaction()}
+                onChange={value => updateSelectedBreath(breath => { breath.intensity = value }, breathPointerTxRef.current)}
+                onCommit={() => {
+                  if (breathPointerTxRef.current) {
+                    breathPointerTxRef.current = false
+                    props.endTransaction()
+                  }
+                }}
               />
             </span>
             <span className="breath-value">{Math.round((selectedBreath.intensity ?? 1) * 100)}%</span>

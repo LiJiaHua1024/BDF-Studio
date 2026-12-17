@@ -668,10 +668,12 @@
 
 .rail-global-toggles {
   position: absolute;
-  top: 8px;
-  left: 4px;
-  right: 4px;
-  z-index: 4;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 8px 4px 6px;
+  background: #131417;
+  z-index: 6;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px;
@@ -711,6 +713,11 @@
   background: rgba(0, 200, 255, 0.16);
   border-color: rgba(0, 200, 255, 0.30);
   color: #8ea5ff;
+}
+
+.track-list.v2-track-rail .tracks-lane-clip {
+  width: 100%;
+  overflow: hidden;
 }
 
 .track-list.v2-track-rail .tracks-lane-inner {
@@ -2221,9 +2228,9 @@
   background: #0e1623;
   border: 0;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   flex-wrap: nowrap;
   overflow-x: auto;
@@ -2232,6 +2239,7 @@
 }
 
 .v2-auto-left-meta {
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2245,8 +2253,8 @@
 }
 
 .v2-auto-pill-dock {
-  grid-column: 2;
-  justify-self: center;
+  flex: 0 0 auto;
+  margin: 0 auto;
   height: 26px;
   padding: 0 6px;
   border-radius: 999px;
@@ -2291,8 +2299,7 @@
 }
 
 .v2-auto-tools {
-  grid-column: 3;
-  justify-self: end;
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -2329,22 +2336,68 @@
 }
 
 /* === 10. Responsive Narrow Viewport Rules (<= 1180px, Zero Collision/Overflow) === */
-@media (max-width: 1220px) {
+@media (max-width: 1440px) {
+  .v2-clip-editor-window .piano-roll-shell .editor-toolbar,
+  .v2-clip-editor-window .general-midi-toolbar {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .v2-toolbar-prefix {
+    max-width: 150px;
+  }
+  .v2-toolbar-sep {
+    margin: 0 1px;
+  }
+  .v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group .tool,
+  .v2-clip-editor-window .general-midi-toolbar .tool-group button {
+    width: 22px;
+    min-width: 22px;
+  }
+  .v2-ghost-text-btn {
+    padding: 0 5px !important;
+    font-size: 9.5px !important;
+  }
+}
+
+.workspace-grid.mixer-open .v2-clip-editor-window .piano-roll-shell .editor-toolbar,
+.workspace-grid.mixer-open .v2-clip-editor-window .general-midi-toolbar,
+.workspace-grid[data-studio-drawer="open"] .v2-clip-editor-window .piano-roll-shell .editor-toolbar,
+.workspace-grid[data-studio-drawer="open"] .v2-clip-editor-window .general-midi-toolbar {
+  height: auto;
+  min-height: 34px;
+  max-height: none;
+  flex-wrap: wrap;
+  overflow: visible;
+  padding: 4px 8px;
+  gap: 3px 6px;
+}
+
+.workspace-grid.mixer-open .v2-toolbar-right,
+.workspace-grid[data-studio-drawer="open"] .v2-toolbar-right {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 1260px) {
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar,
   .v2-clip-editor-window .general-midi-toolbar {
     height: auto;
     min-height: 34px;
-    max-height: 76px;
+    max-height: none;
     flex-wrap: wrap;
     overflow: visible;
     padding: 4px 8px;
     gap: 3px 6px;
   }
   .v2-toolbar-prefix {
-    max-width: 165px;
+    max-width: 150px;
   }
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group,
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar .editor-toolbar-controls {
+    flex-wrap: wrap;
+  }
+  .v2-toolbar-right {
+    flex: 0 1 auto;
     flex-wrap: wrap;
   }
 }
@@ -2407,6 +2460,20 @@
     width: 32px;
     padding: 0;
     justify-content: center;
+  }
+  .oa-studio-dock-layer {
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 10px;
+  }
+  .oa-studio-dock-capsule {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .oa-studio-dock-right {
+    position: static;
+    flex: 0 0 auto;
   }
 }
 
@@ -4037,6 +4104,10 @@
   gap: 7px;
   box-sizing: border-box;
   pointer-events: none;
+}
+
+.oa-setup-nudge.above-editor-bar {
+  bottom: 108px;
 }
 
 .oa-setup-nudge button {

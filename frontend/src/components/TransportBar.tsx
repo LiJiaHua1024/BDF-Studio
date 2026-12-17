@@ -994,6 +994,7 @@ export default function TransportBar(props: Props) {
   const tempoPoints = normalizedTempoMap(props.project)
   const activeTempoPoint = tempoPoints.filter(point => point.ticks <= Math.max(0, props.playheadTicks)).pop() || tempoPoints[0]
   const activeBpm = activeTempoPoint.bpm
+  const [bpmDraft, setBpmDraft] = useState<string | null>(null)
   const activeSignatureText = `${position.signature.numerator}/${position.signature.denominator}`
 
   function commitSignatureEdit() {
@@ -1013,6 +1014,7 @@ export default function TransportBar(props: Props) {
 
   function onTempoPointerDown(event: React.PointerEvent<HTMLInputElement>) {
     if (event.button !== 0) return
+    setBpmDraft(null)
     tempoDragRef.current = { pointerId: event.pointerId, startY: event.clientY, startBpm: activeBpm, moved: false }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
@@ -1272,7 +1274,7 @@ export default function TransportBar(props: Props) {
               max="360"
               step="0.1"
               title={t('Drag vertically to adjust tempo; double-click to type an exact value')}
-              value={activeBpm}
+              value={bpmDraft !== null ? bpmDraft : activeBpm}
               onPointerDown={onTempoPointerDown}
               onPointerMove={onTempoPointerMove}
               onPointerUp={finishTempoDrag}
@@ -1284,7 +1286,25 @@ export default function TransportBar(props: Props) {
                 }
               }}
               onDoubleClick={event => event.currentTarget.select()}
-              onChange={e => { const value = Number(e.target.value); if (Number.isFinite(value)) props.onBpmChange(value) }}
+              onBlur={() => setBpmDraft(null)}
+              onKeyDown={event => {
+                if (event.key === 'Escape' || event.key === 'Enter') {
+                  setBpmDraft(null)
+                  event.currentTarget.blur()
+                }
+              }}
+              onChange={e => {
+                const raw = e.target.value
+                if (raw.trim() === '') {
+                  setBpmDraft('')
+                  return
+                }
+                const value = Number(raw)
+                if (Number.isFinite(value)) {
+                  setBpmDraft(null)
+                  props.onBpmChange(value)
+                }
+              }}
             />
           </label>
           <input

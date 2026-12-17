@@ -4,6 +4,7 @@ import { useI18n } from '../i18n'
 import type { DesktopLocalFile, Project, TimelineState } from '../types'
 import { barForTick, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
+import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { videoTrack } from '../video'
 import { api } from '../api'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog } from '../desktopBridge'
@@ -19,7 +20,7 @@ interface Props {
   project: Project
   timeline: TimelineState
   playheadTicks: number
-  onTimelineChange(timeline: TimelineState): void
+  onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
   beginTransaction(): void
   endTransaction(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
@@ -28,20 +29,45 @@ interface Props {
 }
 
 export default function VideoLane(props: Props) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const wrapSizeRef = useRef({ width: 0, height: 0 })
+  const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
   const dragRef = useRef<{ startX: number; originalStart: number; moved: boolean } | null>(null)
   const importInput = useRef<HTMLInputElement | null>(null)
   const replaceInput = useRef<HTMLInputElement | null>(null)
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
   const ppq = props.project.ppq
-  const scrollTicks = props.timeline.scrollTicks
+  const scrollTicksRef = useRef(props.timeline.scrollTicks)
+  const prevPropScrollRef = useRef(props.timeline.scrollTicks)
+  if (prevPropScrollRef.current !== props.timeline.scrollTicks) {
+    prevPropScrollRef.current = props.timeline.scrollTicks
+    scrollTicksRef.current = props.timeline.scrollTicks
+  }
   const pxPerBeat = props.timeline.pxPerBeat
-  const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
-  const tickForX = (x: number) => Math.max(0, scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
+  const drawRef = useRef<() => void>(() => {})
+  const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicksRef.current) / ppq) * pxPerBeat
+  const tickForX = (x: number) => Math.max(0, scrollTicksRef.current + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
   const state = videoTrack(props.project)
   const clip = state.clip
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const parent = canvas?.parentElement
+    if (!parent) return
+    const observer = new ResizeObserver(entries => {
+      const entry = entries[0]
+      if (!entry) return
+      const width = Math.round(entry.contentRect.width)
+      const height = Math.round(entry.contentRect.height)
+      if (width === wrapSizeRef.current.width && height === wrapSizeRef.current.height) return
+      wrapSizeRef.current = { width, height }
+      setWrapResizeVersion(version => version + 1)
+    })
+    observer.observe(parent)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -58,9 +84,10 @@ export default function VideoLane(props: Props) {
       if (!ctx) return
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
+      const liveScroll = scrollTicksRef.current
       ctx.fillStyle = '#121316'; ctx.fillRect(0, 0, width, HEIGHT)
-      const endTick = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
-      for (let bar = Math.max(0, barForTick(props.project, scrollTicks) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
+      const endTick = liveScroll + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
+      for (let bar = Math.max(0, barForTick(props.project, liveScroll) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
         const x = Math.floor(xForTick(ticksForBar(props.project, bar))) + 0.5
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
         ctx.fillStyle = '#6c7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(String(bar + 1), x + 3, 10)
@@ -100,11 +127,16 @@ export default function VideoLane(props: Props) {
       ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Video'), 7, 50)
       ctx.restore()
     }
+    drawRef.current = draw
     draw()
-    const observer = new ResizeObserver(draw)
-    observer.observe(parent)
-    return () => observer.disconnect()
-  })
+  }, [props.project, pxPerBeat, props.playheadTicks, clip, ppq, wrapResizeVersion, locale, t])
+
+  useEffect(() => {
+    return subscribeTimelineScroll((nextScroll, sourceId) => {
+      scrollTicksRef.current = nextScroll
+      if (!sourceId || sourceId === 'video') drawRef.current()
+    })
+  }, [])
 
   function clipHit(x: number, y: number) {
     if (!clip || y < CLIP_TOP || y > CLIP_TOP + CLIP_HEIGHT) return false
@@ -147,9 +179,9 @@ export default function VideoLane(props: Props) {
   function onWheel(event: React.WheelEvent) {
     if (event.ctrlKey || event.metaKey) {
       const rect = event.currentTarget.getBoundingClientRect()
-      props.onTimelineChange(zoomTimelineAt(props.timeline, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
+      props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
     } else {
-      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, scrollTicks + event.deltaY * 2 + event.deltaX * 2) })
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'video' })
     }
   }
 

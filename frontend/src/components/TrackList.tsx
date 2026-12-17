@@ -82,22 +82,57 @@ function cloneTrackModel(track: Track, copiedName = false): Track {
   const copy = JSON.parse(JSON.stringify(track)) as Track
   copy.id = uid('track')
   if (copiedName) copy.name = `${track.name} copy`
-  copy.notes = copy.notes.map(note => ({ ...note, id: uid('note') }))
-  copy.clips = copy.clips.map(clip => ({
-    ...clip,
-    id: uid('clip'),
-    warp_markers: (clip.warp_markers || []).map(marker => ({ ...marker, id: uid('warp') })),
+  const copiedFreezeClipId = copy.frozen?.audio_clip_id || null
+  const vocalClipIdMap = new Map<string, string>()
+  if (copy.vocal_clips) {
+    copy.vocal_clips = copy.vocal_clips.map(vClip => {
+      const nextId = uid('vocalclip')
+      vocalClipIdMap.set(vClip.id, nextId)
+      return {
+        ...vClip,
+        id: nextId,
+        render_path: null,
+        render_revision: 0,
+        render_fingerprint: null,
+        render_preroll_seconds: 0,
+      }
+    })
+  }
+  if (copy.midi_clips) {
+    copy.midi_clips = copy.midi_clips.map(mClip => ({
+      ...mClip,
+      id: uid('midiclip'),
+      notes: (mClip.notes || []).map(mn => ({ ...mn, id: uid('mnote') })),
+      controller_curves: mClip.controller_curves
+        ? Object.fromEntries(
+            Object.entries(mClip.controller_curves).map(([k, pts]) => [
+              k,
+              (pts || []).map(pt => ({ ...pt, id: uid('midicc') })),
+            ]),
+          )
+        : undefined,
+    }))
+  }
+  copy.notes = copy.notes.map(note => ({
+    ...note,
+    id: uid('note'),
+    clip_id: note.clip_id ? (vocalClipIdMap.get(note.clip_id) ?? note.clip_id) : note.clip_id,
   }))
+  copy.clips = copy.clips
+    .filter(clip => !copiedFreezeClipId || clip.id !== copiedFreezeClipId)
+    .map(clip => ({
+      ...clip,
+      id: uid('clip'),
+      created_by_job_id: null,
+      updated_by_job_id: null,
+      warp_markers: (clip.warp_markers || []).map(marker => ({ ...marker, id: uid('warp') })),
+    }))
   copy.breaths = copy.breaths.map((breath: any) => ({ ...breath, id: uid('br') }))
   copy.effects = (copy.effects || []).map(effect => ({ ...effect, id: uid('fx') }))
   copy.created_by_job_id = null
   copy.render_path = null
   copy.render_revision = 0
   copy.render_fingerprint = null
-  const copiedFreezeClipId = copy.frozen?.audio_clip_id || null
-  copy.clips = copy.clips
-    .filter(clip => !copiedFreezeClipId || clip.id !== copiedFreezeClipId)
-    .map(clip => ({ ...clip, created_by_job_id: null, updated_by_job_id: null }))
   // Duplicating a frozen lane creates a normal editable source track. The freeze
   // cache identity remains exclusive to the original lane rather than pointing at
   // regenerated clip ids or sharing hidden mutable state.
@@ -608,6 +643,7 @@ function TrackList(props: Props) {
   const menuTop = menu ? Math.max(6, Math.min(menu.y, window.innerHeight - effectiveMenuHeight - 6)) : 0
 
   const showRailToggles = laneTopPadding >= 68
+  const railToggleReserve = showRailToggles ? Math.min(66, laneTopPadding) : 0
 
   return (
     <aside ref={asideRef} className="track-list v2-track-rail">
@@ -722,7 +758,7 @@ function TrackList(props: Props) {
           </button>
         </div>
       )}
-      <div ref={scrollRef} className="tracks-scroll" style={{ paddingTop: laneTopPadding, height: laneViewportHeight || undefined }}>
+      <div ref={scrollRef} className="tracks-scroll" style={{ paddingTop: railToggleReserve, height: laneViewportHeight || undefined }}>
         {showRailToggles && (
           <div className="rail-global-toggles">
             <button
@@ -765,7 +801,8 @@ function TrackList(props: Props) {
             </button>
           </div>
         )}
-        <div ref={laneInnerRef} className="tracks-lane-inner">
+        <div className="tracks-lane-clip" style={{ paddingTop: Math.max(0, laneTopPadding - railToggleReserve) }}>
+          <div ref={laneInnerRef} className="tracks-lane-inner">
         {props.project.tracks.map((track, trackIndex) => (
           <div
             key={track.id}
@@ -887,6 +924,7 @@ function TrackList(props: Props) {
             </div>
           </div>
         ))}
+          </div>
         </div>
       </div>
       {voiceLibraryOpen && (

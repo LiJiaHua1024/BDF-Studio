@@ -1805,7 +1805,7 @@ export default function GeneralMidiEditor(props: Props) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
+      if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
       const mod = event.ctrlKey || event.metaKey
@@ -1851,13 +1851,15 @@ export default function GeneralMidiEditor(props: Props) {
         }
         return
       }
-      if (matchesShortcut(event, 'piano.delete') && selectedNoteIds.length) {
+      if (matchesShortcut(event, 'piano.delete') && selectedNoteIds.length && (editorHoverRef.current || !event.defaultPrevented)) {
         event.preventDefault()
+        event.stopImmediatePropagation()
         deleteSelectedNotes()
         return
       }
-      if (matchesShortcut(event, 'piano.delete') && selectedControlIds.length) {
+      if (matchesShortcut(event, 'piano.delete') && selectedControlIds.length && (editorHoverRef.current || !event.defaultPrevented)) {
         event.preventDefault()
+        event.stopImmediatePropagation()
         deleteSelectedControlPoints()
         return
       }
@@ -1959,13 +1961,17 @@ export default function GeneralMidiEditor(props: Props) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
+      if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || !clip) return
       if (matchesShortcut(event, 'midi.split-clip')) {
-        event.preventDefault(); splitClipAtPlayhead()
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        splitClipAtPlayhead()
       } else if (matchesShortcut(event, 'midi.toggle-clip-disabled')) {
-        event.preventDefault(); mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)
       }
     }
     window.addEventListener('keydown', onKey)

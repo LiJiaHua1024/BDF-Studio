@@ -692,6 +692,13 @@ class DiffSingerEngine:
                 actual_providers = tuple(session.get_providers()) if hasattr(session, "get_providers") else tuple(providers)
                 if providers[0] != "CPUExecutionProvider" and providers[0] not in actual_providers:
                     used_providers = actual_providers or ("CPUExecutionProvider",)
+                    if effective_prec == "fp16" and load_path != resolved:
+                        self._last_precision_fallback = "fp32"
+                        effective_prec = "fp32"
+                        fallback_opts = self._make_session_options(used_providers[0])
+                        session = ort.InferenceSession(str(resolved), sess_options=fallback_opts, providers=list(used_providers))
+                        actual_providers = tuple(session.get_providers()) if hasattr(session, "get_providers") else used_providers
+                        used_providers = actual_providers or used_providers
                     reason = (
                         f"{providers[0]} unavailable at runtime (active: {', '.join(used_providers)}); "
                         "check CUDA/cuDNN runtime libraries or DirectML"

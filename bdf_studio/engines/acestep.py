@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
-from bdf_studio.core.audio import resample_audio
+from bdf_studio.core.audio import read_audio, resample_audio
 from bdf_studio.core.platform_utils import env_get, utf8_subprocess_env
 
 from .acestep_worker import (
@@ -265,7 +265,11 @@ def _target_duration_seconds(config: dict[str, Any]) -> float | None:
             info = sf.info(str(src_audio))
             return float(info.frames) / float(info.samplerate)
         except Exception:
-            return None
+            try:
+                audio, sr = read_audio(Path(src_audio))
+                return float(audio.shape[0]) / float(sr) if sr > 0 else None
+            except Exception:
+                return None
     return None
 
 
@@ -297,6 +301,18 @@ def _repaint_source_channels(source: np.ndarray, channels: int) -> np.ndarray:
     return source[:, :channels]
 
 
+def _read_audio_with_fallback(path: Path) -> tuple[np.ndarray, int]:
+    """Read an audio file via libsndfile with FFmpeg fallback for compressed containers like M4A/AAC."""
+    try:
+        return sf.read(str(path), always_2d=True)
+    except Exception:
+        audio, sr = read_audio(path)
+        arr = np.asarray(audio, dtype=np.float64)
+        if arr.ndim == 1:
+            arr = arr[:, None]
+        return arr, int(sr)
+
+
 def composite_repaint_output(
     output_path: Path,
     source_audio: Path,
@@ -306,7 +322,7 @@ def composite_repaint_output(
 ) -> Path:
     """Keep unrepainted audio bit-identical and punch the generated region in/out."""
     generated, generated_sr = sf.read(str(output_path), always_2d=True)
-    source, source_sr = sf.read(str(source_audio), always_2d=True)
+    source, source_sr = _read_audio_with_fallback(source_audio)
     if source_sr != generated_sr:
         source = np.asarray(resample_audio(source, int(source_sr), int(generated_sr)), dtype=np.float64)
         if source.ndim == 1:
