@@ -96,6 +96,84 @@ jobs:
       - name: Run fast Studio smoke E2E
         run: python -m pytest tests/test_studio_smoke_e2e.py -q -o addopts="" --timeout=90 --tb=short
 
+  e2e-full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+    env:
+      BDF_STUDIO_CI_SYNTH_FIXTURE: "1"
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build production frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: pyproject.toml
+      - name: Install BDF Studio full E2E dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,audio]" pytest-timeout
+      - name: Install Chromium, FFmpeg, and CJK fonts
+        run: |
+          sudo apt-get update
+          missing=0
+          for package in ffmpeg fonts-noto-cjk; do
+            apt-cache policy "$package" | grep -q "Candidate: [0-9]" || missing=1
+          done
+          if [ "$missing" = 1 ]; then
+            codename=$(. /etc/os-release && echo "${UBUNTU_CODENAME:-resolute}")
+            echo "deb http://archive.ubuntu.com/ubuntu ${codename} main restricted universe multiverse" | sudo tee /etc/apt/sources.list.d/ubuntu-ci-bdf-studio.list
+            echo "deb http://archive.ubuntu.com/ubuntu ${codename}-updates main restricted universe multiverse" | sudo tee -a /etc/apt/sources.list.d/ubuntu-ci-bdf-studio.list
+            sudo apt-get update
+          fi
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+          ffmpeg -hide_banner -filters | grep -E "\brubberband\b"
+          ffmpeg -hide_banner -filters | grep -E "\bsubtitles\b"
+      - name: Locate Chromium
+        run: |
+          chrome_path=$(python -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
+          test -x "$chrome_path"
+          echo "BDF_STUDIO_CHROME=$chrome_path" >> "$GITHUB_ENV"
+      - name: Pre-warm matplotlib font cache and audio analysis JIT
+        run: |
+          python - <<'PY'
+          import numpy as np
+          import matplotlib
+          matplotlib.use("Agg")
+          import matplotlib.font_manager as fm
+          import matplotlib.pyplot as plt
+          fm._load_fontmanager(try_read_cache=False)
+          fig, ax = plt.subplots(figsize=(2, 1))
+          ax.plot([0, 1], [0, 1])
+          plt.close(fig)
+          try:
+              import librosa
+              sr = 22050
+              y = np.sin(2 * np.pi * 220.0 * np.arange(sr // 2) / sr).astype(np.float32)
+              librosa.yin(y, fmin=80.0, fmax=600.0, sr=sr)
+              librosa.beat.beat_track(y=y, sr=sr)
+          except Exception as exc:
+              print("optional librosa warmup skipped:", exc)
+          PY
+      - name: Run full E2E shard
+        run: python scripts/run_e2e_shard.py --shard ${{ matrix.shard }} --total 5 --timeout 120
+
   test:
     strategy:
       fail-fast: false

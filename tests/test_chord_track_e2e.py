@@ -131,13 +131,15 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
 
             # Muted chords must not schedule; unmute verifies the modeled piano source is really scheduled.
             page.keyboard.press(" ")
-            page.wait_for_timeout(350)
+            page.wait_for_selector(".play-button.playing", timeout=3000)
+            page.wait_for_timeout(200)
             muted_starts = page.evaluate("() => window.__openaceStarts.length")
             page.keyboard.press(" ")
+            page.wait_for_function("() => !document.querySelector('.play-button.playing')", timeout=3000)
             page.locator(".chord-lane-controls button").click()
             page.wait_for_timeout(200)
             page.keyboard.press(" ")
-            page.wait_for_timeout(500)
+            page.wait_for_function("expected => window.__openaceStarts.length > expected", arg=muted_starts, timeout=5000)
             starts = page.evaluate("() => window.__openaceStarts")
             assert len(starts) > muted_starts
             long_sources = [item for item in starts if item["length"] > 100000]

@@ -197,33 +197,54 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.mouse.down()
             page.mouse.move(editor_x(240) - 300, anchor_y, steps=5)
             page.mouse.up()
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
-            clamped_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+            clamped_cc = []
+            for _ in range(30):
+                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+                clamped_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+                if [(point["tick"], point["value"]) for point in clamped_cc] == [(0, 20), (120, 90), (240, 40)]:
+                    break
+                page.wait_for_timeout(100)
             assert [(point["tick"], point["value"]) for point in clamped_cc] == [(0, 20), (120, 90), (240, 40)]
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(650)
+            for _ in range(30):
+                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+                if [(point["tick"], point["value"]) for point in sorted(clip["controller_curves"]["cc64"], key=lambda p: p["tick"])] == [(120, 20), (240, 90), (360, 40)]:
+                    break
+                page.wait_for_timeout(100)
 
             page.mouse.move(editor_x(240), anchor_y)
             page.mouse.down()
             page.mouse.move(editor_x(240), anchor_y - 200, steps=5)
             page.mouse.up()
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
-            clamped_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+            for _ in range(30):
+                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+                clamped_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+                if [(point["tick"], point["value"]) for point in clamped_cc] == [(120, 57), (240, 127), (360, 77)]:
+                    break
+                page.wait_for_timeout(100)
             assert [(point["tick"], point["value"]) for point in clamped_cc] == [(120, 57), (240, 127), (360, 77)]
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(650)
+            for _ in range(30):
+                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+                if [(point["tick"], point["value"]) for point in sorted(clip["controller_curves"]["cc64"], key=lambda p: p["tick"])] == [(120, 20), (240, 90), (360, 40)]:
+                    break
+                page.wait_for_timeout(100)
             page.mouse.move(editor_x(240), anchor_y)
             page.mouse.down()
             page.mouse.move(editor_x(240) + 12, anchor_y - 10, steps=4)
             page.mouse.up()
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
-            dragged_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+            dragged_cc = []
+            for _ in range(30):
+                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+                dragged_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+                if len(dragged_cc) == 3 and dragged_cc[0]["tick"] > 120 and dragged_cc[0]["value"] > 20:
+                    break
+                page.wait_for_timeout(100)
             assert len(dragged_cc) == 3
             tick_deltas = [after["tick"] - before["tick"] for before, after in zip(initial_cc, dragged_cc, strict=False)]
             value_deltas = [after["value"] - before["value"] for before, after in zip(initial_cc, dragged_cc, strict=False)]
@@ -232,10 +253,14 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             assert [b["tick"] - a["tick"] for a, b in zip(dragged_cc, dragged_cc[1:], strict=False)] == [120, 120]
             assert [b["value"] - a["value"] for a, b in zip(dragged_cc, dragged_cc[1:], strict=False)] == [70, -50]
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
-            restored_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+            restored_cc = []
+            for _ in range(30):
+                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+                restored_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+                if [(point["tick"], point["value"]) for point in restored_cc] == [(120, 20), (240, 90), (360, 40)]:
+                    break
+                page.wait_for_timeout(100)
             assert [(point["tick"], point["value"]) for point in restored_cc] == [(120, 20), (240, 90), (360, 40)]
 
             open_midi_clip_actions(page)
@@ -355,9 +380,13 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             assert any((item.get("controller_curves") or {}).get("cc64") for item in ordered)
             # The toolbar duplicate control performs a real deep copy after the visible clip end.
             open_midi_clip_actions(page).get_by_text("Dup clip", exact=True).click()
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clips = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"]
+            clips = []
+            for _ in range(30):
+                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                clips = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"]
+                if len(clips) == 3:
+                    break
+                page.wait_for_timeout(100)
             assert len(clips) == 3
             assert len({item["id"] for item in clips}) == 3
             ARTIFACTS.mkdir(parents=True, exist_ok=True)

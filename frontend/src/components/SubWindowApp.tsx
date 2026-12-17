@@ -7,7 +7,9 @@ import {
   createStudioSyncChannel,
   isFramelessDesktopChrome,
   isDesktopWebView,
+  isTauriDesktop,
   parseSubWindowParams,
+  setDesktopZoom,
   shouldSuppressDesktopShortcut,
   type StudioSyncChannel,
 } from '../desktopBridge'
@@ -241,6 +243,23 @@ export default function SubWindowApp(props: Props) {
   }>({ playing: false, playheadTicks: 0, loopRange: null })
 
   const [crossWindowConflict, setCrossWindowConflict] = useState<{ remote: Project; message: string } | null>(null)
+  const [uiZoom, setUiZoom] = useState(() => {
+    try {
+      const raw = Number(window.localStorage.getItem('bdf_studio_ui_zoom') || '1')
+      return Number.isFinite(raw) ? Math.max(0.8, Math.min(1.6, Math.round(raw * 10) / 10)) : 1
+    } catch {
+      return 1
+    }
+  })
+  const uiZoomRef = useRef(uiZoom)
+  uiZoomRef.current = uiZoom
+  const applyUiZoom = useCallback((nextRaw: number) => {
+    const clamped = Math.max(0.8, Math.min(1.6, Math.round(nextRaw * 10) / 10))
+    uiZoomRef.current = clamped
+    setUiZoom(clamped)
+    try { window.localStorage.setItem('bdf_studio_ui_zoom', String(clamped)) } catch {}
+    if (isTauriDesktop()) void setDesktopZoom(clamped)
+  }, [])
   const projectRef = useRef<Project | null>(null)
   const projectLoadGenerationRef = useRef(0)
   const saveTimerRef = useRef<number | null>(null)
@@ -288,6 +307,9 @@ export default function SubWindowApp(props: Props) {
 
   useEffect(() => {
     if (!isDesktopWebView()) return
+    if (isTauriDesktop() && Math.abs(uiZoomRef.current - 1) > 1e-3) {
+      void setDesktopZoom(uiZoomRef.current)
+    }
     const onContextMenu = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, [contenteditable="true"]')) return
@@ -295,6 +317,17 @@ export default function SubWindowApp(props: Props) {
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (shouldSuppressDesktopShortcut(event)) event.preventDefault()
+      if (isTauriDesktop() && (event.ctrlKey || event.metaKey) && !event.altKey) {
+        const target = event.target as HTMLElement | null
+        if (target?.closest('input, textarea, select, [contenteditable="true"], .shortcut-capture')) return
+        const isZoomIn = event.key === '+' || event.key === '=' || event.code === 'Equal' || event.code === 'NumpadAdd'
+        const isZoomOut = event.key === '-' || event.key === '_' || event.code === 'Minus' || event.code === 'NumpadSubtract'
+        const isZoomReset = event.key === '0' || event.code === 'Digit0' || event.code === 'Numpad0'
+        if (isZoomIn || isZoomOut || isZoomReset) {
+          event.preventDefault()
+          applyUiZoom(isZoomReset ? 1.0 : uiZoomRef.current + (isZoomIn ? 0.1 : -0.1))
+        }
+      }
     }
     window.addEventListener('contextmenu', onContextMenu)
     window.addEventListener('keydown', onKeyDown, true)
@@ -302,7 +335,7 @@ export default function SubWindowApp(props: Props) {
       window.removeEventListener('contextmenu', onContextMenu)
       window.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [])
+  }, [applyUiZoom])
 
   const desktopProjectSyncProbeRef = useRef<Promise<boolean> | null>(null)
   const desktopProjectReportChainRef = useRef<Promise<void>>(Promise.resolve())
@@ -955,6 +988,8 @@ export default function SubWindowApp(props: Props) {
             installState={installState}
             onStartInstall={handleStartInstall}
             onCancelInstall={handleCancelInstall}
+            uiZoom={uiZoom}
+            onUiZoomChange={applyUiZoom}
           />
         </div>
       )}

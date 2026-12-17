@@ -189,6 +189,15 @@ def project_mutation_lock(store: ProjectStore, project_id: str):
         yield
 
 
+def _sync_job_fields(dst: RenderJob, src: RenderJob) -> None:
+    """Update a live RenderJob in-place without replacing the instance held by running tasks."""
+    if dst is src:
+        return
+    snapshot = src.model_copy(deep=True)
+    for field_name in type(dst).model_fields:
+        setattr(dst, field_name, getattr(snapshot, field_name))
+
+
 def _job_monotonic_key(job: RenderJob) -> tuple:
     """Monotonic precedence key so concurrent ledger writes never regress job progress."""
     if job.status in _TERMINAL_JOB_STATUSES:
@@ -1008,11 +1017,11 @@ class RenderService:
                         disk_job = merged[jid]
                         mem_key = _job_monotonic_key(mem_job)
                         disk_key = _job_monotonic_key(disk_job)
-                        if mem_key > disk_key or (mem_key == disk_key and jid in self._dirty_job_ids):
+                        if mem_key > disk_key or jid in self._dirty_job_ids or mem_key == disk_key:
                             chosen = mem_job.model_copy(deep=True)
                         else:
                             chosen = disk_job
-                            self.jobs[jid] = disk_job.model_copy(deep=True)
+                            _sync_job_fields(mem_job, disk_job)
                     merged[jid] = chosen
                 self._dirty_job_ids.difference_update(self.jobs.keys())
                 jobs = sorted(merged.values(), key=lambda item: (float(item.created_at or 0.0), item.id))
@@ -1020,6 +1029,13 @@ class RenderService:
             atomic_write_text(self.jobs_path, payload)
 
     def _publish_job(self, job: RenderJob) -> None:
+        with self._state_lock:
+            live = self.jobs.get(job.id)
+            if live is None:
+                self.jobs[job.id] = job
+            elif live is not job and _job_monotonic_key(job) >= _job_monotonic_key(live):
+                _sync_job_fields(live, job)
+            self._dirty_job_ids.add(job.id)
         self._persist_jobs()
         event_bus.publish("render_job", job.model_dump(mode="json"))
         if job.status == RenderJobStatus.COMPLETED and job.output_path:
@@ -3855,15 +3871,19 @@ class RenderService:
                 diagnostic = outdir / "diagnostic.png"
                 notes = first_vocal_notes(project)
                 self.raise_if_cancelled(job_id)
-                job.output_path = str(wav)
                 completed_msg = "completed; uncommitted candidate" if job.mode == RenderMode.ADD_LAYER else "completed; uncommitted enhancement"
                 diag_fn = partial(write_diagnostic, diagnostic, project.model_copy(deep=True), list(notes), audio, sr)
-                if self._use_async_diagnostics():
-                    job.diagnostic_path = None
-                    job.status = RenderJobStatus.COMPLETED
-                    job.progress = 1.0
-                    job.message = completed_msg
-                    job.finished_at = time.time()
+                use_async_diag = self._use_async_diagnostics()
+                with self._state_lock:
+                    job.output_path = str(wav)
+                    if use_async_diag:
+                        job.diagnostic_path = None
+                        job.status = RenderJobStatus.COMPLETED
+                        job.progress = 1.0
+                        job.message = completed_msg
+                        job.finished_at = time.time()
+                    self._dirty_job_ids.add(job.id)
+                if use_async_diag:
                     self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
                     self._publish_job(job)
                     event_bus.publish("project_updated", {"project_id": job.project_id})
@@ -3873,12 +3893,14 @@ class RenderService:
                 self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
                 await asyncio.to_thread(diag_fn)
                 self._record_stage_timing(job, "diagnostics_ms", (time.perf_counter() - diag_t0) * 1000.0)
-                job.diagnostic_path = str(diagnostic)
                 self.raise_if_cancelled(job_id)
-                job.status = RenderJobStatus.COMPLETED
-                job.progress = 1.0
-                job.message = completed_msg
-                job.finished_at = time.time()
+                with self._state_lock:
+                    job.diagnostic_path = str(diagnostic)
+                    job.status = RenderJobStatus.COMPLETED
+                    job.progress = 1.0
+                    job.message = completed_msg
+                    job.finished_at = time.time()
+                    self._dirty_job_ids.add(job.id)
                 self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
                 self._publish_job(job)
                 event_bus.publish("project_updated", {"project_id": job.project_id})

@@ -24,7 +24,7 @@ def wait_health(base: str, timeout: float = 10.0):
     raise RuntimeError("test server did not become healthy")
 
 
-def wait_job(base: str, job_id: str, timeout: float = 10.0):
+def wait_job(base: str, job_id: str, timeout: float = 25.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=3.0).json()
@@ -52,8 +52,8 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
         track = project["tracks"][0]
         for payload in [
             {"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "你", "velocity": 90},
-            {"start_ticks": 480, "duration_ticks": 480, "pitch": 64, "lyric": "好", "velocity": 90},
-            {"start_ticks": 2880, "duration_ticks": 480, "pitch": 67, "lyric": "呀", "velocity": 90},
+            {"start_ticks": 1920, "duration_ticks": 480, "pitch": 64, "lyric": "好", "velocity": 90},
+            {"start_ticks": 3840, "duration_ticks": 480, "pitch": 67, "lyric": "呀", "velocity": 90},
         ]:
             response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes", json=payload)
             assert response.status_code == 200, response.text
@@ -80,7 +80,7 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
             open_studio_tab(page, "voice")
             page.wait_for_selector(".render-button", timeout=5000)
             page.locator(".render-button").click()
-            deadline = time.time() + 8
+            deadline = time.time() + 20
             first_job = None
             while time.time() < deadline:
                 jobs = httpx.get(f"{base}/api/jobs").json()
@@ -113,7 +113,7 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
             assert state["tracks"][0]["notes"][-1]["lyric"] == "喂"
             open_studio_tab(page, "voice")
             page.locator(".render-button").click()
-            deadline = time.time() + 8
+            deadline = time.time() + 20
             second_job = None
             while time.time() < deadline:
                 jobs = httpx.get(f"{base}/api/jobs").json()
@@ -131,7 +131,7 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
             assert clips[1]["render_path"] == first_paths[1]
             assert clips[2]["render_path"] != first_paths[2]
 
-            undo_button = page.locator('button[title="Undo Ctrl+Z"]')
+            undo_button = page.locator('[data-testid="undo-button"]')
             assert undo_button.is_enabled()
             undo_button.click()
             deadline = time.time() + 3

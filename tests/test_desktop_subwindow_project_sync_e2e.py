@@ -340,7 +340,7 @@ def test_latest_project_switch_wins_over_slower_stale_subwindow_load(tmp_path):
 
                 page.evaluate(
                     """([slowProject, latestProject]) => {
-                      const channel = new BroadcastChannel('openace-studio-sync')
+                      const channel = new BroadcastChannel('bdf-studio-sync')
                       channel.postMessage({ type: 'project_switch', projectId: slowProject })
                       channel.postMessage({ type: 'project_switch', projectId: latestProject })
                       channel.close()
@@ -519,7 +519,7 @@ def test_latest_project_association_report_wins_over_slower_stale_post(tmp_path)
 
                 page.evaluate(
                     """(projectId) => {
-                      const channel = new BroadcastChannel('openace-studio-sync')
+                      const channel = new BroadcastChannel('bdf-studio-sync')
                       channel.postMessage({ type: 'project_switch', projectId })
                       channel.close()
                     }""",
@@ -528,7 +528,7 @@ def test_latest_project_association_report_wins_over_slower_stale_post(tmp_path)
                 wait_for_report(slow.id)
                 page.evaluate(
                     """(projectId) => {
-                      const channel = new BroadcastChannel('openace-studio-sync')
+                      const channel = new BroadcastChannel('bdf-studio-sync')
                       channel.postMessage({ type: 'project_switch', projectId })
                       channel.close()
                     }""",

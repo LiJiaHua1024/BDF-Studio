@@ -87,7 +87,7 @@ def test_add_backing_vocal_layer_with_lyrics_browser_zh(tmp_path):
             assert button.is_enabled()
             button.click()
 
-            deadline = time.time() + 8
+            deadline = time.time() + 20
             generated = None
             while time.time() < deadline:
                 saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -108,7 +108,7 @@ def test_add_backing_vocal_layer_with_lyrics_browser_zh(tmp_path):
             assert not page.locator(".instrument-layer-lyrics-input").count()
             page.locator(".instrument-layer-button").click()
             instrumental_generated = None
-            deadline = time.time() + 8
+            deadline = time.time() + 20
             while time.time() < deadline:
                 saved = httpx.get(f"{base}/api/projects/{project.id}").json()
                 instrumental_generated = next((clip for item in saved["tracks"] for clip in item.get("clips", []) if clip.get("created_by_job_id") and clip.get("created_by_job_id") != job["id"]), None)

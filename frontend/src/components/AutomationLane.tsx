@@ -4,9 +4,11 @@ import type { Breath, BreathTimbre, EnvelopePoint, Note, Phoneme, Project, Timel
 import { gridStepTicks, snapTicksToStep } from '../types'
 import { barTicks as musicalBarTicks, isBeatStart, isMeasureStart, tickDurationSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
+import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { vocalAutomationPointsForLane, writeVocalAutomationLanePoints } from '../vocalAutomation'
 import { DawKnob, DawSelect, DawSlider } from './daw'
 import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
+import { readSystemClipboardTextSafe } from '../clipboard'
 
 const KEY_WIDTH = 64
 
@@ -89,7 +91,7 @@ interface Props {
   endTransaction(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean): void
   timeline: TimelineState
-  onTimelineChange(timeline: TimelineState): void
+  onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
 }
 
 function clonePoints(points: EnvelopePoint[]) {
@@ -99,6 +101,15 @@ function clonePoints(points: EnvelopePoint[]) {
 function AutomationLane(props: Props) {
   const { locale, t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const wrapSizeRef = useRef({ width: 0, height: 0 })
+  const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
+  const scrollTicksRef = useRef(props.timeline.scrollTicks)
+  const prevPropScrollRef = useRef(props.timeline.scrollTicks)
+  if (prevPropScrollRef.current !== props.timeline.scrollTicks) {
+    prevPropScrollRef.current = props.timeline.scrollTicks
+    scrollTicksRef.current = props.timeline.scrollTicks
+  }
+  const drawRef = useRef<() => void>(() => {})
   const [tab, setTab] = useState<Tab>('dynamic')
   const [lane, setLane] = useState<LaneKey>('dynamic')
   const [tool, setTool] = useState<'brush' | 'line' | 'erase'>('brush')
@@ -142,8 +153,8 @@ function AutomationLane(props: Props) {
   const snapMusicalTicks = (ticks: number) => snapTicksToStep(ticks, musicalSnapStep)
   const isDiffSingerTrack = Boolean(props.track && (props.track.vocal_engine === 'diffsinger' || (props.track.vocal_engine !== 'soulx' && Boolean(props.track.diffsinger_voicebank_id))))
 
-  const xForTick = useCallback((ticks: number) => KEY_WIDTH + ((ticks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat, [props.timeline, ppq])
-  const tickForX = useCallback((x: number) => Math.max(0, Math.round(props.timeline.scrollTicks + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq)), [props.timeline, ppq])
+  const xForTick = useCallback((ticks: number) => KEY_WIDTH + ((ticks - scrollTicksRef.current) / ppq) * props.timeline.pxPerBeat, [props.timeline.pxPerBeat, ppq])
+  const tickForX = useCallback((x: number) => Math.max(0, Math.round(scrollTicksRef.current + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq)), [props.timeline.pxPerBeat, ppq])
   function laneRange(key: LaneKey = lane): [number, number] {
     if (key === 'pitch_cents') return [-600, 600]
     if (key === 'pan') return [-1, 1]
@@ -297,10 +308,29 @@ function AutomationLane(props: Props) {
 
   useEffect(() => {
     const canvas = canvasRef.current
+    const parent = canvas?.parentElement
+    if (!canvas || !parent) return
+    const syncSize = () => {
+      const rect = parent.getBoundingClientRect()
+      if (rect.width !== wrapSizeRef.current.width || rect.height !== wrapSizeRef.current.height) {
+        wrapSizeRef.current = { width: rect.width, height: rect.height }
+        setWrapResizeVersion(version => version + 1)
+      }
+    }
+    syncSize()
+    const observer = new ResizeObserver(syncSize)
+    observer.observe(parent)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
     if (!canvas) return
     const parent = canvas.parentElement!
     const draw = () => {
-      const rect = parent.getBoundingClientRect()
+      const cached = wrapSizeRef.current
+      const rect = cached.width > 0 && cached.height > 0 ? cached : parent.getBoundingClientRect()
+      if (cached.width <= 0 || cached.height <= 0) wrapSizeRef.current = { width: rect.width, height: rect.height }
       const dpr = window.devicePixelRatio || 1
       const pixelWidth = Math.max(1, Math.floor(rect.width * dpr))
       const pixelHeight = Math.max(1, Math.floor(rect.height * dpr))
@@ -316,9 +346,10 @@ function AutomationLane(props: Props) {
       const height = rect.height
       ctx.fillStyle = '#0b111b'
       ctx.fillRect(0, 0, width, height)
-      const barTicks = musicalBarTicks(props.project, props.timeline.scrollTicks)
-      const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq + barTicks
-      const firstTick = Math.floor(props.timeline.scrollTicks / snapGrid) * snapGrid
+      const liveScroll = scrollTicksRef.current
+      const barTicks = musicalBarTicks(props.project, liveScroll)
+      const endTick = liveScroll + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq + barTicks
+      const firstTick = Math.floor(liveScroll / snapGrid) * snapGrid
       const barXs: number[] = []
       const beatXs: number[] = []
       const subXs: number[] = []
@@ -357,6 +388,10 @@ function AutomationLane(props: Props) {
         ctx.fillStyle = '#7c8392'; ctx.font = '12px Inter, system-ui, sans-serif'; ctx.fillText(t('Select a vocal track'), 76, 28)
         ctx.restore(); return
       }
+
+      ctx.beginPath()
+      ctx.rect(KEY_WIDTH, 0, Math.max(0, width - KEY_WIDTH), height)
+      ctx.clip()
 
       if (tab === 'breath') {
         ctx.fillStyle = '#9ba1ae'; ctx.font = '600 10px Inter, system-ui, sans-serif'; ctx.fillText(t('Breath & Phoneme'), 76, 18)
@@ -507,11 +542,16 @@ function AutomationLane(props: Props) {
       }
       ctx.restore()
     }
+    drawRef.current = draw
     draw()
-    const observer = new ResizeObserver(draw)
-    observer.observe(parent)
-    return () => observer.disconnect()
-  }, [props.project, props.track, props.timeline, props.clipId, tab, lane, ppq, xForTick, selectedBreathId, selection, locale, t])
+  }, [props.project, props.track, props.timeline.pxPerBeat, snapGrid, props.clipId, tab, lane, ppq, xForTick, selectedBreathId, selection, wrapResizeVersion, locale, t])
+
+  useEffect(() => {
+    return subscribeTimelineScroll((nextScroll, sourceId) => {
+      scrollTicksRef.current = nextScroll
+      if (!sourceId || sourceId === 'automation') drawRef.current()
+    })
+  }, [])
 
   function pointer(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -849,8 +889,9 @@ function AutomationLane(props: Props) {
   }, [])
 
   async function readSystemAutomationClipboard() {
-    if (!navigator.clipboard?.readText) return { clipboard: null, error: '' }
-    try { return parseAutomationClipboardText(await navigator.clipboard.readText()) } catch { return { clipboard: null, error: '' } }
+    const text = await readSystemClipboardTextSafe()
+    if (!text) return { clipboard: null, error: '' }
+    try { return parseAutomationClipboardText(text) } catch { return { clipboard: null, error: '' } }
   }
 
   function copyAutomationSelection() {
@@ -1027,9 +1068,9 @@ function AutomationLane(props: Props) {
   function onWheel(event: React.WheelEvent) {
     if (event.ctrlKey || event.metaKey) {
       const rect = event.currentTarget.getBoundingClientRect()
-      props.onTimelineChange(zoomTimelineAt(props.timeline, event.clientX - rect.left, KEY_WIDTH, event.deltaY > 0 ? 0.9 : 1.1, props.project.ppq))
+      props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, KEY_WIDTH, event.deltaY > 0 ? 0.9 : 1.1, props.project.ppq))
     } else {
-      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, props.timeline.scrollTicks + event.deltaY * 2 + event.deltaX * 2) })
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'automation' })
     }
   }
   function applyGlobalOffset(nextPct: number) {

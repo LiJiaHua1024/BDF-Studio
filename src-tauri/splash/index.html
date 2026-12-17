@@ -28,6 +28,44 @@
       justify-content: center;
       user-select: none;
     }
+    .splash-dragbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 8px 0 14px;
+      background: rgba(7, 11, 18, 0.72);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      -webkit-app-region: drag;
+    }
+    .splash-drag-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      letter-spacing: 0.02em;
+    }
+    .splash-close-btn {
+      width: 28px;
+      height: 24px;
+      padding: 0;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 14px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .splash-close-btn:hover {
+      background: rgba(232, 17, 35, 0.88);
+      color: #ffffff;
+    }
     .splash-card {
       width: min(520px, 90vw);
       background: rgba(14, 22, 35, 0.92);
@@ -141,6 +179,10 @@
   </style>
 </head>
 <body>
+  <div id="splash-dragbar" class="splash-dragbar" data-tauri-drag-region>
+    <span class="splash-drag-title">BDF Studio</span>
+    <button id="splash-close-btn" class="splash-close-btn" type="button" title="Close" aria-label="Close">×</button>
+  </div>
   <main class="splash-card">
     <div class="brand-row">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" aria-hidden="true">
@@ -201,10 +243,24 @@
     const logsEl = document.getElementById('tech-logs');
     const retryBtn = document.getElementById('retry-btn');
     const logsDirBtn = document.getElementById('logs-dir-btn');
+    const splashDragbar = document.getElementById('splash-dragbar');
+    const splashCloseBtn = document.getElementById('splash-close-btn');
 
     function invoke(cmd, args) {
       const api = window.__TAURI__ && window.__TAURI__.core ? window.__TAURI__.core : window.__TAURI_INTERNALS__;
       return api ? api.invoke(cmd, args || {}) : Promise.reject(new Error('Tauri IPC unavailable'));
+    }
+
+    if (splashDragbar) {
+      splashDragbar.addEventListener('mousedown', (event) => {
+        if (event.button !== 0 || event.target.closest('button')) return;
+        invoke('desktop_start_dragging').catch(() => {});
+      });
+    }
+    if (splashCloseBtn) {
+      splashCloseBtn.addEventListener('click', () => {
+        invoke('desktop_close').catch(() => window.close());
+      });
     }
 
     async function pollState() {

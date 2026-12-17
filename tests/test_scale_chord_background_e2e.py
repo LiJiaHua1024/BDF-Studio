@@ -24,6 +24,17 @@ def wait_health(base: str):
     raise RuntimeError("server did not start")
 
 
+def _wait_until(page, predicate, timeout_ms: int = 3000):
+    deadline = time.time() + timeout_ms / 1000.0
+    last = None
+    while time.time() < deadline:
+        last = predicate()
+        if last:
+            return last
+        page.wait_for_timeout(100)
+    return last
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_scale_and_chord_backgrounds_are_real_and_persistent(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -175,6 +186,8 @@ def test_instrument_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             fold.check()
             page.wait_for_timeout(350)
             assert page.evaluate("window.localStorage.getItem('openace_scale_fold')") == "on"
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(120)
 
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
@@ -289,7 +302,7 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             page.mouse.up()
             page.mouse.down()
             page.mouse.up()
-            page.wait_for_timeout(500)
+            _wait_until(page, lambda: len(state_notes()) == 1)
             page.keyboard.press("Escape")
 
             page.locator('.piano-roll-shell [aria-label="Scale background settings"]').click()
@@ -298,6 +311,8 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             fold.check()
             page.wait_for_timeout(350)
             assert page.evaluate("window.localStorage.getItem('openace_scale_fold')") == "on"
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(120)
 
             editor = page.locator(".piano-roll-canvas")
             box = editor.bounding_box()
@@ -311,15 +326,14 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             page.mouse.up()
             page.mouse.down()
             page.mouse.up()
-            page.wait_for_timeout(600)
-            notes = state_notes()
+            notes = _wait_until(page, lambda: items if len(items := state_notes()) == 2 else None) or state_notes()
             assert len(notes) == 2
             created = next(note for note in notes if note["pitch"] == 72)
             assert created["pitch"] == 72
             assert any(note["pitch"] == 73 for note in notes)
             page.keyboard.press("Escape")
             page.keyboard.press("ArrowDown")
-            page.wait_for_timeout(350)
+            _wait_until(page, lambda: sorted(note["pitch"] for note in state_notes()) == [71, 73])
             notes = state_notes()
             assert sorted(note["pitch"] for note in notes) == [71, 73]
 
@@ -456,6 +470,8 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
             page.wait_for_timeout(400)
             assert page.evaluate("window.localStorage.getItem('openace_scale_mode')") == "chord"
             assert page.evaluate("window.localStorage.getItem('openace_scale_fold')") == "on"
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(120)
             page.evaluate("document.activeElement && document.activeElement.blur()")
             page.keyboard.press("Delete")
             page.wait_for_timeout(300)
@@ -473,11 +489,13 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
             page.mouse.up()
             page.mouse.down()
             page.mouse.up()
-            page.wait_for_timeout(500)
+            _wait_until(page, lambda: sorted(note["pitch"] for note in midi_notes()) == [71, 72])
             assert sorted(note["pitch"] for note in midi_notes()) == [71, 72]
             page.keyboard.press("ArrowDown")
-            page.wait_for_timeout(350)
-            created = max(midi_notes(), key=lambda note: note["start_ticks"])
+            created = _wait_until(
+                page,
+                lambda: note if (items := midi_notes()) and (note := max(items, key=lambda n: n["start_ticks"]))["pitch"] == 69 else None,
+            ) or max(midi_notes(), key=lambda note: note["start_ticks"])
             assert created["pitch"] == 69  # A4, the next lower chord-fold degree
 
             def gm_pixel(cx, cy):
@@ -515,11 +533,11 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
             page.mouse.up()
             page.mouse.down()
             page.mouse.up()
-            page.wait_for_timeout(600)
+            _wait_until(page, lambda: [note["pitch"] for note in vocal_notes()] == [72])
             assert [note["pitch"] for note in vocal_notes()] == [72]
             page.keyboard.press("Escape")
             page.keyboard.press("ArrowDown")
-            page.wait_for_timeout(350)
+            _wait_until(page, lambda: (items := vocal_notes()) and items[0]["pitch"] == 69)
             assert vocal_notes()[0]["pitch"] == 69
 
             state = httpx.get(f"{base}/api/projects/{project['id']}").json()

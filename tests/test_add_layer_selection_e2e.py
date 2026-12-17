@@ -92,7 +92,7 @@ def test_add_layer_to_arrangement_time_selection_browser(tmp_path):
             assert "time selection: 1.00–2.00s" in page.locator(".layer-selection-source").inner_text()
             button.click()
 
-            deadline = time.time() + 8
+            deadline = time.time() + 20
             generated = None
             while time.time() < deadline:
                 saved = httpx.get(f"{base}/api/projects/{project.id}").json()

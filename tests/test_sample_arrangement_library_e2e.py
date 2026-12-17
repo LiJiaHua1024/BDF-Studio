@@ -61,6 +61,13 @@ def x_for_tick(ticks: int) -> float:
     return LABEL_WIDTH + (ticks / PPQ) * PX_PER_BEAT
 
 
+def _close_studio_drawer(page) -> None:
+    if page.locator(".studio-drawer-overlay").count() > 0:
+        page.evaluate("document.activeElement && document.activeElement.blur()")
+        page.keyboard.press("Escape")
+        page.locator(".studio-drawer-overlay").wait_for(state="detached", timeout=3000)
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_arrangement_range_sample_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -133,13 +140,25 @@ def test_arrangement_range_sample_browser(tmp_path):
             page.screenshot(path=str(ARTIFACTS / "02_arrangement_sample_saved.png"), full_page=True)
 
             # Move the playhead beyond the source clip, then insert through the real UI.
+            _close_studio_drawer(page)
             page.mouse.click(box["x"] + x_for_tick(2400), box["y"] + 10)
             page.wait_for_timeout(250)
+            open_studio_tab(page, "library")
+            row = page.locator(".sample-row", has_text="Browser Range Sample")
+            row.wait_for(timeout=3000)
             row.locator(".sample-insert-button").click()
-            page.wait_for_timeout(800)
-            saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
-            vocal = next(item for item in saved["tracks"] if item["id"] == track.id)
-            pasted = next(item for item in vocal["vocal_clips"] if item["start_ticks"] == 2400)
+            deadline = time.time() + 3.0
+            saved = None
+            vocal = None
+            pasted = None
+            while time.time() < deadline:
+                saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                vocal = next(item for item in saved["tracks"] if item["id"] == track.id)
+                pasted = next((item for item in vocal["vocal_clips"] if item["start_ticks"] == 2400), None)
+                if pasted is not None:
+                    break
+                page.wait_for_timeout(100)
+            assert pasted is not None
             assert pasted["duration_ticks"] == 480
             assert [(point["ticks"], point["value"]) for point in pasted["automation"]["dynamic"]] == [(2400, 0.4), (2800, 0.8), (2880, 0.8)]
             pasted_notes = [note for note in vocal["notes"] if note.get("clip_id") == pasted["id"]]
@@ -149,6 +168,7 @@ def test_arrangement_range_sample_browser(tmp_path):
 
             # Mixed score+audio and audio-only marquee selections must reject loudly,
             # never silently drop the non-score lane.
+            _close_studio_drawer(page)
             box = page.locator(".arrangement-view canvas").bounding_box()
             assert box
             page.mouse.move(box["x"] + x_for_tick(0) + 2, box["y"] + 50)
@@ -156,10 +176,12 @@ def test_arrangement_range_sample_browser(tmp_path):
             page.mouse.move(box["x"] + x_for_tick(1680), box["y"] + 110, steps=8)
             page.mouse.up()
             page.wait_for_timeout(250)
+            open_studio_tab(page, "library")
             page.locator(".sample-save-range-button").click()
             page.locator(".sample-message", has_text="multi-track/audio/video capture is not flattened").wait_for(timeout=3000)
             page.screenshot(path=str(ARTIFACTS / "04_mixed_audio_selection_rejected.png"), full_page=True)
 
+            _close_studio_drawer(page)
             box = page.locator(".arrangement-view canvas").bounding_box()
             assert box
             page.mouse.move(box["x"] + x_for_tick(0) + 2, box["y"] + 106)
@@ -167,10 +189,12 @@ def test_arrangement_range_sample_browser(tmp_path):
             page.mouse.move(box["x"] + x_for_tick(1680), box["y"] + 120, steps=5)
             page.mouse.up()
             page.wait_for_timeout(250)
+            open_studio_tab(page, "library")
             page.locator(".sample-save-range-button").click()
             page.locator(".sample-message", has_text="audio/video content is unsupported").wait_for(timeout=3000)
             page.screenshot(path=str(ARTIFACTS / "05_audio_only_selection_rejected.png"), full_page=True)
 
+            row = page.locator(".sample-row", has_text="Browser Range Sample")
             row.locator(".sample-delete-button").click()
             page.wait_for_timeout(500)
             assert httpx.get(f"{base}/api/samples", timeout=3).json() == []

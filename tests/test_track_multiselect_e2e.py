@@ -24,6 +24,17 @@ def wait_health(base: str):
     raise RuntimeError("server did not start")
 
 
+def _wait_until(page, predicate, timeout_ms: int = 3000):
+    deadline = time.time() + timeout_ms / 1000.0
+    last = None
+    while time.time() < deadline:
+        last = predicate()
+        if last:
+            return last
+        page.wait_for_timeout(100)
+    return last
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -87,9 +98,12 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             assert page.locator(".track-selection-count").inner_text() == "3 tracks selected"
             page.locator(".track-context-menu button", has_text="Copy 3 tracks").click()
             page.wait_for_timeout(250)
+            def project_tracks():
+                return httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"]
+
             page.locator(".track-card").first.click(button="right")
             page.locator(".track-context-menu button", has_text="Paste tracks below").click()
-            page.wait_for_timeout(800)
+            _wait_until(page, lambda: len(project_tracks()) == 7)
             saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
             assert len(saved["tracks"]) == 7
             assert [track["name"] for track in saved["tracks"][1:4]] == ["Bravo", "Charlie", "Delta"]
@@ -104,7 +118,7 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             page.locator(".track-card").nth(3).locator(".track-name").click(modifiers=["Shift"])
             page.locator(".track-card").nth(3).click(button="right")
             page.locator(".track-context-menu button", has_text="Duplicate 3 tracks").click()
-            page.wait_for_timeout(800)
+            _wait_until(page, lambda: len(project_tracks()) == 10)
             saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
             assert len(saved["tracks"]) == 10
             assert [track["name"] for track in saved["tracks"][4:7]] == ["Bravo copy", "Charlie copy", "Delta copy"]
@@ -116,11 +130,11 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             page.locator(".track-card").nth(6).locator(".track-name").click(modifiers=["Shift"])
             page.locator(".track-card").nth(6).click(button="right")
             page.locator(".track-color-swatch").nth(2).click()
-            page.wait_for_timeout(700)
+            _wait_until(page, lambda: [track["color"] for track in project_tracks()[4:7]] == ["#e6a23c"] * 3)
             saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
             assert [track["color"] for track in saved["tracks"][4:7]] == ["#e6a23c"] * 3
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(700)
+            _wait_until(page, lambda: [track["color"] for track in project_tracks()[4:7]] == before_colors)
             saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
             assert [track["color"] for track in saved["tracks"][4:7]] == before_colors
 
@@ -129,7 +143,7 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             page.locator(".track-card").nth(3).locator(".track-name").click(modifiers=["Shift"])
             page.locator(".track-card").nth(3).click(button="right")
             page.locator(".track-context-menu button", has_text="Cut 3 tracks").click()
-            page.wait_for_timeout(800)
+            _wait_until(page, lambda: len(project_tracks()) == 7)
             saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
             assert len(saved["tracks"]) == 7
             assert [track["name"] for track in saved["tracks"][:4]] == ["Lead Vocal", "Bravo copy", "Charlie copy", "Delta copy"]
@@ -138,15 +152,15 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
 
             page.locator(".track-card").nth(3).click(button="right")
             page.locator(".track-context-menu button", has_text="Paste tracks below").click()
-            page.wait_for_timeout(800)
+            _wait_until(page, lambda: len(project_tracks()) == 10)
             saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
             assert len(saved["tracks"]) == 10
             assert [track["name"] for track in saved["tracks"][4:7]] == ["Bravo", "Charlie", "Delta"]
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(650)
+            _wait_until(page, lambda: len(project_tracks()) == 7)
             assert len(httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"]) == 7
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(650)
+            _wait_until(page, lambda: len(project_tracks()) == 10)
             assert len(httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"]) == 10
 
             # Multi-delete is also one undo transaction.
@@ -154,10 +168,10 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             page.locator(".track-card").nth(6).locator(".track-name").click(modifiers=["Shift"])
             page.locator(".track-card").nth(6).click(button="right")
             page.locator(".track-context-menu button", has_text="Delete 3 tracks").click()
-            page.wait_for_timeout(800)
+            _wait_until(page, lambda: len(project_tracks()) == 7)
             assert len(httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"]) == 7
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(700)
+            _wait_until(page, lambda: len(project_tracks()) == 10)
             assert len(httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"]) == 10
 
             page.reload(wait_until="networkidle")

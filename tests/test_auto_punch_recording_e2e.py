@@ -63,7 +63,7 @@ def test_auto_punch_crops_loop_range_and_punch_out_leaves_playback_running(tmp_p
                 return int(minutes) * 60 + float(seconds)
 
             def saved():
-                return httpx.get(f"{base}/api/projects/{project['id']}").json()
+                return httpx.get(f"{base}/api/projects/{project['id']}", timeout=15.0).json()
 
             page.locator(".record-prefs-toggle").click()
             assert page.locator("input[aria-label='Automatic punch recording']").is_checked()

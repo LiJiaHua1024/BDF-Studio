@@ -4,6 +4,7 @@ import type { MidiClip, MidiControlPoint, MidiNote, Project, TimelineState, Trac
 import { cloneMidiControllerCurves, gridStepTicks, midiControllerValueAt, sliceMidiControllerCurves, snapTicksToStep } from '../types'
 import { ticksForBar, barForTick, beatUnitTicks, signatureAtTick } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
+import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses, validScaleType } from '../scales'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
@@ -12,6 +13,7 @@ import { tr, useI18n } from '../i18n'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { readSystemClipboardTextSafe } from '../clipboard'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
 import { DawSelect } from './daw'
@@ -46,7 +48,7 @@ interface Props {
   playheadTicks: number
   timeline: TimelineState
   onSeek(ticks: number): void
-  onTimelineChange(timeline: TimelineState): void
+  onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
   beginTransaction(): void
   endTransaction(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
@@ -249,9 +251,10 @@ function readStoredGmClipboard(): GeneralMidiClipboardSnapshot | null {
 }
 
 async function readSystemGmClipboard(): Promise<{ snapshot: GeneralMidiClipboardSnapshot | null; error: string }> {
-  if (!navigator.clipboard?.readText) return { snapshot: null, error: '' }
+  const text = await readSystemClipboardTextSafe()
+  if (!text) return { snapshot: null, error: '' }
   try {
-    return parseGmClipboardText(await navigator.clipboard.readText())
+    return parseGmClipboardText(text)
   } catch {
     return { snapshot: null, error: '' }
   }
@@ -474,11 +477,28 @@ export default function GeneralMidiEditor(props: Props) {
     }, true)
   }, [controlLanes, props.project.id, controllerLayoutMetadataKey, controllerLayoutStorageKey])
 
-  const absoluteX = (absoluteTicks: number) => KEY_WIDTH + ((absoluteTicks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat
+  const scrollTicksRef = useRef(props.timeline.scrollTicks)
+  const prevPropScrollRef = useRef(props.timeline.scrollTicks)
+  if (prevPropScrollRef.current !== props.timeline.scrollTicks) {
+    prevPropScrollRef.current = props.timeline.scrollTicks
+    scrollTicksRef.current = props.timeline.scrollTicks
+  }
+  const drawRef = useRef<() => void>(() => {})
+  const wrapSizeRef = useRef({ width: 0, height: 0 })
+  const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
+  const playheadOverlayRef = useRef<HTMLDivElement | null>(null)
+  const playheadTicksRef = useRef(props.playheadTicks)
+  playheadTicksRef.current = props.playheadTicks
+  const ppqRef = useRef(ppq)
+  ppqRef.current = ppq
+  const pxPerBeatRef = useRef(props.timeline.pxPerBeat)
+  pxPerBeatRef.current = props.timeline.pxPerBeat
+
+  const absoluteX = (absoluteTicks: number) => KEY_WIDTH + ((absoluteTicks - scrollTicksRef.current) / ppq) * props.timeline.pxPerBeat
   const xForLocal = (ticks: number) => clip ? absoluteX(clip.start_ticks + ticks) : 0
   const localTickForX = (x: number) => {
     if (!clip) return 0
-    const absolute = props.timeline.scrollTicks + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq
+    const absolute = scrollTicksRef.current + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq
     return absolute - clip.start_ticks
   }
   const [foldCanvasWidth, setFoldCanvasWidth] = useState(1200)
@@ -969,14 +989,18 @@ export default function GeneralMidiEditor(props: Props) {
     const parent = canvas?.parentElement
     if (!canvas || !parent) return
     const draw = () => {
-      const rect = parent.getBoundingClientRect()
+      const cached = wrapSizeRef.current
+      const rect = cached.width > 0 && cached.height > 0 ? cached : parent.getBoundingClientRect()
+      if (cached.width <= 0 || cached.height <= 0) wrapSizeRef.current = { width: rect.width, height: rect.height }
       const width = Math.max(320, Math.floor(rect.width))
       const height = Math.max(220, Math.floor(rect.height))
       const dpr = window.devicePixelRatio || 1
-      canvas.width = width * dpr
-      canvas.height = height * dpr
-      canvas.style.width = `${width}px`
-      canvas.style.height = `${height}px`
+      const pixelWidth = Math.max(1, Math.floor(width * dpr))
+      const pixelHeight = Math.max(1, Math.floor(height * dpr))
+      if (canvas.width !== pixelWidth) canvas.width = pixelWidth
+      if (canvas.height !== pixelHeight) canvas.height = pixelHeight
+      if (canvas.style.width !== `${width}px`) canvas.style.width = `${width}px`
+      if (canvas.style.height !== `${height}px`) canvas.style.height = `${height}px`
       const ctx = canvas.getContext('2d')!
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.fillStyle = '#121316'
@@ -995,6 +1019,15 @@ export default function GeneralMidiEditor(props: Props) {
         return
       }
       const trackColor = props.track.color || '#38bdf8'
+      const gridWidth = Math.max(0, width - KEY_WIDTH)
+      const noteAreaHeight = Math.max(0, noteAreaBottom - RULER_HEIGHT)
+      const controllerAreaHeightPx = Math.max(0, height - noteAreaBottom)
+
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(KEY_WIDTH, RULER_HEIGHT, gridWidth, noteAreaHeight)
+      ctx.clip()
+
       const clipStartX = absoluteX(clip.start_ticks)
       const clipEndX = absoluteX(clip.start_ticks + clip.duration_ticks)
       ctx.fillStyle = 'rgba(255, 255, 255, 0.02)'
@@ -1010,22 +1043,6 @@ export default function GeneralMidiEditor(props: Props) {
         const rowY = Math.floor(y) + 0.5
         ctx.strokeStyle = pitch % 12 === 0 ? 'rgba(255, 255, 255, 0.10)' : 'rgba(255, 255, 255, 0.035)'
         ctx.beginPath(); ctx.moveTo(KEY_WIDTH, rowY); ctx.lineTo(width, rowY); ctx.stroke()
-        ctx.fillStyle = '#15161a'
-        ctx.fillRect(0, y, 32, rowHeight)
-        ctx.fillStyle = pitch % 12 === 0 ? '#9ba1ae' : '#565b68'
-        ctx.font = '500 9px Inter, system-ui, sans-serif'
-        if (pitch % 12 === 0 || rowHeight >= 12) ctx.fillText(noteName(pitch), 5, y + rowHeight - 3)
-        if (blackKey(pitch)) {
-          ctx.fillStyle = '#eceff4'
-          ctx.fillRect(51, y, 12, rowHeight)
-          ctx.fillStyle = '#15161a'
-          ctx.fillRect(32, y, 20, rowHeight)
-        } else {
-          ctx.fillStyle = '#eceff4'
-          ctx.fillRect(32, y, 31, rowHeight)
-          ctx.strokeStyle = '#181a20'
-          ctx.beginPath(); ctx.moveTo(32, rowY); ctx.lineTo(63, rowY); ctx.stroke()
-        }
       }
       if (scaleBackgroundEnabled && scaleMode === 'scale') {
         const pcs = new Set(scalePitchClasses(scaleRoot, scaleType))
@@ -1052,17 +1069,15 @@ export default function GeneralMidiEditor(props: Props) {
           }
         }
       }
-      const startBar = barForTick(props.project, Math.max(0, props.timeline.scrollTicks))
-      const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq
-      ctx.font = '500 9.5px Inter, system-ui, sans-serif'
+      const liveScroll = scrollTicksRef.current
+      const startBar = barForTick(props.project, Math.max(0, liveScroll))
+      const endTick = liveScroll + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq
       for (let bar = startBar; ticksForBar(props.project, bar) < endTick + ppq * 4; bar++) {
         const barTick = ticksForBar(props.project, bar)
         const x = Math.floor(absoluteX(barTick)) + 0.5
         ctx.setLineDash([])
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, noteAreaBottom); ctx.stroke()
-        ctx.fillStyle = '#8f95a4'
-        if (x >= KEY_WIDTH - 2) ctx.fillText(String(bar + 1), x + 4, 16)
+        ctx.beginPath(); ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, noteAreaBottom); ctx.stroke()
         const signature = signatureAtTick(props.project, barTick)
         const beatUnit = beatUnitTicks(props.project, barTick)
         for (let beat = 1; beat < signature.numerator; beat++) {
@@ -1074,13 +1089,7 @@ export default function GeneralMidiEditor(props: Props) {
         }
       }
       ctx.setLineDash([])
-      ctx.fillStyle = '#0b111b'
-      ctx.fillRect(KEY_WIDTH, noteAreaBottom, width - KEY_WIDTH, height - noteAreaBottom)
-      ctx.fillStyle = '#15161a'
-      ctx.fillRect(0, noteAreaBottom, KEY_WIDTH, height - noteAreaBottom)
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
-      ctx.beginPath(); ctx.moveTo(KEY_WIDTH, Math.floor(noteAreaBottom) + .5); ctx.lineTo(width, Math.floor(noteAreaBottom) + .5); ctx.stroke()
-      const velocityLaneIndex = controlLanes.findIndex(lane => lane.key === 'velocity')
+
       const displayedNoteIds = new Set(displayedNoteSelection(height))
       for (const note of visibleNotes()) {
         const x1 = xForLocal(note.start_ticks)
@@ -1091,8 +1100,10 @@ export default function GeneralMidiEditor(props: Props) {
         const selected = displayedNoteIds.has(note.id)
         const pitchRowVisible = Number.isFinite(y) && y + rowHeight >= RULER_HEIGHT && y <= noteAreaBottom
         if (pitchRowVisible) {
+          const drawX = Math.max(KEY_WIDTH, x1)
+          const drawW = Math.max(3, x2 - drawX)
           ctx.fillStyle = selected ? '#f0f4ff' : trackColor
-          ctx.beginPath(); ctx.roundRect(Math.max(KEY_WIDTH, x1), y + 1.5, Math.max(3, x2 - x1), rowHeight - 3, 2.5); ctx.fill()
+          ctx.beginPath(); ctx.roundRect(drawX, y + 1.5, drawW, rowHeight - 3, 2.5); ctx.fill()
           ctx.strokeStyle = selected ? '#ffffff' : 'rgba(16, 18, 22, 0.4)'
           ctx.stroke()
           const articulation = note.articulation || 'smart'
@@ -1100,14 +1111,73 @@ export default function GeneralMidiEditor(props: Props) {
             ctx.fillStyle = '#101216'
             ctx.font = '600 8px Inter, system-ui, sans-serif'
             const label = { legato: 'Leg', glissando: 'Gli', pizzicato: 'Piz', tremolo: 'Tre', scoop: 'Sco', 'arp-fall': 'Arp', mute: 'Mut' }[articulation] || ''
-            if (label) ctx.fillText(label, Math.max(KEY_WIDTH, x1) + 4, y + rowHeight - 3)
+            if (label) ctx.fillText(label, drawX + 4, y + rowHeight - 3)
           }
         }
-        if (velocityLaneIndex >= 0 && Number.isFinite(y)) {
+      }
+      if (noteMarquee) {
+        const left = Math.min(noteMarquee.startX, noteMarquee.currentX)
+        const right = Math.max(noteMarquee.startX, noteMarquee.currentX)
+        const top = Math.min(noteMarquee.startY, noteMarquee.currentY)
+        const bottom = Math.max(noteMarquee.startY, noteMarquee.currentY)
+        ctx.fillStyle = '#5aa7ff1c'
+        ctx.fillRect(left, top, right - left, bottom - top)
+        ctx.strokeStyle = '#8fc4ff'
+        ctx.setLineDash([4, 3])
+        ctx.strokeRect(left + .5, top + .5, right - left, bottom - top)
+        ctx.setLineDash([])
+      }
+      if (clip.disabled) {
+        ctx.fillStyle = '#05070b90'
+        ctx.fillRect(KEY_WIDTH, RULER_HEIGHT, width - KEY_WIDTH, noteAreaBottom - RULER_HEIGHT)
+        ctx.fillStyle = '#c1c8d9'
+        ctx.font = '12px Inter'
+        ctx.fillText(t('Clip disabled — editable but silent'), KEY_WIDTH + 22, RULER_HEIGHT + 30)
+      }
+      ctx.restore()
+
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(KEY_WIDTH, 0, gridWidth, RULER_HEIGHT)
+      ctx.clip()
+      ctx.font = '500 9.5px Inter, system-ui, sans-serif'
+      for (let bar = startBar; ticksForBar(props.project, bar) < endTick + ppq * 4; bar++) {
+        const barTick = ticksForBar(props.project, bar)
+        const x = Math.floor(absoluteX(barTick)) + 0.5
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, RULER_HEIGHT); ctx.stroke()
+        ctx.fillStyle = '#8f95a4'
+        if (x >= KEY_WIDTH - 2) ctx.fillText(String(bar + 1), x + 4, 16)
+      }
+      ctx.restore()
+
+      ctx.fillStyle = '#0b111b'
+      ctx.fillRect(KEY_WIDTH, noteAreaBottom, width - KEY_WIDTH, height - noteAreaBottom)
+      ctx.fillStyle = '#15161a'
+      ctx.fillRect(0, noteAreaBottom, KEY_WIDTH, height - noteAreaBottom)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
+      ctx.beginPath(); ctx.moveTo(KEY_WIDTH, Math.floor(noteAreaBottom) + .5); ctx.lineTo(width, Math.floor(noteAreaBottom) + .5); ctx.stroke()
+      const velocityLaneIndex = controlLanes.findIndex(lane => lane.key === 'velocity')
+
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(KEY_WIDTH, noteAreaBottom, gridWidth, controllerAreaHeightPx)
+      ctx.clip()
+      if (velocityLaneIndex >= 0) {
+        for (const note of visibleNotes()) {
+          const x1 = xForLocal(note.start_ticks)
+          const end = Math.min(note.start_ticks + note.duration_ticks, clip.duration_ticks)
+          const x2 = xForLocal(end)
+          if (x2 < KEY_WIDTH || x1 > width) continue
+          const y = yForPitch(note.pitch, rowHeight)
+          if (!Number.isFinite(y)) continue
+          const selected = displayedNoteIds.has(note.id)
           const bounds = laneBounds(velocityLaneIndex, height)
           const velocityHeight = (note.velocity / 127) * (laneHeight(velocityLaneIndex) - 13)
+          const drawX = Math.max(KEY_WIDTH, x1)
+          const drawW = Math.max(3, x2 - drawX)
           ctx.fillStyle = selected ? '#ffffff' : `${trackColor}80`
-          ctx.fillRect(Math.max(KEY_WIDTH, x1), bounds.bottom - velocityHeight - 5, Math.max(3, x2 - x1), velocityHeight)
+          ctx.fillRect(drawX, bounds.bottom - velocityHeight - 5, drawW, velocityHeight)
         }
       }
       controlLanes.forEach((lane, laneIndex) => {
@@ -1156,23 +1226,7 @@ export default function GeneralMidiEditor(props: Props) {
             }
           }
         }
-        ctx.fillStyle = active ? '#e2e6ef' : '#7c8392'
-        ctx.font = '600 9px Inter, system-ui, sans-serif'
-        const laneLabel = kind === 'velocity' ? t('Velocity') : kind === 'pitch_bend' ? t('Pitch Bend') : key === 'cc1' ? t('Modulation') : kind === 'vibrato' ? t('Vibrato') : kind === 'brightness' ? t('Brightness') : kind === 'volume' ? t('Volume') : kind === 'attack' ? t('Attack') : `CC ${Number(key.slice(2)) || 0}`
-        ctx.fillText(laneLabel, 7, bounds.top + 13)
       })
-      if (noteMarquee) {
-        const left = Math.min(noteMarquee.startX, noteMarquee.currentX)
-        const right = Math.max(noteMarquee.startX, noteMarquee.currentX)
-        const top = Math.min(noteMarquee.startY, noteMarquee.currentY)
-        const bottom = Math.max(noteMarquee.startY, noteMarquee.currentY)
-        ctx.fillStyle = '#5aa7ff1c'
-        ctx.fillRect(left, top, right - left, bottom - top)
-        ctx.strokeStyle = '#8fc4ff'
-        ctx.setLineDash([4, 3])
-        ctx.strokeRect(left + .5, top + .5, right - left, bottom - top)
-        ctx.setLineDash([])
-      }
       if (controlMarquee) {
         const left = Math.min(controlMarquee.startX, controlMarquee.currentX)
         const right = Math.max(controlMarquee.startX, controlMarquee.currentX)
@@ -1185,19 +1239,82 @@ export default function GeneralMidiEditor(props: Props) {
         ctx.strokeRect(left + .5, top + .5, right - left, bottom - top)
         ctx.setLineDash([])
       }
-      if (clip.disabled) {
-        ctx.fillStyle = '#05070b90'
-        ctx.fillRect(KEY_WIDTH, RULER_HEIGHT, width - KEY_WIDTH, noteAreaBottom - RULER_HEIGHT)
-        ctx.fillStyle = '#c1c8d9'
-        ctx.font = '12px Inter'
-        ctx.fillText(t('Clip disabled — editable but silent'), KEY_WIDTH + 22, RULER_HEIGHT + 30)
+      ctx.restore()
+
+      controlLanes.forEach((lane, laneIndex) => {
+        const key = lane.key
+        const kind = laneKind(key)
+        const bounds = laneBounds(laneIndex, height)
+        const active = laneIndex === activeLaneIndex
+        ctx.fillStyle = active ? '#e2e6ef' : '#7c8392'
+        ctx.font = '600 9px Inter, system-ui, sans-serif'
+        const laneLabel = kind === 'velocity' ? t('Velocity') : kind === 'pitch_bend' ? t('Pitch Bend') : key === 'cc1' ? t('Modulation') : kind === 'vibrato' ? t('Vibrato') : kind === 'brightness' ? t('Brightness') : kind === 'volume' ? t('Volume') : kind === 'attack' ? t('Attack') : `CC ${Number(key.slice(2)) || 0}`
+        ctx.fillText(laneLabel, 7, bounds.top + 13)
+      })
+
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(0, RULER_HEIGHT, KEY_WIDTH, noteAreaHeight)
+      ctx.clip()
+      for (let row = 0; row <= visibleRows; row++) {
+        const pitch = pitchForRow(row)
+        if (!Number.isFinite(pitch) || pitch < MIN_PITCH) break
+        const y = RULER_HEIGHT + row * rowHeight
+        const rowY = Math.floor(y) + 0.5
+        ctx.fillStyle = '#15161a'
+        ctx.fillRect(0, y, 32, rowHeight)
+        ctx.fillStyle = pitch % 12 === 0 ? '#9ba1ae' : '#565b68'
+        ctx.font = '500 9px Inter, system-ui, sans-serif'
+        if (pitch % 12 === 0 || rowHeight >= 12) ctx.fillText(noteName(pitch), 5, y + rowHeight - 3)
+        if (blackKey(pitch)) {
+          ctx.fillStyle = '#eceff4'
+          ctx.fillRect(51, y, 12, rowHeight)
+          ctx.fillStyle = '#15161a'
+          ctx.fillRect(32, y, 20, rowHeight)
+        } else {
+          ctx.fillStyle = '#eceff4'
+          ctx.fillRect(32, y, 31, rowHeight)
+          ctx.strokeStyle = '#181a20'
+          ctx.beginPath(); ctx.moveTo(32, rowY); ctx.lineTo(63, rowY); ctx.stroke()
+        }
+      }
+      ctx.restore()
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+      ctx.beginPath(); ctx.moveTo(KEY_WIDTH - .5, RULER_HEIGHT); ctx.lineTo(KEY_WIDTH - .5, height); ctx.stroke()
+    }
+    drawRef.current = draw
+    draw()
+  }, [props.project, props.timeline.pxPerBeat, props.timeline.gridDivision, props.timeline.gridMode, clip, notes, selectedNoteIds, selectedControlIds, controlMarquee, noteMarquee, topPitch, controlLanes, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, scaleFoldActive, foldedPitchClasses, foldCanvasWidth, activeControlLaneId, activeLaneIndex, laneKey, otherController, tool, wrapResizeVersion, locale, t])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const parent = canvas?.parentElement
+    if (!canvas || !parent) return
+    const syncSize = () => {
+      const rect = parent.getBoundingClientRect()
+      if (rect.width !== wrapSizeRef.current.width || rect.height !== wrapSizeRef.current.height) {
+        wrapSizeRef.current = { width: rect.width, height: rect.height }
+        setWrapResizeVersion(version => version + 1)
       }
     }
-    draw()
-    const observer = new ResizeObserver(draw)
+    syncSize()
+    const observer = new ResizeObserver(syncSize)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.timeline, clip, notes, selectedNoteIds, selectedControlIds, controlMarquee, noteMarquee, topPitch, controlLanes, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, scaleFoldActive, foldedPitchClasses, foldCanvasWidth, activeControlLaneId, activeLaneIndex, laneKey, otherController, tool, locale, t])
+  }, [])
+
+  useEffect(() => {
+    return subscribeTimelineScroll((nextScroll, sourceId) => {
+      scrollTicksRef.current = nextScroll
+      if (!sourceId || sourceId === 'gm-editor') drawRef.current()
+      const el = playheadOverlayRef.current
+      if (el) {
+        const px = KEY_WIDTH + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current
+        el.style.transform = `translateX(${px}px)`
+      }
+    })
+  }, [])
 
   function point(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -1755,10 +1872,10 @@ export default function GeneralMidiEditor(props: Props) {
       const rect = canvas.getBoundingClientRect()
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault()
-        props.onTimelineChange(zoomTimelineAt(props.timeline, event.clientX - rect.left, KEY_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
+        props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, KEY_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
       } else if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
         event.preventDefault()
-        props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, props.timeline.scrollTicks + event.deltaX + event.deltaY) })
+        props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaX + event.deltaY) }, { sourceId: 'gm-editor' })
       } else {
         event.preventDefault()
         const visibleRows = Math.max(6, Math.floor((rect.height - controllerAreaHeight() - RULER_HEIGHT) / 12))
@@ -2042,7 +2159,7 @@ export default function GeneralMidiEditor(props: Props) {
             <button title={controllerPasteProblem() || t('Paste copied controller lanes at the playhead')} onClick={() => { setContextMenu(null); void pasteGmControllersFromControls() }}>{t('Paste anchors at playhead')}</button>
           </div>
         )}
-        <div className="general-midi-playhead-overlay" style={{ transform: `translateX(${absoluteX(props.playheadTicks)}px)` }} />
+        <div ref={playheadOverlayRef} className="general-midi-playhead-overlay" style={{ transform: `translateX(${absoluteX(props.playheadTicks)}px)` }} />
       </div>
     </div>
   )

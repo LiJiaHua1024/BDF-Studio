@@ -45,8 +45,8 @@
 }
 
 .desktop-window-control {
-  width: 28px;
-  height: 26px;
+  width: 30px;
+  height: 28px;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -65,7 +65,7 @@
 }
 
 .desktop-window-control-close:hover:not(:disabled) {
-  background: rgba(220, 38, 38, 0.86);
+  background: rgba(232, 17, 35, 0.9);
   border-color: rgba(248, 113, 113, 0.72);
   color: #ffffff;
 }
@@ -88,8 +88,8 @@
   align-items: stretch;
   gap: 6px;
   padding: 0 6px 0 10px;
-  background: #111216;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--bdf-bg-canvas, #070b12);
+  border-bottom: 1px solid var(--bdf-border-subtle, rgba(255, 255, 255, 0.08));
   color: var(--bdf-text-primary);
   overflow: hidden;
 }

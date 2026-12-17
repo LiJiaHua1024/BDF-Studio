@@ -62,7 +62,7 @@ def test_vocal_doubles_panel_creates_editable_humanized_tracks(tmp_path):
             page.locator(".track-card").first.click(button="right")
             page.get_by_role("button", name="Create vocal doubles").click()
             page.wait_for_selector(".doubles-dialog")
-            assert "VoiceMix randomization is not exposed" in page.locator(".doubles-dialog").inner_text()
+            assert "Creates editable humanized vocal tracks with deterministic ±50% / ±75% stereo pan placement." in page.locator(".doubles-dialog").inner_text()
             page.locator('input[aria-label="Double track count"]').fill("2")
             page.locator('input[aria-label="Doubles similarity"]').evaluate("""el => {
               const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
@@ -110,6 +110,12 @@ def test_vocal_doubles_panel_creates_editable_humanized_tracks(tmp_path):
 
             page.keyboard.press("Control+z")
             page.wait_for_function("() => document.querySelectorAll('.track-card').length === 1", timeout=5000)
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                if len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 1:
+                    break
+                time.sleep(0.15)
+            assert len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 1
             page.keyboard.press("Control+y")
             page.wait_for_function("() => document.querySelectorAll('.track-card').length === 3", timeout=5000)
             deadline = time.time() + 5

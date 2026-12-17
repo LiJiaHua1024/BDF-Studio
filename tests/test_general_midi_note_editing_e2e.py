@@ -24,6 +24,17 @@ def wait_health(base: str):
     raise RuntimeError("server did not start")
 
 
+def _wait_until(page, predicate, timeout_ms: int = 3000):
+    deadline = time.time() + timeout_ms / 1000.0
+    last = None
+    while time.time() < deadline:
+        last = predicate()
+        if last:
+            return last
+        page.wait_for_timeout(100)
+    return last
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -107,7 +118,7 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             paste = open_midi_clip_actions(page).get_by_role("button", name="Paste notes")
             assert paste.is_enabled(), paste.get_attribute("title")
             paste.click()
-            page.wait_for_timeout(650)
+            _wait_until(page, lambda: len(state_clip()["notes"]) == 5)
             after_paste = state_clip()["notes"]
             assert len(after_paste) == 5
             pasted = sorted((note for note in after_paste if note["id"] not in {item["id"] for item in initial}), key=lambda note: note["start_ticks"])
@@ -121,20 +132,27 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
 
             # Paste/undo/redo is one editable project transaction.
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(550)
+            _wait_until(page, lambda: len(state_clip()["notes"]) == 3)
             assert len(state_clip()["notes"]) == 3
             page.keyboard.press("Control+y")
-            page.wait_for_timeout(550)
+            _wait_until(page, lambda: len(state_clip()["notes"]) == 5)
             assert len(state_clip()["notes"]) == 5
 
             # Keyboard arrows move the pasted group as a unit; Shift+arrows resize durations together.
+            pasted_ids = {item["id"] for item in pasted}
             page.keyboard.press("ArrowRight")
-            page.wait_for_timeout(500)
-            moved = sorted((note for note in state_clip()["notes"] if note["id"] in {item["id"] for item in pasted}), key=lambda note: note["start_ticks"])
+            _wait_until(
+                page,
+                lambda: [note["start_ticks"] for note in sorted((n for n in state_clip()["notes"] if n["id"] in pasted_ids), key=lambda n: n["start_ticks"])] == [1080, 1320],
+            )
+            moved = sorted((note for note in state_clip()["notes"] if note["id"] in pasted_ids), key=lambda note: note["start_ticks"])
             assert [note["start_ticks"] for note in moved] == [1080, 1320]
             page.keyboard.press("Shift+ArrowRight")
-            page.wait_for_timeout(500)
-            resized = sorted((note for note in state_clip()["notes"] if note["id"] in {item["id"] for item in pasted}), key=lambda note: note["start_ticks"])
+            _wait_until(
+                page,
+                lambda: [note["duration_ticks"] for note in sorted((n for n in state_clip()["notes"] if n["id"] in pasted_ids), key=lambda n: n["start_ticks"])] == [360, 360],
+            )
+            resized = sorted((note for note in state_clip()["notes"] if note["id"] in pasted_ids), key=lambda note: note["start_ticks"])
             assert [note["duration_ticks"] for note in resized] == [360, 360]
 
             # Dragging one member of the selected group moves both with the same clamped delta.
@@ -142,15 +160,18 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             page.mouse.down()
             page.mouse.move(ebox["x"] + 40, note_y(64), steps=7)
             page.mouse.up()
-            page.wait_for_timeout(650)
-            dragged = sorted((note for note in state_clip()["notes"] if note["id"] in {item["id"] for item in pasted}), key=lambda note: note["start_ticks"])
+            _wait_until(
+                page,
+                lambda: [note["start_ticks"] for note in sorted((n for n in state_clip()["notes"] if n["id"] in pasted_ids), key=lambda n: n["start_ticks"])] == [0, 240],
+            )
+            dragged = sorted((note for note in state_clip()["notes"] if note["id"] in pasted_ids), key=lambda note: note["start_ticks"])
             assert [note["start_ticks"] for note in dragged] == [0, 240]
             assert dragged[1]["start_ticks"] - dragged[0]["start_ticks"] == 240
             assert [note["pitch"] for note in dragged] == [64, 62]
             page.screenshot(path=str(ARTIFACTS / "02_group_drag_clamped.png"), full_page=True)
 
             page.keyboard.press("Delete")
-            page.wait_for_timeout(550)
+            _wait_until(page, lambda: len(state_clip()["notes"]) == 3)
             assert len(state_clip()["notes"]) == 3
 
             # Duplicating a selected range places truthful copies immediately after it with fresh ids.
@@ -162,7 +183,7 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             duplicate = open_midi_clip_actions(page).get_by_role("button", name="Dup notes")
             assert duplicate.is_enabled(), duplicate.get_attribute("title")
             duplicate.click()
-            page.wait_for_timeout(650)
+            _wait_until(page, lambda: len(state_clip()["notes"]) == 5)
             duplicated_state = state_clip()["notes"]
             assert len(duplicated_state) == 5
             assert sum(1 for note in duplicated_state if note["start_ticks"] == 480 and note["pitch"] == 64) == 2
@@ -187,23 +208,29 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             page.mouse.down()
             page.mouse.move(editor_x(1800), note_y(70), steps=7)
             page.mouse.up()
-            page.wait_for_timeout(650)
+            _wait_until(page, lambda: len(state_clip()["notes"]) == len(before_create) + 1)
             after_create = state_clip()["notes"]
             assert len(after_create) == len(before_create) + 1
             created = next(note for note in after_create if note["id"] not in {item["id"] for item in before_create})
             assert (created["start_ticks"], created["duration_ticks"], created["pitch"], created["velocity"]) == (1440, 360, 70, 96)
             page.screenshot(path=str(ARTIFACTS / "04_brush_drag_created.png"), full_page=True)
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(550)
+            _wait_until(page, lambda: len(state_clip()["notes"]) == len(before_create))
             assert len(state_clip()["notes"]) == len(before_create)
             page.keyboard.press("Control+y")
-            page.wait_for_timeout(550)
+            _wait_until(page, lambda: len(state_clip()["notes"]) == len(before_create) + 1)
             assert len(state_clip()["notes"]) == len(before_create) + 1
 
             # Normal small drags remain grid-quantized; Ctrl/⌘ bypasses snapping for
             # exact off-grid movement and right-edge resizing.
+            def maybe_created_note():
+                return next((note for note in state_clip()["notes"] if note["start_ticks"] >= 1440 and note["pitch"] == 70), None)
+
             def created_note():
-                return next(note for note in state_clip()["notes"] if note["start_ticks"] >= 1440 and note["pitch"] == 70)
+                found = maybe_created_note()
+                assert found is not None
+                return found
+
             assert created_note()["start_ticks"] == 1440
             page.mouse.move(editor_x(1500), note_y(70))
             page.mouse.down()
@@ -217,10 +244,10 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             page.mouse.move(editor_x(1500) + 10, note_y(70), steps=3)
             page.mouse.up()
             page.keyboard.up("Control")
-            page.wait_for_timeout(500)
+            _wait_until(page, lambda: (n := maybe_created_note()) is not None and n["start_ticks"] == 1483)
             assert created_note()["start_ticks"] == 1483
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(500)
+            _wait_until(page, lambda: (n := maybe_created_note()) is not None and n["start_ticks"] == 1440)
             assert created_note()["start_ticks"] == 1440
             page.keyboard.down("Control")
             page.mouse.move(editor_x(1800), note_y(70))
@@ -228,7 +255,7 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             page.mouse.move(editor_x(1800) + 10, note_y(70), steps=3)
             page.mouse.up()
             page.keyboard.up("Control")
-            page.wait_for_timeout(500)
+            _wait_until(page, lambda: (n := maybe_created_note()) is not None and n["duration_ticks"] == 403)
             assert created_note()["duration_ticks"] == 403
             page.screenshot(path=str(ARTIFACTS / "05_ctrl_exact_move_resize.png"), full_page=True)
             browser.close()

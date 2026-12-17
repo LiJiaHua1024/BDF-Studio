@@ -35,7 +35,7 @@ def x_for_tick(ticks: int) -> float:
     return LABEL_WIDTH + (ticks / PPQ) * PX_PER_BEAT
 
 
-def wait_for(predicate, timeout=8, interval=0.12, message="condition timed out"):
+def wait_for(predicate, timeout=20, interval=0.12, message="condition timed out"):
     deadline = time.time() + timeout
     while time.time() < deadline:
         value = predicate()

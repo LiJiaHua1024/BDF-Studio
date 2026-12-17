@@ -23,6 +23,17 @@ def _wait_health(base: str, timeout: float = 10.0):
     raise RuntimeError("test server did not become healthy")
 
 
+def _wait_until(page, predicate, timeout_ms: int = 3000):
+    deadline = time.time() + timeout_ms / 1000.0
+    last = None
+    while time.time() < deadline:
+        last = predicate()
+        if last:
+            return last
+        page.wait_for_timeout(100)
+    return last
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -99,28 +110,38 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.mouse.down()
             page.mouse.move(box["x"] + 198, box["y"] + 300, steps=4)
             page.mouse.up()
-            page.wait_for_timeout(550)
             project_id = httpx.get(f"{base}/api/projects").json()[0]["id"]
-            moved = httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["notes"]
+
+            def get_notes():
+                return httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["notes"]
+
+            def get_note_360():
+                return next((n for n in get_notes() if n["start_ticks"] == 360), None)
+
+            _wait_until(
+                page,
+                lambda: [(n["start_ticks"], n["pitch"]) for n in get_notes()[:2]] == [(480, 61), (1080, 63)],
+            )
+            moved = get_notes()
             assert [(n["start_ticks"], n["pitch"]) for n in moved[:2]] == [(480, 61), (1080, 63)]
             page.mouse.move(box["x"] + 198, box["y"] + 300)
             page.mouse.down()
             page.mouse.move(box["x"] + 170, box["y"] + 315, steps=4)
             page.mouse.up()
-            page.wait_for_timeout(550)
-            restored = httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["notes"]
+            _wait_until(
+                page,
+                lambda: [(n["start_ticks"], n["pitch"]) for n in get_notes()[:2]] == [(360, 60), (960, 62)],
+            )
+            restored = get_notes()
             assert [(n["start_ticks"], n["pitch"]) for n in restored[:2]] == [(360, 60), (960, 62)]
 
             page.keyboard.press("Control+c")
             page.mouse.click(box["x"] + 650, box["y"] + 15)
             page.keyboard.press("Control+v")
-            page.wait_for_timeout(650)
+            _wait_until(page, lambda: page.locator(".selection-count").inner_text() == "2 selected")
             assert page.locator(".selection-count").inner_text() == "2 selected"
             page.keyboard.press("Control+d")
-            page.wait_for_timeout(650)
-
-            projects = httpx.get(f"{base}/api/projects").json()
-            project_id = projects[0]["id"]
+            _wait_until(page, lambda: len(get_notes()) == 7)
             project = httpx.get(f"{base}/api/projects/{project_id}").json()
             notes = project["tracks"][0]["notes"]
             assert len(notes) == 7  # 3 original + 2 pasted + 2 duplicated
@@ -130,7 +151,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.mouse.down()
             page.mouse.move(box["x"] + 170, box["y"] + box["height"] - 8, steps=3)
             page.mouse.up()
-            page.wait_for_timeout(650)
+            _wait_until(page, lambda: (n := get_note_360()) is not None and n["velocity"] < 20)
             project = httpx.get(f"{base}/api/projects/{project_id}").json()
             velocities = {note["start_ticks"]: note["velocity"] for note in project["tracks"][0]["notes"]}
             assert velocities[360] < 20
@@ -148,15 +169,18 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
                 }"""
             )
             page.locator(".vibrato-header button").click()
-            page.wait_for_timeout(700)
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
-            first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
+            _wait_until(
+                page,
+                lambda: (n := get_note_360()) is not None and n.get("vibrato") and n["vibrato"].get("depth_cents") == 80,
+            )
+            first = get_note_360()
+            assert first is not None
             assert first["vibrato"]["depth_cents"] == 80
             assert first["vibrato"]["frequency_hz"] == 5.2
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(700)
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
-            first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
+            _wait_until(page, lambda: (n := get_note_360()) is not None and n.get("vibrato") is None)
+            first = get_note_360()
+            assert first is not None
             assert first["vibrato"] is None
 
             # Shortcut 4 enables the direct vibrato tool. Dragging right-to-left
@@ -168,37 +192,41 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.mouse.down()
             page.mouse.move(box["x"] + 165, box["y"] + 345, steps=5)
             page.mouse.up()
-            page.wait_for_timeout(650)
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
-            first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
+            _wait_until(page, lambda: (n := get_note_360()) is not None and n.get("vibrato") is not None)
+            first = get_note_360()
+            assert first is not None and first["vibrato"] is not None
             direct_vibrato = dict(first["vibrato"])
             assert 0.0 < direct_vibrato["start_ratio"] < 1.0
             assert direct_vibrato["depth_cents"] > 0
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(650)
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
-            first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
+            _wait_until(page, lambda: (n := get_note_360()) is not None and n.get("vibrato") is None)
+            first = get_note_360()
+            assert first is not None
             assert first["vibrato"] is None
             page.keyboard.press("Control+Shift+z")
-            page.wait_for_timeout(650)
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
-            first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
+            _wait_until(page, lambda: (n := get_note_360()) is not None and n.get("vibrato") == direct_vibrato)
+            first = get_note_360()
+            assert first is not None
             assert first["vibrato"] == direct_vibrato
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(650)
+            _wait_until(page, lambda: (n := get_note_360()) is not None and n.get("vibrato") is None)
+            project = httpx.get(f"{base}/api/projects/{project_id}").json()
 
             # Manual phoneme override is timed by the backend and round-trips into the note.
             httpx.patch(
                 f"{base}/api/projects/{project_id}/tracks/{project['tracks'][0]['id']}/notes/{first['id']}",
                 json={"lyric": "你"},
             )
-            page.wait_for_timeout(450)
+            _wait_until(page, lambda: (n := get_note_360()) is not None and n.get("lyric") == "你")
             page.mouse.click(box["x"] + 170, box["y"] + 315, button="right")
             page.locator(".piano-context-menu button", has_text="Phonemes").click()
             assert page.locator(".phoneme-editor").count() == 1
             page.locator(".phoneme-editor input").first.fill("m i")
             page.locator(".phoneme-actions button", has_text="Apply").click()
-            page.wait_for_timeout(750)
+            _wait_until(
+                page,
+                lambda: (n := get_note_360()) is not None and [item["symbol"] for item in n.get("phonemes", [])] == ["m", "i"],
+            )
             project = httpx.get(f"{base}/api/projects/{project_id}").json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             assert [item["symbol"] for item in first["phonemes"]] == ["m", "i"]
@@ -207,7 +235,10 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.mouse.click(box["x"] + 170, box["y"] + 315, button="right")
             page.locator(".piano-context-menu button", has_text="Phonemes").click()
             page.locator(".phoneme-actions button", has_text="Reset auto").click()
-            page.wait_for_timeout(750)
+            _wait_until(
+                page,
+                lambda: (n := get_note_360()) is not None and bool(n.get("phonemes")) and n["phonemes"][0]["symbol"] == "n",
+            )
             project = httpx.get(f"{base}/api/projects/{project_id}").json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             assert first["phonemes"][0]["symbol"] == "n"
@@ -218,7 +249,10 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             httpx.put(f"{base}/api/projects/{project_id}", json=project).raise_for_status()
             response = httpx.patch(f"{base}/api/projects/{project_id}/tracks/{track_id}/notes/{first['id']}", json={"lyric": "sing", "phonemes": []})
             assert response.status_code == 200, response.text
-            page.wait_for_timeout(600)
+            _wait_until(
+                page,
+                lambda: (n := get_note_360()) is not None and [item["symbol"] for item in n.get("phonemes", [])] == ["s", "ɪ", "ŋ"],
+            )
             project = httpx.get(f"{base}/api/projects/{project_id}").json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             assert [item["symbol"] for item in first["phonemes"]] == ["s", "ɪ", "ŋ"]
@@ -238,14 +272,20 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.mouse.down()
             page.mouse.move(boundary_x + 10, boundary_y, steps=4)
             page.mouse.up()
-            page.wait_for_timeout(750)
+            _wait_until(
+                page,
+                lambda: (n := get_note_360()) is not None and len(n.get("phonemes", [])) >= 3 and n["phonemes"][2]["start_ms"] > original_boundary + 20,
+            )
             project = httpx.get(f"{base}/api/projects/{project_id}").json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             moved_vowel, moved_coda = first["phonemes"][1], first["phonemes"][2]
             assert moved_coda["start_ms"] > original_boundary + 20
             assert abs(moved_vowel["start_ms"] + moved_vowel["duration_ms"] - moved_coda["start_ms"]) < 0.8
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(750)
+            _wait_until(
+                page,
+                lambda: (n := get_note_360()) is not None and len(n.get("phonemes", [])) >= 3 and abs(n["phonemes"][2]["start_ms"] - original_boundary) < 0.8,
+            )
             project = httpx.get(f"{base}/api/projects/{project_id}").json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             assert abs(first["phonemes"][2]["start_ms"] - original_boundary) < 0.8
@@ -260,7 +300,10 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.mouse.click(box["x"] + 210, box["y"] + 329)
             page.wait_for_timeout(80)
             page.mouse.click(box["x"] + 220, box["y"] + 322, button="right")
-            page.wait_for_timeout(700)
+            _wait_until(
+                page,
+                lambda: (n := get_note_360()) is not None and len(n.get("pitch_curve", [])) == 3,
+            )
             project = httpx.get(f"{base}/api/projects/{project_id}").json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             assert len(first["pitch_curve"]) == 3
@@ -279,7 +322,12 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.mouse.down()
             page.mouse.move(handle_x, handle_y + 3, steps=3)
             page.mouse.up()
-            page.wait_for_timeout(700)
+            _wait_until(
+                page,
+                lambda: (n := get_note_360()) is not None
+                and bool(n.get("pitch_curve"))
+                and min(n["pitch_curve"], key=lambda item: abs(item["offset_ms"] - point["offset_ms"]))["cents"] < before_cents,
+            )
             project = httpx.get(f"{base}/api/projects/{project_id}").json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             moved = min(first["pitch_curve"], key=lambda item: abs(item["offset_ms"] - point["offset_ms"]))
@@ -290,7 +338,10 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.mouse.down()
             page.mouse.up()
             page.keyboard.up("Alt")
-            page.wait_for_timeout(700)
+            _wait_until(
+                page,
+                lambda: (n := get_note_360()) is not None and len(n.get("pitch_curve", [])) == 2,
+            )
             project = httpx.get(f"{base}/api/projects/{project_id}").json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             assert len(first["pitch_curve"]) == 2
@@ -301,10 +352,15 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.keyboard.press("Control+c")
             page.locator('button[aria-label="Add track"]').click()
             page.locator('.rail-menu-item', has_text="+ Vocal").click()
-            page.wait_for_timeout(350)
-            page.locator('.track-card').last.locator('.track-name').click()
+            _wait_until(page, lambda: len(httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"]) == 2)
+            page.locator('.track-card').last.click(position={"x": 8, "y": 8})
             page.keyboard.press("Control+v")
-            page.wait_for_timeout(750)
+            _wait_until(
+                page,
+                lambda: (tracks := httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"])
+                and len(tracks) == 2
+                and len(tracks[1]["notes"]) == 1,
+            )
             project = httpx.get(f"{base}/api/projects/{project_id}").json()
             assert len(project["tracks"]) == 2
             assert len(project["tracks"][1]["notes"]) == 1

@@ -345,6 +345,26 @@ export async function closeCurrentDesktopWindow(): Promise<DesktopWindowControlR
   return result
 }
 
+export async function setDesktopDirtyState(dirty: boolean): Promise<void> {
+  if (!readTauriInvoke()) return
+  await invokeTauriCommand<void>('desktop_set_dirty', { dirty })
+}
+
+export async function ackDesktopClosePrompt(): Promise<void> {
+  if (!readTauriInvoke()) return
+  await invokeTauriCommand<void>('desktop_ack_close_prompt')
+}
+
+export async function startDesktopWindowDragging(): Promise<void> {
+  if (!readTauriInvoke()) return
+  await invokeTauriCommand<void>('desktop_start_dragging')
+}
+
+export async function setDesktopZoom(zoom: number): Promise<number | null> {
+  if (!readTauriInvoke()) return null
+  return invokeTauriCommand<number>('desktop_set_zoom', { zoom })
+}
+
 async function desktopFileDialog(kind: 'open' | 'folder' | 'save', payload: DesktopFileDialogPayload): Promise<DesktopFileDialogResult | null> {
   if (isTauriDesktop() && !desktopSessionToken()) {
     await initDesktopSessionToken()
