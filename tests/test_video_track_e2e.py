@@ -231,13 +231,13 @@ def test_video_track_browser_vertical_slice(tmp_path):
             assert audio_clip["duration_ticks"] == video_clip["duration_ticks"]
             assert audio_clip["fade_in_ticks"] == 120 and audio_clip["fade_out_ticks"] == 240
             assert audio_clip["gain_db"] == -4
-            assert page.locator(".video-clip-controls button", has_text="Detach").count() == 0
+            page.locator(".video-clip-controls button", has_text="Detach").wait_for(state="detached", timeout=5000)
             page.locator(".video-clip-controls button", has_text="Reattach").click()
             wait_project_state(base, project.id, lambda p: not (p["video_track"].get("clip") or {}).get("audio_detached"))
             reattached_project = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert reattached_project["video_track"]["clip"]["detached_clip_id"] is None
             assert not any(item.get("id") == detached_id for track in reattached_project["tracks"] for item in track.get("clips", []))
-            assert page.locator(".video-clip-controls button", has_text="Detach").is_visible()
+            page.locator(".video-clip-controls button", has_text="Detach").wait_for(state="visible", timeout=5000)
 
             # Double-clicking the lane clip reopens the monitor after reload.
             box = page.locator(".video-lane canvas").bounding_box()
