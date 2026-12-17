@@ -1024,3 +1024,87 @@ pub fn run() {
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn desktop_commands_and_window_controls_are_allowed_for_localhost_and_local_origins() {
+        let mut ctx: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let authority = ctx.runtime_authority_mut();
+
+        let local_origin = tauri::ipc::Origin::Local;
+        let remote_main = tauri::ipc::Origin::Remote {
+            url: tauri::Url::parse("http://127.0.0.1:54321/?desktop=1&shell=tauri&chrome=frameless")
+                .expect("valid loopback main url"),
+        };
+        let remote_sub = tauri::ipc::Origin::Remote {
+            url: tauri::Url::parse(
+                "http://127.0.0.1:54321/?desktop=1&shell=tauri&chrome=frameless&window=setup&project=p1",
+            )
+            .expect("valid loopback subwindow url"),
+        };
+        let untrusted = tauri::ipc::Origin::Remote {
+            url: tauri::Url::parse("https://evil.example.com/").expect("valid untrusted url"),
+        };
+
+        let custom_commands = [
+            "get_backend_status",
+            "get_startup_logs",
+            "retry_backend_start",
+            "open_startup_log_dir",
+            "take_initial_open_file",
+            "get_desktop_token",
+            "desktop_set_dirty",
+            "desktop_ack_close_prompt",
+            "desktop_start_dragging",
+            "desktop_set_zoom",
+            "desktop_window_state",
+            "desktop_minimize",
+            "desktop_toggle_maximize",
+            "desktop_close",
+            "desktop_set_title",
+            "desktop_open_subwindow",
+            "desktop_close_subwindow",
+            "desktop_open_file_dialog",
+            "desktop_open_folder_dialog",
+            "desktop_save_file_dialog",
+            "desktop_reveal_path",
+            "desktop_resolve_close",
+        ];
+
+        for cmd in custom_commands {
+            assert!(
+                authority.resolve_access(cmd, "main", "main", &local_origin).is_some(),
+                "{cmd} should be allowed for local splash origin"
+            );
+            assert!(
+                authority.resolve_access(cmd, "main", "main", &remote_main).is_some(),
+                "{cmd} should be allowed for localhost main origin"
+            );
+            assert!(
+                authority
+                    .resolve_access(cmd, "sub_setup", "sub_setup", &remote_sub)
+                    .is_some(),
+                "{cmd} should be allowed for localhost subwindow origin"
+            );
+            assert!(
+                authority.resolve_access(cmd, "main", "main", &untrusted).is_none(),
+                "{cmd} must be denied for untrusted remote origin"
+            );
+        }
+
+        for core_cmd in [
+            "plugin:window|start_dragging",
+            "plugin:window|internal_toggle_maximize",
+            "plugin:window|toggle_maximize",
+            "plugin:window|minimize",
+            "plugin:window|close",
+            "plugin:webview|set_webview_zoom",
+        ] {
+            assert!(
+                authority.resolve_access(core_cmd, "main", "main", &remote_main).is_some(),
+                "{core_cmd} should be allowed for localhost main origin"
+            );
+        }
+    }
+}

@@ -1,0 +1,27 @@
+[[permission]]
+identifier = "allow-desktop-commands"
+description = "Allows BDF Studio local splash and localhost workstation windows to invoke desktop shell commands."
+commands.allow = [
+  "get_backend_status",
+  "get_startup_logs",
+  "retry_backend_start",
+  "open_startup_log_dir",
+  "take_initial_open_file",
+  "get_desktop_token",
+  "desktop_set_dirty",
+  "desktop_ack_close_prompt",
+  "desktop_start_dragging",
+  "desktop_set_zoom",
+  "desktop_window_state",
+  "desktop_minimize",
+  "desktop_toggle_maximize",
+  "desktop_close",
+  "desktop_set_title",
+  "desktop_open_subwindow",
+  "desktop_close_subwindow",
+  "desktop_open_file_dialog",
+  "desktop_open_folder_dialog",
+  "desktop_save_file_dialog",
+  "desktop_reveal_path",
+  "desktop_resolve_close",
+]

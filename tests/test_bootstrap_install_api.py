@@ -569,3 +569,85 @@ def test_nltk_g2p_data_subprocess_uses_child_python():
     assert cmd[0] == sys.executable
     assert cmd[1] == "-c"
     assert "averaged_perceptron_tagger_eng" in cmd[2]
+
+
+def _build_synthetic_soulx_preimage(bootstrap, p1: Path, p2: Path) -> tuple[str, str]:
+    """Build exact pre-patch llama.py and flow_matching.py stubs matching real SoulX patch hunks."""
+    p1_files = {fp.rel_path: fp for fp in bootstrap._parse_unified_diff(p1.read_text(encoding="utf-8"))}
+    p2_files = {fp.rel_path: fp for fp in bootstrap._parse_unified_diff(p2.read_text(encoding="utf-8"))}
+
+    # Build post-p1 llama.py so p2 aligns at its exact hunks, then reverse-apply p1 for upstream preimage.
+    llama_p1 = p1_files["soulxsinger/models/modules/llama.py"]
+    llama_p2 = p2_files["soulxsinger/models/modules/llama.py"]
+    llama_max = max(
+        *(h.new_start + len(h.new_lines) for h in llama_p1.hunks),
+        *(h.old_start + len(h.old_lines) for h in llama_p2.hunks),
+    ) + 5
+    post_p1_lines = [f"# llama filler line {i + 1}" for i in range(llama_max)]
+    for h in llama_p1.hunks:
+        start = h.new_start - 1
+        post_p1_lines[start : start + len(h.new_lines)] = h.new_lines
+    for h in llama_p2.hunks:
+        start = h.old_start - 1
+        post_p1_lines[start : start + len(h.old_lines)] = h.old_lines
+    pre_llama_lines = bootstrap._apply_hunks_to_lines(post_p1_lines, llama_p1.hunks, reverse=True)
+    assert pre_llama_lines is not None
+
+    flow_p2 = p2_files["soulxsinger/models/modules/flow_matching.py"]
+    flow_max = max(h.old_start + len(h.old_lines) for h in flow_p2.hunks) + 5
+    pre_flow_lines = [f"# flow filler line {i + 1}" for i in range(flow_max)]
+    for h in flow_p2.hunks:
+        start = h.old_start - 1
+        pre_flow_lines[start : start + len(h.old_lines)] = h.old_lines
+
+    return "\n".join(pre_llama_lines) + "\n", "\n".join(pre_flow_lines) + "\n"
+
+
+def test_real_soulx_patch_stack_handles_fresh_repeat_upgrade_and_corrupt_states(tmp_path: Path):
+    bootstrap = _load_bootstrap_module()
+    p1 = ROOT / "scripts" / "patches" / "soulx_transformers_position_embeddings.patch"
+    p2 = ROOT / "scripts" / "patches" / "soulx_sdpa_and_infer_speedup.patch"
+    pre_llama, pre_flow = _build_synthetic_soulx_preimage(bootstrap, p1, p2)
+
+    repo = tmp_path / "SoulX-Singer"
+    mod_dir = repo / "soulxsinger" / "models" / "modules"
+    mod_dir.mkdir(parents=True)
+    llama = mod_dir / "llama.py"
+    flow = mod_dir / "flow_matching.py"
+    llama.write_text(pre_llama, encoding="utf-8")
+    flow.write_text(pre_flow, encoding="utf-8")
+
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "CI"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "upstream"], cwd=repo, check=True)
+
+    # (a) Fresh install applies p1 -> p2 cleanly
+    bootstrap.apply_git_patch_stack(repo, [p1, p2])
+    fully_patched_llama = llama.read_text(encoding="utf-8")
+    fully_patched_flow = flow.read_text(encoding="utf-8")
+    assert 'layer_config._attn_implementation = "sdpa"' in fully_patched_llama
+    assert "precomputed_cond_emb" in fully_patched_flow
+
+    # (b) Immediate 2nd repeat install is idempotent (regression for 'llama.py: patch does not apply')
+    bootstrap.apply_git_patch_stack(repo, [p1, p2])
+    assert llama.read_text(encoding="utf-8") == fully_patched_llama
+    assert flow.read_text(encoding="utf-8") == fully_patched_flow
+
+    # (c) Upgrading an older checkout with only Patch 1 applied cleanly applies Patch 2
+    subprocess.run(["git", "checkout", "--", "."], cwd=repo, check=True)
+    bootstrap.apply_git_patch(repo, p1)
+    assert 'layer_config._attn_implementation = "eager"' in llama.read_text(encoding="utf-8")
+    bootstrap.apply_git_patch_stack(repo, [p1, p2])
+    assert llama.read_text(encoding="utf-8") == fully_patched_llama
+    assert flow.read_text(encoding="utf-8") == fully_patched_flow
+
+    # (d) Partial/corrupted edit in llama.py self-heals via clean checkout and re-applies [p1, p2]
+    llama.write_text(
+        llama.read_text(encoding="utf-8").replace('layer_config._attn_implementation = "sdpa"', "# corrupted"),
+        encoding="utf-8",
+    )
+    bootstrap.apply_git_patch_stack(repo, [p1, p2])
+    assert llama.read_text(encoding="utf-8") == fully_patched_llama
+    assert flow.read_text(encoding="utf-8") == fully_patched_flow

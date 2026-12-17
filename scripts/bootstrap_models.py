@@ -464,7 +464,7 @@ def _apply_hunks_to_lines(
     return result
 
 
-def _apply_unified_patch_python(repo: Path, patch: Path) -> None:
+def _resolve_patch_targets(repo: Path, patch: Path) -> list[tuple[_FilePatch, Path]]:
     file_patches = _parse_unified_diff(patch.read_text(encoding="utf-8", errors="replace"))
     if not file_patches:
         raise RuntimeError(f"No valid diff hunks parsed from {patch}")
@@ -479,6 +479,35 @@ def _apply_unified_patch_python(repo: Path, patch: Path) -> None:
         if target != repo_root and not target.is_relative_to(repo_root):
             raise RuntimeError(f"Patch target escapes {repo}: {entry.rel_path!r}")
         targets.append((entry, target))
+    return targets
+
+
+def _is_patch_applied_python(repo: Path, patch: Path) -> bool:
+    for entry, target in _resolve_patch_targets(repo, patch):
+        if not target.is_file():
+            return False
+        raw_text = target.read_bytes().decode("utf-8", errors="replace")
+        if _apply_hunks_to_lines(raw_text.splitlines(), entry.hunks, reverse=True) is None:
+            return False
+    return True
+
+
+def _is_patch_applied(repo: Path, patch: Path, git_exe: str | None) -> bool:
+    if git_exe is not None and (repo / ".git").exists():
+        try:
+            reverse = _git_apply_check(repo, patch, reverse=True, git_exe=git_exe)
+            if reverse.returncode == 0:
+                return True
+            reverse_ws = _git_apply_check(repo, patch, reverse=True, ignore_whitespace=True, git_exe=git_exe)
+            if reverse_ws.returncode == 0:
+                return True
+        except FileNotFoundError:
+            pass
+    return _is_patch_applied_python(repo, patch)
+
+
+def _apply_unified_patch_python(repo: Path, patch: Path) -> None:
+    targets = _resolve_patch_targets(repo, patch)
 
     staged_writes: list[tuple[Path, str]] = []
     forward_ok = True
@@ -502,17 +531,7 @@ def _apply_unified_patch_python(repo: Path, patch: Path) -> None:
         print(f"Applied compatibility patch (pure Python): {patch.name}")
         return
 
-    reverse_ok = True
-    for entry, target in targets:
-        if not target.is_file():
-            reverse_ok = False
-            break
-        raw_text = target.read_bytes().decode("utf-8", errors="replace")
-        if _apply_hunks_to_lines(raw_text.splitlines(), entry.hunks, reverse=True) is None:
-            reverse_ok = False
-            break
-
-    if reverse_ok:
+    if _is_patch_applied_python(repo, patch):
         print(f"Compatibility patch already applied: {patch.name}")
         return
 
@@ -574,6 +593,45 @@ def apply_git_patch(repo: Path, patch: Path) -> None:
     raise RuntimeError(
         f"Cannot apply {patch} to {repo}. forward: {forward.stderr.strip()} reverse: {reverse.stderr.strip()}"
     )
+
+
+def apply_git_patch_stack(repo: Path, patches: list[Path]) -> None:
+    """Apply an ordered stack of overlapping compatibility patches idempotently."""
+    if not patches:
+        return
+    git_exe = find_git()
+    start_idx = 0
+    for idx in range(len(patches) - 1, -1, -1):
+        if _is_patch_applied(repo, patches[idx], git_exe):
+            print(f"Compatibility patch stack already applied through: {patches[idx].name}")
+            start_idx = idx + 1
+            break
+
+    if start_idx >= len(patches):
+        return
+
+    try:
+        for patch in patches[start_idx:]:
+            apply_git_patch(repo, patch)
+    except RuntimeError:
+        if git_exe is None or not (repo / ".git").exists():
+            raise
+        rel_paths = sorted(
+            {
+                entry.rel_path
+                for patch in patches
+                for entry, _target in _resolve_patch_targets(repo, patch)
+            }
+        )
+        if not rel_paths:
+            raise
+        print(
+            "Detected conflicting patch state in upstream checkout; "
+            f"restoring clean upstream files ({', '.join(rel_paths)}) and re-applying patch stack..."
+        )
+        run([git_exe, "checkout", "--", *rel_paths], cwd=repo)
+        for patch in patches:
+            apply_git_patch(repo, patch)
 
 
 def ensure_nltk_g2p_data() -> None:
@@ -709,8 +767,13 @@ def main() -> int:
     next_step("Cloning/updating SoulX-Singer engine source")
     soulx = ensure_soulx_source()
     print(f"SoulX-Singer source: {soulx}")
-    apply_git_patch(soulx, ROOT / "scripts/patches/soulx_transformers_position_embeddings.patch")
-    apply_git_patch(soulx, ROOT / "scripts/patches/soulx_sdpa_and_infer_speedup.patch")
+    apply_git_patch_stack(
+        soulx,
+        [
+            ROOT / "scripts/patches/soulx_transformers_position_embeddings.patch",
+            ROOT / "scripts/patches/soulx_sdpa_and_infer_speedup.patch",
+        ],
+    )
     apply_git_patch(soulx, ROOT / "scripts/patches/soulx_english_asr_fallback.patch")
 
     acestep: Path | None = None

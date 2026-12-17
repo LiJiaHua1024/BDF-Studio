@@ -79,6 +79,33 @@ def test_setup_nudge_passive_body_does_not_capture_workspace_clicks_browser(tmp_
                 # Explicit actions remain interactive rather than becoming click-through too.
                 page.locator('.oa-setup-nudge button', has_text='Use Preview').click()
                 page.wait_for_selector('.oa-setup-nudge', state='detached', timeout=3000)
+
+                # Clicking 'Install AI Vocal' on reload opens inline Setup card reliably even when desktop_capabilities advertises subwindows
+                page.add_init_script(
+                    """
+                    window.__TAURI_INTERNALS__ = {
+                      async invoke(cmd) {
+                        if (cmd === 'get_desktop_token') return 'qa-token';
+                        if (cmd === 'take_initial_open_file') return null;
+                        if (cmd === 'desktop_window_state') return { ok: true, minimized: false, maximized: false, frameless: true };
+                        return { ok: true };
+                      }
+                    };
+                    """
+                )
+                page.route(
+                    '**/api/desktop/capabilities',
+                    lambda route: route.fulfill(
+                        status=200,
+                        content_type='application/json',
+                        body='{"desktop_mode":true,"backend":"tauri","supports_subwindows":true,"frameless":true,"window_chrome":"frameless","open_windows":[],"available_kinds":["mixer","video","setup","jobs"]}',
+                    ),
+                )
+                page.reload(wait_until='networkidle')
+                page.locator('.oa-setup-nudge button.is-primary').wait_for(state='visible', timeout=10000)
+                page.locator('.oa-setup-nudge button.is-primary').click()
+                page.locator('.sys-install-card').wait_for(state='visible', timeout=5000)
+                page.unroute('**/api/desktop/capabilities')
                 serious = [error for error in errors if '/api/events' not in error and 'favicon' not in error]
                 assert serious == []
             finally:

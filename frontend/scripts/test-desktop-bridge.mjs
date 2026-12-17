@@ -40,6 +40,7 @@ const {
   initDesktopSessionToken,
   resetDesktopSessionTokenCacheForTests,
   takeInitialDesktopOpenFile,
+  applyDesktopOrCssZoom,
   subWindowUrl,
   shouldSuppressDesktopShortcut,
 } = require(join(outDir, 'desktopBridge.js'))
@@ -252,6 +253,44 @@ test('Tauri v2 IPC invoke path handles dialogs, window controls, title, subwindo
     assert.equal(calls.some(c => c[0] === 'desktop_set_title' && c[1].title === 'BDF Studio — Demo'), true)
   } finally {
     resetDesktopSessionTokenCacheForTests()
+    delete global.window
+    delete global.document
+  }
+})
+
+test('applyDesktopOrCssZoom clears CSS zoom when native zoom succeeds and falls back when denied/unavailable', async () => {
+  let zoomSupported = true
+  global.window = {
+    location: { search: '?desktop=1&shell=tauri' },
+    __TAURI__: {
+      core: {
+        invoke: async (cmd, args) => {
+          if (cmd === 'desktop_set_zoom') {
+            if (!zoomSupported) throw new Error('denied')
+            return args.zoom
+          }
+          return null
+        },
+      },
+    },
+  }
+  global.document = { documentElement: { style: { zoom: '1.2' } } }
+  const origErr = console.error
+  const logged = []
+  console.error = (...args) => logged.push(args.join(' '))
+  try {
+    await applyDesktopOrCssZoom(1.1)
+    assert.equal(global.document.documentElement.style.zoom, '')
+
+    zoomSupported = false
+    await applyDesktopOrCssZoom(1.3)
+    assert.equal(global.document.documentElement.style.zoom, '1.3')
+    assert.equal(logged.some(line => line.includes('[BDF Studio Tauri IPC]') && line.includes('desktop_set_zoom')), true)
+
+    await applyDesktopOrCssZoom(1.0)
+    assert.equal(global.document.documentElement.style.zoom, '')
+  } finally {
+    console.error = origErr
     delete global.window
     delete global.document
   }
