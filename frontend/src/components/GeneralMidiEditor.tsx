@@ -1325,6 +1325,7 @@ export default function GeneralMidiEditor(props: Props) {
   function hitNote(x: number, y: number, height: number) {
     if (!clip) return null
     const noteAreaBottom = height - controllerAreaHeight()
+    if (y < RULER_HEIGHT || y >= noteAreaBottom) return null
     const rowHeight = 12
     for (const note of [...visibleNotes()].reverse()) {
       const x1 = xForLocal(note.start_ticks)
@@ -1363,14 +1364,24 @@ export default function GeneralMidiEditor(props: Props) {
     emptyGridClickRef.current = null
     const noteAreaBottom = pos.height - controllerAreaHeight()
     if (pos.x < KEY_WIDTH) {
-      if (pos.y >= RULER_HEIGHT && pos.y < noteAreaBottom) audition(pitchForY(pos.y, 12), true)
+      if (event.button === 0 && pos.y >= RULER_HEIGHT && pos.y < noteAreaBottom) audition(pitchForY(pos.y, 12), true)
       return
     }
-    canvasRef.current?.setPointerCapture(event.pointerId)
     const controlLaneIndex = laneIndexForY(pos.y, pos.height)
     if (controlLaneIndex >= 0) {
       const lane = controlLanes[controlLaneIndex]
       if (!lane) return
+      if (event.button === 2 && lane.key !== 'velocity') {
+        const key = lane.key
+        const tick = Math.max(0, Math.min(clip.duration_ticks, Math.round(localTickForX(pos.x))))
+        setActiveControlLaneId(lane.id)
+        canvasRef.current?.setPointerCapture(event.pointerId)
+        props.beginTransaction()
+        controlDragRef.current = { mode: 'erase', key, laneIndex: controlLaneIndex, lastTick: tick }
+        return
+      }
+      if (event.button !== 0) return
+      canvasRef.current?.setPointerCapture(event.pointerId)
       setActiveControlLaneId(lane.id)
       if (lane.key === 'velocity') {
         const note = hitVelocityNote(pos.x)
@@ -1385,11 +1396,6 @@ export default function GeneralMidiEditor(props: Props) {
       const tick = Math.max(0, Math.min(clip.duration_ticks, Math.round(localTickForX(pos.x))))
       const value = controlValueForY(pos.y, pos.height, key, controlLaneIndex)
       const hitPoint = hitControlPoint(pos.x, pos.y, pos.height, controlLaneIndex, key)
-      if (event.button === 2) {
-        props.beginTransaction()
-        controlDragRef.current = { mode: 'erase', key, laneIndex: controlLaneIndex, lastTick: tick }
-        return
-      }
       if (tool === 'erase') {
         if (hitPoint) mutateControlCurve(key, points => {
           const index = points.findIndex(point => point.id === hitPoint.id)
@@ -1418,6 +1424,12 @@ export default function GeneralMidiEditor(props: Props) {
         controlMarqueeRef.current = marquee
         setControlMarquee(marquee)
       }
+      return
+    }
+    if (event.button !== 0) return
+    canvasRef.current?.setPointerCapture(event.pointerId)
+    if (pos.y < RULER_HEIGHT) {
+      props.onSeek(Math.max(0, Math.round(clip.start_ticks + localTickForX(pos.x))))
       return
     }
     const hit = hitNote(pos.x, pos.y, pos.height)
@@ -1455,10 +1467,6 @@ export default function GeneralMidiEditor(props: Props) {
       audition(hit.note.pitch, true)
       props.beginTransaction()
       dragRef.current = { mode: hit.edge === 'right' ? 'resize' : 'move', noteId: hit.note.id, noteIds: dragIds, startX: pos.x, startY: pos.y, originalStart: hit.note.start_ticks, originalDuration: hit.note.duration_ticks, originalPitch: hit.note.pitch, originalVelocity: hit.note.velocity, originalNotes }
-      return
-    }
-    if (pos.y < RULER_HEIGHT) {
-      props.onSeek(Math.max(0, Math.round(clip.start_ticks + localTickForX(pos.x))))
       return
     }
     if (tool === 'select' && pos.y < pos.height - controllerAreaHeight()) {
@@ -1637,9 +1645,12 @@ export default function GeneralMidiEditor(props: Props) {
         }
       } else if (drag.mode === 'create') {
         const note = mutable.notes.find(item => item.id === drag.noteId)
-        if (note) {
+        if (note && Math.abs(pos.x - drag.startX) >= 4) {
           const step = event.ctrlKey || event.metaKey ? null : musicalStep
-          const endTick = Math.max(drag.originalStart + 1, Math.min(clip.duration_ticks, snapTicksToStep(localTickForX(pos.x), step)))
+          const snappedEnd = snapTicksToStep(localTickForX(pos.x), step)
+          const endTick = snappedEnd <= drag.originalStart
+            ? Math.min(clip.duration_ticks, Math.max(drag.originalStart + 1, drag.originalStart + drag.originalDuration))
+            : Math.min(clip.duration_ticks, snappedEnd)
           note.duration_ticks = Math.max(1, endTick - drag.originalStart)
         }
       } else if (drag.mode === 'velocity') {
@@ -1653,6 +1664,10 @@ export default function GeneralMidiEditor(props: Props) {
     if (event.button === 2) {
       const start = rightPressRef.current
       rightPressRef.current = null
+      if (controlDragRef.current) {
+        controlDragRef.current = null
+        props.endTransaction()
+      }
       if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 4) {
         const width = 184
         const height = 138
@@ -1661,6 +1676,12 @@ export default function GeneralMidiEditor(props: Props) {
           y: Math.max(4, Math.min(event.clientY, window.innerHeight - height - 4)),
         })
       }
+      try {
+        if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
+          canvasRef.current.releasePointerCapture(event.pointerId)
+        }
+      } catch {}
+      return
     }
     const noteSelectionMarquee = noteMarqueeRef.current
     if (noteSelectionMarquee) {
@@ -1679,7 +1700,11 @@ export default function GeneralMidiEditor(props: Props) {
       }
       noteMarqueeRef.current = null
       setNoteMarquee(null)
-      canvasRef.current?.releasePointerCapture(event.pointerId)
+      try {
+        if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
+          canvasRef.current.releasePointerCapture(event.pointerId)
+        }
+      } catch {}
       return
     }
     const marquee = controlMarqueeRef.current
@@ -1695,7 +1720,11 @@ export default function GeneralMidiEditor(props: Props) {
       }
       controlMarqueeRef.current = null
       setControlMarquee(null)
-      canvasRef.current?.releasePointerCapture(event.pointerId)
+      try {
+        if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
+          canvasRef.current.releasePointerCapture(event.pointerId)
+        }
+      } catch {}
       return
     }
     if (controlDragRef.current) {

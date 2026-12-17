@@ -132,7 +132,7 @@ function AutomationLane(props: Props) {
     originalStart: number
     originalDuration: number
   } | null>(null)
-  const automationPointDragRef = useRef<{ ticks: number; value: number } | null>(null)
+  const automationPointDragRef = useRef<{ basePoint: EnvelopePoint; otherPoints: EnvelopePoint[] } | null>(null)
   const [phonemeReadout, setPhonemeReadout] = useState('')
   const [selectedBreathId, setSelectedBreathId] = useState<string | null>(null)
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null)
@@ -645,7 +645,13 @@ function AutomationLane(props: Props) {
       return
     }
     if (pointHit && event.button === 0 && tool === 'brush') {
-      automationPointDragRef.current = { ticks: pointHit.point.ticks, value: pointHit.point.value }
+      const snapshot = clonePoints(pointsFor(props.track, lane))
+      const idx = snapshot.findIndex(pt => pt.ticks === pointHit.point.ticks && pt.value === pointHit.point.value)
+      const basePoint = idx >= 0 ? { ...snapshot[idx] } : { ...pointHit.point }
+      const otherPoints = idx >= 0
+        ? snapshot.filter((_, candidate) => candidate !== idx)
+        : snapshot.filter(pt => pt.ticks !== pointHit.point.ticks || pt.value !== pointHit.point.value)
+      automationPointDragRef.current = { basePoint, otherPoints }
       canvasRef.current?.setPointerCapture(event.pointerId)
       if (canvasRef.current) canvasRef.current.style.cursor = 'grabbing'
       return
@@ -752,23 +758,13 @@ function AutomationLane(props: Props) {
       props.updateProject(project => {
         const track = project.tracks.find(t => t.id === props.track?.id)
         if (!track) return
-        const points = clonePoints(pointsFor(track, lane))
-        let index = -1
-        let bestDistance = Infinity
-        points.forEach((point, candidate) => {
-          const distance = Math.abs(point.ticks - pointDrag.ticks) + Math.abs(point.value - pointDrag.value) * 100000
-          if (distance < bestDistance) {
-            bestDistance = distance
-            index = candidate
-          }
-        })
-        if (index < 0) return
-        points[index] = { ...points[index], ticks: nextTicks, value: nextValue }
-        const deduped = points.filter((point, candidate) => candidate === index || point.ticks !== nextTicks)
-        deduped.sort((a, b) => a.ticks - b.ticks)
-        writeVocalAutomationLanePoints(track, props.clipId, lane, deduped)
+        const movedPoint: EnvelopePoint = { ...pointDrag.basePoint, ticks: nextTicks, value: nextValue }
+        const merged = [
+          ...clonePoints(pointDrag.otherPoints).filter(point => point.ticks !== nextTicks),
+          movedPoint,
+        ].sort((a, b) => a.ticks - b.ticks)
+        writeVocalAutomationLanePoints(track, props.clipId, lane, merged)
       }, true)
-      automationPointDragRef.current = { ticks: nextTicks, value: nextValue }
       return
     }
     if (!dragRef.current.drawing) {

@@ -38,6 +38,12 @@ export function authedFetch(url: string, init?: RequestInit): Promise<Response> 
   return fetch(url, headers ? { ...(init || {}), headers } : init)
 }
 
+let authSessionReadyPromise: Promise<void> = Promise.resolve()
+
+export function whenAuthSessionReady(): Promise<void> {
+  return authSessionReadyPromise
+}
+
 export function bootstrapApiToken(): string {
   if (typeof window === 'undefined') return ''
   try {
@@ -57,14 +63,17 @@ export function bootstrapApiToken(): string {
       } catch {}
     }
     if (token && typeof fetch === 'function') {
-      void fetch('/api/auth/session', {
+      authSessionReadyPromise = fetch('/api/auth/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-BDF-Studio-Token': token },
         body: JSON.stringify({ token }),
-      }).catch(() => {})
+      }).then(() => undefined, () => undefined)
+    } else {
+      authSessionReadyPromise = Promise.resolve()
     }
     return token
   } catch {
+    authSessionReadyPromise = Promise.resolve()
     return ''
   }
 }

@@ -53,6 +53,8 @@ function writeMarker(project: Project, originalBar: number | null, target: { bar
 
 export default function SignatureLane(props: Props) {
   const { locale, t } = useI18n()
+  const laneRef = useRef<HTMLDivElement | null>(null)
+  const laneHoverRef = useRef(false)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const wrapSizeRef = useRef({ width: 0, height: 0 })
   const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
@@ -231,8 +233,25 @@ export default function SignatureLane(props: Props) {
   }
 
   useEffect(() => {
+    setSelectedBar(null)
+  }, [props.project.id])
+
+  useEffect(() => {
+    const onOutsidePointerDown = (event: PointerEvent) => {
+      if (selectedBar === null) return
+      const target = event.target as Node | null
+      if (target && laneRef.current?.contains(target)) return
+      setSelectedBar(null)
+    }
+    window.addEventListener('pointerdown', onOutsidePointerDown)
+    return () => window.removeEventListener('pointerdown', onOutsidePointerDown)
+  }, [selectedBar])
+
+  useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
+      if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
+      const active = document.activeElement
+      if (!laneHoverRef.current && !(active && laneRef.current?.contains(active))) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (selectedBar === null) return
@@ -242,21 +261,21 @@ export default function SignatureLane(props: Props) {
       if (matchesShortcut(event, 'arrangement.copy') && !hasActiveTextSelection()) {
         clipboardRef.current = { numerator: marker.numerator, denominator: marker.denominator }
         event.preventDefault()
-        event.stopPropagation()
+        event.stopImmediatePropagation()
       } else if (fixedPasteChord && clipboardRef.current) {
         const bar = Math.max(1, barForTick(props.project, props.playheadTicks))
         const clip = clipboardRef.current
         props.updateProject(project => writeMarker(project, null, { bar, ...clip }), false)
         setSelectedBar(bar)
         event.preventDefault()
-        event.stopPropagation()
+        event.stopImmediatePropagation()
       } else if (matchesShortcut(event, 'arrangement.delete') && selectedBar > 0) {
         props.updateProject(project => {
           project.signature_map = sortedPositive(project).filter(point => point.bar !== selectedBar)
         }, false)
         setSelectedBar(null)
         event.preventDefault()
-        event.stopPropagation()
+        event.stopImmediatePropagation()
       }
     }
     window.addEventListener('keydown', key)
@@ -340,7 +359,12 @@ export default function SignatureLane(props: Props) {
   const editX = editing ? xForTick(ticksForBar(props.project, editing.bar)) + 1 : 0
 
   return (
-    <div className="signature-lane">
+    <div
+      ref={laneRef}
+      className="signature-lane"
+      onPointerEnter={() => { laneHoverRef.current = true }}
+      onPointerLeave={() => { laneHoverRef.current = false }}
+    >
       <canvas
         ref={canvasRef}
         onPointerDown={onPointerDown}

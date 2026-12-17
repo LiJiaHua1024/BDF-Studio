@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ArrowRightToLine,
   Circle,
@@ -1120,7 +1121,7 @@ export default function TransportBar(props: Props) {
         )}
       </div>
 
-      {managerOpen && (
+      {managerOpen && typeof document !== 'undefined' && createPortal(
         <>
           <div className="project-manager-backdrop" onClick={() => setManagerOpen(false)} />
           <div ref={managerPopoverRef} className="project-manager-popover" role="dialog" aria-label={t('Project manager')}>
@@ -1261,7 +1262,8 @@ export default function TransportBar(props: Props) {
               </div>
             </div>
           </div>
-        </>
+        </>,
+        document.body,
       )}
 
       <div className="transport-group transport-center" data-tauri-drag-region={dragRegionAttr}>
@@ -1394,7 +1396,7 @@ export default function TransportBar(props: Props) {
             <span className="midi-clock-summary">{midiClockSummary}</span>
           </button>
 
-          {midiClockOpen && (
+          {midiClockOpen && typeof document !== 'undefined' && createPortal(
             <>
               <div className="recording-prefs-backdrop" onClick={() => setMidiClockOpen(false)} />
               <div ref={midiClockPopoverRef} className="recording-prefs-popover midi-clock-popover" role="dialog" aria-label={t('MIDI Clock external sync')} onClick={event => event.stopPropagation()}>
@@ -1441,10 +1443,11 @@ export default function TransportBar(props: Props) {
                 {webMidiSupported && midiInputCount === 0 && <p className="midi-clock-degraded">{t('No MIDI inputs are currently visible. Connect or enable a clock source; normal BDF Studio playback remains unaffected.')}</p>}
                 <p>{t('BDF Studio follows MIDI Start/Continue/Stop, Song Position Pointer, and clock pulses. Project tempo data is never rewritten; long-term tempo differences are corrected by bounded seeks no more often than once every 1.2 seconds. Already-rendered audio is not time-stretched to the external tempo.')}</p>
               </div>
-            </>
+            </>,
+            document.body,
           )}
 
-          {recordPrefsOpen && (
+          {recordPrefsOpen && typeof document !== 'undefined' && createPortal(
             <>
               <div className="recording-prefs-backdrop" onClick={() => setRecordPrefsOpen(false)} />
               <div ref={recordPrefsPopoverRef} className="recording-prefs-popover" role="dialog" aria-label={t('Recording preferences')} onClick={event => event.stopPropagation()}>
@@ -1512,9 +1515,10 @@ export default function TransportBar(props: Props) {
                 <p>{t('Pre-count plays clicks before recording and playback begin at the marker.')}</p>
                 <p>{t('Automatic punch uses the active loop range as punch locators, crops captured PCM to that range, and stops capture at punch-out while playback continues.')}</p>
               </div>
-            </>
+            </>,
+            document.body,
           )}
-          {recordChoiceOpen && (
+          {recordChoiceOpen && typeof document !== 'undefined' && createPortal(
             <>
               <div className="recording-prefs-backdrop" onClick={() => setRecordChoiceOpen(false)} />
               <div ref={recordChoicePopoverRef} className="recording-prefs-popover record-choice-popover" role="dialog" aria-label={t('Choose recording type')} onClick={event => event.stopPropagation()}>
@@ -1531,7 +1535,8 @@ export default function TransportBar(props: Props) {
                   </button>
                 </div>
               </div>
-            </>
+            </>,
+            document.body,
           )}
         </div>
 
@@ -1619,7 +1624,7 @@ export default function TransportBar(props: Props) {
             <Upload size={13} strokeWidth={1.85} aria-hidden="true" />
             <span className="btn-label">{props.importingAudio ? t('Importing…') : t('Import')}</span>
           </button>
-          {importMenuOpen && (
+          {importMenuOpen && typeof document !== 'undefined' && createPortal(
             <>
               <div className="import-menu-backdrop" onClick={() => setImportMenuOpen(false)} />
               <div ref={importMenuRef} className="import-menu-popover" role="menu" aria-label={t('Import files')}>
@@ -1645,7 +1650,8 @@ export default function TransportBar(props: Props) {
                   </div>
                 </button>
               </div>
-            </>
+            </>,
+            document.body,
           )}
           <input ref={midiImportInputRef} className="visually-hidden-file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl" onChange={event => handleImportFile('midi', event)} />
           <input ref={templatePackageInputRef} className="visually-hidden-file template-package-input" type="file" accept=".zip" onChange={handleTemplatePackageFile} />

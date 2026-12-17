@@ -99,6 +99,9 @@ export default function FlashScorePanel(props: Props) {
   livePreviewRef.current = livePreviewAudio
   const activeProjectIdRef = useRef(props.project.id)
   activeProjectIdRef.current = props.project.id
+  const openRef = useRef(props.open)
+  openRef.current = props.open
+  const sessionEpochRef = useRef(0)
   const prevProjectIdRef = useRef(props.project.id)
   const abcDirtyRef = useRef(abcDirty)
   abcDirtyRef.current = abcDirty
@@ -131,7 +134,7 @@ export default function FlashScorePanel(props: Props) {
   }, [])
 
   const schedulePcmBuffer = useCallback((buffer: ArrayBuffer) => {
-    if (!livePreviewRef.current) return
+    if (!openRef.current || !livePreviewRef.current) return
     const decoded = decodeFlashPcmF32Stereo(buffer)
     if (!decoded.frames) return
     let ctx = audioCtxRef.current
@@ -223,10 +226,14 @@ export default function FlashScorePanel(props: Props) {
   useEffect(() => {
     if (prevProjectIdRef.current === props.project.id) return
     prevProjectIdRef.current = props.project.id
+    sessionEpochRef.current += 1
     abcFetchSeqRef.current += 1
     abcSyncedKeyRef.current = ''
     abcDirtyRef.current = false
     lyricsDirtyRef.current = false
+    seenSeqRef.current = 0
+    fetchedFramesRef.current = 0
+    pollInFlightRef.current = false
     setAbcDirty(false)
     setLyricsDirty(false)
     setAbcDraft('')
@@ -234,6 +241,14 @@ export default function FlashScorePanel(props: Props) {
     setAbcMeta(null)
     setAbcError('')
     setSelectedTrackId('')
+    setSessionId('')
+    setSessionStatus('idle')
+    setRenderedSeconds(0)
+    setTotalSeconds(0)
+    setSessionError('')
+    setImportedSummary('')
+    setSubmitting(false)
+    setImporting(false)
     stopAudioStream()
   }, [props.project.id, stopAudioStream])
 
@@ -284,12 +299,15 @@ export default function FlashScorePanel(props: Props) {
       return
     }
     let cancelled = false
+    const targetProjectId = props.project.id
+    const targetEpoch = sessionEpochRef.current
+    const isStale = () => cancelled || !openRef.current || activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== targetEpoch
     const poll = async () => {
-      if (cancelled || pollInFlightRef.current) return
+      if (isStale() || pollInFlightRef.current) return
       pollInFlightRef.current = true
       try {
         const page = await api.flashSessionEvents(sessionId, seenSeqRef.current)
-        if (cancelled) return
+        if (isStale()) return
         for (const ev of page.events || []) {
           seenSeqRef.current = Math.max(seenSeqRef.current, Number(ev.seq || seenSeqRef.current))
           if (ev.event === 'metadata' && ev.metadata && typeof ev.metadata.duration === 'number' && Number.isFinite(ev.metadata.duration)) {
@@ -297,9 +315,10 @@ export default function FlashScorePanel(props: Props) {
           } else if (ev.event === 'audio' && typeof ev.end === 'number') {
             const targetEnd = Math.max(0, Math.round(ev.end))
             setRenderedSeconds(targetEnd / 48000)
-            while (targetEnd > fetchedFramesRef.current && !cancelled) {
+            while (targetEnd > fetchedFramesRef.current && !isStale()) {
               const chunkEnd = Math.min(targetEnd, fetchedFramesRef.current + 480000)
               const pcm = await api.flashSessionPcm(sessionId, fetchedFramesRef.current, chunkEnd, 'preview')
+              if (isStale()) return
               fetchedFramesRef.current = chunkEnd
               if (page.status !== 'paused') schedulePcmBuffer(pcm)
             }
@@ -310,7 +329,7 @@ export default function FlashScorePanel(props: Props) {
         const nextStatus = (page.status || 'running') as typeof sessionStatus
         setSessionStatus(nextStatus)
       } catch (error) {
-        if (!cancelled) setSessionError(responseErrorMessage(error))
+        if (!isStale()) setSessionError(responseErrorMessage(error))
       } finally {
         pollInFlightRef.current = false
       }
@@ -321,7 +340,7 @@ export default function FlashScorePanel(props: Props) {
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [props.open, sessionId, sessionStatus, schedulePcmBuffer, t])
+  }, [props.open, props.project.id, sessionId, sessionStatus, schedulePcmBuffer, t])
 
   const handleWake = async () => {
     setWaking(true)
@@ -355,6 +374,8 @@ export default function FlashScorePanel(props: Props) {
   }
 
   const startGeneration = async () => {
+    const targetProjectId = props.project.id
+    const epoch = sessionEpochRef.current
     const trimmedDur = durationOverride.trim()
     const parsedDur = trimmedDur ? Number(trimmedDur) : null
     if (parsedDur !== null && (!Number.isFinite(parsedDur) || parsedDur < 0.08 || parsedDur > 600)) {
@@ -377,7 +398,7 @@ export default function FlashScorePanel(props: Props) {
     setTotalSeconds(parsedDur !== null && Number.isFinite(parsedDur) ? parsedDur : metaDuration)
     try {
       const seedVal = seedInput.trim() ? Number(seedInput) : null
-      const result = await api.createFlashSession(props.project.id, {
+      const result = await api.createFlashSession(targetProjectId, {
         caption: caption.trim(),
         mode,
         track_id: selectedTrackId || null,
@@ -390,35 +411,45 @@ export default function FlashScorePanel(props: Props) {
         streaming: true,
         use_abc: true,
       })
+      if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== epoch) return
       const sid = extractFlashSessionId(result)
       if (!sid) throw new Error(t('ACE Music Flash did not return a session ID'))
       setSessionId(sid)
       setSessionStatus(String(result.session?.status || 'running') === 'queued' ? 'queued' : 'running')
       if (result.abc && !abcDirtyRef.current) setAbcDraft(result.abc)
     } catch (error) {
-      setSessionError(responseErrorMessage(error))
+      if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === epoch) {
+        setSessionError(responseErrorMessage(error))
+      }
     } finally {
-      setSubmitting(false)
+      if (sessionEpochRef.current === epoch) setSubmitting(false)
     }
   }
 
   const handleControl = async (action: 'pause' | 'resume' | 'stop') => {
     if (!sessionId) return
+    const targetProjectId = props.project.id
+    const epoch = sessionEpochRef.current
     setSessionError('')
     if (action === 'pause' || action === 'stop') stopAudioStream()
     try {
       const result = await api.controlFlashSession(sessionId, action)
+      if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== epoch) return
       if (action === 'pause') setSessionStatus('paused')
       else if (action === 'resume') {
         setSessionStatus(String(result?.status || 'running') === 'queued' ? 'queued' : 'running')
       } else setSessionStatus('stopped')
     } catch (error) {
-      setSessionError(responseErrorMessage(error))
+      if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === epoch) {
+        setSessionError(responseErrorMessage(error))
+      }
     }
   }
 
   const handleRetake = async () => {
     if (!sessionId) return
+    const targetProjectId = props.project.id
+    const epoch = sessionEpochRef.current
     const rawSec = retakeSeconds.trim() ? Number(retakeSeconds) : 0
     if (retakeMode === 'seconds' && (!Number.isFinite(rawSec) || rawSec < 0 || rawSec > 600)) {
       setSessionError(t('Retake start seconds must be between 0 and 600'))
@@ -444,6 +475,7 @@ export default function FlashScorePanel(props: Props) {
             seed: seedVal !== null && Number.isFinite(seedVal) ? Math.round(seedVal) : null,
           }
       const result = await api.retakeFlashSession(sessionId, payload)
+      if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== epoch) return
       const nextSid = extractFlashSessionId(result, sessionId)
       seenSeqRef.current = 0
       fetchedFramesRef.current = retakeMode === 'abc_prefix' ? 0 : Math.round(sec * 48000)
@@ -451,21 +483,26 @@ export default function FlashScorePanel(props: Props) {
       setSessionId(nextSid)
       setSessionStatus(String(result?.status || 'queued') === 'running' ? 'running' : 'queued')
     } catch (error) {
-      setSessionError(responseErrorMessage(error))
+      if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === epoch) {
+        setSessionError(responseErrorMessage(error))
+      }
     }
   }
 
   const handleImport = async () => {
     if (!sessionId) return
+    const targetProjectId = props.project.id
+    const epoch = sessionEpochRef.current
     setImporting(true)
     setSessionError('')
     try {
-      const result = await api.importFlashSession(props.project.id, sessionId, {
+      const result = await api.importFlashSession(targetProjectId, sessionId, {
         track_name: importTrackName.trim(),
         start_ticks: Math.max(0, Math.round(props.playheadTicks)),
         split_stems: splitStems || extractVocalMidi,
         extract_vocal_midi: extractVocalMidi,
       })
+      if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== epoch) return
       if (result.separation_job) {
         props.onJobCreated(result.separation_job)
       }
@@ -477,9 +514,11 @@ export default function FlashScorePanel(props: Props) {
           : t('Imported “{name}” to arrangement', { name: result.track.name }),
       )
     } catch (error) {
-      setSessionError(responseErrorMessage(error))
+      if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === epoch) {
+        setSessionError(responseErrorMessage(error))
+      }
     } finally {
-      setImporting(false)
+      if (sessionEpochRef.current === epoch) setImporting(false)
     }
   }
 

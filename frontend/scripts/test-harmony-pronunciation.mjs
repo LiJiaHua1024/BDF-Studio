@@ -43,8 +43,8 @@ test('harmony API, dialog payload, undoable app mutation, and bilingual labels a
 
   const app = read('../src/App.tsx')
   assert.match(app, /const createHarmony = useCallback/)
-  assert.match(app, /await api\.saveProject\(current\)/)
-  assert.match(app, /api\.createHarmony\(current\.id, trackId, options\)/)
+  assert.match(app, /await flushPendingSave\(\)/)
+  assert.match(app, /api\.createHarmony\(latest\.id, trackId, options\)/)
   assert.match(app, /setPast\(items => \[\.\.\.items\.slice\(-80\), before\]\)/)
   assert.match(app, /onCreateHarmony=\{createHarmony\}/)
 

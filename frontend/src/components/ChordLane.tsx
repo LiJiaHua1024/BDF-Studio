@@ -355,7 +355,11 @@ export default function ChordLane(props: Props) {
     if (hit.kind === 'loop-button') {
       props.updateProject(project => {
         const clip = chordTrack(project).clips.find(item => item.id === hit.clip.id)
-        if (clip) clip.loop_count = Math.max(1, (clip.loop_count || 0) + 1)
+        if (!clip) return
+        const nextLoops = Math.max(1, (clip.loop_count || 0) + 1)
+        const nextEnd = clip.start_ticks + clip.duration_ticks * (nextLoops + 1)
+        const overlaps = chordTrack(project).clips.some(other => other.id !== clip.id && clip.start_ticks < clipEnd(other) && nextEnd > other.start_ticks)
+        if (!overlaps) clip.loop_count = nextLoops
       }, false)
       return
     }
@@ -377,7 +381,15 @@ export default function ChordLane(props: Props) {
             insertStart = anchor.start_ticks + anchor.duration_ticks
             duration = original - anchor.duration_ticks
           } else if (index + 1 === ordered.length) {
-            duration = project.ppq
+            const nextNeighborStart = chordTrack(project).clips
+              .filter(other => other.id !== clip.id && other.start_ticks >= clip.start_ticks)
+              .reduce((minStart, other) => Math.min(minStart, other.start_ticks), Infinity)
+            const maxSingleDuration = Number.isFinite(nextNeighborStart)
+              ? Math.floor((nextNeighborStart - clip.start_ticks) / ((clip.loop_count || 0) + 1))
+              : Infinity
+            const room = maxSingleDuration - start
+            if (room < 1) return
+            duration = Math.min(project.ppq, room)
             clip.duration_ticks = Math.max(clip.duration_ticks, start + duration)
           } else return
         }
@@ -458,9 +470,21 @@ export default function ChordLane(props: Props) {
         chord.duration_ticks = Math.max(1, Math.min(maxDuration, drag.originalDuration + deltaTicks))
       } else if (drag.kind === 'clip-end') {
         const lastEnd = Math.max(...clip.chords.map(chord => chord.start_ticks + chord.duration_ticks))
-        clip.duration_ticks = Math.max(lastEnd, drag.originalDuration + deltaTicks)
+        const nextNeighborStart = chordTrack(project).clips
+          .filter(other => other.id !== clip.id && other.start_ticks >= clip.start_ticks)
+          .reduce((minStart, other) => Math.min(minStart, other.start_ticks), Infinity)
+        const maxDuration = Number.isFinite(nextNeighborStart)
+          ? Math.max(lastEnd, Math.floor((nextNeighborStart - clip.start_ticks) / ((clip.loop_count || 0) + 1)))
+          : Infinity
+        clip.duration_ticks = Math.max(lastEnd, Math.min(maxDuration, drag.originalDuration + deltaTicks))
       } else if (drag.kind === 'loop-end') {
-        clip.loop_count = Math.max(1, Math.min(128, drag.originalLoops + Math.round(deltaTicks / Math.max(1, clip.duration_ticks))))
+        const nextNeighborStart = chordTrack(project).clips
+          .filter(other => other.id !== clip.id && other.start_ticks >= clip.start_ticks)
+          .reduce((minStart, other) => Math.min(minStart, other.start_ticks), Infinity)
+        const maxLoops = Number.isFinite(nextNeighborStart)
+          ? Math.max(0, Math.floor((nextNeighborStart - clip.start_ticks) / Math.max(1, clip.duration_ticks)) - 1)
+          : 128
+        clip.loop_count = Math.min(Math.min(128, maxLoops), Math.max(1, drag.originalLoops + Math.round(deltaTicks / Math.max(1, clip.duration_ticks))))
       }
     }, true)
   }

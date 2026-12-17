@@ -1358,8 +1358,8 @@
 .mixer-monitor-error { max-width: 150px; color: #ff8f9a; font-size: 10px; line-height: 1.25; margin-top: 5px; overflow-wrap: anywhere; }
 
 .record-prefs-toggle.active { border-color: #ff9f43; color: #ffd29c; }
-.recording-prefs-backdrop { position: fixed; inset: 0; z-index: 80; background: transparent; }
-.recording-prefs-popover { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); z-index: 81; width: 265px; padding: 12px; border: 1px solid #35405c; border-radius: 10px; background: #111722; box-shadow: 0 16px 42px rgba(0,0,0,.45); color: #cfd7ed; font-size: 11px; }
+.recording-prefs-backdrop { position: fixed; inset: 0; z-index: 84; background: transparent; }
+.recording-prefs-popover { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); z-index: 86; width: 265px; padding: 12px; border: 1px solid #35405c; border-radius: 10px; background: #111722; box-shadow: 0 16px 42px rgba(0,0,0,.45); color: #cfd7ed; font-size: 11px; }
 .recording-prefs-popover label { display: grid; grid-template-columns: 86px 1fr auto; align-items: center; gap: 7px; margin-bottom: 9px; }
 .recording-prefs-popover select, .recording-prefs-popover input { min-width: 0; background: #0d111b; color: #eef3ff; border: 1px solid #30384f; border-radius: 6px; padding: 5px 6px; }
 .recording-prefs-popover p { margin: 7px 0 0; color: #8f9bb8; line-height: 1.35; }
@@ -1745,7 +1745,7 @@
 .video-clip-controls input { width: 45px; height: 18px; font-size: 9px; padding: 1px 2px; }
 .video-monitor-shell { position: fixed; right: 22px; top: 76px; z-index: 80; pointer-events: none; }
 .video-monitor-shell .video-monitor { pointer-events: auto; }
-.video-monitor { width: min(620px, 48vw); background: #101622; border: 1px solid #34405a; border-radius: 10px; padding: 10px; box-shadow: 0 16px 60px #000a; }
+.video-monitor { width: min(620px, 48vw); max-height: calc(100vh - 92px); overflow-y: auto; overscroll-behavior: contain; background: #101622; border: 1px solid #34405a; border-radius: 10px; padding: 10px; box-shadow: 0 16px 60px #000a; }
 .video-monitor-title { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; color: #e7eefc; }
 .video-monitor-title span { color: #93a2bd; font-size: 11px; flex: 1; }
 .video-monitor video { width: 100%; max-height: 68vh; background: #000; border-radius: 6px; display: block; }
@@ -1762,7 +1762,7 @@
 
 @media (max-width: 1400px) {
   .video-monitor-shell { right: 12px; top: 68px; }
-  .video-monitor-shell .video-monitor { width: min(520px, 46vw); }
+  .video-monitor-shell .video-monitor { width: min(520px, 46vw); max-height: calc(100vh - 80px); }
 }
 
 .video-export-editor { margin-top: 8px; padding-top: 8px; border-top: 1px solid #252b3d; display: grid; gap: 6px; }

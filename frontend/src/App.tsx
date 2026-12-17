@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { AlertTriangle, Check, Copy, Sparkles, X } from 'lucide-react'
 import { copyTextToClipboard, isCopyableContextMenuTarget } from './clipboard'
-import { api, authedFetch, importAudio, importMidi, importMusicXML, importSvp, importUfdata, importUstx, renderFileUrl } from './api'
+import { api, authedFetch, importAudio, importMidi, importMusicXML, importSvp, importUfdata, importUstx, renderFileUrl, whenAuthSessionReady } from './api'
 import ArrangementView from './components/ArrangementView'
 import AddLayerPanel from './components/AddLayerPanel'
 import FlashScorePanel from './components/FlashScorePanel'
@@ -1521,6 +1521,7 @@ export default function App() {
   const playbackRebuildTimer = useRef<number | null>(null)
   const loopRestarting = useRef(false)
   const pendingLoopRestart = useRef<{ startTicks: number; endTicks: number; boundaryClock: number; scheduling: boolean } | null>(null)
+  const pendingLoopTokenRef = useRef(0)
   const loopRangeRef = useRef<{ start: number; end: number } | null>(null)
   const loopEnabledRef = useRef(false)
   const playbackClockProbe = useRef({ clock: -1, wall: 0 })
@@ -2025,113 +2026,121 @@ export default function App() {
   }, [recordServerSnapshot])
 
   useEffect(() => {
-    const source = new EventSource('/api/events')
-    source.addEventListener('project_updated', event => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data)
-        const incoming = data.payload?.project
-        if (incoming) {
-          setProjectList(current => {
-            const metadata = incoming.metadata || {}
-            const summary = {
-              id: incoming.id,
-              title: incoming.title,
-              bpm: incoming.bpm,
-              track_count: incoming.tracks?.length,
-              updated_at: incoming.updated_at,
-              pinned: Boolean(metadata.pinned),
-              tags: Array.isArray(metadata.tags) ? metadata.tags : [],
-              folders: Array.isArray(metadata.folders) ? metadata.folders : [],
-            }
-            const next = current.some(item => item.id === incoming.id)
-              ? current.map(item => item.id === incoming.id ? summary : item)
-              : [summary, ...current]
-            return [...next].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updated_at || 0) - (a.updated_at || 0))
-          })
-        }
-        if (incoming) reconcileSseProjectRef.current(incoming)
-      } catch {}
+    let disposed = false
+    let source: EventSource | null = null
+    void whenAuthSessionReady().then(() => {
+      if (disposed) return
+      source = new EventSource('/api/events')
+      source.addEventListener('project_updated', event => {
+        try {
+          const data = JSON.parse((event as MessageEvent).data)
+          const incoming = data.payload?.project
+          if (incoming) {
+            setProjectList(current => {
+              const metadata = incoming.metadata || {}
+              const summary = {
+                id: incoming.id,
+                title: incoming.title,
+                bpm: incoming.bpm,
+                track_count: incoming.tracks?.length,
+                updated_at: incoming.updated_at,
+                pinned: Boolean(metadata.pinned),
+                tags: Array.isArray(metadata.tags) ? metadata.tags : [],
+                folders: Array.isArray(metadata.folders) ? metadata.folders : [],
+              }
+              const next = current.some(item => item.id === incoming.id)
+                ? current.map(item => item.id === incoming.id ? summary : item)
+                : [summary, ...current]
+              return [...next].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updated_at || 0) - (a.updated_at || 0))
+            })
+          }
+          if (incoming) reconcileSseProjectRef.current(incoming)
+        } catch {}
+      })
+      source.addEventListener('project_deleted', event => {
+        try {
+          const data = JSON.parse((event as MessageEvent).data)
+          const deletedId = data.payload?.project_id
+          if (!deletedId) return
+          setProjectList(current => current.filter(item => item.id !== deletedId))
+          if (projectRef.current?.id === deletedId && locallyDeletingProjectId.current !== deletedId) {
+            void (async () => {
+              if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+              transactionBase.current = null
+              const list = await api.listProjects()
+              const loadable = list.filter(item => !item.corrupt && item.openable !== false)
+              const next = loadable.length ? await api.getProject(loadable[0].id) : await api.createProject('Untitled BDF Studio Project')
+              setProjectList(list.length ? list : [{ id: next.id, title: next.title }])
+              setProjectRef(next)
+              markCleanServerSnapshot(next)
+              applyLoopFromProject(next)
+              setSelectedTrackId(next.tracks[0]?.id)
+              setPast([]); setFuture([]); setPlayheadTicks(0); setClipEditorAnchorTicks(0)
+            })()
+          }
+        } catch {}
+      })
+      source.addEventListener('sound_pool', event => {
+        try {
+          const data = JSON.parse((event as MessageEvent).data)
+          if (data.payload?.project_id && data.payload.project_id === projectRef.current?.id) {
+            setSoundPoolSyncVersion(count => count + 1)
+          }
+        } catch {}
+      })
+      source.addEventListener('speech_storyboard', event => {
+        try {
+          const data = JSON.parse((event as MessageEvent).data)
+          if (data.payload?.project_id && data.payload.project_id === projectRef.current?.id) {
+            setSpeechStoryboardSyncVersion(count => count + 1)
+          }
+        } catch {}
+      })
+      source.addEventListener('render_job', event => {
+        try {
+          const data = JSON.parse((event as MessageEvent).data)
+          const job = data.payload as RenderJob
+          setJobs(current => [job, ...current.filter(j => j.id !== job.id)])
+        } catch {}
+      })
+      source.addEventListener('system_install', event => {
+        try {
+          const data = JSON.parse((event as MessageEvent).data)
+          if (data.payload) setInstallState(data.payload as BootstrapInstallState)
+        } catch {}
+      })
+      source.addEventListener('voice_library', () => {
+        api.listVoices().then(setDefaultVoices).catch(() => {})
+      })
+      source.addEventListener('diffsinger_library', () => {
+        api.systemDiagnostics().then(setDiagnostics).catch(() => {})
+      })
+      source.addEventListener('handoff', event => {
+        try {
+          const data = JSON.parse((event as MessageEvent).data)
+          const handoffEvent = data.payload || data
+          if (handoffEvent?.type === 'external_audio' && handoffEvent.payload?.file_name) {
+            setHandoffExternalAudioHint({
+              fileName: String(handoffEvent.payload.file_name),
+              path: String(handoffEvent.payload.path || ''),
+              receivedAt: Date.now(),
+            })
+          }
+        } catch {}
+      })
+      source.addEventListener('desktop_windows', event => {
+        try {
+          const data = JSON.parse((event as MessageEvent).data)
+          if (Array.isArray(data.payload?.open_windows)) {
+            setDesktopCapabilities(curr => curr ? { ...curr, open_windows: data.payload.open_windows } : curr)
+          }
+        } catch {}
+      })
     })
-    source.addEventListener('project_deleted', event => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data)
-        const deletedId = data.payload?.project_id
-        if (!deletedId) return
-        setProjectList(current => current.filter(item => item.id !== deletedId))
-        if (projectRef.current?.id === deletedId && locallyDeletingProjectId.current !== deletedId) {
-          void (async () => {
-            if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-            transactionBase.current = null
-            const list = await api.listProjects()
-            const loadable = list.filter(item => !item.corrupt && item.openable !== false)
-            const next = loadable.length ? await api.getProject(loadable[0].id) : await api.createProject('Untitled BDF Studio Project')
-            setProjectList(list.length ? list : [{ id: next.id, title: next.title }])
-            setProjectRef(next)
-            markCleanServerSnapshot(next)
-            applyLoopFromProject(next)
-            setSelectedTrackId(next.tracks[0]?.id)
-            setPast([]); setFuture([]); setPlayheadTicks(0); setClipEditorAnchorTicks(0)
-          })()
-        }
-      } catch {}
-    })
-    source.addEventListener('sound_pool', event => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data)
-        if (data.payload?.project_id && data.payload.project_id === projectRef.current?.id) {
-          setSoundPoolSyncVersion(count => count + 1)
-        }
-      } catch {}
-    })
-    source.addEventListener('speech_storyboard', event => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data)
-        if (data.payload?.project_id && data.payload.project_id === projectRef.current?.id) {
-          setSpeechStoryboardSyncVersion(count => count + 1)
-        }
-      } catch {}
-    })
-    source.addEventListener('render_job', event => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data)
-        const job = data.payload as RenderJob
-        setJobs(current => [job, ...current.filter(j => j.id !== job.id)])
-      } catch {}
-    })
-    source.addEventListener('system_install', event => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data)
-        if (data.payload) setInstallState(data.payload as BootstrapInstallState)
-      } catch {}
-    })
-    source.addEventListener('voice_library', () => {
-      api.listVoices().then(setDefaultVoices).catch(() => {})
-    })
-    source.addEventListener('diffsinger_library', () => {
-      api.systemDiagnostics().then(setDiagnostics).catch(() => {})
-    })
-    source.addEventListener('handoff', event => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data)
-        const handoffEvent = data.payload || data
-        if (handoffEvent?.type === 'external_audio' && handoffEvent.payload?.file_name) {
-          setHandoffExternalAudioHint({
-            fileName: String(handoffEvent.payload.file_name),
-            path: String(handoffEvent.payload.path || ''),
-            receivedAt: Date.now(),
-          })
-        }
-      } catch {}
-    })
-    source.addEventListener('desktop_windows', event => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data)
-        if (Array.isArray(data.payload?.open_windows)) {
-          setDesktopCapabilities(curr => curr ? { ...curr, open_windows: data.payload.open_windows } : curr)
-        }
-      } catch {}
-    })
-    return () => source.close()
+    return () => {
+      disposed = true
+      source?.close()
+    }
   }, [setProjectRef, applyLoopFromProject])
 
   useEffect(() => {
@@ -3418,9 +3427,17 @@ export default function App() {
   const createVocalDoubles = useCallback(async (trackId: string, options: { count: number; similarity: number; randomize_user_pitch: boolean }) => {
     const current = projectRef.current
     if (!current) return
-    const before = clone(current)
     try {
-      const response = await api.createVocalDoubles(current.id, trackId, options)
+      const flushed = await flushPendingSave()
+      if (!flushed) {
+        const message = saveErrorRef.current || tr('Failed to save pending project changes before server operation')
+        setError(message)
+        throw new Error(message)
+      }
+      const latest = projectRef.current
+      if (!latest || latest.id !== current.id) return
+      const before = clone(latest)
+      const response = await api.createVocalDoubles(latest.id, trackId, options)
       setPast(items => [...items.slice(-80), before])
       setFuture([])
       rememberUndoSignature(response.project)
@@ -3433,15 +3450,22 @@ export default function App() {
       setError(message)
       throw error
     }
-  }, [applyLoopFromProject, rememberUndoSignature, setProjectRef, markCleanServerSnapshot])
+  }, [applyLoopFromProject, flushPendingSave, rememberUndoSignature, setProjectRef, markCleanServerSnapshot])
 
   const createHarmony = useCallback(async (trackId: string, options: HarmonyGenerateOptions) => {
     const current = projectRef.current
     if (!current) return
-    const before = clone(current)
     try {
-      await api.saveProject(current)
-      const response = await api.createHarmony(current.id, trackId, options)
+      const flushed = await flushPendingSave()
+      if (!flushed) {
+        const message = saveErrorRef.current || tr('Failed to save pending project changes before server operation')
+        setError(message)
+        throw new Error(message)
+      }
+      const latest = projectRef.current
+      if (!latest || latest.id !== current.id) return
+      const before = clone(latest)
+      const response = await api.createHarmony(latest.id, trackId, options)
       setPast(items => [...items.slice(-80), before])
       setFuture([])
       rememberUndoSignature(response.project)
@@ -3454,7 +3478,7 @@ export default function App() {
       setError(message)
       throw error
     }
-  }, [applyLoopFromProject, rememberUndoSignature, setProjectRef, markCleanServerSnapshot])
+  }, [applyLoopFromProject, flushPendingSave, rememberUndoSignature, setProjectRef, markCleanServerSnapshot])
 
   function prepareRecordingMode(trackId: string, mode: 'audio' | 'midi') {
     updateProject(next => {
@@ -3595,7 +3619,9 @@ export default function App() {
   }, [])
 
   const discardPendingLoopGraph = useCallback(() => {
+    pendingLoopTokenRef.current += 1
     const pending = playback.current.pendingGraph
+    const hadCommittedGraph = Boolean(pending)
     if (pending) {
       pending.sources.forEach(source => {
         try { source.stop(0) } catch {}
@@ -3611,6 +3637,7 @@ export default function App() {
     }
     playback.current.pendingGraph = undefined
     pendingLoopRestart.current = null
+    return hadCommittedGraph
   }, [])
 
   const stopActiveSourcesAt = useCallback((clock: number) => {
@@ -3825,13 +3852,14 @@ export default function App() {
     window.setTimeout(cleanup, Math.ceil((fadeSeconds + oldRoutingDelaySeconds + 0.08) * 1000))
   }, [discardPendingLoopGraph])
 
-  const schedulePlayback = useCallback(async (targetProject: Project, startTicks: number, continuous = false, transitionFadeInSeconds = 0, deferredStartClock?: number) => {
+  const schedulePlayback = useCallback(async (targetProject: Project, startTicks: number, continuous = false, transitionFadeInSeconds = 0, deferredStartClock?: number, deferredLoopToken?: number) => {
     const deferred = deferredStartClock !== undefined && Number.isFinite(deferredStartClock)
     const generation = deferred ? playback.current.generation : playback.current.generation + 1
+    const isStale = () => playback.current.generation !== generation || (deferred && deferredLoopToken !== undefined && pendingLoopTokenRef.current !== deferredLoopToken)
     if (!deferred) playback.current.generation = generation
     if (!deferred) (window as any).__openaceVocalGuidePreviewCount = 0
     const independentMixPaths = await materializeIndependentVocalPlaybackMixes(targetProject)
-    if (playback.current.generation !== generation) return false
+    if (isStale()) return false
     const renderedTracks = targetProject.tracks
       .map(track => {
         const clipPaths = new Set((track.clips || []).map(clip => clip.path))
@@ -3951,6 +3979,7 @@ export default function App() {
       setError(tr('Audio output could not start. Check the browser/system audio device, then press Play again.'))
       return false
     }
+    if (isStale()) return false
     playback.current.ctx = ctx
     if (ctx && projectUsesLimiter(targetProject)) {
       try {
@@ -3959,6 +3988,7 @@ export default function App() {
         setError(error?.message || tr('Limiter AudioWorklet could not be loaded'))
         return false
       }
+      if (isStale()) return false
     }
     if (!deferred) {
       playback.current.startMs = performance.now()
@@ -3978,12 +4008,12 @@ export default function App() {
         return null
       }
     })))
-    if (playback.current.generation !== generation) return false
+    if (isStale()) return false
     const chordState = targetProject.chord_track
     const chordBuffer = chordState && !chordState.mute && chordState.clips?.length
       ? await renderChordPlaybackBuffer(ctx, targetProject)
       : null
-    if (playback.current.generation !== generation) return false
+    if (isStale()) return false
     const nextAnalysers: Record<string, AnalyserNode> = {}
     const meterOwner = {}
     const decodedTrackIds = new Set(tracksAndBuffers.flatMap(item => item ? [item.track.id] : []))
@@ -4017,7 +4047,15 @@ export default function App() {
       console.warn('Playback routing graph is invalid', error)
       return false
     }
-    const routingLatencyPlan = planRoutingLatency(targetProject, ctx.sampleRate, effectChainLatencySeconds, zeroLatencyDirectMasterSourceIds, audibleSourceTrackIds)
+    const renderedTrackById = new Map(renderedTracks.map(item => [item.id, item]))
+    const latencyProject: Project = {
+      ...targetProject,
+      tracks: targetProject.tracks.map(track => {
+        const rendered = renderedTrackById.get(track.id)
+        return rendered ? { ...track, effects: rendered.effects } : track
+      }),
+    }
+    const routingLatencyPlan = planRoutingLatency(latencyProject, ctx.sampleRate, effectChainLatencySeconds, zeroLatencyDirectMasterSourceIds, audibleSourceTrackIds)
     const masterInput = ctx.createGain()
     masterInput.gain.value = projectMasterVolume(targetProject)
     const masterPreFader = ctx.createGain()
@@ -4027,10 +4065,22 @@ export default function App() {
     masterInput.connect(masterAnalyser)
     masterAnalyser.connect(ctx.destination)
     let nextLoudnessFeed: GainNode | undefined
+    const cleanupUncommittedMaster = () => {
+      unregisterCompressorMeters(meterOwner)
+      try { masterPreFader.disconnect() } catch {}
+      try { masterInput.disconnect() } catch {}
+      try { masterAnalyser.disconnect() } catch {}
+      if (nextLoudnessFeed && playback.current.loudnessNode) {
+        try { nextLoudnessFeed.disconnect(playback.current.loudnessNode) } catch {}
+      }
+    }
     try {
       if (ctx.audioWorklet) {
         await ctx.audioWorklet.addModule('/loudness-worklet.js')
-        if (playback.current.generation !== generation) return false
+        if (isStale()) {
+          cleanupUncommittedMaster()
+          return false
+        }
         let loudnessNode = playback.current.loudnessNode
         let loudnessSink = playback.current.loudnessSink
         if (!loudnessNode || !loudnessSink) {
@@ -4065,6 +4115,10 @@ export default function App() {
     } catch {
       playback.current.loudness.available = false
     }
+    if (isStale()) {
+      cleanupUncommittedMaster()
+      return false
+    }
     if (!continuous && !deferred) {
       playback.current.pendingSeekTicks = null
       playback.current.startMs = performance.now()
@@ -4073,8 +4127,7 @@ export default function App() {
     }
     const baseClock = deferred ? deferredStartClock! : ctx.currentTime
     if (deferred && baseClock <= ctx.currentTime + 0.003) {
-      try { masterInput.disconnect() } catch {}
-      try { masterAnalyser.disconnect() } catch {}
+      cleanupUncommittedMaster()
       return false
     }
     const scheduleOffsetSeconds = continuous && !deferred
@@ -4447,12 +4500,11 @@ export default function App() {
       }, 250)
       playback.current.guideTimer = timerId
     } : undefined
-    if (playback.current.generation !== generation) {
-      unregisterCompressorMeters(meterOwner)
+    if (isStale()) {
       nextTransitionGains.forEach(node => { try { node.disconnect() } catch {} })
+      nextRoutingDelayNodes.forEach(node => { try { node.disconnect() } catch {} })
       Object.values(nextAnalysers).forEach(node => { try { node.disconnect() } catch {} })
-      try { masterInput.disconnect() } catch {}
-      try { masterAnalyser.disconnect() } catch {}
+      cleanupUncommittedMaster()
       return false
     }
     maxRoutingDelaySeconds = Math.max(maxRoutingDelaySeconds, routingLatencyPlan.masterInputLatencySeconds)
@@ -4472,6 +4524,8 @@ export default function App() {
       startGuidePump,
     }
     if (deferred) {
+      stopActiveSourcesAt(baseClock)
+      capMetronomeSessionsAt(baseClock)
       playback.current.pendingGraph = graph
       scheduleMetronome(targetProject, startTicks, baseClock, undefined, false)
     } else {
@@ -4499,7 +4553,7 @@ export default function App() {
     // or after the sources are visible in playback.current and can really be stopped.
     for (const pending of pendingSourceStarts) pending.source.start(pending.when, pending.offset, pending.duration)
     return true
-  }, [scheduleMetronome])
+  }, [scheduleMetronome, stopActiveSourcesAt, capMetronomeSessionsAt])
 
   const seekTransport = useCallback((ticks: number) => {
     const target = Math.max(0, Math.floor(ticks))
@@ -4766,9 +4820,17 @@ export default function App() {
         const activeLoop = loopEnabledRef.current ? loopRangeRef.current : null
         const pending = pendingLoopRestart.current
         if (pending && (!activeLoop || pending.startTicks !== activeLoop.start || pending.endTicks !== activeLoop.end)) {
-          discardPendingLoopGraph()
+          const hadCommitted = discardPendingLoopGraph()
           clearMetronome()
           if (ctx && metronomeEnabledRef.current) scheduleMetronome(current)
+          if (hadCommitted && !loopRestarting.current) {
+            loopRestarting.current = true
+            const elapsedNow = ctx ? ctx.currentTime - playback.current.startContextTime : (performance.now() - playback.current.startMs) / 1000
+            const timingProjectNow = playback.current.timingProject || current
+            const resumeTicks = Math.max(0, Math.floor(secondsToTicks(timingProjectNow, ticksToSeconds(timingProjectNow, playback.current.startTicks) + elapsedNow)))
+            fadeOutPlaybackGraph()
+            void schedulePlayback(current, resumeTicks, true, 0.03).finally(() => { loopRestarting.current = false })
+          }
         }
         if (ctx && pendingLoopRestart.current && ctx.currentTime >= pendingLoopRestart.current.boundaryClock) {
           const midiPunchAtBoundary = midiSessionRef.current
@@ -4787,16 +4849,15 @@ export default function App() {
         if (midiPunch && midiPunch.punchOutTicks !== null && ticks >= midiPunch.punchOutTicks) {
           finishMidiRecording(true)
         }
-        if (activeLoop && ctx && !pendingLoopRestart.current) {
+        if (activeLoop && ctx && !pendingLoopRestart.current && !loopRestarting.current) {
           const epochStartSeconds = ticksToSeconds(timingProject, playback.current.startTicks)
           const boundaryClock = playback.current.startContextTime + ticksToSeconds(timingProject, activeLoop.end) - epochStartSeconds
           const timeUntilBoundary = boundaryClock - ctx.currentTime
           if (timeUntilBoundary > 0.025 && timeUntilBoundary < 0.45) {
+            const loopToken = pendingLoopTokenRef.current
             const pendingRestart = { startTicks: activeLoop.start, endTicks: activeLoop.end, boundaryClock, scheduling: true }
             pendingLoopRestart.current = pendingRestart
-            stopActiveSourcesAt(boundaryClock)
-            capMetronomeSessionsAt(boundaryClock)
-            void schedulePlayback(current, activeLoop.start, false, 0, boundaryClock).then(success => {
+            void schedulePlayback(current, activeLoop.start, false, 0, boundaryClock, loopToken).then(success => {
               if (!success && pendingLoopRestart.current === pendingRestart) pendingLoopRestart.current = null
             })
           }
@@ -5321,10 +5382,17 @@ export default function App() {
   const freezeTrack = useCallback(async (trackId: string) => {
     const current = projectRef.current
     if (!current) return
-    const undoBase = clone(current)
     try {
-      await api.saveProject(current)
-      const response = await api.freezeTrack(current.id, trackId)
+      const flushed = await flushPendingSave()
+      if (!flushed) {
+        const message = saveErrorRef.current || tr('Failed to save pending project changes before server operation')
+        setError(message)
+        throw new Error(message)
+      }
+      const latest = projectRef.current
+      if (!latest || latest.id !== current.id) return
+      const undoBase = clone(latest)
+      const response = await api.freezeTrack(latest.id, trackId)
       adoptServerProject(response.project, undoBase)
       applyLoopFromProject(response.project)
     } catch (error: any) {
@@ -5332,15 +5400,22 @@ export default function App() {
       setError(message)
       throw error
     }
-  }, [adoptServerProject, applyLoopFromProject])
+  }, [adoptServerProject, applyLoopFromProject, flushPendingSave])
 
   const unfreezeTrack = useCallback(async (trackId: string) => {
     const current = projectRef.current
     if (!current) return
-    const undoBase = clone(current)
     try {
-      await api.saveProject(current)
-      const response = await api.unfreezeTrack(current.id, trackId)
+      const flushed = await flushPendingSave()
+      if (!flushed) {
+        const message = saveErrorRef.current || tr('Failed to save pending project changes before server operation')
+        setError(message)
+        throw new Error(message)
+      }
+      const latest = projectRef.current
+      if (!latest || latest.id !== current.id) return
+      const undoBase = clone(latest)
+      const response = await api.unfreezeTrack(latest.id, trackId)
       adoptServerProject(response.project, undoBase)
       applyLoopFromProject(response.project)
     } catch (error: any) {
@@ -5348,15 +5423,22 @@ export default function App() {
       setError(message)
       throw error
     }
-  }, [adoptServerProject, applyLoopFromProject])
+  }, [adoptServerProject, applyLoopFromProject, flushPendingSave])
 
   const bounceInPlace = useCallback(async (trackId: string, clipId: string | null, destination: 'replace' | 'new_track') => {
     const current = projectRef.current
     if (!current) return
-    const undoBase = clone(current)
     try {
-      await api.saveProject(current)
-      const response = await api.bounceInPlace(current.id, trackId, { clip_id: clipId, destination })
+      const flushed = await flushPendingSave()
+      if (!flushed) {
+        const message = saveErrorRef.current || tr('Failed to save pending project changes before server operation')
+        setError(message)
+        throw new Error(message)
+      }
+      const latest = projectRef.current
+      if (!latest || latest.id !== current.id) return
+      const undoBase = clone(latest)
+      const response = await api.bounceInPlace(latest.id, trackId, { clip_id: clipId, destination })
       adoptServerProject(response.project, undoBase)
       applyLoopFromProject(response.project)
     } catch (error: any) {
@@ -5364,7 +5446,7 @@ export default function App() {
       setError(message)
       throw error
     }
-  }, [adoptServerProject, applyLoopFromProject])
+  }, [adoptServerProject, applyLoopFromProject, flushPendingSave])
 
   function patchRoomSize(roomSize: 'studio_8' | 'choir_16' | 'church_30') {
     updateProject(next => {
@@ -5752,6 +5834,7 @@ export default function App() {
             onScoreSelectionChange={setArrangementScoreSelection}
             voicePlacement={voicePlacement}
             onVoicePlacementChange={setVoicePlacement}
+            onFlushSave={flushPendingSave}
             onBounceInPlace={bounceInPlace}
           />
           {contextualClipEditorVisible ? (() => {

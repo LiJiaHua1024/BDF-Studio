@@ -181,7 +181,7 @@ test('latency planning ignores silent source edges and muted downstream buses', 
 
 test('playback, snapshot, mixer, and bilingual routing UI are structurally wired', () => {
   const app = read('../src/App.tsx')
-  assert.match(app, /planRoutingLatency\(targetProject, ctx\.sampleRate, effectChainLatencySeconds/)
+  assert.match(app, /planRoutingLatency\(latencyProject, ctx\.sampleRate, effectChainLatencySeconds/)
   assert.match(app, /connectOwnerOutputs\(track, analyser\)/)
   assert.match(app, /connectOwnerOutputs\(bus, graph\.output\)/)
   assert.match(app, /connectDirectMasterZeroSource\('openace-chord-track', gain\)/)
