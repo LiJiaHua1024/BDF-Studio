@@ -36,6 +36,18 @@ SAMPLE_RATE = 16000
 EXPRESSION_OVERRIDE_KEYS = ("vibrato", "brightness", "volume", "attack")
 
 
+def _df_has_column(conditioning_df: Any, col: str, sample_row: Any = None) -> bool:
+    columns = getattr(conditioning_df, "columns", None)
+    if columns is not None:
+        return col in columns
+    if sample_row is not None:
+        try:
+            return col in sample_row
+        except TypeError:
+            return False
+    return False
+
+
 def _match_note_rows_to_specs(
     conditioning_df: Any,
     note_specs: list[dict[str, Any]],
@@ -46,7 +58,7 @@ def _match_note_rows_to_specs(
     if not rows or not note_specs:
         return []
     has_timestamps = (
-        "onset" in conditioning_df.columns
+        _df_has_column(conditioning_df, "onset", rows[0][1])
         and all(isinstance(spec, dict) and "start_seconds" in spec for spec in note_specs)
     )
     if not has_timestamps:
@@ -84,7 +96,10 @@ def apply_midi_controller_overrides(
 ) -> dict[str, int]:
     """Map MIDI CC1 (mod), CC7/CC11 (volume/expression), and CC74 (brightness) onto conditioning rows."""
     controls = list(getattr(instrument, "control_changes", None) or [])
-    if not controls or "onset" not in conditioning_df.columns:
+    if not controls:
+        return {"applied": 0}
+    rows = [(index, row) for index, row in conditioning_df.iterrows() if int(row["pitch"]) != 0]
+    if not rows or not _df_has_column(conditioning_df, "onset", rows[0][1]):
         return {"applied": 0}
     by_cc: dict[int, list[tuple[float, float]]] = {}
     for cc in controls:
@@ -105,22 +120,20 @@ def apply_midi_controller_overrides(
         return value
 
     applied = 0
-    for row_index, row in conditioning_df.iterrows():
-        if int(row["pitch"]) == 0:
-            continue
+    for row_index, row in rows:
         t_onset = float(row["onset"]) / float(frame_rate)
         changed = False
         cc1 = sample_cc(1, t_onset)
-        if cc1 is not None and "vibrato" in conditioning_df.columns:
+        if cc1 is not None and _df_has_column(conditioning_df, "vibrato", row):
             conditioning_df.loc[row_index, "vibrato"] = cc1
             changed = True
         cc74 = sample_cc(74, t_onset)
-        if cc74 is not None and "brightness" in conditioning_df.columns:
+        if cc74 is not None and _df_has_column(conditioning_df, "brightness", row):
             conditioning_df.loc[row_index, "brightness"] = cc74
             changed = True
         cc7 = sample_cc(7, t_onset)
         cc11 = sample_cc(11, t_onset)
-        if (cc7 is not None or cc11 is not None) and "volume" in conditioning_df.columns:
+        if (cc7 is not None or cc11 is not None) and _df_has_column(conditioning_df, "volume", row):
             vol = (1.0 if cc7 is None else cc7) * (1.0 if cc11 is None else cc11)
             conditioning_df.loc[row_index, "volume"] = max(0.0, min(1.0, vol))
             changed = True
