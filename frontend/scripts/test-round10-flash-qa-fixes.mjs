@@ -106,14 +106,14 @@ test('TransportBar, ArrangementView, and MixerPanel use text decimal draft input
   assert.match(baseCss, /\.fx-band input\[type="number"\],\s*\.fx-band input\[type="text"\]/)
 })
 
-test('TrackList memo checks onAddTrack and SignatureLane drags against fixed snapshot baseProject (W10-10, W10-11)', () => {
+test('TrackList memo checks onAddTrack and SignatureLane guards boundary hysteresis during marker drags (W10-10, W10-11)', () => {
   const trackList = readFileSync(join(frontendDir, 'src/components/TrackList.tsx'), 'utf-8')
   assert.match(trackList, /prev\.onAddTrack === next\.onAddTrack/)
 
   const sig = readFileSync(join(frontendDir, 'src/components/SignatureLane.tsx'), 'utf-8')
-  assert.match(sig, /baseProject: Project\s*fixedMarkerBars: Set<number>/)
-  assert.match(sig, /const targetBar = Math\.max\(1, barForTick\(drag\.baseProject, tickForX\(pos\.x\)\)\)/)
-  assert.match(sig, /const collision = drag\.fixedMarkerBars\.has\(targetBar\)/)
+  assert.match(sig, /blockedDirection: 'backward' \| 'forward'/)
+  assert.match(sig, /if \(drag\.guard\.blockedDirection === 'backward' && targetBar < drag\.currentBar && tick >= drag\.guard\.crossedTick\)/)
+  assert.match(sig, /if \(drag\.guard\.blockedDirection === 'forward' && targetBar > drag\.currentBar && tick <= drag\.guard\.crossedTick\)/)
 })
 
 test('FlashScorePanel suspends WebAudio on pause instead of dropping chunks and HandoffPanel keeps checkboxes enabled during blur saves (W10-12, W10-13)', () => {

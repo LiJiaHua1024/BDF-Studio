@@ -1433,8 +1433,8 @@ export default function TransportBar(props: Props) {
                 const trimmed = raw.trim()
                 if (trimmed === '.' || trimmed.endsWith('.')) return
                 const value = Number(trimmed)
-                if (Number.isFinite(value) && value >= 1 && value <= 360) {
-                  props.onBpmChange(value)
+                if (Number.isFinite(value)) {
+                  props.onBpmChange(Math.max(1, Math.min(360, value)))
                 }
               }}
             />
