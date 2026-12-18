@@ -283,7 +283,10 @@ def fit_audio_duration(path: Path, target_seconds: float | None) -> None:
     if target_frames <= 0 or audio.shape[0] == target_frames:
         return
     if audio.shape[0] > target_frames:
-        audio = audio[:target_frames]
+        audio = np.array(audio[:target_frames], copy=True)
+        fade_frames = min(target_frames, max(1, int(round(0.01 * sample_rate))))
+        if fade_frames > 1:
+            audio[-fade_frames:] *= np.linspace(1.0, 0.0, fade_frames, dtype=audio.dtype)[:, None]
     else:
         audio = np.pad(audio, ((0, target_frames - audio.shape[0]), (0, 0)), mode="constant")
     sf.write(str(path), audio, sample_rate, subtype="PCM_24")
@@ -346,7 +349,24 @@ def composite_repaint_output(
 
     result = source.astype(np.float64, copy=True)
     source64 = source.astype(np.float64, copy=False)
-    generated64 = generated.astype(np.float64, copy=False)
+    generated64 = generated.astype(np.float64, copy=True)
+    outside_parts_src = []
+    outside_parts_gen = []
+    if start_frame > 0:
+        outside_parts_src.append(source64[:start_frame])
+        outside_parts_gen.append(generated64[:start_frame])
+    if end_frame < frame_count:
+        outside_parts_src.append(source64[end_frame:])
+        outside_parts_gen.append(generated64[end_frame:])
+    if outside_parts_src:
+        src_ref = np.vstack(outside_parts_src)
+        gen_ref = np.vstack(outside_parts_gen)
+        src_rms = float(np.sqrt(np.mean(src_ref * src_ref)))
+        gen_rms = float(np.sqrt(np.mean(gen_ref * gen_ref)))
+        if src_rms > 1e-4 and gen_rms > 1e-4:
+            gain_match = max(0.25, min(4.0, src_rms / gen_rms))
+            if abs(gain_match - 1.0) > 0.02:
+                generated64[start_frame:end_frame] *= gain_match
     result[start_frame:end_frame] = generated64[start_frame:end_frame]
     repaint_frames = end_frame - start_frame
     fade_frames = min(int(round(fade_seconds * generated_sr)), max(0, repaint_frames // 4))
@@ -360,6 +380,9 @@ def composite_repaint_output(
         if end_frame < frame_count:
             start = end_frame - fade_frames
             result[start:end_frame] = generated64[start:end_frame] * wet[::-1] + source64[start:end_frame] * dry[::-1]
+    repainted_region = result[start_frame:end_frame]
+    if repainted_region.size and float(np.max(np.abs(repainted_region))) > 0.999:
+        result[start_frame:end_frame] = np.clip(repainted_region, -0.999, 0.999)
     subtype = sf.info(str(output_path)).subtype
     sf.write(str(output_path), result, generated_sr, subtype=subtype or "PCM_24")
     return output_path
@@ -825,6 +848,7 @@ class ACEStepEngine:
                 "chunk_mask_mode": "explicit",
                 "repaint_mode": "balanced",
                 "repaint_strength": round(strength, 3),
+                "enable_normalization": False,
                 "caption": caption or "seamlessly regenerate the selected region in the same musical style",
                 "instrumental": not bool(lyric_text),
                 "lyrics": lyric_text or "[Instrumental]",
