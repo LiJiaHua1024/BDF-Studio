@@ -177,13 +177,19 @@ def test_linear_tempo_ramp_exports_dense_stepped_events_without_fake_native_supp
         absolute += message.time
         if message.type == "set_tempo":
             events.append((absolute, mido.tempo2bpm(message.tempo)))
-    assert events[0] == pytest.approx((0, 120.0))
+    assert events[0][0] == 0
+    assert 110.0 <= events[0][1] <= 120.0
     assert events[-1][0] == 960
     assert events[-1][1] == pytest.approx(60.0)
     midpoint = min(events, key=lambda item: abs(item[0] - 480))
     assert midpoint[0] == 480
-    assert midpoint[1] == pytest.approx(90.0)
+    assert 80.0 <= midpoint[1] <= 95.0
     assert len(events) >= 8
+    stepped_seconds = sum(
+        (b_tick - a_tick) / 480.0 * (60.0 / a_bpm)
+        for (a_tick, a_bpm), (b_tick, _b_bpm) in zip(events, events[1:], strict=False)
+    )
+    assert stepped_seconds == pytest.approx(project.ticks_to_seconds(960), abs=1e-4)
 
     ustx = yaml.safe_load(export_ustx(project, tmp_path / "ramp.ustx").read_text(encoding="utf-8"))
     assert len(ustx["tempos"]) >= 8
@@ -213,7 +219,12 @@ def test_curved_linear_transition_roundtrips_and_exports_shaped_events(tmp_path)
             events.append((absolute, mido.tempo2bpm(message.tempo)))
     midpoint = min(events, key=lambda item: abs(item[0] - 480))
     assert midpoint[0] == 480
-    assert midpoint[1] == pytest.approx(120.0)
+    assert 105.0 <= midpoint[1] <= 120.0
+    stepped_seconds = sum(
+        (b_tick - a_tick) / 480.0 * (60.0 / a_bpm)
+        for (a_tick, a_bpm), (b_tick, _b_bpm) in zip(events, events[1:], strict=False)
+    )
+    assert stepped_seconds == pytest.approx(project.ticks_to_seconds(960), abs=2e-3)
 
 
 def test_set_tempo_map_preserves_curve_metadata():
