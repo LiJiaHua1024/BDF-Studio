@@ -4,6 +4,7 @@ import copy
 import math
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -146,7 +147,7 @@ def _root_from_musicxml(path: Path) -> ET.Element:
         if path.stat().st_size > MAX_XML_FILE_BYTES:
             raise ValueError("MusicXML document exceeds maximum supported size")
         return ET.parse(path).getroot()
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, zlib.error, NotImplementedError) as exc:
         raise RuntimeError("invalid compressed MusicXML archive") from exc
     except ET.ParseError as exc:
         raise RuntimeError(f"invalid MusicXML document: {exc}") from exc

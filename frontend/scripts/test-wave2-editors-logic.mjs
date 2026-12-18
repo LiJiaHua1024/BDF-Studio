@@ -539,7 +539,7 @@ test('CHILD-ARR-01/02/03/05: ArrangementView warp-delete isolation, ripple delet
   const src = readSource('components/ArrangementView.tsx')
   assert.match(src, /stopImmediatePropagation\(\)/)
   assert.match(src, /clipEditorTarget && warpMarkerSelection && warpMarkerSelection\.clipId === clipEditorTarget\.clipId && warpMarkerSelection\.ids\.length/)
-  assert.match(src, /activeWarpSelection \|\| !selectedClips\.length/)
+  assert.match(src, /!arrangementHoverRef\.current \|\| rangeSelection \|\| activeWarpSelection/)
   assert.match(src, /track\.midi_clips/)
   assert.match(src, /track\.vocal_clips/)
   assert.match(src, /singleAudioClipboard \? menuTrack : \(sourceTrack \|\| menuTrack\)/)

@@ -12,6 +12,7 @@ import re
 import shutil
 import time
 import zipfile
+import zlib
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -831,7 +832,7 @@ class LocalTemplateLibrary:
             final = self.root / template_id
             atomic_replace(staging, final)
             return dict(metadata)
-        except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError) as exc:
             shutil.rmtree(staging, ignore_errors=True)
             raise ValueError("template package is corrupt or uses an unsupported zip encoding") from exc
         except Exception:
