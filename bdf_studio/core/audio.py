@@ -177,7 +177,12 @@ def write_wav(path: Path, samples: np.ndarray, sample_rate: int, normalize: bool
     sf.write(str(path), data, sample_rate, subtype=subtype)
 
 
-def mix_tracks(buffers: Iterable[tuple[np.ndarray, int]], sample_rate: int = 48000) -> np.ndarray:
+def mix_tracks(
+    buffers: Iterable[tuple[np.ndarray, int]],
+    sample_rate: int = 48000,
+    *,
+    prevent_clipping: bool = True,
+) -> np.ndarray:
     arrays = []
     max_len = 0
     for data, sr in buffers:
@@ -194,9 +199,10 @@ def mix_tracks(buffers: Iterable[tuple[np.ndarray, int]], sample_rate: int = 480
         if data.shape[1] == 1:
             data = data.repeat(2, axis=1)
         mixed[:len(data), :2] += data[:, :2]
-    peak = np.max(np.abs(mixed)) if mixed.size else 0.0
-    if peak > 0.98:
-        mixed /= peak / 0.98
+    if prevent_clipping:
+        peak = np.max(np.abs(mixed)) if mixed.size else 0.0
+        if peak > 0.98:
+            mixed /= peak / 0.98
     return mixed
 
 

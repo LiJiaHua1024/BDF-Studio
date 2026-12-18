@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from bdf_studio.core.audio import write_wav
+from bdf_studio.core.effects import apply_room_effect
 from bdf_studio.core.freeze import strip_frozen_cache_clip
 from bdf_studio.core.freeze_ops import (
     FREEZE_SAMPLE_RATE,
@@ -202,6 +203,24 @@ def bounce_track_in_place(
         duration_ticks = max(1, int(math.ceil(project.seconds_to_ticks_float(len(mixed) / float(sample_rate)))))
         label = f"Bounce — {track.name}"
 
+    bake_room = (
+        destination == "new_track"
+        and track.type == TrackType.VOCAL
+        and (abs(float(track.room_x)) > 1e-9 or float(track.room_distance) > 1e-9)
+    )
+    if bake_room:
+        bounced = apply_room_effect(
+            bounced,
+            sample_rate,
+            project.room_size,
+            track.room_x,
+            track.room_distance,
+            track.type,
+            preserve_tail=(selected is None),
+        )
+        if selected is None:
+            duration_ticks = max(1, int(math.ceil(project.seconds_to_ticks_float(len(bounced) / float(sample_rate)))))
+
     peak = float(np.max(np.abs(bounced))) if bounced.size else 0.0
     headroom_meta: dict[str, float] = {}
     if peak > 1.0:
@@ -211,6 +230,12 @@ def bounce_track_in_place(
             "peak_scaled_from": round(peak, 6),
             "peak_headroom_attenuation_db": round(20.0 * math.log10(scale), 4),
         }
+
+    baked_list = ["source_render", "clip_gain", "clip_fades", "source_crossfades", "rendered_warp_or_processing_proxy"]
+    not_baked_list = ["track_room_effect", "track_insert_effects", "track_volume", "track_pan", "track_mix_automation", "send_bus_master_processing"]
+    if bake_room:
+        baked_list.append("track_room_effect")
+        not_baked_list.remove("track_room_effect")
 
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / f"bounce-{new_id('clip')}.wav"
@@ -227,8 +252,8 @@ def bounce_track_in_place(
             "source_clip_id": clip_id,
             "destination": destination,
             "sample_rate": sample_rate,
-            "baked": ["source_render", "clip_gain", "clip_fades", "source_crossfades", "rendered_warp_or_processing_proxy"],
-            "not_baked": ["track_room_effect", "track_insert_effects", "track_volume", "track_pan", "track_mix_automation", "send_bus_master_processing"],
+            "baked": baked_list,
+            "not_baked": not_baked_list,
             **headroom_meta,
         }],
     )
@@ -243,6 +268,9 @@ def bounce_track_in_place(
     else:
         destination_track = Track(name=f"{track.name} — Bounce", type=TrackType.AUDIO, color=track.color)
         _copy_mixdown_chain(track, destination_track)
+        if bake_room:
+            destination_track.room_x = 0.0
+            destination_track.room_distance = 0.0
         index = project.tracks.index(track)
         project.tracks.insert(index + 1, destination_track)
     destination_track.clips.append(bounce_clip)

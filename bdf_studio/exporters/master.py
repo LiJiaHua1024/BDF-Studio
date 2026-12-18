@@ -882,11 +882,11 @@ def _project_master_mix(project: Project, sample_rate: int) -> np.ndarray:
     video_buffer = _embedded_video_audio_buffer(project, sample_rate)
     if video_buffer is not None:
         buffers.append(video_buffer)
-    if not project.chord_track.mute and project.chord_track.clips:
+    if not project.chord_track.mute and project.chord_track.clips and not _any_active_solo(project):
         chord_audio = render_chord_track_audio(project, sample_rate)
         if len(chord_audio):
             buffers.append((chord_audio * project.chord_track.volume, sample_rate))
-    mixed = mix_tracks(buffers, sample_rate=sample_rate)
+    mixed = mix_tracks(buffers, sample_rate=sample_rate, prevent_clipping=False)
     return apply_effect_chain(mixed, sample_rate, project.master_effects, preserve_tail=True)
 
 
@@ -986,12 +986,15 @@ def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 480
     used_names: set[str] = set()
     with tempfile.TemporaryDirectory(prefix="openace-stems-", dir=output_path.parent) as temporary:
         stem_dir = Path(temporary)
-        if not project.chord_track.mute and project.chord_track.clips:
+        if not project.chord_track.mute and project.chord_track.clips and not _any_active_solo(project):
             chord_audio = render_chord_track_audio(project, sample_rate)
             if len(chord_audio):
-                chord_mixed = mix_tracks([(chord_audio * project.chord_track.volume, sample_rate)], sample_rate=sample_rate)
+                chord_mixed = mix_tracks([(chord_audio * project.chord_track.volume, sample_rate)], sample_rate=sample_rate, prevent_clipping=False)
                 chord_mixed = _slice_timeline_mix(chord_mixed, sample_rate, range_seconds)
                 chord_peak = float(np.max(np.abs(chord_mixed))) if chord_mixed.size else 0.0
+                if chord_peak > 0.98:
+                    chord_mixed = (chord_mixed / (chord_peak / 0.98)).astype(np.float32, copy=False)
+                    chord_peak = float(np.max(np.abs(chord_mixed)))
                 if chord_mixed.size and chord_peak >= 1e-8:
                     chord_name = "00_Chord_Track.wav"
                     used_names.add(chord_name)
@@ -1012,9 +1015,12 @@ def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 480
                     })
         video_buffer = _embedded_video_audio_buffer(project, sample_rate)
         if video_buffer is not None:
-            video_mixed = mix_tracks([video_buffer], sample_rate=sample_rate)
+            video_mixed = mix_tracks([video_buffer], sample_rate=sample_rate, prevent_clipping=False)
             video_mixed = _slice_timeline_mix(video_mixed, sample_rate, range_seconds)
             video_peak = float(np.max(np.abs(video_mixed))) if video_mixed.size else 0.0
+            if video_peak > 0.98:
+                video_mixed = (video_mixed / (video_peak / 0.98)).astype(np.float32, copy=False)
+                video_peak = float(np.max(np.abs(video_mixed)))
             if video_mixed.size and video_peak >= 1e-8:
                 video_name = "00_Video_Track.wav"
                 used_names.add(video_name)
@@ -1036,9 +1042,12 @@ def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 480
                 })
         for index, track in enumerate(audible_tracks(project), 1):
             buffers = _track_audio_buffers(project, track, sample_rate)
-            mixed = mix_tracks(buffers, sample_rate=sample_rate)
+            mixed = mix_tracks(buffers, sample_rate=sample_rate, prevent_clipping=False)
             mixed = _slice_timeline_mix(mixed, sample_rate, range_seconds)
             peak = float(np.max(np.abs(mixed))) if mixed.size else 0.0
+            if peak > 0.98:
+                mixed = (mixed / (peak / 0.98)).astype(np.float32, copy=False)
+                peak = float(np.max(np.abs(mixed)))
             if not len(mixed) or peak < 1e-8:
                 manifest["skipped"].append({"track_id": track.id, "track_name": track.name, "reason": "no audible decoded audio"})
                 continue
