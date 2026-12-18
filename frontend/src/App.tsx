@@ -1536,6 +1536,7 @@ export default function App() {
     transactionBase.current = null
     transactionLocalMutationRef.current = false
   }
+  const endTransactionRef = useRef<() => void>(() => {})
   const undoAncestry = useRef<string[]>([])
   const localRenderJobIds = useRef<Set<string>>(new Set())
   const undoIntegratedRenderClips = useRef<Set<string>>(new Set())
@@ -2571,6 +2572,9 @@ export default function App() {
   }, [])
 
   const updateProject = useCallback((mutator: (next: Project) => void, transient = true, skipSave = false, undoKey?: string) => {
+    if (!transient && transactionBase.current !== null) {
+      endTransactionRef.current()
+    }
     const current = projectRef.current
     if (!current) return
     const next = clone(current)
@@ -2611,6 +2615,9 @@ export default function App() {
   }, [updateProject])
 
   const beginTransaction = useCallback(() => {
+    if (transactionBase.current !== null) {
+      endTransactionRef.current()
+    }
     transactionBase.current = projectRef.current ? clone(projectRef.current) : null
     transactionLocalMutationRef.current = false
   }, [])
@@ -2641,6 +2648,7 @@ export default function App() {
       }
     }
   }, [scheduleSave, rememberUndoSignature, recordServerSnapshot])
+  endTransactionRef.current = endTransaction
 
   const reconcileMidiSelection = useCallback((target: Project) => {
     if (!selectedMidiClipId) return
@@ -3660,7 +3668,9 @@ export default function App() {
       const latest = projectRef.current
       if (!latest || latest.id !== current.id) return
       const before = clone(latest)
+      const epoch = activeProjectEpochRef.current
       const response = await api.createVocalDoubles(latest.id, trackId, options)
+      if (projectRef.current?.id !== latest.id || activeProjectEpochRef.current !== epoch) return
       setPast(items => [...items.slice(-80), before])
       setFuture([])
       rememberUndoSignature(response.project)
@@ -3688,7 +3698,9 @@ export default function App() {
       const latest = projectRef.current
       if (!latest || latest.id !== current.id) return
       const before = clone(latest)
+      const epoch = activeProjectEpochRef.current
       const response = await api.createHarmony(latest.id, trackId, options)
+      if (projectRef.current?.id !== latest.id || activeProjectEpochRef.current !== epoch) return
       setPast(items => [...items.slice(-80), before])
       setFuture([])
       rememberUndoSignature(response.project)
@@ -4216,7 +4228,7 @@ export default function App() {
       } as any)
     }
     const rendered = renderedTracks.filter(track => !track.mute && (track.playbackSources.length || (track.type === 'midi' && (track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)) || vocalTrackUsesGuidePreview(track, track.playbackSources.length)))
-    const anySolo = rendered.some(track => track.solo) || Boolean(targetProject.video_track?.solo)
+    const anySolo = targetProject.tracks.some(track => track.solo) || Boolean(targetProject.video_track?.solo)
     const audible = rendered.filter(track => (!anySolo || track.solo) || track.id === 'openace-add-layer-audition')
     const ctx = playbackContext()
     if (!(await ensurePlaybackContextRunning(ctx))) {
@@ -5299,11 +5311,21 @@ export default function App() {
     }
     const onKeyUp = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase()
-      const pitch = virtualKeysDownRef.current.get(key) ?? midiPitchForKey(key)
-      if (!virtualKeyboardActive || pitch === null) return
+      const activePitch = virtualKeysDownRef.current.get(key)
+      if (activePitch !== undefined) {
+        virtualKeysDownRef.current.delete(key)
+        midiNoteOff(activePitch)
+        if (!isImeComposing(event) && !editableTarget(event) && !isShortcutCaptureEvent(event)) {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+        }
+        return
+      }
+      if (!virtualKeyboardActive || isImeComposing(event) || editableTarget(event) || isShortcutCaptureEvent(event) || event.ctrlKey || event.metaKey || event.altKey) return
+      const pitch = midiPitchForKey(key)
+      if (pitch === null) return
       event.preventDefault()
       event.stopImmediatePropagation()
-      virtualKeysDownRef.current.delete(key)
       midiNoteOff(pitch)
     }
     window.addEventListener('keydown', onKeyDown, true)
@@ -5651,7 +5673,10 @@ export default function App() {
     }, false, false, 'video-volume')
   }
 
-  const adoptServerProject = useCallback((serverProject: Project, undoBase?: Project) => {
+  const adoptServerProject = useCallback((serverProject: Project, undoBase?: Project): boolean => {
+    if (projectRef.current && projectRef.current.id !== serverProject.id) {
+      return false
+    }
     if (saveTimer.current) {
       window.clearTimeout(saveTimer.current)
       saveTimer.current = null
@@ -5665,6 +5690,7 @@ export default function App() {
     setProjectRef(serverProject)
     markCleanServerSnapshot(serverProject)
     rememberUndoSignature(serverProject)
+    return true
   }, [setProjectRef, rememberUndoSignature, markCleanServerSnapshot])
 
   const freezeTrack = useCallback(async (trackId: string) => {
@@ -5680,9 +5706,10 @@ export default function App() {
       const latest = projectRef.current
       if (!latest || latest.id !== current.id) return
       const undoBase = clone(latest)
+      const epoch = activeProjectEpochRef.current
       const response = await api.freezeTrack(latest.id, trackId)
-      adoptServerProject(response.project, undoBase)
-      applyLoopFromProject(response.project)
+      if (projectRef.current?.id !== latest.id || activeProjectEpochRef.current !== epoch) return
+      if (adoptServerProject(response.project, undoBase)) applyLoopFromProject(response.project)
     } catch (error: any) {
       const message = error?.message || String(error)
       setError(message)
@@ -5703,9 +5730,10 @@ export default function App() {
       const latest = projectRef.current
       if (!latest || latest.id !== current.id) return
       const undoBase = clone(latest)
+      const epoch = activeProjectEpochRef.current
       const response = await api.unfreezeTrack(latest.id, trackId)
-      adoptServerProject(response.project, undoBase)
-      applyLoopFromProject(response.project)
+      if (projectRef.current?.id !== latest.id || activeProjectEpochRef.current !== epoch) return
+      if (adoptServerProject(response.project, undoBase)) applyLoopFromProject(response.project)
     } catch (error: any) {
       const message = error?.message || String(error)
       setError(message)
@@ -5726,9 +5754,10 @@ export default function App() {
       const latest = projectRef.current
       if (!latest || latest.id !== current.id) return
       const undoBase = clone(latest)
+      const epoch = activeProjectEpochRef.current
       const response = await api.bounceInPlace(latest.id, trackId, { clip_id: clipId, destination })
-      adoptServerProject(response.project, undoBase)
-      applyLoopFromProject(response.project)
+      if (projectRef.current?.id !== latest.id || activeProjectEpochRef.current !== epoch) return
+      if (adoptServerProject(response.project, undoBase)) applyLoopFromProject(response.project)
     } catch (error: any) {
       const message = error?.message || String(error)
       setError(message)

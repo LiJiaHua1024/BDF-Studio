@@ -128,6 +128,6 @@ test('RenderPanel, HandoffPanel, MixerPanel, TrackList, TransportBar, and System
 
   assert.match(sdp, /const sfPollTimerRef = useRef<number \| null>\(null\)/)
   assert.match(sdp, /const sfPollGenRef = useRef\(0\)/)
-  assert.match(sdp, /let graceTicks = 0/)
+  assert.match(sdp, /sfTrackedRef\.current\.set\(itemId, \{ graceTicks: 0 \}\)/)
   assert.match(sdp, /let pollInFlight = false/)
 })

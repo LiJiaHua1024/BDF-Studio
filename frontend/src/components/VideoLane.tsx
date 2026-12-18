@@ -26,7 +26,7 @@ interface Props {
   endTransaction(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   onOpenMonitor(): void
-  onProjectAdopted(project: Project, undoBase?: Project): void
+  onProjectAdopted(project: Project, undoBase?: Project): boolean | void
   onFlushSave?: () => Promise<boolean>
 }
 
@@ -217,27 +217,32 @@ export default function VideoLane(props: Props) {
   }
 
   async function importVideo(file: File | DesktopLocalFile, startTicks = props.playheadTicks) {
+    const targetProjectId = props.project.id
     setBusy(true); setActionError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) return
+      if (projectRef.current.id !== targetProjectId) return
       const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
       const result = isDesktopLocalImport(file)
-        ? await api.importDesktopVideo({ project_id: props.project.id, path: file.path, start_ticks: startTicks }, desktopSessionToken())
-        : await api.importVideoTrack(props.project.id, file, startTicks)
-      props.onProjectAdopted(result.project, undoBase)
-      props.onOpenMonitor()
+        ? await api.importDesktopVideo({ project_id: targetProjectId, path: file.path, start_ticks: startTicks }, desktopSessionToken())
+        : await api.importVideoTrack(targetProjectId, file, startTicks)
+      if (projectRef.current.id !== targetProjectId) return
+      if (props.onProjectAdopted(result.project, undoBase) !== false) props.onOpenMonitor()
     } catch (error: any) { setActionError(readableError(error)) }
     finally { setBusy(false) }
   }
 
   async function replaceVideo(file: File | DesktopLocalFile) {
+    const targetProjectId = props.project.id
     setBusy(true); setActionError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) return
+      if (projectRef.current.id !== targetProjectId) return
       const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
       const result = isDesktopLocalImport(file)
-        ? await api.importDesktopVideo({ project_id: props.project.id, path: file.path, replace: true }, desktopSessionToken())
-        : await api.replaceVideoTrack(props.project.id, file)
+        ? await api.importDesktopVideo({ project_id: targetProjectId, path: file.path, replace: true }, desktopSessionToken())
+        : await api.replaceVideoTrack(targetProjectId, file)
+      if (projectRef.current.id !== targetProjectId) return
       props.onProjectAdopted(result.project, undoBase)
     } catch (error: any) { setActionError(readableError(error)) }
     finally { setBusy(false) }
@@ -268,11 +273,14 @@ export default function VideoLane(props: Props) {
   }
 
   async function detachAudio() {
+    const targetProjectId = props.project.id
     setBusy(true); setActionError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) return
+      if (projectRef.current.id !== targetProjectId) return
       const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
-      const result = await api.detachVideoAudio(props.project.id)
+      const result = await api.detachVideoAudio(targetProjectId)
+      if (projectRef.current.id !== targetProjectId) return
       props.onProjectAdopted(result.project, undoBase)
     } catch (error: any) { setActionError(readableError(error)) }
     finally { setBusy(false) }
@@ -280,11 +288,14 @@ export default function VideoLane(props: Props) {
 
 
   async function reattachAudio() {
+    const targetProjectId = props.project.id
     setBusy(true); setActionError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) return
+      if (projectRef.current.id !== targetProjectId) return
       const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
-      const result = await api.reattachVideoAudio(props.project.id)
+      const result = await api.reattachVideoAudio(targetProjectId)
+      if (projectRef.current.id !== targetProjectId) return
       props.onProjectAdopted(result.project, undoBase)
     } catch (error: any) { setActionError(readableError(error)) }
     finally { setBusy(false) }

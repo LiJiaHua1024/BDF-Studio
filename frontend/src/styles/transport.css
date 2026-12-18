@@ -878,6 +878,8 @@
   z-index: 86;
   width: 296px;
   max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
   padding: 12px;
   border: 1px solid var(--bdf-border-strong);
   border-radius: var(--bdf-radius-lg);

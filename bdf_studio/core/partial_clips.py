@@ -575,7 +575,7 @@ def move_vocal_note_ranges(project: Project, track_ids: list[str], start_ticks: 
 
 
 def _vocal_lane_positions(project: Project) -> list[int]:
-    return [index for index, track in enumerate(project.tracks) if track.type == TrackType.VOCAL]
+    return [index for index, track in enumerate(project.tracks) if track.type == TrackType.VOCAL and not track.frozen]
 
 
 def _vertical_vocal_targets(project: Project, track_ids: list[str], track_delta: int) -> tuple[dict[str, str], int]:
@@ -615,7 +615,9 @@ def move_vocal_note_ranges_vertical(project: Project, track_ids: list[str], star
     if len(set(track_ids)) != len(track_ids):
         raise ValueError("vertical vocal range move track ids must be unique")
     for track_id in track_ids:
-        _vocal_track(project, track_id)
+        source = _vocal_track(project, track_id)
+        if source.frozen:
+            raise ValueError(f"track '{source.name}' is frozen; unfreeze it before editing notes, clips, or effects")
     targets, applied_track_delta = _vertical_vocal_targets(project, track_ids, int(track_delta))
     if applied_track_delta == 0:
         return {**move_vocal_note_ranges(project, track_ids, start, end, delta_ticks), "track_delta": 0}
@@ -1380,8 +1382,12 @@ def move_arrangement_time_range(project: Project, media_track_ids: list[str], vo
         track = project.track(track_id)
         if track.type == TrackType.VOCAL:
             raise ValueError("media arrangement range move tracks must be non-vocal")
+        if track.frozen:
+            raise ValueError(f"track '{track.name}' is frozen; unfreeze it before editing notes, clips, or effects")
     for track_id in vocal_ids:
-        _vocal_track(project, track_id)
+        source = _vocal_track(project, track_id)
+        if source.frozen:
+            raise ValueError(f"track '{source.name}' is frozen; unfreeze it before editing notes, clips, or effects")
 
     floors = []
     if media_ids:
@@ -1420,7 +1426,7 @@ def move_arrangement_time_range(project: Project, media_track_ids: list[str], vo
 
 
 def _typed_lane_targets(project: Project, track_ids: list[str], types: set[TrackType], track_delta: int, label: str) -> tuple[dict[str, str], int]:
-    lanes = [index for index, track in enumerate(project.tracks) if track.type in types]
+    lanes = [index for index, track in enumerate(project.tracks) if track.type in types and not track.frozen]
     positions: list[int] = []
     lane_by_track: dict[str, int] = {}
     for track_id in track_ids:
@@ -1507,8 +1513,12 @@ def move_arrangement_time_range_vertical(project: Project, media_track_ids: list
         track = project.track(track_id)
         if track.type == TrackType.VOCAL:
             raise ValueError("media arrangement range move tracks must be non-vocal")
+        if track.frozen:
+            raise ValueError(f"track '{track.name}' is frozen; unfreeze it before editing notes, clips, or effects")
     for track_id in vocal_ids:
-        _vocal_track(project, track_id)
+        source = _vocal_track(project, track_id)
+        if source.frozen:
+            raise ValueError(f"track '{source.name}' is frozen; unfreeze it before editing notes, clips, or effects")
 
     floors = []
     if media_ids:

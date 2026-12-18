@@ -63,10 +63,10 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [soulxWorker, setSoulxWorker] = useState<SoulxWorkerStatus | null>(null)
   const [workerBusy, setWorkerBusy] = useState(false)
   const [soundfontsInfo, setSoundfontsInfo] = useState<{ fluidsynth: any; catalog: import('../types').OpenCatalogItem[] } | null>(null)
-  const [sfBusy, setSfBusy] = useState('')
+  const [sfBusyIds, setSfBusyIds] = useState<string[]>([])
   const [sfError, setSfError] = useState('')
   const [dsCatalog, setDsCatalog] = useState<import('../types').OpenCatalogItem[]>([])
-  const [dsBusy, setDsBusy] = useState('')
+  const [dsBusyIds, setDsBusyIds] = useState<string[]>([])
   const [dsError, setDsError] = useState('')
   const mirrorExplicitRef = useRef(false)
   const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => {
@@ -88,8 +88,10 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const pollTimersRef = useRef<number[]>([])
   const dsPollTimerRef = useRef<number | null>(null)
   const dsPollGenRef = useRef(0)
+  const dsTrackedRef = useRef<Map<string, { primaryGrace: number; vocoderGrace: number }>>(new Map())
   const sfPollTimerRef = useRef<number | null>(null)
   const sfPollGenRef = useRef(0)
+  const sfTrackedRef = useRef<Map<string, { graceTicks: number }>>(new Map())
   const prevInstallStatusRef = useRef<string | undefined>(undefined)
   const updateCheckGenerationRef = useRef(0)
   const updateCheckActiveRef = useRef(true)
@@ -120,11 +122,13 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     return () => {
       mountedRef.current = false
       dsPollGenRef.current += 1
+      dsTrackedRef.current.clear()
       if (dsPollTimerRef.current !== null) {
         window.clearInterval(dsPollTimerRef.current)
         dsPollTimerRef.current = null
       }
       sfPollGenRef.current += 1
+      sfTrackedRef.current.clear()
       if (sfPollTimerRef.current !== null) {
         window.clearInterval(sfPollTimerRef.current)
         sfPollTimerRef.current = null
@@ -134,72 +138,169 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     }
   }, [])
 
-  const handleInstallSoundFont = async (itemId: string) => {
+  const stopSfPolling = () => {
     if (sfPollTimerRef.current !== null) {
       window.clearInterval(sfPollTimerRef.current)
       sfPollTimerRef.current = null
     }
-    const pollGen = ++sfPollGenRef.current
-    setSfBusy(itemId)
+  }
+
+  const ensureSfPolling = (mountGen: number) => {
+    if (sfPollTimerRef.current !== null) return
+    let pollInFlight = false
+    sfPollTimerRef.current = window.setInterval(() => {
+      if (!mountedRef.current || sfPollGenRef.current !== mountGen || sfTrackedRef.current.size === 0) {
+        stopSfPolling()
+        return
+      }
+      if (pollInFlight) return
+      pollInFlight = true
+      api.listSystemSoundFonts().then(info => {
+        if (!mountedRef.current || sfPollGenRef.current !== mountGen) return
+        setSoundfontsInfo(info)
+        const completedIds: string[] = []
+        for (const [trackedId, meta] of [...sfTrackedRef.current.entries()]) {
+          const entry = info.catalog?.find(item => item.id === trackedId)
+          const state = entry?.job?.state
+          const running = state === 'downloading' || state === 'verifying' || state === 'installing' || state === 'queued'
+          if (!running && !entry?.installed && state !== 'error' && meta.graceTicks < 2) {
+            meta.graceTicks += 1
+            continue
+          }
+          if (!running) {
+            sfTrackedRef.current.delete(trackedId)
+            completedIds.push(trackedId)
+            if (entry?.job?.error) setSfError(entry.job.error)
+          }
+        }
+        if (completedIds.length) {
+          setSfBusyIds(ids => ids.filter(id => !completedIds.includes(id)))
+        }
+        if (sfTrackedRef.current.size === 0) stopSfPolling()
+      }).catch(err => {
+        if (!mountedRef.current || sfPollGenRef.current !== mountGen) return
+        sfTrackedRef.current.clear()
+        stopSfPolling()
+        setSfBusyIds([])
+        setSfError(err instanceof Error ? err.message : String(err))
+      }).finally(() => {
+        pollInFlight = false
+      })
+    }, 900)
+  }
+
+  const handleInstallSoundFont = async (itemId: string) => {
+    const mountGen = sfPollGenRef.current
+    setSfBusyIds(ids => (ids.includes(itemId) ? ids : [...ids, itemId]))
     setSfError('')
     try {
       await api.installSystemSoundFont({ item_id: itemId, wait: false })
-      if (!mountedRef.current || sfPollGenRef.current !== pollGen) return
-      let graceTicks = 0
-      let pollInFlight = false
-      const stopPolling = () => {
-        if (sfPollTimerRef.current !== null) {
-          window.clearInterval(sfPollTimerRef.current)
-          sfPollTimerRef.current = null
-        }
-      }
-      const poll = window.setInterval(() => {
-        if (!mountedRef.current || sfPollGenRef.current !== pollGen) {
-          stopPolling()
-          return
-        }
-        if (pollInFlight) return
-        pollInFlight = true
-        api.listSystemSoundFonts().then(info => {
-          pollInFlight = false
-          if (!mountedRef.current || sfPollGenRef.current !== pollGen) return
-          setSoundfontsInfo(info)
-          const entry = info.catalog?.find(item => item.id === itemId)
-          const state = entry?.job?.state
-          const running = state === 'downloading' || state === 'verifying' || state === 'installing' || state === 'queued'
-          if (!running && !entry?.installed && state !== 'error' && graceTicks < 2) {
-            graceTicks += 1
-            return
-          }
-          if (!running) {
-            stopPolling()
-            setSfBusy('')
-            if (entry?.job?.error) setSfError(entry.job.error)
-          }
-        }).catch(err => {
-          pollInFlight = false
-          if (!mountedRef.current || sfPollGenRef.current !== pollGen) return
-          stopPolling()
-          setSfBusy('')
-          setSfError(err instanceof Error ? err.message : String(err))
-        })
-      }, 900)
-      sfPollTimerRef.current = poll
+      if (!mountedRef.current || sfPollGenRef.current !== mountGen) return
+      sfTrackedRef.current.set(itemId, { graceTicks: 0 })
+      ensureSfPolling(mountGen)
     } catch (err) {
-      if (mountedRef.current && sfPollGenRef.current === pollGen) {
+      if (mountedRef.current && sfPollGenRef.current === mountGen) {
         setSfError(err instanceof Error ? err.message : String(err))
-        setSfBusy('')
+        setSfBusyIds(ids => ids.filter(id => id !== itemId))
       }
     }
   }
 
-  const handleInstallDiffSinger = async (itemId: string) => {
+  const stopDsPolling = () => {
     if (dsPollTimerRef.current !== null) {
       window.clearInterval(dsPollTimerRef.current)
       dsPollTimerRef.current = null
     }
-    const pollGen = ++dsPollGenRef.current
-    setDsBusy(itemId)
+  }
+
+  const ensureDsPolling = (mountGen: number) => {
+    if (dsPollTimerRef.current !== null) return
+    const isRunningState = (state?: string) => state === 'downloading' || state === 'verifying' || state === 'installing' || state === 'queued'
+    const hasFailedState = (entry?: import('../types').OpenCatalogItem) => Boolean(entry?.job?.error || entry?.job?.state === 'error' || entry?.job?.state === 'failed')
+    let pollInFlight = false
+    dsPollTimerRef.current = window.setInterval(() => {
+      if (!mountedRef.current || dsPollGenRef.current !== mountGen || dsTrackedRef.current.size === 0) {
+        stopDsPolling()
+        return
+      }
+      if (pollInFlight) return
+      pollInFlight = true
+      api.listDiffSingerCatalog().then(res => {
+        if (!mountedRef.current || dsPollGenRef.current !== mountGen) return
+        const items = res.items || []
+        setDsCatalog(items)
+        const completedIds: string[] = []
+        let shouldRefresh = false
+        for (const [trackedId, meta] of [...dsTrackedRef.current.entries()]) {
+          const entry = items.find(item => item.id === trackedId)
+          if (isRunningState(entry?.job?.state)) {
+            meta.primaryGrace = 0
+            continue
+          }
+          if (hasFailedState(entry)) {
+            dsTrackedRef.current.delete(trackedId)
+            completedIds.push(trackedId)
+            setDsError(entry?.job?.error || t('DiffSinger installation failed'))
+            continue
+          }
+          if (!entry?.installed) {
+            if (meta.primaryGrace < 2) {
+              meta.primaryGrace += 1
+              continue
+            }
+            dsTrackedRef.current.delete(trackedId)
+            completedIds.push(trackedId)
+            continue
+          }
+          const recVocoderId = entry.recommended_vocoder_id || ''
+          const vocEntry = recVocoderId ? items.find(item => item.id === recVocoderId) : undefined
+          if (vocEntry) {
+            if (isRunningState(vocEntry.job?.state)) {
+              meta.vocoderGrace = 0
+              continue
+            }
+            if (hasFailedState(vocEntry)) {
+              dsTrackedRef.current.delete(trackedId)
+              completedIds.push(trackedId)
+              setDsError(vocEntry.job?.error || t('Recommended vocoder installation failed'))
+              continue
+            }
+            if (!vocEntry.installed && (!vocEntry.job?.state || vocEntry.job.state === 'idle') && meta.vocoderGrace < 3) {
+              meta.vocoderGrace += 1
+              continue
+            }
+            dsTrackedRef.current.delete(trackedId)
+            completedIds.push(trackedId)
+            shouldRefresh = true
+            if (!vocEntry.installed) {
+              setDsError(t('Voicebank installed, but recommended vocoder {id} did not finish installing', { id: vocEntry.id }))
+            }
+            continue
+          }
+          dsTrackedRef.current.delete(trackedId)
+          completedIds.push(trackedId)
+          shouldRefresh = true
+        }
+        if (completedIds.length) {
+          setDsBusyIds(ids => ids.filter(id => !completedIds.includes(id)))
+        }
+        if (shouldRefresh) void refresh()
+        if (dsTrackedRef.current.size === 0) stopDsPolling()
+      }).catch(err => {
+        if (!mountedRef.current || dsPollGenRef.current !== mountGen) return
+        dsTrackedRef.current.clear()
+        stopDsPolling()
+        setDsBusyIds([])
+        setDsError(err instanceof Error ? err.message : String(err))
+      }).finally(() => {
+        pollInFlight = false
+      })
+    }, 900)
+  }
+
+  const handleInstallDiffSinger = async (itemId: string) => {
+    const mountGen = dsPollGenRef.current
+    setDsBusyIds(ids => (ids.includes(itemId) ? ids : [...ids, itemId]))
     setDsError('')
     try {
       await api.installDiffSingerCatalogItem({
@@ -208,91 +309,13 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
         include_recommended_vocoder: true,
         wait: false,
       })
-      if (!mountedRef.current || dsPollGenRef.current !== pollGen) return
-      const isRunningState = (state?: string) => state === 'downloading' || state === 'verifying' || state === 'installing'
-      const hasFailedState = (entry?: import('../types').OpenCatalogItem) => Boolean(entry?.job?.error || entry?.job?.state === 'error' || entry?.job?.state === 'failed')
-      let primaryGraceTicks = 0
-      let vocoderGraceTicks = 0
-      let pollInFlight = false
-      const stopPoll = () => {
-        if (dsPollTimerRef.current !== null) {
-          window.clearInterval(dsPollTimerRef.current)
-          dsPollTimerRef.current = null
-        }
-      }
-      const poll = window.setInterval(() => {
-        if (!mountedRef.current || dsPollGenRef.current !== pollGen) {
-          stopPoll()
-          return
-        }
-        if (pollInFlight) return
-        pollInFlight = true
-        api.listDiffSingerCatalog().then(res => {
-          if (!mountedRef.current || dsPollGenRef.current !== pollGen) return
-          const items = res.items || []
-          setDsCatalog(items)
-          const entry = items.find(item => item.id === itemId)
-          if (isRunningState(entry?.job?.state)) {
-            primaryGraceTicks = 0
-            return
-          }
-          if (hasFailedState(entry)) {
-            stopPoll()
-            setDsBusy('')
-            setDsError(entry?.job?.error || t('DiffSinger installation failed'))
-            return
-          }
-          if (!entry?.installed) {
-            if (primaryGraceTicks < 2) {
-              primaryGraceTicks += 1
-              return
-            }
-            stopPoll()
-            setDsBusy('')
-            return
-          }
-          const recVocoderId = entry.recommended_vocoder_id || ''
-          const vocEntry = recVocoderId ? items.find(item => item.id === recVocoderId) : undefined
-          if (vocEntry) {
-            if (isRunningState(vocEntry.job?.state)) {
-              vocoderGraceTicks = 0
-              return
-            }
-            if (hasFailedState(vocEntry)) {
-              stopPoll()
-              setDsBusy('')
-              setDsError(vocEntry.job?.error || t('Recommended vocoder installation failed'))
-              return
-            }
-            if (!vocEntry.installed && (!vocEntry.job?.state || vocEntry.job.state === 'idle') && vocoderGraceTicks < 3) {
-              vocoderGraceTicks += 1
-              return
-            }
-            if (!vocEntry.installed) {
-              stopPoll()
-              setDsBusy('')
-              setDsError(t('Voicebank installed, but recommended vocoder {id} did not finish installing', { id: vocEntry.id }))
-              void refresh()
-              return
-            }
-          }
-          stopPoll()
-          setDsBusy('')
-          void refresh()
-        }).catch(err => {
-          if (!mountedRef.current || dsPollGenRef.current !== pollGen) return
-          stopPoll()
-          setDsBusy('')
-          setDsError(err instanceof Error ? err.message : String(err))
-        }).finally(() => {
-          pollInFlight = false
-        })
-      }, 900)
-      dsPollTimerRef.current = poll
+      if (!mountedRef.current || dsPollGenRef.current !== mountGen) return
+      dsTrackedRef.current.set(itemId, { primaryGrace: 0, vocoderGrace: 0 })
+      ensureDsPolling(mountGen)
     } catch (err) {
-      if (mountedRef.current && dsPollGenRef.current === pollGen) {
+      if (mountedRef.current && dsPollGenRef.current === mountGen) {
         setDsError(err instanceof Error ? err.message : String(err))
-        setDsBusy('')
+        setDsBusyIds(ids => ids.filter(id => id !== itemId))
       }
     }
   }
@@ -914,7 +937,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
               </div>
               {dsError && <div className="error-banner">{dsError}</div>}
               {dsCatalog.filter(item => item.category === 'diffsinger_voicebank').map(item => {
-                const running = dsBusy === item.id || item.job?.state === 'downloading' || item.job?.state === 'verifying' || item.job?.state === 'installing'
+                const running = dsBusyIds.includes(item.id) || item.job?.state === 'downloading' || item.job?.state === 'verifying' || item.job?.state === 'installing' || item.job?.state === 'queued'
                 const mb = Math.max(1, Math.round(item.size_bytes / (1024 * 1024)))
                 const displayName = locale === 'zh-CN' ? item.name_zh : item.name
                 return (
@@ -976,7 +999,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
               </div>
               {sfError && <div className="error-banner">{sfError}</div>}
               {(soundfontsInfo?.catalog || []).map(item => {
-                const running = sfBusy === item.id || item.job?.state === 'downloading' || item.job?.state === 'verifying' || item.job?.state === 'installing'
+                const running = sfBusyIds.includes(item.id) || item.job?.state === 'downloading' || item.job?.state === 'verifying' || item.job?.state === 'installing' || item.job?.state === 'queued'
                 const mb = Math.max(1, Math.round(item.size_bytes / (1024 * 1024)))
                 const displayName = locale === 'zh-CN' ? item.name_zh : item.name
                 return (

@@ -3311,6 +3311,7 @@ export default function PianoRoll(props: Props) {
     const slots = lyricFillSlots(props.track, batchLyricEditor.skipTenuto, batchLyricEditor.fillRest)
     if (!tokens.length || !slots.length) return
     if (lyricLanguageProblem(batchLyricEditor.value, props.track.language)) return
+    flushPersistentTransactions()
     props.beginTransaction()
     mutateTrack(track => {
       const ordered = lyricFillSlots(track, batchLyricEditor.skipTenuto, batchLyricEditor.fillRest)
@@ -3341,6 +3342,7 @@ export default function PianoRoll(props: Props) {
 
   function insertClipboardNotes(clipboard: Note[], targetStart?: number) {
     if (!clipboard.length || !props.track) return false
+    flushPersistentTransactions()
     props.beginTransaction()
     const step = Math.max(1, Math.round(ppq / gridDivision))
     const minStart = Math.min(...clipboard.map(note => note.start_ticks))
@@ -3581,6 +3583,7 @@ export default function PianoRoll(props: Props) {
 
   function setSelectedNoteLanguage(language: string) {
     if (!props.track || !selectedNoteIds.length) return
+    flushPersistentTransactions()
     props.beginTransaction()
     mutateTrack(track => {
       for (const note of track.notes) {
@@ -3600,6 +3603,7 @@ export default function PianoRoll(props: Props) {
 
   function fillBlankLyrics() {
     if (!props.track || props.track.type !== 'vocal' || !blankLyricCount) return
+    flushPersistentTransactions()
     props.beginTransaction()
     mutateTrack(track => {
       const target = props.clipId ? track.notes.filter(item => item.clip_id === props.clipId) : track.notes
@@ -3771,6 +3775,7 @@ export default function PianoRoll(props: Props) {
 
   async function applyPronunciationCandidate(candidate: PronunciationCandidate) {
     if (!phonemeEditor || !props.track) return
+    flushPersistentTransactions()
     const noteId = phonemeEditor.noteId
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
@@ -3800,6 +3805,7 @@ export default function PianoRoll(props: Props) {
 
   async function applyPhonemeOverride() {
     if (!phonemeEditor || !props.track) return
+    flushPersistentTransactions()
     const note = editorNotes.find(item => item.id === phonemeEditor.noteId)
     if (!note) return
     const symbols = phonemeEditor.value.split(/\s+/).filter(Boolean)
@@ -3828,6 +3834,7 @@ export default function PianoRoll(props: Props) {
 
   async function resetPhonemes() {
     if (!phonemeEditor || !props.track) return
+    flushPersistentTransactions()
     const noteId = phonemeEditor.noteId
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
@@ -3857,6 +3864,7 @@ export default function PianoRoll(props: Props) {
 
   async function syncAiPhonemes() {
     if (!props.track || props.track.type !== 'vocal' || !editorNotes.length || syncingPhonemes) return
+    flushPersistentTransactions()
     const track = props.track
     const reqProjectId = props.project.id
     const reqTrackId = track.id
@@ -3900,6 +3908,7 @@ export default function PianoRoll(props: Props) {
 
   async function bakeOrRecalcAiPitch(recalculate: boolean) {
     if (!props.track || props.track.type !== 'vocal' || !editorNotes.length || bakingAiPitch) return
+    flushPersistentTransactions()
     const track = props.track
     const reqProjectId = props.project.id
     const reqTrackId = track.id
@@ -4158,6 +4167,20 @@ export default function PianoRoll(props: Props) {
 
   const editorKeyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
   editorKeyHandlerRef.current = handleEditorKey
+
+  const endAnchorSessionRef = useRef<() => void>(() => {})
+  endAnchorSessionRef.current = endAnchorSession
+
+  useEffect(() => {
+    const onExternalPointerDown = (event: PointerEvent) => {
+      if (!anchorSessionRef.current) return
+      const target = event.target as Node | null
+      if (target && canvasRef.current?.contains(target)) return
+      endAnchorSessionRef.current()
+    }
+    window.addEventListener('pointerdown', onExternalPointerDown, true)
+    return () => window.removeEventListener('pointerdown', onExternalPointerDown, true)
+  }, [])
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => editorKeyHandlerRef.current(event)
