@@ -223,7 +223,7 @@ def pan_stereo(data: np.ndarray, pan: float) -> np.ndarray:
 
 def _apply_unison_micro_variation(data: np.ndarray, sample_rate: int, layer_index: int, count: int) -> np.ndarray:
     """Break static comb filtering across unison layers with zero cumulative timing drift."""
-    if count <= 1 or len(data) < 4:
+    if count <= 1 or len(data) < 4 or sample_rate < 8000:
         return data
     n = len(data)
     depth_samples = 0.0006 * float(sample_rate)
@@ -264,9 +264,10 @@ def mix_unison_layers(layers: Sequence[np.ndarray], sample_rates: Sequence[int],
         shift = int(round(offset * sr))
         if shift < 0:
             data = data[-shift:, :].copy()
-            if len(data) > 1:
+            if len(data) > 1 and fade_samples > 1:
                 fade_len = min(len(data), fade_samples)
-                data[:fade_len, :] *= np.linspace(0.0, 1.0, fade_len, dtype=np.float32)[:, None]
+                if float(np.max(np.abs(data[1:fade_len]))) > 1e-6:
+                    data[:fade_len, :] *= np.linspace(0.0, 1.0, fade_len, dtype=np.float32)[:, None]
             start = 0
         else:
             start = shift
