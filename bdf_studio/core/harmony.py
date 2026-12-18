@@ -147,8 +147,8 @@ def _shift_harmony_pitch_detail(
     direction = int(spec["direction"])
     chromatic_delta = direction * int(spec["chromatic"])
 
-    if len(intervals) == 7:
-        classes = sorted({(root + interval) % 12 for interval in intervals})
+    classes = sorted({(root + interval) % 12 for interval in intervals})
+    if len(classes) == 7:
         pc = source % 12
         if pc in classes:
             degree = classes.index(pc)
@@ -158,6 +158,17 @@ def _shift_harmony_pitch_detail(
             shifted = source + delta
         else:
             shifted = source + chromatic_delta
+    elif classes:
+        target_pitch = source + chromatic_delta
+        candidates = [
+            cand
+            for cand in range(target_pitch - 6, target_pitch + 7)
+            if (cand % 12) in classes and ((cand - source) * direction > 0)
+        ]
+        if candidates:
+            shifted = min(candidates, key=lambda c: (abs(c - target_pitch), -direction * c))
+        else:
+            shifted = target_pitch
     else:
         shifted = source + chromatic_delta
     return source, shifted
