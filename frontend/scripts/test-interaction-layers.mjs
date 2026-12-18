@@ -135,7 +135,7 @@ test('transient layer inventory, imperative media indicator, edge autoscroll, an
   assert.match(arrangement, /edgeScrollApplyRef\.current/)
   assert.match(arrangement, /arrangementDragUpdateRef\.current\(pointerPosition\.clientX/)
   assert.match(arrangement, /systemGenerated: true/)
-  assert.match(arrangement, /onPointerCancel=\{onPointerUp\}/)
+  assert.match(arrangement, /onPointerCancel=\{onPointerCancel\}/)
 
   const trackList = read('../src/components/TrackList.tsx')
   for (const pattern of [

@@ -1155,7 +1155,6 @@ export default function TransportBar(props: Props) {
 
   function onTempoPointerDown(event: React.PointerEvent<HTMLInputElement>) {
     if (event.button !== 0) return
-    setBpmDraft(null)
     tempoDragRef.current = { pointerId: event.pointerId, startY: event.clientY, startBpm: activeBpm, moved: false }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
@@ -1165,6 +1164,10 @@ export default function TransportBar(props: Props) {
     if (!drag || drag.pointerId !== event.pointerId) return
     const deltaY = drag.startY - event.clientY
     if (!drag.moved && Math.abs(deltaY) < 3) return
+    if (!drag.moved) {
+      setBpmDraft(null)
+      bpmEditBaselineRef.current = null
+    }
     drag.moved = true
     suppressTempoClickRef.current = true
     event.preventDefault()

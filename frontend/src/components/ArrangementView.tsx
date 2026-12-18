@@ -3290,6 +3290,41 @@ export default function ArrangementView(props: Props) {
     releasePointerCaptureSafe(event.pointerId)
   }
 
+  function onPointerCancel(event: React.PointerEvent) {
+    setSnapGuideTicks(null)
+    edgePointerRef.current = null
+    loopDragRef.current = null
+    setMarquee(null)
+    repaintDragRef.current = null
+    setVocalRangeDragPreview(null)
+    if (dragRef.current) {
+      const drag = dragRef.current
+      dragRef.current = null
+      if ((drag.kind === 'vocal-resize-left' || drag.kind === 'vocal-resize-right') && drag.clipId) {
+        props.updateProject(project => {
+          const restoreTrack = project.tracks.find(item => item.id === drag.trackId)
+          const restoreClip = restoreTrack?.vocal_clips?.find(item => item.id === drag.clipId)
+          if (restoreClip) {
+            restoreClip.start_ticks = drag.originalStart
+            restoreClip.duration_ticks = drag.originalDuration || restoreClip.duration_ticks
+          }
+        }, true, true)
+      } else if (drag.kind === 'stretch-right' && drag.clipId && drag.originalDuration) {
+        props.updateProject(project => {
+          const restoreTrack = project.tracks.find(item => item.id === drag.trackId)
+          const restoreClip = restoreTrack?.clips.find(item => item.id === drag.clipId)
+          if (restoreClip) {
+            restoreClip.duration_ticks = drag.originalDuration!
+            if (drag.originalFadeIn !== undefined) restoreClip.fade_in_ticks = drag.originalFadeIn
+            if (drag.originalFadeOut !== undefined) restoreClip.fade_out_ticks = drag.originalFadeOut
+          }
+        }, true, true)
+      }
+      props.endTransaction()
+    }
+    releasePointerCaptureSafe(event.pointerId)
+  }
+
 
   function cloneMidiClip(clip: MidiClip): MidiClip {
     return JSON.parse(JSON.stringify(clip))
@@ -4328,14 +4363,29 @@ export default function ArrangementView(props: Props) {
     if (rangeIncludes(menuItem)) { deleteSelectedRange(); return }
     const items = operationClips(menuItem)
     if (!items.length) return
-    const hasEditable = items.some(item => !trackById(item.trackId)?.frozen)
+    const editable = items.filter(item => !trackById(item.trackId)?.frozen)
+    if (!editable.length) {
+      props.updateProject(project => {
+        for (const item of items) {
+          const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
+          if (track) track.clips = track.clips.filter(clipItem => clipItem.id !== item.clipId)
+        }
+      }, false)
+      setMenu(null)
+      return
+    }
+    const skippedFrozen = items.find(item => trackById(item.trackId)?.frozen)
     props.updateProject(project => {
-      for (const item of items) {
+      for (const item of editable) {
         const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
-        if (track) track.clips = track.clips.filter(clipItem => clipItem.id !== item.clipId)
+        if (track && !track.frozen) track.clips = track.clips.filter(clipItem => clipItem.id !== item.clipId)
       }
     }, false)
-    if (hasEditable) setSelectedClips([])
+    if (skippedFrozen) {
+      const owner = trackById(skippedFrozen.trackId)
+      if (owner) setClipToolError(frozenTrackMessage(owner))
+    }
+    setSelectedClips(current => current.filter(sel => !editable.some(item => item.trackId === sel.trackId && item.clipId === sel.clipId)))
     setMenu(null)
   }
 
@@ -5810,7 +5860,7 @@ export default function ArrangementView(props: Props) {
   return (
     <div ref={arrangementRef} className={`arrangement-view${props.voicePlacement ? ' voice-placement-armed' : ''}`} style={{ height: arrangementViewportHeight }} onPointerEnter={() => { arrangementHoverRef.current = true }} onPointerLeave={() => { arrangementHoverRef.current = false }} onClick={() => setMenu(null)} onScroll={event => setArrangementScrollTop((event.target as HTMLDivElement).scrollTop)}>
       <div className="arrangement-content" style={{ height: arrangementContentHeight }} onDragEnter={onMediaDragOver} onDragOver={onMediaDragOver} onDrop={event => { void onMediaDrop(event) }} onDragLeave={onMediaDragLeave}>
-        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
+        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
         {vocalRenderOverlays.map(overlay => {
           const percent = overlay.fraction >= 1 ? 100 : Math.min(99, Math.round(overlay.fraction * 100))
           return (

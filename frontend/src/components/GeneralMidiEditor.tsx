@@ -297,6 +297,10 @@ export default function GeneralMidiEditor(props: Props) {
   const editorHoverRef = useRef(false)
   const rightPressRef = useRef<{ x: number; y: number } | null>(null)
   const [clipboardError, setClipboardError] = useState('')
+  const isTrackFrozen = Boolean(props.track?.frozen)
+  const frozenMessage = () => props.track
+    ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: props.track.name })
+    : ''
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
   const [controlMarquee, setControlMarquee] = useState<ControlMarqueeState | null>(null)
   const [noteMarquee, setNoteMarquee] = useState<NoteMarqueeState | null>(null)
@@ -806,6 +810,7 @@ export default function GeneralMidiEditor(props: Props) {
     const clipboard = clipboardOverride === undefined ? noteClipboardRef.current : clipboardOverride
     if (!clipboard) return t('copy notes first')
     if (!clip) return t('open a MIDI clip first')
+    if (isTrackFrozen) return frozenMessage()
     const localPlayhead = Math.round(props.playheadTicks - clip.start_ticks)
     if (localPlayhead < 0 || localPlayhead > clip.duration_ticks) return t('move the playhead inside this clip before pasting notes')
     if (localPlayhead + clipboard.spanTicks > clip.duration_ticks) return t('copied note range does not fit inside this clip at the playhead')
@@ -840,6 +845,7 @@ export default function GeneralMidiEditor(props: Props) {
   function duplicateNotesProblem() {
     const selected = selectedNotes()
     if (!clip) return t('open a MIDI clip first')
+    if (isTrackFrozen) return frozenMessage()
     if (!selected.length) return t('select notes first')
     const minimum = Math.min(...selected.map(note => note.start_ticks))
     const maximum = Math.max(...selected.map(note => note.start_ticks + note.duration_ticks))
@@ -850,6 +856,10 @@ export default function GeneralMidiEditor(props: Props) {
   function duplicateSelectedNotes() {
     const selected = selectedNotes()
     if (!clip || !selected.length || duplicateNotesProblem()) return false
+    if (isTrackFrozen) {
+      setClipboardError(frozenMessage())
+      return false
+    }
     const minimum = Math.min(...selected.map(note => note.start_ticks))
     const maximum = Math.max(...selected.map(note => note.start_ticks + note.duration_ticks))
     const span = maximum - minimum
@@ -871,6 +881,10 @@ export default function GeneralMidiEditor(props: Props) {
 
   function deleteSelectedNotes() {
     if (!clip || !activeSelectedNoteIds.length) return false
+    if (isTrackFrozen) {
+      setClipboardError(frozenMessage())
+      return false
+    }
     const ids = new Set(activeSelectedNoteIds)
     mutateClip(mutable => { mutable.notes = mutable.notes.filter(note => !ids.has(note.id)) }, false)
     setSelectedNoteIds([])
@@ -956,6 +970,7 @@ export default function GeneralMidiEditor(props: Props) {
     const clipboard = clipboardOverride === undefined ? controlClipboardRef.current : clipboardOverride
     if (!clipboard) return t('copy controller anchors first')
     if (!clip) return t('open a MIDI clip first')
+    if (isTrackFrozen) return frozenMessage()
     const localPlayhead = Math.round(props.playheadTicks - clip.start_ticks)
     if (localPlayhead < 0 || localPlayhead > clip.duration_ticks) return t('move the playhead inside this clip before pasting controller anchors')
     if (localPlayhead + clipboard.spanTicks > clip.duration_ticks) return t('copied controller range does not fit inside this clip at the playhead')
@@ -996,6 +1011,10 @@ export default function GeneralMidiEditor(props: Props) {
 
   function deleteSelectedControlPoints() {
     if (!clip || !selectedControlIds.length) return false
+    if (isTrackFrozen) {
+      setClipboardError(frozenMessage())
+      return false
+    }
     const ids = new Set(selectedControlIds)
     const keys = [...new Set(selectedControllerEntries().map(entry => entry.key))]
     if (!keys.length) return false
@@ -1410,6 +1429,10 @@ export default function GeneralMidiEditor(props: Props) {
       const lane = controlLanes[controlLaneIndex]
       if (!lane) return
       if (event.button === 2 && lane.key !== 'velocity') {
+        if (isTrackFrozen) {
+          setClipboardError(frozenMessage())
+          return
+        }
         const key = lane.key
         const tick = Math.max(0, Math.min(clip.duration_ticks, Math.round(localTickForX(pos.x))))
         setActiveControlLaneId(lane.id)
@@ -1426,6 +1449,10 @@ export default function GeneralMidiEditor(props: Props) {
         if (!note) return
         setSelectedControlIds([])
         setSelectedNoteIds([note.id])
+        if (isTrackFrozen) {
+          setClipboardError(frozenMessage())
+          return
+        }
         props.beginTransaction()
         dragRef.current = { mode: 'velocity', noteId: note.id, startX: pos.x, startY: pos.y, originalStart: note.start_ticks, originalDuration: note.duration_ticks, originalPitch: note.pitch, originalVelocity: note.velocity }
         return
@@ -1435,13 +1462,23 @@ export default function GeneralMidiEditor(props: Props) {
       const value = controlValueForY(pos.y, pos.height, key, controlLaneIndex)
       const hitPoint = hitControlPoint(pos.x, pos.y, pos.height, controlLaneIndex, key)
       if (tool === 'erase') {
-        if (hitPoint) mutateControlCurve(key, points => {
-          const index = points.findIndex(point => point.id === hitPoint.id)
-          if (index >= 0) points.splice(index, 1)
-        }, false)
+        if (hitPoint) {
+          if (isTrackFrozen) {
+            setClipboardError(frozenMessage())
+            return
+          }
+          mutateControlCurve(key, points => {
+            const index = points.findIndex(point => point.id === hitPoint.id)
+            if (index >= 0) points.splice(index, 1)
+          }, false)
+        }
         return
       }
       if (tool === 'pencil') {
+        if (isTrackFrozen) {
+          setClipboardError(frozenMessage())
+          return
+        }
         props.beginTransaction()
         controlDragRef.current = { mode: 'draw', key, laneIndex: controlLaneIndex, lastTick: tick }
         upsertControlPoint(key, tick, value, true)
@@ -1451,6 +1488,10 @@ export default function GeneralMidiEditor(props: Props) {
         setSelectedNoteIds([])
         const dragIds = selectedControlIds.includes(hitPoint.id) ? selectedControlIds : [hitPoint.id]
         if (!selectedControlIds.includes(hitPoint.id)) setSelectedControlIds([hitPoint.id])
+        if (isTrackFrozen) {
+          setClipboardError(frozenMessage())
+          return
+        }
         const originalPoints = selectedControllerEntries(dragIds)
           .map(entry => ({ id: entry.point.id, key: entry.key, laneIndex: entry.laneIndex, tick: entry.point.tick, value: entry.point.value }))
         props.beginTransaction()
@@ -1473,6 +1514,10 @@ export default function GeneralMidiEditor(props: Props) {
     const hit = hitNote(pos.x, pos.y, pos.height)
     if (hit) {
       if (tool === 'erase') {
+        if (isTrackFrozen) {
+          setClipboardError(frozenMessage())
+          return
+        }
         mutateClip(mutable => { mutable.notes = mutable.notes.filter(note => note.id !== hit.note.id) }, false)
         setSelectedNoteIds(ids => ids.filter(id => id !== hit.note.id))
         return
@@ -1503,6 +1548,7 @@ export default function GeneralMidiEditor(props: Props) {
         .filter(note => dragIds.includes(note.id))
         .map(note => ({ id: note.id, start: note.start_ticks, duration: note.duration_ticks, pitch: note.pitch, velocity: note.velocity }))
       audition(hit.note.pitch, true)
+      if (isTrackFrozen) return
       props.beginTransaction()
       dragRef.current = { mode: hit.edge === 'right' ? 'resize' : 'move', noteId: hit.note.id, noteIds: dragIds, startX: pos.x, startY: pos.y, originalStart: hit.note.start_ticks, originalDuration: hit.note.duration_ticks, originalPitch: hit.note.pitch, originalVelocity: hit.note.velocity, originalNotes }
       return
@@ -1515,6 +1561,10 @@ export default function GeneralMidiEditor(props: Props) {
         && performance.now() - lastEmptyClick.at <= 500
         && Math.hypot(pos.x - lastEmptyClick.x, pos.y - lastEmptyClick.y) <= 8
       if (secondClick) {
+        if (isTrackFrozen) {
+          setClipboardError(frozenMessage())
+          return
+        }
         const rowHeight = 12
         const cell = musicalStep ?? snapStep
         const start = Math.max(0, Math.min(clip.duration_ticks - 1, snapTicksToStep(localTickForX(pos.x), musicalStep)))
@@ -1541,6 +1591,10 @@ export default function GeneralMidiEditor(props: Props) {
       return
     }
     if (tool !== 'pencil') return
+    if (isTrackFrozen) {
+      setClipboardError(frozenMessage())
+      return
+    }
     const rowHeight = 12
     const rawTick = localTickForX(pos.x)
     const start = Math.max(0, Math.min(clip.duration_ticks - 1, snapTicksToStep(rawTick, musicalStep)))
@@ -1821,6 +1875,10 @@ export default function GeneralMidiEditor(props: Props) {
     if (controlLaneIndex < 0) {
       const noteAreaBottom = rect.height - controllerAreaHeight()
       if (tool === 'select' && y >= RULER_HEIGHT && y < noteAreaBottom && !event.shiftKey && !event.ctrlKey && !event.metaKey && !hitNote(x, y, rect.height)) {
+        if (isTrackFrozen) {
+          setClipboardError(frozenMessage())
+          return
+        }
         const cell = musicalStep ?? snapStep
         const start = Math.max(0, Math.min(clip.duration_ticks - 1, snapTicksToStep(localTickForX(x), musicalStep)))
         const duration = Math.max(1, Math.min(Math.max(1, Math.floor(cell / 2)), clip.duration_ticks - start))
@@ -1838,6 +1896,10 @@ export default function GeneralMidiEditor(props: Props) {
     }
     const lane = controlLanes[controlLaneIndex]
     if (!lane || lane.key === 'velocity' || tool !== 'select') return
+    if (isTrackFrozen) {
+      setClipboardError(frozenMessage())
+      return
+    }
     setActiveControlLaneId(lane.id)
     const key = lane.key
     const hitPoint = hitControlPoint(x, y, rect.height, controlLaneIndex, key)
