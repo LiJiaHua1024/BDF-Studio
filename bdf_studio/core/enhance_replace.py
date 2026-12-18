@@ -281,16 +281,27 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
         if disabled_clips or disabled_notes:
             track.vocal_clips = [c for c in (track.vocal_clips or []) if not c.disabled]
             track.notes = [n for n in track.notes if n.clip_id not in disabled_clip_ids]
+        overlapping_vclips = [
+            vclip
+            for vclip in (track.vocal_clips or [])
+            if not vclip.disabled and _overlap(start, end, int(vclip.start_ticks), max(1, int(vclip.duration_ticks or 0)))
+        ]
         try:
             result = delete_vocal_note_range(project, track_id, start, end)
             removed_count = int(result.get("vocal_notes_removed") or 0)
             vocal_removed += removed_count
             if removed_count > 0:
                 invalidated_track_ids.add(track.id)
+                affected_ids = {vclip.id for vclip in overlapping_vclips}
                 for vclip in track.vocal_clips or []:
-                    if not vclip.disabled and _overlap(start, end, int(vclip.start_ticks), max(1, int(vclip.duration_ticks or 0))):
+                    if not vclip.disabled and (
+                        vclip.id in affected_ids
+                        or _overlap(start, end, int(vclip.start_ticks), max(1, int(vclip.duration_ticks or 0)))
+                    ):
                         vclip.render_path = None
+                        vclip.render_revision = 0
                         vclip.render_fingerprint = None
+                        vclip.render_preroll_seconds = 0.0
         finally:
             if disabled_clips or disabled_notes:
                 track.vocal_clips = sorted([*(track.vocal_clips or []), *disabled_clips], key=lambda item: (item.start_ticks, item.id))
@@ -302,6 +313,12 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
         breaths_removed += removed_breaths
         if removed_breaths > 0:
             invalidated_track_ids.add(track.id)
+            for vclip in track.vocal_clips or []:
+                if not vclip.disabled and _overlap(start, end, int(vclip.start_ticks), max(1, int(vclip.duration_ticks or 0))):
+                    vclip.render_path = None
+                    vclip.render_revision = 0
+                    vclip.render_fingerprint = None
+                    vclip.render_preroll_seconds = 0.0
     for track_id in invalidated_track_ids:
         track = project.track(track_id)
         track.render_path = None

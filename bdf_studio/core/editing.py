@@ -1569,10 +1569,14 @@ def _sample_envelope_point(points: list[EnvelopePoint], ticks: int) -> EnvelopeP
     if not points:
         return None
     ordered = sorted(points, key=lambda point: point.ticks)
-    if ticks <= ordered[0].ticks:
-        return ordered[0].model_copy(update={"ticks": ticks})
-    if ticks >= ordered[-1].ticks:
-        return ordered[-1].model_copy(update={"ticks": ticks})
+    if ticks < ordered[0].ticks:
+        return ordered[0].model_copy(update={"ticks": ticks, "absolute_pitch": None})
+    if ticks == ordered[0].ticks:
+        return ordered[0].model_copy(deep=True)
+    if ticks > ordered[-1].ticks:
+        return ordered[-1].model_copy(update={"ticks": ticks, "absolute_pitch": None})
+    if ticks == ordered[-1].ticks:
+        return ordered[-1].model_copy(deep=True)
     for left, right in zip(ordered, ordered[1:], strict=False):
         if left.ticks <= ticks <= right.ticks:
             if ticks == left.ticks:

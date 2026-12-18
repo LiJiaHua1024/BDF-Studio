@@ -321,8 +321,8 @@ def _render_piecewise_warp(segment: np.ndarray, sample_rate: int, markers: list[
         prev_main, _, prev_post = piece_records[idx]
         curr_main, curr_pre, _ = piece_records[idx + 1]
         seam += len(prev_main)
-        pre_n = min(half_xfade, len(prev_main), len(curr_pre))
-        post_n = min(half_xfade, len(curr_main), len(prev_post))
+        pre_n = min(half_xfade, len(prev_main) // 2, len(curr_pre))
+        post_n = min(half_xfade, len(curr_main) // 2, len(prev_post))
         total = pre_n + post_n
         if total >= 2:
             weights = (0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, total, dtype=np.float32))))[:, None]
@@ -636,11 +636,12 @@ def set_clip_start_at_warp_position(project: Project, clip: AudioClip, target_se
 def project_sync_warp_markers(project: Project, clip: AudioClip) -> list[WarpMarker]:
     """Build markers aligning analyzed downbeats to project bar lines."""
     snapshot, source_offset, input_seconds = _unwarped_timing_reference(project, clip)
-    output_seconds = _warp_visible_seconds(project, clip)
     downbeats = list(snapshot.get("downbeat_times") or [])
     if not downbeats:
         raise ValueError("sync to project requires analyzed downbeats; run Analyze BPM first")
     clip_start_seconds = project.ticks_to_seconds(warp_graph_origin_ticks(clip))
+    clip_end_ticks = int(clip.start_ticks) + int(clip.duration_ticks or project.ppq * 8)
+    output_seconds = max(0.05, project.ticks_to_seconds(clip_end_ticks) - clip_start_seconds)
     interior: list[WarpMarker] = []
     edge = 0.021
     for downbeat in sorted(float(item) for item in downbeats):
