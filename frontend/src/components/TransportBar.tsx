@@ -51,7 +51,7 @@ import type { StudioDrawerTab } from './StudioDock'
 import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
-import { DawCheckbox, DawSelect, MetronomeIcon } from './daw'
+import { DawCheckbox, DawSelect, DraftNumberInput, MetronomeIcon } from './daw'
 import { BdfStudioMark, DesktopWindowBrand, DesktopWindowControls } from './DesktopWindowChrome'
 import { CompactLoudnessMeter } from './LoudnessMeter'
 import LatencyCalibrationWizard, { qualityLabelKey, type LatencyCalibrationMeasurement } from './LatencyCalibrationWizard'
@@ -1619,15 +1619,15 @@ export default function TransportBar(props: Props) {
                 <label className="prefs-row">
                   <span>{t('Latency comp')}</span>
                   <div className="prefs-input-unit">
-                    <input
-                      aria-label={t('Recording latency compensation milliseconds')}
-                      type="number"
-                      min="0"
-                      max="500"
-                      step="1"
+                    <DraftNumberInput
+                      ariaLabel={t('Recording latency compensation milliseconds')}
+                      min={0}
+                      max={500}
+                      integer
+                      allowEmpty
+                      emptyValue={0}
                       value={latencyCompMs}
-                      onChange={event => {
-                        const value = Math.max(0, Math.min(500, Number(event.target.value) || 0))
+                      onCommit={value => {
                         setLatencyCompMs(value)
                         window.localStorage.setItem('openace_record_latency_comp_ms', String(value))
                       }}

@@ -95,7 +95,8 @@ test('TransportBar, ArrangementView, and MixerPanel use text decimal draft input
   assert.match(arr, /key=\{`panel-formant-\$\{clip\.id\}`\}\s*ref=\{formantShiftInputRef\}\s*type="text"\s*inputMode="decimal"/)
 
   const mixer = readFileSync(join(frontendDir, 'src/components/MixerPanel.tsx'), 'utf-8')
-  assert.match(mixer, /function DraftNumberInput\(/)
+  const draftInput = readFileSync(join(frontendDir, 'src/components/daw/DraftNumberInput.tsx'), 'utf-8')
+  assert.match(draftInput, /export function DraftNumberInput\(/)
   assert.match(mixer, /<DraftNumberInput[\s\S]{0,160}ariaLabel=\{t\(`\$\{band\} frequency`\)\}/)
   assert.match(mixer, /<DraftNumberInput[\s\S]{0,160}ariaLabel=\{t\('mid Q'\)\}/)
   assert.match(mixer, /<DraftNumberInput[\s\S]{0,160}ariaLabel=\{`\$\{label\} value`\}/)

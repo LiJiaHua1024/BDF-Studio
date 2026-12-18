@@ -104,11 +104,9 @@ from bdf_studio.core.midi_clips import (
 )
 from bdf_studio.core.mixed_file_imports import place_imported_mixed_file_batch
 from bdf_studio.core.models import (
-    Note,
     RenderMode,
     Track,
     TrackType,
-    effective_note_language,
     new_id,
     set_project_master_volume,
     set_project_room_size,
@@ -140,7 +138,6 @@ from bdf_studio.core.partial_clips import (
 )
 from bdf_studio.core.partial_clips import split_clip_time_range as split_clip_time_range_operation
 from bdf_studio.core.payload_validation import coerce_vocal_paste_notes
-from bdf_studio.core.phonemes import ensure_note_phonemes
 from bdf_studio.core.pitch import transpose_notes_preserve_intervals
 from bdf_studio.core.platform_utils import configure_utf8_stdio, env_get
 from bdf_studio.core.playback_loop import patch_playback_loop
@@ -1210,19 +1207,19 @@ def cmd_reorder_track(args) -> None:
 def cmd_add_note(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    track = project.track(args.track)
-    note = track.add_note(
-        Note(
-            start_ticks=args.start,
-            duration_ticks=args.duration,
-            pitch=args.pitch,
-            lyric=args.lyric,
-            velocity=args.velocity,
-        )
-    )
-    if args.lyric:
-        ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
-    editing.validate_project(project)
+    note = editing.add_notes(
+        project,
+        args.track,
+        [
+            {
+                "start_ticks": args.start,
+                "duration_ticks": args.duration,
+                "pitch": args.pitch,
+                "lyric": args.lyric,
+                "velocity": args.velocity,
+            }
+        ],
+    )[0]
     save_and_notify(store, project)
     emit(note.model_dump(mode="json"))
 

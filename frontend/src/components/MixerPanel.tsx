@@ -6,7 +6,7 @@ import LevelMeter from './LevelMeter'
 import LoudnessMeter from './LoudnessMeter'
 import { api, whenAuthSessionReady } from '../api'
 import { tr, useI18n } from '../i18n'
-import { DawKnob, DawSelect, DawSlider } from './daw'
+import { DawKnob, DawSelect, DawSlider, DraftNumberInput } from './daw'
 import { isImeComposing } from '../shortcuts'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { MASTER_OUTPUT_TARGET, activeSends, routingOutputTarget, routingPatchCreatesCycle } from '../routing'
@@ -139,76 +139,6 @@ let effectChainClipboard: EffectInstance[] = []
 function numberValue(value: string, min: number, max: number, fallback: number): number {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : fallback
-}
-
-function DraftNumberInput({
-  ariaLabel,
-  value,
-  min,
-  max,
-  format,
-  onCommit,
-  onDoubleClick,
-}: {
-  ariaLabel: string
-  value: number
-  min: number
-  max: number
-  format?: (value: number) => string
-  onCommit: (next: number) => void
-  onDoubleClick?: () => void
-}) {
-  const [draft, setDraft] = useState<string | null>(null)
-  const displayValue = format ? format(value) : String(value)
-
-  function commitDraft() {
-    if (draft === null) return
-    const trimmed = draft.trim()
-    if (trimmed !== '' && trimmed !== '-' && trimmed !== '.' && trimmed !== '-.') {
-      const parsed = Number(trimmed)
-      if (Number.isFinite(parsed)) {
-        onCommit(Math.max(min, Math.min(max, parsed)))
-      }
-    }
-    setDraft(null)
-  }
-
-  return (
-    <input
-      aria-label={ariaLabel}
-      type="text"
-      inputMode="decimal"
-      value={draft !== null ? draft : displayValue}
-      onFocus={() => setDraft(displayValue)}
-      onBlur={commitDraft}
-      onDoubleClick={() => {
-        if (onDoubleClick) {
-          setDraft(null)
-          onDoubleClick()
-        }
-      }}
-      onKeyDown={event => {
-        if (isImeComposing(event)) return
-        if (event.key === 'Escape') {
-          setDraft(null)
-          event.currentTarget.blur()
-        } else if (event.key === 'Enter') {
-          commitDraft()
-          event.currentTarget.blur()
-        }
-      }}
-      onChange={event => {
-        const raw = event.target.value
-        setDraft(raw)
-        const trimmed = raw.trim()
-        if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.' || trimmed.endsWith('.')) return
-        const parsed = Number(trimmed)
-        if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
-          onCommit(parsed)
-        }
-      }}
-    />
-  )
 }
 
 type EqBandKey = 'low' | 'mid' | 'high'
@@ -2239,17 +2169,18 @@ export default function MixerPanel(props: Props) {
                           : []),
                       ]}
                     />
-                    <input
+                    <DraftNumberInput
                       className="mixer-audio-channel"
-                      aria-label={t('{name} audio input channel', { name: track.name })}
+                      ariaLabel={t('{name} audio input channel', { name: track.name })}
                       title={t('Input channel: empty/0 = Auto; 1-64')}
-                      type="number"
-                      min="0"
-                      max="64"
-                      step="1"
                       placeholder={t('Auto')}
-                      value={props.audioInputChannelForTrack?.(track.id) || ''}
-                      onChange={event => props.onAudioInputChannelChange?.(track.id, event.target.value === '' ? 0 : Number(event.target.value))}
+                      min={0}
+                      max={64}
+                      integer
+                      allowEmpty
+                      emptyValue={0}
+                      value={props.audioInputChannelForTrack?.(track.id) || null}
+                      onCommit={value => props.onAudioInputChannelChange?.(track.id, value)}
                     />
                   </div>
                 )}
