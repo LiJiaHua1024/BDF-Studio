@@ -1232,6 +1232,8 @@ def delete_clip_time_range(project: Project, start_ticks: int, end_ticks: int) -
     audio_split = 0
     midi_split = 0
     for track in project.tracks:
+        if track.frozen is not None:
+            continue
         next_audio = []
         for clip in track.clips:
             before_end = int(clip.start_ticks) + audio_clip_duration(project, clip)
@@ -1268,6 +1270,8 @@ def split_clip_time_range(project: Project, start_ticks: int, end_ticks: int) ->
     audio_split = 0
     midi_split = 0
     for track in project.tracks:
+        if track.frozen is not None:
+            continue
         next_audio = []
         for clip in track.clips:
             pieces = split_audio_clip_range(project, clip, start, end)
@@ -1291,6 +1295,8 @@ def _clip_move_floor(project: Project, start_ticks: int, end_ticks: int, track_i
     floors = []
     for track in project.tracks:
         if allowed and track.id not in allowed:
+            continue
+        if track.frozen is not None:
             continue
         for clip in track.clips:
             clip_start = int(clip.start_ticks)
@@ -1320,6 +1326,10 @@ def move_clip_time_range(project: Project, start_ticks: int, end_ticks: int, del
 
     for track in project.tracks:
         if allowed_tracks and track.id not in allowed_tracks:
+            continue
+        if track.frozen is not None:
+            if allowed_tracks:
+                raise ValueError(f"track '{track.name}' is frozen; unfreeze it before editing notes, clips, or effects")
             continue
         next_audio = []
         for clip in track.clips:
@@ -1976,6 +1986,8 @@ def set_clip_time_range_disabled(project: Project, start_ticks: int, end_ticks: 
     midi_changed = 0
     target_disabled = bool(disabled)
     for track in project.tracks:
+        if track.frozen is not None:
+            continue
         next_audio = []
         for clip in track.clips:
             pieces = split_audio_clip_range(project, clip, start, end)

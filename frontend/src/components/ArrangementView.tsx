@@ -1016,14 +1016,29 @@ export default function ArrangementView(props: Props) {
       if (!matchesShortcut(event, 'arrangement.delete')) return
       if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
       const activeWarpSelection = Boolean(clipEditorTarget && warpMarkerSelection && warpMarkerSelection.clipId === clipEditorTarget.clipId && warpMarkerSelection.ids.length)
-      if (!arrangementHoverRef.current || rangeSelection || activeWarpSelection || !selectedClips.length) return
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      deleteClip({ trackId: selectedClips[0].trackId, clipId: selectedClips[0].clipId })
+      if (!arrangementHoverRef.current || rangeSelection || activeWarpSelection) return
+      if (selectedClips.length) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        deleteClip({ trackId: selectedClips[0].trackId, clipId: selectedClips[0].clipId })
+        return
+      }
+      const selectedTrack = props.project.tracks.find(track => track.id === props.selectedTrackId)
+      if (selectedTrack && !selectedTrack.frozen && props.selectedMidiClipId && (selectedTrack.midi_clips || []).some(clip => clip.id === props.selectedMidiClipId)) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        deleteMidiClip({ trackId: selectedTrack.id, midiClipId: props.selectedMidiClipId })
+        return
+      }
+      if (selectedTrack && !selectedTrack.frozen && props.selectedVocalClipId && (selectedTrack.vocal_clips || []).some(clip => clip.id === props.selectedVocalClipId)) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        void deleteVocalClip({ trackId: selectedTrack.id, vocalClipId: props.selectedVocalClipId })
+      }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [selectedClips, rangeSelection, warpMarkerSelection, clipEditorTarget, props.project])
+  }, [selectedClips, rangeSelection, warpMarkerSelection, clipEditorTarget, props.project, props.selectedTrackId, props.selectedMidiClipId, props.selectedVocalClipId])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1083,16 +1098,31 @@ export default function ArrangementView(props: Props) {
       const targetElement = event.target as HTMLElement | null
       if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (!matchesShortcut(event, 'arrangement.toggle-disabled')) return
-      if (rangeSelection && arrangementHoverRef.current) {
+      if (!arrangementHoverRef.current) return
+      if (rangeSelection) {
         event.preventDefault()
         event.stopImmediatePropagation()
         toggleSelectedRangeDisabled()
         return
       }
-      if (!selectedClips.length || !arrangementHoverRef.current) return
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      toggleSelectedClipsDisabled()
+      if (selectedClips.length) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        toggleSelectedClipsDisabled()
+        return
+      }
+      const selectedTrack = props.project.tracks.find(track => track.id === props.selectedTrackId)
+      if (selectedTrack && !selectedTrack.frozen && props.selectedMidiClipId && (selectedTrack.midi_clips || []).some(clip => clip.id === props.selectedMidiClipId)) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        toggleMidiClipDisabled({ trackId: selectedTrack.id, midiClipId: props.selectedMidiClipId })
+        return
+      }
+      if (selectedTrack && !selectedTrack.frozen && props.selectedVocalClipId && (selectedTrack.vocal_clips || []).some(clip => clip.id === props.selectedVocalClipId)) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        void toggleVocalClipDisabled({ trackId: selectedTrack.id, vocalClipId: props.selectedVocalClipId })
+      }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
@@ -2513,7 +2543,7 @@ export default function ArrangementView(props: Props) {
     }
     const clip = clipAt(track, pos.x)
     const audioRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === track.id) * ROW_HEIGHT
-    if (clip && pos.y <= audioRowY + 16 && clipInSelectedRange(track.id, 'audio', clip.id, pos.x)) {
+    if (clip && !event.ctrlKey && !event.metaKey && !event.shiftKey && pos.y <= audioRowY + 16 && clipInSelectedRange(track.id, 'audio', clip.id, pos.x)) {
       beginRangeMove(track, pos, clip.id, 'audio')
       canvasRef.current?.setPointerCapture(event.pointerId)
       return
@@ -5240,6 +5270,10 @@ export default function ArrangementView(props: Props) {
   function placeVoiceAt(voice: { id: string; name: string; path: string }, target: Track | undefined, startTicks: number): boolean {
     if (target && target.type !== 'vocal') {
       setClipToolError(t('Drop/click voices on a vocal lane or empty canvas; typed audio/MIDI lanes cannot host a vocal voice'))
+      return false
+    }
+    if (target?.frozen) {
+      setClipToolError(t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: target.name }))
       return false
     }
     startTicks = Math.max(0, Math.round(startTicks))

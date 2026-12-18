@@ -17,6 +17,7 @@ import time
 import urllib.parse
 import webbrowser
 import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
@@ -2159,6 +2160,9 @@ def _extract_ustx_package_source(source_path: Path, package_dir: Path) -> Path:
         if len(candidates) != 1:
             raise HTTPException(422, f"USTX package must contain exactly one .ustx file, found {len(candidates)}")
         return candidates[0]
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError) as exc:
+        shutil.rmtree(package_dir, ignore_errors=True)
+        raise HTTPException(422, f"invalid or corrupted USTX package: {exc}") from exc
     except Exception:
         shutil.rmtree(package_dir, ignore_errors=True)
         raise

@@ -665,15 +665,15 @@ export default function SubWindowApp(props: Props) {
       }
       updateCrossWindowConflict({
         remote: clone(incoming),
-        message: `Another window updated conflicting fields (${conflicts.slice(0, 3).join(', ')}). Autosave paused to preserve both edits.`,
+        message: t('Another window updated conflicting fields ({fields}). Autosave paused to preserve both edits.', { fields: conflicts.slice(0, 3).join(', ') }),
       })
       return
     }
     updateCrossWindowConflict({
       remote: clone(incoming),
-      message: 'Another window saved a newer version while this window had unsaved edits. Autosave paused.',
+      message: t('Another window saved a newer version while this window had unsaved edits. Autosave paused.'),
     })
-  }, [hasLocalDirtyChanges, markCleanServerSnapshot, recordServerSnapshot, setProjectRef, updateCrossWindowConflict])
+  }, [hasLocalDirtyChanges, markCleanServerSnapshot, recordServerSnapshot, setProjectRef, t, updateCrossWindowConflict])
 
   reconcileIncomingProjectRef.current = reconcileIncomingProject
 
@@ -711,7 +711,7 @@ export default function SubWindowApp(props: Props) {
               if (mergedResult.conflicts.length > 0) {
                 updateCrossWindowConflict({
                   remote: clone(latestRemote),
-                  message: `Another window saved conflicting changes (${mergedResult.conflicts.slice(0, 3).join(', ')}). Autosave paused to avoid overwriting.`,
+                  message: t('Another window saved conflicting changes ({fields}). Autosave paused to avoid overwriting.', { fields: mergedResult.conflicts.slice(0, 3).join(', ') }),
                 })
                 return
               }
@@ -749,7 +749,7 @@ export default function SubWindowApp(props: Props) {
             if (mergedAfter.conflicts.length > 0) {
               updateCrossWindowConflict({
                 remote: clone(saved),
-                message: `Another window saved conflicting changes (${mergedAfter.conflicts.slice(0, 3).join(', ')}). Autosave paused to avoid overwriting.`,
+                message: t('Another window saved conflicting changes ({fields}). Autosave paused to avoid overwriting.', { fields: mergedAfter.conflicts.slice(0, 3).join(', ') }),
               })
               return
             }
@@ -786,7 +786,7 @@ export default function SubWindowApp(props: Props) {
       saveTimerRef.current = null
       enqueueSave()
     }, 90)
-  }, [recordServerSnapshot, setProjectRef])
+  }, [recordServerSnapshot, setProjectRef, t])
 
   persistProjectRef.current = persistProject
 
@@ -1062,7 +1062,7 @@ export default function SubWindowApp(props: Props) {
               setProjectRef(incoming)
             }}
           >
-            Load newer version
+            {t('Load newer version')}
           </button>
           <button
             type="button"
@@ -1091,7 +1091,7 @@ export default function SubWindowApp(props: Props) {
               }
             }}
           >
-            Keep my edits &amp; save
+            {t('Keep my edits & save')}
           </button>
         </div>
       )}
