@@ -521,12 +521,12 @@ def apply_air_envelope(audio: np.ndarray, sample_rate: int, project: Project, tr
 
     if audio.ndim == 1:
         audio = audio[:, None]
-    mono_reference = np.mean(audio, axis=1)
+    source = np.asarray(audio, dtype=np.float32)
     sos = signal.butter(2, min(3000.0, sample_rate * 0.45), btype="lowpass", fs=sample_rate, output="sos")
-    low = signal.sosfiltfilt(sos, mono_reference)
-    residue = (mono_reference - low)[:, None]
+    low = signal.sosfiltfilt(sos, source, axis=0).astype(np.float32, copy=False)
+    residue = source - low
     compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL)
-    processed = np.array(audio, dtype=np.float32, copy=True)
+    processed = np.array(source, dtype=np.float32, copy=True)
     chunk_size = 262144
     for start in range(0, len(processed), chunk_size):
         end = min(len(processed), start + chunk_size)

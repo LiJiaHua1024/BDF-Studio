@@ -76,7 +76,7 @@ def chromatogram(samples: np.ndarray, sample_rate: int, frame_size: int = 8192, 
         frames.append(mono[start:start + frame_size] * window)
     if not frames:
         raise ValueError("audio too short for chroma analysis")
-    spectrum = np.abs(np.fft.rfft(np.stack(frames), axis=1))
+    spectrum = np.abs(np.fft.rfft(np.stack(frames), axis=1)) ** 2
     freqs = np.fft.rfftfreq(frame_size, d=1.0 / float(sample_rate))
     # Restrict to the musical fundamental range; energy outside it (deep sub
     # bass, high noise) does not carry reliable tonal-centre information.
@@ -89,7 +89,7 @@ def chromatogram(samples: np.ndarray, sample_rate: int, frame_size: int = 8192, 
     for pc in range(12):
         cols = spec_valid[:, pitch_classes == pc]
         if cols.size:
-            chroma_frames[:, pc] = cols.sum(axis=1)
+            chroma_frames[:, pc] = cols.mean(axis=1)
     energy = chroma_frames.sum(axis=1)
     floor = max(float(energy.max(initial=0.0)) * 1e-4, 1e-9)
     active = energy >= floor
