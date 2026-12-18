@@ -1,6 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Download, FolderOpen, RefreshCw } from 'lucide-react'
-import { api, importAudioClip, whenAuthSessionReady } from '../api'
+import { api, authedFetch, importAudioClip, whenAuthSessionReady } from '../api'
 import { useI18n } from '../i18n'
 import type { HandoffArtifact, HandoffSettings, HandoffStatus, Project } from '../types'
 import { desktopSessionToken, isDesktopWebView, openDesktopFolderDialog, revealDesktopPath } from '../desktopBridge'
@@ -91,6 +91,13 @@ function HandoffPanel(props: Props) {
     setDirectoryDraft(status?.settings.directory || '')
   }, [status?.settings.directory])
 
+  const directoryDraftRef = useRef(directoryDraft)
+  directoryDraftRef.current = directoryDraft
+  const statusDirectoryRef = useRef('')
+  statusDirectoryRef.current = status?.settings.directory || ''
+  const settingsQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const settingsPendingRef = useRef(0)
+
   const vocalTracks = useMemo(() => props.project.tracks.filter(track => track.type === 'vocal'), [props.project.tracks])
   useEffect(() => {
     if (!vocalTracks.some(track => track.id === vocalTrackId)) setVocalTrackId(vocalTracks[0]?.id || '')
@@ -118,25 +125,45 @@ function HandoffPanel(props: Props) {
     if (!clipOptions.some(option => option.key === clipChoice)) setClipChoice(clipOptions[0]?.key || '')
   }, [clipOptions, clipChoice])
 
-  async function updateSettings(patch: Partial<HandoffSettings>, successMessage = '') {
-    setBusy('settings')
-    setError('')
-    setNotice('')
-    setOptimisticSettings(patch)
-    try {
-      const result = await api.updateHandoffSettings(patch)
-      setStatus(result.status)
-      if (successMessage) setNotice(successMessage)
-    } catch (err) {
-      setError(errorText(err))
-    } finally {
-      setOptimisticSettings(null)
-      setBusy('')
+  function patchWithPendingDirectory(basePatch: Partial<HandoffSettings>): Partial<HandoffSettings> {
+    const trimmed = directoryDraftRef.current.trim()
+    if (trimmed && trimmed !== statusDirectoryRef.current && basePatch.directory === undefined) {
+      return { ...basePatch, directory: trimmed }
     }
+    return basePatch
   }
 
-  async function applyDirectory(directory = directoryDraft) {
-    await updateSettings({ directory: directory.trim() }, t('Handoff folder saved'))
+  function updateSettings(patch: Partial<HandoffSettings>, successMessage = '', options?: { lockControls?: boolean }) {
+    const lockControls = options?.lockControls ?? true
+    settingsPendingRef.current += 1
+    setBusy(lockControls ? 'settings' : 'directory')
+    setError('')
+    setNotice('')
+    setOptimisticSettings(current => ({ ...(current || {}), ...patch }))
+    const queued = settingsQueueRef.current
+      .catch(() => {})
+      .then(async () => {
+        try {
+          const result = await api.updateHandoffSettings(patch)
+          statusDirectoryRef.current = result.status.settings.directory || ''
+          setStatus(result.status)
+          if (successMessage) setNotice(successMessage)
+        } catch (err) {
+          setError(errorText(err))
+        } finally {
+          settingsPendingRef.current = Math.max(0, settingsPendingRef.current - 1)
+          if (settingsPendingRef.current === 0) {
+            setOptimisticSettings(null)
+            setBusy('')
+          }
+        }
+      })
+    settingsQueueRef.current = queued
+    return queued
+  }
+
+  async function applyDirectory(directory = directoryDraftRef.current, options?: { lockControls?: boolean }) {
+    await updateSettings({ directory: directory.trim() }, t('Handoff folder saved'), options)
   }
 
   async function browseForDirectory() {
@@ -157,9 +184,7 @@ function HandoffPanel(props: Props) {
   }
 
   async function toggleEnabled(enabled: boolean) {
-    const patch: Partial<HandoffSettings> = { enabled }
-    if (enabled && directoryDraft.trim() && directoryDraft.trim() !== status?.settings.directory) patch.directory = directoryDraft.trim()
-    await updateSettings(patch, enabled ? t('DAW handoff enabled') : t('DAW handoff disabled'))
+    await updateSettings(patchWithPendingDirectory({ enabled }), enabled ? t('DAW handoff enabled') : t('DAW handoff disabled'))
   }
 
   async function revealPathTruthfully(path: string) {
@@ -210,7 +235,7 @@ function HandoffPanel(props: Props) {
         // round-tripping bytes through a browser File object.
         await api.importDesktopAudioClip({ project_id: props.project.id, path: item.path, start_ticks: props.playheadTicks }, desktopSessionToken())
       } else {
-        const response = await fetch(api.handoffFileUrl(item.path))
+        const response = await authedFetch(api.handoffFileUrl(item.path))
         if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`)
         const blob = await response.blob()
         const file = new File([blob], item.file_name, { type: audioMimeForName(item.file_name) })
@@ -284,20 +309,20 @@ function HandoffPanel(props: Props) {
 
       <label className="handoff-directory-row">
         <span>{t('Folder')}</span>
-        <input data-testid="handoff-directory-input" type="text" value={directoryDraft} placeholder={t('/absolute/path/to/DAW handoff')} onChange={event => setDirectoryDraft(event.target.value)} onBlur={() => { if (directoryDraft.trim() && directoryDraft.trim() !== settings?.directory) void applyDirectory() }} />
+        <input data-testid="handoff-directory-input" type="text" value={directoryDraft} placeholder={t('/absolute/path/to/DAW handoff')} onChange={event => setDirectoryDraft(event.target.value)} onBlur={() => { if (directoryDraft.trim() && directoryDraft.trim() !== settings?.directory) void applyDirectory(directoryDraft, { lockControls: false }) }} />
       </label>
       <div className="handoff-button-row">
         <button type="button" data-testid="handoff-browse-button" disabled={!desktopNative || busy === 'browse'} title={desktopNative ? t('Choose the handoff folder with the native folder dialog') : t('Native folder browsing requires desktop mode; enter the absolute path manually in a browser')} onClick={() => void browseForDirectory()}>{busy === 'browse' ? t('Choosing…') : t('Browse…')}</button>
-        <button type="button" disabled={busy === 'settings' || !directoryDraft.trim()} onClick={() => void applyDirectory()}>{t('Use folder')}</button>
+        <button type="button" disabled={busy === 'settings' || busy === 'directory' || !directoryDraft.trim()} onClick={() => void applyDirectory()}>{t('Use folder')}</button>
         {settings?.directory && desktopNative && <button type="button" title={settings.directory} onClick={() => void revealPathTruthfully(settings.directory)}><FolderOpen size={12} aria-hidden="true" /> {t('Reveal')}</button>}
       </div>
       {status?.directory_error && <div className="handoff-error" role="alert">{status.directory_error}</div>}
       {settings?.settings_error && <div className="handoff-error" role="alert">{settings.settings_error}</div>}
 
       <div className="handoff-options-grid">
-        <label><input data-testid="handoff-auto-render-toggle" type="checkbox" checked={Boolean(settings?.auto_mirror_renders)} disabled={!settings || busy === 'settings'} onChange={event => void updateSettings({ auto_mirror_renders: event.target.checked })} /> <span>{t('Mirror completed vocal renders')}</span></label>
-        <label><input data-testid="handoff-auto-export-toggle" type="checkbox" checked={Boolean(settings?.auto_mirror_exports)} disabled={!settings || busy === 'settings'} onChange={event => void updateSettings({ auto_mirror_exports: event.target.checked })} /> <span>{t('Mirror WAV/stem exports')}</span></label>
-        <label><input data-testid="handoff-watch-toggle" type="checkbox" checked={Boolean(settings?.watch_enabled)} disabled={!settings?.enabled || busy === 'settings'} onChange={event => void updateSettings({ watch_enabled: event.target.checked })} /> <span>{t('Watch hotfolder (notification only)')}</span></label>
+        <label><input data-testid="handoff-auto-render-toggle" type="checkbox" checked={Boolean(settings?.auto_mirror_renders)} disabled={!settings || busy === 'settings'} onChange={event => void updateSettings(patchWithPendingDirectory({ auto_mirror_renders: event.target.checked }))} /> <span>{t('Mirror completed vocal renders')}</span></label>
+        <label><input data-testid="handoff-auto-export-toggle" type="checkbox" checked={Boolean(settings?.auto_mirror_exports)} disabled={!settings || busy === 'settings'} onChange={event => void updateSettings(patchWithPendingDirectory({ auto_mirror_exports: event.target.checked }))} /> <span>{t('Mirror WAV/stem exports')}</span></label>
+        <label><input data-testid="handoff-watch-toggle" type="checkbox" checked={Boolean(settings?.watch_enabled)} disabled={!settings?.enabled || busy === 'settings'} onChange={event => void updateSettings(patchWithPendingDirectory({ watch_enabled: event.target.checked }))} /> <span>{t('Watch hotfolder (notification only)')}</span></label>
       </div>
 
       <div className="handoff-actions">

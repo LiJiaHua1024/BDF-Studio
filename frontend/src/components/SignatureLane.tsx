@@ -28,6 +28,8 @@ interface DragState {
   currentBar: number
   startX: number
   moved: boolean
+  baseProject: Project
+  fixedMarkerBars: Set<number>
 }
 
 interface EditingState {
@@ -337,7 +339,19 @@ export default function SignatureLane(props: Props) {
       signatureScopeActiveRef.current = true
       setSelectedBar(hit.bar)
       props.beginTransaction()
-      dragRef.current = { originalBar: hit.bar, currentBar: hit.bar, startX: pos.x, moved: false }
+      const baseProject: Project = {
+        ...props.project,
+        signature_map: sortedPositive(props.project).filter(point => point.bar !== hit.bar),
+      }
+      const fixedMarkerBars = new Set(normalizedSignatureMap(baseProject).map(point => point.bar))
+      dragRef.current = {
+        originalBar: hit.bar,
+        currentBar: hit.bar,
+        startX: pos.x,
+        moved: false,
+        baseProject,
+        fixedMarkerBars,
+      }
       canvasRef.current?.setPointerCapture(event.pointerId)
       return
     }
@@ -376,8 +390,8 @@ export default function SignatureLane(props: Props) {
     }
     if (Math.abs(pos.x - drag.startX) > 3) drag.moved = true
     if (!drag.moved || drag.originalBar === 0) return
-    const targetBar = Math.max(1, barForTick(props.project, tickForX(pos.x)))
-    const collision = markerBars.has(targetBar) && targetBar !== drag.currentBar
+    const targetBar = Math.max(1, barForTick(drag.baseProject, tickForX(pos.x)))
+    const collision = drag.fixedMarkerBars.has(targetBar)
     if (collision || targetBar === drag.currentBar) return
     props.updateProject(project => {
       const original = sortedPositive(project).find(point => point.bar === drag.currentBar)

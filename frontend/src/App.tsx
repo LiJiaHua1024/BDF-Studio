@@ -2060,9 +2060,11 @@ export default function App() {
     // initiated by this browser, the API, CLI, MCP, or another client.
     if (newlyCreatedJobClipKeys.size && currentProject) {
       for (const key of newlyCreatedJobClipKeys) undoIntegratedRenderClips.current.add(key)
+      lastDirectEdit.current = { key: '', time: 0 }
       setPast(items => [...items.slice(-80), clone(currentProject)])
       setFuture([])
     } else if (!undoAncestry.current.includes(signature) && !mutationWindow) {
+      lastDirectEdit.current = { key: '', time: 0 }
       setPast([])
       setFuture([])
     }
@@ -2148,6 +2150,7 @@ export default function App() {
               markCleanServerSnapshot(next)
               applyLoopFromProject(next)
               setSelectedTrackId(next.tracks[0]?.id)
+              lastDirectEdit.current = { key: '', time: 0 }
               setPast([]); setFuture([]); setPlayheadTicks(0); setClipEditorAnchorTicks(0)
             })()
           }
@@ -2572,6 +2575,7 @@ export default function App() {
     transactionBase.current = null
     if (!base || !current || base.id !== current.id) return
     if (undoTransactionSignature(base) !== undoTransactionSignature(current)) {
+      lastDirectEdit.current = { key: '', time: 0 }
       setPast(items => [...items.slice(-80), base])
       setFuture([])
       rememberUndoSignature(current)
@@ -2607,6 +2611,7 @@ export default function App() {
     const current = projectRef.current
     const currentPast = pastRef.current
     if (!current || !currentPast.length) return
+    lastDirectEdit.current = { key: '', time: 0 }
     const previous = currentPast[currentPast.length - 1]
     setPast(items => items.slice(0, -1))
     setFuture(items => [...items, clone(current)])
@@ -2625,6 +2630,7 @@ export default function App() {
     const current = projectRef.current
     const currentFuture = futureRef.current
     if (!current || !currentFuture.length) return
+    lastDirectEdit.current = { key: '', time: 0 }
     const next = currentFuture[currentFuture.length - 1]
     setFuture(items => items.slice(0, -1))
     setPast(items => [...items, clone(current)])
@@ -2685,6 +2691,7 @@ export default function App() {
       markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
+      lastDirectEdit.current = { key: '', time: 0 }
       setPast([]); setFuture([])
     } catch (e: any) {
       if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
@@ -2709,6 +2716,7 @@ export default function App() {
       markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
+      lastDirectEdit.current = { key: '', time: 0 }
       setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
       setSourceAudio('')
       setSourceClipId(undefined)
@@ -2805,6 +2813,7 @@ export default function App() {
       setSelectedTrackId(next.tracks[0]?.id)
       setPlayheadTicks(0); setClipEditorAnchorTicks(0)
       setSourceAudio(''); setSourceClipId(undefined)
+      lastDirectEdit.current = { key: '', time: 0 }
       setPast([]); setFuture([])
     } catch (e: any) {
       if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
@@ -2829,6 +2838,7 @@ export default function App() {
       markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
+      lastDirectEdit.current = { key: '', time: 0 }
       setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
       setSourceAudio('')
       setSourceClipId(undefined)
@@ -2877,6 +2887,7 @@ export default function App() {
       markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
+      lastDirectEdit.current = { key: '', time: 0 }
       setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
       setSourceAudio(''); setSourceClipId(undefined)
     } catch (e: any) {
@@ -4748,8 +4759,11 @@ export default function App() {
     playback.current.startTicks = target
     playback.current.startMs = performance.now()
     playbackSnapshotRef.current = playbackAudioSnapshot(current, addLayerAuditionRef.current)
-    void schedulePlayback(current, target).then(ok => {
+    const schedulePromise = schedulePlayback(current, target)
+    const seekGeneration = playback.current.generation
+    void schedulePromise.then(ok => {
       if (!ok) {
+        if (playback.current.generation !== seekGeneration) return
         if (playback.current.pendingSeekTicks === target) playback.current.pendingSeekTicks = null
         if (!playback.current.ctx && !playback.current.starting) {
           setPlaying(false)
@@ -5058,9 +5072,12 @@ export default function App() {
             playback.current.pendingSeekTicks = restartTicks
             playback.current.startTicks = restartTicks
             playback.current.startMs = performance.now()
-            void schedulePlayback(current, restartTicks)
+            const restartPromise = schedulePlayback(current, restartTicks)
+            const restartGeneration = playback.current.generation
+            void restartPromise
               .then(ok => {
                 if (!ok) {
+                  if (playback.current.generation !== restartGeneration) return
                   if (playback.current.pendingSeekTicks === restartTicks) playback.current.pendingSeekTicks = null
                   if (!playback.current.ctx && !playback.current.starting) {
                     setPlaying(false)
@@ -5684,6 +5701,7 @@ export default function App() {
       setSelectedTrackId(imported.tracks[0]?.id)
       setPlayheadTicks(0); setClipEditorAnchorTicks(0)
       setSourceAudio(''); setSourceClipId(undefined)
+      lastDirectEdit.current = { key: '', time: 0 }
       setPast([])
       setFuture([])
     } catch (e: any) {
@@ -5713,6 +5731,7 @@ export default function App() {
       setSelectedTrackId(imported.tracks[0]?.id)
       setPlayheadTicks(0); setClipEditorAnchorTicks(0)
       setSourceAudio(''); setSourceClipId(undefined)
+      lastDirectEdit.current = { key: '', time: 0 }
       setPast([])
       setFuture([])
     } catch (e: any) {

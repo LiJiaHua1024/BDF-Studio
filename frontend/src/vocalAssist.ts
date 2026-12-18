@@ -199,7 +199,7 @@ export function validateFlashForm(input: {
     return 'Caption and lyrics together cannot exceed 4096 characters'
   }
   if (input.duration !== undefined && input.duration !== null) {
-    if (typeof input.duration !== 'number' || !Number.isFinite(input.duration) || input.duration <= 0.08 || input.duration > 600) {
+    if (typeof input.duration !== 'number' || !Number.isFinite(input.duration) || input.duration < 0.08 || input.duration > 600) {
       return 'Duration override must be between 0.08 and 600 seconds'
     }
   }

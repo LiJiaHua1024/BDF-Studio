@@ -9,6 +9,8 @@
  * clickless gain ramp and therefore always compares the same musical position.
  */
 
+import { authedFetch } from './api'
+
 export type ABSide = 'A' | 'B'
 
 interface ScheduledSources {
@@ -38,7 +40,7 @@ export class EnhancerABPlayer {
   }
 
   static async load(context: AudioContext, urlA: string, urlB: string): Promise<EnhancerABPlayer> {
-    const [responseA, responseB] = await Promise.all([fetch(urlA), fetch(urlB)])
+    const [responseA, responseB] = await Promise.all([authedFetch(urlA), authedFetch(urlB)])
     if (!responseA.ok) throw new Error(`source mixture audio unavailable (${responseA.status})`)
     if (!responseB.ok) throw new Error(`enhanced audio unavailable (${responseB.status})`)
     const [rawA, rawB] = await Promise.all([responseA.arrayBuffer(), responseB.arrayBuffer()])

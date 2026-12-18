@@ -5873,24 +5873,31 @@ export default function ArrangementView(props: Props) {
                         <div className="audio-knob-input-row v2-audio-inline-val">
                           <input
                             key={`panel-gain-${clip.id}`}
-                            type="number"
-                            min="-24"
-                            max="12"
-                            step="0.5"
+                            type="text"
+                            inputMode="decimal"
                             value={gainDraft}
                             onFocus={() => {
                               gainInputFocusedRef.current = true
                             }}
                             onBlur={() => {
                               gainInputFocusedRef.current = false
-                              setGainDraft(String(clip.gain_db || 0))
+                              const trimmed = gainDraft.trim()
+                              const parsed = Number(trimmed)
+                              if (trimmed !== '' && trimmed !== '-' && trimmed !== '.' && trimmed !== '-.' && Number.isFinite(parsed)) {
+                                const clamped = Math.max(-24, Math.min(12, parsed))
+                                if (clamped !== (clip.gain_db || 0)) updateClipGain(target, clamped)
+                                setGainDraft(String(clamped))
+                              } else {
+                                setGainDraft(String(clip.gain_db || 0))
+                              }
                             }}
                             onChange={event => {
                               const raw = event.target.value
                               setGainDraft(raw)
-                              if (raw !== '' && raw !== '-') {
-                                const parsed = Number(raw)
-                                if (Number.isFinite(parsed)) updateClipGain(target, parsed)
+                              const trimmed = raw.trim()
+                              if (trimmed !== '' && trimmed !== '-' && trimmed !== '.' && trimmed !== '-.' && !trimmed.endsWith('.')) {
+                                const parsed = Number(trimmed)
+                                if (Number.isFinite(parsed)) updateClipGain(target, Math.max(-24, Math.min(12, parsed)))
                               }
                             }}
                           />
@@ -5920,13 +5927,13 @@ export default function ArrangementView(props: Props) {
                           <input
                             key={`panel-pitch-${clip.id}`}
                             ref={pitchShiftInputRef}
-                            type="number"
-                            min="-24"
-                            max="24"
-                            step="0.5"
+                            type="text"
+                            inputMode="decimal"
                             defaultValue="0"
                             onChange={event => {
-                              const v = Number(event.target.value)
+                              const trimmed = event.target.value.trim()
+                              if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.') return
+                              const v = Number(trimmed)
                               if (Number.isFinite(v)) setPitchShiftDraft(Math.max(-24, Math.min(24, v)))
                             }}
                             onKeyDown={event => {
@@ -5960,13 +5967,13 @@ export default function ArrangementView(props: Props) {
                           <input
                             key={`panel-formant-${clip.id}`}
                             ref={formantShiftInputRef}
-                            type="number"
-                            min="-12"
-                            max="12"
-                            step="0.5"
+                            type="text"
+                            inputMode="decimal"
                             defaultValue="0"
                             onChange={event => {
-                              const v = Number(event.target.value)
+                              const trimmed = event.target.value.trim()
+                              if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.') return
+                              const v = Number(trimmed)
                               if (Number.isFinite(v)) setFormantShiftDraft(Math.max(-12, Math.min(12, v)))
                             }}
                             onKeyDown={event => {

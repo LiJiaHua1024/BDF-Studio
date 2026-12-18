@@ -129,7 +129,7 @@ html, body {{
   color: #e8f3ff;
   font-family: "Inter", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
 }}
-.openace-splash {{
+.bdf-splash {{
   box-sizing: border-box;
   width: 100%;
   height: 100%;

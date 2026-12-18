@@ -57,6 +57,7 @@ function mergeRecordFields(
   remote: Record<string, unknown>,
   conflicts: string[],
   prefix: string,
+  options?: { maxNumeric?: boolean; atomicKeys?: Set<string> },
 ): Record<string, unknown> {
   const keys = new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remote)])
   const merged: Record<string, unknown> = {}
@@ -64,6 +65,11 @@ function mergeRecordFields(
     const bVal = base[key]
     const lVal = local[key]
     const rVal = remote[key]
+    if (options?.maxNumeric) {
+      const mergedMax = Math.max(Number(lVal || 0), Number(rVal || 0))
+      if (mergedMax > 0) merged[key] = mergedMax
+      continue
+    }
     const localChanged = !sameJsonValue(lVal, bVal)
     const remoteChanged = !sameJsonValue(rVal, bVal)
     if (!localChanged && !remoteChanged) {
@@ -74,7 +80,7 @@ function mergeRecordFields(
       if (rVal !== undefined) merged[key] = clone(rVal)
     } else if (sameJsonValue(lVal, rVal)) {
       if (lVal !== undefined) merged[key] = clone(lVal)
-    } else if (isPlainRecord(bVal) && isPlainRecord(lVal) && isPlainRecord(rVal)) {
+    } else if (!options?.atomicKeys?.has(key) && isPlainRecord(bVal) && isPlainRecord(lVal) && isPlainRecord(rVal)) {
       merged[key] = mergeRecordFields(bVal, lVal, rVal, conflicts, `${prefix}.${key}`)
     } else {
       conflicts.push(`${prefix}.${key}`)
@@ -195,8 +201,44 @@ function mergeCrossWindowProjects(
       )
       continue
     }
+    if (key === 'metadata' && (bVal === undefined || isPlainRecord(bVal)) && (lVal === undefined || isPlainRecord(lVal)) && (rVal === undefined || isPlainRecord(rVal))) {
+      merged.metadata = mergeRecordFields(
+        (bVal as Record<string, unknown>) || {},
+        (lVal as Record<string, unknown>) || {},
+        (rVal as Record<string, unknown>) || {},
+        conflicts,
+        'metadata',
+      )
+      continue
+    }
+    if (key === 'render_job_awareness' && (bVal === undefined || isPlainRecord(bVal)) && (lVal === undefined || isPlainRecord(lVal)) && (rVal === undefined || isPlainRecord(rVal))) {
+      merged.render_job_awareness = mergeRecordFields(
+        (bVal as Record<string, unknown>) || {},
+        (lVal as Record<string, unknown>) || {},
+        (rVal as Record<string, unknown>) || {},
+        conflicts,
+        'render_job_awareness',
+        { maxNumeric: true },
+      ) as unknown as Project['render_job_awareness']
+      continue
+    }
+    if (key === 'chord_track' && isPlainRecord(bVal) && isPlainRecord(lVal) && isPlainRecord(rVal)) {
+      merged.chord_track = mergeRecordFields(bVal, lVal, rVal, conflicts, 'chord_track') as unknown as Project['chord_track']
+      continue
+    }
     if (key === 'video_track' && isPlainRecord(bVal) && isPlainRecord(lVal) && isPlainRecord(rVal)) {
-      merged.video_track = mergeRecordFields(bVal, lVal, rVal, conflicts, 'video_track') as unknown as Project['video_track']
+      const bClip = isPlainRecord(bVal.clip) ? bVal.clip : null
+      const lClip = isPlainRecord(lVal.clip) ? lVal.clip : null
+      const rClip = isPlainRecord(rVal.clip) ? rVal.clip : null
+      const sameClipId = Boolean(bClip && lClip && rClip && bClip.id && bClip.id === lClip.id && lClip.id === rClip.id)
+      merged.video_track = mergeRecordFields(
+        bVal,
+        lVal,
+        rVal,
+        conflicts,
+        'video_track',
+        sameClipId ? undefined : { atomicKeys: new Set(['clip']) },
+      ) as unknown as Project['video_track']
       continue
     }
     const localChanged = !sameJsonValue(lVal, bVal)
@@ -276,6 +318,14 @@ export default function SubWindowApp(props: Props) {
   const saveVersionRef = useRef(0)
   const crossWindowConflictRef = useRef<{ remote: Project; message: string } | null>(null)
   crossWindowConflictRef.current = crossWindowConflict
+  const updateCrossWindowConflict = useCallback((next: { remote: Project; message: string } | null) => {
+    crossWindowConflictRef.current = next
+    if (next && saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+    }
+    setCrossWindowConflict(next)
+  }, [])
   const syncChannelRef = useRef<StudioSyncChannel | null>(null)
   const syncedMixerLevelsRef = useRef<{ projectId: string; levels: Record<string, number>; master: number; at: number } | null>(null)
   const syncedLoudnessRef = useRef<{ projectId: string; reading: LoudnessReading; at: number } | null>(null)
@@ -297,10 +347,10 @@ export default function SubWindowApp(props: Props) {
     serverUpdatedAtRef.current = Number(snapshot.updated_at || 0)
     localDirtySeqRef.current = 0
     syncedDirtySeqRef.current = 0
-    setCrossWindowConflict(null)
+    updateCrossWindowConflict(null)
     setPastMutations([])
     setFutureMutations([])
-  }, [])
+  }, [updateCrossWindowConflict])
 
   const hasLocalDirtyChanges = useCallback(() => {
     return localDirtySeqRef.current > syncedDirtySeqRef.current
@@ -606,24 +656,24 @@ export default function SubWindowApp(props: Props) {
         setPastMutations([])
         setFutureMutations([])
         merged.updated_at = Math.max(Number(current.updated_at || 0), remoteUpdated, Date.now() / 1000)
-        setCrossWindowConflict(null)
+        updateCrossWindowConflict(null)
         setProjectRef(merged)
         if (hasLocalDirtyChanges() && !saveTimerRef.current && !inFlightSaveRef.current) {
           persistProjectRef.current(merged)
         }
         return
       }
-      setCrossWindowConflict({
+      updateCrossWindowConflict({
         remote: clone(incoming),
         message: `Another window updated conflicting fields (${conflicts.slice(0, 3).join(', ')}). Autosave paused to preserve both edits.`,
       })
       return
     }
-    setCrossWindowConflict({
+    updateCrossWindowConflict({
       remote: clone(incoming),
       message: 'Another window saved a newer version while this window had unsaved edits. Autosave paused.',
     })
-  }, [hasLocalDirtyChanges, markCleanServerSnapshot, recordServerSnapshot, setProjectRef])
+  }, [hasLocalDirtyChanges, markCleanServerSnapshot, recordServerSnapshot, setProjectRef, updateCrossWindowConflict])
 
   reconcileIncomingProjectRef.current = reconcileIncomingProject
 
@@ -659,7 +709,7 @@ export default function SubWindowApp(props: Props) {
                   ? mergeCrossWindowProjects(base, latest, latestRemote)
                   : { merged: latestRemote, conflicts: ['project'] }
               if (mergedResult.conflicts.length > 0) {
-                setCrossWindowConflict({
+                updateCrossWindowConflict({
                   remote: clone(latestRemote),
                   message: `Another window saved conflicting changes (${mergedResult.conflicts.slice(0, 3).join(', ')}). Autosave paused to avoid overwriting.`,
                 })
@@ -697,12 +747,10 @@ export default function SubWindowApp(props: Props) {
             const mergeBase = remoteMerged ? preMergeLocal : payloadToSave
             const mergedAfter = mergeCrossWindowProjects(mergeBase, current, saved)
             if (mergedAfter.conflicts.length > 0) {
-              const conflict = {
+              updateCrossWindowConflict({
                 remote: clone(saved),
                 message: `Another window saved conflicting changes (${mergedAfter.conflicts.slice(0, 3).join(', ')}). Autosave paused to avoid overwriting.`,
-              }
-              crossWindowConflictRef.current = conflict
-              setCrossWindowConflict(conflict)
+              })
               return
             }
             if (remoteMerged) {
@@ -1027,8 +1075,7 @@ export default function SubWindowApp(props: Props) {
               recordServerSnapshot(remoteSnapshot)
               setPastMutations([])
               setFutureMutations([])
-              crossWindowConflictRef.current = null
-              setCrossWindowConflict(null)
+              updateCrossWindowConflict(null)
               if (current) {
                 const nextProject = base && base.id === current.id
                   ? mergeCrossWindowProjects(base, current, remoteSnapshot).merged

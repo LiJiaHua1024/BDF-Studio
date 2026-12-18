@@ -1404,7 +1404,8 @@
 .fx-band label { flex: 1 1 116px; display: flex; align-items: center; gap: 5px; min-width: 0; }
 .fx-band label > span { flex: 0 0 auto; }
 .fx-band input[type="range"] { flex: 1 1 72px; min-width: 72px; width: auto; }
-.fx-band input[type="number"] { width: 70px; flex: 0 0 70px; background: #0c111c; color: #eef3ff; border: 1px solid #30394f; border-radius: 5px; padding: 3px 4px; }
+.fx-band input[type="number"],
+.fx-band input[type="text"] { width: 70px; flex: 0 0 70px; background: #0c111c; color: #eef3ff; border: 1px solid #30394f; border-radius: 5px; padding: 3px 4px; }
 .fx-gain-row em { flex: 0 0 42px; font-style: normal; text-align: right; }
 .fx-gain-row { grid-template-columns: 32px 1fr 48px !important; }
 .fx-gain-row em { color: #dce4f8; font-style: normal; text-align: right; }

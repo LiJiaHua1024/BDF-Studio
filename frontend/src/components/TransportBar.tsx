@@ -1129,6 +1129,18 @@ export default function TransportBar(props: Props) {
     setSignatureEditError('')
   }
 
+  function commitBpmDraft() {
+    if (bpmDraft === null) return
+    const trimmed = bpmDraft.trim()
+    if (trimmed !== '') {
+      const parsed = Number(trimmed)
+      if (Number.isFinite(parsed)) {
+        props.onBpmChange(Math.max(1, Math.min(360, parsed)))
+      }
+    }
+    setBpmDraft(null)
+  }
+
   function onTempoPointerDown(event: React.PointerEvent<HTMLInputElement>) {
     if (event.button !== 0) return
     setBpmDraft(null)
@@ -1388,11 +1400,9 @@ export default function TransportBar(props: Props) {
         <div className="transport-meter-pills" data-tauri-drag-region={dragRegionAttr}>
           <label className="tempo-box" title={t('Drag vertically to adjust tempo; double-click to type an exact value')}>
             <input
-              type="number"
+              type="text"
+              inputMode="decimal"
               aria-label={t('Tempo BPM')}
-              min="1"
-              max="360"
-              step="0.1"
               title={t('Drag vertically to adjust tempo; double-click to type an exact value')}
               value={bpmDraft !== null ? bpmDraft : activeBpm}
               onPointerDown={onTempoPointerDown}
@@ -1406,22 +1416,24 @@ export default function TransportBar(props: Props) {
                 }
               }}
               onDoubleClick={event => event.currentTarget.select()}
-              onBlur={() => setBpmDraft(null)}
+              onBlur={commitBpmDraft}
               onKeyDown={event => {
-                if (event.key === 'Escape' || event.key === 'Enter') {
+                if (event.key === 'Escape') {
                   setBpmDraft(null)
+                  event.currentTarget.blur()
+                } else if (event.key === 'Enter') {
+                  commitBpmDraft()
                   event.currentTarget.blur()
                 }
               }}
               onChange={e => {
                 const raw = e.target.value
-                if (raw.trim() === '') {
-                  setBpmDraft('')
-                  return
-                }
-                const value = Number(raw)
-                if (Number.isFinite(value)) {
-                  setBpmDraft(null)
+                setBpmDraft(raw)
+                if (raw.trim() === '') return
+                const trimmed = raw.trim()
+                if (trimmed === '.' || trimmed.endsWith('.')) return
+                const value = Number(trimmed)
+                if (Number.isFinite(value) && value >= 1 && value <= 360) {
                   props.onBpmChange(value)
                 }
               }}
