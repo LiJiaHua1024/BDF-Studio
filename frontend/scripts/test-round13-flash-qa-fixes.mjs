@@ -95,7 +95,7 @@ test('ArrangementView locks clip-mutating Audio Clip Editor controls and shortcu
   assert.match(view, /className="v2-audio-analyze-btn" disabled=\{clipLocked\}/)
 })
 
-test('TransportBar reverts live-edited Tempo BPM on Escape without blur commit race and only live-commits 1..360 (W13-06)', () => {
+test('TransportBar reverts live-edited Tempo BPM on Escape without blur commit race while preserving live 1..360 clamp (W13-06)', () => {
   const tb = readFileSync(join(frontendDir, 'src/components/TransportBar.tsx'), 'utf-8')
   assert.match(tb, /const bpmEditBaselineRef = useRef<number \| null>\(null\)/)
   assert.match(tb, /const skipNextBpmBlurCommitRef = useRef\(false\)/)
@@ -105,6 +105,6 @@ test('TransportBar reverts live-edited Tempo BPM on Escape without blur commit r
   )
   assert.match(
     tb,
-    /if \(raw\.trim\(\) === ''\) return[\s\S]{0,280}if \(Number\.isFinite\(value\) && value >= 1 && value <= 360\) \{\s*props\.onBpmChange\(value\)\s*\}/,
+    /if \(raw\.trim\(\) === ''\) return[\s\S]{0,280}if \(Number\.isFinite\(value\)\) \{\s*props\.onBpmChange\(Math\.max\(1, Math\.min\(360, value\)\)\)\s*\}/,
   )
 })
