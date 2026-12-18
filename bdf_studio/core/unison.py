@@ -221,12 +221,28 @@ def pan_stereo(data: np.ndarray, pan: float) -> np.ndarray:
     return data[:, :2] * np.array([math.cos(angle), math.sin(angle)], dtype=np.float32)
 
 
+def _apply_unison_micro_variation(data: np.ndarray, sample_rate: int, layer_index: int, count: int) -> np.ndarray:
+    """Break static comb filtering across unison layers with zero cumulative timing drift."""
+    if count <= 1 or len(data) < 4:
+        return data
+    n = len(data)
+    depth_samples = 0.0006 * float(sample_rate)
+    lfo_hz = 0.35 + 0.07 * float(layer_index % 5)
+    phase = 2.0 * math.pi * float(layer_index) / float(count)
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    read_pos = np.clip(np.arange(n, dtype=np.float64) + depth_samples * np.sin(2.0 * math.pi * lfo_hz * t + phase), 0.0, float(n - 1))
+    idx0 = np.floor(read_pos).astype(np.int64)
+    idx1 = np.minimum(idx0 + 1, n - 1)
+    frac = (read_pos - idx0).astype(np.float32)[:, None]
+    return (data[idx0] * (1.0 - frac) + data[idx1] * frac).astype(np.float32, copy=False)
+
+
 def mix_unison_layers(layers: Sequence[np.ndarray], sample_rates: Sequence[int], gains: Sequence[float], offset_ms: float, spread: float) -> tuple[np.ndarray, int]:
     """Mix independently rendered unison layers with explicit OpenACE approximations.
 
     Offset is distributed symmetrically across the user-ordered voices over ±offset/2;
     Spread is distributed symmetrically over ±spread. Negative offsets trim layer starts
-    rather than delaying the whole mixed vocal.
+    with a short de-click fade rather than delaying the whole mixed vocal.
     """
     if not layers:
         raise ValueError("unison mixing requires at least one layer")
@@ -235,10 +251,11 @@ def mix_unison_layers(layers: Sequence[np.ndarray], sample_rates: Sequence[int],
     sr = int(sample_rates[0])
     count = len(layers)
     offsets = [value / 1000.0 for value in layer_positions(count, float(offset_ms))]
-    pans = layer_positions(count, float(spread))
+    pans = layer_positions(count, float(spread) * 2.0)
     prepared = []
     max_len = 1
-    for data, source_sr, gain, offset, pan in zip(layers, sample_rates, gains, offsets, pans, strict=False):
+    fade_samples = max(1, int(round(sr * 0.005)))
+    for layer_index, (data, source_sr, gain, offset, pan) in enumerate(zip(layers, sample_rates, gains, offsets, pans, strict=False)):
         data = np.asarray(data, dtype=np.float32)
         if data.ndim == 1:
             data = data[:, None]
@@ -246,10 +263,15 @@ def mix_unison_layers(layers: Sequence[np.ndarray], sample_rates: Sequence[int],
             data = resample_linear(data, int(source_sr), sr)
         shift = int(round(offset * sr))
         if shift < 0:
-            data = data[-shift:, :]
+            data = data[-shift:, :].copy()
+            if len(data) > 1:
+                fade_len = min(len(data), fade_samples)
+                data[:fade_len, :] *= np.linspace(0.0, 1.0, fade_len, dtype=np.float32)[:, None]
             start = 0
         else:
             start = shift
+        if count > 1:
+            data = _apply_unison_micro_variation(data, sr, layer_index, count)
         data = pan_stereo(data, pan) * float(gain)
         prepared.append((data, start))
         max_len = max(max_len, start + len(data))
@@ -257,6 +279,8 @@ def mix_unison_layers(layers: Sequence[np.ndarray], sample_rates: Sequence[int],
     for data, start in prepared:
         if len(data):
             mixed[start:start + len(data), :] += data[:, :2]
+    if count > 1:
+        mixed *= float(1.0 / math.sqrt(float(count)))
     peak = float(np.max(np.abs(mixed))) if mixed.size else 0.0
     if peak > 0.98:
         mixed *= 0.98 / peak

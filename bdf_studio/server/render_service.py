@@ -2453,6 +2453,7 @@ class RenderService:
                 def layer_progress(prog: float, message: str, *, layer_index=index, base_progress=base, progress_span=span) -> None:
                     progress_callback(base_progress + max(0.0, min(1.0, prog)) * progress_span, f"unison voice {layer_index + 1}/{count}: {message}")
 
+                layer_seed = ((int(continuation_seed) if continuation_seed is not None else 0) + (index + 1) * 1009) if count > 1 else continuation_seed
                 last_res = await asyncio.to_thread(
                     self.diffsinger_engine.synthesize,
                     project,
@@ -2462,7 +2463,7 @@ class RenderService:
                     target_sample_rate=48000,
                     cancellation=self.cancellation_token(job_id),
                     progress=layer_progress,
-                    continuation_seed=continuation_seed,
+                    continuation_seed=layer_seed,
                 )
                 audio, sr = await asyncio.to_thread(read_audio, layer_wav)
                 layers.append(audio)
@@ -2532,6 +2533,9 @@ class RenderService:
                 engine_progress(base_progress + max(0.0, min(1.0, progress)) * progress_span, f"unison voice {layer_index + 1}/{count}: {message}")
 
             reference = Path(layer_track.reference_voice_path) if layer_track.reference_voice_path else None
+            layer_kwargs = dict(engine_kwargs)
+            if count > 1:
+                layer_kwargs["continuation_seed"] = (int(continuation_seed) if continuation_seed is not None else 0) + (index + 1) * 1009
             await asyncio.to_thread(
                 self.vocal_engine.render_score,
                 project,
@@ -2540,7 +2544,7 @@ class RenderService:
                 reference_voice=reference,
                 cancellation=self.cancellation_token(job_id),
                 progress=layer_progress,
-                **engine_kwargs,
+                **layer_kwargs,
             )
             audio, sr = await asyncio.to_thread(read_audio, layer_wav)
             layers.append(audio)
