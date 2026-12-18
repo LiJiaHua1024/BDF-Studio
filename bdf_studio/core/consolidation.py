@@ -6,7 +6,15 @@ import numpy as np
 import soundfile as sf
 
 from bdf_studio.core.audio import write_wav
-from bdf_studio.core.models import AudioClip, Project, TimedLyric, Track, TrackType, new_id
+from bdf_studio.core.models import (
+    AudioClip,
+    Project,
+    TimedLyric,
+    Track,
+    TrackType,
+    clear_orphaned_media_render_path,
+    new_id,
+)
 from bdf_studio.exporters.master import _resolve, _track_audio_buffers
 
 
@@ -179,9 +187,11 @@ def consolidate_project_clips(project: Project, clip_ids: list[str], output_dir:
     results: list[tuple[Track, AudioClip, Path]] = []
     for track, selected, consolidated, output in rendered:
         selected_ids = {clip.id for clip in selected}
+        removed_paths = [clip.path for clip in selected]
         track.clips = [clip for clip in track.clips if clip.id not in selected_ids]
         track.clips.append(consolidated)
         track.clips.sort(key=lambda clip: (clip.start_ticks, clip.id))
+        clear_orphaned_media_render_path(track, removed_paths)
         results.append((track, consolidated, output))
     return results
 

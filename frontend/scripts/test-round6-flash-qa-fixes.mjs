@@ -36,7 +36,7 @@ test('ArrangementView audio editor gain focus, pitch/formant sync, authed wavefo
   assert.match(arr, /if \(formantShiftInputRef\.current\) formantShiftInputRef\.current\.value = '0'/)
   assert.match(arr, /const response = await authedFetch\(url\)/)
   assert.match(arr, /waveformCache\.current\.delete\(cacheKey\)/)
-  assert.match(arr, /if \(!track \|\| !clip \|\| \(track\.type !== 'audio' && track\.type !== 'accompaniment'\)\) \{\s*setClipEditorTarget\(null\)/)
+  assert.match(arr, /if \(!canOpenAudioClipEditor\(track, clip\)\) \{\s*setClipEditorTarget\(null\)/)
 
   assert.match(css, /\.oa-subwindow-mixer-wrap \.mixer-panel\.v2-mixer-panel\.is-subwindow \.mixer-strips \{\s*flex: 1 1 auto;\s*overflow-y: auto;\s*overflow-x: hidden;\s*\}/)
 })

@@ -5,6 +5,7 @@ import math
 import re
 import time
 import uuid
+from collections.abc import Iterable
 from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
@@ -1703,3 +1704,35 @@ def set_project_master_volume(project: Project, volume: float) -> float:
 
 def project_to_yaml(project: Project) -> str:
     return yaml.safe_dump(project.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
+
+
+def _normalized_media_path_key(value: str | None) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    path = Path(text)
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    try:
+        return str(path.resolve(strict=False))
+    except OSError:
+        return str(path)
+
+
+def clear_orphaned_media_render_path(track: Track, candidate_paths: Iterable[str] | None = None) -> bool:
+    """Clear stale track.render_path on clip-based media tracks when owning clips are gone or replaced."""
+    if track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT} or not track.render_path:
+        return False
+    render_raw = str(track.render_path).strip()
+    render_key = _normalized_media_path_key(render_raw)
+
+    def _matches(path_value: str | None) -> bool:
+        raw = str(path_value or "").strip()
+        return bool(raw) and (raw == render_raw or _normalized_media_path_key(raw) == render_key)
+
+    if candidate_paths is not None and not any(_matches(path_value) for path_value in candidate_paths):
+        return False
+    if any(_matches(clip.path) for clip in track.clips):
+        return False
+    track.render_path = None
+    return True

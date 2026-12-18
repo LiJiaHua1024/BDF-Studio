@@ -18,6 +18,7 @@ from bdf_studio.core.models import (
     Track,
     TrackType,
     WarpMarker,
+    clear_orphaned_media_render_path,
     new_id,
 )
 from bdf_studio.core.payload_validation import validate_payload_object_fields
@@ -33,6 +34,12 @@ def _resolve(path_value: str) -> Path:
 
 def _clip_duration(project: Project, clip: AudioClip) -> int:
     return int(clip.duration_ticks or project.ppq * 8)
+
+
+def _clear_clip_owner_render_path(project: Project, clip: AudioClip, old_path: str) -> None:
+    for track in project.tracks:
+        if any(item is clip or item.id == clip.id for item in track.clips):
+            clear_orphaned_media_render_path(track, [old_path])
 
 
 def visible_clip_audio(project: Project, clip: AudioClip) -> tuple[np.ndarray, int, float, float]:
@@ -453,7 +460,9 @@ def update_clip_warp_markers(
         "transients": clip.warp_mode,
     })
     clip.processing_history = history
+    previous_clip_path = clip.path
     clip.path = str(output)
+    _clear_clip_owner_render_path(project, clip, previous_clip_path)
     if preserved_output_crop is not None:
         crop_start = max(0.0, min(float(preserved_output_crop["start"]), max(0.0, output_seconds - 0.02)))
         desired_end = output_seconds if preserved_output_crop["follows_end"] else min(float(preserved_output_crop["end"]), output_seconds)
@@ -693,7 +702,9 @@ def set_clip_warp_enabled(project: Project, clip: AudioClip, enabled: bool, uplo
 
     if clip.warp_active and clip.warp_source:
         snapshot = clip.warp_source
+        previous_clip_path = clip.path
         clip.path = str(snapshot["path"])
+        _clear_clip_owner_render_path(project, clip, previous_clip_path)
         clip.offset_ticks = int(snapshot.get("offset_ticks") or 0)
         clip.duration_ticks = int(snapshot.get("duration_ticks") or _clip_duration(project, clip))
         clip.fade_in_ticks = int(snapshot.get("fade_in_ticks") or 0)
@@ -1072,7 +1083,9 @@ def process_audio_clip(
     })
     previous_analyzed_bpm = clip.analyzed_bpm
     clip.processing_history = history
+    previous_clip_path = clip.path
     clip.path = str(output)
+    _clear_clip_owner_render_path(project, clip, previous_clip_path)
     clip.offset_ticks = 0
 
     if transform == "stretch":

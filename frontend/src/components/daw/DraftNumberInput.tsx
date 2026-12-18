@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { isImeComposing } from '../../shortcuts'
 
 export interface DraftNumberInputProps {
@@ -33,6 +33,7 @@ export function DraftNumberInput({
   onDoubleClick,
 }: DraftNumberInputProps) {
   const [draft, setDraft] = useState<string | null>(null)
+  const skipNextBlurCommitRef = useRef(false)
   const displayValue = value === null ? '' : (format ? format(value) : String(value))
 
   function commitDraft() {
@@ -64,10 +65,20 @@ export function DraftNumberInput({
       type="text"
       inputMode={integer ? 'numeric' : 'decimal'}
       value={draft !== null ? draft : displayValue}
-      onFocus={() => setDraft(displayValue)}
-      onBlur={commitDraft}
+      onFocus={() => {
+        skipNextBlurCommitRef.current = false
+        setDraft(displayValue)
+      }}
+      onBlur={() => {
+        if (skipNextBlurCommitRef.current) {
+          skipNextBlurCommitRef.current = false
+          return
+        }
+        commitDraft()
+      }}
       onDoubleClick={() => {
         if (onDoubleClick) {
+          skipNextBlurCommitRef.current = false
           setDraft(null)
           onDoubleClick()
         }
@@ -75,14 +86,19 @@ export function DraftNumberInput({
       onKeyDown={event => {
         if (isImeComposing(event)) return
         if (event.key === 'Escape') {
+          event.preventDefault()
+          skipNextBlurCommitRef.current = true
           setDraft(null)
           event.currentTarget.blur()
         } else if (event.key === 'Enter') {
+          event.preventDefault()
+          skipNextBlurCommitRef.current = true
           commitDraft()
           event.currentTarget.blur()
         }
       }}
       onChange={event => {
+        skipNextBlurCommitRef.current = false
         const raw = event.target.value
         setDraft(raw)
         const trimmed = raw.trim()

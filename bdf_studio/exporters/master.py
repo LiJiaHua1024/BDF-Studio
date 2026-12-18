@@ -230,6 +230,19 @@ def _embedded_video_has_source(project: Project) -> bool:
     return _resolve(clip.path).exists()
 
 
+def _track_uses_track_render_path(track) -> bool:
+    """Whether track-level render_path participates in export mixdown.
+
+    Clip-based Audio/Accompaniment tracks store editable arrangement AudioClips in
+    track.clips and must not fall back to stale track.render_path when clips are
+    deleted, processed, warped, or consolidated.
+    """
+    if not getattr(track, "render_path", None):
+        return False
+    track_type = getattr(getattr(track, "type", None), "value", getattr(track, "type", None))
+    return track_type not in {"audio", "accompaniment"}
+
+
 def _track_has_audible_source(project: Project, track) -> bool:
     if track.mute:
         return False
@@ -244,7 +257,7 @@ def _track_has_audible_source(project: Project, track) -> bool:
         return True
     if track.type == "vocal" and independent_vocal_mix_audio(project, track) is not None:
         return True
-    if track.render_path and _resolve(track.render_path).exists():
+    if _track_uses_track_render_path(track) and _resolve(track.render_path).exists():
         return True
     frozen_clip_id = track.frozen.audio_clip_id if getattr(track, "frozen", None) is not None else None
     for clip in track.clips:
@@ -701,7 +714,7 @@ def _track_audio_buffers(
         if source_rate != sample_rate:
             data = resample_linear(data, source_rate, sample_rate)
         combined = _accumulate_timeline_buffer(combined, data, 0)
-    elif track.render_path and clip_ids is None:
+    elif _track_uses_track_render_path(track) and clip_ids is None:
         render_path = _resolve(track.render_path)
         if str(render_path) not in clip_paths:
             sources.append((render_path, None, None))
