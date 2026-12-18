@@ -45,39 +45,46 @@ def _svp_pitch_curve(project: Project, points, notes) -> dict:
     if not has_note_curves and not any(getattr(p, "absolute_pitch", None) is not None for p in points):
         return _svp_curve(project, points, lambda value: value)
     ordered = sorted(points, key=lambda item: item.ticks) if points else []
-    sample_ticks: set[int] = {int(p.ticks) for p in ordered}
+    sample_times_s: set[float] = {float(project.ticks_to_seconds(int(p.ticks))) for p in ordered}
     curved_notes: list[tuple[object, float]] = []
     if has_note_curves:
         for n in notes:
             if not n.pitch_curve:
                 continue
-            n_start_s = project.ticks_to_seconds(n.start_ticks)
+            n_start_s = float(project.ticks_to_seconds(n.start_ticks))
+            n_end_s = float(project.ticks_to_seconds(n.end_ticks))
             curved_notes.append((n, n_start_s))
-            sample_ticks.add(int(n.start_ticks))
-            sample_ticks.add(int(n.end_ticks))
-            for pt in n.pitch_curve:
-                pt_s = max(0.0, n_start_s + float(pt.offset_ms) / 1000.0)
-                sample_ticks.add(max(0, int(round(project.seconds_to_ticks_float(pt_s)))))
+            sample_times_s.add(n_start_s)
+            sample_times_s.add(n_end_s)
+            ordered_curve = sorted(n.pitch_curve, key=lambda pt: pt.offset_ms)
+            for pt in ordered_curve:
+                sample_times_s.add(max(0.0, n_start_s + float(pt.offset_ms) / 1000.0))
+            first_s = max(0.0, n_start_s + float(ordered_curve[0].offset_ms) / 1000.0)
+            last_s = max(0.0, n_start_s + float(ordered_curve[-1].offset_ms) / 1000.0)
+            if abs(float(ordered_curve[0].cents)) > 1e-6 and first_s > 1e-4:
+                sample_times_s.add(max(0.0, first_s - 1e-4))
+            if abs(float(ordered_curve[-1].cents)) > 1e-6:
+                sample_times_s.add(last_s + 1e-4)
     flattened = []
-    for tick in sorted(sample_ticks):
+    for t_s in sorted(sample_times_s):
+        tick_f = max(0.0, float(project.seconds_to_ticks_float(t_s)))
         ref = None
         if notes:
             for n in notes:
-                if n.start_ticks <= tick <= n.end_ticks:
+                if n.start_ticks <= tick_f <= n.end_ticks:
                     ref = float(n.pitch)
                     break
             if ref is None:
-                nearest = min(notes, key=lambda n: min(abs(tick - n.start_ticks), abs(tick - n.end_ticks)))
+                nearest = min(notes, key=lambda n: min(abs(tick_f - n.start_ticks), abs(tick_f - n.end_ticks)))
                 ref = float(nearest.pitch)
         if ordered:
-            cents, voiced = pitch_envelope_state(ordered, float(tick), ref)
+            cents, voiced = pitch_envelope_state(ordered, tick_f, ref)
         else:
             cents, voiced = 0.0, True
         if curved_notes:
-            t_s = project.ticks_to_seconds(tick)
             for n, n_start_s in curved_notes:
                 cents += _note_pitch_curve_cents_at_seconds(n, n_start_s, t_s)
-        flattened.extend([_units(project, tick), round(float(cents if voiced else 0.0), 6)])
+        flattened.extend([_units_float(project, tick_f), round(float(cents if voiced else 0.0), 6)])
     return {"mode": "linear", "points": flattened}
 
 
@@ -107,6 +114,10 @@ _SVP_PHONESET_BY_CODE = {
 
 def _units(project: Project, ticks: int) -> int:
     return int(round(ticks * UNITS_PER_TICK_AT_PPQ480 * 480 / project.ppq))
+
+
+def _units_float(project: Project, ticks: float) -> int:
+    return int(round(float(ticks) * UNITS_PER_TICK_AT_PPQ480 * 480 / project.ppq))
 
 
 def export_svp(project: Project, output_path: Path) -> Path:
