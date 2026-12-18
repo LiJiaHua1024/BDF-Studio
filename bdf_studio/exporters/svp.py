@@ -18,25 +18,66 @@ def _svp_curve(project: Project, points, mapper) -> dict:
     return {"mode": "linear", "points": flattened}
 
 
+def _note_pitch_curve_cents_at_seconds(note, note_start_s: float, time_s: float) -> float:
+    curve = note.pitch_curve
+    if not curve:
+        return 0.0
+    offset_ms = (time_s - note_start_s) * 1000.0
+    ordered = sorted(curve, key=lambda pt: pt.offset_ms)
+    if offset_ms < ordered[0].offset_ms - 1e-6 or offset_ms > ordered[-1].offset_ms + 1e-6:
+        return 0.0
+    if len(ordered) == 1:
+        return float(ordered[0].cents)
+    for left, right in zip(ordered, ordered[1:], strict=False):
+        if left.offset_ms <= offset_ms <= right.offset_ms:
+            span = right.offset_ms - left.offset_ms
+            if span <= 1e-9:
+                return float(right.cents)
+            ratio = (offset_ms - left.offset_ms) / span
+            return float(left.cents + (right.cents - left.cents) * ratio)
+    return 0.0
+
+
 def _svp_pitch_curve(project: Project, points, notes) -> dict:
-    if not points:
+    has_note_curves = bool(notes and any(getattr(n, "pitch_curve", None) for n in notes))
+    if not points and not has_note_curves:
         return {"mode": "linear", "points": []}
-    if not any(getattr(p, "absolute_pitch", None) is not None for p in points):
+    if not has_note_curves and not any(getattr(p, "absolute_pitch", None) is not None for p in points):
         return _svp_curve(project, points, lambda value: value)
-    ordered = sorted(points, key=lambda item: item.ticks)
+    ordered = sorted(points, key=lambda item: item.ticks) if points else []
+    sample_ticks: set[int] = {int(p.ticks) for p in ordered}
+    curved_notes: list[tuple[object, float]] = []
+    if has_note_curves:
+        for n in notes:
+            if not n.pitch_curve:
+                continue
+            n_start_s = project.ticks_to_seconds(n.start_ticks)
+            curved_notes.append((n, n_start_s))
+            sample_ticks.add(int(n.start_ticks))
+            sample_ticks.add(int(n.end_ticks))
+            for pt in n.pitch_curve:
+                pt_s = max(0.0, n_start_s + float(pt.offset_ms) / 1000.0)
+                sample_ticks.add(max(0, int(round(project.seconds_to_ticks_float(pt_s)))))
     flattened = []
-    for point in ordered:
+    for tick in sorted(sample_ticks):
         ref = None
         if notes:
             for n in notes:
-                if n.start_ticks <= point.ticks <= n.end_ticks:
+                if n.start_ticks <= tick <= n.end_ticks:
                     ref = float(n.pitch)
                     break
             if ref is None:
-                nearest = min(notes, key=lambda n: min(abs(point.ticks - n.start_ticks), abs(point.ticks - n.end_ticks)))
+                nearest = min(notes, key=lambda n: min(abs(tick - n.start_ticks), abs(tick - n.end_ticks)))
                 ref = float(nearest.pitch)
-        cents, voiced = pitch_envelope_state(ordered, float(point.ticks), ref)
-        flattened.extend([_units(project, point.ticks), round(float(cents if voiced else 0.0), 6)])
+        if ordered:
+            cents, voiced = pitch_envelope_state(ordered, float(tick), ref)
+        else:
+            cents, voiced = 0.0, True
+        if curved_notes:
+            t_s = project.ticks_to_seconds(tick)
+            for n, n_start_s in curved_notes:
+                cents += _note_pitch_curve_cents_at_seconds(n, n_start_s, t_s)
+        flattened.extend([_units(project, tick), round(float(cents if voiced else 0.0), 6)])
     return {"mode": "linear", "points": flattened}
 
 
@@ -138,7 +179,7 @@ def export_svp(project: Project, output_path: Path) -> Path:
                         eff_auto.falsetto,
                         lambda value: 1.0 - max(0.0, (max(0.0, min(1.0, value)) - 0.5) * 2.0),
                     ),
-                    "gender": {"mode": "linear", "points": []},
+                    "gender": _svp_curve(project, getattr(eff_auto, "gender", []) or [], _centered_unit),
                     "toneShift": {"mode": "linear", "points": []},
                 },
             }
