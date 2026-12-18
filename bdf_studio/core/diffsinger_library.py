@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 ENV_VOICEBANKS_DIR = "BDF_STUDIO_DIFFSINGER_DIR"
 ENV_VOCODERS_DIR = "BDF_STUDIO_DIFFSINGER_VOCODER_DIR"
 _MAX_UNZIP_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB safety guard against malformed/bomb archives
+_MAX_UNZIP_MEMBERS = 4096
+_UNZIP_CHUNK_BYTES = 256 * 1024
 
 
 def default_diffsinger_dirs(data_dir: Path | None = None) -> tuple[Path, Path]:
@@ -363,10 +365,14 @@ def _safe_extract_zip(archive_path: Path, dest_dir: Path) -> None:
     dest_resolved.mkdir(parents=True, exist_ok=True)
     # Try UTF-8 first, fall back to cp932 when archive contains legacy Shift-JIS names
     with zipfile.ZipFile(archive_path, "r") as zf:
-        total_bytes = sum(max(0, info.file_size) for info in zf.infolist())
+        infos = zf.infolist()
+        if len(infos) > _MAX_UNZIP_MEMBERS:
+            raise ValueError(f"archive contains too many entries (limit {_MAX_UNZIP_MEMBERS})")
+        total_bytes = sum(max(0, int(info.file_size)) for info in infos)
         if total_bytes > _MAX_UNZIP_BYTES:
             raise ValueError(f"archive uncompressed size exceeds {_MAX_UNZIP_BYTES} bytes safety limit")
-        for info in zf.infolist():
+        actual_total = 0
+        for info in infos:
             rel = _validate_zip_member(info)
             if not rel.parts:
                 continue
@@ -379,8 +385,24 @@ def _safe_extract_zip(archive_path: Path, dest_dir: Path) -> None:
                 target.mkdir(parents=True, exist_ok=True)
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
+                declared_member_size = max(0, int(info.file_size))
+                member_written = 0
                 with zf.open(info, "r") as src, target.open("wb") as dst:
-                    shutil.copyfileobj(src, dst)
+                    while True:
+                        chunk = src.read(_UNZIP_CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        member_written += len(chunk)
+                        actual_total += len(chunk)
+                        if actual_total > _MAX_UNZIP_BYTES:
+                            raise ValueError(
+                                f"archive uncompressed size exceeds {_MAX_UNZIP_BYTES} bytes safety limit"
+                            )
+                        if member_written > declared_member_size:
+                            raise ValueError(
+                                f"archive entry uncompressed size exceeds declared header size: {info.filename!r}"
+                            )
+                        dst.write(chunk)
 
 
 def _collapse_single_top_dir(extracted_dir: Path) -> Path:

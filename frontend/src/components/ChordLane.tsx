@@ -200,8 +200,9 @@ export default function ChordLane(props: Props) {
 
   useEffect(() => {
     return subscribeTimelineScroll((nextScroll, sourceId) => {
+      if (sourceId === 'piano-roll') return
       scrollTicksRef.current = nextScroll
-      if (!sourceId || sourceId === 'chord') drawRef.current()
+      drawRef.current()
       const el = playheadOverlayRef.current
       if (el) {
         const px = Math.floor(LABEL_WIDTH + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current)

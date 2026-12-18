@@ -3219,20 +3219,23 @@ async def flash_generate_from_score(
     service = _render_service()
     uploads_dir = _uploads()
     data_dir = _data_dir()
-    project = store_obj.get(project_id)
-    started = start_flash_project_session(
-        flash,
-        project,
-        caption=caption,
-        mode="prompt" if mode == "prompt" else "score",
-        track_id=track_id or None,
-        include_chords=include_chords,
-        include_ins=include_ins,
-        lyrics=lyrics if lyrics else None,
-        duration=duration if duration > 0 else None,
-        seed=seed if seed >= 0 else None,
-        vram=vram_manager,
-    )
+    def _start_flash_session_sync() -> dict[str, Any]:
+        project = store_obj.get(project_id)
+        return start_flash_project_session(
+            flash,
+            project,
+            caption=caption,
+            mode="prompt" if mode == "prompt" else "score",
+            track_id=track_id or None,
+            include_chords=include_chords,
+            include_ins=include_ins,
+            lyrics=lyrics if lyrics else None,
+            duration=duration if duration > 0 else None,
+            seed=seed if seed >= 0 else None,
+            vram=vram_manager,
+        )
+
+    started = await asyncio.to_thread(_start_flash_session_sync)
     session_obj = started["session"]
     session_id = str(session_obj.get("session_id") or session_obj.get("id") or "")
     target = Path(output_path) if output_path.strip() else (data_dir / "exports" / f"flash_{session_id[:12]}.wav")

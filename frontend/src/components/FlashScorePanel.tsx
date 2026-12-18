@@ -422,7 +422,6 @@ export default function FlashScorePanel(props: Props) {
 
   const startGeneration = async () => {
     const targetProjectId = props.project.id
-    const epoch = sessionEpochRef.current
     const trimmedDur = durationOverride.trim()
     const parsedDur = trimmedDur ? Number(trimmedDur) : null
     if (parsedDur !== null && (!Number.isFinite(parsedDur) || parsedDur < 0.08 || parsedDur > 600)) {
@@ -434,22 +433,22 @@ export default function FlashScorePanel(props: Props) {
       setSessionError(t(err))
       return
     }
+    const epoch = ++sessionEpochRef.current
+    pollInFlightRef.current = false
     stopAudioStream()
     setSubmitting(true)
     setSessionError('')
     setImportedSummary('')
-    seenSeqRef.current = 0
-    fetchedFramesRef.current = 0
-    availableFramesRef.current = 0
-    setRenderedSeconds(0)
     const metaDuration = abcMeta?.duration_seconds && Number.isFinite(abcMeta.duration_seconds) ? abcMeta.duration_seconds : 0
-    setTotalSeconds(parsedDur !== null && Number.isFinite(parsedDur) ? parsedDur : metaDuration)
     try {
       if (props.onFlushSave) {
         const ok = await props.onFlushSave()
         if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== epoch) return
         if (!ok) {
           setSessionError(t('Please save the project before generating.'))
+          if (sessionId && shouldPollFlashStatus(sessionStatus)) {
+            setSessionPollNonce(count => count + 1)
+          }
           return
         }
       }
@@ -470,12 +469,21 @@ export default function FlashScorePanel(props: Props) {
       if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== epoch) return
       const sid = extractFlashSessionId(result)
       if (!sid) throw new Error(t('ACE Music Flash did not return a session ID'))
+      seenSeqRef.current = 0
+      fetchedFramesRef.current = 0
+      availableFramesRef.current = 0
+      setRenderedSeconds(0)
+      setTotalSeconds(parsedDur !== null && Number.isFinite(parsedDur) ? parsedDur : metaDuration)
       setSessionId(sid)
       setSessionStatus(String(result.session?.status || 'running') === 'queued' ? 'queued' : 'running')
+      setSessionPollNonce(count => count + 1)
       if (result.abc && !abcDirtyRef.current) setAbcDraft(result.abc)
     } catch (error) {
       if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === epoch) {
         setSessionError(responseErrorMessage(error))
+        if (sessionId && shouldPollFlashStatus(sessionStatus)) {
+          setSessionPollNonce(count => count + 1)
+        }
       }
     } finally {
       if (sessionEpochRef.current === epoch) setSubmitting(false)
@@ -814,7 +822,7 @@ export default function FlashScorePanel(props: Props) {
           <button
             type="button"
             className="add-layer-commit-button"
-            disabled={submitting || sessionStatus === 'queued' || sessionStatus === 'running'}
+            disabled={submitting || retaking || sessionStatus === 'queued' || sessionStatus === 'running'}
             onClick={() => void startGeneration()}
           >
             <Sparkles size={13} aria-hidden="true" />

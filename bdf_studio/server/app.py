@@ -2189,33 +2189,39 @@ async def desktop_import_project(payload: DesktopProjectImportRequest, request: 
     lower_path = payload.path.strip().lower()
     suffix = Path(payload.path).suffix.lower()
     package_dir: Path | None = None
-    try:
+
+    def _run_desktop_import() -> Project:
+        nonlocal package_dir
         if kind == "audio":
             source = validate_readable_file(payload.path, PROJECT_AUDIO_IMPORT_SUFFIXES, label="audio import")
-            project = await asyncio.to_thread(project_from_audio, source, source.stem)
+            loaded = project_from_audio(source, source.stem)
         elif kind in {"bdfproj", "openace", "openace_json"} or lower_path.endswith((".bdfproj", ".openace", ".openace.json")):
             source = validate_readable_file(payload.path, {".bdfproj", ".openace", ".json"}, label="BDF Studio project import")
-            project = Project.load(source)
-            if store.path_for(project.id).exists():
-                project.id = new_id("proj")
+            loaded = Project.load(source)
+            if store.path_for(loaded.id).exists():
+                loaded.id = new_id("proj")
         elif kind in {"midi", "mid"} or suffix in {".mid", ".midi"}:
             source = validate_readable_file(payload.path, {".mid", ".midi"}, label="MIDI import")
-            project = _import_midi_safe(source, title=source.stem, general_midi=payload.general_midi)
+            loaded = _import_midi_safe(source, title=source.stem, general_midi=payload.general_midi)
         elif kind in {"musicxml", "xml", "mxl"} or suffix in {".musicxml", ".xml", ".mxl"}:
             source = validate_readable_file(payload.path, {".musicxml", ".xml", ".mxl"}, label="MusicXML import")
-            project = import_musicxml(source, title=source.stem, mode=payload.musicxml_mode, lyric_verse=payload.lyric_verse or None)
+            loaded = import_musicxml(source, title=source.stem, mode=payload.musicxml_mode, lyric_verse=payload.lyric_verse or None)
         elif kind == "ufdata" or suffix == ".ufdata":
             source = validate_readable_file(payload.path, {".ufdata"}, label="UFDATA import")
-            project = import_ufdata(source)
+            loaded = import_ufdata(source)
         elif kind in {"ustx", "project"} or suffix in {".ustx", ".zip"}:
             source = validate_readable_file(payload.path, {".ustx", ".zip"}, label="USTX import")
-            project, package_dir = _import_ustx_project_from_source(source)
+            loaded, package_dir = _import_ustx_project_from_source(source)
         elif kind == "svp" or suffix == ".svp":
             source = validate_readable_file(payload.path, {".svp"}, label="SVP import")
-            project = import_svp(source, title=source.stem)
+            loaded = import_svp(source, title=source.stem)
         else:
             raise HTTPException(422, f"unsupported desktop project import kind: {payload.kind}")
-        store.save(project)
+        store.save(loaded)
+        return loaded
+
+    try:
+        project = await asyncio.to_thread(_run_desktop_import)
     except HTTPException:
         if package_dir is not None:
             shutil.rmtree(package_dir, ignore_errors=True)
@@ -3065,7 +3071,7 @@ async def import_template_package(file: Annotated[UploadFile, File(...)]):
             suffix=TEMPLATE_PACKAGE_SUFFIX,
             max_bytes=max_bytes,
         )
-        template = template_library.import_template(temporary)
+        template = await asyncio.to_thread(template_library.import_template, temporary)
         publish_template_library_update("imported", template)
         return template
     except ValueError as exc:
@@ -4021,19 +4027,24 @@ async def import_midi_clips_endpoint(
     track_id: str = Form(""),
     start_ticks: int = Form(0),
 ):
-    project = get_project(project_id)
+    project = await asyncio.to_thread(get_project, project_id)
     suffix = Path(file.filename or "input.mid").suffix or ".mid"
+    title = Path(file.filename or "Imported MIDI").stem
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
-        imported = _import_midi_safe(tmp_path, title=Path(file.filename or "Imported MIDI").stem, general_midi=True)
-        result = place_imported_midi_project(project, imported, track_id or None, start_ticks)
+        def _apply():
+            imported = _import_midi_safe(tmp_path, title=title, general_midi=True)
+            result = place_imported_midi_project(project, imported, track_id or None, start_ticks)
+            store.save(project)
+            return result
+
+        result = await asyncio.to_thread(_apply)
     except HTTPException:
         raise
     except (KeyError, TypeError, ValueError) as exc:
         raise _midi_clip_error(exc) from exc
     finally:
         tmp_path.unlink(missing_ok=True)
-    store.save(project)
     publish_project(project)
     return {
         "project": project.model_dump(mode="json"),
@@ -4052,15 +4063,20 @@ async def import_vocal_midi_endpoint(
     start_ticks: int = Form(0),
     split_polyphony: bool = Form(False),
 ):
-    project = get_project(project_id)
+    project = await asyncio.to_thread(get_project, project_id)
     filename = file.filename or "input.mid"
     suffix = Path(filename).suffix.lower()
     if suffix not in {".mid", ".midi"}:
         raise HTTPException(status_code=400, detail="vocal MIDI drag import requires a .mid or .midi file")
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
-        imported = _import_midi_safe(tmp_path, title=Path(filename).stem, split_polyphony=split_polyphony)
-        result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks)
+        def _apply():
+            imported = _import_midi_safe(tmp_path, title=Path(filename).stem, split_polyphony=split_polyphony)
+            result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks)
+            store.save(project)
+            return result
+
+        result = await asyncio.to_thread(_apply)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except HTTPException:
@@ -4069,7 +4085,6 @@ async def import_vocal_midi_endpoint(
         raise HTTPException(422, str(exc)) from exc
     finally:
         tmp_path.unlink(missing_ok=True)
-    store.save(project)
     publish_project(project)
     return {
         "project": project.model_dump(mode="json"),
@@ -4091,18 +4106,23 @@ async def import_musicxml_arrangement_endpoint(
     start_ticks: int = Form(0),
     lyric_verse: str = Form(""),
 ):
-    project = get_project(project_id)
+    project = await asyncio.to_thread(get_project, project_id)
     filename = file.filename or "input.musicxml"
     suffix = Path(filename).suffix.lower()
     if suffix not in {".musicxml", ".xml", ".mxl"}:
         raise HTTPException(status_code=400, detail="MusicXML arrangement drag import requires a .musicxml, .xml, or .mxl file")
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
-        try:
-            imported = import_musicxml(tmp_path, title=Path(filename).stem, lyric_verse=lyric_verse or None)
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            raise HTTPException(422, str(exc)) from exc
-        result = place_imported_musicxml_project(project, imported, track_id or None, start_ticks)
+        def _apply():
+            try:
+                imported = import_musicxml(tmp_path, title=Path(filename).stem, lyric_verse=lyric_verse or None)
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                raise HTTPException(422, str(exc)) from exc
+            result = place_imported_musicxml_project(project, imported, track_id or None, start_ticks)
+            store.save(project)
+            return result
+
+        result = await asyncio.to_thread(_apply)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except HTTPException:
@@ -4111,7 +4131,6 @@ async def import_musicxml_arrangement_endpoint(
         raise HTTPException(422, str(exc)) from exc
     finally:
         tmp_path.unlink(missing_ok=True)
-    store.save(project)
     publish_project(project)
     return {
         "project": project.model_dump(mode="json"),
@@ -4147,7 +4166,7 @@ async def import_score_files_endpoint(
     start_ticks: int = Form(0),
     split_polyphony: bool = Form(False),
 ):
-    project = get_project(project_id)
+    project = await asyncio.to_thread(get_project, project_id)
     if len(files) < 2:
         raise HTTPException(status_code=400, detail="multi-file score import requires at least two score files")
     temp_paths: list[Path] = []
@@ -4155,8 +4174,8 @@ async def import_score_files_endpoint(
         try:
             max_score_bytes = _max_upload_bytes("score")
             remaining_bytes = max_score_bytes
-            for index, upload in enumerate(files):
-                filename = upload.filename or "input.mid"
+            filenames = [upload.filename or "input.mid" for upload in files]
+            for index, (upload, filename) in enumerate(zip(files, filenames, strict=False)):
                 suffix = Path(filename).suffix.lower()
                 if suffix not in {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}:
                     raise ValueError("score file batch supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata files")
@@ -4165,11 +4184,17 @@ async def import_score_files_endpoint(
                 remaining_bytes -= tmp_path.stat().st_size
                 if remaining_bytes <= 0 and index + 1 < len(files):
                     raise HTTPException(413, "uploaded score files exceed total size limit")
-            imported_items = [
-                parse_arrangement_score_file(path, upload.filename or "input.mid", split_polyphony)
-                for path, upload in zip(temp_paths, files, strict=False)
-            ]
-            result = place_imported_score_file_batch(project, imported_items, track_id or None, start_ticks)
+
+            def _apply_score_batch():
+                imported_items = [
+                    parse_arrangement_score_file(path, filename, split_polyphony)
+                    for path, filename in zip(temp_paths, filenames, strict=False)
+                ]
+                result = place_imported_score_file_batch(project, imported_items, track_id or None, start_ticks)
+                store.save(project)
+                return result
+
+            result = await asyncio.to_thread(_apply_score_batch)
         except HTTPException:
             raise
         except (EOFError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
@@ -4177,7 +4202,6 @@ async def import_score_files_endpoint(
     finally:
         for path in temp_paths:
             path.unlink(missing_ok=True)
-    store.save(project)
     publish_project(project)
     return {
         "project": project.model_dump(mode="json"),
@@ -4201,18 +4225,23 @@ async def import_vocal_ufdata_endpoint(
     track_id: str = Form(""),
     start_ticks: int = Form(0),
 ):
-    project = get_project(project_id)
+    project = await asyncio.to_thread(get_project, project_id)
     filename = file.filename or "input.ufdata"
     suffix = Path(filename).suffix.lower()
     if suffix != ".ufdata":
         raise HTTPException(status_code=400, detail="vocal Ufdata drag import requires a .ufdata file")
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
-        try:
-            imported = import_ufdata(tmp_path, title=Path(filename).stem)
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            raise HTTPException(422, str(exc)) from exc
-        result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks, source_format="Ufdata")
+        def _apply():
+            try:
+                imported = import_ufdata(tmp_path, title=Path(filename).stem)
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                raise HTTPException(422, str(exc)) from exc
+            result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks, source_format="Ufdata")
+            store.save(project)
+            return result
+
+        result = await asyncio.to_thread(_apply)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except HTTPException:
@@ -4221,7 +4250,6 @@ async def import_vocal_ufdata_endpoint(
         raise HTTPException(422, str(exc)) from exc
     finally:
         tmp_path.unlink(missing_ok=True)
-    store.save(project)
     publish_project(project)
     return {
         "project": project.model_dump(mode="json"),
@@ -6419,15 +6447,24 @@ async def import_audio_clip(project_id: str, file: Annotated[UploadFile, File(..
     return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
 
 
+async def _run_sync_project_import(loader) -> dict[str, Any]:
+    def _work() -> Project:
+        loaded = loader()
+        store.save(loaded)
+        return loaded
+
+    project = await asyncio.to_thread(_work)
+    publish_project(project)
+    return project.model_dump(mode="json")
+
+
 @app.post("/api/import/midi")
 async def import_midi_file(file: Annotated[UploadFile, File(...)], general_midi: bool = Form(False)):
     suffix = Path(file.filename or "input.mid").suffix or ".mid"
+    title = Path(file.filename or "Imported MIDI").stem
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
-        project = _import_midi_safe(tmp_path, title=Path(file.filename or "Imported MIDI").stem, general_midi=general_midi)
-        store.save(project)
-        publish_project(project)
-        return project.model_dump(mode="json")
+        return await _run_sync_project_import(lambda: _import_midi_safe(tmp_path, title=title, general_midi=general_midi))
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -6437,12 +6474,12 @@ async def import_musicxml_file(file: Annotated[UploadFile, File(...)], mode: str
     suffix = Path(file.filename or "input.musicxml").suffix.lower() or ".musicxml"
     if suffix not in {".musicxml", ".xml", ".mxl"}:
         raise HTTPException(status_code=400, detail="MusicXML import requires .musicxml, .xml, or .mxl")
+    title = Path(file.filename or "Imported MusicXML").stem
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
-        project = import_musicxml(tmp_path, title=Path(file.filename or "Imported MusicXML").stem, mode=mode, lyric_verse=lyric_verse or None)
-        store.save(project)
-        publish_project(project)
-        return project.model_dump(mode="json")
+        return await _run_sync_project_import(
+            lambda: import_musicxml(tmp_path, title=title, mode=mode, lyric_verse=lyric_verse or None)
+        )
     except (EOFError, OSError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile) as exc:
         raise HTTPException(422, str(exc) or "invalid MusicXML file") from exc
     finally:
@@ -6455,19 +6492,21 @@ async def import_ustx_file(file: Annotated[UploadFile, File(...)]):
     tier = "media" if suffix.lower() == ".zip" else "score"
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes(tier))
     package_dir: Path | None = None
-    try:
+
+    def _run_ustx_import() -> Project:
+        nonlocal package_dir
         source_path = tmp_path
         if suffix.lower() == ".zip":
             package_dir = UPLOADS / "ustx_packages" / f"pkg_{new_id('ustx')}"
             source_path = _extract_ustx_package_source(tmp_path, package_dir)
-        project = import_ustx(
+        return import_ustx(
             source_path,
             allowed_wave_root=package_dir,
             allow_external_waves=False,
         )
-        store.save(project)
-        publish_project(project)
-        return project.model_dump(mode="json")
+
+    try:
+        return await _run_sync_project_import(_run_ustx_import)
     except HTTPException:
         if package_dir is not None:
             shutil.rmtree(package_dir, ignore_errors=True)
@@ -6491,10 +6530,7 @@ async def import_ufdata_file(file: Annotated[UploadFile, File(...)]):
         raise HTTPException(status_code=400, detail="Ufdata import requires .ufdata")
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
-        project = import_ufdata(tmp_path)
-        store.save(project)
-        publish_project(project)
-        return project.model_dump(mode="json")
+        return await _run_sync_project_import(lambda: import_ufdata(tmp_path))
     except (RuntimeError, ValueError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:
@@ -6506,12 +6542,10 @@ async def import_svp_file(file: Annotated[UploadFile, File(...)]):
     suffix = Path(file.filename or "input.svp").suffix.lower() or ".svp"
     if suffix != ".svp":
         raise HTTPException(400, detail="SVP import requires .svp")
+    title = Path(file.filename or "input.svp").stem
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
-        project = import_svp(tmp_path, title=Path(file.filename or "input.svp").stem)
-        store.save(project)
-        publish_project(project)
-        return project.model_dump(mode="json")
+        return await _run_sync_project_import(lambda: import_svp(tmp_path, title=title))
     except (RuntimeError, ValueError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:
