@@ -871,7 +871,7 @@ class DiffSingerEngine:
         note_timelines: list[tuple[float, float, int, bool, str]] = []
         for rn in resolved_notes:
             note_timelines.append((rn.start_ms, rn.end_ms, rn.midi, rn.is_rest or rn.is_extension, rn.note_id))
-            if rn.is_extension and merged_notes:
+            if rn.is_extension and merged_notes and not merged_notes[-1].is_rest:
                 prev = merged_notes[-1]
                 merged_notes[-1] = replace(
                     prev,
@@ -1837,6 +1837,7 @@ class DiffSingerEngine:
         target_sample_rate: int,
         cancellation: CancellationToken | None,
         progress,
+        continuation_seed: dict | None = None,
     ) -> dict[str, Any]:
         ph_t0 = time.perf_counter()
         resolved_notes = build_diffsinger_note_sequence(
@@ -1845,6 +1846,7 @@ class DiffSingerEngine:
             track.language,
             resources,
             diffsinger_language=lang_hint,
+            continuation_seed=continuation_seed,
         )
         segments, origin_ms, resolved_notes = self._build_initial_layout(resolved_notes, resources, frame_ms)
         phoneme_ms = round((time.perf_counter() - ph_t0) * 1000.0, 2)
@@ -2188,6 +2190,7 @@ class DiffSingerEngine:
         depth: float | None = None,
         cancellation: CancellationToken | None = None,
         progress=None,
+        continuation_seed: dict | None = None,
     ) -> DiffSingerSynthesisResult:
         """Synthesize full vocal track via OpenUtau DiffSinger ONNX models & write WAV."""
         total_t0 = time.perf_counter()
@@ -2265,6 +2268,7 @@ class DiffSingerEngine:
                 target_sample_rate,
                 cancellation,
                 _phrase_progress if len(phrases) > 1 else progress,
+                continuation_seed=continuation_seed if idx == 0 else None,
             )
             out_sr = int(res["out_sr"])
             body = np.asarray(res["body"], dtype=np.float32)

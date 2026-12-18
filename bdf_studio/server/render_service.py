@@ -2418,6 +2418,7 @@ class RenderService:
                     target_sample_rate=48000,
                     cancellation=self.cancellation_token(job_id),
                     progress=progress_callback,
+                    continuation_seed=continuation_seed,
                 )
                 return {
                     "engine_kind": "diffsinger",
@@ -2461,6 +2462,7 @@ class RenderService:
                     target_sample_rate=48000,
                     cancellation=self.cancellation_token(job_id),
                     progress=layer_progress,
+                    continuation_seed=continuation_seed,
                 )
                 audio, sr = await asyncio.to_thread(read_audio, layer_wav)
                 layers.append(audio)

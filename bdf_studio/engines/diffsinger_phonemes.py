@@ -888,29 +888,45 @@ def build_diffsinger_note_sequence(
     resources: DsPhonemeResources,
     *,
     diffsinger_language: str = "",
+    continuation_seed: dict | None = None,
 ) -> list[ResolvedNotePhonemes]:
-    """Resolve an ordered list of OpenACE Notes including '-' melisma continuations and manual timings."""
+    """Resolve an ordered list of OpenACE Notes including '-'/'+' melisma continuations and manual timings."""
     ordered = sorted(notes, key=lambda n: (n.start_ticks, n.pitch, n.id))
     result: list[ResolvedNotePhonemes] = []
     last_vowel: str | None = None
-    prev_auto_vowel: str | None = None
+    if continuation_seed:
+        seed_lyric = str(continuation_seed.get("lyric") or "").strip()
+        seed_lang = str(continuation_seed.get("language") or track_language)
+        seed_syms = list(continuation_seed.get("phoneme_symbols") or [])
+        seed_phones: list[str] = []
+        for sym in seed_syms:
+            norm = resources.normalize_symbol(str(sym), diffsinger_language or seed_lang) or resources.normalize_symbol(str(sym), "")
+            if norm:
+                seed_phones.append(norm)
+        if not seed_phones and seed_lyric and seed_lyric not in {"-", "+"}:
+            try:
+                from bdf_studio.core.models import Note as _Note
+                dummy = _Note(id="__seed__", start_ticks=0, duration_ticks=480, pitch=60, lyric=seed_lyric, language=seed_lang)
+                seed_phones, seed_is_rest = resolve_note_diffsinger_phonemes(
+                    dummy,
+                    seed_lang,
+                    resources,
+                    diffsinger_language=diffsinger_language,
+                )
+                if seed_is_rest:
+                    seed_phones = []
+            except Exception:
+                seed_phones = []
+        for p in seed_phones:
+            if resources.is_vowel(p) and p not in {"SP", "AP"}:
+                last_vowel = p
+
     for idx, note in enumerate(ordered):
         start_ms = float(project.ticks_to_seconds(note.start_ticks) * 1000.0)
         end_ms = float(project.ticks_to_seconds(note.end_ticks) * 1000.0)
         raw = str(note.lyric or "").strip()
-        note_unlocked = not any(bool(getattr(p, "locked", False)) for p in (note.phonemes or []))
-        is_auto_continuation = (
-            raw in {"-", "+"}
-            and (
-                not note.phonemes
-                or (
-                    note_unlocked
-                    and prev_auto_vowel is not None
-                    and [ph.symbol for ph in note.phonemes] == [prev_auto_vowel]
-                )
-            )
-        )
-        if is_auto_continuation:
+        has_locked_phonemes = any(bool(getattr(p, "locked", False)) for p in note.phonemes) if note.phonemes else False
+        if raw in {"-", "+"} and not has_locked_phonemes:
             if last_vowel is None:
                 raise PhonemeError(f"melisma continuation '{raw}' cannot appear before a sung lyric note")
             result.append(
@@ -937,19 +953,12 @@ def build_diffsinger_note_sequence(
         )
         is_v = [resources.is_vowel(p) for p in phones]
         is_g = [resources.is_glide(p) for p in phones]
-        if not is_rest:
+        if is_rest:
+            last_vowel = None
+        else:
             for p, v in zip(phones, is_v, strict=False):
                 if v and p not in {"SP", "AP"}:
                     last_vowel = p
-            auto_vowels = [ph.symbol for ph in (note.phonemes or []) if getattr(ph, "is_vowel", False)]
-            if not auto_vowels:
-                try:
-                    auto_lang = _effective_lang(note, track_language, "")
-                    auto_vowels = [tok.symbol for tok in phonemes_for_text(note.lyric, auto_lang) if tok.is_vowel]
-                except PhonemeError:
-                    auto_vowels = []
-            if auto_vowels:
-                prev_auto_vowel = auto_vowels[-1]
         manual_durs: list[float] | None = None
         manual_first_onset: float | None = None
         manual_locked = any(bool(getattr(p, "locked", False)) for p in note.phonemes) if note.phonemes else False

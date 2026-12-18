@@ -857,9 +857,9 @@ def ensure_ordered_note_phonemes(
     sustained_vowel: str | None = None
     for note in ordered:
         lyric = note.lyric.strip()
-        if lyric == "-" and not note.phonemes:
+        if lyric in {"-", "+"} and not note.phonemes:
             if sustained_vowel is None:
-                raise PhonemeError("melisma continuation '-' cannot appear before a sung lyric note")
+                raise PhonemeError(f"melisma continuation '{lyric}' cannot appear before a sung lyric note")
             note.phonemes = timed_phonemes([PhonemeToken(symbol=sustained_vowel, is_vowel=True)], duration_ms_for_note(note))
         elif lyric.lower() in _ORDERED_REST_LYRICS and not note.phonemes:
             continue
