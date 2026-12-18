@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 from typing import Any
@@ -35,18 +36,127 @@ SAMPLE_RATE = 16000
 EXPRESSION_OVERRIDE_KEYS = ("vibrato", "brightness", "volume", "attack")
 
 
-def apply_expression_overrides(conditioning_df: Any, note_specs: list[dict[str, Any]]) -> dict[str, int]:
-    """Replace generated per-note scalar expression conditioning in row order.
+def _match_note_rows_to_specs(
+    conditioning_df: Any,
+    note_specs: list[dict[str, Any]],
+    frame_rate: int = FRAME_RATE,
+) -> list[tuple[Any, Any, dict[str, Any]]]:
+    """Match non-rest conditioning rows to override specs by onset/pitch when timestamps exist."""
+    rows = [(index, row) for index, row in conditioning_df.iterrows() if int(row["pitch"]) != 0]
+    if not rows or not note_specs:
+        return []
+    has_timestamps = (
+        "onset" in conditioning_df.columns
+        and all(isinstance(spec, dict) and "start_seconds" in spec for spec in note_specs)
+    )
+    if not has_timestamps:
+        return [(index, row, spec) for (index, row), spec in zip(rows, note_specs, strict=False)]
+    used_specs: set[int] = set()
+    matched: list[tuple[Any, Any, dict[str, Any]]] = []
+    for row_index, row in rows:
+        row_onset_s = float(row["onset"]) / float(frame_rate)
+        row_pitch = int(row["pitch"])
+        best_idx = -1
+        best_key: tuple[int, float] | None = None
+        for spec_idx, spec in enumerate(note_specs):
+            if spec_idx in used_specs:
+                continue
+            dt = abs(float(spec["start_seconds"]) - row_onset_s)
+            same_pitch = "pitch" in spec and int(spec["pitch"]) == row_pitch
+            tol = 0.15 if same_pitch else 0.06
+            if dt > tol:
+                continue
+            rank = (0 if same_pitch else 1, dt)
+            if best_key is None or rank < best_key:
+                best_key = rank
+                best_idx = spec_idx
+        if best_idx >= 0:
+            used_specs.add(best_idx)
+            matched.append((row_index, row, note_specs[best_idx]))
+    return matched
 
-    MIDI-DDSP inserts rest rows between notes, but non-rest rows preserve note
-    order inside one monophonic exported lane. OpenACE exports one instrument
-    part per lane and emits override notes in that same chronological order.
-    Overrides are scalar per note because the upstream synthesis conditioning
-    interface is scalar, not continuous automation.
-    """
-    rows = [index for index, row in conditioning_df.iterrows() if int(row["pitch"]) != 0]
+
+def apply_midi_controller_overrides(
+    conditioning_df: Any,
+    instrument: Any,
+    *,
+    frame_rate: int = FRAME_RATE,
+) -> dict[str, int]:
+    """Map MIDI CC1 (mod), CC7/CC11 (volume/expression), and CC74 (brightness) onto conditioning rows."""
+    controls = list(getattr(instrument, "control_changes", None) or [])
+    if not controls or "onset" not in conditioning_df.columns:
+        return {"applied": 0}
+    by_cc: dict[int, list[tuple[float, float]]] = {}
+    for cc in controls:
+        by_cc.setdefault(int(cc.number), []).append((float(cc.time), max(0.0, min(1.0, float(cc.value) / 127.0))))
+    for points in by_cc.values():
+        points.sort(key=lambda item: item[0])
+
+    def sample_cc(cc_num: int, time_s: float) -> float | None:
+        points = by_cc.get(cc_num)
+        if not points:
+            return None
+        value = points[0][1]
+        for t, v in points:
+            if t <= time_s + 1e-6:
+                value = v
+            else:
+                break
+        return value
+
     applied = 0
-    for row_index, spec in zip(rows, note_specs, strict=False):
+    for row_index, row in conditioning_df.iterrows():
+        if int(row["pitch"]) == 0:
+            continue
+        t_onset = float(row["onset"]) / float(frame_rate)
+        changed = False
+        cc1 = sample_cc(1, t_onset)
+        if cc1 is not None and "vibrato" in conditioning_df.columns:
+            conditioning_df.loc[row_index, "vibrato"] = cc1
+            changed = True
+        cc74 = sample_cc(74, t_onset)
+        if cc74 is not None and "brightness" in conditioning_df.columns:
+            conditioning_df.loc[row_index, "brightness"] = cc74
+            changed = True
+        cc7 = sample_cc(7, t_onset)
+        cc11 = sample_cc(11, t_onset)
+        if (cc7 is not None or cc11 is not None) and "volume" in conditioning_df.columns:
+            vol = (1.0 if cc7 is None else cc7) * (1.0 if cc11 is None else cc11)
+            conditioning_df.loc[row_index, "volume"] = max(0.0, min(1.0, vol))
+            changed = True
+        if changed:
+            applied += 1
+    return {"applied": applied}
+
+
+def apply_midi_pitch_bend(q_pitch: Any, instrument: Any, *, frame_rate: int = FRAME_RATE, bend_range_semitones: float = 2.0) -> Any:
+    """Apply MIDI pitch-bend events onto voiced frames of q_pitch in semitones."""
+    import numpy as np
+
+    bends = list(getattr(instrument, "pitch_bends", None) or [])
+    if not bends:
+        return q_pitch
+    output = np.array(q_pitch, copy=True)
+    n_frames = output.shape[1]
+    if n_frames <= 0:
+        return output
+    ordered = sorted(bends, key=lambda item: float(item.time))
+    times = np.array([float(item.time) for item in ordered], dtype=np.float64)
+    semitones = np.array([float(item.pitch) / 8192.0 * float(bend_range_semitones) for item in ordered], dtype=np.float64)
+    frame_times = np.arange(n_frames, dtype=np.float64) / float(frame_rate)
+    bend_curve = np.interp(frame_times, times, semitones, left=0.0, right=float(semitones[-1])).astype(np.float32)
+    voiced = output[0, :, 0] > 0.0
+    if np.any(voiced):
+        output[0, voiced, 0] = np.clip(output[0, voiced, 0] + bend_curve[voiced], 0.0, 127.0)
+    return output
+
+
+def apply_expression_overrides(conditioning_df: Any, note_specs: list[dict[str, Any]], frame_rate: int = FRAME_RATE) -> dict[str, int]:
+    """Replace generated per-note scalar expression conditioning matched by onset/pitch."""
+    rows = [index for index, row in conditioning_df.iterrows() if int(row["pitch"]) != 0]
+    matched = _match_note_rows_to_specs(conditioning_df, note_specs, frame_rate=frame_rate)
+    applied = 0
+    for row_index, _row, spec in matched:
         changed = False
         for key in EXPRESSION_OVERRIDE_KEYS:
             if key in spec:
@@ -93,9 +203,10 @@ def apply_continuous_pitch_overrides(q_pitch: Any, conditioning_df: Any, note_sp
     import numpy as np
 
     rows = [(index, row) for index, row in conditioning_df.iterrows() if int(row["pitch"]) != 0]
+    matched = _match_note_rows_to_specs(conditioning_df, note_specs, frame_rate=frame_rate)
     output = np.array(q_pitch, copy=True)
     contours = []
-    for row_number, ((row_index, row), spec) in enumerate(zip(rows, note_specs, strict=False)):
+    for row_number, (row_index, row, spec) in enumerate(matched):
         contour_spec = spec.get("continuous_pitch")
         if not isinstance(contour_spec, dict):
             continue
@@ -199,6 +310,7 @@ def synthesize_with_expression_overrides(
         part_overrides = []
         if part_number < len(override_parts):
             part_overrides = override_parts[part_number].get("notes", [])
+        apply_midi_controller_overrides(conditioning_df, instrument, frame_rate=FRAME_RATE)
         stats = apply_expression_overrides(conditioning_df, part_overrides)
         override_report["parts"][str(part_number)] = stats
         if stats["note_rows"] != stats["override_specs"]:
@@ -207,6 +319,7 @@ def synthesize_with_expression_overrides(
             )
         base_features = conditioning_df_to_midi_features(conditioning_df)
         q_pitch, continuous_stats = apply_continuous_pitch_overrides(base_features[0], conditioning_df, part_overrides)
+        q_pitch = apply_midi_pitch_bend(q_pitch, instrument, frame_rate=FRAME_RATE)
         midi_features_all.append((q_pitch, q_pitch, q_pitch, base_features[3], base_features[4]))
         override_report["continuous_pitch"][str(part_number)] = continuous_stats
         conditioning_df_all.append(conditioning_df)
@@ -241,6 +354,11 @@ def synthesize_with_expression_overrides(
         ),
         axis=-1,
     )
+    if len(midi_audio_all) > 1:
+        midi_audio_mix = midi_audio_mix / math.sqrt(float(len(midi_audio_all)))
+    mix_peak = float(np.max(np.abs(midi_audio_mix))) if midi_audio_mix.size else 0.0
+    if mix_peak > 0.98:
+        midi_audio_mix = midi_audio_mix * (0.98 / mix_peak)
     for part_number, instrument in enumerate(midi_data.instruments):
         instrument_name = MIDI_PROGRAM_TO_INST_NAME_DICT[instrument.program]
         save_wav(
