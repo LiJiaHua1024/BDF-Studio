@@ -896,8 +896,11 @@ def render_master_range_input(project: Project, output_path: Path, start_ticks: 
     mixed = _project_master_mix(project, sample_rate)
     mixed = _slice_timeline_mix(mixed, sample_rate, _validated_export_range_seconds(project, start_ticks, end_ticks))
     mixed = mixed * project_master_volume(project)
-    if not len(mixed) or not np.isfinite(mixed).all() or float(np.max(np.abs(mixed))) <= 1e-7:
+    peak = float(np.max(np.abs(mixed))) if len(mixed) else 0.0
+    if not len(mixed) or not np.isfinite(mixed).all() or peak <= 1e-7:
         raise ValueError("music enhancement selection contains no audible audio")
+    if peak > 0.98:
+        mixed = mixed * (0.98 / peak)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     write_wav(output_path, mixed, sample_rate, normalize=False)
     return output_path
@@ -912,8 +915,11 @@ def render_master_context_input(project: Project, output_path: Path, minimum_dur
     the represented timeline. Silence validation happens before that padding.
     """
     mixed = _project_master_mix(project, sample_rate) * project_master_volume(project)
-    if not len(mixed) or not np.isfinite(mixed).all() or float(np.max(np.abs(mixed))) <= 1e-7:
+    peak = float(np.max(np.abs(mixed))) if len(mixed) else 0.0
+    if not len(mixed) or not np.isfinite(mixed).all() or peak <= 1e-7:
         raise ValueError("full-project context contains no audible audio")
+    if peak > 0.98:
+        mixed = mixed * (0.98 / peak)
     if minimum_duration_seconds is not None:
         minimum_frames = int(math.ceil(float(minimum_duration_seconds) * sample_rate))
         if len(mixed) < minimum_frames:
