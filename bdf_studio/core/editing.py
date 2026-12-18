@@ -1522,19 +1522,79 @@ def _clip_duration(project: Project, clip: AudioClip) -> int:
     return int(clip.duration_ticks or project.ppq * 8)
 
 
-def _envelope_value(points: list[EnvelopePoint], ticks: int) -> float | None:
+def _sample_envelope_point(points: list[EnvelopePoint], ticks: int) -> EnvelopePoint | None:
     if not points:
         return None
     ordered = sorted(points, key=lambda point: point.ticks)
     if ticks <= ordered[0].ticks:
-        return float(ordered[0].value)
+        return ordered[0].model_copy(update={"ticks": ticks})
     if ticks >= ordered[-1].ticks:
-        return float(ordered[-1].value)
+        return ordered[-1].model_copy(update={"ticks": ticks})
     for left, right in zip(ordered, ordered[1:], strict=False):
         if left.ticks <= ticks <= right.ticks:
+            if ticks == left.ticks:
+                return left.model_copy(deep=True)
+            if ticks == right.ticks:
+                return right.model_copy(deep=True)
+            if left.curve == "step":
+                return left.model_copy(update={"ticks": ticks})
             ratio = (ticks - left.ticks) / max(1, right.ticks - left.ticks)
-            return float(left.value + (right.value - left.value) * ratio)
-    return float(ordered[-1].value)
+            value = float(left.value + (right.value - left.value) * ratio)
+            if left.absolute_pitch is not None and right.absolute_pitch is not None:
+                abs_pitch: float | None = float(left.absolute_pitch + (right.absolute_pitch - left.absolute_pitch) * ratio)
+            elif left.absolute_pitch is not None:
+                abs_pitch = float(left.absolute_pitch)
+            else:
+                abs_pitch = right.absolute_pitch
+            voiced = left.voiced if left.voiced == right.voiced else (left.voiced if left.voiced is not None else right.voiced)
+            return EnvelopePoint(ticks=ticks, value=value, curve=left.curve, voiced=voiced, absolute_pitch=abs_pitch)
+    return ordered[-1].model_copy(update={"ticks": ticks})
+
+
+def _envelope_value(points: list[EnvelopePoint], ticks: int) -> float | None:
+    sampled = _sample_envelope_point(points, ticks)
+    return None if sampled is None else float(sampled.value)
+
+
+def _ripple_envelope_lane(
+    lane: list[EnvelopePoint],
+    start_ticks: int,
+    end_ticks: int,
+    ripple: int,
+) -> tuple[list[EnvelopePoint], int]:
+    if not lane:
+        return [], 0
+    ordered = sorted(lane, key=lambda point: point.ticks)
+    has_before = any(point.ticks < start_ticks for point in ordered)
+    has_inside = any(start_ticks <= point.ticks < end_ticks for point in ordered)
+    has_after = any(point.ticks >= end_ticks for point in ordered)
+    start_point = _sample_envelope_point(ordered, start_ticks)
+    end_point = _sample_envelope_point(ordered, end_ticks)
+    kept: list[EnvelopePoint] = []
+    removed_count = 0
+    for point in ordered:
+        if point.ticks < start_ticks:
+            kept.append(point)
+        elif point.ticks >= end_ticks:
+            point.ticks = max(0, point.ticks - ripple)
+            kept.append(point)
+        else:
+            removed_count += 1
+    if (has_before or has_inside) and has_after:
+        if has_before and start_point is not None and end_point is not None and start_ticks > 0:
+            differs = (
+                abs(start_point.value - end_point.value) > 1e-6
+                or start_point.voiced != end_point.voiced
+                or start_point.absolute_pitch != end_point.absolute_pitch
+            )
+            if differs and not any(point.ticks == start_ticks - 1 for point in kept):
+                kept.append(start_point.model_copy(update={"ticks": start_ticks - 1}))
+        if end_point is not None and not any(point.ticks == start_ticks for point in kept):
+            kept.append(end_point.model_copy(update={"ticks": start_ticks}))
+    elif has_before and has_inside and not has_after:
+        if start_point is not None and not any(point.ticks == start_ticks for point in kept):
+            kept.append(start_point.model_copy(update={"ticks": start_ticks}))
+    return sorted(kept, key=lambda point: point.ticks), removed_count
 
 
 def _slice_midi_clip_span(
@@ -1600,19 +1660,21 @@ def _ripple_vocal_automation(
     """Ripple-delete [start_ticks, end_ticks) across every VocalAutomation lane in place."""
     for lane_name in AUTOMATION_KEYS:
         lane = getattr(automation, lane_name)
-        end_value = _envelope_value(lane, end_ticks) if anchor_boundary else None
-        kept = []
-        for point in lane:
-            if point.ticks < start_ticks:
-                kept.append(point)
-            elif point.ticks >= end_ticks:
-                point.ticks = max(0, point.ticks - ripple)
-                kept.append(point)
-            else:
-                removed["automation_points"] += 1
-        if end_value is not None and not any(point.ticks == start_ticks for point in kept):
-            kept.append(EnvelopePoint(ticks=start_ticks, value=end_value))
-        setattr(automation, lane_name, sorted(kept, key=lambda point: point.ticks))
+        if anchor_boundary:
+            kept, lane_removed = _ripple_envelope_lane(lane, start_ticks, end_ticks, ripple)
+            removed["automation_points"] += lane_removed
+            setattr(automation, lane_name, kept)
+        else:
+            kept = []
+            for point in lane:
+                if point.ticks < start_ticks:
+                    kept.append(point)
+                elif point.ticks >= end_ticks:
+                    point.ticks = max(0, point.ticks - ripple)
+                    kept.append(point)
+                else:
+                    removed["automation_points"] += 1
+            setattr(automation, lane_name, sorted(kept, key=lambda point: point.ticks))
 
 
 def _clear_vocal_clip_render(clip: VocalClip) -> None:
@@ -1786,11 +1848,11 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                 _clear_vocal_clip_render(right)
                 for lane_name in AUTOMATION_KEYS:
                     lane = getattr(original.automation, lane_name)
-                    left_val = _envelope_value(lane, start_ticks)
-                    right_val = _envelope_value(lane, end_ticks)
+                    left_pt = _sample_envelope_point(lane, start_ticks)
+                    right_pt = _sample_envelope_point(lane, end_ticks)
                     left_points = [pt.model_copy(deep=True) for pt in lane if pt.ticks < start_ticks]
-                    if left_val is not None and not any(pt.ticks == start_ticks for pt in left_points):
-                        left_points.append(EnvelopePoint(ticks=start_ticks, value=left_val))
+                    if left_pt is not None and not any(pt.ticks == start_ticks for pt in left_points):
+                        left_points.append(left_pt.model_copy(update={"ticks": start_ticks}))
                     right_points = []
                     for pt in lane:
                         if pt.ticks >= end_ticks:
@@ -1799,8 +1861,8 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                             right_points.append(shifted_pt)
                         elif start_ticks <= pt.ticks < end_ticks:
                             removed["automation_points"] += 1
-                    if right_val is not None and not any(pt.ticks == start_ticks for pt in right_points):
-                        right_points.append(EnvelopePoint(ticks=start_ticks, value=right_val))
+                    if right_pt is not None and not any(pt.ticks == start_ticks for pt in right_points):
+                        right_points.append(right_pt.model_copy(update={"ticks": start_ticks}))
                     setattr(v_clip.automation, lane_name, sorted(left_points, key=lambda pt: pt.ticks))
                     setattr(right.automation, lane_name, sorted(right_points, key=lambda pt: pt.ticks))
                 if v_clip.duration_ticks > 0:
