@@ -160,6 +160,7 @@ from bdf_studio.core.models import (
     RenderMode,
     Track,
     TrackType,
+    clear_orphaned_media_render_path,
     effective_note_language,
     ensure_track_vocal_clip_integrity,
     new_id,
@@ -1558,6 +1559,7 @@ def merge_unacknowledged_render_outputs(current: Project, incoming: Project) -> 
             incoming_clip.updated_by_job_id = current_clip.updated_by_job_id
             if current_clip.transcribed_lyrics and not incoming_clip.transcribed_lyrics:
                 incoming_clip.transcribed_lyrics = [item.model_copy(deep=True) for item in current_clip.transcribed_lyrics]
+        clear_orphaned_media_render_path(incoming_track)
     return incoming
 
 def publish_project(project: Project) -> None:

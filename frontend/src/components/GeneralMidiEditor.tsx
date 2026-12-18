@@ -1347,6 +1347,7 @@ export default function GeneralMidiEditor(props: Props) {
       const el = playheadOverlayRef.current
       if (el) {
         const px = KEY_WIDTH + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current
+        el.style.display = px >= KEY_WIDTH ? '' : 'none'
         el.style.transform = `translateX(${px}px)`
       }
     })
@@ -2036,6 +2037,8 @@ export default function GeneralMidiEditor(props: Props) {
     return () => window.removeEventListener('keydown', onKey)
   })
 
+  const playheadOverlayX = absoluteX(props.playheadTicks)
+
   return (
     <div className="general-midi-editor" onPointerEnter={() => { editorHoverRef.current = true }} onPointerLeave={() => { editorHoverRef.current = false }}>
       <div className="piano-toolbar general-midi-toolbar">
@@ -2224,7 +2227,7 @@ export default function GeneralMidiEditor(props: Props) {
             <button title={controllerPasteProblem() || t('Paste copied controller lanes at the playhead')} onClick={() => { setContextMenu(null); void pasteGmControllersFromControls() }}>{t('Paste anchors at playhead')}</button>
           </div>
         )}
-        <div ref={playheadOverlayRef} className="general-midi-playhead-overlay" style={{ transform: `translateX(${absoluteX(props.playheadTicks)}px)` }} />
+        <div ref={playheadOverlayRef} className="general-midi-playhead-overlay" style={{ display: playheadOverlayX >= KEY_WIDTH ? undefined : 'none', transform: `translateX(${playheadOverlayX}px)` }} />
       </div>
     </div>
   )

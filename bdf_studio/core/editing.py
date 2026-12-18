@@ -40,6 +40,7 @@ from bdf_studio.core.models import (
     Vibrato,
     VocalAutomation,
     VocalClip,
+    clear_orphaned_media_render_path,
     effective_note_language,
     new_id,
 )
@@ -1450,9 +1451,13 @@ def upsert_audio_clip(project: Project, track_id: str, payload: dict[str, Any], 
 
 def delete_audio_clip(project: Project, track_id: str, clip_id: str) -> bool:
     track = project.track(track_id)
+    removed_paths = [clip.path for clip in track.clips if clip.id == clip_id]
     before = len(track.clips)
     track.clips = [clip for clip in track.clips if clip.id != clip_id]
-    return len(track.clips) != before
+    if len(track.clips) != before:
+        clear_orphaned_media_render_path(track, removed_paths)
+        return True
+    return False
 
 
 def set_tempo_map(project: Project, bpm: float | None, points: list[dict[str, Any]]) -> list[TempoPoint]:

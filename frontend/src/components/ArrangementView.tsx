@@ -571,15 +571,21 @@ export default function ArrangementView(props: Props) {
   const clipEditorOpenedAnchorRef = useRef(0)
   const clipEditorOpenedWinnerRevisionRef = useRef(0)
 
+  function canOpenAudioClipEditor(track: Track | undefined, clip: AudioClip | undefined): boolean {
+    if (!track || !clip) return false
+    if (track.type === 'audio' || track.type === 'accompaniment') return true
+    return Boolean(track.frozen?.audio_clip_id) && track.frozen?.audio_clip_id === clip.id && frozenTrackIsFresh(props.project, track)
+  }
+
   useEffect(() => {
     const request = props.audioEditorRequest
     if (!request) return
     const track = props.project.tracks.find(item => item.id === request.trackId)
     const clip = track?.clips.find(item => item.id === request.clipId)
-    if (track && clip && (track.type === 'audio' || track.type === 'accompaniment')) {
+    if (canOpenAudioClipEditor(track, clip)) {
       clipEditorOpenedAnchorRef.current = props.editorAnchorTicks ?? props.playheadTicks
       clipEditorOpenedWinnerRevisionRef.current = props.clipEditorWinnerRevision || 0
-      setClipEditorTarget({ trackId: track.id, clipId: clip.id })
+      setClipEditorTarget({ trackId: track!.id, clipId: clip!.id })
     }
   }, [props.audioEditorRequest])
 
@@ -588,17 +594,17 @@ export default function ArrangementView(props: Props) {
     if (!request) return
     const track = props.project.tracks.find(item => item.id === request.trackId)
     const clip = track?.clips.find(item => item.id === request.clipId)
-    if (!track || !clip || (track.type !== 'audio' && track.type !== 'accompaniment')) return
+    if (!canOpenAudioClipEditor(track, clip)) return
     clipEditorOpenedAnchorRef.current = props.editorAnchorTicks ?? props.playheadTicks
     clipEditorOpenedWinnerRevisionRef.current = props.clipEditorWinnerRevision || 0
-    setClipEditorTarget(current => current?.trackId === track.id && current.clipId === clip.id ? null : { trackId: track.id, clipId: clip.id })
+    setClipEditorTarget(current => current?.trackId === track!.id && current.clipId === clip!.id ? null : { trackId: track!.id, clipId: clip!.id })
   }, [props.audioEditorToggleRequest])
 
   useEffect(() => {
     if (!clipEditorTarget) return
     const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
     const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)
-    if (!track || !clip || (track.type !== 'audio' && track.type !== 'accompaniment')) {
+    if (!canOpenAudioClipEditor(track, clip)) {
       setClipEditorTarget(null)
     }
   }, [props.project, clipEditorTarget])

@@ -134,24 +134,46 @@ export default function LatencyCalibrationWizard(props: Props) {
     let zeroGain: GainNode | null = null
     let outputGain: GainNode | null = null
     const chirpSources: AudioBufferSourceNode[] = []
-    let cleaned = false
     const cleanup = () => {
-      if (cleaned) return
-      cleaned = true
-      chirpSources.forEach(node => {
+      while (chirpSources.length) {
+        const node = chirpSources.pop()!
         try { node.stop(0) } catch {}
         try { node.disconnect() } catch {}
-      })
+      }
       if (captureNode) {
         captureNode.port.onmessage = null
+        captureNode.port.onmessageerror = null
         try { captureNode.disconnect() } catch {}
+        captureNode = null
       }
-      ;[splitter, merger, zeroGain, outputGain, sourceNode].forEach(node => {
-        if (!node) return
-        try { node.disconnect() } catch {}
-      })
-      stream?.getTracks().forEach(track => track.stop())
-      if (ctx) void ctx.close().catch(() => {})
+      if (splitter) {
+        try { splitter.disconnect() } catch {}
+        splitter = null
+      }
+      if (merger) {
+        try { merger.disconnect() } catch {}
+        merger = null
+      }
+      if (zeroGain) {
+        try { zeroGain.disconnect() } catch {}
+        zeroGain = null
+      }
+      if (outputGain) {
+        try { outputGain.disconnect() } catch {}
+        outputGain = null
+      }
+      if (sourceNode) {
+        try { sourceNode.disconnect() } catch {}
+        sourceNode = null
+      }
+      if (stream) {
+        stream.getTracks().forEach(track => track.stop())
+        stream = null
+      }
+      if (ctx) {
+        void ctx.close().catch(() => {})
+        ctx = null
+      }
     }
     cleanupRef.current = cleanup
     startedAtRef.current = performance.now()
@@ -164,6 +186,7 @@ export default function LatencyCalibrationWizard(props: Props) {
       if (!ctx.audioWorklet?.addModule) throw new Error(t('This browser does not expose AudioWorklet capture for acoustic latency calibration'))
       const frames = calibrationCaptureFrames(ctx.sampleRate)
       await ctx.audioWorklet.addModule('/latency-capture-worklet.js')
+      if (!active() || !ctx) return
       const requestedChannel = Math.max(0, Math.min(64, Math.round(props.inputChannel || 0)))
       const audioConstraints: MediaTrackConstraints = {
         echoCancellation: false,
@@ -173,7 +196,7 @@ export default function LatencyCalibrationWizard(props: Props) {
       if (requestedChannel) audioConstraints.channelCount = { ideal: Math.max(2, requestedChannel) }
       if (props.inputDeviceId) audioConstraints.deviceId = { exact: props.inputDeviceId }
       stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
-      if (!active()) return
+      if (!active() || !ctx) return
       const trackSettings = stream.getAudioTracks()[0]?.getSettings() || {}
       const settingsChannelCount = Number(trackSettings.channelCount || 0)
       if (requestedChannel && settingsChannelCount && settingsChannelCount < requestedChannel) {
@@ -228,8 +251,9 @@ export default function LatencyCalibrationWizard(props: Props) {
       }
 
       await ctx.resume()
+      if (!active() || !ctx) return
       const firstCaptureFrame = await timeout(startPromise, 2500, t('Calibration capture did not start'))
-      if (!active()) return
+      if (!active() || !ctx) return
       const captureStartTime = firstCaptureFrame / ctx.sampleRate
       const firstEmissionTime = ctx.currentTime + 0.22
       const emissions: CalibrationEmission[] = calibrationEmissions(firstEmissionTime)
@@ -247,7 +271,7 @@ export default function LatencyCalibrationWizard(props: Props) {
         chirpSources.push(chirpSource)
       }
       const samples = await timeout(donePromise, Math.ceil((LATENCY_CALIBRATION_CAPTURE_SECONDS + 1.5) * 1000), t('Calibration capture timed out'))
-      if (!active()) return
+      if (!active() || !ctx) return
       const analysis = analyzeLatencyCapture(samples, ctx.sampleRate, captureStartTime, emissions)
       const result: LatencyCalibrationMeasurement = {
         ...analysis,

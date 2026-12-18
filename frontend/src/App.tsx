@@ -919,6 +919,8 @@ function playbackAudioSnapshot(project: Project, addLayerAudition: AddLayerAudit
         id: clip.id,
         start_ticks: clip.start_ticks,
         duration_ticks: clip.duration_ticks,
+        fade_in_ticks: clip.fade_in_ticks || 0,
+        fade_out_ticks: clip.fade_out_ticks || 0,
         disabled: clip.disabled,
         notes: clip.notes || [],
         controller_curves: clip.controller_curves || {},
@@ -3973,8 +3975,9 @@ export default function App() {
   const preloadPlaybackMedia = useCallback((targetProject: Project) => {
     const urls = Array.from(new Set(targetProject.tracks.flatMap(track => {
       const independent = independentVocalPlaybackSources(targetProject, track)
+      const trackRenderUrls = track.type !== 'audio' && track.type !== 'accompaniment' ? [renderFileUrl(track.render_path)] : []
       return [
-        ...(independent ? independent.map(source => renderFileUrl(source.path)) : [renderFileUrl(track.render_path)]),
+        ...(independent ? independent.map(source => renderFileUrl(source.path)) : trackRenderUrls),
         ...(track.clips || []).map(clip => renderFileUrl(clip.path)),
       ]
     }).filter((url): url is string => Boolean(url))))
@@ -4096,7 +4099,7 @@ export default function App() {
         }
         const independentVocalSources = independentVocalPlaybackSources(targetProject, track, independentMixPaths.get(track.id))
         if (independentVocalSources) sources.push(...independentVocalSources)
-        else if (track.render_path && !clipPaths.has(track.render_path) && (track.type !== 'vocal' || vocalRenderPathUsableForPlayback(targetProject, track))) sources.push({ path: track.render_path, startTicks: 0, offsetTicks: 0, durationTicks: null, fadeInTicks: 0, fadeOutTicks: 0, gainDb: 0, clip: null })
+        else if (track.render_path && !clipPaths.has(track.render_path) && track.type !== 'audio' && track.type !== 'accompaniment' && (track.type !== 'vocal' || vocalRenderPathUsableForPlayback(targetProject, track))) sources.push({ path: track.render_path, startTicks: 0, offsetTicks: 0, durationTicks: null, fadeInTicks: 0, fadeOutTicks: 0, gainDb: 0, clip: null })
         return { ...track, playbackSources: sources }
       })
     const activeAddLayerAudition = addLayerAuditionRef.current
@@ -4826,7 +4829,13 @@ export default function App() {
           boundaryClock = playback.current.startContextTime + ticksToSeconds(currentTimingProject, activeLoop.end) - epochStartSeconds
         }
         const timeUntilBoundary = ctx && boundaryClock !== null ? boundaryClock - ctx.currentTime : Number.POSITIVE_INFINITY
-        if (pendingLoopRestart.current || (timeUntilBoundary > 0 && timeUntilBoundary < 0.55)) {
+        if (
+          pendingLoopRestart.current
+          || loopRestarting.current
+          || (playback.current.pendingSeekTicks !== null && playback.current.pendingSeekTicks !== undefined)
+          || playback.current.starting
+          || (timeUntilBoundary > 0 && timeUntilBoundary < 0.55)
+        ) {
           playbackRebuildTimer.current = window.setTimeout(attemptRebuild, 80)
           return
         }
@@ -4835,7 +4844,7 @@ export default function App() {
         const tempoChanged = tempoMapSignature(timingProject) !== tempoMapSignature(current)
         const ticks = secondsToTicks(timingProject, ticksToSeconds(timingProject, playback.current.startTicks) + elapsed)
         fadeOutPlaybackGraph()
-        await schedulePlayback(current, ticks, !tempoChanged, 0.09)
+        await schedulePlayback(current, ticks, Boolean(ctx) && !tempoChanged, 0.09)
       })()
     }
     playbackRebuildTimer.current = window.setTimeout(attemptRebuild, 120)
