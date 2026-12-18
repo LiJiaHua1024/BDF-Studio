@@ -48,7 +48,7 @@ test('VideoLane and TempoLane preserve draft text during gain and BPM editing so
 test('App and SubWindowApp fix concurrent save races, guard project transitions on save flush, isolate MIDI loop-wrap startMs, and defer playback.current.ctx (H3-1..H3-5)', () => {
   const app = readFileSync(join(frontendDir, 'src/App.tsx'), 'utf-8')
   assert.match(app, /const preMergeLocal = clone\(active\)/)
-  assert.match(app, /const postMerge = mergeCrossWindowProjects\(preMergeLocal, activeAfterSave, savedProject\)/)
+  assert.match(app, /const postMerge = mergeCrossWindowProjects\(preMergeLocal, activeAfterSave, toSave\)/)
   assert.match(app, /const ensureSavedBeforeProjectTransition = useCallback\(async \(transitionSeq: number\): Promise<boolean> => \{/)
   assert.equal((app.match(/ensureSavedBeforeProjectTransition\(transitionSeq\)/g) || []).length, 6, 'All 6 transition paths should check ensureSavedBeforeProjectTransition')
   assert.match(app, /playbackStartMs: number \| null/)

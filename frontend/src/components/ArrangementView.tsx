@@ -1033,7 +1033,7 @@ export default function ArrangementView(props: Props) {
         if (!clipEditorTarget) return
         const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
         const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)
-        if (!clip) return
+        if (!clip || track?.frozen) return
         event.preventDefault()
         event.stopPropagation()
         event.stopImmediatePropagation()
@@ -1046,7 +1046,7 @@ export default function ArrangementView(props: Props) {
       if (!clipEditorTarget || !warpMarkerSelection || warpMarkerSelection.clipId !== clipEditorTarget.clipId || !warpMarkerSelection.ids.length) return
       const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
       const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)
-      if (!clip) return
+      if (!clip || track?.frozen) return
       const visibleSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks || 0)
       const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
       const removable = markers.some((item, index) => index > 0 && index < markers.length - 1 && warpMarkerSelection.ids.includes(item.id))
@@ -4401,7 +4401,10 @@ export default function ArrangementView(props: Props) {
     }
   }
 
+  const isTrackFrozen = (trackId: string) => Boolean(props.project.tracks.find(item => item.id === trackId)?.frozen)
+
   async function processClip(menuItem: { trackId: string; clipId: string }, operation: string, options: { pitchSemitones?: number; formantSemitones?: number; tempoFactor?: number } = {}) {
+    if (isTrackFrozen(menuItem.trackId)) return
     setClipToolError('')
     setClipToolNotice('')
     setClipProcessing(operation)
@@ -4430,6 +4433,7 @@ export default function ArrangementView(props: Props) {
 
 
   async function applyWarp(targetItem: { trackId: string; clipId: string }, payload: { enabled?: boolean; markers?: WarpMarker[]; reset?: boolean; sync_project?: boolean; mode?: string; set_clip_start?: number; slide?: number }, label = 'warp') {
+    if (isTrackFrozen(targetItem.trackId)) return
     setClipToolError('')
     setClipToolNotice('')
     setClipProcessing(label)
@@ -4673,7 +4677,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function deleteSelectedWarpMarkers(targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number) {
-    if (!warpMarkerSelection || warpMarkerSelection.clipId !== clip.id || !warpMarkerSelection.ids.length) return
+    if (isTrackFrozen(targetItem.trackId) || !warpMarkerSelection || warpMarkerSelection.clipId !== clip.id || !warpMarkerSelection.ids.length) return
     const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
     const selected = new Set(warpMarkerSelection.ids)
     const removable = new Set(markers.filter((item, index) => index > 0 && index < markers.length - 1 && selected.has(item.id)).map(item => item.id))
@@ -4721,6 +4725,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function insertWarpMarker(targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number, targetAt: number, sourceAt?: number) {
+    if (isTrackFrozen(targetItem.trackId)) return
     const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
     const outputGraphEnd = markers.length ? markers[markers.length - 1].target_seconds : warpInputSeconds(clip, visibleSeconds)
     if (!Number.isFinite(targetAt) || targetAt < -0.0005 || targetAt > outputGraphEnd + 0.0005) return
@@ -4732,7 +4737,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function addWarpMarkerAt(event: React.MouseEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number, totalSeconds = visibleSeconds) {
-    if (!clip.warp_active) return
+    if (!clip.warp_active || isTrackFrozen(targetItem.trackId)) return
     event.preventDefault()
     event.stopPropagation()
     const ratio = elementPositionRatio(event.currentTarget as HTMLElement, event.clientX)
@@ -4741,12 +4746,13 @@ export default function ArrangementView(props: Props) {
   }
 
   function addSuggestedWarpMarker(targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number, sourceAt: number) {
+    if (isTrackFrozen(targetItem.trackId)) return
     const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
     insertWarpMarker(targetItem, clip, visibleSeconds, warpMapSource(sourceAt, markers), sourceAt)
   }
 
   function openWarpContextMenu(event: React.MouseEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number, totalSeconds = visibleSeconds, marker?: WarpMarker) {
-    if (!clip.warp_active) return
+    if (!clip.warp_active || isTrackFrozen(targetItem.trackId)) return
     event.preventDefault()
     event.stopPropagation()
     const waveform = (event.currentTarget as HTMLElement).closest('.audio-clip-waveform') as HTMLElement | null
@@ -4764,7 +4770,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function beginWarpMarkerDrag(event: React.PointerEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, marker: WarpMarker, visibleSeconds: number, totalSeconds = visibleSeconds) {
-    if (!clip.warp_active) return
+    if (!clip.warp_active || isTrackFrozen(targetItem.trackId)) return
     const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
     const inputSeconds = warpInputSeconds(clip, visibleSeconds)
     const endIsImplicit = isImplicitWarpEnd(markers, inputSeconds)
@@ -4848,6 +4854,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function removeWarpMarker(targetItem: { trackId: string; clipId: string }, clip: AudioClip, marker: WarpMarker, visibleSeconds: number) {
+    if (isTrackFrozen(targetItem.trackId)) return
     const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
     const index = markers.findIndex(item => item.id === marker.id)
     if (index <= 0 || index >= markers.length - 1) return
@@ -4862,7 +4869,7 @@ export default function ArrangementView(props: Props) {
 
   function beginClipEditorTrimDrag(event: React.PointerEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, edge: 'start' | 'end', editorTotalSeconds: number) {
     setWarpMarkerSelection(null)
-    if (event.button !== 0) return
+    if (event.button !== 0 || isTrackFrozen(targetItem.trackId)) return
     event.preventDefault()
     event.stopPropagation()
     const ruler = (event.currentTarget as HTMLElement).closest('.audio-clip-ruler') as HTMLElement | null
@@ -4946,6 +4953,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function applyManualClipBpm(menuItem: { trackId: string; clipId: string }, clear = false) {
+    if (isTrackFrozen(menuItem.trackId)) return
     setClipToolError('')
     setClipToolNotice('')
     let bpm: number | null = null
@@ -4993,6 +5001,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function pitchShiftFromInput(menuItem: { trackId: string; clipId: string }) {
+    if (isTrackFrozen(menuItem.trackId)) return
     const semitones = Number(pitchShiftInputRef.current?.value || 0)
     if (!Number.isFinite(semitones) || !semitones) {
       setClipToolError(t('Enter a nonzero pitch shift in semitones'))
@@ -5002,6 +5011,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function formantShiftFromInput(menuItem: { trackId: string; clipId: string }) {
+    if (isTrackFrozen(menuItem.trackId)) return
     const semitones = Number(formantShiftInputRef.current?.value || 0)
     if (!Number.isFinite(semitones) || !semitones || Math.abs(semitones) > 12) {
       setClipToolError(t('Enter a nonzero formant shift within ±12 semitones'))
@@ -5011,6 +5021,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function timeStretchFromInput(menuItem: { trackId: string; clipId: string }) {
+    if (isTrackFrozen(menuItem.trackId)) return
     const percent = Number(stretchInputRef.current?.value || 100)
     const factor = percent / 100
     if (!Number.isFinite(factor) || factor < 0.5 || factor > 2 || Math.abs(factor - 1) < 0.000001) {
@@ -5021,6 +5032,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function updateClipGain(menuItem: { trackId: string; clipId: string }, gainDb: number) {
+    if (isTrackFrozen(menuItem.trackId)) return
     props.updateProject(project => {
       const track = project.tracks.find(item => item.id === menuItem.trackId)
       const clip = track?.clips.find(item => item.id === menuItem.clipId)
@@ -5690,6 +5702,8 @@ export default function ArrangementView(props: Props) {
         if (!track || !clip) return null
         const target = { trackId: track.id, clipId: clip.id }
         const busy = Boolean(clipProcessing)
+        const trackFrozen = Boolean(track.frozen)
+        const clipLocked = busy || trackFrozen
         const visibleSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks || 0)
         const sourceOffsetSeconds = Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - (clip.offset_ticks || 0), clip.start_ticks))
         const sourceEndSeconds = sourceOffsetSeconds + visibleSeconds
@@ -5841,15 +5855,15 @@ export default function ArrangementView(props: Props) {
                 <div className="audio-clip-secondary-controls">
                   <label>
                     BPM
-                    <input key={`panel-bpm-${clip.id}:${clip.analyzed_bpm ?? 'blank'}`} ref={bpmInputRef} type="number" min="30" max="300" step="0.001" defaultValue={clip.analyzed_bpm ?? ''} placeholder="—" />
-                    <button type="button" onClick={() => applyManualClipBpm(target)}>{t('Set')}</button>
-                    <button type="button" disabled={clip.analyzed_bpm == null} onClick={() => applyManualClipBpm(target, true)}>{t('Clear')}</button>
+                    <input key={`panel-bpm-${clip.id}:${clip.analyzed_bpm ?? 'blank'}`} ref={bpmInputRef} type="number" min="30" max="300" step="0.001" defaultValue={clip.analyzed_bpm ?? ''} placeholder="—" disabled={clipLocked} />
+                    <button type="button" disabled={clipLocked} onClick={() => applyManualClipBpm(target)}>{t('Set')}</button>
+                    <button type="button" disabled={clipLocked || clip.analyzed_bpm == null} onClick={() => applyManualClipBpm(target, true)}>{t('Clear')}</button>
                   </label>
-                  <button type="button" disabled={busy || !clip.analyzed_bpm} onClick={() => { void processClip(target, 'align_tempo') }}>{clipProcessing === 'align_tempo' ? t('Aligning…') : t('Align project BPM')}</button>
+                  <button type="button" disabled={clipLocked || !clip.analyzed_bpm} onClick={() => { void processClip(target, 'align_tempo') }}>{clipProcessing === 'align_tempo' ? t('Aligning…') : t('Align project BPM')}</button>
                   <label>
                     {t('Speed %')}
-                    <input key={`panel-speed-${clip.id}`} ref={stretchInputRef} type="number" min="50" max="200" step="1" defaultValue="125" />
-                    <button type="button" disabled={busy} onClick={() => timeStretchFromInput(target)}>{clipProcessing === 'time_stretch' ? t('Stretching…') : t('Apply')}</button>
+                    <input key={`panel-speed-${clip.id}`} ref={stretchInputRef} type="number" min="50" max="200" step="1" defaultValue="125" disabled={clipLocked} />
+                    <button type="button" disabled={clipLocked} onClick={() => timeStretchFromInput(target)}>{clipProcessing === 'time_stretch' ? t('Stretching…') : t('Apply')}</button>
                   </label>
                 </div>
                 <div className="audio-clip-editor-note">{t('Non-destructive proxy warp: drag the ruler to pan/zoom, double-click the waveform or press Ctrl/⌘+I to insert markers, drag a lone start marker to slide audio, drag interior/end markers (Ctrl/⌘ bypasses snap), double-click interior markers to delete. Other bake actions require Warp off. Stem extraction sends the audible segment to ACE-Step.').split('Ctrl/⌘+I').join(bindingHint('arrangement.insert-warp-marker'))}</div>
@@ -5867,10 +5881,12 @@ export default function ArrangementView(props: Props) {
                         step={0.5}
                         defaultValue={0}
                         bipolar
+                        disabled={clipLocked}
                         value={clip.gain_db || 0}
                         label=""
                         ariaLabel={t('Clip gain dB')}
                         onChange={value => {
+                          if (trackFrozen) return
                           setGainDraft(String(value))
                           updateClipGain(target, value)
                         }}
@@ -5881,12 +5897,17 @@ export default function ArrangementView(props: Props) {
                             key={`panel-gain-${clip.id}`}
                             type="text"
                             inputMode="decimal"
+                            disabled={clipLocked}
                             value={gainDraft}
                             onFocus={() => {
                               gainInputFocusedRef.current = true
                             }}
                             onBlur={() => {
                               gainInputFocusedRef.current = false
+                              if (trackFrozen) {
+                                setGainDraft(String(clip.gain_db || 0))
+                                return
+                              }
                               const trimmed = gainDraft.trim()
                               const parsed = Number(trimmed)
                               if (trimmed !== '' && trimmed !== '-' && trimmed !== '.' && trimmed !== '-.' && Number.isFinite(parsed)) {
@@ -5898,6 +5919,7 @@ export default function ArrangementView(props: Props) {
                               }
                             }}
                             onChange={event => {
+                              if (trackFrozen) return
                               const raw = event.target.value
                               setGainDraft(raw)
                               const trimmed = raw.trim()
@@ -5920,10 +5942,12 @@ export default function ArrangementView(props: Props) {
                         step={0.5}
                         defaultValue={0}
                         bipolar
+                        disabled={clipLocked}
                         value={pitchShiftDraft}
                         label=""
                         ariaLabel={t('Pitch shift semitones')}
                         onChange={value => {
+                          if (trackFrozen) return
                           setPitchShiftDraft(value)
                           if (pitchShiftInputRef.current) pitchShiftInputRef.current.value = String(value)
                         }}
@@ -5935,19 +5959,21 @@ export default function ArrangementView(props: Props) {
                             ref={pitchShiftInputRef}
                             type="text"
                             inputMode="decimal"
+                            disabled={clipLocked}
                             defaultValue="0"
                             onChange={event => {
+                              if (trackFrozen) return
                               const trimmed = event.target.value.trim()
                               if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.') return
                               const v = Number(trimmed)
                               if (Number.isFinite(v)) setPitchShiftDraft(Math.max(-24, Math.min(24, v)))
                             }}
                             onKeyDown={event => {
-                              if (!isImeComposing(event) && event.key === 'Enter' && !busy) pitchShiftFromInput(target)
+                              if (!isImeComposing(event) && event.key === 'Enter' && !clipLocked) pitchShiftFromInput(target)
                             }}
                           />
                           <span className="audio-knob-unit">st</span>
-                          <button type="button" className="v2-audio-micro-apply" disabled={busy} onClick={() => pitchShiftFromInput(target)}>{clipProcessing === 'pitch_shift' ? '…' : t('Apply')}</button>
+                          <button type="button" className="v2-audio-micro-apply" disabled={clipLocked} onClick={() => pitchShiftFromInput(target)}>{clipProcessing === 'pitch_shift' ? '…' : t('Apply')}</button>
                         </div>
                         <span className="v2-knob-sublabel">{t('Pitch')}</span>
                       </div>
@@ -5960,10 +5986,12 @@ export default function ArrangementView(props: Props) {
                         step={0.5}
                         defaultValue={0}
                         bipolar
+                        disabled={clipLocked}
                         value={formantShiftDraft}
                         label=""
                         ariaLabel={t('Formant shift semitones')}
                         onChange={value => {
+                          if (trackFrozen) return
                           setFormantShiftDraft(value)
                           if (formantShiftInputRef.current) formantShiftInputRef.current.value = String(value)
                         }}
@@ -5975,19 +6003,21 @@ export default function ArrangementView(props: Props) {
                             ref={formantShiftInputRef}
                             type="text"
                             inputMode="decimal"
+                            disabled={clipLocked}
                             defaultValue="0"
                             onChange={event => {
+                              if (trackFrozen) return
                               const trimmed = event.target.value.trim()
                               if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.') return
                               const v = Number(trimmed)
                               if (Number.isFinite(v)) setFormantShiftDraft(Math.max(-12, Math.min(12, v)))
                             }}
                             onKeyDown={event => {
-                              if (!isImeComposing(event) && event.key === 'Enter' && !busy) formantShiftFromInput(target)
+                              if (!isImeComposing(event) && event.key === 'Enter' && !clipLocked) formantShiftFromInput(target)
                             }}
                           />
                           <span className="audio-knob-unit">st</span>
-                          <button type="button" className="v2-audio-micro-apply" disabled={busy} onClick={() => formantShiftFromInput(target)}>{clipProcessing === 'formant_shift' ? '…' : t('Apply')}</button>
+                          <button type="button" className="v2-audio-micro-apply" disabled={clipLocked} onClick={() => formantShiftFromInput(target)}>{clipProcessing === 'formant_shift' ? '…' : t('Apply')}</button>
                         </div>
                         <span className="v2-knob-sublabel">{t('Formant')}</span>
                       </div>
@@ -5997,8 +6027,8 @@ export default function ArrangementView(props: Props) {
 
                 <div className="v2-audio-card v2-audio-actions-card">
                   <div className="audio-sidebar-actions">
-                    <button type="button" disabled={busy} onClick={() => { void processClip(target, 'normalize') }}>{clipProcessing === 'normalize' ? t('Normalizing…') : t('Normalize -3dB')}</button>
-                    <button type="button" disabled={busy} onClick={() => { void processClip(target, 'reverse') }}>{clipProcessing === 'reverse' ? t('Reversing…') : t('Reverse')}</button>
+                    <button type="button" disabled={clipLocked} onClick={() => { void processClip(target, 'normalize') }}>{clipProcessing === 'normalize' ? t('Normalizing…') : t('Normalize -3dB')}</button>
+                    <button type="button" disabled={clipLocked} onClick={() => { void processClip(target, 'reverse') }}>{clipProcessing === 'reverse' ? t('Reversing…') : t('Reverse')}</button>
                   </div>
                 </div>
 
@@ -6007,7 +6037,7 @@ export default function ArrangementView(props: Props) {
                     <span className="v2-audio-card-label">{t('Warp')}</span>
                     <SegmentedControl
                       ariaLabel={t('Warp toggle')}
-                      disabled={busy}
+                      disabled={clipLocked}
                       value={clip.warp_active ? 'on' : 'off'}
                       options={[
                         { value: 'off', label: t('Off') },
@@ -6024,6 +6054,7 @@ export default function ArrangementView(props: Props) {
                     <span className="v2-audio-field-label">{t('Mode')}</span>
                     <DawSelect
                       compact
+                      disabled={clipLocked}
                       selectClassName="clip-warp-mode-select"
                       ariaLabel={t('Warp mode')}
                       value={clip.warp_mode || 'crisp'}
@@ -6036,11 +6067,11 @@ export default function ArrangementView(props: Props) {
                     />
                   </div>
                   <div className="v2-audio-warp-btns">
-                    <button type="button" className="v2-audio-sync-btn" disabled={busy || !(clip.downbeat_times || []).length} onClick={() => {
+                    <button type="button" className="v2-audio-sync-btn" disabled={clipLocked || !(clip.downbeat_times || []).length} onClick={() => {
                       const custom = (clip.warp_markers || []).some(item => Math.abs(item.source_seconds - item.target_seconds) > 0.0005)
                       if (!custom || window.confirm(t('Sync to Project overwrites existing warp marker positions. Continue?'))) void applyWarp(target, { sync_project: true }, 'warp_sync')
                     }}>{clipProcessing === 'warp_sync' ? t('Syncing…') : t('Sync to Project')}</button>
-                    <button type="button" className="v2-audio-reset-btn" disabled={busy || !(clip.warp_markers || []).length} onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset') }}>{clipProcessing === 'warp_reset' ? '…' : t('Reset')}</button>
+                    <button type="button" className="v2-audio-reset-btn" disabled={clipLocked || !(clip.warp_markers || []).length} onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset') }}>{clipProcessing === 'warp_reset' ? '…' : t('Reset')}</button>
                   </div>
                 </div>
 
@@ -6066,8 +6097,8 @@ export default function ArrangementView(props: Props) {
                   {audioRulerTicks.map(tick => (
                     <span key={tick.label} className={`v2-audio-ruler-tick ${tick.isBar ? 'bar' : ''}`} style={{ left: `${tick.xPct}%` }}>{tick.label}</span>
                   ))}
-                  {trimStartX >= -1 && trimStartX <= 101 ? <i className="clip-trim-flag clip-trim-start" title={t('Drag to trim or re-extend clip start')} style={{ left: `${Math.max(0, Math.min(100, trimStartX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'start', editorTotalSeconds)} /> : null}
-                  {trimEndX >= -1 && trimEndX <= 101 ? <i className="clip-trim-flag clip-trim-end" title={t('Drag to trim or re-extend clip end')} style={{ left: `${Math.max(0, Math.min(100, trimEndX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'end', editorTotalSeconds)} /> : null}
+                  {!trackFrozen && trimStartX >= -1 && trimStartX <= 101 ? <i className="clip-trim-flag clip-trim-start" title={t('Drag to trim or re-extend clip start')} style={{ left: `${Math.max(0, Math.min(100, trimStartX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'start', editorTotalSeconds)} /> : null}
+                  {!trackFrozen && trimEndX >= -1 && trimEndX <= 101 ? <i className="clip-trim-flag clip-trim-end" title={t('Drag to trim or re-extend clip end')} style={{ left: `${Math.max(0, Math.min(100, trimEndX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'end', editorTotalSeconds)} /> : null}
                 </div>
                 <div className="audio-clip-waveform v2-audio-waveform" title={t('Full source waveform with the audible trim range; double-click to add a warp marker; middle-drag to pan')} onDoubleClick={event => addWarpMarkerAt(event, target, clip, visibleSeconds, editorTotalSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, editorTotalSeconds)} onPointerDown={event => beginClipEditorMiddlePan(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}>
                   {trimStartX > 0 ? <div className="clip-editor-outside-trim clip-editor-outside-left" style={{ width: `${Math.min(100, trimStartX)}%` }} /> : null}
@@ -6111,7 +6142,7 @@ export default function ArrangementView(props: Props) {
                   })}
                   {suggestedWarpBeats.map((beat, index) => {
                     const x = xForEditorTime(warpTargetToEditorTime(clip, beat.target))
-                    return x >= 0 && x <= 100 ? <button type="button" key={`suggest-${index}`} className="warp-beat-suggestion" title={t('Insert warp marker at analyzed beat {time}s', { time: beat.source.toFixed(3) })} style={{ left: `${x}%` }} onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); addSuggestedWarpMarker(target, clip, visibleSeconds, beat.source) }} /> : null
+                    return x >= 0 && x <= 100 ? <button type="button" key={`suggest-${index}`} className="warp-beat-suggestion" disabled={clipLocked} title={t('Insert warp marker at analyzed beat {time}s', { time: beat.source.toFixed(3) })} style={{ left: `${x}%` }} onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); addSuggestedWarpMarker(target, clip, visibleSeconds, beat.source) }} /> : null
                   })}
                   {clip.warp_active && activeWarpMarkers.map(marker => {
                     const markerIndexForDisplay = activeWarpMarkers.findIndex(item => item.id === marker.id)
@@ -6130,11 +6161,11 @@ export default function ArrangementView(props: Props) {
                   <b style={{ left: `${trimEndX - Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%`, width: `${Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
                 </div>
                 <div className="v2-audio-bottom-pills">
-                  <button type="button" className="v2-audio-analyze-btn" disabled={busy} onClick={() => { void processClip(target, 'analyze_tempo') }}>{clipProcessing === 'analyze_tempo' ? t('Analyzing…') : t('Analyze Tempo')}</button>
+                  <button type="button" className="v2-audio-analyze-btn" disabled={clipLocked} onClick={() => { void processClip(target, 'analyze_tempo') }}>{clipProcessing === 'analyze_tempo' ? t('Analyzing…') : t('Analyze Tempo')}</button>
                 </div>
               </div>
             </div>
-            {clipEditorMenu && clipEditorMenu.clipId === clip.id && clipEditorMenu.trackId === track.id ? <div ref={clipEditorMenuRef} className="warp-context-menu" style={{ left: clipEditorMenu.x, top: clipEditorMenu.y }} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
+            {!trackFrozen && clipEditorMenu && clipEditorMenu.clipId === clip.id && clipEditorMenu.trackId === track.id ? <div ref={clipEditorMenuRef} className="warp-context-menu" style={{ left: clipEditorMenu.x, top: clipEditorMenu.y }} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
               <button type="button" onClick={() => { insertWarpMarker(target, clip, visibleSeconds, clipEditorMenu.targetSeconds); setClipEditorMenu(null) }}>{t('Insert warp marker')}</button>
               {clipEditorMenu.markerId && (() => {
                 const markerIndex = activeWarpMarkers.findIndex(item => item.id === clipEditorMenu.markerId)

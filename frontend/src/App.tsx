@@ -1531,6 +1531,11 @@ export default function App() {
   const virtualKeysDownRef = useRef<Map<string, number>>(new Map())
   const projectRef = useRef<Project | null>(null)
   const transactionBase = useRef<Project | null>(null)
+  const transactionLocalMutationRef = useRef(false)
+  const clearTransactionState = () => {
+    transactionBase.current = null
+    transactionLocalMutationRef.current = false
+  }
   const undoAncestry = useRef<string[]>([])
   const localRenderJobIds = useRef<Set<string>>(new Set())
   const undoIntegratedRenderClips = useRef<Set<string>>(new Set())
@@ -1722,6 +1727,11 @@ export default function App() {
           }
         }
         pendingSseProjectRef.current = null
+        toSave.updated_at = Math.max(
+          Number(toSave.updated_at || 0),
+          Date.now() / 1000,
+          serverUpdatedAtRef.current + 0.001,
+        )
         const savedProject = await api.saveProject(toSave)
         if (!isSameActiveProject()) return { savedProject, seqAtExec }
         recordServerSnapshot(savedProject)
@@ -1736,7 +1746,7 @@ export default function App() {
           let syncSource = activeAfterSave
           let mergedRemoteDuringSave = false
           if (remoteMerged && localDirtySeqRef.current !== seqAtExec) {
-            const postMerge = mergeCrossWindowProjects(preMergeLocal, activeAfterSave, savedProject)
+            const postMerge = mergeCrossWindowProjects(preMergeLocal, activeAfterSave, toSave)
             if (postMerge.conflicts.length > 0) {
               const conflict = { projectId: savedProject.id, incoming: savedProject, conflicts: postMerge.conflicts }
               crossWindowConflictRef.current = conflict
@@ -1746,16 +1756,18 @@ export default function App() {
             syncSource = postMerge.merged
             mergedRemoteDuringSave = true
           }
-          const synced = syncServerNormalizedProjectMetadata(syncSource, savedProject, {
-            allowStructuralBoundsSync: localDirtySeqRef.current === seqAtExec,
-          })
-          if (synced.changed) {
-            setProjectRef(synced.next)
+          if (localDirtySeqRef.current === seqAtExec) {
+            const synced = syncServerNormalizedProjectMetadata(syncSource, savedProject, {
+              allowStructuralBoundsSync: true,
+            })
+            if (synced.changed) {
+              setProjectRef(synced.next)
+            } else {
+              activeAfterSave.updated_at = savedProject.updated_at
+            }
           } else if (mergedRemoteDuringSave) {
-            syncSource.updated_at = savedProject.updated_at
+            syncSource.updated_at = Math.max(Number(syncSource.updated_at || 0), Number(savedProject.updated_at || 0))
             setProjectRef(syncSource)
-          } else if (localDirtySeqRef.current === seqAtExec) {
-            activeAfterSave.updated_at = savedProject.updated_at
           }
         }
         return { savedProject, seqAtExec }
@@ -2033,7 +2045,11 @@ export default function App() {
   const reconcileIncomingSseProject = useCallback((incoming: Project) => {
     if (!projectRef.current || incoming.id !== projectRef.current.id) return
     if (Number(incoming.updated_at || 0) <= serverUpdatedAtRef.current + 1e-6) return
-    if (inFlightSaveRef.current || api.hasInFlightLocalProjectMutation()) {
+    if (
+      inFlightSaveRef.current
+      || api.hasInFlightLocalProjectMutation()
+      || (transactionBase.current !== null && transactionLocalMutationRef.current)
+    ) {
       pendingSseProjectRef.current = incoming
       return
     }
@@ -2100,7 +2116,11 @@ export default function App() {
 
   useEffect(() => {
     return api.subscribeLocalProjectMutation(event => {
-      if (event.phase !== 'end' || inFlightSaveRef.current) return
+      if (transactionBase.current !== null && !event.isSaveProject) {
+        transactionLocalMutationRef.current = true
+      }
+      if (event.phase !== 'end') return
+      if (inFlightSaveRef.current) return
       const serverProject = event.project
       if (
         serverProject
@@ -2111,7 +2131,10 @@ export default function App() {
       ) {
         recordServerSnapshot(serverProject)
       }
-      if (!api.hasInFlightLocalProjectMutation()) {
+      if (
+        !api.hasInFlightLocalProjectMutation()
+        && !(transactionBase.current !== null && transactionLocalMutationRef.current)
+      ) {
         const deferred = pendingSseProjectRef.current
         pendingSseProjectRef.current = null
         if (deferred && projectRef.current && deferred.id === projectRef.current.id && Number(deferred.updated_at || 0) > serverUpdatedAtRef.current + 1e-6) {
@@ -2163,7 +2186,7 @@ export default function App() {
             stopPlaybackForProjectSwitch()
             void (async () => {
               if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-              transactionBase.current = null
+              clearTransactionState()
               const list = await api.listProjects()
               const loadable = list.filter(item => !item.corrupt && item.openable !== false)
               const next = loadable.length ? await api.getProject(loadable[0].id) : await api.createProject('Untitled BDF Studio Project')
@@ -2589,22 +2612,35 @@ export default function App() {
 
   const beginTransaction = useCallback(() => {
     transactionBase.current = projectRef.current ? clone(projectRef.current) : null
+    transactionLocalMutationRef.current = false
   }, [])
 
   const endTransaction = useCallback(() => {
     const base = transactionBase.current
     const current = projectRef.current
-    transactionBase.current = null
-    if (!base || !current || base.id !== current.id) return
-    if (undoTransactionSignature(base) !== undoTransactionSignature(current)) {
-      lastDirectEdit.current = { key: '', time: 0 }
-      setPast(items => [...items.slice(-80), base])
-      setFuture([])
-      rememberUndoSignature(current)
-      localDirtySeqRef.current += 1
-      scheduleSave(current)
+    clearTransactionState()
+    if (base && current && base.id === current.id) {
+      if (undoTransactionSignature(base) !== undoTransactionSignature(current)) {
+        lastDirectEdit.current = { key: '', time: 0 }
+        setPast(items => [...items.slice(-80), base])
+        setFuture([])
+        rememberUndoSignature(current)
+        localDirtySeqRef.current += 1
+        scheduleSave(current)
+      }
     }
-  }, [scheduleSave, rememberUndoSignature])
+    const deferred = pendingSseProjectRef.current
+    pendingSseProjectRef.current = null
+    if (deferred && current && deferred.id === current.id && Number(deferred.updated_at || 0) > serverUpdatedAtRef.current + 1e-6) {
+      if (undoSemanticSignature(deferred) === undoSemanticSignature(current)) {
+        recordServerSnapshot(deferred)
+      } else if (!inFlightSaveRef.current && !api.hasInFlightLocalProjectMutation()) {
+        queueMicrotask(() => reconcileSseProjectRef.current(deferred))
+      } else {
+        pendingSseProjectRef.current = deferred
+      }
+    }
+  }, [scheduleSave, rememberUndoSignature, recordServerSnapshot])
 
   const reconcileMidiSelection = useCallback((target: Project) => {
     if (!selectedMidiClipId) return
@@ -2700,7 +2736,7 @@ export default function App() {
       if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return
       stopPlaybackForProjectSwitch()
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-      transactionBase.current = null
+      clearTransactionState()
       const epoch = ++activeProjectEpochRef.current
       saveVersion.current += 1
       setPlayheadTicks(0)
@@ -2726,7 +2762,7 @@ export default function App() {
       if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return null
       stopPlaybackForProjectSwitch()
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-      transactionBase.current = null
+      clearTransactionState()
       const epoch = ++activeProjectEpochRef.current
       saveVersion.current += 1
       const next = await loader()
@@ -2821,7 +2857,7 @@ export default function App() {
       if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return
       stopPlaybackForProjectSwitch()
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-      transactionBase.current = null
+      clearTransactionState()
       const epoch = ++activeProjectEpochRef.current
       saveVersion.current += 1
       const next = await api.duplicateProject(sourceId)
@@ -2848,7 +2884,7 @@ export default function App() {
       if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return
       stopPlaybackForProjectSwitch()
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-      transactionBase.current = null
+      clearTransactionState()
       const epoch = ++activeProjectEpochRef.current
       saveVersion.current += 1
       const next = await api.instantiateTemplate(templateId)
@@ -2882,7 +2918,7 @@ export default function App() {
       if (deletingActive) {
         stopPlaybackForProjectSwitch()
         if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-        transactionBase.current = null
+        clearTransactionState()
         epoch = ++activeProjectEpochRef.current
         saveVersion.current += 1
         locallyDeletingProjectId.current = targetId
@@ -2895,7 +2931,7 @@ export default function App() {
       }
       if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-      transactionBase.current = null
+      clearTransactionState()
       let next: Project
       const loadable = list.filter(item => !item.corrupt && item.openable !== false)
       if (loadable.length) next = await api.getProject(loadable[0].id)
@@ -3168,14 +3204,19 @@ export default function App() {
     : undefined
 
   type ClipEditorCandidate = { kind: 'audio' | 'midi' | 'vocal'; track: Track; clip: any; clipId: string; trackIndex: number; clipIndex: number }
+  const frozenAudioClipId = (track: Track) => (
+    project && frozenTrackIsFresh(project, track) ? track.frozen?.audio_clip_id : undefined
+  )
   const resolveClipEditorCandidate = (kind: 'audio' | 'midi' | 'vocal', trackId: string, clipId: string): ClipEditorCandidate | undefined => {
     const trackIndex = project?.tracks.findIndex(item => item.id === trackId) ?? -1
     const track = trackIndex >= 0 ? project?.tracks[trackIndex] : undefined
     if (!track) return undefined
     if (kind === 'audio') {
-      if (track.type !== 'audio' && track.type !== 'accompaniment') return undefined
-      const clipIndex = track.clips.findIndex(item => item.id === clipId)
-      const clip = track.clips[clipIndex]
+      const isAudioTrack = track.type === 'audio' || track.type === 'accompaniment'
+      const isFreshFrozenClip = Boolean(frozenAudioClipId(track) && frozenAudioClipId(track) === clipId)
+      if (!isAudioTrack && !isFreshFrozenClip) return undefined
+      const clipIndex = (track.clips || []).findIndex(item => item.id === clipId)
+      const clip = clipIndex >= 0 ? (track.clips || [])[clipIndex] : undefined
       return clip ? { kind, track, clip, clipId: clip.id, trackIndex, clipIndex } : undefined
     }
     if (kind === 'midi') {
@@ -3198,9 +3239,14 @@ export default function App() {
   const clipEditorCandidates: ClipEditorCandidate[] = []
   ;(project?.tracks || []).forEach((track, trackIndex) => {
     const hit = (start: number, duration: number) => clipEditorAnchorTicks >= start && clipEditorAnchorTicks < start + duration
-    if (track.type === 'audio' || track.type === 'accompaniment') {
+    const isAudioTrack = track.type === 'audio' || track.type === 'accompaniment'
+    const freshFrozenClipId = frozenAudioClipId(track)
+    if (isAudioTrack || freshFrozenClipId) {
       ;(track.clips || []).forEach((clip, clipIndex) => {
-        if (hit(clip.start_ticks, clip.duration_ticks || 0)) clipEditorCandidates.push({ kind: 'audio', track, clip, clipId: clip.id, trackIndex, clipIndex })
+        const eligibleAudio = isAudioTrack || clip.id === freshFrozenClipId
+        if (eligibleAudio && hit(clip.start_ticks, clip.duration_ticks || 0)) {
+          clipEditorCandidates.push({ kind: 'audio', track, clip, clipId: clip.id, trackIndex, clipIndex })
+        }
       })
     } else if (track.type === 'midi' || track.type === 'ai_instrument') {
       ;(track.midi_clips || []).forEach((clip, clipIndex) => {
@@ -5714,7 +5760,7 @@ export default function App() {
       if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return
       stopPlaybackForProjectSwitch()
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-      transactionBase.current = null
+      clearTransactionState()
       const epoch = ++activeProjectEpochRef.current
       saveVersion.current += 1
       const imported = isDesktopLocalImport(file)
@@ -5746,7 +5792,7 @@ export default function App() {
       if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return
       stopPlaybackForProjectSwitch()
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-      transactionBase.current = null
+      clearTransactionState()
       const epoch = ++activeProjectEpochRef.current
       saveVersion.current += 1
       const imported = await loader()
@@ -6562,7 +6608,7 @@ export default function App() {
             onClick={() => {
               const incoming = crossWindowConflict.incoming
               if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-              transactionBase.current = null
+              clearTransactionState()
               saveVersion.current += 1
               rememberUndoSignature(incoming)
               setProjectRef(incoming)
