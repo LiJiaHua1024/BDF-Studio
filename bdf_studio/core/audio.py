@@ -171,10 +171,10 @@ def read_audio(path: Path) -> tuple[np.ndarray, int]:
             raise ValueError(f"unsupported or invalid audio file {path}: {soundfile_error}; {ffmpeg_error}") from ffmpeg_error
 
 
-def write_wav(path: Path, samples: np.ndarray, sample_rate: int, normalize: bool = True) -> None:
+def write_wav(path: Path, samples: np.ndarray, sample_rate: int, normalize: bool = True, subtype: str = "PCM_24") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     data = normalize_loudness(samples, sample_rate) if normalize else samples
-    sf.write(str(path), data, sample_rate, subtype="PCM_24")
+    sf.write(str(path), data, sample_rate, subtype=subtype)
 
 
 def mix_tracks(buffers: Iterable[tuple[np.ndarray, int]], sample_rate: int = 48000) -> np.ndarray:

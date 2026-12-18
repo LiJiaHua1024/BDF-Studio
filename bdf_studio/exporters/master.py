@@ -19,11 +19,11 @@ from bdf_studio.core.audio import (
 )
 from bdf_studio.core.chords import render_chord_track_audio
 from bdf_studio.core.crossfade import apply_automatic_crossfades
-from bdf_studio.core.effects import apply_effect_chain, apply_room_effect
+from bdf_studio.core.effects import apply_effect_chain, apply_little_limiter, apply_room_effect
 from bdf_studio.core.expression import _seconds_to_ticks_array
 from bdf_studio.core.freeze import frozen_track_is_fresh, resolve_media_path
 from bdf_studio.core.midi_clips import control_value_at, midi_crossfade_intervals
-from bdf_studio.core.models import AudioClip, EnvelopePoint, Project, project_master_volume
+from bdf_studio.core.models import AudioClip, EffectInstance, EnvelopePoint, LimiterSettings, Project, project_master_volume
 from bdf_studio.core.platform_utils import (
     atomic_replace,
     default_karaoke_font_family,
@@ -205,7 +205,7 @@ def write_standards_compliant_master(samples: np.ndarray, output_path: Path, sam
             write_wav(candidate, samples, sample_rate, normalize=False)
             atomic_replace(candidate, output_path)
             return output_path
-        write_wav(temporary, samples, sample_rate, normalize=False)
+        write_wav(temporary, samples, sample_rate, normalize=False, subtype="FLOAT")
         linear_measurement = _write_linear_master(temporary, samples, candidate, sample_rate)
         if _measurement_is_compliant(linear_measurement):
             atomic_replace(candidate, output_path)
@@ -932,7 +932,22 @@ def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48
     master_volume = project_master_volume(project)
     if abs(master_volume - 1.0) > 1e-9:
         rendered, rendered_sr = read_audio(output_path)
-        write_wav(output_path, rendered * master_volume, rendered_sr, normalize=False)
+        scaled = rendered * master_volume
+        if master_volume > 1.0:
+            scaled = apply_little_limiter(
+                scaled,
+                rendered_sr,
+                EffectInstance(
+                    type="little_limiter",
+                    little_limiter=LimiterSettings(
+                        gain_db=0.0,
+                        ceiling_db=LOUDNESS_TRUE_PEAK_TARGET_DBTP,
+                        attack_ms=2.0,
+                        release_ms=50.0,
+                    ),
+                ),
+            )
+        write_wav(output_path, scaled, rendered_sr, normalize=False)
     return output_path
 
 
