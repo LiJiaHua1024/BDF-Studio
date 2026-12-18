@@ -831,7 +831,7 @@ function ExternalPluginEffectControls(props: {
   )
 }
 
-function EffectsEditor(props: { project: Project; title: string; ownerKind: 'track' | 'bus' | 'master'; ownerId?: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; onFlushSave?: () => Promise<boolean>; onProjectAdopted?(project: Project, undoBase?: Project): void; roomSection?: ReactNode; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
+function EffectsEditor(props: { project: Project; title: string; ownerKind: 'track' | 'bus' | 'master'; ownerId?: string; locked?: boolean; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; onFlushSave?: () => Promise<boolean>; onProjectAdopted?(project: Project, undoBase?: Project): void; roomSection?: ReactNode; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
   const { locale, t } = useI18n()
   const [focusedEqBands, setFocusedEqBands] = useState<Record<string, EqBandKey>>({})
   const [selectedFxIds, setSelectedFxIds] = useState<string[]>([])
@@ -880,13 +880,19 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
   const blurLibraryFocus = () => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   }
+  const commitEffects = (effects: EffectInstance[]) => {
+    if (props.locked) return
+    props.onChange(effects)
+  }
   const insertLibraryEffect = (kind: BuiltInEffectType) => {
-    props.onChange([...props.effects, effectFactories[kind]()])
+    if (props.locked) return
+    commitEffects([...props.effects, effectFactories[kind]()])
     blurLibraryFocus()
     setLibraryOpen(false)
     api.recordFxRecent(kind).then(setFxLibrary).catch(() => {})
   }
   const insertExternalPlugin = async (plugin: PluginDescriptor) => {
+    if (props.locked) throw new Error(t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: props.title }))
     if (!props.onProjectAdopted) throw new Error(t('Native plugin insertion is available in the main mixer window.'))
     const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
     if (props.onFlushSave) {
@@ -906,11 +912,12 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
     setLibraryOpen(false)
   }
   const applyLibraryChain = (chain: FxChainPreset) => {
+    if (props.locked) return
     const additions = chain.effects.map(effect => ({
       ...(JSON.parse(JSON.stringify(effect)) as EffectInstance),
       id: `fx_${crypto.randomUUID().slice(0, 12)}`,
     }))
-    props.onChange([...props.effects, ...additions])
+    commitEffects([...props.effects, ...additions])
     blurLibraryFocus()
     setLibraryOpen(false)
   }
@@ -940,7 +947,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
   }
 
   const patchEffect = (effectId: string, patch: Partial<EffectInstance>) => {
-    props.onChange(props.effects.map(effect => effect.id === effectId ? { ...effect, ...patch } : effect))
+    commitEffects(props.effects.map(effect => effect.id === effectId ? { ...effect, ...patch } : effect))
   }
   const patchBand = (effect: EffectInstance, band: 'low' | 'mid' | 'high', key: 'frequency_hz' | 'gain_db' | 'q', value: number) => {
     if (!effect.eq3) return
@@ -1011,54 +1018,59 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
     effectChainClipboard = JSON.parse(JSON.stringify(orderedSelectedEffects()))
   }
   const pasteClipboard = () => {
-    if (!effectChainClipboard.length) return
+    if (props.locked || !effectChainClipboard.length) return
     const clones = cloneWithFreshIds(effectChainClipboard)
     const selected = new Set(selectedFxIds)
     const lastSelectedIndex = Math.max(...props.effects.map((effect, index) => selected.has(effect.id) ? index : -1), -1)
     const next = [...props.effects]
     next.splice(lastSelectedIndex >= 0 ? lastSelectedIndex + 1 : next.length, 0, ...clones)
-    props.onChange(next)
+    commitEffects(next)
     setSelectedFxIds(clones.map(effect => effect.id))
     setSelectionAnchorId(clones[0]?.id || null)
   }
   const mutateSelection = (mutator: (effect: EffectInstance) => EffectInstance) => {
+    if (props.locked) return
     const selected = new Set(selectedFxIds)
-    props.onChange(props.effects.map(effect => selected.has(effect.id) ? mutator({ ...effect }) : effect))
+    commitEffects(props.effects.map(effect => selected.has(effect.id) ? mutator({ ...effect }) : effect))
   }
   const deleteSelection = () => {
+    if (props.locked) return
     const selected = new Set(selectedFxIds)
-    props.onChange(props.effects.filter(effect => !selected.has(effect.id)))
+    commitEffects(props.effects.filter(effect => !selected.has(effect.id)))
     setSelectedFxIds([])
     setSelectionAnchorId(null)
   }
   const moveTo = (fromIndex: number, rawInsertIndex: number) => {
-    if (fromIndex < 0) return
+    if (props.locked || fromIndex < 0) return
     const next = [...props.effects]
     const [item] = next.splice(fromIndex, 1)
     const insertIndex = rawInsertIndex > fromIndex ? rawInsertIndex - 1 : rawInsertIndex
     next.splice(Math.max(0, Math.min(next.length, insertIndex)), 0, item)
-    props.onChange(next)
+    commitEffects(next)
   }
   const move = (index: number, delta: number) => {
+    if (props.locked) return
     const target = index + delta
     if (target < 0 || target >= props.effects.length) return
     const next = [...props.effects]
     const [item] = next.splice(index, 1)
     next.splice(target, 0, item)
-    props.onChange(next)
+    commitEffects(next)
   }
   const eqEffect = props.effects.find(item => item.type === 'eq3' && item.eq3)
   const verbEffect = props.effects.find(item => item.type === 'little_reverb' && item.little_reverb)
   const upsertEqGain = (band: EqBandKey, value: number) => {
+    if (props.locked) return
     if (eqEffect && eqEffect.eq3) {
       patchBand(eqEffect, band, 'gain_db', value)
       return
     }
     const created = defaultEq3()
     created.eq3![band].gain_db = value
-    props.onChange([...props.effects, created])
+    commitEffects([...props.effects, created])
   }
   const upsertReverb = (key: 'preset' | 'wet_percent', value: string | number) => {
+    if (props.locked) return
     if (verbEffect && verbEffect.little_reverb) {
       patchReverb(verbEffect, key, value)
       return
@@ -1066,7 +1078,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
     const created = defaultReverb()
     if (key === 'preset') created.little_reverb!.preset = value as EffectInstance['little_reverb'] extends infer R ? R extends { preset: infer P } ? P : never : never
     else created.little_reverb!.wet_percent = Number(value)
-    props.onChange([...props.effects, created])
+    commitEffects([...props.effects, created])
   }
   const basicEffectsActive = Boolean(
     (eqEffect && eqEffect.active && !eqEffect.bypassed) ||
@@ -1082,15 +1094,22 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
           <ChevronLeft size={14} aria-hidden="true" />
         </button>
       </div>
+      {props.locked && (
+        <div className="fx-locked-notice" role="status">
+          {t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: props.title })}
+        </div>
+      )}
+      <div className={props.locked ? 'fx-editor-body is-locked' : 'fx-editor-body'} aria-disabled={props.locked || undefined}>
       <section className="fx-basic-card" aria-label={t('Basic Effects')}>
         <div className="fx-basic-card-head">
           <button
             type="button"
             className={`fx-card-power ${basicEffectsActive ? 'active' : ''}`}
             title={t('Toggle Basic Effects')}
+            disabled={Boolean(props.locked)}
             onClick={() => {
               const nextActive = !basicEffectsActive
-              props.onChange(props.effects.map(item => (item.type === 'eq3' || item.type === 'little_reverb') ? { ...item, active: nextActive } : item))
+              commitEffects(props.effects.map(item => (item.type === 'eq3' || item.type === 'little_reverb') ? { ...item, active: nextActive } : item))
             }}
           >
             <Power size={12} aria-hidden="true" />
@@ -1102,9 +1121,10 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
             type="button"
             className={`fx-basic-badge ${eqEffect?.active ? 'active' : ''}`}
             title={eqEffect ? t('Toggle EQ 3') : t('Add EQ 3')}
+            disabled={Boolean(props.locked)}
             onClick={() => {
               if (eqEffect) patchEffect(eqEffect.id, { active: !eqEffect.active })
-              else props.onChange([...props.effects, defaultEq3()])
+              else commitEffects([...props.effects, defaultEq3()])
             }}
           >
             <span>EQ3</span>
@@ -1133,9 +1153,10 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
             type="button"
             className={`fx-basic-badge ${verbEffect?.active ? 'active' : ''}`}
             title={verbEffect ? t('Toggle Reverb') : t('Add Studio Reverb')}
+            disabled={Boolean(props.locked)}
             onClick={() => {
               if (verbEffect) patchEffect(verbEffect.id, { active: !verbEffect.active })
-              else props.onChange([...props.effects, defaultReverb()])
+              else commitEffects([...props.effects, defaultReverb()])
             }}
           >
             <span>VERB</span>
@@ -1144,6 +1165,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
             <button
               type="button"
               aria-label={t('previous basic reverb preset')}
+              disabled={Boolean(props.locked)}
               onClick={() => {
                 const current = verbEffect?.little_reverb?.preset || 'room'
                 const idx = reverbPresets.indexOf(current)
@@ -1156,6 +1178,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
             <button
               type="button"
               aria-label={t('next basic reverb preset')}
+              disabled={Boolean(props.locked)}
               onClick={() => {
                 const current = verbEffect?.little_reverb?.preset || 'room'
                 const idx = reverbPresets.indexOf(current)
@@ -1179,19 +1202,19 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
           />
         </div>
         <div className="fx-quick-tiles">
-          <button type="button" className="fx-quick-tile" title={t('Insert Vocal EQ')} onClick={() => props.onChange([...props.effects, effectFactories.vocal_eq()])}>
+          <button type="button" className="fx-quick-tile" disabled={Boolean(props.locked)} title={t('Insert Vocal EQ')} onClick={() => commitEffects([...props.effects, effectFactories.vocal_eq()])}>
             <span className="fx-tile-code">VEQ</span>
             <span className="fx-tile-plus">+</span>
           </button>
-          <button type="button" className="fx-quick-tile" title={t('Insert Vocal Comp')} onClick={() => props.onChange([...props.effects, effectFactories.little_compressor()])}>
+          <button type="button" className="fx-quick-tile" disabled={Boolean(props.locked)} title={t('Insert Vocal Comp')} onClick={() => commitEffects([...props.effects, effectFactories.little_compressor()])}>
             <span className="fx-tile-code">COMP</span>
             <span className="fx-tile-plus">+</span>
           </button>
-          <button type="button" className="fx-quick-tile" title={t('Insert De-Esser')} onClick={() => props.onChange([...props.effects, effectFactories.little_deesser()])}>
+          <button type="button" className="fx-quick-tile" disabled={Boolean(props.locked)} title={t('Insert De-Esser')} onClick={() => commitEffects([...props.effects, effectFactories.little_deesser()])}>
             <span className="fx-tile-code">DEES</span>
             <span className="fx-tile-plus">+</span>
           </button>
-          <button type="button" className="fx-quick-tile" title={t('Insert Limiter')} onClick={() => props.onChange([...props.effects, effectFactories.little_limiter()])}>
+          <button type="button" className="fx-quick-tile" disabled={Boolean(props.locked)} title={t('Insert Limiter')} onClick={() => commitEffects([...props.effects, effectFactories.little_limiter()])}>
             <span className="fx-tile-code">LIM</span>
             <span className="fx-tile-plus">+</span>
           </button>
@@ -1200,13 +1223,13 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
       <div
         className="mixer-fx-chain"
         onDragOver={event => {
-          if (dragEffectId.current && event.target === event.currentTarget) {
+          if (!props.locked && dragEffectId.current && event.target === event.currentTarget) {
             event.preventDefault()
             setDropIndex(props.effects.length)
           }
         }}
         onDrop={event => {
-          if (dragEffectId.current && event.target === event.currentTarget) {
+          if (!props.locked && dragEffectId.current && event.target === event.currentTarget) {
             event.preventDefault()
             const fromIndex = props.effects.findIndex(item => item.id === dragEffectId.current)
             moveTo(fromIndex, props.effects.length)
@@ -1224,6 +1247,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
               onContextMenu={event => {
                 event.preventDefault()
                 event.stopPropagation()
+                if (props.locked) return
                 if (!selectedFxIds.includes(effect.id)) {
                   setSelectedFxIds([effect.id])
                   setSelectionAnchorId(effect.id)
@@ -1231,12 +1255,13 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
                 setChipMenu({ x: event.clientX, y: event.clientY, effectId: effect.id })
               }}
               onDragOver={event => {
-                if (!dragEffectId.current) return
+                if (props.locked || !dragEffectId.current) return
                 event.preventDefault()
                 const rect = event.currentTarget.getBoundingClientRect()
                 setDropIndex(event.clientY < rect.top + rect.height / 2 ? index : index + 1)
               }}
               onDrop={event => {
+                if (props.locked) return
                 event.preventDefault()
                 const fromIndex = props.effects.findIndex(item => item.id === dragEffectId.current)
                 if (dropIndex !== null) moveTo(fromIndex, dropIndex)
@@ -1246,8 +1271,12 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
             >
             <div
               className="fx-chip-head"
-              draggable
+              draggable={!props.locked}
               onDragStart={event => {
+                if (props.locked) {
+                  event.preventDefault()
+                  return
+                }
                 dragEffectId.current = effect.id
                 event.dataTransfer.effectAllowed = 'move'
                 event.dataTransfer.setData('text/plain', effect.id)
@@ -1257,6 +1286,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
               <button
                 type="button"
                 className="fx-power"
+                disabled={Boolean(props.locked)}
                 title={effect.active ? t('Deactivate — removes the effect from the signal path') : t('Activate effect')}
                 onClick={event => { event.stopPropagation(); patchEffect(effect.id, { active: !effect.active }) }}
               >
@@ -1271,14 +1301,14 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
                 {collapsedFx[effect.id] ? <ChevronRight size={11} aria-hidden="true" /> : <ChevronDown size={11} aria-hidden="true" />}
               </button>
               <span className="fx-name">{effect.type === 'external_plugin' ? (effect.external_plugin?.name || t('Native Plugin')) : t(effect.type === 'little_compressor' ? 'Vocal Comp' : effect.type === 'little_reverb' ? 'Studio Reverb' : effect.type === 'little_deesser' ? 'De-Esser' : effect.type === 'vocal_eq' ? 'Vocal EQ' : effect.type === 'little_limiter' ? 'Master Limiter' : 'EQ 3')}</span>
-              <button type="button" className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} title={t('Bypass — keep settings but skip processing')} onClick={event => { event.stopPropagation(); patchEffect(effect.id, { bypassed: !effect.bypassed }) }}>{t('Byp')}</button>
-              <button type="button" className="fx-mini" disabled={index === 0} title={t('Move earlier in series')} onClick={event => { event.stopPropagation(); move(index, -1) }}>
+              <button type="button" className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} disabled={Boolean(props.locked)} title={t('Bypass — keep settings but skip processing')} onClick={event => { event.stopPropagation(); patchEffect(effect.id, { bypassed: !effect.bypassed }) }}>{t('Byp')}</button>
+              <button type="button" className="fx-mini" disabled={Boolean(props.locked) || index === 0} title={t('Move earlier in series')} onClick={event => { event.stopPropagation(); move(index, -1) }}>
                 <ArrowUp size={10} aria-hidden="true" />
               </button>
-              <button type="button" className="fx-mini" disabled={index === props.effects.length - 1} title={t('Move later in series')} onClick={event => { event.stopPropagation(); move(index, 1) }}>
+              <button type="button" className="fx-mini" disabled={Boolean(props.locked) || index === props.effects.length - 1} title={t('Move later in series')} onClick={event => { event.stopPropagation(); move(index, 1) }}>
                 <ArrowDown size={10} aria-hidden="true" />
               </button>
-              <button type="button" className="fx-mini danger" title={t('Delete effect')} onClick={event => { event.stopPropagation(); props.onChange(props.effects.filter(item => item.id !== effect.id)) }}>
+              <button type="button" className="fx-mini danger" disabled={Boolean(props.locked)} title={t('Delete effect')} onClick={event => { event.stopPropagation(); commitEffects(props.effects.filter(item => item.id !== effect.id)) }}>
                 <X size={10} aria-hidden="true" />
               </button>
             </div>
@@ -1458,10 +1488,11 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
         {!props.effects.length && <div className="fx-empty fx-empty-subtle">{t('No inserts. Audio passes through unchanged.')}</div>}
       </div>
       <div className="fx-add-row">
-        <button className="fx-add insert-library" aria-label={t('Open FX library')} onClick={() => setLibraryOpen(true)}>{t('+ Insert')}</button>
+        <button className="fx-add insert-library" disabled={Boolean(props.locked)} aria-label={t('Open FX library')} onClick={() => { if (!props.locked) setLibraryOpen(true) }}>{t('+ Insert')}</button>
       </div>
       {props.roomSection}
-      {libraryOpen && (
+      </div>
+      {libraryOpen && !props.locked && (
         <FxLibraryModal
           library={fxLibrary}
           error={libraryError}
@@ -2341,6 +2372,7 @@ export default function MixerPanel(props: Props) {
           project={props.project}
           ownerKind={fxTarget.kind}
           ownerId={fxTarget.kind === 'track' ? fxTarget.trackId : fxTarget.kind === 'bus' ? fxTarget.busId : undefined}
+          locked={Boolean(fxTrack?.frozen)}
           title={fxTarget.kind === 'master' ? t('Master') : (fxTrack?.name || fxBus?.name || '')}
           effects={fxEffects}
           onChange={changeFxEffects}

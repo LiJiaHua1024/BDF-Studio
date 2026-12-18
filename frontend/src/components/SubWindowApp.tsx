@@ -414,7 +414,7 @@ export default function SubWindowApp(props: Props) {
     desktopProjectReportChainRef.current = chained.then(() => undefined, () => undefined)
   }, [desktopProjectSyncEnabled, props.kind])
 
-  const loadProjectById = useCallback(async (preferredId?: string | null) => {
+  const loadProjectById = useCallback(async (preferredId?: string | null, options?: { preferExplicit?: boolean }) => {
     const generation = ++projectLoadGenerationRef.current
     const isCurrentLoad = () => generation === projectLoadGenerationRef.current
     const list = await api.listProjects()
@@ -424,8 +424,9 @@ export default function SubWindowApp(props: Props) {
     const rememberedValid = remembered && openableProjects.some(item => item.id === remembered) ? remembered : null
     const preferredValid = preferredId && openableProjects.some(item => item.id === preferredId) ? preferredId : null
     const desktopRestoration = parseSubWindowParams(window.location.search).isDesktop
+    const preferRemembered = desktopRestoration && !options?.preferExplicit
     const targetId =
-      (desktopRestoration ? rememberedValid || preferredValid : preferredValid || rememberedValid) ||
+      (preferRemembered ? rememberedValid || preferredValid : preferredValid || rememberedValid) ||
       openableProjects[0]?.id
     if (targetId) {
       const loaded = await api.getProject(targetId)
@@ -497,7 +498,7 @@ export default function SubWindowApp(props: Props) {
               await flushPendingSaveRef.current().catch(() => false)
             }
             if (projectRef.current?.id !== targetProjectId) {
-              await loadProjectById(targetProjectId)
+              await loadProjectById(targetProjectId, { preferExplicit: true })
             }
           })()
         }

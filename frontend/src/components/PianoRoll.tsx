@@ -424,6 +424,7 @@ export default function PianoRoll(props: Props) {
   latestTimelineRef.current = props.timeline
   const scrollTicksRef = useRef(props.timeline.scrollTicks)
   const interactiveScrollActiveRef = useRef(false)
+  const scrollIdleTimerRef = useRef<number | null>(null)
   const prevPropScrollRef = useRef(props.timeline.scrollTicks)
   if (prevPropScrollRef.current !== props.timeline.scrollTicks) {
     prevPropScrollRef.current = props.timeline.scrollTicks
@@ -1581,6 +1582,10 @@ export default function PianoRoll(props: Props) {
       ctx.restore()
     }
     drawRef.current = draw
+    if (scrollIdleTimerRef.current !== null) {
+      window.clearTimeout(scrollIdleTimerRef.current)
+      scrollIdleTimerRef.current = null
+    }
     interactiveScrollActiveRef.current = false
     draw()
   }, [props.project, props.track, props.voiceProfile, props.timeline.pxPerBeat, props.timeline.gridDivision, props.timeline.gridMode, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, predictedF0, showPhonemeStrip, editorNotes, siblingClipNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, wrapResizeVersion, locale, t])
@@ -1669,11 +1674,28 @@ export default function PianoRoll(props: Props) {
   }, [view.topPitch, view.rowHeight, foldedPitches, scaleFoldActive, props.track?.type, props.voiceProfile, yForPitch, wrapResizeVersion, locale, t])
 
   useEffect(() => {
-    return subscribeTimelineScroll((nextScroll, sourceId) => {
+    const clearScrollIdleTimer = () => {
+      if (scrollIdleTimerRef.current !== null) {
+        window.clearTimeout(scrollIdleTimerRef.current)
+        scrollIdleTimerRef.current = null
+      }
+    }
+    const scheduleScrollIdleRedraw = (active: boolean) => {
+      clearScrollIdleTimer()
+      interactiveScrollActiveRef.current = active
+      if (!active) return
+      scrollIdleTimerRef.current = window.setTimeout(() => {
+        scrollIdleTimerRef.current = null
+        if (!interactiveScrollActiveRef.current) return
+        interactiveScrollActiveRef.current = false
+        drawRef.current()
+      }, 120)
+    }
+    const unsubscribe = subscribeTimelineScroll((nextScroll, sourceId) => {
       if (sourceId && sourceId !== 'piano-roll') return
       scrollTicksRef.current = nextScroll
       latestTimelineRef.current = { ...latestTimelineRef.current, scrollTicks: nextScroll }
-      interactiveScrollActiveRef.current = sourceId === 'piano-roll'
+      scheduleScrollIdleRedraw(sourceId === 'piano-roll')
       drawRef.current()
       const el = playheadOverlayRef.current
       if (el) {
@@ -1682,6 +1704,10 @@ export default function PianoRoll(props: Props) {
         el.style.display = px >= KEY_WIDTH ? '' : 'none'
       }
     })
+    return () => {
+      unsubscribe()
+      clearScrollIdleTimer()
+    }
   }, [])
 
   function pitchAutomationCentsAt(points: { ticks: number; value: number; absolute_pitch?: number | null }[], ticks: number, referencePitch?: number): number {

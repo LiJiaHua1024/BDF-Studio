@@ -970,6 +970,11 @@ export default function ArrangementView(props: Props) {
       if (!arrangementHoverRef.current || !matchesShortcut(event, 'arrangement.consolidate') || !selectedClips.length) return
       event.preventDefault()
       event.stopImmediatePropagation()
+      const frozenSelected = selectedClips.map(item => trackById(item.trackId)).find(track => Boolean(track?.frozen))
+      if (frozenSelected) {
+        setClipToolError(frozenTrackMessage(frozenSelected))
+        return
+      }
       void consolidateClips({ trackId: selectedClips[0].trackId, clipId: selectedClips[0].clipId })
     }
     window.addEventListener('keydown', onKeyDownCapture, true)
@@ -1890,6 +1895,14 @@ export default function ArrangementView(props: Props) {
     return index >= 0 ? props.project.tracks[index] : undefined
   }
 
+  function trackById(trackId: string): Track | undefined {
+    return props.project.tracks.find(item => item.id === trackId)
+  }
+
+  function frozenTrackMessage(track: Track): string {
+    return t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: track.name })
+  }
+
   function hitAudioClipList(track: Track) {
     const frozenActive = frozenTrackIsFresh(props.project, track)
     const cacheId = track.frozen?.audio_clip_id || null
@@ -2397,6 +2410,10 @@ export default function ArrangementView(props: Props) {
     if (track.type === 'midi' || track.type === 'ai_instrument') {
       const midiFade = midiClipFadeAt(track, pos.x, pos.y)
       if (midiFade) {
+        if (track.frozen) {
+          setClipToolError(frozenTrackMessage(track))
+          return
+        }
         selectMidiClipExclusive(track.id, midiFade.clip.id)
         props.beginTransaction()
         dragRef.current = {
@@ -2416,6 +2433,10 @@ export default function ArrangementView(props: Props) {
       }
       const midiEdge = midiClipRightEdgeAt(track, pos.x)
       if (midiEdge) {
+        if (track.frozen) {
+          setClipToolError(frozenTrackMessage(track))
+          return
+        }
         selectMidiClipExclusive(track.id, midiEdge.id)
         props.beginTransaction()
         dragRef.current = { kind: 'midi-resize', trackId: track.id, startX: pos.x, startY: pos.y, clipId: midiEdge.id, originalStart: midiEdge.start_ticks, originalDuration: midiEdge.duration_ticks }
@@ -2424,7 +2445,7 @@ export default function ArrangementView(props: Props) {
       }
       const midiClip = midiClipAt(track, pos.x)
       const midiRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === track.id) * ROW_HEIGHT
-      if (midiClip && pos.y <= midiRowY + 16 && clipInSelectedRange(track.id, 'midi', midiClip.id, pos.x)) {
+      if (midiClip && !track.frozen && pos.y <= midiRowY + 16 && clipInSelectedRange(track.id, 'midi', midiClip.id, pos.x)) {
         beginRangeMove(track, pos, midiClip.id, 'midi')
         canvasRef.current?.setPointerCapture(event.pointerId)
         return
@@ -2439,6 +2460,7 @@ export default function ArrangementView(props: Props) {
       if (midiClip) {
         selectMidiClipExclusive(track.id, midiClip.id)
         setRangeSelection(null)
+        if (track.frozen) return
         props.beginTransaction()
         dragRef.current = { kind: 'midi-clip', trackId: track.id, startX: pos.x, startY: pos.y, clipId: midiClip.id, originalStart: midiClip.start_ticks, originalDuration: midiClip.duration_ticks, originalMidiSourceType: track.type, clipAssignments: { [midiClip.id]: track.id } }
         canvasRef.current?.setPointerCapture(event.pointerId)
@@ -2453,12 +2475,16 @@ export default function ArrangementView(props: Props) {
       const vocalEdge = vocalClipEdgeAt(track, pos.x)
       if (vocalEdge && event.button === 0) {
         selectVocalClipExclusive(track.id, vocalEdge.clip.id)
+        if (track.frozen) {
+          setClipToolError(frozenTrackMessage(track))
+          return
+        }
         props.beginTransaction()
         dragRef.current = { kind: vocalEdge.edge === 'left' ? 'vocal-resize-left' : 'vocal-resize-right', trackId: track.id, startX: pos.x, startY: pos.y, clipId: vocalEdge.clip.id, originalStart: vocalEdge.clip.start_ticks, originalDuration: vocalEdge.clip.duration_ticks }
         canvasRef.current?.setPointerCapture(event.pointerId)
         return
       }
-      if (vocalClip && selectionTouchesThisVocalTrack && pos.y <= vocalRowY + 16 && beginVocalRangeMove(track, pos)) {
+      if (vocalClip && !track.frozen && selectionTouchesThisVocalTrack && pos.y <= vocalRowY + 16 && beginVocalRangeMove(track, pos)) {
         canvasRef.current?.setPointerCapture(event.pointerId)
         return
       }
@@ -2472,6 +2498,7 @@ export default function ArrangementView(props: Props) {
       if (vocalClip) {
         selectVocalClipExclusive(track.id, vocalClip.id)
         setRangeSelection(null)
+        if (track.frozen) return
         props.beginTransaction()
         const noteOriginals: Record<string, number> = {}
         for (const note of track.notes) if (note.clip_id === vocalClip.id) noteOriginals[note.id] = note.start_ticks
@@ -2505,6 +2532,10 @@ export default function ArrangementView(props: Props) {
     }
     const fadeHit = clipFadeAt(track, pos.x, pos.y)
     if (fadeHit) {
+      if (track.frozen) {
+        setClipToolError(frozenTrackMessage(track))
+        return
+      }
       props.beginTransaction()
       dragRef.current = {
         kind: fadeHit.edge === 'in' ? 'fade-in' : 'fade-out',
@@ -2522,6 +2553,10 @@ export default function ArrangementView(props: Props) {
     const edgeHit = clipEdgeAt(track, pos.x)
     if (edgeHit) {
       props.onSelectClip?.(edgeHit.clip)
+      if (track.frozen) {
+        setClipToolError(frozenTrackMessage(track))
+        return
+      }
       props.beginTransaction()
       const dragGeometry = arrangementClipDragGeometry(edgeHit.clip)
       dragRef.current = {
@@ -2544,9 +2579,11 @@ export default function ArrangementView(props: Props) {
     const clip = clipAt(track, pos.x)
     const audioRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === track.id) * ROW_HEIGHT
     if (clip && !event.ctrlKey && !event.metaKey && !event.shiftKey && pos.y <= audioRowY + 16 && clipInSelectedRange(track.id, 'audio', clip.id, pos.x)) {
-      beginRangeMove(track, pos, clip.id, 'audio')
-      canvasRef.current?.setPointerCapture(event.pointerId)
-      return
+      if (!track.frozen) {
+        beginRangeMove(track, pos, clip.id, 'audio')
+        canvasRef.current?.setPointerCapture(event.pointerId)
+        return
+      }
     }
     if (clip && event.button === 0 && pos.y > audioRowY + 16) {
       const additive = event.ctrlKey || event.metaKey
@@ -2570,6 +2607,7 @@ export default function ArrangementView(props: Props) {
       setSelectedClips(nextSelection)
       setRangeSelection(null)
       props.onSelectClip?.(clip)
+      if (track.frozen) return
       const clipOriginals = clipSelectionItems(nextSelection).map(item => ({
         trackId: item.trackId,
         trackIndex: props.project.tracks.findIndex(trackItem => trackItem.id === item.trackId),
@@ -2603,13 +2641,14 @@ export default function ArrangementView(props: Props) {
       ? draggableVocalRangeIds(rangeSelection)
       : []
     const selectionTouchesThisVocalTrack = Boolean(rangeSelection && ticksAtPointer >= rangeSelection.startTicks && ticksAtPointer < rangeSelection.endTicks && scoreExportTrackIds(rangeSelection).includes(track.id))
-    if (group && selectionTouchesThisVocalTrack && pos.y <= vocalRowY + 16) {
+    if (group && !track.frozen && selectionTouchesThisVocalTrack && pos.y <= vocalRowY + 16) {
       if (selectedVocalTrackIds.includes(track.id) && beginVocalRangeMove(track, pos)) {
         canvasRef.current?.setPointerCapture(event.pointerId)
         return
       }
     }
     if (group) {
+      if (track.frozen) return
       props.beginTransaction()
       const noteOriginals: Record<string, number> = {}
       for (const note of track.notes) if (group.noteIds.includes(note.id)) noteOriginals[note.id] = note.start_ticks
@@ -2837,7 +2876,7 @@ export default function ArrangementView(props: Props) {
       if (drag.kind === 'vocal-resize-left' || drag.kind === 'vocal-resize-right') {
         const resizeTrack = project.tracks.find(item => item.id === drag.trackId)
         const clip = (resizeTrack?.vocal_clips || []).find(item => item.id === drag.clipId)
-        if (!clip) return
+        if (!resizeTrack || resizeTrack.frozen || !clip) return
         const snap = Math.max(1, snapGrid)
         if (drag.kind === 'vocal-resize-left') {
           const end = drag.originalStart + drag.originalDuration
@@ -2920,7 +2959,7 @@ export default function ArrangementView(props: Props) {
         return
       }
       const track = project.tracks.find(t => t.id === drag.trackId)
-      if (!track) return
+      if (!track || track.frozen) return
       if (drag.kind === 'midi-clip' || drag.kind === 'midi-resize' || drag.kind === 'midi-fade-in' || drag.kind === 'midi-fade-out') {
         const currentTrackId = drag.clipId ? (drag.clipAssignments?.[drag.clipId] || drag.trackId) : drag.trackId
         const sourceTrack = project.tracks.find(item => item.id === currentTrackId)
@@ -3203,7 +3242,7 @@ export default function ArrangementView(props: Props) {
         return
       }
       const clickDistance = Math.hypot(pos.x - drag.startX, pos.y - drag.startY)
-      if ((drag.kind === 'clip' || drag.kind === 'midi-clip') && clickDistance <= 3 && drag.clipId) {
+      if ((drag.kind === 'clip' || drag.kind === 'midi-clip') && clickDistance <= 3 && drag.clipId && (!drag.clipOriginals || drag.clipOriginals.length <= 1)) {
         selectWholeClipRange(drag.trackId, drag.kind === 'clip' ? 'audio' : 'midi', drag.clipId)
       }
       const assignments = drag.clipAssignments
@@ -3295,11 +3334,16 @@ export default function ArrangementView(props: Props) {
     if (rangeIncludes(menuItem)) { duplicateSelectedRange(); return }
     const item = midiMenuClip(menuItem)
     if (!item) return
+    if (item.track.frozen) {
+      setClipToolError(frozenTrackMessage(item.track))
+      setMenu(null)
+      return
+    }
     let duplicateId = ''
     props.updateProject(project => {
       const track = project.tracks.find(trackItem => trackItem.id === item.track.id)
       const source = track?.midi_clips?.find(clipItem => clipItem.id === item.clip.id)
-      if (!track || !source) return
+      if (!track || track.frozen || !source) return
       const duplicate = freshMidiClip(source, source.start_ticks + source.duration_ticks)
       track.midi_clips.push(duplicate)
       track.midi_clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
@@ -3313,9 +3357,14 @@ export default function ArrangementView(props: Props) {
     if (rangeIncludes(menuItem)) { deleteSelectedRange(); return }
     const item = midiMenuClip(menuItem)
     if (!item) return
+    if (item.track.frozen) {
+      setClipToolError(frozenTrackMessage(item.track))
+      setMenu(null)
+      return
+    }
     props.updateProject(project => {
       const track = project.tracks.find(trackItem => trackItem.id === item.track.id)
-      if (track) track.midi_clips = (track.midi_clips || []).filter(clipItem => clipItem.id !== item.clip.id)
+      if (track && !track.frozen) track.midi_clips = (track.midi_clips || []).filter(clipItem => clipItem.id !== item.clip.id)
     }, false)
     setMenu(null)
   }
@@ -3323,10 +3372,15 @@ export default function ArrangementView(props: Props) {
   function toggleMidiClipDisabled(menuItem: { trackId: string; midiClipId?: string | null }) {
     const item = midiMenuClip(menuItem)
     if (!item) return
+    if (item.track.frozen) {
+      setClipToolError(frozenTrackMessage(item.track))
+      setMenu(null)
+      return
+    }
     props.updateProject(project => {
       const track = project.tracks.find(trackItem => trackItem.id === item.track.id)
       const clip = track?.midi_clips?.find(clipItem => clipItem.id === item.clip.id)
-      if (clip) clip.disabled = !clip.disabled
+      if (clip && track && !track.frozen) clip.disabled = !clip.disabled
     }, false)
     setMenu(null)
   }
@@ -3384,10 +3438,15 @@ export default function ArrangementView(props: Props) {
   function setMidiClipColor(menuItem: { trackId: string; midiClipId?: string | null }, color: string | null) {
     const item = midiMenuClip(menuItem)
     if (!item) return
+    if (item.track.frozen) {
+      setClipToolError(frozenTrackMessage(item.track))
+      setMenu(null)
+      return
+    }
     props.updateProject(project => {
       const track = project.tracks.find(trackItem => trackItem.id === item.track.id)
       const clip = track?.midi_clips?.find(clipItem => clipItem.id === item.clip.id)
-      if (clip) clip.color = color
+      if (clip && track && !track.frozen) clip.color = color
     }, false, false, `midi-clip-color-${item.clip.id}-${color || 'track'}`)
     setMenu(null)
   }
@@ -3395,13 +3454,20 @@ export default function ArrangementView(props: Props) {
   function setAudioClipColor(menuItem: { trackId: string; clipId: string | null }, color: string | null) {
     const items = operationClips(menuItem)
     if (!items.length) return
+    const editable = items.filter(item => !trackById(item.trackId)?.frozen)
+    if (!editable.length) {
+      const owner = trackById(items[0].trackId)
+      if (owner) setClipToolError(frozenTrackMessage(owner))
+      setMenu(null)
+      return
+    }
     props.updateProject(project => {
-      for (const item of items) {
+      for (const item of editable) {
         const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
         const clip = track?.clips.find(clipItem => clipItem.id === item.clipId)
-        if (clip) clip.color = color
+        if (clip && track && !track.frozen) clip.color = color
       }
-    }, false, false, `audio-clip-color-${items.map(item => item.clipId).join('-')}-${color || 'track'}`)
+    }, false, false, `audio-clip-color-${editable.map(item => item.clipId).join('-')}-${color || 'track'}`)
     setMenu(null)
   }
 
@@ -3682,6 +3748,11 @@ export default function ArrangementView(props: Props) {
   async function toggleVocalClipDisabled(menuItem: { trackId: string; vocalClipId?: string | null }) {
     const item = vocalMenuClip(menuItem)
     if (!item) return
+    if (item.track.frozen) {
+      setClipToolError(frozenTrackMessage(item.track))
+      setMenu(null)
+      return
+    }
     setClipToolError('')
     props.beginTransaction()
     try {
@@ -3745,6 +3816,11 @@ export default function ArrangementView(props: Props) {
   async function duplicateVocalClip(menuItem: { trackId: string; vocalClipId?: string | null }) {
     const item = vocalMenuClip(menuItem)
     if (!item) return
+    if (item.track.frozen) {
+      setClipToolError(frozenTrackMessage(item.track))
+      setMenu(null)
+      return
+    }
     setClipToolError('')
     props.beginTransaction()
     try {
@@ -3773,6 +3849,11 @@ export default function ArrangementView(props: Props) {
   async function deleteVocalClip(menuItem: { trackId: string; vocalClipId?: string | null }) {
     const item = vocalMenuClip(menuItem)
     if (!item) return
+    if (item.track.frozen) {
+      setClipToolError(frozenTrackMessage(item.track))
+      setMenu(null)
+      return
+    }
     setClipToolError('')
     props.beginTransaction()
     try {
@@ -4122,12 +4203,19 @@ export default function ArrangementView(props: Props) {
 
   function toggleClipsDisabled(items: { trackId: string; clipId: string; clip: AudioClip }[]) {
     if (!items.length) return
-    const enable = items.every(item => item.clip.disabled)
+    const editable = items.filter(item => !trackById(item.trackId)?.frozen)
+    if (!editable.length) {
+      const owner = trackById(items[0].trackId)
+      if (owner) setClipToolError(frozenTrackMessage(owner))
+      setMenu(null)
+      return
+    }
+    const enable = editable.every(item => item.clip.disabled)
     props.updateProject(project => {
-      for (const item of items) {
+      for (const item of editable) {
         const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
         const clip = track?.clips.find(clipItem => clipItem.id === item.clipId)
-        if (clip) clip.disabled = !enable
+        if (clip && track && !track.frozen) clip.disabled = !enable
       }
     }, false)
     setMenu(null)
@@ -4159,14 +4247,21 @@ export default function ArrangementView(props: Props) {
     if (rangeIncludes(menuItem)) { duplicateSelectedRange(); return }
     const items = operationClips(menuItem)
     if (!items.length) return
-    const minStart = Math.min(...items.map(item => item.clip.start_ticks))
-    const groupEnd = Math.max(...items.map(item => item.clip.start_ticks + clipDuration(item.clip)))
+    const editable = items.filter(item => !trackById(item.trackId)?.frozen)
+    if (!editable.length) {
+      const owner = trackById(items[0].trackId)
+      if (owner) setClipToolError(frozenTrackMessage(owner))
+      setMenu(null)
+      return
+    }
+    const minStart = Math.min(...editable.map(item => item.clip.start_ticks))
+    const groupEnd = Math.max(...editable.map(item => item.clip.start_ticks + clipDuration(item.clip)))
     const shift = Math.max(snapGrid, groupEnd - minStart)
     const nextSelection: { trackId: string; clipId: string }[] = []
     props.updateProject(project => {
-      for (const item of items) {
+      for (const item of editable) {
         const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
-        if (!track) continue
+        if (!track || track.frozen) continue
         const index = track.clips.findIndex(clipItem => clipItem.id === item.clipId)
         if (index < 0) continue
         const id = `clip_${crypto.randomUUID().slice(0, 12)}`
@@ -4179,7 +4274,7 @@ export default function ArrangementView(props: Props) {
         nextSelection.push({ trackId: track.id, clipId: id })
       }
     }, false)
-    setSelectedClips(nextSelection)
+    if (nextSelection.length) setSelectedClips(nextSelection)
     setMenu(null)
   }
 
@@ -4187,27 +4282,35 @@ export default function ArrangementView(props: Props) {
     if (rangeIncludes(menuItem)) { deleteSelectedRange(); return }
     const items = operationClips(menuItem)
     if (!items.length) return
+    const hasEditable = items.some(item => !trackById(item.trackId)?.frozen)
     props.updateProject(project => {
       for (const item of items) {
         const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
         if (track) track.clips = track.clips.filter(clipItem => clipItem.id !== item.clipId)
       }
     }, false)
-    setSelectedClips([])
+    if (hasEditable) setSelectedClips([])
     setMenu(null)
   }
 
   function rippleDeleteClip(menuItem: { trackId: string; clipId: string | null }) {
     const items = operationClips(menuItem)
     if (!items.length) return
+    const editable = items.filter(item => !trackById(item.trackId)?.frozen)
+    if (!editable.length) {
+      const owner = trackById(items[0].trackId)
+      if (owner) setClipToolError(frozenTrackMessage(owner))
+      setMenu(null)
+      return
+    }
     props.updateProject(project => {
-      const byTrack = new Map<string, typeof items>()
-      for (const item of items) {
+      const byTrack = new Map<string, typeof editable>()
+      for (const item of editable) {
         byTrack.set(item.trackId, [...(byTrack.get(item.trackId) || []), item])
       }
       for (const [trackId, trackItems] of byTrack) {
         const track = project.tracks.find(item => item.id === trackId)
-        if (!track) continue
+        if (!track || track.frozen) continue
         const ordered = [...trackItems].sort((a, b) => a.clip.start_ticks - b.clip.start_ticks)
         const intervals: { start: number; end: number }[] = []
         for (const item of ordered) {
@@ -4228,14 +4331,20 @@ export default function ArrangementView(props: Props) {
         track.clips.sort((a, b) => a.start_ticks - b.start_ticks)
       }
     }, false)
-    setSelectedClips([])
+    setSelectedClips(current => current.filter(item => Boolean(trackById(item.trackId)?.frozen)))
     setMenu(null)
   }
 
   function splitClip(menuItem: { trackId: string; clipId: string | null; ticks: number }) {
+    const owner = trackById(menuItem.trackId)
+    if (owner?.frozen) {
+      setClipToolError(frozenTrackMessage(owner))
+      setMenu(null)
+      return
+    }
     props.updateProject(project => {
       const track = project.tracks.find(item => item.id === menuItem.trackId)
-      if (!track) return
+      if (!track || track.frozen) return
       const index = track.clips.findIndex(item => item.id === menuItem.clipId)
       if (index < 0) return
       const clip = track.clips[index]
@@ -4438,6 +4547,12 @@ export default function ArrangementView(props: Props) {
     setClipToolError('')
     setClipToolNotice('')
     if (!items.length) return
+    const frozenOwner = items.map(item => trackById(item.trackId)).find(track => Boolean(track?.frozen))
+    if (frozenOwner) {
+      setClipToolError(frozenTrackMessage(frozenOwner))
+      setMenu(null)
+      return
+    }
     setClipProcessing('consolidate')
     props.beginTransaction()
     try {
@@ -5128,6 +5243,10 @@ export default function ArrangementView(props: Props) {
         props.onOpenEditor?.()
         return
       }
+      if (track.frozen) {
+        setClipToolError(frozenTrackMessage(track))
+        return
+      }
       const ticks = snapMusicalTicks(tickForX(pos.x))
       const id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
       props.updateProject(project => {
@@ -5156,6 +5275,10 @@ export default function ArrangementView(props: Props) {
         selectVocalClipExclusive(track.id, existing.id)
         props.onSelect(track.id)
         props.onOpenEditor?.()
+        return
+      }
+      if (track.frozen) {
+        setClipToolError(frozenTrackMessage(track))
         return
       }
       const ticks = snapMusicalTicks(tick)

@@ -663,7 +663,7 @@ def _import_midi_safe(
         return import_midi(path, title=title, general_midi=general_midi, split_polyphony=split_polyphony)
     except UnsupportedMidiLyricLanguageError as exc:
         raise HTTPException(422, str(exc)) from exc
-    except (EOFError, OSError, RuntimeError, TypeError, ValueError, KeyError, struct.error) as exc:
+    except (EOFError, OSError, RuntimeError, TypeError, ValueError, KeyError, struct.error, ArithmeticError) as exc:
         raise HTTPException(422, f"invalid MIDI file: {exc}") from exc
 
 
@@ -2631,7 +2631,9 @@ def add_external_plugin_effect_endpoint(project_id: str, request: ExternalPlugin
         if request.owner == "master":
             owner_ref = None
         elif request.owner == "track":
-            project.track(request.owner_id)
+            target_track = project.track(request.owner_id)
+            if target_track.frozen is not None:
+                raise FrozenTrackLockError(f"track '{target_track.name}' is frozen; unfreeze it before editing notes, clips, or effects")
             owner_ref = request.owner_id
         else:
             project.bus(request.owner_id)
@@ -2639,7 +2641,9 @@ def add_external_plugin_effect_endpoint(project_id: str, request: ExternalPlugin
         descriptor = inspect_plugin_isolated(request.path, plugin_name=request.plugin_name or None)
         project = get_project(project_id)
         if request.owner == "track":
-            project.track(request.owner_id)
+            target_track = project.track(request.owner_id)
+            if target_track.frozen is not None:
+                raise FrozenTrackLockError(f"track '{target_track.name}' is frozen; unfreeze it before editing notes, clips, or effects")
         elif request.owner == "bus":
             project.bus(request.owner_id)
         effect = add_external_plugin_effect(project, descriptor, owner_ref)

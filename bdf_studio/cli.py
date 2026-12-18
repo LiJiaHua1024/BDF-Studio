@@ -43,6 +43,7 @@ from bdf_studio.core.chords import (
     update_chord_event,
 )
 from bdf_studio.core.consolidation import consolidate_project_clips
+from bdf_studio.core.freeze import FrozenTrackLockError
 from bdf_studio.core.freeze_ops import freeze_track, unfreeze_track
 from bdf_studio.core.fx_library import (
     apply_chain_to_project,
@@ -1961,16 +1962,36 @@ def cmd_upsert_clip(args) -> None:
     emit(clip.model_dump(mode="json"))
 
 
+def _ensure_tracks_unfrozen(tracks: list[Any]) -> None:
+    for track in tracks:
+        if track.frozen is not None:
+            raise FrozenTrackLockError(f"track '{track.name}' is frozen; unfreeze it before editing notes, clips, or effects")
+
+
+def _cleanup_generated_audio_outputs(paths: list[Path | None], preserve_paths: set[str] | None = None) -> None:
+    preserved = preserve_paths or set()
+    for path in paths:
+        if path is not None and str(path) not in preserved:
+            Path(str(path)).unlink(missing_ok=True)
+
+
 def cmd_consolidate_clips(args) -> None:
     store, _ = services()
     project = store.get(args.project)
     project.track(args.track)
     clip_ids = [item for item in str(args.clip_ids).split(",") if item]
+    selected_ids = set(clip_ids)
+    affected_tracks = [track for track in project.tracks if any(clip.id in selected_ids for clip in track.clips)]
+    _ensure_tracks_unfrozen(affected_tracks)
     try:
         results = consolidate_project_clips(project, clip_ids, DATA / "uploads")
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
-    save_and_notify(store, project)
+    try:
+        save_and_notify(store, project)
+    except Exception:
+        _cleanup_generated_audio_outputs([output for _result_track, _consolidated, output in results])
+        raise
     rows = []
     for result_track, consolidated, output in results:
         media = core_media_entry(output)
@@ -2037,6 +2058,8 @@ def cmd_process_clip(args) -> None:
     clip = next((item for item in track.clips if item.id == args.clip), None)
     if clip is None:
         raise SystemExit("clip not found")
+    _ensure_tracks_unfrozen([track])
+    original_path = str(clip.path)
     try:
         updated, output, analyzed_bpm = process_audio_clip(
             project,
@@ -2049,7 +2072,11 @@ def cmd_process_clip(args) -> None:
         )
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
-    save_and_notify(store, project)
+    try:
+        save_and_notify(store, project)
+    except Exception:
+        _cleanup_generated_audio_outputs([output], preserve_paths={original_path})
+        raise
     media = None
     if output is not None:
         media = core_media_entry(output)
@@ -2064,6 +2091,8 @@ def cmd_warp_clip(args) -> None:
     clip = next((item for item in track.clips if item.id == args.clip), None)
     if clip is None:
         raise SystemExit("clip not found")
+    _ensure_tracks_unfrozen([track])
+    original_path = str(clip.path)
     try:
         output = None
         if args.reset:
@@ -2085,7 +2114,11 @@ def cmd_warp_clip(args) -> None:
             raise SystemExit("provide --enabled/--disabled, --markers-json, --sync-project, --mode, --set-clip-start, --slide, or --reset")
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
-    save_and_notify(store, project)
+    try:
+        save_and_notify(store, project)
+    except Exception:
+        _cleanup_generated_audio_outputs([output], preserve_paths={original_path})
+        raise
     media = None
     if output is not None:
         media = core_media_entry(output)

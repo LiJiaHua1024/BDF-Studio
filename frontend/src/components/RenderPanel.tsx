@@ -287,6 +287,7 @@ function RenderPanel(props: Props) {
   const dsPollTimerRef = useRef<number | null>(null)
   const dsPollGenRef = useRef(0)
   const dsCatalogTrackedRef = useRef<Map<string, { primaryGrace: number; vocoderGrace: number }>>(new Map())
+  const ensureDsCatalogPollingRef = useRef<(mountGen: number) => void>(() => {})
 
   useEffect(() => {
     mountedRef.current = true
@@ -313,7 +314,30 @@ function RenderPanel(props: Props) {
       api.listVoices().then(setVoices).catch(() => {})
       api.listDiffSingerVoicebanks?.().then(setDsVoicebanks).catch(() => {})
       api.listDiffSingerVocoders?.().then(setDsVocoders).catch(() => {})
-      api.listDiffSingerCatalog?.().then(res => setDsCatalog(res.items || [])).catch(() => {})
+      api.listDiffSingerCatalog?.().then(res => {
+        if (disposed || !mountedRef.current) return
+        const items = res.items || []
+        setDsCatalog(items)
+        const isActive = (state?: string) => state === 'downloading' || state === 'verifying' || state === 'installing' || state === 'queued'
+        const activeDsIds = items
+          .filter(item => {
+            if (isActive(item.job?.state)) return true
+            if (item.installed && item.recommended_vocoder_id) {
+              const voc = items.find(candidate => candidate.id === item.recommended_vocoder_id)
+              return Boolean(voc && isActive(voc.job?.state))
+            }
+            return false
+          })
+          .filter(item => item.category !== 'diffsinger_vocoder' || !items.some(vb => vb.recommended_vocoder_id === item.id && (isActive(vb.job?.state) || vb.installed)))
+          .map(item => item.id)
+        if (activeDsIds.length) {
+          for (const id of activeDsIds) {
+            if (!dsCatalogTrackedRef.current.has(id)) dsCatalogTrackedRef.current.set(id, { primaryGrace: 0, vocoderGrace: 0 })
+          }
+          setDsCatalogBusyIds(ids => [...new Set([...ids, ...activeDsIds])])
+          ensureDsCatalogPollingRef.current(dsPollGenRef.current)
+        }
+      }).catch(() => {})
       api.diffsingerStatus?.().then(setDsRuntimeStatus).catch(() => {})
       api.instruments().then(setInstrumentCatalog).catch(() => setInstrumentCatalog(null))
       api.listUnisonPresets().then(setUnisonPresets).catch(() => {})
@@ -697,6 +721,7 @@ function RenderPanel(props: Props) {
       })
     }, 1000)
   }
+  ensureDsCatalogPollingRef.current = ensureDsCatalogPolling
 
   async function installDiffSingerCatalogPackage(itemId: string) {
     const mountGen = dsPollGenRef.current

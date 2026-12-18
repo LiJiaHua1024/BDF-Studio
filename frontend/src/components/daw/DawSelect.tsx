@@ -52,7 +52,7 @@ export function DawSelect(props: DawSelectProps) {
       const estHeight = Math.min(264, props.options.length * 29 + 10)
       const fitsBelow = rect.bottom + 4 + estHeight <= window.innerHeight - 8
       const top = fitsBelow ? rect.bottom + 4 : Math.max(8, rect.top - 4 - estHeight)
-      const minWidth = Math.max(120, Math.round(rect.width))
+      const minWidth = Math.min(Math.max(120, Math.round(rect.width)), Math.max(120, window.innerWidth - 16))
       const left = Math.max(8, Math.min(window.innerWidth - minWidth - 8, rect.left))
       setMenuPos({ top, left, minWidth })
     }
@@ -64,6 +64,18 @@ export function DawSelect(props: DawSelectProps) {
       window.removeEventListener('scroll', updatePosition, true)
     }
   }, [open, props.options.length])
+
+  useLayoutEffect(() => {
+    if (!open || !menuPos || !menuRef.current) return
+    const measuredWidth = menuRef.current.getBoundingClientRect().width
+    if (!(measuredWidth > 0)) return
+    const maxAllowed = Math.max(0, window.innerWidth - 16)
+    const effectiveWidth = Math.min(Math.max(menuPos.minWidth, Math.ceil(measuredWidth)), maxAllowed)
+    const clampedLeft = Math.max(8, Math.min(window.innerWidth - effectiveWidth - 8, menuPos.left))
+    if (clampedLeft !== menuPos.left) {
+      setMenuPos(curr => (curr ? { ...curr, left: clampedLeft } : curr))
+    }
+  }, [open, menuPos, props.options.length])
 
   useEffect(() => {
     if (!open) return
@@ -95,11 +107,16 @@ export function DawSelect(props: DawSelectProps) {
   function chooseOption(option: DawSelectOption) {
     if (option.disabled) return
     setOpen(false)
+    selectRef.current?.focus()
     if (option.value !== props.value) props.onChange(option.value)
   }
 
   function onSelectKeyDown(event: React.KeyboardEvent<HTMLSelectElement>) {
     if (props.disabled || isImeComposing(event.nativeEvent)) return
+    if (open && event.key === 'Tab') {
+      setOpen(false)
+      return
+    }
     if (event.altKey && event.key === 'ArrowDown') {
       event.preventDefault()
       setOpen(prev => !prev)
@@ -209,6 +226,7 @@ export function DawSelect(props: DawSelectProps) {
                 aria-selected={isSelected}
                 disabled={opt.disabled}
                 className={`oa-select-option ${isSelected ? 'selected' : ''} ${isHighlighted ? 'highlighted' : ''}`}
+                onMouseDown={event => event.preventDefault()}
                 onMouseEnter={() => setHighlightIndex(idx)}
                 onClick={() => chooseOption(opt)}
               >
