@@ -2067,6 +2067,7 @@ class RenderService:
             except (OSError, ValueError, KeyError, TypeError):
                 pass
 
+        pred["vocal_input_hash"] = vocal_render_input_hash(project, track)
         atomic_write_text(pred_path, json.dumps(pred, ensure_ascii=False))
         return {**pred, "path": str(pred_path)}
 
@@ -2091,7 +2092,10 @@ class RenderService:
         pred: dict | None = None
         if not recalculate:
             try:
-                pred = self.predicted_f0_payload(project_id, track_id)
+                candidate_pred = self.predicted_f0_payload(project_id, track_id)
+                stored_hash = str(candidate_pred.get("vocal_input_hash") or "")
+                if not stored_hash or stored_hash == vocal_render_input_hash(project, track):
+                    pred = candidate_pred
             except KeyError:
                 pred = None
         if pred is None:
@@ -2197,17 +2201,26 @@ class RenderService:
 
     def predicted_f0_payload(self, project_id: str, track_id: str) -> dict:
         project = self.store.get(project_id)
-        project.track(track_id)
+        track = project.track(track_id)
+        current_hash = vocal_render_input_hash(project, track) if track.type == TrackType.VOCAL else ""
         pred_path = self.render_root / project_id / f"predicted_f0_{track_id}.json"
+        payload: dict | None = None
         if pred_path.is_file():
-            return json.loads(read_text_shared(pred_path, encoding="utf-8"))
-        # Fallback to latest vocal render job with predicted_f0_path for this track
-        for job in sorted(self.jobs.values(), key=lambda j: j.created_at, reverse=True):
-            if job.project_id == project_id and job.track_id == track_id and job.predicted_f0_path:
-                p = Path(job.predicted_f0_path)
-                if p.is_file():
-                    return json.loads(read_text_shared(p, encoding="utf-8"))
-        raise KeyError("no predicted AI pitch available for this track yet")
+            payload = json.loads(read_text_shared(pred_path, encoding="utf-8"))
+        else:
+            # Fallback to latest vocal render job with predicted_f0_path for this track
+            for job in sorted(self.jobs.values(), key=lambda j: j.created_at, reverse=True):
+                if job.project_id == project_id and job.track_id == track_id and job.predicted_f0_path:
+                    p = Path(job.predicted_f0_path)
+                    if p.is_file():
+                        payload = json.loads(read_text_shared(p, encoding="utf-8"))
+                        break
+        if payload is None:
+            raise KeyError("no predicted AI pitch available for this track yet")
+        stored_hash = str(payload.get("vocal_input_hash") or "")
+        if current_hash and stored_hash:
+            payload["stale"] = stored_hash != current_hash
+        return payload
 
     def set_diffsinger_voice_mix(
         self,
@@ -3232,6 +3245,10 @@ class RenderService:
                     np.asarray(all_pred_f0, dtype=np.float32),
                 )
                 track_pred_path = self.render_root / project.id / f"predicted_f0_{track.id}.json"
+                pred_midi = [
+                    round(69.0 + 12.0 * math.log2(float(f) / 440.0), 4) if float(f) > 1.0 else 0.0
+                    for f in all_pred_f0
+                ]
                 await asyncio.to_thread(
                     atomic_write_text,
                     track_pred_path,
@@ -3239,6 +3256,8 @@ class RenderService:
                         "voicebank_id": render_synth_meta.get("voicebank_id", ""),
                         "times": [round(float(t), 5) for t in all_pred_times],
                         "f0_hz": [round(float(f), 3) for f in all_pred_f0],
+                        "pitch_midi": pred_midi,
+                        "vocal_input_hash": vocal_render_input_hash(project, render_track),
                         "source": "diffsinger_pitch_onnx",
                     }),
                 )
@@ -3307,6 +3326,8 @@ class RenderService:
                     latest_track = latest_project.track(job.track_id or "")
                 except KeyError as exc:
                     raise RuntimeError("vocal track was deleted before render completion; output was not adopted") from exc
+                if vocal_render_input_hash(latest_project, latest_track) != completed_fingerprint:
+                    return latest_project
                 latest_track.render_path = str(wav)
                 latest_track.render_revision += 1
                 latest_track.render_fingerprint = completed_fingerprint
@@ -3485,6 +3506,8 @@ class RenderService:
                     latest_track = latest_project.track(job.track_id or "")
                 except KeyError as exc:
                     raise RuntimeError("AI instrument track was deleted before render completion; output was not adopted") from exc
+                if instrument_render_input_hash(latest_project, latest_track) != fingerprint:
+                    return latest_project
                 latest_track.render_path = str(wav)
                 latest_track.render_revision += 1
                 latest_track.render_fingerprint = fingerprint
