@@ -107,12 +107,15 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
                 data["program"] = msg.program
             elif msg.type == "control_change":
                 if msg.control in {100, 101}:
-                    msb, lsb = rpn_selection.get(channel, (0, 0))
+                    msb, lsb = rpn_selection.get(channel, (127, 127))
                     if msg.control == 101:
                         msb = msg.value
                     else:
                         lsb = msg.value
                     rpn_selection[channel] = (msb, lsb)
+                elif msg.control in {98, 99}:
+                    rpn_selection.pop(channel, None)
+                    data.setdefault("controllers", {}).setdefault(f"cc{msg.control}", []).append(MidiControlPoint(tick=abs_ticks, value=msg.value))
                 elif msg.control == 6 and rpn_selection.get(channel) == (0, 0):
                     bend_range[channel] = float(msg.value)
                 elif msg.control not in {6, 38, 100, 101}:

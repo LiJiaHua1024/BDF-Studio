@@ -11,8 +11,10 @@ from bdf_studio.core.partial_clips import paste_vocal_notes
 def _scaled_vocal_note(source: Note, scale: float) -> Note:
     """Scale one imported note into destination project tick units."""
     note = source.model_copy(deep=True)
-    note.start_ticks = max(0, int(round(source.start_ticks * scale)))
-    note.duration_ticks = max(1, int(round(source.duration_ticks * scale)))
+    start_ticks = max(0, int(round(source.start_ticks * scale)))
+    end_ticks = max(start_ticks + 1, int(round((source.start_ticks + source.duration_ticks) * scale)))
+    note.start_ticks = start_ticks
+    note.duration_ticks = end_ticks - start_ticks
     note.clip_id = None
     return note
 
