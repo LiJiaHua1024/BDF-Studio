@@ -189,9 +189,7 @@ class _SessionCacheEntry:
 
 
 def _round_half_even_frame(accumulated_ms: float, frame_ms: float) -> int:
-    # Matches OpenUtau DiffSingerUtils.DurationsMsToFrames:
-    # Math.Round(accumulatedMs / frameMs + 0.5, MidpointRounding.ToEven)
-    return int(round(accumulated_ms / frame_ms + 0.5))
+    return int(round(accumulated_ms / frame_ms))
 
 
 def _durations_ms_to_frames(durations_ms: list[float], frame_ms: float) -> list[int]:
@@ -1672,53 +1670,58 @@ class DiffSingerEngine:
         raw_mix = dict(getattr(track, "diffsinger_speaker_mix", {}) or {})
         speaker_mix = validate_speaker_mix(vb, raw_mix) if raw_mix else {}
 
-        resolved_notes = build_diffsinger_note_sequence(
-            notes,
-            project,
-            track.language,
-            resources,
-            diffsinger_language=lang_hint,
-        )
-        segments, origin_ms, resolved_notes = self._build_initial_layout(resolved_notes, resources, frame_ms)
-        segments, pred_midi, _dur_ms, _pitch_ms, _hit = self._run_predictors_cached(
-            vb,
-            resources,
-            segments,
-            resolved_notes,
-            origin_ms,
-            frame_ms,
-            steps,
-            speaker_mix,
-        )
-        total_frames = sum(seg.duration_frames for seg in segments)
-        pred_midi = self._apply_note_pitch_modulation(project, track, origin_ms, frame_ms, total_frames, pred_midi)
+        phrases = self._split_notes_into_phrases(project, notes)
         times: list[float] = []
         f0_hz: list[float] = []
         midi_out: list[float] = []
-        for idx in range(HEAD_FRAMES, max(HEAD_FRAMES, total_frames - TAIL_FRAMES)):
-            t_s = (origin_ms + idx * frame_ms) / 1000.0
-            if t_s < 0.0:
-                continue
-            m = float(pred_midi[idx])
-            times.append(round(t_s, 5))
-            midi_out.append(round(m, 3))
-            f0_hz.append(round(midi_to_hz(m), 3))
-
-        note_start_ms_by_id = {rn.note_id: rn.start_ms for rn in resolved_notes if rn.note_id}
-        # Summarize per-note predicted phoneme spans cleanly
         phoneme_timings: list[dict[str, Any]] = []
-        for seg in segments:
-            if seg.note_index >= 0 and seg.phoneme not in {"SP", "AP"}:
-                note_start = note_start_ms_by_id.get(seg.note_id, seg.start_ms)
-                phoneme_timings.append({
-                    "note_id": seg.note_id,
-                    "symbol": seg.phoneme,
-                    "start_ms": round(seg.start_ms, 2),
-                    "relative_start_ms": round(seg.start_ms - note_start, 2),
-                    "duration_ms": round(seg.duration_ms, 2),
-                    "duration_frames": int(seg.duration_frames),
-                    "is_vowel": bool(seg.is_vowel),
-                })
+        for phrase_notes in phrases:
+            if not phrase_notes:
+                continue
+            resolved_notes = build_diffsinger_note_sequence(
+                phrase_notes,
+                project,
+                track.language,
+                resources,
+                diffsinger_language=lang_hint,
+            )
+            segments, origin_ms, resolved_notes = self._build_initial_layout(resolved_notes, resources, frame_ms)
+            segments, pred_midi, _dur_ms, _pitch_ms, _hit = self._run_predictors_cached(
+                vb,
+                resources,
+                segments,
+                resolved_notes,
+                origin_ms,
+                frame_ms,
+                steps,
+                speaker_mix,
+            )
+            total_frames = sum(seg.duration_frames for seg in segments)
+            pred_midi = self._apply_note_pitch_modulation(
+                project, track, origin_ms, frame_ms, total_frames, pred_midi, notes_override=phrase_notes
+            )
+            for idx in range(HEAD_FRAMES, max(HEAD_FRAMES, total_frames - TAIL_FRAMES)):
+                t_s = (origin_ms + idx * frame_ms) / 1000.0
+                if t_s < 0.0:
+                    continue
+                m = float(pred_midi[idx])
+                times.append(round(t_s, 5))
+                midi_out.append(round(m, 3))
+                f0_hz.append(round(midi_to_hz(m), 3))
+
+            note_start_ms_by_id = {rn.note_id: rn.start_ms for rn in resolved_notes if rn.note_id}
+            for seg in segments:
+                if seg.note_index >= 0 and seg.phoneme not in {"SP", "AP"}:
+                    note_start = note_start_ms_by_id.get(seg.note_id, seg.start_ms)
+                    phoneme_timings.append({
+                        "note_id": seg.note_id,
+                        "symbol": seg.phoneme,
+                        "start_ms": round(seg.start_ms, 2),
+                        "relative_start_ms": round(seg.start_ms - note_start, 2),
+                        "duration_ms": round(seg.duration_ms, 2),
+                        "duration_frames": int(seg.duration_frames),
+                        "is_vowel": bool(seg.is_vowel),
+                    })
         return {
             "voicebank_id": vb.id,
             "voicebank_name": vb.name,
@@ -1938,8 +1941,13 @@ class DiffSingerEngine:
         if progress:
             progress(0.46, "predicting DiffSinger neural variance curves")
         var_t0 = time.perf_counter()
+        var_midis = (
+            (frame_midis + float(pitch_shift)).astype(np.float32)
+            if (abs(pitch_shift) > 0 and vocoder.pitch_controllable)
+            else frame_midis
+        )
         var_preds = self._predict_variance(
-            vb, resources, segments, frame_midis, total_frames, pitch_steps, speaker_mix
+            vb, resources, segments, var_midis, total_frames, pitch_steps, speaker_mix
         )
         variance_ms = round((time.perf_counter() - var_t0) * 1000.0, 2)
 
@@ -2052,7 +2060,7 @@ class DiffSingerEngine:
         voc_sess = self._get_session(vocoder.model_path, precision_override="fp32")
         a_base = vb.mel_spec.mel_base
         v_base = vocoder.mel_spec.mel_base
-        f0_voc_input = shifted_f0.reshape(1, total_frames).astype(np.float32)
+        f0_voc_input = f0_for_acoustic.reshape(1, total_frames).astype(np.float32)
 
         ac_t0 = time.perf_counter()
         waveform: np.ndarray | None = None
@@ -2129,6 +2137,12 @@ class DiffSingerEngine:
             out_sr = int(target_sample_rate)
         else:
             out_sr = src_sr
+        if len(body) > 4:
+            edge_fade = min(len(body) // 4, max(1, int(round(0.006 * out_sr))))
+            if edge_fade > 1:
+                body = np.array(body, dtype=np.float32, copy=True)
+                body[:edge_fade] *= np.linspace(0.0, 1.0, edge_fade, dtype=np.float32)
+                body[-edge_fade:] *= np.linspace(1.0, 0.0, edge_fade, dtype=np.float32)
         resample_ms = round((time.perf_counter() - res_t0) * 1000.0, 2)
 
         pred_times_out: list[float] = []
