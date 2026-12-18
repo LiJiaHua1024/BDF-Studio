@@ -247,8 +247,10 @@ def apply_little_deesser(data: np.ndarray, sample_rate: int, effect: EffectInsta
     source = data.astype(np.float64, copy=False)
     low_b, low_a = _rbj_crossover(sample_rate, settings.frequency_hz, False)
     high_b, high_a = _rbj_crossover(sample_rate, settings.frequency_hz, True)
-    low = lfilter(low_b, low_a, source, axis=0)
-    high = lfilter(high_b, high_a, source, axis=0)
+    # Cascade two 2nd-order Butterworth filters to form a 4th-order Linkwitz-Riley (LR4)
+    # crossover so low + high sums to an exact 0 dB all-pass response with no phase notch at fc.
+    low = lfilter(low_b, low_a, lfilter(low_b, low_a, source, axis=0), axis=0)
+    high = lfilter(high_b, high_a, lfilter(high_b, high_a, source, axis=0), axis=0)
     if settings.listen:
         return np.asarray(high, dtype=np.float32)
 
