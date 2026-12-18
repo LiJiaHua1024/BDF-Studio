@@ -364,9 +364,11 @@ def composite_repaint_output(
         src_rms = float(np.sqrt(np.mean(src_ref * src_ref)))
         gen_rms = float(np.sqrt(np.mean(gen_ref * gen_ref)))
         if src_rms > 1e-4 and gen_rms > 1e-4:
-            gain_match = max(0.25, min(4.0, src_rms / gen_rms))
-            if abs(gain_match - 1.0) > 0.02:
-                generated64[start_frame:end_frame] *= gain_match
+            cos_sim = float(np.mean(src_ref * gen_ref)) / (src_rms * gen_rms)
+            if cos_sim > 0.85:
+                gain_match = max(0.25, min(4.0, src_rms / gen_rms))
+                if abs(gain_match - 1.0) > 0.02:
+                    generated64[start_frame:end_frame] *= gain_match
     result[start_frame:end_frame] = generated64[start_frame:end_frame]
     repaint_frames = end_frame - start_frame
     fade_frames = min(int(round(fade_seconds * generated_sr)), max(0, repaint_frames // 4))
