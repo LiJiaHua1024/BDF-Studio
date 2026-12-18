@@ -107,6 +107,9 @@ def test_lane_aligned_track_headers_and_preserved_controls(tmp_path):
             page.mouse.wheel(0, 20)
             page.wait_for_timeout(160)
             assert page.evaluate("document.querySelector('.arrangement-view').scrollTop") > wheel_before
+            page.mouse.wheel(0, -40)
+            page.wait_for_timeout(160)
+            assert page.evaluate("document.querySelector('.arrangement-view').scrollTop") == 0
 
             def current_project():
                 summary = httpx.get(f"{base}/api/projects").json()[0]
