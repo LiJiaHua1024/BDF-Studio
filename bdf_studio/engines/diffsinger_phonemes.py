@@ -927,11 +927,15 @@ def build_diffsinger_note_sequence(
                 prev_auto_vowel = auto_vowels[-1]
         manual_durs: list[float] | None = None
         manual_first_onset: float | None = None
-        manual_locked = False
-        if note.phonemes and len(note.phonemes) == len(phones) and all(float(p.duration_ms) > 0.0 for p in note.phonemes):
+        manual_locked = any(bool(getattr(p, "locked", False)) for p in note.phonemes) if note.phonemes else False
+        if (
+            manual_locked
+            and note.phonemes
+            and len(note.phonemes) == len(phones)
+            and all(float(p.duration_ms) > 0.0 for p in note.phonemes)
+        ):
             manual_durs = [max(5.0, float(p.duration_ms)) for p in note.phonemes]
             manual_first_onset = float(note.phonemes[0].start_ms)
-            manual_locked = any(bool(getattr(p, "locked", False)) for p in note.phonemes)
         result.append(
             ResolvedNotePhonemes(
                 note_index=idx,

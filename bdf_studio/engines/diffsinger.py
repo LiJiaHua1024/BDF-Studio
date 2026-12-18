@@ -890,14 +890,31 @@ class DiffSingerEngine:
             n_ph = len(phones)
             dur_ms = max(40.0, rn.end_ms - rn.start_ms)
             if rn.manual_durations_ms is not None and rn.manual_first_onset_ms is not None:
-                cursor = rn.start_ms + rn.manual_first_onset_ms
+                desired_cursor = rn.start_ms + rn.manual_first_onset_ms
                 if prev_occupied_end_ms == -float("inf"):
-                    cursor = max(0.0, cursor)
-                elif cursor < prev_occupied_end_ms:
-                    cursor = prev_occupied_end_ms
+                    cursor = max(0.0, desired_cursor)
+                elif desired_cursor < prev_occupied_end_ms:
+                    borrow = prev_occupied_end_ms - desired_cursor
+                    if per_note_spans and per_note_spans[-1][1]:
+                        prev_rn, prev_items = per_note_spans[-1]
+                        last_sym, last_s, last_e, last_v, last_g, last_l = prev_items[-1]
+                        max_borrow = max(0.0, (last_e - last_s) - max(frame_ms * 2.0, 25.0))
+                        actual_borrow = min(borrow, max_borrow)
+                        if actual_borrow > 0.0:
+                            prev_items[-1] = (last_sym, last_s, last_e - actual_borrow, last_v, last_g, last_l)
+                            prev_occupied_end_ms -= actual_borrow
+                    cursor = max(desired_cursor, prev_occupied_end_ms)
+                else:
+                    cursor = desired_cursor
+                shift_right = max(0.0, cursor - desired_cursor)
+                durs = [max(frame_ms, float(d)) for d in rn.manual_durations_ms]
+                if shift_right > 0.0 and durs:
+                    # Trim the unborrowed shift from the trailing vowel/segment so subsequent notes do not drift
+                    trim_idx = next((i for i in range(len(durs) - 1, -1, -1) if rn.is_vowel[i]), len(durs) - 1)
+                    durs[trim_idx] = max(frame_ms, durs[trim_idx] - shift_right)
                 items = []
                 for idx, sym in enumerate(phones):
-                    d = max(frame_ms, float(rn.manual_durations_ms[idx]))
+                    d = durs[idx]
                     items.append((sym, cursor, cursor + d, rn.is_vowel[idx], rn.is_glide[idx], bool(rn.manual_locked)))
                     cursor += d
                 prev_occupied_end_ms = max(prev_occupied_end_ms, cursor)
