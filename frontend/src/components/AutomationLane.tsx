@@ -624,8 +624,9 @@ function AutomationLane(props: Props) {
 
   useEffect(() => {
     return subscribeTimelineScroll((nextScroll, sourceId) => {
+      if (sourceId && sourceId !== 'automation') return
       scrollTicksRef.current = nextScroll
-      if (!sourceId || sourceId === 'automation') drawRef.current()
+      drawRef.current()
     })
   }, [])
 

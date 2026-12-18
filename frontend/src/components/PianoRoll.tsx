@@ -1670,10 +1670,11 @@ export default function PianoRoll(props: Props) {
 
   useEffect(() => {
     return subscribeTimelineScroll((nextScroll, sourceId) => {
+      if (sourceId && sourceId !== 'piano-roll') return
       scrollTicksRef.current = nextScroll
       latestTimelineRef.current = { ...latestTimelineRef.current, scrollTicks: nextScroll }
       interactiveScrollActiveRef.current = sourceId === 'piano-roll'
-      if (!sourceId || sourceId === 'piano-roll') drawRef.current()
+      drawRef.current()
       const el = playheadOverlayRef.current
       if (el) {
         const px = xForTickRef.current(playheadTicksRef.current)
@@ -2310,6 +2311,11 @@ export default function PianoRoll(props: Props) {
     return keys
   }
 
+  function flushPersistentTransactions() {
+    if (anchorSessionRef.current) endAnchorSession()
+    if (vibratoTransactionOpenRef.current) closeVibratoEditor()
+  }
+
   function endAnchorSession() {
     if (!anchorSessionRef.current) return
     const noteId = anchorSessionRef.current.noteId
@@ -2379,7 +2385,9 @@ export default function PianoRoll(props: Props) {
         endAnchorSession()
         return
       }
-      if (tool === 'pitchBrush') {
+      if (vibratoTransactionOpenRef.current) closeVibratoEditor()
+
+    if (tool === 'pitchBrush') {
         setMenu(null)
         const { x, y } = pointerPos(event)
         if (y >= RULER_HEIGHT && x >= KEY_WIDTH && y < laneTop()) {
@@ -2408,6 +2416,7 @@ export default function PianoRoll(props: Props) {
     if (y >= laneTop()) {
       const hit = hitVelocityNote(x, y)
       if (hit) {
+        flushPersistentTransactions()
         if (!selectedSet.has(hit.id)) selectOnly(hit.id)
         props.beginTransaction()
         dragRef.current = {
@@ -2425,6 +2434,7 @@ export default function PianoRoll(props: Props) {
 
     const phonemeBoundary = event.button === 0 ? hitPianoRollPhonemeBoundary(x, y) : null
     if (phonemeBoundary) {
+      flushPersistentTransactions()
       props.beginTransaction()
       selectOnly(phonemeBoundary.note.id)
       pianoPhonemeDragRef.current = {
@@ -2439,6 +2449,8 @@ export default function PianoRoll(props: Props) {
       }
       return
     }
+
+    if (vibratoTransactionOpenRef.current) closeVibratoEditor()
 
     if (tool === 'pitchBrush') {
       props.beginTransaction()
@@ -3153,6 +3165,7 @@ export default function PianoRoll(props: Props) {
     const hit = hitNote(x, y)
     if (tool === 'pitch') {
       if (!hit) return
+      if (vibratoTransactionOpenRef.current) closeVibratoEditor()
       if (anchorSessionRef.current && anchorSessionRef.current.noteId !== hit.id) endAnchorSession()
       if (!anchorSessionRef.current) {
         props.beginTransaction()
@@ -3489,6 +3502,7 @@ export default function PianoRoll(props: Props) {
 
   async function mergeSelectedNotes() {
     if (!props.track || selectedNoteIds.length < 2) return
+    flushPersistentTransactions()
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
     const reqNoteIds = [...selectedNoteIds]
@@ -3542,6 +3556,7 @@ export default function PianoRoll(props: Props) {
 
   function splitSelectedAtPlayhead() {
     if (selectedNoteIds.length !== 1 || !props.track) return
+    flushPersistentTransactions()
     const note = editorNotes.find(item => item.id === selectedNoteIds[0])
     if (!note) return
     void splitNoteAtTick(note.id, props.playheadTicks)
@@ -3555,6 +3570,7 @@ export default function PianoRoll(props: Props) {
 
   function deleteSelection() {
     if (!selectedNoteIds.length) return
+    flushPersistentTransactions()
     props.beginTransaction()
     mutateTrack(track => {
       track.notes = track.notes.filter(note => (props.clipId && note.clip_id !== props.clipId) || !selectedSet.has(note.id))
@@ -3594,6 +3610,7 @@ export default function PianoRoll(props: Props) {
 
   function quantizeSelection() {
     if (!props.track) return
+    flushPersistentTransactions()
     const ids = selectedNoteIds.length ? selectedNoteIds : editorNotes.map(note => note.id)
     const step = Math.max(1, Math.round(ppq / gridDivision))
     props.beginTransaction()
@@ -3656,6 +3673,7 @@ export default function PianoRoll(props: Props) {
     const height = rect?.height || 420
     const editorWidth = 228
     const editorHeight = 265
+    if (anchorSessionRef.current) endAnchorSession()
     if (!vibratoTransactionOpenRef.current) {
       props.beginTransaction()
       vibratoTransactionOpenRef.current = true
@@ -3953,6 +3971,7 @@ export default function PianoRoll(props: Props) {
     if (!props.track || !selectedNoteIds.length) return
     const notes = editorNotes.filter(note => selectedSet.has(note.id))
     if (!notes.length) return
+    flushPersistentTransactions()
     props.beginTransaction()
     if (direction === 'left' || direction === 'right') {
       const step = Math.max(1, Math.round(ppq / gridDivision))
@@ -4025,15 +4044,16 @@ export default function PianoRoll(props: Props) {
       const direction = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[event.key] as 'left' | 'right' | 'up' | 'down' | undefined
       if (direction && selectedNoteIds.length) {
         event.preventDefault()
+        flushPersistentTransactions()
         nudgeSelection(direction, event.shiftKey)
         return
       }
     }
     if (matchesShortcut(event, 'piano.merge-notes')) {
-      event.preventDefault(); void mergeSelectedNotes(); return
+      event.preventDefault(); flushPersistentTransactions(); void mergeSelectedNotes(); return
     }
     if (matchesShortcut(event, 'piano.quantize')) {
-      event.preventDefault(); quantizeSelection(); return
+      event.preventDefault(); flushPersistentTransactions(); quantizeSelection(); return
     }
     if (matchesShortcut(event, 'piano.select-all')) {
       event.preventDefault()
@@ -4042,6 +4062,7 @@ export default function PianoRoll(props: Props) {
     }
     if (matchesShortcut(event, 'piano.split-at-playhead')) {
       event.preventDefault()
+      flushPersistentTransactions()
       splitSelectedAtPlayhead()
       return
     }
@@ -4055,7 +4076,7 @@ export default function PianoRoll(props: Props) {
       event.preventDefault(); copySelection(); return
     }
     if (matchesShortcut(event, 'piano.duplicate')) {
-      event.preventDefault(); duplicateSelection(); return
+      event.preventDefault(); flushPersistentTransactions(); duplicateSelection(); return
     }
     if (matchesShortcut(event, 'piano.open-phonemes')) {
       event.preventDefault()
@@ -4077,6 +4098,11 @@ export default function PianoRoll(props: Props) {
       endAnchorSession()
       return
     }
+    if (event.key === 'Escape' && vibratoTransactionOpenRef.current) {
+      event.preventDefault()
+      closeVibratoEditor()
+      return
+    }
     if (event.key === 'Escape' && selectedVibratoNoteIds.length) {
       event.preventDefault()
       setSelectedVibratoNoteIds([])
@@ -4084,17 +4110,20 @@ export default function PianoRoll(props: Props) {
     }
     if (matchesShortcut(event, 'piano.delete') && selectedVibratoNoteIds.length) {
       event.preventDefault()
+      flushPersistentTransactions()
       deleteSelectedVibratos()
       return
     }
     if (matchesShortcut(event, 'piano.delete') && selectedPitchAnchors.length) {
       event.preventDefault()
+      flushPersistentTransactions()
       deleteSelectedPitchAnchors()
       return
     }
     if (matchesShortcut(event, 'piano.delete') && selectedNoteIds.length) {
       event.preventDefault()
       event.stopImmediatePropagation()
+      flushPersistentTransactions()
       deleteSelection()
     }
   }
@@ -4117,6 +4146,7 @@ export default function PianoRoll(props: Props) {
     if (!marked && !clipboardRef.current.length) return
     event.preventDefault()
     event.stopImmediatePropagation()
+    flushPersistentTransactions()
     void pasteClipboard(undefined, parsePianoClipboardText(text))
   }
 

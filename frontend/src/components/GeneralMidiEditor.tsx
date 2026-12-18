@@ -1342,8 +1342,9 @@ export default function GeneralMidiEditor(props: Props) {
 
   useEffect(() => {
     return subscribeTimelineScroll((nextScroll, sourceId) => {
+      if (sourceId && sourceId !== 'gm-editor') return
       scrollTicksRef.current = nextScroll
-      if (!sourceId || sourceId === 'gm-editor') drawRef.current()
+      drawRef.current()
       const el = playheadOverlayRef.current
       if (el) {
         const px = KEY_WIDTH + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current

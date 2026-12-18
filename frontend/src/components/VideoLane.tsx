@@ -26,7 +26,7 @@ interface Props {
   endTransaction(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   onOpenMonitor(): void
-  onProjectAdopted(project: Project): void
+  onProjectAdopted(project: Project, undoBase?: Project): void
   onFlushSave?: () => Promise<boolean>
 }
 
@@ -41,6 +41,8 @@ export default function VideoLane(props: Props) {
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
   const ppq = props.project.ppq
+  const projectRef = useRef(props.project)
+  projectRef.current = props.project
   const scrollTicksRef = useRef(props.timeline.scrollTicks)
   const prevPropScrollRef = useRef(props.timeline.scrollTicks)
   if (prevPropScrollRef.current !== props.timeline.scrollTicks) {
@@ -218,10 +220,11 @@ export default function VideoLane(props: Props) {
     setBusy(true); setActionError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) return
+      const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
       const result = isDesktopLocalImport(file)
         ? await api.importDesktopVideo({ project_id: props.project.id, path: file.path, start_ticks: startTicks }, desktopSessionToken())
         : await api.importVideoTrack(props.project.id, file, startTicks)
-      props.onProjectAdopted(result.project)
+      props.onProjectAdopted(result.project, undoBase)
       props.onOpenMonitor()
     } catch (error: any) { setActionError(readableError(error)) }
     finally { setBusy(false) }
@@ -231,10 +234,11 @@ export default function VideoLane(props: Props) {
     setBusy(true); setActionError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) return
+      const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
       const result = isDesktopLocalImport(file)
         ? await api.importDesktopVideo({ project_id: props.project.id, path: file.path, replace: true }, desktopSessionToken())
         : await api.replaceVideoTrack(props.project.id, file)
-      props.onProjectAdopted(result.project)
+      props.onProjectAdopted(result.project, undoBase)
     } catch (error: any) { setActionError(readableError(error)) }
     finally { setBusy(false) }
   }
@@ -267,8 +271,9 @@ export default function VideoLane(props: Props) {
     setBusy(true); setActionError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) return
+      const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
       const result = await api.detachVideoAudio(props.project.id)
-      props.onProjectAdopted(result.project)
+      props.onProjectAdopted(result.project, undoBase)
     } catch (error: any) { setActionError(readableError(error)) }
     finally { setBusy(false) }
   }
@@ -278,8 +283,9 @@ export default function VideoLane(props: Props) {
     setBusy(true); setActionError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) return
+      const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
       const result = await api.reattachVideoAudio(props.project.id)
-      props.onProjectAdopted(result.project)
+      props.onProjectAdopted(result.project, undoBase)
     } catch (error: any) { setActionError(readableError(error)) }
     finally { setBusy(false) }
   }

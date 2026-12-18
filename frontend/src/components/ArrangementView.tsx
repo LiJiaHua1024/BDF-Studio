@@ -490,6 +490,7 @@ interface DragState {
   pairedOriginalFade?: number
   originalMidiSourceType?: Track['type']
   noteOriginals?: Record<string, number>
+  breathOriginals?: Record<string, number>
   automationOriginals?: Record<string, number[]>
   clipOriginals?: { trackId: string; trackIndex: number; clipId: string; startTicks: number; durationTicks: number }[]
   clipAssignments?: Record<string, string>
@@ -1812,9 +1813,10 @@ export default function ArrangementView(props: Props) {
 
   useEffect(() => {
     return subscribeTimelineScroll((nextScroll, sourceId) => {
+      if (sourceId === 'piano-roll') return
       scrollTicksRef.current = nextScroll
       edgeScrollTicksRef.current = nextScroll
-      if (!sourceId || sourceId === 'arrangement') drawRef.current()
+      drawRef.current()
       const el = playheadOverlayRef.current
       if (el) {
         const px = LABEL_WIDTH + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current
@@ -2440,6 +2442,13 @@ export default function ArrangementView(props: Props) {
         props.beginTransaction()
         const noteOriginals: Record<string, number> = {}
         for (const note of track.notes) if (note.clip_id === vocalClip.id) noteOriginals[note.id] = note.start_ticks
+        const breathOriginals: Record<string, number> = {}
+        const vocalClipEnd = vocalClip.start_ticks + vocalClip.duration_ticks
+        for (const breath of track.breaths || []) {
+          if (breath.start_ticks >= vocalClip.start_ticks && breath.start_ticks < vocalClipEnd) {
+            breathOriginals[breath.id] = breath.start_ticks
+          }
+        }
         const automationOriginals: Record<string, number[]> = {}
         for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender']) {
           automationOriginals[lane] = (((vocalClip.automation as any)?.[lane] || []) as { ticks: number }[]).map(point => point.ticks)
@@ -2453,6 +2462,7 @@ export default function ArrangementView(props: Props) {
           originalStart: vocalClip.start_ticks,
           originalDuration: vocalClip.duration_ticks,
           noteOriginals,
+          breathOriginals,
           automationOriginals,
           clipAssignments: { [vocalClip.id]: track.id },
         }
@@ -2821,6 +2831,7 @@ export default function ArrangementView(props: Props) {
         }
         if (!sourceTrack || sourceTrack.frozen || !clip) return
         const memberIds = new Set(Object.keys(drag.noteOriginals || {}))
+        const breathIds = new Set(Object.keys(drag.breathOriginals || {}))
         const memberNotes = sourceTrack.notes.filter(note => memberIds.has(note.id))
         const allowedDelta = Math.max(deltaTicks, -drag.originalStart)
         const originalTrackIndex = project.tracks.findIndex(item => item.id === drag.trackId)
@@ -2846,6 +2857,11 @@ export default function ArrangementView(props: Props) {
           sourceTrack.notes = sourceTrack.notes.filter(note => !memberIds.has(note.id))
           destination.vocal_clips = [...(destination.vocal_clips || []), clip]
           destination.notes.push(...movingNotes)
+          if (breathIds.size) {
+            const movingBreaths = (sourceTrack.breaths || []).filter(breath => breathIds.has(breath.id))
+            sourceTrack.breaths = (sourceTrack.breaths || []).filter(breath => !breathIds.has(breath.id))
+            destination.breaths = [...(destination.breaths || []), ...movingBreaths]
+          }
           if (drag.clipAssignments) drag.clipAssignments[clip.id] = destination.id
         }
         clip.start_ticks = Math.max(0, drag.originalStart + allowedDelta)
@@ -2860,9 +2876,14 @@ export default function ArrangementView(props: Props) {
         for (const note of destination.notes) {
           if (memberIds.has(note.id)) note.start_ticks = Math.max(0, (drag.noteOriginals?.[note.id] ?? note.start_ticks) + allowedDelta)
         }
+        for (const breath of destination.breaths || []) {
+          if (breathIds.has(breath.id)) breath.start_ticks = Math.max(0, (drag.breathOriginals?.[breath.id] ?? breath.start_ticks) + allowedDelta)
+        }
         destination.vocal_clips = [...(destination.vocal_clips || [])].sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
         destination.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+        destination.breaths = [...(destination.breaths || [])].sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
         sourceTrack.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+        sourceTrack.breaths = [...(sourceTrack.breaths || [])].sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
         return
       }
       const track = project.tracks.find(t => t.id === drag.trackId)
