@@ -1,10 +1,12 @@
 import pytest
 
 from bdf_studio.core.editing import ripple_delete_time_range
+from bdf_studio.core.freeze import FrozenTrackLockError, freeze_context_hash, freeze_source_hash
 from bdf_studio.core.models import (
     AudioClip,
     Breath,
     EnvelopePoint,
+    FrozenTrackState,
     Note,
     Project,
     TempoPoint,
@@ -78,3 +80,29 @@ def test_time_range_ripple_shifts_volume_and_pan_automation():
     updated = project.tracks[0]
     assert [(point.ticks, point.value) for point in updated.automation.volume] == [(240, 0.2), (480, pytest.approx(0.7)), (1200, 0.4)]
     assert [(point.ticks, point.value) for point in updated.automation.pan] == [(240, -0.5), (480, pytest.approx(0.125)), (1200, -1.0)]
+
+
+def test_time_range_ripple_delete_rejects_frozen_track_without_mutating_project():
+    project = Project(bpm=120)
+    frozen_track = Track(name="Frozen Lead")
+    frozen_track.add_note(Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你"))
+    frozen_cache = AudioClip(path="freeze.wav", start_ticks=0, duration_ticks=960, offset_ticks=0)
+    frozen_track.clips.append(frozen_cache)
+    project.add_track(frozen_track)
+    frozen_track.frozen = FrozenTrackState(
+        audio_path=frozen_cache.path,
+        audio_clip_id=frozen_cache.id,
+        sample_rate=48000,
+        duration_ticks=960,
+        source_hash=freeze_source_hash(frozen_track),
+        context_hash=freeze_context_hash(project),
+    )
+    other = Track(name="BGM", type="audio")
+    other.clips.append(AudioClip(path="bgm.wav", start_ticks=1440, duration_ticks=480, offset_ticks=0))
+    project.add_track(other)
+    snapshot = project.model_dump(mode="json")
+
+    with pytest.raises(FrozenTrackLockError, match="frozen"):
+        ripple_delete_time_range(project, 480, 960)
+
+    assert project.model_dump(mode="json") == snapshot

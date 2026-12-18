@@ -9,7 +9,11 @@ import re
 from pathlib import Path
 from typing import Any
 
-from bdf_studio.core.freeze import strip_frozen_cache_clip, validate_frozen_tracks
+from bdf_studio.core.freeze import (
+    FrozenTrackLockError,
+    strip_frozen_cache_clip,
+    validate_frozen_tracks,
+)
 from bdf_studio.core.instruments import validate_instrument_name
 from bdf_studio.core.midi_clips import (
     control_value_at,
@@ -1630,6 +1634,9 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
     end_ticks = int(end_ticks)
     if start_ticks < 0 or end_ticks <= start_ticks:
         raise ValueError("ripple delete requires 0 <= start_ticks < end_ticks")
+    for track in project.tracks:
+        if track.frozen is not None:
+            raise FrozenTrackLockError(f"track '{track.name}' is frozen; unfreeze it before editing notes, clips, or effects")
     ripple = end_ticks - start_ticks
     candidate = project.model_copy(deep=True)
 
