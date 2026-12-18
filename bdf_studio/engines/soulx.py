@@ -722,11 +722,7 @@ def resolve_soulx_control_mode(track: Track) -> Literal["score", "melody"]:
     ):
         return "melody"
     for note in track.active_vocal_notes():
-        if (
-            note.pitch_curve
-            or note.vibrato is not None
-            or abs(float(note.pitch_modulation) - 1.0) > 1e-6
-        ):
+        if note.pitch_curve or note.vibrato is not None:
             return "melody"
     return "score"
 
