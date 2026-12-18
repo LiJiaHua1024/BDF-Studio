@@ -158,6 +158,19 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     syncActiveLocale(locale)
   }, [locale])
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== UI_LOCALE_STORAGE_KEY) return
+      const next = normalizeLocaleToken(event.newValue)
+      if (!next) return
+      syncActiveLocale(next)
+      setLocaleState(current => (current === next ? current : next))
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
   const setLocale = useCallback((next: UiLocale) => {
     syncActiveLocale(next)
     try {
