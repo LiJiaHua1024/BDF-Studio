@@ -336,9 +336,13 @@ function TrackList(props: Props) {
     if (!voice || track.type !== 'vocal') return
     event.preventDefault()
     event.stopPropagation()
+    if (track.frozen) {
+      setVoiceLibraryError(t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: track.name }))
+      return
+    }
     props.updateProject(project => {
       const target = project.tracks.find(item => item.id === track.id)
-      if (!target || target.type !== 'vocal') return
+      if (!target || target.type !== 'vocal' || target.frozen) return
       target.voice_id = voice.id
       target.reference_voice_path = voice.path
     }, false)
@@ -826,7 +830,7 @@ function TrackList(props: Props) {
             className={`track-card ${orderedSelection().includes(track.id) ? 'multi-selected' : ''} ${track.id === props.selectedTrackId ? 'selected' : ''}`}
             onClick={event => selectTrack(event, track.id)}
             onContextMenu={event => openMenu(event, track.id)}
-            onDragOver={event => { if (track.type === 'vocal' && event.dataTransfer.types.includes('application/x-openace-voice')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' } }}
+            onDragOver={event => { if (track.type === 'vocal' && !track.frozen && event.dataTransfer.types.includes('application/x-openace-voice')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' } }}
             onDrop={event => replaceTrackVoice(event, track)}
           >
             <div className="track-corner-index" style={{ background: track.color }} title={t('Track {index}', { index: trackIndex + 1 })}>

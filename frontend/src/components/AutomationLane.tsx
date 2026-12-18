@@ -113,6 +113,7 @@ function AutomationLane(props: Props) {
   const drawRef = useRef<() => void>(() => {})
   const [tab, setTab] = useState<Tab>('dynamic')
   const [lane, setLane] = useState<LaneKey>('dynamic')
+  const laneLockedByFreeze = Boolean(props.track?.frozen && (tab === 'breath' || (lane !== 'volume' && lane !== 'pan')))
   const [tool, setTool] = useState<'brush' | 'line' | 'erase'>('brush')
   const dragRef = useRef<{ drawing: boolean; startTick: number; startValue: number; lineStart?: EnvelopePoint; lineEnd?: { ticks: number; value: number } }>({ drawing: false, startTick: 0, startValue: 0 })
   const phonemeDragRef = useRef<{
@@ -163,6 +164,7 @@ function AutomationLane(props: Props) {
 
   const startGlobalPointerTx = useCallback((event: React.PointerEvent) => {
     if (event.button !== 0) return
+    if (laneLockedByFreeze) return
     finishGlobalPointerTx()
     globalPointerTxRef.current = true
     beginTransactionRef.current()
@@ -175,7 +177,7 @@ function AutomationLane(props: Props) {
       window.removeEventListener('pointercancel', onRelease)
       window.removeEventListener('blur', onRelease)
     }
-  }, [finishGlobalPointerTx])
+  }, [finishGlobalPointerTx, laneLockedByFreeze])
 
   const finishBreathPointerTx = useCallback(() => {
     breathPointerCleanupRef.current?.()
@@ -1239,6 +1241,11 @@ function AutomationLane(props: Props) {
     return () => canvas.removeEventListener('wheel', listener)
   }, [])
   function applyGlobalOffset(nextPct: number) {
+    if (laneLockedByFreeze) {
+      setGlobalOffsetPct(0)
+      prevGlobalPctRef.current = 0
+      return
+    }
     const rounded = Math.round(nextPct)
     const deltaPct = rounded - prevGlobalPctRef.current
     setGlobalOffsetPct(rounded)
@@ -1291,6 +1298,8 @@ function AutomationLane(props: Props) {
               value={globalOffsetPct}
               label={t('Global')}
               ariaLabel={t('Global expression offset')}
+              disabled={laneLockedByFreeze}
+              title={laneLockedByFreeze && props.track ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: props.track.name }) : undefined}
               formatValue={v => `${v >= 0 ? '+' : ''}${Math.round(v)}%`}
               onChange={applyGlobalOffset}
               onCommit={finishGlobalPointerTx}

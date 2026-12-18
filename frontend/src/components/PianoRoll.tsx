@@ -462,6 +462,16 @@ export default function PianoRoll(props: Props) {
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; noteId?: string; splitTicks?: number } | null>(null)
   const [splitError, setSplitError] = useState<string | null>(null)
+  const isTrackFrozen = Boolean(props.track?.frozen)
+  const frozenTrackMessage = () => props.track
+    ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: props.track.name })
+    : ''
+  const notifyFrozenTrack = () => {
+    const message = frozenTrackMessage()
+    if (!message) return
+    setSplitError(message)
+    window.setTimeout(() => setSplitError(null), 3200)
+  }
   const [vibratoEditor, setVibratoEditor] = useState<{ noteId: string; x: number; y: number } | null>(null)
   const [phonemeEditor, setPhonemeEditor] = useState<{ noteId: string; x: number; y: number; value: string; error?: string; candidates?: PronunciationCandidate[]; candidatesLoading?: boolean; candidatesError?: string } | null>(null)
   const [batchLyricEditor, setBatchLyricEditor] = useState<{ value: string; skipTenuto: boolean; fillRest: boolean } | null>(null)
@@ -2613,6 +2623,10 @@ export default function PianoRoll(props: Props) {
 
     if (tool === 'erase') {
       if (hit) {
+        if (isTrackFrozen) {
+          notifyFrozenTrack()
+          return
+        }
         props.beginTransaction()
         mutateTrack(track => { track.notes = track.notes.filter(n => n.id !== hit.id) }, true)
         setSelectedNoteIds(current => current.filter(id => id !== hit.id))
@@ -2622,6 +2636,10 @@ export default function PianoRoll(props: Props) {
     }
 
     if (tool === 'pencil' && !hit) {
+      if (isTrackFrozen) {
+        notifyFrozenTrack()
+        return
+      }
       props.beginTransaction()
       const step = Math.max(1, Math.round(ppq / gridDivision))
       const rawStart = tickForX(x)
@@ -2699,6 +2717,9 @@ export default function PianoRoll(props: Props) {
         }
         noteSelectionAnchorRef.current = hit.id
       }
+      const originalNotes = snapshotsFor(nextSelection.length ? nextSelection : [hit.id])
+      audition(hit.pitch, true)
+      if (isTrackFrozen) return
       const nx = xForTick(hit.start_ticks)
       const nw = Math.max(5, (hit.duration_ticks / ppq) * props.timeline.pxPerBeat)
       const handleWidth = Math.min(7, Math.max(3, Math.floor(nw / 4)))
@@ -2714,9 +2735,8 @@ export default function PianoRoll(props: Props) {
         originalStart: hit.start_ticks,
         originalDuration: hit.duration_ticks,
         originalPitch: hit.pitch,
-        originals: snapshotsFor(nextSelection.length ? nextSelection : [hit.id]),
+        originals: originalNotes,
       }
-      audition(hit.pitch, true)
     } else if (tool === 'select') {
       const siblingHit = !event.shiftKey ? hitSiblingNote(x, y) : null
       if (siblingHit?.clip_id) {
@@ -2729,6 +2749,10 @@ export default function PianoRoll(props: Props) {
         && performance.now() - previousEmptyGridClick.at <= 500
         && Math.hypot(x - previousEmptyGridClick.x, y - previousEmptyGridClick.y) <= 8
       if (secondClick) {
+        if (isTrackFrozen) {
+          notifyFrozenTrack()
+          return
+        }
         props.beginTransaction()
         const step = Math.max(1, Math.round(ppq / gridDivision))
         const rawStart = tickForX(x)
@@ -3333,6 +3357,10 @@ export default function PianoRoll(props: Props) {
 
   function applyBatchLyrics() {
     if (!batchLyricEditor || !props.track) return
+    if (isTrackFrozen) {
+      notifyFrozenTrack()
+      return
+    }
     const tokens = batchLyricTokens(batchLyricEditor.value, props.track.language)
     const slots = lyricFillSlots(props.track, batchLyricEditor.skipTenuto, batchLyricEditor.fillRest)
     if (!tokens.length || !slots.length) return
@@ -3368,6 +3396,10 @@ export default function PianoRoll(props: Props) {
 
   function insertClipboardNotes(clipboard: Note[], targetStart?: number) {
     if (!clipboard.length || !props.track) return false
+    if (isTrackFrozen) {
+      notifyFrozenTrack()
+      return false
+    }
     flushPersistentTransactions()
     props.beginTransaction()
     const step = Math.max(1, Math.round(ppq / gridDivision))
@@ -3424,6 +3456,12 @@ export default function PianoRoll(props: Props) {
   async function finalizeMelismaGesture() {
     const gesture = melismaGestureRef.current
     if (!gesture || !props.track) return
+    if (props.track.frozen) {
+      melismaGestureRef.current = null
+      setMelismaDraft(null)
+      notifyFrozenTrack()
+      return
+    }
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
     const reqSeq = ++mutationSeqRef.current
@@ -3475,6 +3513,10 @@ export default function PianoRoll(props: Props) {
 
   async function splitNoteAtTick(noteId: string, splitTicks: number) {
     if (!props.track) return
+    if (props.track.frozen) {
+      notifyFrozenTrack()
+      return
+    }
     const note = editorNotes.find(item => item.id === noteId)
     if (!note) return
     if (splitTicks <= note.start_ticks || splitTicks >= note.start_ticks + note.duration_ticks) {
@@ -3530,6 +3572,10 @@ export default function PianoRoll(props: Props) {
 
   async function mergeSelectedNotes() {
     if (!props.track || selectedNoteIds.length < 2) return
+    if (props.track.frozen) {
+      notifyFrozenTrack()
+      return
+    }
     flushPersistentTransactions()
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
@@ -3598,6 +3644,10 @@ export default function PianoRoll(props: Props) {
 
   function deleteSelection() {
     if (!selectedNoteIds.length) return
+    if (isTrackFrozen) {
+      notifyFrozenTrack()
+      return
+    }
     flushPersistentTransactions()
     props.beginTransaction()
     mutateTrack(track => {
@@ -3801,6 +3851,10 @@ export default function PianoRoll(props: Props) {
 
   async function applyPronunciationCandidate(candidate: PronunciationCandidate) {
     if (!phonemeEditor || !props.track) return
+    if (props.track.frozen) {
+      setPhonemeEditor(current => current ? { ...current, error: frozenTrackMessage() } : current)
+      return
+    }
     flushPersistentTransactions()
     const noteId = phonemeEditor.noteId
     const reqProjectId = props.project.id
@@ -3831,6 +3885,10 @@ export default function PianoRoll(props: Props) {
 
   async function applyPhonemeOverride() {
     if (!phonemeEditor || !props.track) return
+    if (props.track.frozen) {
+      setPhonemeEditor(current => current ? { ...current, error: frozenTrackMessage() } : current)
+      return
+    }
     flushPersistentTransactions()
     const note = editorNotes.find(item => item.id === phonemeEditor.noteId)
     if (!note) return
@@ -3860,6 +3918,10 @@ export default function PianoRoll(props: Props) {
 
   async function resetPhonemes() {
     if (!phonemeEditor || !props.track) return
+    if (props.track.frozen) {
+      setPhonemeEditor(current => current ? { ...current, error: frozenTrackMessage() } : current)
+      return
+    }
     flushPersistentTransactions()
     const noteId = phonemeEditor.noteId
     const reqProjectId = props.project.id
@@ -3890,6 +3952,10 @@ export default function PianoRoll(props: Props) {
 
   async function syncAiPhonemes() {
     if (!props.track || props.track.type !== 'vocal' || !editorNotes.length || syncingPhonemes) return
+    if (props.track.frozen) {
+      notifyFrozenTrack()
+      return
+    }
     flushPersistentTransactions()
     const track = props.track
     const reqProjectId = props.project.id
@@ -3934,6 +4000,10 @@ export default function PianoRoll(props: Props) {
 
   async function bakeOrRecalcAiPitch(recalculate: boolean) {
     if (!props.track || props.track.type !== 'vocal' || !editorNotes.length || bakingAiPitch) return
+    if (!recalculate && props.track.frozen) {
+      notifyFrozenTrack()
+      return
+    }
     flushPersistentTransactions()
     const track = props.track
     const reqProjectId = props.project.id

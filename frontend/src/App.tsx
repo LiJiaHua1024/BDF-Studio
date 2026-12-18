@@ -4732,10 +4732,15 @@ export default function App() {
         harmonicGain.gain.value = 0.16
         const noteGain = ctx.createGain()
         const velocityGain = 0.05 + (Math.max(1, Math.min(127, entry.velocity)) / 127) * 0.11
+        const releaseStart = Math.max(start + 0.018, Math.min(stop - 0.01, entry.endClock - 0.015))
+        const attackEnd = Math.min(start + 0.014, start + (releaseStart - start) * 0.5)
+        const decayStart = start + 0.04
         noteGain.gain.setValueAtTime(0.0001, start)
-        noteGain.gain.exponentialRampToValueAtTime(velocityGain, start + 0.014)
-        noteGain.gain.setTargetAtTime(Math.max(0.0002, velocityGain * 0.65), start + 0.04, 0.12)
-        noteGain.gain.setTargetAtTime(0.0001, Math.max(start + 0.018, entry.endClock - 0.015), 0.045)
+        noteGain.gain.exponentialRampToValueAtTime(velocityGain, attackEnd)
+        if (decayStart < releaseStart - 0.002) {
+          noteGain.gain.setTargetAtTime(Math.max(0.0002, velocityGain * 0.65), decayStart, 0.12)
+        }
+        noteGain.gain.setTargetAtTime(0.0001, releaseStart, 0.045)
         osc.connect(noteGain)
         harmonic.connect(harmonicGain).connect(noteGain)
         noteGain.connect(entry.filter)
@@ -5000,7 +5005,7 @@ export default function App() {
       playback.current.startToken = undefined
       setPlaying(false)
       stopPlaybackAudio()
-      suspendSharedPlaybackContext()
+      if (!inputMonitorGraphsRef.current.size) suspendSharedPlaybackContext()
       cancelAnimationFrame(playback.current.raf)
       const pausedTicks = continueFromPause
         ? Math.max(0, Math.round(playheadTicks))

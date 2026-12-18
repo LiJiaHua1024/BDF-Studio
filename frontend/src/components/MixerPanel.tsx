@@ -1806,6 +1806,8 @@ function RoomEffectPanel(props: {
   const posYMeters = (activeDist * (spanM * 0.82)).toFixed(1)
 
   const updateFromPointer = (trackId: string, clientX: number, clientY: number) => {
+    const targetTrack = vocalTracks.find(item => item.id === trackId)
+    if (!targetTrack || targetTrack.frozen) return
     const rect = spaceRef.current?.getBoundingClientRect()
     if (!rect) return
     const x = clamp(((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1, -1, 1)
@@ -1863,31 +1865,37 @@ function RoomEffectPanel(props: {
         {vocalTracks.map(track => {
           const x = clamp(track.room_x ?? 0, -1, 1)
           const distance = clamp(track.room_distance ?? 0, 0, 1)
+          const locked = Boolean(track.frozen)
           return (
             <button
               key={track.id}
               type="button"
-              className={`room-voice-marker ${activeTrack?.id === track.id ? 'focused' : ''}`}
+              className={`room-voice-marker ${activeTrack?.id === track.id ? 'focused' : ''} ${locked ? 'locked' : ''}`.trim()}
               aria-label={t('{name} room position', { name: track.name })}
               data-track-id={track.id}
               data-room-x={x}
               data-room-distance={distance}
+              disabled={locked}
               style={{
                 left: `${((x + 1) / 2) * 100}%`,
                 top: `${82 - distance * 82}%`,
                 background: track.color,
               }}
-              title={t('{name}: x {x}, distance {distance}', { name: track.name, x: x.toFixed(2), distance: distance.toFixed(2) })}
+              title={locked
+                ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: track.name })
+                : t('{name}: x {x}, distance {distance}', { name: track.name, x: x.toFixed(2), distance: distance.toFixed(2) })}
               onPointerDown={event => {
+                if (locked) return
                 event.preventDefault()
                 event.stopPropagation()
                 setDraggingId(track.id)
                 ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
                 updateFromPointer(track.id, event.clientX, event.clientY)
               }}
-              onPointerMove={event => { if (draggingId === track.id) updateFromPointer(track.id, event.clientX, event.clientY) }}
+              onPointerMove={event => { if (!locked && draggingId === track.id) updateFromPointer(track.id, event.clientX, event.clientY) }}
               onPointerUp={() => setDraggingId(null)}
               onKeyDown={event => {
+                if (locked) return
                 const step = event.shiftKey ? 0.1 : 0.03
                 let patch: Partial<Track> | null = null
                 if (event.key === 'ArrowLeft') patch = { room_x: Number(clamp(x - step, -1, 1).toFixed(3)) }
