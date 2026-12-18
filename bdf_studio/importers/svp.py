@@ -219,12 +219,24 @@ def import_svp(path: Path, title: str | None = None) -> Project:
         mixer = _mapping(rt.get("mixer") or {}, "mixer")
 
         # Collect notes & parameters from mainGroup (+ linked library group if empty)
-        note_groups: list[tuple[dict[str, Any], int]] = [(main_group, _ticks_from_blicks(_float(main_ref.get("blickOffset", 0), "blickOffset")))]
+        note_groups: list[tuple[dict[str, Any], int, int]] = [
+            (
+                main_group,
+                _ticks_from_blicks(_float(main_ref.get("blickOffset", 0), "blickOffset")),
+                _int(main_ref.get("pitchOffset", 0), "pitchOffset"),
+            )
+        ]
         for ref in _array(rt.get("groups"), "track groups"):
             if isinstance(ref, dict):
                 gid = str(ref.get("groupID") or "")
                 if gid in library_groups:
-                    note_groups.append((library_groups[gid], _ticks_from_blicks(_float(ref.get("blickOffset", 0), "group blickOffset"))))
+                    note_groups.append(
+                        (
+                            library_groups[gid],
+                            _ticks_from_blicks(_float(ref.get("blickOffset", 0), "group blickOffset")),
+                            _int(ref.get("pitchOffset", 0), "group pitchOffset"),
+                        )
+                    )
 
         notes: list[Note] = []
         pitch_auto: list[EnvelopePoint] = []
@@ -233,8 +245,7 @@ def import_svp(path: Path, title: str | None = None) -> Project:
         air_auto: list[EnvelopePoint] = []
         falsetto_auto: list[EnvelopePoint] = []
 
-        pitch_offset = _int(main_ref.get("pitchOffset", 0), "pitchOffset")
-        for grp, offset_ticks in note_groups:
+        for grp, offset_ticks, pitch_offset in note_groups:
             for raw_n in _array(grp.get("notes"), "group notes"):
                 rn = _mapping(raw_n, "note")
                 start_ticks = max(0, offset_ticks + _ticks_from_blicks(_float(rn.get("onset", 0), "note onset")))
