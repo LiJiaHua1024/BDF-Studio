@@ -20,7 +20,7 @@ from bdf_studio.core.models import (
     TrackType,
     Vibrato,
 )
-from bdf_studio.core.phonemes import build_timed_phonemes_from_symbols, phonemes_for_text
+from bdf_studio.core.phonemes import PhonemeError, build_timed_phonemes_from_symbols, phonemes_for_text
 from bdf_studio.importers import trim_overlapping_monophonic_notes
 
 _OPENUTAU_COLOR_HEX = {
@@ -144,7 +144,13 @@ def _import_note(
         # default snap anchor; preserve user-authored first pitch points.
         contiguous = previous_note is not None and previous_note.end_ticks == start_ticks
         expected_snap_cents = float((previous_note.pitch - pitch) * 100) if contiguous else 0.0
-        if abs(points[0].offset_ms - (-40.0)) <= 1e-3 and abs(points[0].cents - expected_snap_cents) <= 1.0:
+        is_default_snap = abs(points[0].offset_ms - (-40.0)) <= 1e-3
+        is_shifted_snap = (
+            len(points) >= 2
+            and points[1].offset_ms < -40.0
+            and abs(points[0].offset_ms - (points[1].offset_ms - 1.0)) <= 1e-2
+        )
+        if (is_default_snap or is_shifted_snap) and abs(points[0].cents - expected_snap_cents) <= 1.0:
             points.pop(0)
     if len(points) == 1 and points[0].offset_ms == 40 and points[0].cents == 0:
         points = []
@@ -184,7 +190,10 @@ def _import_note(
                         offsets_ms.append(None)
                         locked_flags.append(False)
             else:
-                base_tokens = phonemes_for_text(note.lyric, language or "zh") if note.lyric else []
+                try:
+                    base_tokens = phonemes_for_text(note.lyric, language or "zh") if note.lyric else []
+                except PhonemeError:
+                    base_tokens = []
                 merged_symbols = [tok.symbol for tok in base_tokens]
                 merged_offsets: list[float | None] = [None] * len(merged_symbols)
                 merged_locked: list[bool] = [False] * len(merged_symbols)
@@ -368,8 +377,9 @@ def import_ustx(
             volume=_linear_volume(_floating(raw_track.get("volume", 0.0), "track volume")),
             pan=_clamp(_floating(raw_track.get("pan", 0.0), "track pan") / 100.0, -1.0, 1.0),
         )
+        ordered_voice_parts = sorted(voice_parts, key=lambda item: _integer(item.get("position", 0), "voice part position"))
         comment_had_lang = False
-        for part in sorted(voice_parts, key=lambda item: _integer(item.get("position", 0), "voice part position")):
+        for part in ordered_voice_parts:
             comment = str(part.get("comment") or "")
             if comment.startswith(("OpenACE voice_id:", "BDF Studio voice_id:")):
                 raw_meta = comment.split(":", 1)[1].strip()
@@ -385,6 +395,20 @@ def import_ustx(
                         parsed_engine = seg[7:].strip().lower()
                         if parsed_engine in {"auto", "soulx", "diffsinger"}:
                             track.vocal_engine = parsed_engine
+        if not comment_had_lang and ordered_voice_parts:
+            all_lyrics = "".join(
+                str(_mapping(raw_note, "note").get("lyric", "") or "")
+                for part in ordered_voice_parts
+                for raw_note in _array(part.get("notes"), "voice part notes")
+            )
+            has_kana = any("\u3040" <= ch <= "\u30ff" for ch in all_lyrics)
+            has_han = any("\u3400" <= ch <= "\u9fff" for ch in all_lyrics)
+            has_latin = any("a" <= ch.lower() <= "z" for ch in all_lyrics)
+            if has_kana:
+                track.language = "ja"
+            elif has_latin and not has_han:
+                track.language = "en"
+        for part in ordered_voice_parts:
             position = _integer(part.get("position", 0), "voice part position")
             for raw_note in sorted(_array(part.get("notes"), "voice part notes"), key=lambda item: _integer(_mapping(item, "note").get("position", 0), "note position")):
                 track.notes.append(_import_note(raw_note, position, track.notes[-1] if track.notes else None, project=project, language=track.language))
@@ -404,15 +428,6 @@ def import_ustx(
         track.automation.energy.sort(key=lambda point: point.ticks)
         track.automation.falsetto.sort(key=lambda point: point.ticks)
         track.automation.gender.sort(key=lambda point: point.ticks)
-        if not comment_had_lang:
-            all_lyrics = "".join(n.lyric or "" for n in track.notes)
-            has_kana = any("\u3040" <= ch <= "\u30ff" for ch in all_lyrics)
-            has_han = any("\u3400" <= ch <= "\u9fff" for ch in all_lyrics)
-            has_latin = any("a" <= ch.lower() <= "z" for ch in all_lyrics)
-            if has_kana:
-                track.language = "ja"
-            elif has_latin and not has_han:
-                track.language = "en"
 
         for part in sorted(wave_parts_by_track.get(index, []), key=lambda item: _integer(item.get("position", 0), "wave part position")):
             file_seconds = _floating(part.get("file_duration_ms", 0.0), "wave duration") / 1000.0
