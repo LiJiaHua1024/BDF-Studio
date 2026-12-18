@@ -345,6 +345,27 @@ def _metadata_language_for_track(track: Track) -> str:
     return "English" if english_units > cjk_units else "Mandarin"
 
 
+def _reference_language_for_track(track: Track, reference: Path) -> str:
+    """Resolve the reference prompt's own language rather than flipping per target clip.
+
+    Using target-clip language causes wrong-language ASR alignment on cross-lingual prompts
+    and timbre discontinuities across Mandarin/English clips in mixed-language tracks.
+    """
+    hints = f"{getattr(track, 'voice_id', '')} {reference.stem}".lower()
+    if any(tok in hints for tok in ("mandarin", "_zh", "-zh", "zh_", "zh-", "cmn")):
+        return "Mandarin"
+    if any(tok in hints for tok in ("cantonese", "_yue", "-yue", "yue_", "yue-", "zh-hk")):
+        return "Cantonese"
+    if any(tok in hints for tok in ("english", "_en", "-en", "en_", "en-")):
+        return "English"
+    lowered = str(track.language or "").lower()
+    if lowered in {"mixed-yue", "yue-en", "en-yue", "cantonese-english"}:
+        return "Cantonese"
+    if lowered in {"mixed", "multilingual", "zh-en", "en-zh"}:
+        return "Mandarin"
+    return _canonical_language(track.language)
+
+
 def _cantonese_syllables(text: str, phoneset: set[str]) -> list[str]:
     syllables = []
     for syllable in cantonese_jyutping_syllables(text):
@@ -992,7 +1013,8 @@ class SoulXSingerEngine:
             if progress:
                 progress(0.08, "waiting for SoulX-Singer VRAM slot")
             with self._acquire_vram("soulx-singer", 5.5, "svs", cancellation=cancellation):
-                prompt_meta = _clean_path(self.preprocess_reference(effective_reference, tmpdir / "prompt", _metadata_language_for_track(track), cancellation, progress))
+                ref_lang = _reference_language_for_track(track, reference)
+                prompt_meta = _clean_path(self.preprocess_reference(effective_reference, tmpdir / "prompt", ref_lang, cancellation, progress))
                 if progress:
                     progress(0.28, "preparing SoulX-Singer inference")
                 save_dir = tmpdir / "generated"
