@@ -69,24 +69,26 @@ def stepped_tempo_events(project: Project, resolution_ticks: int = 120) -> list[
     """Approximate step/linear tempo automation as ordered stepped tempo events.
 
     MIDI and several host project formats encode tempo as discrete events rather than
-    continuous ramp curves. This helper preserves the exact endpoints and densifies only
-    linear segments; it must not be treated as lossless roundtrip metadata.
+    continuous ramp curves. Each stepped interval uses the exact duration-preserving
+    effective BPM over [t0, t1) so cumulative timestamps never drift across tempo ramps.
     """
     points = project.normalized_tempo_map()
     events: dict[int, float] = {0: float(points[0].bpm)}
-    curve_eval = project._curve_bpm_at
+    ppq = float(project.ppq)
     for previous, point in zip(points, points[1:], strict=False):
         span = point.ticks - previous.ticks
         if point.curve == "linear" and span > 0:
             step = max(1, min(int(resolution_ticks), span))
-            p_start = previous.ticks
-            b_start = previous.bpm
-            b_end = point.bpm
-            mid_bpm = point.curve_mid_bpm
-            inv_span = 1.0 / span
-            for position in range(p_start + step, point.ticks, step):
-                events[int(position)] = float(curve_eval(b_start, b_end, (position - p_start) * inv_span, mid_bpm))
-            events[int(point.ticks)] = float(b_end)
+            boundaries = list(range(int(previous.ticks), int(point.ticks), step))
+            boundaries.append(int(point.ticks))
+            for t0, t1 in zip(boundaries, boundaries[1:], strict=False):
+                dt_s = project.ticks_to_seconds(t1) - project.ticks_to_seconds(t0)
+                if dt_s > 1e-12:
+                    bpm_eff = ((t1 - t0) / ppq) * 60.0 / dt_s
+                else:
+                    bpm_eff = float(project.bpm_at(t0))
+                events[t0] = float(bpm_eff)
+            events[int(point.ticks)] = float(point.bpm)
         else:
             events[int(point.ticks)] = float(point.bpm)
     return sorted(events.items())
