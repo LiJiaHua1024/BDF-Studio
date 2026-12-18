@@ -639,18 +639,22 @@ def load_voicebank_phoneme_resources(voicebank: DiffSingerVoicebank, phonemes_pa
         return resources
 
 
-def _resolve_mandarin_char(char: str, resources: DsPhonemeResources) -> list[str]:
+def _resolve_mandarin_char(char: str, resources: DsPhonemeResources, *, pinyin_override: str | None = None) -> list[str]:
     resources.ensure_language_loaded("zh")
     entries = resources.entries_by_lang.get("zh") or {}
     if not entries:
         resources.ensure_language_loaded("default")
         entries = resources.entries_by_lang.get("default") or {}
-    if char in entries:
+    if not pinyin_override and char in entries:
         return list(entries[char])
-    pinyin = lazy_pinyin(char, style=Style.NORMAL, errors=lambda _: [])
-    if not pinyin or not pinyin[0]:
-        raise PhonemeError(f"no Mandarin pronunciation found for '{char}' in DiffSinger")
-    syl = pinyin[0].lower().replace("u:", "v").replace("ü", "v")
+    if pinyin_override:
+        raw_syl = pinyin_override
+    else:
+        pinyin = lazy_pinyin(char, style=Style.NORMAL, errors=lambda _: [])
+        if not pinyin or not pinyin[0]:
+            raise PhonemeError(f"no Mandarin pronunciation found for '{char}' in DiffSinger")
+        raw_syl = pinyin[0]
+    syl = raw_syl.lower().replace("u:", "v").replace("ü", "v")
     if syl in entries:
         return list(entries[syl])
     if f"zh/{syl}" in entries:
@@ -727,7 +731,7 @@ def _resolve_english_word(word: str, resources: DsPhonemeResources) -> list[str]
     if not entries:
         resources.ensure_language_loaded("default")
         entries = resources.entries_by_lang.get("default") or {}
-    cleaned = re.sub(r"^[^A-Za-z']+|[^A-Za-z']+$", "", word).lower()
+    cleaned = re.sub(r"^[^A-Za-z']+|[^A-Za-z']+$", "", word.replace("\u2019", "'").replace("\u2018", "'")).lower()
     if not cleaned:
         return []
     if cleaned in entries:
@@ -766,7 +770,7 @@ def _resolve_english_word(word: str, resources: DsPhonemeResources) -> list[str]
     return out
 
 
-def _resolve_cantonese_text(raw: str, resources: DsPhonemeResources) -> list[str]:
+def _resolve_cantonese_text(raw: str, resources: DsPhonemeResources, *, jyutping_overrides: list[str] | None = None) -> list[str]:
     resources.ensure_language_loaded("yue")
     entries = resources.entries_by_lang.get("yue") or {}
     if not entries:
@@ -775,7 +779,8 @@ def _resolve_cantonese_text(raw: str, resources: DsPhonemeResources) -> list[str
     if not entries:
         raise PhonemeError("DiffSinger voicebank has no Cantonese (yue) phoneme dictionary")
     out: list[str] = []
-    for syl in cantonese_jyutping_syllables(raw):
+    syllables = jyutping_overrides if jyutping_overrides is not None else cantonese_jyutping_syllables(raw)
+    for syl in syllables:
         base = re.sub(r"\d+$", "", syl).lower()
         if syl in entries:
             out.extend(entries[syl])
@@ -801,6 +806,8 @@ def resolve_note_diffsinger_phonemes(
     resources: DsPhonemeResources,
     *,
     diffsinger_language: str = "",
+    pinyin_override: str | None = None,
+    jyutping_override: str | None = None,
 ) -> tuple[list[str], bool]:
     """Resolve one OpenACE Note's lyrics/manual phonemes into voicebank DiffSinger tokens."""
     if note.phonemes:
@@ -843,13 +850,14 @@ def resolve_note_diffsinger_phonemes(
             raise PhonemeError(f"no English DiffSinger phonemes resolved for '{raw}'")
         return phones, False
     if lang in {"yue", "cantonese", "zh-hk"}:
-        return _resolve_cantonese_text(raw, resources), False
+        return _resolve_cantonese_text(raw, resources, jyutping_overrides=[jyutping_override] if jyutping_override else None), False
 
+    normalized_raw = raw.replace("\u2019", "'").replace("\u2018", "'")
     if lang in {"mixed", "multilingual", "zh-en", "en-zh"}:
         phones = []
-        for token in re.findall(r"[\u3400-\u9fff]|[A-Za-z']+", raw):
+        for token in re.findall(r"[\u3400-\u9fff]|[A-Za-z']+", normalized_raw):
             if "\u3400" <= token <= "\u9fff":
-                phones.extend(_resolve_mandarin_char(token, resources))
+                phones.extend(_resolve_mandarin_char(token, resources, pinyin_override=pinyin_override if len(normalized_raw) == 1 else None))
             else:
                 phones.extend(_resolve_english_word(token, resources))
         if not phones:
@@ -858,9 +866,9 @@ def resolve_note_diffsinger_phonemes(
 
     if lang in {"mixed-yue", "yue-en", "en-yue", "cantonese-english"}:
         phones = []
-        for token in re.findall(r"[\u3400-\u9fff]+|[A-Za-z']+", raw):
+        for token in re.findall(r"[\u3400-\u9fff]+|[A-Za-z']+", normalized_raw):
             if "\u3400" <= token[0] <= "\u9fff":
-                phones.extend(_resolve_cantonese_text(token, resources))
+                phones.extend(_resolve_cantonese_text(token, resources, jyutping_overrides=[jyutping_override] if jyutping_override and len(token) == 1 else None))
             else:
                 phones.extend(_resolve_english_word(token, resources))
         if not phones:
@@ -868,12 +876,17 @@ def resolve_note_diffsinger_phonemes(
         return phones, False
 
     # Mandarin default
+    han_chars = [ch for ch in raw if "\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff"]
+    multi_pinyin = lazy_pinyin("".join(han_chars), style=Style.NORMAL, errors=lambda _: []) if len(han_chars) > 1 else []
+    han_idx = 0
     phones = []
     for ch in raw:
         if ch.isspace() or ch in "，。！？、,.!?":
             continue
         if "\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff":
-            phones.extend(_resolve_mandarin_char(ch, resources))
+            override = pinyin_override if len(han_chars) == 1 else (multi_pinyin[han_idx] if han_idx < len(multi_pinyin) else None)
+            han_idx += 1
+            phones.extend(_resolve_mandarin_char(ch, resources, pinyin_override=override))
         else:
             raise PhonemeError(f"Mandarin DiffSinger lyrics contain unsupported character '{ch}'")
     if not phones:
@@ -921,6 +934,57 @@ def build_diffsinger_note_sequence(
             if resources.is_vowel(p) and p not in {"SP", "AP"}:
                 last_vowel = p
 
+    # Precompute phrase-level Mandarin/Cantonese G2P context across consecutive
+    # single-Han-character notes so polyphones disambiguate accurately.
+    phrase_pinyin_by_idx: dict[int, str] = {}
+    phrase_jyutping_by_idx: dict[int, str] = {}
+    run_indices: list[int] = []
+    run_chars: list[str] = []
+    run_kind: str = ""
+
+    def _flush_han_run() -> None:
+        nonlocal run_indices, run_chars, run_kind
+        if len(run_chars) >= 2:
+            joined = "".join(run_chars)
+            if run_kind == "zh":
+                pys = lazy_pinyin(joined, style=Style.NORMAL, errors=lambda _: [])
+                if len(pys) == len(run_indices):
+                    for r_idx, py in zip(run_indices, pys, strict=False):
+                        if py:
+                            phrase_pinyin_by_idx[r_idx] = py
+            elif run_kind == "yue":
+                try:
+                    jps = cantonese_jyutping_syllables(joined)
+                except Exception:
+                    jps = []
+                if len(jps) == len(run_indices):
+                    for r_idx, jp in zip(run_indices, jps, strict=False):
+                        if jp:
+                            phrase_jyutping_by_idx[r_idx] = jp
+        run_indices = []
+        run_chars = []
+        run_kind = ""
+
+    for idx, note in enumerate(ordered):
+        raw = str(note.lyric or "").strip()
+        lang = _effective_lang(note, track_language, diffsinger_language)
+        is_single_han = len(raw) == 1 and ("\u3400" <= raw <= "\u9fff" or "\uf900" <= raw <= "\ufaff")
+        if is_single_han and not note.phonemes:
+            kind = "yue" if lang in {"yue", "cantonese", "zh-hk", "mixed-yue", "yue-en", "en-yue", "cantonese-english"} else ("zh" if lang not in {"ja", "jp", "japanese", "en", "en-us", "en-gb", "english"} else "")
+            if kind and (not run_kind or run_kind == kind):
+                run_kind = kind
+                run_indices.append(idx)
+                run_chars.append(raw)
+                continue
+            _flush_han_run()
+            if kind:
+                run_kind = kind
+                run_indices.append(idx)
+                run_chars.append(raw)
+        elif raw not in {"-", "+"}:
+            _flush_han_run()
+    _flush_han_run()
+
     for idx, note in enumerate(ordered):
         start_ms = float(project.ticks_to_seconds(note.start_ticks) * 1000.0)
         end_ms = float(project.ticks_to_seconds(note.end_ticks) * 1000.0)
@@ -950,6 +1014,8 @@ def build_diffsinger_note_sequence(
             track_language,
             resources,
             diffsinger_language=diffsinger_language,
+            pinyin_override=phrase_pinyin_by_idx.get(idx),
+            jyutping_override=phrase_jyutping_by_idx.get(idx),
         )
         is_v = [resources.is_vowel(p) for p in phones]
         is_g = [resources.is_glide(p) for p in phones]
