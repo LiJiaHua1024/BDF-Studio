@@ -553,6 +553,7 @@ export default function FlashScorePanel(props: Props) {
     } catch (error) {
       if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === epoch) {
         setSessionError(responseErrorMessage(error))
+        setSessionPollNonce(count => count + 1)
       }
     } finally {
       if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === epoch) {

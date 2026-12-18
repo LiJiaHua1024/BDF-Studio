@@ -1112,6 +1112,8 @@ export default function TransportBar(props: Props) {
   const activeTempoPoint = tempoPoints.filter(point => point.ticks <= Math.max(0, props.playheadTicks)).pop() || tempoPoints[0]
   const activeBpm = activeTempoPoint.bpm
   const [bpmDraft, setBpmDraft] = useState<string | null>(null)
+  const bpmEditBaselineRef = useRef<number | null>(null)
+  const skipNextBpmBlurCommitRef = useRef(false)
   const activeSignatureText = `${position.signature.numerator}/${position.signature.denominator}`
 
   function commitSignatureEdit() {
@@ -1130,13 +1132,23 @@ export default function TransportBar(props: Props) {
   }
 
   function commitBpmDraft() {
-    if (bpmDraft === null) return
+    if (bpmDraft === null) {
+      bpmEditBaselineRef.current = null
+      return
+    }
     const trimmed = bpmDraft.trim()
+    const baseline = bpmEditBaselineRef.current
+    bpmEditBaselineRef.current = null
     if (trimmed !== '') {
       const parsed = Number(trimmed)
       if (Number.isFinite(parsed)) {
         props.onBpmChange(Math.max(1, Math.min(360, parsed)))
+        setBpmDraft(null)
+        return
       }
+    }
+    if (baseline !== null) {
+      props.onBpmChange(baseline)
     }
     setBpmDraft(null)
   }
@@ -1416,25 +1428,47 @@ export default function TransportBar(props: Props) {
                 }
               }}
               onDoubleClick={event => event.currentTarget.select()}
-              onBlur={commitBpmDraft}
+              onFocus={() => {
+                skipNextBpmBlurCommitRef.current = false
+              }}
+              onBlur={() => {
+                if (skipNextBpmBlurCommitRef.current) {
+                  skipNextBpmBlurCommitRef.current = false
+                  return
+                }
+                commitBpmDraft()
+              }}
               onKeyDown={event => {
                 if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  skipNextBpmBlurCommitRef.current = true
+                  const baseline = bpmEditBaselineRef.current
+                  bpmEditBaselineRef.current = null
+                  if (bpmDraft !== null && baseline !== null) {
+                    props.onBpmChange(baseline)
+                  }
                   setBpmDraft(null)
                   event.currentTarget.blur()
                 } else if (event.key === 'Enter') {
+                  event.preventDefault()
+                  skipNextBpmBlurCommitRef.current = true
                   commitBpmDraft()
                   event.currentTarget.blur()
                 }
               }}
               onChange={e => {
                 const raw = e.target.value
+                if (bpmDraft === null) {
+                  bpmEditBaselineRef.current = activeBpm
+                }
                 setBpmDraft(raw)
                 if (raw.trim() === '') return
                 const trimmed = raw.trim()
                 if (trimmed === '.' || trimmed.endsWith('.')) return
                 const value = Number(trimmed)
-                if (Number.isFinite(value)) {
-                  props.onBpmChange(Math.max(1, Math.min(360, value)))
+                if (Number.isFinite(value) && value >= 1 && value <= 360) {
+                  props.onBpmChange(value)
                 }
               }}
             />
