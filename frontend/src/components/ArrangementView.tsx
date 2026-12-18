@@ -1684,46 +1684,32 @@ export default function ArrangementView(props: Props) {
           ctx.lineWidth = 1
         }
       })
-      if (rangeSelection && rangeSelection.endTicks > rangeSelection.startTicks) {
-        for (const item of rangeSelection.items) {
-          const trackIndex = props.project.tracks.findIndex(trackItem => trackItem.id === item.trackId)
-          if (trackIndex < 0) continue
-          const track = props.project.tracks[trackIndex]
-          const clipStartEnd = item.kind === 'audio'
-            ? (() => {
-              const clip = track.clips.find(clipItem => clipItem.id === item.clipId)
-              return clip ? { start: clip.start_ticks, end: clip.start_ticks + clipDuration(clip) } : null
-            })()
-            : (() => {
-              const clip = (track.midi_clips || []).find(clipItem => clipItem.id === item.clipId)
-              return clip ? { start: clip.start_ticks, end: clip.start_ticks + clip.duration_ticks } : null
-            })()
-          if (!clipStartEnd) continue
-          const selStart = Math.max(rangeSelection.startTicks, clipStartEnd.start)
-          const selEnd = Math.min(rangeSelection.endTicks, clipStartEnd.end)
-          if (selEnd <= selStart) continue
-          const sx = xForTick(selStart)
-          const ex = xForTick(selEnd)
-          const y = RULER_HEIGHT + trackIndex * ROW_HEIGHT
-          ctx.fillStyle = '#ffffff24'
-          ctx.fillRect(sx, y + 4, ex - sx, ROW_HEIGHT - 8)
-          ctx.strokeStyle = '#ffffffc8'
-          ctx.setLineDash([3, 2])
-          ctx.strokeRect(sx + .5, y + 4.5, ex - sx - 1, ROW_HEIGHT - 9)
-          ctx.setLineDash([])
-        }
-        for (const trackId of scoreExportTrackIds(rangeSelection)) {
-          const trackIndex = props.project.tracks.findIndex(trackItem => trackItem.id === trackId)
-          if (trackIndex < 0) continue
-          const track = props.project.tracks[trackIndex]
-          if (track.type !== 'vocal') continue
-          const y = RULER_HEIGHT + trackIndex * ROW_HEIGHT
-          for (const group of vocalClipViews(track, ppq)) {
-            const selStart = Math.max(rangeSelection.startTicks, group.start)
-            const selEnd = Math.min(rangeSelection.endTicks, group.end)
+      if ((rangeSelection && rangeSelection.endTicks > rangeSelection.startTicks) || vocalRangeDragPreview || marquee) {
+        ctx.save()
+        ctx.beginPath()
+        ctx.rect(LABEL_WIDTH, RULER_HEIGHT, Math.max(0, width - LABEL_WIDTH), Math.max(0, height - RULER_HEIGHT))
+        ctx.clip()
+        if (rangeSelection && rangeSelection.endTicks > rangeSelection.startTicks) {
+          for (const item of rangeSelection.items) {
+            const trackIndex = props.project.tracks.findIndex(trackItem => trackItem.id === item.trackId)
+            if (trackIndex < 0) continue
+            const track = props.project.tracks[trackIndex]
+            const clipStartEnd = item.kind === 'audio'
+              ? (() => {
+                const clip = track.clips.find(clipItem => clipItem.id === item.clipId)
+                return clip ? { start: clip.start_ticks, end: clip.start_ticks + clipDuration(clip) } : null
+              })()
+              : (() => {
+                const clip = (track.midi_clips || []).find(clipItem => clipItem.id === item.clipId)
+                return clip ? { start: clip.start_ticks, end: clip.start_ticks + clip.duration_ticks } : null
+              })()
+            if (!clipStartEnd) continue
+            const selStart = Math.max(rangeSelection.startTicks, clipStartEnd.start)
+            const selEnd = Math.min(rangeSelection.endTicks, clipStartEnd.end)
             if (selEnd <= selStart) continue
             const sx = xForTick(selStart)
             const ex = xForTick(selEnd)
+            const y = RULER_HEIGHT + trackIndex * ROW_HEIGHT
             ctx.fillStyle = '#ffffff24'
             ctx.fillRect(sx, y + 4, ex - sx, ROW_HEIGHT - 8)
             ctx.strokeStyle = '#ffffffc8'
@@ -1731,42 +1717,63 @@ export default function ArrangementView(props: Props) {
             ctx.strokeRect(sx + .5, y + 4.5, ex - sx - 1, ROW_HEIGHT - 9)
             ctx.setLineDash([])
           }
-        }
-      }
-      if (vocalRangeDragPreview) {
-        for (const [previewIndex, previewTrackId] of vocalRangeDragPreview.trackIds.entries()) {
-          const trackIndex = props.project.tracks.findIndex(track => track.id === previewTrackId)
-          if (trackIndex < 0) continue
-          const sx = xForTick(Math.max(0, vocalRangeDragPreview.startTicks + vocalRangeDragPreview.deltaTicks))
-          const ex = xForTick(Math.max(0, vocalRangeDragPreview.endTicks + vocalRangeDragPreview.deltaTicks))
-          const y = RULER_HEIGHT + trackIndex * ROW_HEIGHT
-          ctx.fillStyle = '#8f7cff42'
-          ctx.fillRect(sx, y + 4, ex - sx, ROW_HEIGHT - 8)
-          ctx.strokeStyle = '#d8d0ff'
-          ctx.setLineDash([5, 3])
-          ctx.lineWidth = 1.6
-          ctx.strokeRect(sx + .5, y + 4.5, ex - sx - 1, ROW_HEIGHT - 9)
-          ctx.setLineDash([])
-          ctx.lineWidth = 1
-          ctx.fillStyle = '#f2efff'
-          ctx.font = '9px Inter'
-          if (previewIndex === 0 && ex - sx > 58) {
-            const mixedPreview = vocalRangeDragPreview.trackIds.some(trackId => props.project.tracks.find(track => track.id === trackId)?.type !== 'vocal')
-            ctx.fillText(mixedPreview ? t('move arrangement range') : t('move vocal range'), sx + 5, y + 21)
+          for (const trackId of scoreExportTrackIds(rangeSelection)) {
+            const trackIndex = props.project.tracks.findIndex(trackItem => trackItem.id === trackId)
+            if (trackIndex < 0) continue
+            const track = props.project.tracks[trackIndex]
+            if (track.type !== 'vocal') continue
+            const y = RULER_HEIGHT + trackIndex * ROW_HEIGHT
+            for (const group of vocalClipViews(track, ppq)) {
+              const selStart = Math.max(rangeSelection.startTicks, group.start)
+              const selEnd = Math.min(rangeSelection.endTicks, group.end)
+              if (selEnd <= selStart) continue
+              const sx = xForTick(selStart)
+              const ex = xForTick(selEnd)
+              ctx.fillStyle = '#ffffff24'
+              ctx.fillRect(sx, y + 4, ex - sx, ROW_HEIGHT - 8)
+              ctx.strokeStyle = '#ffffffc8'
+              ctx.setLineDash([3, 2])
+              ctx.strokeRect(sx + .5, y + 4.5, ex - sx - 1, ROW_HEIGHT - 9)
+              ctx.setLineDash([])
+            }
           }
         }
-      }
-      if (marquee) {
-        const x1 = Math.min(marquee.startX, marquee.currentX)
-        const x2 = Math.max(marquee.startX, marquee.currentX)
-        const y1 = Math.min(marquee.startY, marquee.currentY)
-        const y2 = Math.max(marquee.startY, marquee.currentY)
-        ctx.fillStyle = '#7c8cff18'
-        ctx.fillRect(x1, y1, x2 - x1, y2 - y1)
-        ctx.strokeStyle = '#aab6ffcc'
-        ctx.setLineDash([4, 3])
-        ctx.strokeRect(x1 + .5, y1 + .5, x2 - x1, y2 - y1)
-        ctx.setLineDash([])
+        if (vocalRangeDragPreview) {
+          for (const [previewIndex, previewTrackId] of vocalRangeDragPreview.trackIds.entries()) {
+            const trackIndex = props.project.tracks.findIndex(track => track.id === previewTrackId)
+            if (trackIndex < 0) continue
+            const sx = xForTick(Math.max(0, vocalRangeDragPreview.startTicks + vocalRangeDragPreview.deltaTicks))
+            const ex = xForTick(Math.max(0, vocalRangeDragPreview.endTicks + vocalRangeDragPreview.deltaTicks))
+            const y = RULER_HEIGHT + trackIndex * ROW_HEIGHT
+            ctx.fillStyle = '#8f7cff42'
+            ctx.fillRect(sx, y + 4, ex - sx, ROW_HEIGHT - 8)
+            ctx.strokeStyle = '#d8d0ff'
+            ctx.setLineDash([5, 3])
+            ctx.lineWidth = 1.6
+            ctx.strokeRect(sx + .5, y + 4.5, ex - sx - 1, ROW_HEIGHT - 9)
+            ctx.setLineDash([])
+            ctx.lineWidth = 1
+            ctx.fillStyle = '#f2efff'
+            ctx.font = '9px Inter'
+            if (previewIndex === 0 && ex - Math.max(LABEL_WIDTH, sx) > 58) {
+              const mixedPreview = vocalRangeDragPreview.trackIds.some(trackId => props.project.tracks.find(track => track.id === trackId)?.type !== 'vocal')
+              ctx.fillText(mixedPreview ? t('move arrangement range') : t('move vocal range'), Math.max(LABEL_WIDTH + 5, sx + 5), y + 21)
+            }
+          }
+        }
+        if (marquee) {
+          const x1 = Math.min(marquee.startX, marquee.currentX)
+          const x2 = Math.max(marquee.startX, marquee.currentX)
+          const y1 = Math.min(marquee.startY, marquee.currentY)
+          const y2 = Math.max(marquee.startY, marquee.currentY)
+          ctx.fillStyle = '#7c8cff18'
+          ctx.fillRect(x1, y1, x2 - x1, y2 - y1)
+          ctx.strokeStyle = '#aab6ffcc'
+          ctx.setLineDash([4, 3])
+          ctx.strokeRect(x1 + .5, y1 + .5, x2 - x1, y2 - y1)
+          ctx.setLineDash([])
+        }
+        ctx.restore()
       }
       ctx.fillStyle = '#15161a'
       ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
@@ -1785,6 +1792,10 @@ export default function ArrangementView(props: Props) {
           ctx.beginPath(); ctx.moveTo(x, arrangementScrollTop + RULER_HEIGHT - 3); ctx.lineTo(x, arrangementScrollTop + RULER_HEIGHT); ctx.stroke()
         }
       }
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(LABEL_WIDTH, 0, Math.max(0, width - LABEL_WIDTH), height)
+      ctx.clip()
       ctx.fillStyle = '#8e94a3'
       ctx.font = '500 10px Inter, system-ui, sans-serif'
       for (let bar = barForTick(props.project, liveScroll); ticksForBar(props.project, bar) < endTicks; bar++) {
@@ -1827,6 +1838,7 @@ export default function ArrangementView(props: Props) {
           ctx.fillText(t('repaint region'), Math.max(LABEL_WIDTH + 5, sx + 5), RULER_HEIGHT + 13)
         }
       }
+      ctx.restore()
       if (snapGuideTicks !== null) {
         const guideX = Math.floor(xForTick(snapGuideTicks)) + 0.5
         if (guideX >= LABEL_WIDTH && guideX <= width) {
@@ -4569,6 +4581,12 @@ export default function ArrangementView(props: Props) {
     const startTicks = secondsToTicks(props.project, props.repaintRange.start)
     const endTicks = secondsToTicks(props.project, props.repaintRange.end)
     if (endTicks <= startTicks) return
+    const frozenTrack = props.project.tracks.find(track => track.frozen)
+    if (frozenTrack) {
+      setClipToolError(frozenTrackMessage(frozenTrack))
+      setMenu(null)
+      return
+    }
     props.beginTransaction()
     try {
       if (!(await flushBeforeServerOp())) return

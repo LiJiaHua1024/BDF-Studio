@@ -1550,17 +1550,22 @@ export default function GeneralMidiEditor(props: Props) {
       let dragIds = activeSelectedNoteIds.includes(hit.note.id) ? activeSelectedNoteIds : [hit.note.id]
       if (additive) {
         const wasSelected = activeSelectedNoteIds.includes(hit.note.id)
-        dragIds = wasSelected ? activeSelectedNoteIds : [...activeSelectedNoteIds, hit.note.id]
-        pendingAdditiveNoteRef.current = { noteId: hit.note.id, wasSelected, startX: pos.x, startY: pos.y }
-        if (!wasSelected) setSelectedNoteIds(dragIds)
+        if (isTrackFrozen) {
+          pendingAdditiveNoteRef.current = null
+          setSelectedNoteIds(wasSelected ? activeSelectedNoteIds.filter(id => id !== hit.note.id) : [...activeSelectedNoteIds, hit.note.id])
+        } else {
+          dragIds = wasSelected ? activeSelectedNoteIds : [...activeSelectedNoteIds, hit.note.id]
+          pendingAdditiveNoteRef.current = { noteId: hit.note.id, wasSelected, startX: pos.x, startY: pos.y }
+          if (!wasSelected) setSelectedNoteIds(dragIds)
+        }
       } else if (!activeSelectedNoteIds.includes(hit.note.id)) {
         setSelectedNoteIds([hit.note.id])
       }
+      audition(hit.note.pitch, true)
+      if (isTrackFrozen) return
       const originalNotes = visibleNotes()
         .filter(note => dragIds.includes(note.id))
         .map(note => ({ id: note.id, start: note.start_ticks, duration: note.duration_ticks, pitch: note.pitch, velocity: note.velocity }))
-      audition(hit.note.pitch, true)
-      if (isTrackFrozen) return
       props.beginTransaction()
       dragRef.current = { mode: hit.edge === 'right' ? 'resize' : 'move', noteId: hit.note.id, noteIds: dragIds, startX: pos.x, startY: pos.y, originalStart: hit.note.start_ticks, originalDuration: hit.note.duration_ticks, originalPitch: hit.note.pitch, originalVelocity: hit.note.velocity, originalNotes }
       return
@@ -1848,6 +1853,8 @@ export default function GeneralMidiEditor(props: Props) {
       pendingAdditiveNoteRef.current = null
       dragRef.current = null
       props.endTransaction()
+    } else if (pendingAdditiveNoteRef.current) {
+      pendingAdditiveNoteRef.current = null
     }
     releasePointerCaptureSafe(event.pointerId)
   }
