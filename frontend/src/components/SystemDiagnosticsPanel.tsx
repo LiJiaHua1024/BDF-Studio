@@ -44,6 +44,9 @@ function componentDotClass(status: string): string {
   return 'is-warn'
 }
 
+const isActiveCatalogJobState = (state?: string) =>
+  state === 'downloading' || state === 'verifying' || state === 'installing' || state === 'queued'
+
 export default function SystemDiagnosticsPanel(props: Props = {}) {
   const { locale, t } = useI18n()
   const [data, setData] = useState<RuntimeDiagnostics | null>(null)
@@ -89,9 +92,11 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const dsPollTimerRef = useRef<number | null>(null)
   const dsPollGenRef = useRef(0)
   const dsTrackedRef = useRef<Map<string, { primaryGrace: number; vocoderGrace: number }>>(new Map())
+  const ensureDsPollingRef = useRef<(mountGen: number) => void>(() => {})
   const sfPollTimerRef = useRef<number | null>(null)
   const sfPollGenRef = useRef(0)
   const sfTrackedRef = useRef<Map<string, { graceTicks: number }>>(new Map())
+  const ensureSfPollingRef = useRef<(mountGen: number) => void>(() => {})
   const prevInstallStatusRef = useRef<string | undefined>(undefined)
   const updateCheckGenerationRef = useRef(0)
   const updateCheckActiveRef = useRef(true)
@@ -108,8 +113,43 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       props.onDiagnosticsUpdated?.(next)
       void api.flashStatus().then(setFlashStatus).catch(() => {})
       void api.soulxWorkerStatus().then(setSoulxWorker).catch(() => {})
-      void api.listSystemSoundFonts().then(setSoundfontsInfo).catch(() => {})
-      void api.listDiffSingerCatalog?.().then(res => setDsCatalog(res.items || [])).catch(() => {})
+      void api.listSystemSoundFonts().then(info => {
+        if (!mountedRef.current) return
+        setSoundfontsInfo(info)
+        const activeSfIds = (info.catalog || [])
+          .filter(item => isActiveCatalogJobState(item.job?.state))
+          .map(item => item.id)
+        if (activeSfIds.length) {
+          for (const id of activeSfIds) {
+            if (!sfTrackedRef.current.has(id)) sfTrackedRef.current.set(id, { graceTicks: 0 })
+          }
+          setSfBusyIds(ids => [...new Set([...ids, ...activeSfIds])])
+          ensureSfPollingRef.current(sfPollGenRef.current)
+        }
+      }).catch(() => {})
+      void api.listDiffSingerCatalog?.().then(res => {
+        if (!mountedRef.current) return
+        const items = res.items || []
+        setDsCatalog(items)
+        const activeDsIds = items
+          .filter(item => {
+            if (isActiveCatalogJobState(item.job?.state)) return true
+            if (item.installed && item.recommended_vocoder_id) {
+              const voc = items.find(candidate => candidate.id === item.recommended_vocoder_id)
+              return Boolean(voc && isActiveCatalogJobState(voc.job?.state))
+            }
+            return false
+          })
+          .filter(item => item.category !== 'diffsinger_vocoder' || !items.some(vb => vb.recommended_vocoder_id === item.id && (isActiveCatalogJobState(vb.job?.state) || vb.installed)))
+          .map(item => item.id)
+        if (activeDsIds.length) {
+          for (const id of activeDsIds) {
+            if (!dsTrackedRef.current.has(id)) dsTrackedRef.current.set(id, { primaryGrace: 0, vocoderGrace: 0 })
+          }
+          setDsBusyIds(ids => [...new Set([...ids, ...activeDsIds])])
+          ensureDsPollingRef.current(dsPollGenRef.current)
+        }
+      }).catch(() => {})
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -188,6 +228,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       })
     }, 900)
   }
+  ensureSfPollingRef.current = ensureSfPolling
 
   const handleInstallSoundFont = async (itemId: string) => {
     const mountGen = sfPollGenRef.current
@@ -297,6 +338,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       })
     }, 900)
   }
+  ensureDsPollingRef.current = ensureDsPolling
 
   const handleInstallDiffSinger = async (itemId: string) => {
     const mountGen = dsPollGenRef.current

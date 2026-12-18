@@ -664,7 +664,7 @@ export default function TempoLane(props: Props) {
   function editSelected(ticks: number, bpm: number) {
     if (!selectedPoint) return
     const originalTick = selectedPoint.ticks
-    const nextTick = originalTick === 0 ? 0 : Math.max(minimumPointStep, snap(ticks))
+    const nextTick = originalTick === 0 ? 0 : ticks === originalTick ? originalTick : Math.max(minimumPointStep, snap(ticks))
     if (originalTick !== 0 && nextTick !== originalTick) {
       const collision = sortedPositivePoints(props.project).some(point => point.ticks === nextTick)
       if (collision) {
@@ -737,14 +737,26 @@ export default function TempoLane(props: Props) {
     return () => window.removeEventListener('keydown', onKeyDown, true)
   })
 
-  function onWheel(event: React.WheelEvent) {
+  const wheelHandlerRef = useRef<(event: WheelEvent) => void>(() => {})
+  wheelHandlerRef.current = (event: WheelEvent) => {
+    event.preventDefault()
+    const canvas = canvasRef.current
+    if (!canvas) return
     if (event.ctrlKey || event.metaKey) {
-      const rect = event.currentTarget.getBoundingClientRect()
+      const rect = canvas.getBoundingClientRect()
       props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, props.project.ppq))
     } else {
       props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'tempo' })
     }
   }
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const listener = (event: WheelEvent) => wheelHandlerRef.current(event)
+    canvas.addEventListener('wheel', listener, { passive: false })
+    return () => canvas.removeEventListener('wheel', listener)
+  }, [])
 
   const laneWidth = canvasRef.current?.parentElement?.clientWidth || 800
   const editorOnLeft = selectedPoint ? xForTick(selectedPoint.ticks) > laneWidth / 2 : false
@@ -770,7 +782,7 @@ export default function TempoLane(props: Props) {
       onPointerLeave={() => { tempoHoverRef.current = false }}
       onContextMenu={event => event.preventDefault()}
     >
-      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onWheel={onWheel} />
+      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} />
       {(() => {
         const px = Math.floor(xForTick(props.playheadTicks))
         return <div ref={playheadOverlayRef} className="global-lane-playhead" style={{ transform: `translateX(${px}px)`, display: px >= LABEL_WIDTH ? undefined : 'none' }} aria-hidden="true" />

@@ -50,7 +50,10 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
         for msg in midi_track:
             abs_ticks += msg.time
             if msg.type == "set_tempo":
-                tempo_events[abs_ticks] = round(mido.tempo2bpm(msg.tempo), 6)
+                raw_tempo = int(getattr(msg, "tempo", 0))
+                if raw_tempo <= 0:
+                    raise ValueError("invalid MIDI set_tempo event: tempo must be positive")
+                tempo_events[abs_ticks] = round(mido.tempo2bpm(raw_tempo), 6)
             elif msg.type == "time_signature":
                 numerator = int(getattr(msg, "numerator", 4))
                 denominator = int(getattr(msg, "denominator", 4))

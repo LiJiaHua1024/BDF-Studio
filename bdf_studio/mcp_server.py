@@ -47,6 +47,7 @@ from bdf_studio.core.chords import (
     update_chord_event,
 )
 from bdf_studio.core.consolidation import consolidate_project_clips
+from bdf_studio.core.freeze import FrozenTrackLockError
 from bdf_studio.core.freeze_ops import freeze_track, unfreeze_track
 from bdf_studio.core.fx_library import (
     apply_chain_to_project,
@@ -2215,6 +2216,19 @@ def upsert_audio_clip(project_id: str, track_id: str, clip: dict, clip_id: str |
     return dumps(item.model_dump(mode="json"))
 
 
+def _ensure_tracks_unfrozen(tracks: list[Any]) -> None:
+    for track in tracks:
+        if track.frozen is not None:
+            raise FrozenTrackLockError(f"track '{track.name}' is frozen; unfreeze it before editing notes, clips, or effects")
+
+
+def _cleanup_generated_audio_outputs(paths: list[Path | None], preserve_paths: set[str] | None = None) -> None:
+    preserved = preserve_paths or set()
+    for path in paths:
+        if path is not None and str(path) not in preserved:
+            Path(str(path)).unlink(missing_ok=True)
+
+
 def consolidate_clips(project_id: str, track_id: str, clip_ids: list[str]) -> str:
     """Consolidate selected audio clips independently per owning audio/accompaniment track, baking trims/gain/fades/selected-clip crossfades/rendered warp output while preserving gaps; track_id is retained as a compatibility anchor."""
     store_obj = _store()
@@ -2222,8 +2236,15 @@ def consolidate_clips(project_id: str, track_id: str, clip_ids: list[str]) -> st
     with _project_mutation_lock(project_id):
         project = store_obj.get(project_id)
         project.track(track_id)
+        selected_ids = set(clip_ids)
+        affected_tracks = [track for track in project.tracks if any(clip.id in selected_ids for clip in track.clips)]
+        _ensure_tracks_unfrozen(affected_tracks)
         results = consolidate_project_clips(project, clip_ids, uploads_dir)
-        save_and_notify(project)
+        try:
+            save_and_notify(project)
+        except Exception:
+            _cleanup_generated_audio_outputs([output for _result_track, _consolidated, output in results])
+            raise
     rows = []
     for result_track, consolidated, output in results:
         media = core_media_entry(output)
@@ -2292,6 +2313,8 @@ def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, p
         clip = next((item for item in track.clips if item.id == clip_id), None)
         if clip is None:
             raise KeyError(f"clip not found: {clip_id}")
+        _ensure_tracks_unfrozen([track])
+        original_path = str(clip.path)
         updated, output, analyzed_bpm = process_audio_clip(
             project,
             clip,
@@ -2301,7 +2324,11 @@ def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, p
             formant_semitones=formant_semitones,
             tempo_factor=tempo_factor,
         )
-        save_and_notify(project)
+        try:
+            save_and_notify(project)
+        except Exception:
+            _cleanup_generated_audio_outputs([output], preserve_paths={original_path})
+            raise
     media = None
     if output is not None:
         media = core_media_entry(output)
@@ -2319,6 +2346,8 @@ def warp_clip(project_id: str, track_id: str, clip_id: str, enabled: bool | None
         clip = next((item for item in track.clips if item.id == clip_id), None)
         if clip is None:
             raise KeyError(f"clip not found: {clip_id}")
+        _ensure_tracks_unfrozen([track])
+        original_path = str(clip.path)
         output = None
         if reset:
             updated, output = reset_clip_warp_markers(project, clip, uploads_dir)
@@ -2336,7 +2365,11 @@ def warp_clip(project_id: str, track_id: str, clip_id: str, enabled: bool | None
             updated, output = set_clip_warp_enabled(project, clip, enabled, uploads_dir)
         else:
             raise ValueError("provide enabled, markers, mode, set_clip_start, slide, reset, or sync_project")
-        save_and_notify(project)
+        try:
+            save_and_notify(project)
+        except Exception:
+            _cleanup_generated_audio_outputs([output], preserve_paths={original_path})
+            raise
     media = None
     if output is not None:
         media = core_media_entry(output)

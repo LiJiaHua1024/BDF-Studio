@@ -517,14 +517,26 @@ export default function ChordLane(props: Props) {
     setMenu({ x: event.clientX, y: event.clientY, clipId: hit?.clip.id || null, ticks: tickForX(pos.x) })
   }
 
-  function onWheel(event: React.WheelEvent) {
+  const wheelHandlerRef = useRef<(event: WheelEvent) => void>(() => {})
+  wheelHandlerRef.current = (event: WheelEvent) => {
+    event.preventDefault()
+    const canvas = canvasRef.current
+    if (!canvas) return
     if (event.ctrlKey || event.metaKey) {
-      const rect = event.currentTarget.getBoundingClientRect()
+      const rect = canvas.getBoundingClientRect()
       props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
     } else {
       props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'chord' })
     }
   }
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const listener = (event: WheelEvent) => wheelHandlerRef.current(event)
+    canvas.addEventListener('wheel', listener, { passive: false })
+    return () => canvas.removeEventListener('wheel', listener)
+  }, [])
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -564,7 +576,7 @@ export default function ChordLane(props: Props) {
 
   return (
     <div className="chord-lane">
-      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} onWheel={onWheel} />
+      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
       {(() => {
         const px = Math.floor(xForTick(props.playheadTicks))
         return <div ref={playheadOverlayRef} className="global-lane-playhead" style={{ transform: `translateX(${px}px)`, display: px >= LABEL_WIDTH ? undefined : 'none' }} aria-hidden="true" />

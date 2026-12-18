@@ -1091,3 +1091,19 @@
   flex-direction: column;
   gap: 5px;
 }
+
+.fx-locked-notice {
+  margin: 6px 0 8px;
+  padding: 6px 8px;
+  border-radius: var(--bdf-radius-sm);
+  border: 1px solid rgba(255, 193, 79, 0.35);
+  background: rgba(255, 193, 79, 0.1);
+  color: var(--bdf-text-primary);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.fx-editor-body.is-locked {
+  opacity: 0.58;
+  pointer-events: none;
+}

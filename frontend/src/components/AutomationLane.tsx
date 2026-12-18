@@ -114,7 +114,7 @@ function AutomationLane(props: Props) {
   const [tab, setTab] = useState<Tab>('dynamic')
   const [lane, setLane] = useState<LaneKey>('dynamic')
   const [tool, setTool] = useState<'brush' | 'line' | 'erase'>('brush')
-  const dragRef = useRef<{ drawing: boolean; startTick: number; startValue: number; lineStart?: EnvelopePoint }>({ drawing: false, startTick: 0, startValue: 0 })
+  const dragRef = useRef<{ drawing: boolean; startTick: number; startValue: number; lineStart?: EnvelopePoint; lineEnd?: { ticks: number; value: number } }>({ drawing: false, startTick: 0, startValue: 0 })
   const phonemeDragRef = useRef<{
     noteId: string
     edge: 'start' | 'between' | 'end'
@@ -391,6 +391,32 @@ function AutomationLane(props: Props) {
     }, true)
   }
 
+  function writeLineSegment(startTick: number, startValue: number, endTick: number, endValue: number) {
+    if (!props.track) return
+    const trackId = props.track.id
+    const sTick = Math.round(startTick)
+    const eTick = Math.round(endTick)
+    const lo = Math.min(sTick, eTick)
+    const hi = Math.max(sTick, eTick)
+    props.updateProject(project => {
+      const track = project.tracks.find(t => t.id === trackId)
+      if (!track) return
+      const existing = clonePoints(pointsFor(track, lane))
+      if (lo === hi) {
+        upsertPoint(existing, { ticks: lo, value: endValue, curve: 'linear' })
+        writeVocalAutomationLanePoints(track, props.clipId, lane, existing)
+        return
+      }
+      const filtered = existing.filter(point => point.ticks < lo || point.ticks > hi)
+      filtered.push(
+        { ticks: sTick, value: startValue, curve: 'linear' },
+        { ticks: eTick, value: endValue, curve: 'linear' },
+      )
+      filtered.sort((a, b) => a.ticks - b.ticks)
+      writeVocalAutomationLanePoints(track, props.clipId, lane, filtered)
+    }, true)
+  }
+
   useEffect(() => {
     const canvas = canvasRef.current
     const parent = canvas?.parentElement
@@ -624,6 +650,29 @@ function AutomationLane(props: Props) {
           ctx.beginPath(); ctx.arc(xForTick(p.ticks), yForValue(p.value), 3, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
         }
         ctx.lineWidth = 1
+        if (dragRef.current.drawing && tool === 'line' && dragRef.current.lineStart && dragRef.current.lineEnd) {
+          const sx = xForTick(dragRef.current.lineStart.ticks)
+          const sy = yForValue(dragRef.current.lineStart.value)
+          const ex = xForTick(dragRef.current.lineEnd.ticks)
+          const ey = yForValue(dragRef.current.lineEnd.value)
+          ctx.save()
+          ctx.strokeStyle = trackColor
+          ctx.lineWidth = 2
+          ctx.setLineDash([4, 3])
+          ctx.beginPath()
+          ctx.moveTo(sx, sy)
+          ctx.lineTo(ex, ey)
+          ctx.stroke()
+          ctx.setLineDash([])
+          ctx.fillStyle = '#ffffff'
+          for (const [px, py] of [[sx, sy], [ex, ey]]) {
+            ctx.beginPath()
+            ctx.arc(px, py, 3.5, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.stroke()
+          }
+          ctx.restore()
+        }
       }
       ctx.restore()
     }
@@ -745,8 +794,9 @@ function AutomationLane(props: Props) {
       return
     }
     const value = valueForY(pos.y, pos.height)
-    dragRef.current = { drawing: true, startTick: tick, startValue: value, lineStart: { ticks: tick, value, curve: 'linear' } }
-    if (tool !== 'line') writeLanePoint(tick, value, tool === 'erase')
+    dragRef.current = { drawing: true, startTick: tick, startValue: value, lineStart: { ticks: tick, value, curve: 'linear' }, lineEnd: tool === 'line' ? { ticks: tick, value } : undefined }
+    if (tool === 'line') drawRef.current()
+    else writeLanePoint(tick, value, tool === 'erase')
     canvasRef.current?.setPointerCapture(event.pointerId)
   }
 
@@ -857,7 +907,11 @@ function AutomationLane(props: Props) {
       if (canvasRef.current) canvasRef.current.style.cursor = hit ? 'grab' : 'crosshair'
       return
     }
-    if (tool === 'line') return
+    if (tool === 'line') {
+      dragRef.current.lineEnd = { ticks: tickForX(pos.x), value: valueForY(pos.y, pos.height) }
+      drawRef.current()
+      return
+    }
     writeLanePoint(tickForX(pos.x), valueForY(pos.y, pos.height), tool === 'erase')
   }
 
@@ -888,11 +942,13 @@ function AutomationLane(props: Props) {
       const pos = pointer(event)
       const endTick = tickForX(pos.x)
       const endValue = valueForY(pos.y, pos.height)
-      writeLanePoint(dragRef.current.lineStart.ticks, dragRef.current.lineStart.value, false)
-      writeLanePoint(endTick, endValue, false)
+      writeLineSegment(dragRef.current.lineStart.ticks, dragRef.current.lineStart.value, endTick, endValue)
+      dragRef.current.lineStart = undefined
+      dragRef.current.lineEnd = undefined
     }
     if (dragRef.current.drawing) props.endTransaction()
     dragRef.current.drawing = false
+    drawRef.current()
     releasePointerCaptureSafe(event.pointerId)
   }
 

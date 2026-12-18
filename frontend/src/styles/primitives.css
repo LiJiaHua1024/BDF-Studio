@@ -98,6 +98,7 @@
   position: fixed;
   z-index: 1200;
   min-width: 120px;
+  max-width: calc(100vw - 16px);
   max-height: 260px;
   overflow-y: auto;
   padding: 4px;
@@ -124,6 +125,12 @@
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.oa-select-option > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .oa-select-option:hover:not(:disabled),
