@@ -580,6 +580,7 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Please save the project before creating handoff artifacts.': '请先保存工程后再创建交接产物。',
   'Please save the project before committing changes.': '请先保存工程后再提交更改。',
   'Please save the project before importing.': '请先保存工程后再导入。',
+  'Please save or resolve conflicts on the current project before switching projects.': '切换工程前请先保存当前工程或解决冲突。',
   'Unable to play audio: {reason}': '无法播放音频：{reason}',
 
 }

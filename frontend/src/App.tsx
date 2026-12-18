@@ -1505,7 +1505,7 @@ export default function App() {
   const firstSelectedTrackIdRef = useRef(firstSelectedTrackId)
   selectedTrackIdRef.current = selectedTrackId
   firstSelectedTrackIdRef.current = firstSelectedTrackId
-  const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackWasRunning: boolean; punchInTicks: number | null; punchOutTicks: number | null; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number; endTicksOverride?: number }[] } | null>(null)
+  const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackStartMs: number | null; playbackWasRunning: boolean; punchInTicks: number | null; punchOutTicks: number | null; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number; endTicksOverride?: number }[] } | null>(null)
   const virtualKeysDownRef = useRef<Map<string, number>>(new Map())
   const projectRef = useRef<Project | null>(null)
   const transactionBase = useRef<Project | null>(null)
@@ -1677,6 +1677,8 @@ export default function App() {
       try {
         const active = projectRef.current?.id === next.id ? projectRef.current : next
         const seqAtExec = localDirtySeqRef.current
+        const preMergeLocal = clone(active)
+        let remoteMerged = false
         let toSave = clone(active)
         if (!options?.forceOverwrite && serverUpdatedAtRef.current > 0) {
           const serverLatest = await api.getProject(toSave.id)
@@ -1690,6 +1692,7 @@ export default function App() {
               throw new Error(tr('Another window saved conflicting changes. Choose whether to keep your edits or reload the newer version.'))
             }
             recordServerSnapshot(serverLatest)
+            remoteMerged = true
             toSave = merged
             if (isSameActiveProject() && localDirtySeqRef.current === seqAtExec) {
               setProjectRef(clone(merged))
@@ -1708,11 +1711,27 @@ export default function App() {
           syncedDirtySeqRef.current = Math.max(syncedDirtySeqRef.current, seqAtExec)
         }
         if (activeAfterSave?.id === savedProject.id) {
-          const synced = syncServerNormalizedProjectMetadata(activeAfterSave, savedProject, {
+          let syncSource = activeAfterSave
+          let mergedRemoteDuringSave = false
+          if (remoteMerged && localDirtySeqRef.current !== seqAtExec) {
+            const postMerge = mergeCrossWindowProjects(preMergeLocal, activeAfterSave, savedProject)
+            if (postMerge.conflicts.length > 0) {
+              const conflict = { projectId: savedProject.id, incoming: savedProject, conflicts: postMerge.conflicts }
+              crossWindowConflictRef.current = conflict
+              setCrossWindowConflict(conflict)
+              throw new Error(tr('Another window saved conflicting changes. Choose whether to keep your edits or reload the newer version.'))
+            }
+            syncSource = postMerge.merged
+            mergedRemoteDuringSave = true
+          }
+          const synced = syncServerNormalizedProjectMetadata(syncSource, savedProject, {
             allowStructuralBoundsSync: localDirtySeqRef.current === seqAtExec,
           })
           if (synced.changed) {
             setProjectRef(synced.next)
+          } else if (mergedRemoteDuringSave) {
+            syncSource.updated_at = savedProject.updated_at
+            setProjectRef(syncSource)
           } else if (localDirtySeqRef.current === seqAtExec) {
             activeAfterSave.updated_at = savedProject.updated_at
           }
@@ -1780,6 +1799,30 @@ export default function App() {
     return saveStateRef.current !== 'error'
   }, [saveProjectNow])
   flushPendingSaveRef.current = flushPendingSave
+
+  const ensureSavedBeforeProjectTransition = useCallback(async (transitionSeq: number): Promise<boolean> => {
+    if (
+      saveTimer.current !== null
+      || localDirtySeqRef.current !== syncedDirtySeqRef.current
+      || crossWindowConflictRef.current !== null
+      || saveStateRef.current === 'error'
+    ) {
+      if (flushPendingSaveRef.current) {
+        let flushed = false
+        try {
+          flushed = await flushPendingSaveRef.current()
+        } catch {
+          flushed = false
+        }
+        if (projectTransitionSeqRef.current !== transitionSeq) return false
+        if (!flushed) {
+          setError(saveErrorRef.current || tr('Please save or resolve conflicts on the current project before switching projects.'))
+          return false
+        }
+      }
+    }
+    return projectTransitionSeqRef.current === transitionSeq
+  }, [])
 
   const desktopHasUnsavedChanges = useCallback(() => {
     return (
@@ -2626,11 +2669,8 @@ export default function App() {
   const openProject = useCallback(async (projectId: string) => {
     const transitionSeq = ++projectTransitionSeqRef.current
     try {
+      if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return
       stopPlaybackForProjectSwitch()
-      if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
-        try { await flushPendingSaveRef.current() } catch {}
-      }
-      if (projectTransitionSeqRef.current !== transitionSeq) return
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
       const epoch = ++activeProjectEpochRef.current
@@ -2649,16 +2689,13 @@ export default function App() {
     } catch (e: any) {
       if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
     }
-  }, [stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+  }, [ensureSavedBeforeProjectTransition, stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const activateNewProject = useCallback(async (loader: () => Promise<Project>): Promise<Project | null> => {
     const transitionSeq = ++projectTransitionSeqRef.current
     try {
+      if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return null
       stopPlaybackForProjectSwitch()
-      if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
-        try { await flushPendingSaveRef.current() } catch {}
-      }
-      if (projectTransitionSeqRef.current !== transitionSeq) return null
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
       const epoch = ++activeProjectEpochRef.current
@@ -2682,7 +2719,7 @@ export default function App() {
       locallyDeletingProjectId.current = null
       return null
     }
-  }, [stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+  }, [ensureSavedBeforeProjectTransition, stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const createNewProject = useCallback(
     () => activateNewProject(() => api.createProject('Untitled BDF Studio Project')),
@@ -2751,11 +2788,8 @@ export default function App() {
     if (!sourceId) return
     const transitionSeq = ++projectTransitionSeqRef.current
     try {
+      if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return
       stopPlaybackForProjectSwitch()
-      if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
-        try { await flushPendingSaveRef.current() } catch {}
-      }
-      if (projectTransitionSeqRef.current !== transitionSeq) return
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
       const epoch = ++activeProjectEpochRef.current
@@ -2775,16 +2809,13 @@ export default function App() {
     } catch (e: any) {
       if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
     }
-  }, [stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+  }, [ensureSavedBeforeProjectTransition, stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const instantiateTemplateById = useCallback(async (templateId: string) => {
     const transitionSeq = ++projectTransitionSeqRef.current
     try {
+      if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return
       stopPlaybackForProjectSwitch()
-      if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
-        try { await flushPendingSaveRef.current() } catch {}
-      }
-      if (projectTransitionSeqRef.current !== transitionSeq) return
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
       const epoch = ++activeProjectEpochRef.current
@@ -3405,8 +3436,8 @@ export default function App() {
     setMidiRecording(false)
     const current = projectRef.current
     if (!current) return
-    const playbackZero = !session.playbackWasRunning && playback.current.startMs >= session.startMs && playback.current.startMs - session.startMs < 3000
-      ? playback.current.startMs
+    const playbackZero = !session.playbackWasRunning && session.playbackStartMs !== null
+      ? session.playbackStartMs
       : session.startMs
     const latencyCompMs = Math.max(0, Math.min(500, Number(window.localStorage.getItem('openace_record_latency_comp_ms') || 0) || 0))
     const events = session.completed.flatMap(event => {
@@ -3525,6 +3556,7 @@ export default function App() {
       trackId: targetTrack.id,
       startTicks: Math.max(0, Math.round(playheadTicks)),
       startMs: performance.now(),
+      playbackStartMs: null,
       playbackWasRunning: playing,
       punchInTicks: punchRange?.startTicks ?? null,
       punchOutTicks: punchRange?.endTicks ?? null,
@@ -4112,7 +4144,6 @@ export default function App() {
       return false
     }
     if (isStale()) return false
-    playback.current.ctx = ctx
     if (ctx && projectUsesLimiter(targetProject)) {
       try {
         await ensureLimiterWorklet(ctx)
@@ -4123,10 +4154,14 @@ export default function App() {
       if (isStale()) return false
     }
     if (!deferred && !continuous) {
-      playback.current.startMs = performance.now()
+      const startedAtMs = performance.now()
+      playback.current.startMs = startedAtMs
       playback.current.startTicks = startTicks
       playback.current.startContextTime = ctx?.currentTime || 0
       playback.current.timingProject = targetProject
+      if (midiSessionRef.current && !midiSessionRef.current.playbackWasRunning && midiSessionRef.current.playbackStartMs === null) {
+        midiSessionRef.current.playbackStartMs = startedAtMs
+      }
     }
     const decodeFailures: string[] = []
     const tracksAndBuffers = await Promise.all(audible.flatMap(track => track.playbackSources.map(async sourceSpec => {
@@ -4179,6 +4214,8 @@ export default function App() {
       console.warn('Playback routing graph is invalid', error)
       return false
     }
+    if (isStale()) return false
+    playback.current.ctx = ctx
     const renderedTrackById = new Map(renderedTracks.map(item => [item.id, item]))
     const latencyProject: Project = {
       ...targetProject,
@@ -5628,11 +5665,8 @@ export default function App() {
     const transitionSeq = ++projectTransitionSeqRef.current
     setImportingAudio(true)
     try {
+      if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return
       stopPlaybackForProjectSwitch()
-      if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
-        try { await flushPendingSaveRef.current() } catch {}
-      }
-      if (projectTransitionSeqRef.current !== transitionSeq) return
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
       const epoch = ++activeProjectEpochRef.current
@@ -5659,19 +5693,16 @@ export default function App() {
     }
   }
 
-  async function handleImportedProject(promise: Promise<Project>) {
+  async function handleImportedProject(loader: () => Promise<Project>) {
     const transitionSeq = ++projectTransitionSeqRef.current
     try {
+      if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return
       stopPlaybackForProjectSwitch()
-      if ((saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current) && flushPendingSaveRef.current) {
-        try { await flushPendingSaveRef.current() } catch {}
-      }
-      if (projectTransitionSeqRef.current !== transitionSeq) return
       if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
       transactionBase.current = null
       const epoch = ++activeProjectEpochRef.current
       saveVersion.current += 1
-      const imported = await promise
+      const imported = await loader()
       if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
       const list = await api.listProjects()
       if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
@@ -5806,16 +5837,16 @@ export default function App() {
         onInstantiateTemplate={instantiateTemplateById}
         onImportMidi={file => {
           const musicXml = /\.(musicxml|xml|mxl)$/i.test(file.name)
-          void handleImportedProject(isDesktopLocalImport(file)
+          void handleImportedProject(() => (isDesktopLocalImport(file)
             ? api.importDesktopProject({ kind: musicXml ? 'musicxml' : 'midi', path: file.path }, desktopSessionToken())
-            : musicXml ? importMusicXML(file) : importMidi(file))
+            : musicXml ? importMusicXML(file) : importMidi(file)))
         }}
         onImportUstx={file => {
           const svp = /\.svp$/i.test(file.name)
           const ufdata = /\.ufdata$/i.test(file.name)
-          void handleImportedProject(isDesktopLocalImport(file)
+          void handleImportedProject(() => (isDesktopLocalImport(file)
             ? api.importDesktopProject({ kind: svp ? 'svp' : ufdata ? 'ufdata' : 'ustx', path: file.path }, desktopSessionToken())
-            : svp ? importSvp(file) : ufdata ? importUfdata(file) : importUstx(file))
+            : svp ? importSvp(file) : ufdata ? importUfdata(file) : importUstx(file)))
         }}
         onImportAudio={handleImportAudio}
         importingAudio={importingAudio}

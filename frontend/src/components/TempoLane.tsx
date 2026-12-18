@@ -160,6 +160,10 @@ export default function TempoLane(props: Props) {
   const [hoverHandleTick, setHoverHandleTick] = useState<number | null>(null)
   const [tempoNotice, setTempoNotice] = useState('')
   const [tickDraft, setTickDraft] = useState('')
+  const [selectedBpmDraft, setSelectedBpmDraft] = useState('')
+  const selectedBpmFocusedRef = useRef(false)
+  const [menuBpmDraft, setMenuBpmDraft] = useState('')
+  const menuBpmFocusedRef = useRef(false)
   useDismissibleLayer(rangeOpen, () => setRangeOpen(false), [rangeToggleRef, rangePopoverRef])
   useDismissibleLayer(Boolean(menu), () => setMenu(null), menuRef)
   useDismissibleLayer(selectedTicks.length > 0, () => {
@@ -745,6 +749,18 @@ export default function TempoLane(props: Props) {
   const editorOnLeft = selectedPoint ? xForTick(selectedPoint.ticks) > laneWidth / 2 : false
   const menuPoint = menu ? (menu.tick === 0 ? { ticks: 0, bpm: props.project.bpm, curve: 'step' as CurveKind, curve_mid_bpm: null } : sortedPositivePoints(props.project).find(point => point.ticks === menu.tick) || null) : null
 
+  useEffect(() => {
+    if (!selectedBpmFocusedRef.current) {
+      setSelectedBpmDraft(selectedPoint ? String(selectedPoint.bpm) : '')
+    }
+  }, [selectedPoint?.ticks, selectedPoint?.bpm])
+
+  useEffect(() => {
+    if (!menuBpmFocusedRef.current) {
+      setMenuBpmDraft(menuPoint ? String(menuPoint.bpm) : '')
+    }
+  }, [menuPoint?.ticks, menuPoint?.bpm])
+
   return (
     <div
       ref={tempoLaneRef}
@@ -773,13 +789,45 @@ export default function TempoLane(props: Props) {
         <>
           <div className="tempo-menu-backdrop" onClick={() => setMenu(null)} />
           <div ref={menuRef} className="tempo-context-menu" style={{ left: menu.x, top: menu.y }} onClick={event => event.stopPropagation()}>
-            <label>BPM<input aria-label={t('Context tempo BPM')} type="number" min={MIN_BPM} max={MAX_BPM} step="0.1" value={menuPoint.bpm} onChange={event => {
-              const value = clampBpm(Number(event.target.value) || menuPoint.bpm)
-              props.updateProject(project => {
-                if (menuPoint.ticks === 0) project.bpm = value
-                else upsertPoint(project, menuPoint.ticks, menuPoint.ticks, value, menuPoint.curve, menuPoint.curve_mid_bpm ?? null)
-              }, false)
-            }} /></label>
+            <label>BPM<input
+              aria-label={t('Context tempo BPM')}
+              type="text"
+              inputMode="decimal"
+              value={menuBpmDraft}
+              onFocus={() => { menuBpmFocusedRef.current = true }}
+              onChange={event => {
+                const raw = event.target.value
+                setMenuBpmDraft(raw)
+                const trimmed = raw.trim()
+                if (!trimmed || trimmed.endsWith('.')) return
+                const parsed = Number(trimmed)
+                if (Number.isFinite(parsed) && parsed >= MIN_BPM && parsed <= MAX_BPM) {
+                  const value = clampBpm(parsed)
+                  props.updateProject(project => {
+                    if (menuPoint.ticks === 0) project.bpm = value
+                    else upsertPoint(project, menuPoint.ticks, menuPoint.ticks, value, menuPoint.curve, menuPoint.curve_mid_bpm ?? null)
+                  }, false)
+                }
+              }}
+              onBlur={() => {
+                menuBpmFocusedRef.current = false
+                const trimmed = menuBpmDraft.trim()
+                const parsed = Number(trimmed)
+                if (!trimmed || !Number.isFinite(parsed)) {
+                  setMenuBpmDraft(String(menuPoint.bpm))
+                  return
+                }
+                const value = clampBpm(parsed)
+                props.updateProject(project => {
+                  if (menuPoint.ticks === 0) project.bpm = value
+                  else upsertPoint(project, menuPoint.ticks, menuPoint.ticks, value, menuPoint.curve, menuPoint.curve_mid_bpm ?? null)
+                }, false)
+                setMenuBpmDraft(String(value))
+              }}
+              onKeyDown={event => {
+                if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
+              }}
+            /></label>
             {menuPoint.ticks > 0 && <button className="danger" onClick={deleteSelectedPoints}>{positiveSelectedPoints.length > 1 ? t('Delete {count}', { count: positiveSelectedPoints.length }) : t('Delete')}</button>}
           </div>
         </>
@@ -797,7 +845,37 @@ export default function TempoLane(props: Props) {
           }} onKeyDown={event => {
             if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
           }} /></label>
-          <label>BPM<input type="number" min={MIN_BPM} max={MAX_BPM} step="0.1" value={selectedPoint.bpm} onChange={event => editSelected(selectedPoint.ticks, Number(event.target.value) || selectedPoint.bpm)} /></label>
+          <label>BPM<input
+            type="text"
+            inputMode="decimal"
+            value={selectedBpmDraft}
+            onFocus={() => { selectedBpmFocusedRef.current = true }}
+            onChange={event => {
+              const raw = event.target.value
+              setSelectedBpmDraft(raw)
+              const trimmed = raw.trim()
+              if (!trimmed || trimmed.endsWith('.')) return
+              const parsed = Number(trimmed)
+              if (Number.isFinite(parsed) && parsed >= MIN_BPM && parsed <= MAX_BPM) {
+                editSelected(selectedPoint.ticks, clampBpm(parsed))
+              }
+            }}
+            onBlur={() => {
+              selectedBpmFocusedRef.current = false
+              const trimmed = selectedBpmDraft.trim()
+              const parsed = Number(trimmed)
+              if (!trimmed || !Number.isFinite(parsed)) {
+                setSelectedBpmDraft(String(selectedPoint.bpm))
+                return
+              }
+              const value = clampBpm(parsed)
+              editSelected(selectedPoint.ticks, value)
+              setSelectedBpmDraft(String(value))
+            }}
+            onKeyDown={event => {
+              if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
+            }}
+          /></label>
           {selectedPoint.ticks > 0 && (
             <label>{t('Curve')}<DawSelect compact ariaLabel={t('Tempo point curve')} value={selectedPoint.curve || 'step'} options={[{ value: 'step', label: t('step') }, { value: 'linear', label: t('linear') }]} onChange={val => editSelectedCurve(val as CurveKind)} /></label>
           )}

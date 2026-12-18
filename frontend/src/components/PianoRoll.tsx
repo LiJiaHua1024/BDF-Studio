@@ -2913,8 +2913,9 @@ export default function PianoRoll(props: Props) {
       return
     }
 
+    const offGrid = event.ctrlKey || event.metaKey || snapStep === null
     const rawDragDeltaTicks = Math.round(((x - drag.startX) / props.timeline.pxPerBeat) * ppq)
-    const deltaTicks = event.ctrlKey || event.metaKey || snapStep === null ? rawDragDeltaTicks : snapDelta(rawDragDeltaTicks, step)
+    const deltaTicks = offGrid ? rawDragDeltaTicks : snapDelta(rawDragDeltaTicks, step)
     const deltaPitch = Math.round((drag.startY - y) / view.rowHeight)
     mutateTrack(track => {
       const originals = drag.originals
@@ -2926,7 +2927,6 @@ export default function PianoRoll(props: Props) {
         const note = track.notes.find(item => item.id === drag.noteId)
         if (note) {
           const rawEnd = tickForX(x)
-          const offGrid = event.ctrlKey || event.metaKey || snapStep === null
           const snappedEnd = offGrid ? Math.max(0, Math.round(rawEnd)) : snapMusical(rawEnd)
           if (snappedEnd <= drag.originalStart) {
             note.duration_ticks = drag.originalDuration
@@ -2935,7 +2935,7 @@ export default function PianoRoll(props: Props) {
           }
         }
       } else if (drag.mode === 'resize') {
-        const minDur = (id: string) => Math.min(step, originals[id].duration)
+        const minDur = (id: string) => (offGrid ? 1 : Math.min(step, originals[id].duration))
         const maxShrink = Math.min(...ids.map(id => Math.max(0, originals[id].duration - minDur(id))))
         const allowedDelta = Math.max(deltaTicks, -maxShrink)
         for (const id of ids) {
@@ -2944,7 +2944,7 @@ export default function PianoRoll(props: Props) {
         }
       } else if (drag.mode === 'resize-start') {
         const minStart = Math.min(...ids.map(id => originals[id].start))
-        const minDur = (id: string) => Math.min(step, originals[id].duration)
+        const minDur = (id: string) => (offGrid ? 1 : Math.min(step, originals[id].duration))
         const maxShrink = Math.min(...ids.map(id => Math.max(0, originals[id].duration - minDur(id))))
         const allowedDelta = Math.max(-minStart, Math.min(deltaTicks, maxShrink))
         for (const id of ids) {

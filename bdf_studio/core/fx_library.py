@@ -313,18 +313,22 @@ def library_payload(root: Path) -> dict[str, Any]:
         }
 
 
+def _target_effects(project: Project, target: str | None) -> list[EffectInstance]:
+    if target in {None, "master"}:
+        return project.master_effects
+    target_id = str(target)
+    try:
+        return project.track(target_id).effects
+    except KeyError:
+        return project.bus(target_id).effects
+
+
 def apply_chain_to_project(project: Project, target: str | None, chain_id: str, root: Path) -> list[EffectInstance]:
     preset = get_chain_preset(root, chain_id)
     additions = clone_effects_fresh_ids(preset["effects"])
-    if target in {None, "master"}:
-        project.master_effects.extend(additions)
-        return additions
-    track = project.track(str(target))
-    track.effects.extend(additions)
+    _target_effects(project, target).extend(additions)
     return additions
 
 
 def chain_for_target(project: Project, target: str | None) -> list[EffectInstance]:
-    if target in {None, "master"}:
-        return list(project.master_effects)
-    return list(project.track(str(target)).effects)
+    return list(_target_effects(project, target))

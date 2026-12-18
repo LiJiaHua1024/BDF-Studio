@@ -1972,16 +1972,36 @@ def get_render_job(job_id: str) -> str:
 def cancel_render_job(job_id: str) -> str:
     """Cancel a queued render job or terminate a running engine subprocess when possible."""
     service = _render_service()
-    if job_id in service.jobs:
+    owned_here = (
+        job_id in getattr(service, "_cancel_tokens", {})
+        or job_id in getattr(service, "_enqueued_jobs", set())
+    )
+    if owned_here and job_id in service.jobs:
         return dumps(service.cancel_job(job_id).model_dump(mode="json"))
     try:
+        import urllib.error
         import urllib.request
 
         request = urllib.request.Request(f"{loopback_server_base_url()}/api/jobs/{job_id}/cancel", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(request, timeout=1.0) as response:
             return response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read().decode("utf-8")).get("detail", exc.reason)
+        except Exception:
+            detail = exc.reason
+        raise ValueError(f"server cancel failed ({exc.code}): {detail}") from exc
     except Exception:
         pass
+    snapshot = service.load_jobs_snapshot()
+    job = snapshot.get(job_id) or service.jobs.get(job_id)
+    if job is None:
+        raise KeyError(f"render job not found: {job_id}")
+    if job.status.value == "running":
+        raise RuntimeError(
+            "running render job is owned by another live process; cancel it through the BDF Studio server API/UI so the engine subprocess can be terminated"
+        )
+    service.jobs[job_id] = job
     return dumps(service.cancel_job(job_id).model_dump(mode="json"))
 
 
@@ -2360,6 +2380,7 @@ async def clip_vocal_to_midi(project_id: str, track_id: str, clip_id: str) -> st
             raise KeyError(f"clip not found: {clip_id}")
         if track.id not in {item.id for item in fresh.tracks}:
             fresh.add_track(track.model_copy(deep=True))
+        editing.validate_project(fresh)
         conversions = list(fresh.metadata.get("vocal_midi_conversions", []))
         conversions.append(dict(provenance))
         fresh.metadata["vocal_midi_conversions"] = conversions

@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +26,25 @@ from bdf_studio.core.audio_file_imports import (
 )
 
 from .models import new_id
-from .platform_utils import atomic_write_text, read_text_shared, sanitize_filename_component
+from .platform_utils import (
+    atomic_write_text,
+    exclusive_file_lock,
+    read_text_shared,
+    sanitize_filename_component,
+)
 
 MAX_POOL_AUDIO_BYTES = 100 * 1024 * 1024
+_POOL_LOCKS: dict[Path, threading.RLock] = {}
+_POOL_LOCKS_GUARD = threading.Lock()
+
+
+@contextmanager
+def _pool_lock(root: Path) -> Iterator[None]:
+    resolved = Path(root).resolve()
+    with _POOL_LOCKS_GUARD:
+        lock = _POOL_LOCKS.setdefault(resolved, threading.RLock())
+    with lock, exclusive_file_lock(resolved / ".index.lock"):
+        yield
 
 
 def pool_root(data_root: Path, project_id: str) -> Path:
@@ -84,9 +103,10 @@ def record_pool_entry(data_root: Path, project_id: str, output_path: Path, metad
         "source_job_id": str(metadata.get("source_job_id") or ""),
         "created_at": float(time.time()),
     }
-    entries = load_pool_index(root)
-    entries.append(entry)
-    save_pool_index(root, entries)
+    with _pool_lock(root):
+        entries = load_pool_index(root)
+        entries.append(entry)
+        save_pool_index(root, entries)
     return entry
 
 
@@ -112,22 +132,24 @@ def rename_pool_entry(root: Path, entry_id: str, name: str) -> dict[str, Any]:
         raise ValueError("sound pool entry name must be non-empty")
     if len(cleaned) > 120:
         raise ValueError("sound pool entry name must be at most 120 characters")
-    entries = load_pool_index(root)
-    for entry in entries:
-        if entry.get("id") == entry_id:
-            entry["name"] = cleaned
-            save_pool_index(root, entries)
-            return entry
+    with _pool_lock(root):
+        entries = load_pool_index(root)
+        for entry in entries:
+            if entry.get("id") == entry_id:
+                entry["name"] = cleaned
+                save_pool_index(root, entries)
+                return entry
     raise KeyError("sound pool entry not found")
 
 
 def delete_pool_entry(root: Path, entry_id: str) -> None:
-    entries = load_pool_index(root)
-    remaining = [entry for entry in entries if entry.get("id") != entry_id]
-    if len(remaining) == len(entries):
-        raise KeyError("sound pool entry not found")
-    target = next(entry for entry in entries if entry.get("id") == entry_id)
-    save_pool_index(root, remaining)
+    with _pool_lock(root):
+        entries = load_pool_index(root)
+        remaining = [entry for entry in entries if entry.get("id") != entry_id]
+        if len(remaining) == len(entries):
+            raise KeyError("sound pool entry not found")
+        target = next(entry for entry in entries if entry.get("id") == entry_id)
+        save_pool_index(root, remaining)
     try:
         (root / str(target.get("file") or "")).unlink(missing_ok=True)
     except OSError:

@@ -439,9 +439,17 @@ export default function SubWindowApp(props: Props) {
     const unsubscribe = channel.subscribe(message => {
       if (message.type === 'project_switch') {
         if (projectRef.current?.id !== message.projectId) {
+          const targetProjectId = message.projectId
           syncedMixerLevelsRef.current = null
           syncedLoudnessRef.current = null
-          void loadProjectById(message.projectId)
+          void (async () => {
+            if (saveTimerRef.current || hasLocalDirtyChanges() || inFlightSaveRef.current) {
+              await flushPendingSaveRef.current().catch(() => false)
+            }
+            if (projectRef.current?.id !== targetProjectId) {
+              await loadProjectById(targetProjectId)
+            }
+          })()
         }
         return
       }
@@ -565,6 +573,7 @@ export default function SubWindowApp(props: Props) {
   }, [hasActiveJobs])
 
   const persistProjectRef = useRef<(next: Project, immediate?: boolean) => void>(() => {})
+  const flushPendingSaveRef = useRef<() => Promise<boolean>>(async () => true)
 
   const reconcileIncomingProject = useCallback((incoming: Project) => {
     const current = projectRef.current
@@ -634,6 +643,8 @@ export default function SubWindowApp(props: Props) {
         const seqAtStart = localDirtySeqRef.current
         inFlightSaveRef.current = true
         try {
+          const preMergeLocal = clone(latest)
+          let remoteMerged = false
           let payloadToSave = latest
           try {
             const latestRemote = await api.getProject(latest.id)
@@ -657,6 +668,7 @@ export default function SubWindowApp(props: Props) {
               recordServerSnapshot(latestRemote)
               setPastMutations([])
               setFutureMutations([])
+              remoteMerged = true
               payloadToSave = mergedResult.merged
               payloadToSave.updated_at = Math.max(
                 Number(latest.updated_at || 0),
@@ -682,11 +694,23 @@ export default function SubWindowApp(props: Props) {
           } else if (projectRef.current?.id === saved.id) {
             syncedDirtySeqRef.current = Math.max(syncedDirtySeqRef.current, seqAtStart)
             const current = projectRef.current
-            const mergedAfter = mergeCrossWindowProjects(payloadToSave, current, saved)
-            if (mergedAfter.conflicts.length === 0) {
-              mergedAfter.merged.updated_at = Math.max(Number(current.updated_at || 0), Number(saved.updated_at || 0))
-              setProjectRef(mergedAfter.merged)
+            const mergeBase = remoteMerged ? preMergeLocal : payloadToSave
+            const mergedAfter = mergeCrossWindowProjects(mergeBase, current, saved)
+            if (mergedAfter.conflicts.length > 0) {
+              const conflict = {
+                remote: clone(saved),
+                message: `Another window saved conflicting changes (${mergedAfter.conflicts.slice(0, 3).join(', ')}). Autosave paused to avoid overwriting.`,
+              }
+              crossWindowConflictRef.current = conflict
+              setCrossWindowConflict(conflict)
+              return
             }
+            if (remoteMerged) {
+              setPastMutations([])
+              setFutureMutations([])
+            }
+            mergedAfter.merged.updated_at = Math.max(Number(current.updated_at || 0), Number(saved.updated_at || 0))
+            setProjectRef(mergedAfter.merged)
             if (!saveTimerRef.current && projectRef.current) {
               persistProjectRef.current(projectRef.current)
             }
@@ -728,6 +752,8 @@ export default function SubWindowApp(props: Props) {
     await saveChainRef.current.catch(() => {})
     return !crossWindowConflictRef.current && !hasLocalDirtyChanges()
   }, [hasLocalDirtyChanges, persistProject])
+
+  flushPendingSaveRef.current = flushPendingSave
 
   const mutateProject = useCallback((mutator: (next: Project) => void, undoKey?: string) => {
     const current = projectRef.current
