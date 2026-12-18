@@ -299,10 +299,39 @@ def render_midi_clip(project, track, clip, sample_rate: int, tail_seconds: float
     program = track.midi_program if track.midi_program is not None else 0
     events.append((0, 0, (channel, int(program))))
 
+    switch_cc_keys = {"cc64", "cc66", "cc67", "cc68", "cc69"}
+    release_pedal_keys = {"cc64", "cc66"}
+    clip_end_sample = max(0, int(round(clip_duration_seconds * sample_rate)))
+
     for key in _controller_keys(clip.controller_curves):
         points = (clip.controller_curves or {}).get(key) or []
         if key in _AI_ONLY_KEYS or not points:
             continue
+        if key in switch_cc_keys:
+            ordered_pts = sorted(points, key=lambda p: int(p.tick))
+            cc_num = int(key[2:])
+            last_value: int | None = None
+            # Initial state at tick 0 from any point at or before tick 0
+            initial_pts = [p for p in ordered_pts if int(p.tick) <= 0]
+            if initial_pts:
+                initial_val = max(0, min(127, int(round(float(initial_pts[-1].value)))))
+                events.append((0, 1, (channel, cc_num, initial_val)))
+                last_value = initial_val
+            for point in ordered_pts:
+                pt_tick = int(point.tick)
+                if pt_tick <= 0 or pt_tick > int(clip.duration_ticks):
+                    continue
+                absolute = project.ticks_to_seconds(clip.start_ticks + pt_tick)
+                local_seconds = max(0.0, min(clip_duration_seconds, absolute - clip_start_seconds))
+                sample = max(0, int(round(local_seconds * sample_rate)))
+                integer = max(0, min(127, int(round(float(point.value)))))
+                if integer != last_value:
+                    events.append((sample, 1, (channel, cc_num, integer)))
+                    last_value = integer
+            if key in release_pedal_keys and last_value is not None and last_value >= 64:
+                events.append((clip_end_sample, 1, (channel, cc_num, 0)))
+            continue
+
         control_times = {0.0, clip_duration_seconds}
         steps = int(math.ceil(clip_duration_seconds / _CONTROL_STEP_SECONDS))
         control_times.update(index * _CONTROL_STEP_SECONDS for index in range(steps + 1))
@@ -310,7 +339,7 @@ def render_midi_clip(project, track, clip, sample_rate: int, tail_seconds: float
             if 0 <= point.tick <= clip.duration_ticks:
                 absolute = project.ticks_to_seconds(clip.start_ticks + int(point.tick))
                 control_times.add(max(0.0, absolute - clip_start_seconds))
-        last_value: int | None = None
+        last_value = None
         ordered_times = sorted(time for time in control_times if 0 <= time <= clip_duration_seconds + 1e-9)
         absolute_seconds = clip_start_seconds + np.asarray(ordered_times, dtype=np.float64)
         absolute_ticks = _seconds_to_ticks_array(project, absolute_seconds)
@@ -347,6 +376,11 @@ def render_midi_clip(project, track, clip, sample_rate: int, tail_seconds: float
     total_samples = max(1, int(math.ceil(total_seconds * sample_rate)) + 1)
     synth = _Synth(str(status["soundfont_path"]), sample_rate)
     try:
-        return synth.render(sorted(events, key=lambda item: (item[0], item[1])), total_samples)
+        rendered = synth.render(sorted(events, key=lambda item: (item[0], item[1])), total_samples)
     finally:
         synth.close()
+    fade_samples = min(len(rendered), max(1, int(round(sample_rate * 0.01))))
+    if fade_samples > 1:
+        ramp = np.linspace(1.0, 0.0, fade_samples, dtype=np.float32)[:, None]
+        rendered[-fade_samples:] *= ramp
+    return rendered
