@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path, PurePosixPath
 
 from bdf_studio.core.models import (
@@ -236,7 +237,7 @@ def _timewise_to_partwise(root: ET.Element) -> ET.Element:
     return converted
 
 
-def _duration_ticks(note_or_direction: ET.Element, divisions: int) -> int:
+def _duration_beats(note_or_direction: ET.Element, divisions: int) -> Fraction:
     if divisions <= 0 or divisions > MAX_MUSICXML_DURATION_UNITS:
         raise ValueError(f"MusicXML divisions out of supported range: {divisions}")
     units = _int_text(note_or_direction, "duration", 0)
@@ -244,10 +245,14 @@ def _duration_ticks(note_or_direction: ET.Element, divisions: int) -> int:
         raise RuntimeError("MusicXML note/backup/forward is missing a positive duration")
     if units > MAX_MUSICXML_DURATION_UNITS:
         raise ValueError(f"MusicXML duration out of supported range: {units}")
-    ticks = max(1, int(round(units * PPQ / max(1, divisions))))
-    if ticks > MAX_MUSICXML_SCORE_TICKS:
-        raise ValueError(f"MusicXML duration ticks out of supported range: {ticks}")
-    return ticks
+    beats = Fraction(units, divisions)
+    if beats * PPQ > MAX_MUSICXML_SCORE_TICKS:
+        raise ValueError(f"MusicXML duration ticks out of supported range: {int(round(beats * PPQ))}")
+    return beats
+
+
+def _duration_ticks(note_or_direction: ET.Element, divisions: int) -> int:
+    return max(1, int(round(_duration_beats(note_or_direction, divisions) * PPQ)))
 
 
 def _merge_ties(events: list[_RawMusicNote]) -> list[_RawMusicNote]:
@@ -451,20 +456,17 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
         part_id = part.attrib.get("id", f"P{part_index + 1}")
         name = part_names.get(part_id, f"Part {part_index + 1}")
         divisions = 1
-        cursor = 0
-        last_note_start = 0
+        cursor_beats = Fraction(0)
+        last_note_start_beats = Fraction(0)
         order = 0
         events: list[_RawMusicNote] = []
         pending_graces: list[_RawMusicNote] = []
 
         for measure_index, measure in enumerate(_children(part, "measure")):
-            measure_number = measure.attrib.get("number", "")
-            try:
-                measure_bar = max(0, int(measure_number) - 1)
-            except (TypeError, ValueError):
-                measure_bar = measure_index
+            measure_bar = measure_index
             for element in list(measure):
                 kind = _local(element.tag)
+                cursor_ticks = int(round(cursor_beats * PPQ))
                 if kind == "attributes":
                     if _child(element, "divisions") is not None:
                         new_divisions = _int_text(element, "divisions", 0)
@@ -484,7 +486,7 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                         if not math.isfinite(tempo):
                             raise ValueError("MusicXML sound tempo must be finite")
                         if 1 <= tempo <= 360:
-                            tempos[cursor] = round(tempo, 6)
+                            tempos[cursor_ticks] = round(tempo, 6)
                 elif kind == "direction":
                     for descendant in element.iter():
                         if _local(descendant.tag) == "sound" and descendant.attrib.get("tempo"):
@@ -495,7 +497,7 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                             if not math.isfinite(tempo):
                                 raise ValueError("MusicXML sound tempo must be finite")
                             if 1 <= tempo <= 360:
-                                tempos[cursor] = round(tempo, 6)
+                                tempos[cursor_ticks] = round(tempo, 6)
                 elif kind == "note":
                     is_grace = _child(element, "grace") is not None
                     if is_grace:
@@ -503,7 +505,7 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                             texts = _lyric_texts(element)
                             first_verse = sorted(texts, key=_verse_sort_key)[0] if texts else ""
                             pending_graces.append(_RawMusicNote(
-                                start_ticks=max(0, int(cursor)),
+                                start_ticks=max(0, cursor_ticks),
                                 duration_ticks=1,
                                 pitch=_pitch_value(element),
                                 lyric=texts.get(first_verse, ""),
@@ -514,16 +516,20 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                             ))
                             order += 1
                         continue
-                    imported, dropped = _materialize_grace_notes(pending_graces, events, cursor, grace_target_ticks, grace_cluster_cap_ticks)
+                    imported, dropped = _materialize_grace_notes(pending_graces, events, cursor_ticks, grace_target_ticks, grace_cluster_cap_ticks)
                     grace_imported += imported
                     grace_dropped += dropped
-                    duration = _duration_ticks(element, divisions)
+                    delta_beats = _duration_beats(element, divisions)
                     chord_tone = _child(element, "chord") is not None
-                    start = last_note_start if chord_tone else cursor
+                    start_beats = last_note_start_beats if chord_tone else cursor_beats
+                    end_beats = start_beats + delta_beats
+                    start = max(0, int(round(start_beats * PPQ)))
+                    end_tick = max(start + 1, int(round(end_beats * PPQ)))
+                    duration = end_tick - start
                     if not chord_tone:
-                        last_note_start = cursor
-                        cursor += duration
-                        if cursor > MAX_MUSICXML_SCORE_TICKS:
+                        last_note_start_beats = cursor_beats
+                        cursor_beats = end_beats
+                        if cursor_beats * PPQ > MAX_MUSICXML_SCORE_TICKS:
                             raise ValueError("MusicXML score timeline exceeds supported tick range")
                     if _child(element, "rest") is not None:
                         continue
@@ -537,7 +543,7 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                     texts = _lyric_texts(element)
                     first_verse = sorted(texts, key=_verse_sort_key)[0] if texts else ""
                     events.append(_RawMusicNote(
-                        start_ticks=max(0, int(start)),
+                        start_ticks=start,
                         duration_ticks=duration,
                         pitch=pitch,
                         lyric=texts.get(first_verse, ""),
@@ -550,21 +556,21 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                     ))
                     order += 1
                 elif kind in {"backup", "forward"}:
-                    imported, dropped = _materialize_grace_notes(pending_graces, events, cursor, grace_target_ticks, grace_cluster_cap_ticks)
+                    imported, dropped = _materialize_grace_notes(pending_graces, events, cursor_ticks, grace_target_ticks, grace_cluster_cap_ticks)
                     grace_imported += imported
                     grace_dropped += dropped
-                    duration = _duration_ticks(element, divisions)
+                    delta_beats = _duration_beats(element, divisions)
                     if kind == "backup":
-                        if duration > cursor:
+                        if delta_beats > cursor_beats:
                             raise RuntimeError("MusicXML backup moves before the start of the score")
-                        cursor -= duration
+                        cursor_beats -= delta_beats
                     else:
-                        cursor += duration
-                        if cursor > MAX_MUSICXML_SCORE_TICKS:
+                        cursor_beats += delta_beats
+                        if cursor_beats * PPQ > MAX_MUSICXML_SCORE_TICKS:
                             raise ValueError("MusicXML score timeline exceeds supported tick range")
-                    last_note_start = cursor
+                    last_note_start_beats = cursor_beats
 
-        imported, dropped = _materialize_grace_notes(pending_graces, events, cursor, grace_target_ticks, grace_cluster_cap_ticks)
+        imported, dropped = _materialize_grace_notes(pending_graces, events, int(round(cursor_beats * PPQ)), grace_target_ticks, grace_cluster_cap_ticks)
         grace_imported += imported
         grace_dropped += dropped
         events = _merge_ties(events)
