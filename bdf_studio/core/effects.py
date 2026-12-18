@@ -392,12 +392,14 @@ def apply_little_reverb(
     source = data.astype(np.float64, copy=False)
     dry_length = len(source)
     if source.shape[1] == 1:
-        wet_left = fftconvolve(source[:, 0], impulse[:, 0], mode="full")
-        wet_right = fftconvolve(source[:, 0], impulse[:, 1], mode="full")
+        mono_dry = source[:, 0] * (1.0 / math.sqrt(2.0))
+        wet_left = fftconvolve(mono_dry, impulse[:, 0], mode="full")
+        wet_right = fftconvolve(mono_dry, impulse[:, 1], mode="full")
         if not preserve_tail:
             wet_left = wet_left[:dry_length]
             wet_right = wet_right[:dry_length]
         wet = np.column_stack([wet_left, wet_right])
+        source = np.column_stack([mono_dry, mono_dry])
     else:
         channels = [
             fftconvolve(source[:, channel], impulse[:, min(channel, impulse.shape[1] - 1)], mode="full")
@@ -475,7 +477,8 @@ def apply_room_effect(
     preset, meters = _ROOM_SIZE_PRESETS.get(str(room_size), _ROOM_SIZE_PRESETS["studio_8"])
     source = data.astype(np.float64, copy=False)
     if source.shape[1] == 1:
-        source = np.column_stack([source[:, 0], source[:, 0]])
+        mono_scaled = source[:, 0] * (1.0 / math.sqrt(2.0))
+        source = np.column_stack([mono_scaled, mono_scaled])
     else:
         source = source[:, :2]
     dry_length = len(source)

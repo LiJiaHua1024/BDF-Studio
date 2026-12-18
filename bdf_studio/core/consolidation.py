@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -122,15 +123,24 @@ def _bounce_selection(project: Project, track: Track, selected: list[AudioClip],
     if not buffers:
         raise ValueError("selected clips contain no decodable audible audio")
     max_len = max((len(data) for data, _rate in buffers), default=0)
-    mixed = np.zeros((max_len, 2), dtype=np.float32)
+    all_mono = all(data.ndim == 1 or data.shape[1] == 1 for data, _rate in buffers)
+    channels = 1 if all_mono else 2
+    mixed = np.zeros((max_len, channels), dtype=np.float32)
+    mono_scale = np.float32(1.0 / math.sqrt(2.0))
     for data, rate in buffers:
         if rate != sample_rate:
             raise ValueError("internal consolidation resampling mismatch")
-        if data.ndim == 1:
-            data = data[:, None].repeat(2, axis=1)
-        elif data.shape[1] == 1:
-            data = data.repeat(2, axis=1)
-        mixed[:len(data), :2] += data[:, :2]
+        if channels == 1:
+            mono = data[:, None] if data.ndim == 1 else data[:, :1]
+            mixed[:len(mono), :1] += mono
+        else:
+            if data.ndim == 1:
+                scaled = data * mono_scale
+                data = np.column_stack([scaled, scaled])
+            elif data.shape[1] == 1:
+                scaled = data[:, 0] * mono_scale
+                data = np.column_stack([scaled, scaled])
+            mixed[:len(data), :2] += data[:, :2]
     start_ticks = min(clip.start_ticks for clip in selected)
     end_ticks = max(_clip_end_ticks(clip) for clip in selected)
     if end_ticks <= start_ticks:
@@ -140,7 +150,7 @@ def _bounce_selection(project: Project, track: Track, selected: list[AudioClip],
     if end_sample <= start_sample:
         raise ValueError("selected clips resolve to an empty audio range")
     if len(mixed) < end_sample:
-        padding = np.zeros((end_sample - len(mixed), 2), dtype=np.float32)
+        padding = np.zeros((end_sample - len(mixed), channels), dtype=np.float32)
         mixed = np.concatenate([mixed, padding], axis=0) if len(mixed) else padding
     bounced = np.array(mixed[start_sample:end_sample], dtype=np.float32, copy=True)
     if not len(bounced) or not np.isfinite(bounced).all():
