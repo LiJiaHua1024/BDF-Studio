@@ -62,14 +62,12 @@ def validate_project_summary(project: Project) -> tuple[dict[str, Any], bool]:
     result: dict[str, Any] = {"project": project.id, "tracks": []}
     for track in project.tracks:
         flexible = track_allows_flexible_phoneme_timing(track)
-        for note in track.notes:
-            if note.lyric:
-                ensure_note_phonemes(
-                    note,
-                    effective_note_language(note, track),
-                    project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0,
-                    require_beat_anchor=not flexible,
-                )
+        ensure_ordered_note_phonemes(
+            track.notes,
+            lambda note, track=track: effective_note_language(note, track),
+            lambda note: project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0,
+            require_beat_anchor=not flexible,
+        )
         anchors = (
             []
             if flexible
@@ -852,19 +850,30 @@ def update_note(project: Project, track_id: str, note_id: str, patch: dict[str, 
             new_ms = max(20.0, project.tick_duration_seconds(updated.start_ticks, updated.duration_ticks) * 1000.0)
             scale = new_ms / old_ms
             rescaled: list[Phoneme] = []
+            prev_orig_e: float | None = None
+            prev_new_e: float | None = None
             for ph in sorted(updated.phonemes, key=lambda item: item.start_ms):
                 orig_s = float(ph.start_ms)
                 orig_e = orig_s + max(5.0, float(ph.duration_ms))
                 mapped_s = orig_s if orig_s <= 0.0 else orig_s * scale
                 mapped_e = orig_e if orig_e <= 0.0 else orig_e * scale
+                if prev_new_e is not None:
+                    start = prev_new_e if (prev_orig_e is not None and abs(orig_s - prev_orig_e) <= 0.75) else max(mapped_s, prev_new_e)
+                else:
+                    start = mapped_s
+                start_r = round(start, 2)
+                end_r = round(max(start_r + 5.0, mapped_e), 2)
+                dur_r = round(max(5.0, end_r - start_r), 2)
                 rescaled.append(
                     ph.model_copy(
                         update={
-                            "start_ms": round(mapped_s, 2),
-                            "duration_ms": round(max(5.0, mapped_e - mapped_s), 2),
+                            "start_ms": start_r,
+                            "duration_ms": dur_r,
                         }
                     )
                 )
+                prev_orig_e = orig_e
+                prev_new_e = round(start_r + dur_r, 2)
             updated.phonemes = rescaled
         else:
             updated.phonemes = []
@@ -954,18 +963,38 @@ def split_note_object(project: Project, track: Track, note: Note, split_ticks: i
     left_ticks = split_ticks - note.start_ticks
     right_ticks = note.start_ticks + note.duration_ticks - split_ticks
     original_duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
-    if note.lyric.strip() or note.phonemes:
-        ensure_note_phonemes(note, effective_note_language(note, track), original_duration_ms)
+    flexible = track_allows_flexible_phoneme_timing(track)
+    working_note = note.model_copy(deep=True)
+    if working_note.lyric.strip() == "-" and not working_note.phonemes:
+        notes_copy = [item.model_copy(deep=True) for item in track.notes]
+        if not any(item.id == working_note.id for item in notes_copy):
+            notes_copy.append(working_note.model_copy(deep=True))
+        ensure_ordered_note_phonemes(
+            notes_copy,
+            lambda item: effective_note_language(item, track),
+            lambda item: project.tick_duration_seconds(item.start_ticks, item.duration_ticks) * 1000.0,
+            require_beat_anchor=not flexible,
+        )
+        resolved = next((item for item in notes_copy if item.id == working_note.id), None)
+        if resolved is not None:
+            working_note.phonemes = resolved.phonemes
+    elif working_note.lyric.strip() or working_note.phonemes:
+        ensure_note_phonemes(
+            working_note,
+            effective_note_language(working_note, track),
+            original_duration_ms,
+            require_beat_anchor=not flexible,
+        )
     split_ms = project.tick_duration_seconds(note.start_ticks, left_ticks) * 1000.0
-    first_phonemes, second_phonemes = _split_phonemes_at_vowel(note.phonemes, split_ms) if note.phonemes else ([], [])
-    first_pitch, second_pitch = _split_pitch_curve(note.pitch_curve, split_ms)
+    first_phonemes, second_phonemes = _split_phonemes_at_vowel(working_note.phonemes, split_ms) if working_note.phonemes else ([], [])
+    first_pitch, second_pitch = _split_pitch_curve(working_note.pitch_curve, split_ms)
 
-    first = note.model_copy(deep=True)
+    first = working_note.model_copy(deep=True)
     first.duration_ticks = left_ticks
     first.phonemes = first_phonemes
     first.pitch_curve = first_pitch
 
-    second = note.model_copy(deep=True)
+    second = working_note.model_copy(deep=True)
     second.id = new_id("note")
     second.start_ticks = split_ticks
     second.duration_ticks = right_ticks
@@ -1227,10 +1256,16 @@ def merge_notes(project: Project, track_id: str, note_ids: list[str]) -> Note:
     merged_phonemes: list[Phoneme] = []
     merged_pitch: list[PitchPoint] = []
     base_pitch = first.pitch
+    flexible = track_allows_flexible_phoneme_timing(track)
     for index, note in enumerate(notes):
         note_duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
         if note.lyric.strip() != "-" and (note.lyric.strip() or note.phonemes):
-            ensure_note_phonemes(note, effective_note_language(note, track), note_duration_ms)
+            ensure_note_phonemes(
+                note,
+                effective_note_language(note, track),
+                note_duration_ms,
+                require_beat_anchor=not flexible,
+            )
         note_offset_ms = project.seconds_between_ticks(first.start_ticks, note.start_ticks) * 1000.0
         if continuation_chain:
             for phoneme in sorted(note.phonemes, key=lambda item: item.start_ms):

@@ -11,7 +11,7 @@ import type { ArrangementScoreSelection, BootstrapInstallState, DesktopExportRes
 import { hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalRenderIsStale } from '../renderFingerprint'
 import { analyzeTrackPitchFit, midiToNoteLabel, pitchComfortBand, resolveEffectiveControlMode } from '../vocalAssist'
 import { classifyRenderFailure, preferredDefaultVoiceForTrack } from '../vocalGuidePreview'
-import { DawCheckbox, DawSelect, DawSlider } from './daw'
+import { DawCheckbox, DawSelect, DawSlider, DraftNumberInput } from './daw'
 import type { StudioDrawerTab } from './StudioDock'
 import SystemDiagnosticsPanel from './SystemDiagnosticsPanel'
 import HandoffPanel from './HandoffPanel'
@@ -1953,8 +1953,8 @@ function RenderPanel(props: Props) {
                 })()}
                 {selectedVoice.quality_warnings.map((warning, index) => <div key={index} className="voice-warning">{warning}</div>)}
                 <div className="voice-trim-row">
-                  <label>{t('start')}<input type="number" min="0" max={selectedVoice.duration_seconds} step="0.05" value={trimStart} onChange={event => setTrimStart(Number(event.target.value))} /></label>
-                  <label>{t('end')}<input type="number" min="0" max={selectedVoice.duration_seconds} step="0.05" value={trimEnd} onChange={event => setTrimEnd(Number(event.target.value))} /></label>
+                  <label>{t('start')}<DraftNumberInput min={0} max={Math.max(0, selectedVoice.duration_seconds)} value={trimStart} onCommit={setTrimStart} /></label>
+                  <label>{t('end')}<DraftNumberInput min={0} max={Math.max(0, selectedVoice.duration_seconds)} value={trimEnd} onCommit={setTrimEnd} /></label>
                   <button disabled={trimEnd <= trimStart || trimEnd - trimStart <= 0.05} onClick={trimSelectedVoice}>{t('Trim copy')}</button>
                 </div>
                 {selectedVoice.license_label && <div className="voice-metrics voice-license">{selectedVoice.license_label}</div>}
@@ -2842,8 +2842,8 @@ function RenderPanel(props: Props) {
         >{inspireInstrumental ? t('Generate instrumental at playhead') : t('Generate lyric-guided song')}</button>
         <p className="hint">{t('Alt-drag on the arrangement timeline to draw the repaint region.')}</p>
         <div className="repaint-grid">
-          <label>{t('Start')}<input type="number" min="0" step="0.1" value={Number(repaintStart.toFixed(2))} onChange={e => props.onRepaintRange({ start: Number(e.target.value), end: repaintEnd })} /></label>
-          <label>{t('End')}<input type="number" min="0" step="0.1" value={Number(repaintEnd.toFixed(2))} onChange={e => props.onRepaintRange({ start: repaintStart, end: Number(e.target.value) })} /></label>
+          <label>{t('Start')}<DraftNumberInput min={0} max={3600} value={repaintStart} format={val => String(Number(val.toFixed(2)))} onCommit={val => props.onRepaintRange({ start: val, end: repaintEnd })} /></label>
+          <label>{t('End')}<DraftNumberInput min={0} max={3600} value={repaintEnd} format={val => String(Number(val.toFixed(2)))} onCommit={val => props.onRepaintRange({ start: repaintStart, end: val })} /></label>
         </div>
         <div className="repaint-grid repaint-conditioning-grid">
           <label>{t('Consistency with selection')} <span className="hint-inline">{Math.round(repaintConsistency * 100)}%</span>
@@ -3517,8 +3517,8 @@ function RenderPanel(props: Props) {
             </div>
           </div>
           <label>{t('Lyric font')}<input value={karaokeStyle.font_family} onChange={event => updateKaraokeStyle({ font_family: event.target.value })} /></label>
-          <label>{t('Font size')}<input type="number" min="36" max="96" value={karaokeStyle.font_size} onChange={event => updateKaraokeStyle({ font_size: Number(event.target.value) })} /></label>
-          <label>{t('Lane spacing')}<input type="number" min="52" max="112" value={karaokeStyle.lane_spacing} onChange={event => updateKaraokeStyle({ lane_spacing: Number(event.target.value) })} /></label>
+          <label>{t('Font size')}<DraftNumberInput min={36} max={96} integer value={karaokeStyle.font_size} onCommit={val => updateKaraokeStyle({ font_size: val })} /></label>
+          <label>{t('Lane spacing')}<DraftNumberInput min={52} max={112} integer value={karaokeStyle.lane_spacing} onCommit={val => updateKaraokeStyle({ lane_spacing: val })} /></label>
           <label>{t('Sung')}<input type="color" value={karaokeStyle.sung_color} onChange={event => updateKaraokeStyle({ sung_color: event.target.value })} /></label>
           <label>{t('Unsung')}<input type="color" value={karaokeStyle.unsung_color} onChange={event => updateKaraokeStyle({ unsung_color: event.target.value })} /></label>
           <label>{t('Primary')}<input aria-label={t('Karaoke primary color')} type="color" value={karaokeStyle.primary_color} onChange={event => updateKaraokeStyle({ primary_color: event.target.value })} /></label>
@@ -3548,10 +3548,10 @@ function RenderPanel(props: Props) {
               ]}
             />
           </label>
-          <label>{t('Outline')}<input type="number" min="0" max="8" value={karaokeStyle.outline_width} onChange={event => updateKaraokeStyle({ outline_width: Number(event.target.value) })} /></label>
-          <label>{t('Shadow')}<input type="number" min="0" max="6" value={karaokeStyle.shadow_depth} onChange={event => updateKaraokeStyle({ shadow_depth: Number(event.target.value) })} /></label>
-          <label>{t('Spacing')}<input type="number" min="0" max="8" value={karaokeStyle.letter_spacing} onChange={event => updateKaraokeStyle({ letter_spacing: Number(event.target.value) })} /></label>
-          <label>{t('Lane step')}<input type="number" min="0" max="12" value={karaokeStyle.lane_font_step} onChange={event => updateKaraokeStyle({ lane_font_step: Number(event.target.value) })} /></label>
+          <label>{t('Outline')}<DraftNumberInput min={0} max={8} integer value={karaokeStyle.outline_width} onCommit={val => updateKaraokeStyle({ outline_width: val })} /></label>
+          <label>{t('Shadow')}<DraftNumberInput min={0} max={6} integer value={karaokeStyle.shadow_depth} onCommit={val => updateKaraokeStyle({ shadow_depth: val })} /></label>
+          <label>{t('Spacing')}<DraftNumberInput min={0} max={8} integer value={karaokeStyle.letter_spacing} onCommit={val => updateKaraokeStyle({ letter_spacing: val })} /></label>
+          <label>{t('Lane step')}<DraftNumberInput min={0} max={12} integer value={karaokeStyle.lane_font_step} onCommit={val => updateKaraokeStyle({ lane_font_step: val })} /></label>
           <label>{t('Theme')}
             <DawSelect
               compact
@@ -3600,8 +3600,8 @@ function RenderPanel(props: Props) {
             />
           </label>
           <label>{t('Visual color')}<input type="color" value={karaokeStyle.visualizer_color} onChange={event => updateKaraokeStyle({ visualizer_color: event.target.value })} /></label>
-          <label>{t('Visual height')}<input type="number" min="72" max="240" value={karaokeStyle.visualizer_height} onChange={event => updateKaraokeStyle({ visualizer_height: Number(event.target.value) })} /></label>
-          <label>{t('Visual opacity')}<input type="number" min="0.2" max="0.9" step="0.05" value={karaokeStyle.visualizer_opacity} onChange={event => updateKaraokeStyle({ visualizer_opacity: Number(event.target.value) })} /></label>
+          <label>{t('Visual height')}<DraftNumberInput min={72} max={240} integer value={karaokeStyle.visualizer_height} onCommit={val => updateKaraokeStyle({ visualizer_height: val })} /></label>
+          <label>{t('Visual opacity')}<DraftNumberInput min={0.2} max={0.9} value={karaokeStyle.visualizer_opacity} onCommit={val => updateKaraokeStyle({ visualizer_opacity: val })} /></label>
           <label>{t('Visual position')}
             <DawSelect
               compact

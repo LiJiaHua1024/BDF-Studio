@@ -87,7 +87,9 @@ export default function FlashScorePanel(props: Props) {
   const [totalSeconds, setTotalSeconds] = useState(0)
   const [sessionError, setSessionError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [retaking, setRetaking] = useState(false)
   const [importing, setImporting] = useState(false)
+  const [sessionPollNonce, setSessionPollNonce] = useState(0)
   const [importedSummary, setImportedSummary] = useState('')
 
   const audioCtxRef = useRef<AudioContext | null>(null)
@@ -276,6 +278,7 @@ export default function FlashScorePanel(props: Props) {
     setSessionError('')
     setImportedSummary('')
     setSubmitting(false)
+    setRetaking(false)
     setImporting(false)
     stopAudioStream()
   }, [props.project.id, stopAudioStream])
@@ -384,7 +387,7 @@ export default function FlashScorePanel(props: Props) {
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [props.open, props.project.id, sessionId, sessionStatus, pauseAudioStream, schedulePcmBuffer, t])
+  }, [props.open, props.project.id, sessionId, sessionStatus, sessionPollNonce, pauseAudioStream, schedulePcmBuffer, t])
 
   const handleWake = async () => {
     setWaking(true)
@@ -507,9 +510,8 @@ export default function FlashScorePanel(props: Props) {
   }
 
   const handleRetake = async () => {
-    if (!sessionId) return
+    if (!sessionId || retaking || submitting) return
     const targetProjectId = props.project.id
-    const epoch = sessionEpochRef.current
     const rawSec = retakeSeconds.trim() ? Number(retakeSeconds) : 0
     if (retakeMode === 'seconds' && (!Number.isFinite(rawSec) || rawSec < 0 || rawSec > 600)) {
       setSessionError(t('Retake start seconds must be between 0 and 600'))
@@ -521,6 +523,9 @@ export default function FlashScorePanel(props: Props) {
       setSessionError(t('Enter an ABC prefix before rewriting from score'))
       return
     }
+    const epoch = ++sessionEpochRef.current
+    pollInFlightRef.current = false
+    setRetaking(true)
     stopAudioStream()
     setSessionError('')
     setImportedSummary('')
@@ -544,9 +549,14 @@ export default function FlashScorePanel(props: Props) {
       setRenderedSeconds(retakeMode === 'abc_prefix' ? 0 : sec)
       setSessionId(nextSid)
       setSessionStatus(String(result?.status || 'queued') === 'running' ? 'running' : 'queued')
+      setSessionPollNonce(count => count + 1)
     } catch (error) {
       if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === epoch) {
         setSessionError(responseErrorMessage(error))
+      }
+    } finally {
+      if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === epoch) {
+        setRetaking(false)
       }
     }
   }
@@ -855,7 +865,7 @@ export default function FlashScorePanel(props: Props) {
                       value={retakeAbcPrefix}
                       onChange={event => setRetakeAbcPrefix(event.target.value)}
                     />
-                    <button type="button" className="add-layer-small-button" onClick={() => void handleRetake()}>
+                    <button type="button" className="add-layer-small-button" disabled={retaking || submitting || importing} onClick={() => void handleRetake()}>
                       {t('Retake from ABC')}
                     </button>
                   </>
@@ -870,7 +880,7 @@ export default function FlashScorePanel(props: Props) {
                       value={retakeSeconds}
                       onChange={event => setRetakeSeconds(event.target.value)}
                     />
-                    <button type="button" className="add-layer-small-button" onClick={() => void handleRetake()}>
+                    <button type="button" className="add-layer-small-button" disabled={retaking || submitting || importing} onClick={() => void handleRetake()}>
                       {t('Retake from {s}s', { s: retakeSeconds || '0' })}
                     </button>
                   </>

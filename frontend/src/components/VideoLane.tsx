@@ -9,7 +9,7 @@ import { videoTrack } from '../video'
 import { api } from '../api'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog } from '../desktopBridge'
 import { isImeComposing } from '../shortcuts'
-import { DawSlider } from './daw'
+import { DawSlider, DraftNumberInput } from './daw'
 import VideoPictureControls from './VideoPictureControls'
 
 const HEIGHT = 58
@@ -49,6 +49,13 @@ export default function VideoLane(props: Props) {
   }
   const pxPerBeat = props.timeline.pxPerBeat
   const drawRef = useRef<() => void>(() => {})
+  const playheadOverlayRef = useRef<HTMLDivElement | null>(null)
+  const playheadTicksRef = useRef(props.playheadTicks)
+  playheadTicksRef.current = props.playheadTicks
+  const ppqRef = useRef(ppq)
+  ppqRef.current = ppq
+  const pxPerBeatRef = useRef(pxPerBeat)
+  pxPerBeatRef.current = pxPerBeat
   const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicksRef.current) / ppq) * pxPerBeat
   const tickForX = (x: number) => Math.max(0, scrollTicksRef.current + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
   const state = videoTrack(props.project)
@@ -128,10 +135,6 @@ export default function VideoLane(props: Props) {
       } else {
         ctx.fillStyle = '#6c7280'; ctx.font = '500 10px Inter, system-ui, sans-serif'; ctx.fillText(t('Import a video file onto the Video Track'), LABEL_WIDTH + 12, 34)
       }
-      const px = Math.floor(xForTick(props.playheadTicks)) + 0.5
-      if (px >= LABEL_WIDTH && px < width) {
-        ctx.strokeStyle = '#e6ebf5'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, HEIGHT); ctx.stroke(); ctx.lineWidth = 1
-      }
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
       ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Video'), 7, 50)
@@ -139,12 +142,18 @@ export default function VideoLane(props: Props) {
     }
     drawRef.current = draw
     draw()
-  }, [props.project, pxPerBeat, props.playheadTicks, clip, ppq, wrapResizeVersion, locale, t])
+  }, [props.project, pxPerBeat, clip, ppq, wrapResizeVersion, locale, t])
 
   useEffect(() => {
-    return subscribeTimelineScroll((nextScroll, sourceId) => {
+    return subscribeTimelineScroll((nextScroll) => {
       scrollTicksRef.current = nextScroll
-      if (!sourceId || sourceId === 'video') drawRef.current()
+      drawRef.current()
+      const el = playheadOverlayRef.current
+      if (el) {
+        const px = Math.floor(LABEL_WIDTH + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current)
+        el.style.transform = `translateX(${px}px)`
+        el.style.display = px >= LABEL_WIDTH ? '' : 'none'
+      }
     })
   }, [])
 
@@ -348,6 +357,10 @@ export default function VideoLane(props: Props) {
   return (
     <div className="video-lane" onDragOver={onDragOver} onDrop={onDrop}>
       <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onContextMenu={event => event.preventDefault()} onDoubleClick={() => clip && props.onOpenMonitor()} onWheel={onWheel} />
+      {(() => {
+        const px = Math.floor(xForTick(props.playheadTicks))
+        return <div ref={playheadOverlayRef} className="global-lane-playhead" style={{ transform: `translateX(${px}px)`, display: px >= LABEL_WIDTH ? undefined : 'none' }} aria-hidden="true" />
+      })()}
       <div className="video-lane-controls" onPointerDown={event => event.stopPropagation()}>
         <button className={state.mute ? 'toggle active' : 'toggle'} title={t('Mute video audio')} onClick={() => props.updateProject(project => { videoTrack(project).mute = !videoTrack(project).mute }, false)}>M</button>
         <button className={state.solo ? 'toggle active solo' : 'toggle solo'} title={t('Solo video audio')} onClick={() => props.updateProject(project => { const state = videoTrack(project); state.solo = !state.solo; if (state.solo) project.tracks.forEach(track => { track.solo = false }) }, false)}>S</button>
@@ -411,18 +424,26 @@ export default function VideoLane(props: Props) {
               if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
             }}
           /></label>
-          <label>{t('in')}<input aria-label={t('Video fade in ticks')} type="number" min="0" max={Math.max(0, clip.duration_ticks - (clip.fade_out_ticks || 0))} step="120" value={clip.fade_in_ticks || 0} onChange={event => {
-            const raw = event.target.value.trim()
-            if (!raw) { patchClip({ fade_in_ticks: 0 }); return }
-            const value = Number(raw)
-            if (Number.isFinite(value)) patchClip({ fade_in_ticks: value })
-          }} /></label>
-          <label>{t('out')}<input aria-label={t('Video fade out ticks')} type="number" min="0" max={Math.max(0, clip.duration_ticks - (clip.fade_in_ticks || 0))} step="120" value={clip.fade_out_ticks || 0} onChange={event => {
-            const raw = event.target.value.trim()
-            if (!raw) { patchClip({ fade_out_ticks: 0 }); return }
-            const value = Number(raw)
-            if (Number.isFinite(value)) patchClip({ fade_out_ticks: value })
-          }} /></label>
+          <label>{t('in')}<DraftNumberInput
+            ariaLabel={t('Video fade in ticks')}
+            min={0}
+            max={Math.max(0, clip.duration_ticks - (clip.fade_out_ticks || 0))}
+            integer
+            allowEmpty
+            emptyValue={0}
+            value={clip.fade_in_ticks || 0}
+            onCommit={value => patchClip({ fade_in_ticks: value })}
+          /></label>
+          <label>{t('out')}<DraftNumberInput
+            ariaLabel={t('Video fade out ticks')}
+            min={0}
+            max={Math.max(0, clip.duration_ticks - (clip.fade_in_ticks || 0))}
+            integer
+            allowEmpty
+            emptyValue={0}
+            value={clip.fade_out_ticks || 0}
+            onCommit={value => patchClip({ fade_out_ticks: value })}
+          /></label>
           <button disabled={busy} onClick={() => void chooseVideoFile(true)}>{t('Replace')}</button>
           {!clip.audio_detached && <button disabled={busy || !clip.has_audio} title={t('Detach embedded audio to an audio track')} onClick={detachAudio}>{t('Detach')}</button>}
           {clip.audio_detached && <button disabled={busy} title={t('Reattach only while the generated separated clip is unmodified; edited detached audio is rejected rather than silently discarded')} onClick={reattachAudio}>{t('Reattach')}</button>}

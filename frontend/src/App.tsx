@@ -846,6 +846,26 @@ function playbackAudioSnapshot(project: Project, addLayerAudition: AddLayerAudit
     master_effects: project.master_effects || [],
     room_size: project.room_size || 'studio_8',
     chord_track: project.chord_track || null,
+    video_track: project.video_track
+      ? {
+        mute: Boolean(project.video_track.mute),
+        solo: Boolean(project.video_track.solo),
+        volume: project.video_track.volume ?? 1,
+        clip: project.video_track.clip
+          ? {
+            id: project.video_track.clip.id,
+            path: project.video_track.clip.path,
+            start_ticks: project.video_track.clip.start_ticks,
+            duration_ticks: project.video_track.clip.duration_ticks,
+            fade_in_ticks: project.video_track.clip.fade_in_ticks || 0,
+            fade_out_ticks: project.video_track.clip.fade_out_ticks || 0,
+            gain_db: project.video_track.clip.gain_db || 0,
+            has_audio: Boolean(project.video_track.clip.has_audio),
+            audio_detached: Boolean(project.video_track.clip.audio_detached),
+          }
+          : null,
+      }
+      : null,
     buses: (project.buses || []).map(bus => ({
       id: bus.id,
       mute: bus.mute,

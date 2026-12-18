@@ -193,7 +193,8 @@
 .doubles-dialog h3 { margin: 0; color: #fff; font-size: 15px; }
 .doubles-dialog .hint { margin: 0; color: #8f9ab9; font-size: 11px; line-height: 1.45; }
 .doubles-dialog label { display: flex; flex-direction: column; gap: 5px; color: #cbd4ec; font-size: 12px; }
-.doubles-dialog input[type="number"] {
+.doubles-dialog input[type="number"],
+.doubles-dialog input[type="text"] {
   width: 74px; background: #0d111c; border: 1px solid #343d59; border-radius: 6px; color: #fff; padding: 6px;
 }
 .doubles-dialog input[type="range"] { accent-color: #7c5cff; }

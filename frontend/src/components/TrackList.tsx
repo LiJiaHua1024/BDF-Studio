@@ -9,7 +9,7 @@ import { vocalRenderIsStale } from '../renderFingerprint'
 import { frozenTrackIsFresh } from '../freeze'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { SCALE_ROOT_NAMES, SCALE_TYPES, validScaleType } from '../scales'
-import { DawCheckbox, DawSelect, DawSlider } from './daw'
+import { DawCheckbox, DawSelect, DawSlider, DraftNumberInput } from './daw'
 
 interface Props {
   project: Project
@@ -817,7 +817,7 @@ function TrackList(props: Props) {
             </button>
           </div>
         )}
-        <div className="tracks-lane-clip" style={{ paddingTop: Math.max(0, laneTopPadding - railToggleReserve) }}>
+        <div className="tracks-lane-clip" style={{ marginTop: Math.max(0, laneTopPadding - railToggleReserve) }}>
           <div ref={laneInnerRef} className="tracks-lane-inner">
         {props.project.tracks.map((track, trackIndex) => (
           <div
@@ -1075,7 +1075,7 @@ function TrackList(props: Props) {
             <p className="hint">{t('Creates editable humanized vocal tracks with deterministic ±50% / ±75% stereo pan placement.')}</p>
             <div className="doubles-field">
               <span className="doubles-field-label">{t('Double tracks')}</span>
-              <input aria-label={t('Double track count')} type="number" min="1" max="4" value={doublesCount} onChange={event => setDoublesCount(Math.max(1, Math.min(4, Number(event.target.value) || 1)))} />
+              <DraftNumberInput ariaLabel={t('Double track count')} min={1} max={4} integer value={doublesCount} onCommit={setDoublesCount} />
             </div>
             <div className="doubles-field">
               <span className="doubles-field-label">{t('Similarity {value}%', { value: doublesSimilarity.toFixed(1) })}</span>
