@@ -234,6 +234,9 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
     audio_ids = set(snapshot.get("audio_clip_ids") or [])
     midi_ids = set(snapshot.get("midi_clip_ids") or [])
     min_sliver_ticks = max(96, int(project.seconds_to_ticks(0.15)))
+    declick_start_ticks = max(1, int(round(project.seconds_to_ticks_from(start, 0.005))))
+    declick_end_ticks = max(1, int(round(project.seconds_to_ticks_from(end, 0.005))))
+    invalidated_track_ids: set[str] = set()
     for track in project.tracks:
         next_audio = []
         for clip in track.clips:
@@ -246,17 +249,29 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
                 fragments = cut_audio_clip_range(project, cut_source, start, end)
                 if overlap_ticks * 10 >= orig_duration * 9:
                     fragments = [frag for frag in fragments if int(frag.duration_ticks) >= min_sliver_ticks]
+                for frag in fragments:
+                    frag_dur = max(1, int(frag.duration_ticks or 1))
+                    frag_start = int(frag.start_ticks)
+                    frag_end = frag_start + frag_dur
+                    if frag_start == end and frag_start > clip_start and int(frag.fade_in_ticks or 0) == 0:
+                        frag.fade_in_ticks = min(declick_end_ticks, max(1, frag_dur // 2))
+                    if frag_end == start and clip_end > start and int(frag.fade_out_ticks or 0) == 0:
+                        frag.fade_out_ticks = min(declick_start_ticks, max(1, frag_dur // 2))
                 next_audio.extend(fragments)
             else:
                 next_audio.append(clip)
         track.clips = sorted(next_audio, key=lambda item: (item.start_ticks, item.id))
         next_midi = []
+        midi_modified = False
         for clip in track.midi_clips or []:
             if clip.id in midi_ids:
+                midi_modified = True
                 next_midi.extend(cut_midi_clip_range(clip, start, end))
             else:
                 next_midi.append(clip)
         track.midi_clips = sorted(next_midi, key=lambda item: (item.start_ticks, item.id))
+        if midi_modified:
+            invalidated_track_ids.add(track.id)
     vocal_removed = 0
     for track_id in sorted((snapshot.get("vocal_notes") or {}).keys()):
         track = project.track(track_id)
@@ -268,7 +283,14 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
             track.notes = [n for n in track.notes if n.clip_id not in disabled_clip_ids]
         try:
             result = delete_vocal_note_range(project, track_id, start, end)
-            vocal_removed += int(result.get("vocal_notes_removed") or 0)
+            removed_count = int(result.get("vocal_notes_removed") or 0)
+            vocal_removed += removed_count
+            if removed_count > 0:
+                invalidated_track_ids.add(track.id)
+                for vclip in track.vocal_clips or []:
+                    if not vclip.disabled and _overlap(start, end, int(vclip.start_ticks), max(1, int(vclip.duration_ticks or 0))):
+                        vclip.render_path = None
+                        vclip.render_fingerprint = None
         finally:
             if disabled_clips or disabled_notes:
                 track.vocal_clips = sorted([*(track.vocal_clips or []), *disabled_clips], key=lambda item: (item.start_ticks, item.id))
@@ -276,7 +298,14 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
     breaths_removed = 0
     for track_id, breath_ids in sorted((snapshot.get("vocal_breaths") or {}).items()):
         track = project.track(track_id)
-        breaths_removed += _subtract_vocal_breaths(track, set(breath_ids or []), start, end)
+        removed_breaths = _subtract_vocal_breaths(track, set(breath_ids or []), start, end)
+        breaths_removed += removed_breaths
+        if removed_breaths > 0:
+            invalidated_track_ids.add(track.id)
+    for track_id in invalidated_track_ids:
+        track = project.track(track_id)
+        track.render_path = None
+        track.render_fingerprint = None
     chord_cut = _subtract_chord_range(project, start, end, set(snapshot.get("chord_clip_ids") or []))
     validate_project(project)
     validate_chord_track(project)
