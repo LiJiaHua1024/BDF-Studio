@@ -80,8 +80,23 @@ def _part_duration(project: Project, max_end_tick: int, tick_scale: float) -> in
     return int(round(bar_start_fixed + ((beat + 1) * ticks_per_beat)))
 
 
+def _ms_offset_to_ustx_ticks(project: Project, start_ticks: int, offset_ms: float, tick_scale: float) -> int:
+    if abs(offset_ms) <= 1e-6:
+        return 0
+    offset_s = float(offset_ms) / 1000.0
+    if offset_s >= 0.0:
+        delta_ticks = project.seconds_to_ticks_from(start_ticks, offset_s)
+    else:
+        start_s = project.ticks_to_seconds(start_ticks)
+        if start_s + offset_s >= 0.0:
+            delta_ticks = int(round(project.seconds_to_ticks_float(start_s + offset_s) - start_ticks))
+        else:
+            delta_ticks = -project.seconds_to_ticks_from(start_ticks, abs(offset_s))
+    return int(round(delta_ticks * tick_scale))
+
+
 def _pitch_data(note: Note, previous_note: Note | None = None) -> list[dict[str, float | str]]:
-    """Convert cents to OpenUtau pitch units, preserving snap-first semantics."""
+    """Convert cents to OpenUtau pitch units, preserving snap-first and monotonic x."""
     if note.pitch_curve:
         user_data = [
             {"x": round(point.offset_ms, 3), "y": round(point.cents / 10.0, 4), "shape": "io"}
@@ -92,15 +107,19 @@ def _pitch_data(note: Note, previous_note: Note | None = None) -> list[dict[str,
     if note.pitch_snap_first:
         contiguous = previous_note is not None and previous_note.end_ticks == note.start_ticks
         snap_y = round((previous_note.pitch - note.pitch) * 10 if contiguous else 0, 4)
-        automatic_first = {"x": -40, "y": snap_y, "shape": "io"}
-        remaining = [point for point in user_data if point["x"] != -40] if user_data else []
-        data = [automatic_first] + remaining
+        first_x = -40
+        if user_data and float(user_data[0]["x"]) < -40:
+            first_x = round(float(user_data[0]["x"]) - 1.0, 3)
+        automatic_first = {"x": first_x, "y": snap_y, "shape": "io"}
+        remaining = [point for point in user_data if float(point["x"]) != float(first_x)] if user_data else []
+        data = sorted([automatic_first] + remaining, key=lambda item: float(item["x"]))
     else:
         data = user_data
     if not data:
         data = [{"x": -40, "y": 0, "shape": "io"}]
     if len(data) == 1:
-        data.append({"x": 40, "y": 0, "shape": "io"})
+        second_x = 40 if float(data[0]["x"]) < 40 else round(float(data[0]["x"]) + 40.0, 3)
+        data.append({"x": second_x, "y": 0, "shape": "io"})
     return data
 
 
@@ -280,8 +299,8 @@ def export_ustx(project: Project, output_path: Path) -> Path:
                 "phoneme_expressions": [],
                 "phoneme_overrides": [
                     (
-                        {"index": i, "phoneme": ph.symbol, "offset": round(ph.start_ms, 2)}
-                        if ph.locked and abs(ph.start_ms) > 1e-6
+                        {"index": i, "phoneme": ph.symbol, "offset": _ms_offset_to_ustx_ticks(project, note.start_ticks, ph.start_ms, tick_scale)}
+                        if ph.locked and _ms_offset_to_ustx_ticks(project, note.start_ticks, ph.start_ms, tick_scale) != 0
                         else {"index": i, "phoneme": ph.symbol}
                     )
                     for i, ph in enumerate(note.phonemes)

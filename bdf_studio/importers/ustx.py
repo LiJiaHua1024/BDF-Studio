@@ -20,7 +20,7 @@ from bdf_studio.core.models import (
     TrackType,
     Vibrato,
 )
-from bdf_studio.core.phonemes import build_timed_phonemes_from_symbols
+from bdf_studio.core.phonemes import build_timed_phonemes_from_symbols, phonemes_for_text
 from bdf_studio.importers import trim_overlapping_monophonic_notes
 
 _OPENUTAU_COLOR_HEX = {
@@ -110,12 +110,23 @@ def _vibrato(raw) -> Vibrato | None:
     )
 
 
+def _ticks_offset_to_ms(project: Project | None, start_ticks: int, offset_ticks: float) -> float:
+    if abs(offset_ticks) <= 1e-9:
+        return 0.0
+    if project is None:
+        return float(offset_ticks) * 60000.0 / (120.0 * 480.0)
+    if start_ticks + offset_ticks >= 0:
+        return project.seconds_between_ticks(start_ticks, start_ticks + offset_ticks) * 1000.0
+    return -project.tick_duration_seconds(start_ticks, abs(offset_ticks)) * 1000.0
+
+
 def _import_note(
     raw,
     part_position: int,
     previous_note: Note | None = None,
     *,
     project: Project | None = None,
+    language: str = "zh",
 ) -> Note:
     raw = _mapping(raw, "note")
     overrides = sorted(
@@ -129,9 +140,12 @@ def _import_note(
     start_ticks = part_position + _integer(raw.get("position", 0), "note position")
     pitch = _integer(raw.get("tone", 60), "note tone")
     if snap_first and points:
-        # With snap-first enabled, OpenUtau treats the first pitch point as a
-        # generated transition anchor rather than user-authored automation.
-        points.pop(0)
+        # Only drop the first point when it matches OpenUtau's generated
+        # default snap anchor; preserve user-authored first pitch points.
+        contiguous = previous_note is not None and previous_note.end_ticks == start_ticks
+        expected_snap_cents = float((previous_note.pitch - pitch) * 100) if contiguous else 0.0
+        if abs(points[0].offset_ms - (-40.0)) <= 1e-3 and abs(points[0].cents - expected_snap_cents) <= 1.0:
+            points.pop(0)
     if len(points) == 1 and points[0].offset_ms == 40 and points[0].cents == 0:
         points = []
     duration_ticks = max(1, _integer(raw.get("duration", 1), "note duration"))
@@ -144,32 +158,63 @@ def _import_note(
         pitch_snap_first=snap_first,
         vibrato=_vibrato(raw.get("vibrato")),
     )
-    symbols: list[str] = []
-    offsets_ms: list[float | None] = []
-    locked_flags: list[bool] = []
-    for item in overrides:
-        sym = str(item.get("phoneme", "") or "").strip()
-        if not sym:
-            continue
-        symbols.append(sym)
-        if "offset" in item and item.get("offset") is not None:
-            offsets_ms.append(_floating(item.get("offset"), "phoneme offset"))
-            locked_flags.append(True)
-        else:
-            offsets_ms.append(None)
-            locked_flags.append(False)
-    if symbols:
-        note_ms = (
-            project.tick_duration_seconds(start_ticks, duration_ticks) * 1000.0
-            if project is not None
-            else duration_ticks * 60000.0 / (120.0 * 480.0)
-        )
-        note.phonemes = build_timed_phonemes_from_symbols(
-            symbols,
-            note_ms,
-            offsets_ms=offsets_ms,
-            locked_flags=locked_flags,
-        )
+    if overrides:
+        indexed: dict[int, dict] = {}
+        for item in overrides:
+            idx = _integer(item.get("index", 0), "phoneme override index")
+            if idx >= 0:
+                indexed[idx] = item
+        if indexed:
+            max_idx = max(indexed.keys())
+            is_dense_symbols = (
+                len(indexed) == max_idx + 1
+                and all(i in indexed and bool(str(indexed[i].get("phoneme", "") or "").strip()) for i in range(max_idx + 1))
+            )
+            symbols: list[str] = []
+            offsets_ms: list[float | None] = []
+            locked_flags: list[bool] = []
+            if is_dense_symbols:
+                for i in range(max_idx + 1):
+                    item = indexed[i]
+                    symbols.append(str(item.get("phoneme", "") or "").strip())
+                    if "offset" in item and item.get("offset") is not None:
+                        offsets_ms.append(_ticks_offset_to_ms(project, start_ticks, _floating(item.get("offset"), "phoneme offset")))
+                        locked_flags.append(True)
+                    else:
+                        offsets_ms.append(None)
+                        locked_flags.append(False)
+            else:
+                base_tokens = phonemes_for_text(note.lyric, language or "zh") if note.lyric else []
+                merged_symbols = [tok.symbol for tok in base_tokens]
+                merged_offsets: list[float | None] = [None] * len(merged_symbols)
+                merged_locked: list[bool] = [False] * len(merged_symbols)
+                for i, item in sorted(indexed.items()):
+                    sym = str(item.get("phoneme", "") or "").strip()
+                    has_offset = "offset" in item and item.get("offset") is not None
+                    off_ms = _ticks_offset_to_ms(project, start_ticks, _floating(item.get("offset"), "phoneme offset")) if has_offset else None
+                    if i < len(merged_symbols):
+                        if sym:
+                            merged_symbols[i] = sym
+                        if has_offset:
+                            merged_offsets[i] = off_ms
+                            merged_locked[i] = True
+                    elif sym:
+                        merged_symbols.append(sym)
+                        merged_offsets.append(off_ms)
+                        merged_locked.append(has_offset)
+                symbols, offsets_ms, locked_flags = merged_symbols, merged_offsets, merged_locked
+            if symbols:
+                note_ms = (
+                    project.tick_duration_seconds(start_ticks, duration_ticks) * 1000.0
+                    if project is not None
+                    else duration_ticks * 60000.0 / (120.0 * 480.0)
+                )
+                note.phonemes = build_timed_phonemes_from_symbols(
+                    symbols,
+                    note_ms,
+                    offsets_ms=offsets_ms,
+                    locked_flags=locked_flags,
+                )
     return note
 
 
@@ -277,6 +322,10 @@ def import_ustx(
                 ordered_tempos.insert(0, (0, fallback_bpm))
             project.tempo_map = [TempoPoint(ticks=tick, bpm=bpm, curve="step") for tick, bpm in ordered_tempos]
             project.bpm = project.tempo_map[0].bpm
+    elif raw.get("bpm") is not None:
+        legacy_bpm = _clamp(_floating(raw.get("bpm"), "bpm"), 1.0, 360.0)
+        project.bpm = legacy_bpm
+        project.tempo_map = [TempoPoint(ticks=0, bpm=legacy_bpm, curve="step")]
     signatures = _array(raw.get("time_signatures"), "time signatures")
     if signatures:
         sigs_by_bar: dict[int, tuple[int, int]] = {}
@@ -338,7 +387,7 @@ def import_ustx(
                             track.vocal_engine = parsed_engine
             position = _integer(part.get("position", 0), "voice part position")
             for raw_note in sorted(_array(part.get("notes"), "voice part notes"), key=lambda item: _integer(_mapping(item, "note").get("position", 0), "note position")):
-                track.notes.append(_import_note(raw_note, position, track.notes[-1] if track.notes else None, project=project))
+                track.notes.append(_import_note(raw_note, position, track.notes[-1] if track.notes else None, project=project, language=track.language))
             curves = _import_curves(part.get("curves"), position)
             track.automation.dynamic.extend(curves["dynamic"])
             track.automation.pitch_cents.extend(curves["pitch_cents"])
