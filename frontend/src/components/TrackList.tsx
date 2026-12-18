@@ -1160,5 +1160,6 @@ export default memo(TrackList, (prev, next) =>
   && prev.globalTracksVisible === next.globalTracksVisible
   && prev.chordTrackVisible === next.chordTrackVisible
   && prev.videoTrackVisible === next.videoTrackVisible
-  && prev.voicePlacementVoiceId === next.voicePlacementVoiceId,
+  && prev.voicePlacementVoiceId === next.voicePlacementVoiceId
+  && prev.onAddTrack === next.onAddTrack,
 )

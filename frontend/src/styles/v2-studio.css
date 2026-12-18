@@ -2780,7 +2780,8 @@
   gap: 1px;
 }
 
-.v2-audio-inline-val input[type="number"] {
+.v2-audio-inline-val input[type="number"],
+.v2-audio-inline-val input[type="text"] {
   width: 24px !important;
   height: 15px !important;
   padding: 0 1px !important;
@@ -2801,7 +2802,9 @@
 }
 
 .v2-audio-inline-val input[type="number"]:hover,
-.v2-audio-inline-val input[type="number"]:focus {
+.v2-audio-inline-val input[type="number"]:focus,
+.v2-audio-inline-val input[type="text"]:hover,
+.v2-audio-inline-val input[type="text"]:focus {
   background: #0f1014 !important;
   border-color: rgba(255, 255, 255, 0.16) !important;
   outline: none;

@@ -95,6 +95,8 @@ export default function FlashScorePanel(props: Props) {
   const nextScheduleTimeRef = useRef(0)
   const seenSeqRef = useRef(0)
   const fetchedFramesRef = useRef(0)
+  const availableFramesRef = useRef(0)
+  const pausedRef = useRef(false)
   const pollInFlightRef = useRef(false)
   const livePreviewRef = useRef(livePreviewAudio)
   livePreviewRef.current = livePreviewAudio
@@ -117,6 +119,7 @@ export default function FlashScorePanel(props: Props) {
   )
 
   const stopAudioStream = useCallback(() => {
+    pausedRef.current = false
     for (const source of activeSourcesRef.current) {
       try {
         source.stop()
@@ -134,8 +137,22 @@ export default function FlashScorePanel(props: Props) {
     }
   }, [])
 
+  const pauseAudioStream = useCallback(() => {
+    const ctx = audioCtxRef.current
+    if (ctx && ctx.state === 'running') {
+      void ctx.suspend().catch(() => {})
+    }
+  }, [])
+
+  const resumeAudioStream = useCallback(() => {
+    const ctx = audioCtxRef.current
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {})
+    }
+  }, [])
+
   const schedulePcmBuffer = useCallback((buffer: ArrayBuffer) => {
-    if (!openRef.current || !livePreviewRef.current) return
+    if (!openRef.current || !livePreviewRef.current || pausedRef.current) return
     const decoded = decodeFlashPcmF32Stereo(buffer)
     if (!decoded.frames) return
     let ctx = audioCtxRef.current
@@ -150,7 +167,7 @@ export default function FlashScorePanel(props: Props) {
       audioCtxRef.current = ctx
       nextScheduleTimeRef.current = ctx.currentTime + 0.04
     }
-    if (ctx.state === 'suspended') {
+    if (!pausedRef.current && ctx.state === 'suspended') {
       void ctx.resume().catch(() => {})
     }
     const audioBuffer = ctx.createBuffer(2, decoded.frames, 48000)
@@ -243,6 +260,7 @@ export default function FlashScorePanel(props: Props) {
     lyricsDirtyRef.current = false
     seenSeqRef.current = 0
     fetchedFramesRef.current = 0
+    availableFramesRef.current = 0
     pollInFlightRef.current = false
     setAbcDirty(false)
     setLyricsDirty(false)
@@ -332,19 +350,27 @@ export default function FlashScorePanel(props: Props) {
             setTotalSeconds(Number(ev.metadata.duration))
           } else if (ev.event === 'audio' && typeof ev.end === 'number') {
             const targetEnd = Math.max(0, Math.round(ev.end))
-            setRenderedSeconds(targetEnd / 48000)
-            while (targetEnd > fetchedFramesRef.current && !isStale()) {
-              const chunkEnd = Math.min(targetEnd, fetchedFramesRef.current + 480000)
-              const pcm = await api.flashSessionPcm(sessionId, fetchedFramesRef.current, chunkEnd, 'preview')
-              if (isStale()) return
-              fetchedFramesRef.current = chunkEnd
-              if (page.status !== 'paused') schedulePcmBuffer(pcm)
-            }
+            availableFramesRef.current = Math.max(availableFramesRef.current, targetEnd)
+            setRenderedSeconds(availableFramesRef.current / 48000)
           } else if (ev.event === 'error') {
             setSessionError(ev.message || t('ACE Music Flash generation failed'))
           }
         }
         const nextStatus = (page.status || 'running') as typeof sessionStatus
+        if (nextStatus === 'paused') {
+          pausedRef.current = true
+          pauseAudioStream()
+        }
+        const isPaused = nextStatus === 'paused' || pausedRef.current
+        if (!isPaused) {
+          while (availableFramesRef.current > fetchedFramesRef.current && !isStale() && !pausedRef.current) {
+            const chunkEnd = Math.min(availableFramesRef.current, fetchedFramesRef.current + 480000)
+            const pcm = await api.flashSessionPcm(sessionId, fetchedFramesRef.current, chunkEnd, 'preview')
+            if (isStale() || pausedRef.current) return
+            fetchedFramesRef.current = chunkEnd
+            schedulePcmBuffer(pcm)
+          }
+        }
         setSessionStatus(nextStatus)
       } catch (error) {
         if (!isStale()) setSessionError(responseErrorMessage(error))
@@ -358,7 +384,7 @@ export default function FlashScorePanel(props: Props) {
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [props.open, props.project.id, sessionId, sessionStatus, schedulePcmBuffer, t])
+  }, [props.open, props.project.id, sessionId, sessionStatus, pauseAudioStream, schedulePcmBuffer, t])
 
   const handleWake = async () => {
     setWaking(true)
@@ -411,6 +437,7 @@ export default function FlashScorePanel(props: Props) {
     setImportedSummary('')
     seenSeqRef.current = 0
     fetchedFramesRef.current = 0
+    availableFramesRef.current = 0
     setRenderedSeconds(0)
     const metaDuration = abcMeta?.duration_seconds && Number.isFinite(abcMeta.duration_seconds) ? abcMeta.duration_seconds : 0
     setTotalSeconds(parsedDur !== null && Number.isFinite(parsedDur) ? parsedDur : metaDuration)
@@ -457,12 +484,19 @@ export default function FlashScorePanel(props: Props) {
     const targetProjectId = props.project.id
     const epoch = sessionEpochRef.current
     setSessionError('')
-    if (action === 'pause' || action === 'stop') stopAudioStream()
+    if (action === 'pause') {
+      pausedRef.current = true
+      pauseAudioStream()
+    } else if (action === 'stop') {
+      stopAudioStream()
+    }
     try {
       const result = await api.controlFlashSession(sessionId, action)
       if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== epoch) return
       if (action === 'pause') setSessionStatus('paused')
       else if (action === 'resume') {
+        pausedRef.current = false
+        resumeAudioStream()
         setSessionStatus(String(result?.status || 'running') === 'queued' ? 'queued' : 'running')
       } else setSessionStatus('stopped')
     } catch (error) {
@@ -504,7 +538,9 @@ export default function FlashScorePanel(props: Props) {
       if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== epoch) return
       const nextSid = extractFlashSessionId(result, sessionId)
       seenSeqRef.current = 0
-      fetchedFramesRef.current = retakeMode === 'abc_prefix' ? 0 : Math.round(sec * 48000)
+      const startFrames = retakeMode === 'abc_prefix' ? 0 : Math.round(sec * 48000)
+      fetchedFramesRef.current = startFrames
+      availableFramesRef.current = startFrames
       setRenderedSeconds(retakeMode === 'abc_prefix' ? 0 : sec)
       setSessionId(nextSid)
       setSessionStatus(String(result?.status || 'queued') === 'running' ? 'running' : 'queued')

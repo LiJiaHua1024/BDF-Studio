@@ -144,12 +144,38 @@ function AutomationLane(props: Props) {
   const prevGlobalPctRef = useRef(0)
   const automationHoverRef = useRef(false)
   const globalPointerTxRef = useRef(false)
+  const globalPointerCleanupRef = useRef<(() => void) | null>(null)
   const breathPointerTxRef = useRef(false)
   const breathPointerCleanupRef = useRef<(() => void) | null>(null)
   const beginTransactionRef = useRef(props.beginTransaction)
   beginTransactionRef.current = props.beginTransaction
   const endTransactionRef = useRef(props.endTransaction)
   endTransactionRef.current = props.endTransaction
+
+  const finishGlobalPointerTx = useCallback(() => {
+    globalPointerCleanupRef.current?.()
+    globalPointerCleanupRef.current = null
+    if (globalPointerTxRef.current) {
+      globalPointerTxRef.current = false
+      endTransactionRef.current()
+    }
+  }, [])
+
+  const startGlobalPointerTx = useCallback((event: React.PointerEvent) => {
+    if (event.button !== 0) return
+    finishGlobalPointerTx()
+    globalPointerTxRef.current = true
+    beginTransactionRef.current()
+    const onRelease = () => finishGlobalPointerTx()
+    window.addEventListener('pointerup', onRelease)
+    window.addEventListener('pointercancel', onRelease)
+    window.addEventListener('blur', onRelease)
+    globalPointerCleanupRef.current = () => {
+      window.removeEventListener('pointerup', onRelease)
+      window.removeEventListener('pointercancel', onRelease)
+      window.removeEventListener('blur', onRelease)
+    }
+  }, [finishGlobalPointerTx])
 
   const finishBreathPointerTx = useCallback(() => {
     breathPointerCleanupRef.current?.()
@@ -175,11 +201,14 @@ function AutomationLane(props: Props) {
     }
   }, [finishBreathPointerTx])
 
+  useEffect(() => () => finishGlobalPointerTx(), [finishGlobalPointerTx])
+
   useEffect(() => () => finishBreathPointerTx(), [finishBreathPointerTx])
 
   useEffect(() => {
+    finishGlobalPointerTx()
     finishBreathPointerTx()
-  }, [props.project.id, props.track?.id, props.clipId, tab, finishBreathPointerTx])
+  }, [props.project.id, props.track?.id, props.clipId, tab, lane, finishGlobalPointerTx, finishBreathPointerTx])
 
   useEffect(() => {
     setGlobalOffsetPct(0)
@@ -1173,22 +1202,9 @@ function AutomationLane(props: Props) {
         {tab !== 'breath' && (
           <div
             className="v2-auto-left-gutter"
-            onPointerDown={() => {
-              globalPointerTxRef.current = true
-              props.beginTransaction()
-            }}
-            onPointerUp={() => {
-              if (globalPointerTxRef.current) {
-                globalPointerTxRef.current = false
-                props.endTransaction()
-              }
-            }}
-            onPointerCancel={() => {
-              if (globalPointerTxRef.current) {
-                globalPointerTxRef.current = false
-                props.endTransaction()
-              }
-            }}
+            onPointerDown={startGlobalPointerTx}
+            onPointerUp={finishGlobalPointerTx}
+            onPointerCancel={finishGlobalPointerTx}
           >
             <DawKnob
               size={30}
@@ -1202,12 +1218,7 @@ function AutomationLane(props: Props) {
               ariaLabel={t('Global expression offset')}
               formatValue={v => `${v >= 0 ? '+' : ''}${Math.round(v)}%`}
               onChange={applyGlobalOffset}
-              onCommit={() => {
-                if (globalPointerTxRef.current) {
-                  globalPointerTxRef.current = false
-                  props.endTransaction()
-                }
-              }}
+              onCommit={finishGlobalPointerTx}
             />
           </div>
         )}

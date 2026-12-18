@@ -15,6 +15,7 @@ let compiledOk = false
 
 const COMPILE_FILES = [
   'types.ts',
+  'api.ts',
   'tempo.ts',
   'chords.ts',
   'vocalAutomation.ts',
@@ -340,12 +341,12 @@ test('FRONTEND-LOGIC-07/08: resolveEffectiveControlMode ignores out-of-shell cli
   trackWithOutOfShellPitch.vocal_clips[0].automation.pitch_cents.push({ ticks: 600, value: 30 })
   assert.equal(resolveEffectiveControlMode(trackWithOutOfShellPitch).effective, 'melody')
 
-  // Flash form boundary tests (<= 0.08, NaN, Infinity invalid; > 0.08 and <= 600 valid)
-  assert.ok(validateFlashForm({ caption: 'pop vocal', duration: 0.08 }))
+  // Flash form boundary tests (< 0.08, NaN, Infinity invalid; >= 0.08 and <= 600 valid)
+  assert.ok(validateFlashForm({ caption: 'pop vocal', duration: 0.079 }))
   assert.ok(validateFlashForm({ caption: 'pop vocal', duration: Number.NaN }))
   assert.ok(validateFlashForm({ caption: 'pop vocal', duration: Number.POSITIVE_INFINITY }))
   assert.ok(validateFlashForm({ caption: 'pop vocal', duration: 601 }))
-  assert.equal(validateFlashForm({ caption: 'pop vocal', duration: 0.09 }), '')
+  assert.equal(validateFlashForm({ caption: 'pop vocal', duration: 0.08 }), '')
   assert.equal(validateFlashForm({ caption: 'pop vocal', duration: 600 }), '')
 })
 

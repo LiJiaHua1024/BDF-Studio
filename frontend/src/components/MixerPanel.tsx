@@ -141,6 +141,76 @@ function numberValue(value: string, min: number, max: number, fallback: number):
   return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : fallback
 }
 
+function DraftNumberInput({
+  ariaLabel,
+  value,
+  min,
+  max,
+  format,
+  onCommit,
+  onDoubleClick,
+}: {
+  ariaLabel: string
+  value: number
+  min: number
+  max: number
+  format?: (value: number) => string
+  onCommit: (next: number) => void
+  onDoubleClick?: () => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const displayValue = format ? format(value) : String(value)
+
+  function commitDraft() {
+    if (draft === null) return
+    const trimmed = draft.trim()
+    if (trimmed !== '' && trimmed !== '-' && trimmed !== '.' && trimmed !== '-.') {
+      const parsed = Number(trimmed)
+      if (Number.isFinite(parsed)) {
+        onCommit(Math.max(min, Math.min(max, parsed)))
+      }
+    }
+    setDraft(null)
+  }
+
+  return (
+    <input
+      aria-label={ariaLabel}
+      type="text"
+      inputMode="decimal"
+      value={draft !== null ? draft : displayValue}
+      onFocus={() => setDraft(displayValue)}
+      onBlur={commitDraft}
+      onDoubleClick={() => {
+        if (onDoubleClick) {
+          setDraft(null)
+          onDoubleClick()
+        }
+      }}
+      onKeyDown={event => {
+        if (isImeComposing(event)) return
+        if (event.key === 'Escape') {
+          setDraft(null)
+          event.currentTarget.blur()
+        } else if (event.key === 'Enter') {
+          commitDraft()
+          event.currentTarget.blur()
+        }
+      }}
+      onChange={event => {
+        const raw = event.target.value
+        setDraft(raw)
+        const trimmed = raw.trim()
+        if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.' || trimmed.endsWith('.')) return
+        const parsed = Number(trimmed)
+        if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+          onCommit(parsed)
+        }
+      }}
+    />
+  )
+}
+
 type EqBandKey = 'low' | 'mid' | 'high'
 
 function rbjCoefficients(kind: EqBandKey, frequencyHz: number, gainDb: number, q: number, sampleRate: number) {
@@ -811,17 +881,12 @@ function ExternalPluginEffectControls(props: {
               value={numeric}
               onChange={next => props.onPatchParameter(parameter.name, Math.max(minimum, Math.min(upper, Number(next))))}
             />
-            <input
-              aria-label={`${label} value`}
-              type="number"
+            <DraftNumberInput
+              ariaLabel={`${label} value`}
               min={minimum}
               max={upper}
-              step={step}
               value={numeric}
-              onChange={event => {
-                const next = Number(event.target.value)
-                if (Number.isFinite(next)) props.onPatchParameter(parameter.name, Math.max(minimum, Math.min(upper, next)))
-              }}
+              onCommit={next => props.onPatchParameter(parameter.name, next)}
             />
             <em>{numeric.toFixed(2)}{parameter.units || ''}</em>
           </label>
@@ -1302,14 +1367,13 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
                     <span className="fx-band-name">{band === 'low' ? t('Low shelf') : band === 'mid' ? t('Mid bell') : t('High shelf')}</span>
                     <label>
                       <span>{t('Freq')}</span>
-                      <input
-                        aria-label={t(`${band} frequency`)}
-                        type="number"
-                        min="20"
-                        max="20000"
-                        step="1"
-                        value={Math.round(effect.eq3[band].frequency_hz)}
-                        onChange={event => patchBand(effect, band, 'frequency_hz', numberValue(event.target.value, 20, 20000, effect.eq3![band].frequency_hz))}
+                      <DraftNumberInput
+                        ariaLabel={t(`${band} frequency`)}
+                        min={20}
+                        max={20000}
+                        value={effect.eq3[band].frequency_hz}
+                        format={val => String(Math.round(val))}
+                        onCommit={val => patchBand(effect, band, 'frequency_hz', val)}
                       />
                     </label>
                     <label className="fx-gain-row">
@@ -1329,14 +1393,12 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
                     {band === 'mid' && (
                       <label>
                         <span>Q</span>
-                        <input
-                          aria-label={t('mid Q')}
-                          type="number"
-                          min="0.1"
-                          max="18"
-                          step="0.1"
+                        <DraftNumberInput
+                          ariaLabel={t('mid Q')}
+                          min={0.1}
+                          max={18}
                           value={effect.eq3.mid.q}
-                          onChange={event => patchBand(effect, band, 'q', numberValue(event.target.value, 0.1, 18, effect.eq3!.mid.q))}
+                          onCommit={val => patchBand(effect, band, 'q', val)}
                           onDoubleClick={() => patchBand(effect, band, 'q', 0.9)}
                         />
                       </label>
