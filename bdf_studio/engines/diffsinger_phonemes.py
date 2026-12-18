@@ -169,7 +169,9 @@ class DsPhonemeResources:
         if sym_type:
             return sym_type == "vowel"
         bare = symbol.split("/", 1)[-1].lower()
-        return bare in _ARPABET_TO_DS_ZH_VOWEL_HINT or any(ch in bare for ch in "aeiouy")
+        if bare == "y" or (len(bare) == 2 and bare.endswith("y") and bare[0] not in "aeiou"):
+            return False
+        return bare in _ARPABET_TO_DS_ZH_VOWEL_HINT or any(ch in bare for ch in "aeiou")
 
     def is_glide(self, symbol: str) -> bool:
         prefix = self.phoneme_language(symbol)

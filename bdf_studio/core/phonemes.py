@@ -108,12 +108,21 @@ _ARPABET_VOWELS = frozenset({
 })
 
 
+_PALATAL_CONSONANTS = frozenset({
+    "ky", "gy", "ny", "hy", "by", "py", "my", "ry", "dy", "ty", "sy", "zy", "cy", "jy", "fy", "vy", "wy",
+})
+
+
 def _is_vowel(symbol: str) -> bool:
+    prefix = symbol.rsplit("/", 1)[0].lower() if "/" in symbol else ""
     core = symbol.rsplit("/", 1)[-1]
     bare = re.sub(r"\d+$", "", core)
-    if bare == "Y":
+    bare_lower = bare.lower()
+    if bare == "Y" or bare_lower in _PALATAL_CONSONANTS:
         return False
-    if bare.lower() in _ARPABET_VOWELS:
+    if bare_lower == "y" and prefix in {"en", "ja", "zh", "yue"}:
+        return False
+    if bare_lower in _ARPABET_VOWELS:
         return True
     return core in {"ʂɻ̩", "sɿ", "m̩", "ŋ̩", "ɴ"} or any(ch in VOWEL_CHARS for ch in core)
 
