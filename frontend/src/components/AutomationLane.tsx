@@ -114,6 +114,9 @@ function AutomationLane(props: Props) {
   const [tab, setTab] = useState<Tab>('dynamic')
   const [lane, setLane] = useState<LaneKey>('dynamic')
   const laneLockedByFreeze = Boolean(props.track?.frozen && (tab === 'breath' || (lane !== 'volume' && lane !== 'pan')))
+  const frozenLaneMessage = () => props.track
+    ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: props.track.name })
+    : ''
   const [tool, setTool] = useState<'brush' | 'line' | 'erase'>('brush')
   const dragRef = useRef<{ drawing: boolean; startTick: number; startValue: number; lineStart?: EnvelopePoint; lineEnd?: { ticks: number; value: number } }>({ drawing: false, startTick: 0, startValue: 0 })
   const phonemeDragRef = useRef<{
@@ -189,6 +192,7 @@ function AutomationLane(props: Props) {
   }, [])
 
   const startBreathPointerTx = useCallback(() => {
+    if (laneLockedByFreeze) return
     finishBreathPointerTx()
     breathPointerTxRef.current = true
     beginTransactionRef.current()
@@ -201,7 +205,7 @@ function AutomationLane(props: Props) {
       window.removeEventListener('pointercancel', onRelease)
       window.removeEventListener('blur', onRelease)
     }
-  }, [finishBreathPointerTx])
+  }, [finishBreathPointerTx, laneLockedByFreeze])
 
   useEffect(() => () => finishGlobalPointerTx(), [finishGlobalPointerTx])
 
@@ -717,6 +721,17 @@ function AutomationLane(props: Props) {
       canvasRef.current?.setPointerCapture(event.pointerId)
       return
     }
+    if (laneLockedByFreeze) {
+      if (tab === 'breath' && event.button === 0) {
+        const hit = breathHit(pos.x, pos.y)
+        if (hit) {
+          setSelectedBreathId(hit.breath.id)
+          return
+        }
+      }
+      setAutomationClipboardError(frozenLaneMessage())
+      return
+    }
     props.beginTransaction()
     if (tab === 'breath') {
       const boundaryHit = event.button === 0 ? phonemeBoundaryHit(pos.x, pos.y) : null
@@ -1093,6 +1108,7 @@ function AutomationLane(props: Props) {
 
   function automationPasteProblem(clipboard: AutomationClipboard | null) {
     if (!props.track) return t('open a vocal automation lane first')
+    if (laneLockedByFreeze) return frozenLaneMessage()
     if (!clipboard) return t('copy automation first')
     if (clipboard.lane !== lane) return t('copied automation belongs to {lane}; switch lanes before pasting', { lane: locale === 'en' ? clipboard.lane : t(clipboard.lane) })
     return null
@@ -1136,6 +1152,10 @@ function AutomationLane(props: Props) {
 
   function deleteAutomationSelection() {
     if (!props.track || !selection) return
+    if (laneLockedByFreeze) {
+      setAutomationClipboardError(frozenLaneMessage())
+      return
+    }
     const trackId = props.track.id
     const range = selection
     props.updateProject(project => {
@@ -1149,6 +1169,10 @@ function AutomationLane(props: Props) {
 
   function updateSelectedBreath(mutator: (breath: Breath) => void, transient = true) {
     if (!props.track || !selectedBreath) return
+    if (laneLockedByFreeze) {
+      setAutomationClipboardError(frozenLaneMessage())
+      return
+    }
     props.updateProject(project => {
       const breath = project.tracks.find(t => t.id === props.track!.id)?.breaths.find(item => item.id === selectedBreath.id)
       if (breath) mutator(breath)
@@ -1161,6 +1185,10 @@ function AutomationLane(props: Props) {
 
   function addAllBreaths() {
     if (!props.track) return
+    if (laneLockedByFreeze) {
+      setAutomationClipboardError(frozenLaneMessage())
+      return
+    }
     props.beginTransaction()
     props.updateProject(project => {
       const track = project.tracks.find(t => t.id === props.track!.id)
@@ -1321,6 +1349,7 @@ function AutomationLane(props: Props) {
                 max={2}
                 step={0.05}
                 defaultValue={1}
+                disabled={laneLockedByFreeze}
                 value={selectedBreath.intensity ?? 1}
                 showValue={false}
                 onChange={value => updateSelectedBreath(breath => { breath.intensity = value }, breathPointerTxRef.current)}
@@ -1331,6 +1360,7 @@ function AutomationLane(props: Props) {
             <DawSelect
               compact
               ariaLabel={t('Breath timbre')}
+              disabled={laneLockedByFreeze}
               value={selectedBreath.timbre || 'natural'}
               onChange={value => setSelectedTimbre(value as BreathTimbre)}
               options={[
@@ -1363,7 +1393,7 @@ function AutomationLane(props: Props) {
         {tab === 'breath' ? (
           <div className="breath-actions v2-auto-tools">
             {phonemeReadout && <span className="phoneme-readout">{phonemeReadout}</span>}
-            <button className="tiny-button" onClick={addAllBreaths}>{t('Add all breaths')}</button>
+            <button className="tiny-button" disabled={laneLockedByFreeze} onClick={addAllBreaths}>{t('Add all breaths')}</button>
           </div>
         ) : (
           <div className="tool-group v2-auto-tools">

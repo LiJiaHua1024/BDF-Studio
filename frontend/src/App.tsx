@@ -4060,6 +4060,10 @@ export default function App() {
 
   const fadeOutPlaybackGraph = useCallback((fadeSeconds = 0.09) => {
     discardPendingLoopGraph()
+    if (playback.current.guideTimer !== undefined) {
+      window.clearInterval(playback.current.guideTimer)
+      playback.current.guideTimer = undefined
+    }
     const ctx = playback.current.ctx
     const oldSources = playback.current.sources
     const oldGains = playback.current.transitionGains
@@ -4247,9 +4251,6 @@ export default function App() {
       playback.current.startTicks = startTicks
       playback.current.startContextTime = ctx?.currentTime || 0
       playback.current.timingProject = targetProject
-      if (midiSessionRef.current && !midiSessionRef.current.playbackWasRunning && midiSessionRef.current.playbackStartMs === null) {
-        midiSessionRef.current.playbackStartMs = startedAtMs
-      }
     }
     const decodeFailures: string[] = []
     const tracksAndBuffers = await Promise.all(audible.flatMap(track => track.playbackSources.map(async sourceSpec => {
@@ -4377,10 +4378,14 @@ export default function App() {
       return false
     }
     if (!continuous && !deferred) {
+      const startedAtMs = performance.now()
       playback.current.pendingSeekTicks = null
-      playback.current.startMs = performance.now()
+      playback.current.startMs = startedAtMs
       playback.current.startTicks = startTicks
       playback.current.startContextTime = ctx?.currentTime || 0
+      if (midiSessionRef.current && !midiSessionRef.current.playbackWasRunning && midiSessionRef.current.playbackStartMs === null) {
+        midiSessionRef.current.playbackStartMs = startedAtMs
+      }
     }
     const baseClock = deferred ? deferredStartClock! : ctx.currentTime
     if (deferred && baseClock <= ctx.currentTime + 0.003) {

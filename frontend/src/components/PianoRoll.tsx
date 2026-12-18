@@ -2234,6 +2234,10 @@ export default function PianoRoll(props: Props) {
 
   function deleteSelectedVibratos() {
     if (!selectedVibratoNoteIds.length) return
+    if (isTrackFrozen) {
+      notifyFrozenTrack()
+      return
+    }
     const selected = new Set(selectedVibratoNoteIds)
     props.beginTransaction()
     mutateTrack(track => {
@@ -2378,6 +2382,10 @@ export default function PianoRoll(props: Props) {
 
   function deleteSelectedPitchAnchors() {
     if (!selectedPitchAnchors.length) return
+    if (isTrackFrozen) {
+      notifyFrozenTrack()
+      return
+    }
     const selected = new Set(selectedPitchAnchors)
     props.beginTransaction()
     mutateTrack(track => {
@@ -2425,6 +2433,10 @@ export default function PianoRoll(props: Props) {
 
     if (tool === 'pitchBrush') {
         setMenu(null)
+        if (isTrackFrozen) {
+          notifyFrozenTrack()
+          return
+        }
         const { x, y } = pointerPos(event)
         if (y >= RULER_HEIGHT && x >= KEY_WIDTH && y < laneTop()) {
           canvasRef.current?.setPointerCapture(event.pointerId)
@@ -2452,8 +2464,12 @@ export default function PianoRoll(props: Props) {
     if (y >= laneTop()) {
       const hit = hitVelocityNote(x, y)
       if (hit) {
-        flushPersistentTransactions()
         if (!selectedSet.has(hit.id)) selectOnly(hit.id)
+        if (isTrackFrozen) {
+          notifyFrozenTrack()
+          return
+        }
+        flushPersistentTransactions()
         props.beginTransaction()
         dragRef.current = {
           mode: 'velocity', noteId: hit.id, startX: x, startY: y,
@@ -2470,9 +2486,13 @@ export default function PianoRoll(props: Props) {
 
     const phonemeBoundary = event.button === 0 ? hitPianoRollPhonemeBoundary(x, y) : null
     if (phonemeBoundary) {
+      selectOnly(phonemeBoundary.note.id)
+      if (isTrackFrozen) {
+        notifyFrozenTrack()
+        return
+      }
       flushPersistentTransactions()
       props.beginTransaction()
-      selectOnly(phonemeBoundary.note.id)
       pianoPhonemeDragRef.current = {
         noteId: phonemeBoundary.note.id,
         edge: phonemeBoundary.edge,
@@ -2489,6 +2509,10 @@ export default function PianoRoll(props: Props) {
     if (vibratoTransactionOpenRef.current) closeVibratoEditor()
 
     if (tool === 'pitchBrush') {
+      if (isTrackFrozen) {
+        notifyFrozenTrack()
+        return
+      }
       props.beginTransaction()
       pitchStrokeRef.current = { points: [], minTick: Number.POSITIVE_INFINITY, maxTick: Number.NEGATIVE_INFINITY, spans: [], spanOpen: false }
       writePitchBrushAt(x, y, event.altKey, event.shiftKey)
@@ -2496,6 +2520,10 @@ export default function PianoRoll(props: Props) {
     }
 
     if (tool === 'fixedBrush') {
+      if (isTrackFrozen) {
+        notifyFrozenTrack()
+        return
+      }
       props.beginTransaction()
       fixedStrokeRef.current = { points: [], minTick: Number.POSITIVE_INFINITY, maxTick: Number.NEGATIVE_INFINITY, spans: [], spanOpen: false }
       fixedSourceF0Ref.current = freshRenderedF0
@@ -2504,6 +2532,10 @@ export default function PianoRoll(props: Props) {
     }
 
     if (tool === 'pitchEraser') {
+      if (isTrackFrozen) {
+        notifyFrozenTrack()
+        return
+      }
       props.beginTransaction()
       pitchEraseRef.current = { minTick: Number.POSITIVE_INFINITY, maxTick: Number.NEGATIVE_INFINITY }
       erasePitchAutomationAt(x)
@@ -2514,6 +2546,10 @@ export default function PianoRoll(props: Props) {
       const hit = hitNote(x, y)
       if (hit) {
         selectOnly(hit.id)
+        if (isTrackFrozen) {
+          notifyFrozenTrack()
+          return
+        }
         props.beginTransaction()
         modulationDragRef.current = { noteId: hit.id, startY: y, original: hit.pitch_modulation ?? 1, moved: false }
       }
@@ -2524,6 +2560,10 @@ export default function PianoRoll(props: Props) {
       const handle = hitVibratoHandle(x, y)
       if (handle) {
         selectOnly(handle.note.id)
+        if (isTrackFrozen) {
+          notifyFrozenTrack()
+          return
+        }
         props.beginTransaction()
         vibratoGestureRef.current = {
           mode: handle.mode,
@@ -2538,6 +2578,10 @@ export default function PianoRoll(props: Props) {
       const hit = hitNote(x, y)
       if (hit) {
         selectOnly(hit.id)
+        if (isTrackFrozen) {
+          notifyFrozenTrack()
+          return
+        }
         props.beginTransaction()
         vibratoGestureRef.current = {
           mode: 'create',
@@ -2558,6 +2602,11 @@ export default function PianoRoll(props: Props) {
     if (tool === 'pitch') {
       const hitPoint = hitPitchPoint(x, y)
       if (anchorSessionRef.current) {
+        if (isTrackFrozen) {
+          endAnchorSession()
+          notifyFrozenTrack()
+          return
+        }
         const hit = hitNote(x, y)
         if (hit && hit.id === anchorSessionRef.current.noteId) {
           selectOnly(hit.id)
@@ -2571,6 +2620,10 @@ export default function PianoRoll(props: Props) {
         return
       }
       if (hitPoint && event.altKey) {
+        if (isTrackFrozen) {
+          notifyFrozenTrack()
+          return
+        }
         props.beginTransaction()
         mutateTrack(track => {
           const note = track.notes.find(item => item.id === hitPoint.note.id)
@@ -2588,6 +2641,10 @@ export default function PianoRoll(props: Props) {
         if (!originals.length) {
           originals = [{ noteId: hitPoint.note.id, pointIndex: hitPoint.pointIndex, offset_ms: point.offset_ms, cents: point.cents }]
           setSelectedPitchAnchors([key])
+        }
+        if (isTrackFrozen) {
+          notifyFrozenTrack()
+          return
         }
         props.beginTransaction()
         pitchDragRef.current = { noteId: hitPoint.note.id, pointIndex: hitPoint.pointIndex, startX: x, startY: y, originals }
@@ -3213,6 +3270,10 @@ export default function PianoRoll(props: Props) {
     if (!props.track) return
     const { x, y } = pointerPos(event)
     const hit = hitNote(x, y)
+    if (isTrackFrozen) {
+      if (hit) notifyFrozenTrack()
+      return
+    }
     if (tool === 'pitch') {
       if (!hit) return
       if (vibratoTransactionOpenRef.current) closeVibratoEditor()
@@ -3245,6 +3306,11 @@ export default function PianoRoll(props: Props) {
 
   function commitLyric(advance: -1 | 0 | 1 = 0, fromBlur = false) {
     if (!editing) return
+    if (isTrackFrozen) {
+      setEditing(null)
+      notifyFrozenTrack()
+      return
+    }
     const value = editing.value.trim()
     const languageProblem = props.track ? lyricLanguageProblem(value, editing.note.language || props.track.language) : ''
     if (languageProblem) {
@@ -3447,6 +3513,10 @@ export default function PianoRoll(props: Props) {
   function duplicateSelection() {
     const notes = selectedNotes()
     if (!notes.length) return
+    if (isTrackFrozen) {
+      notifyFrozenTrack()
+      return
+    }
     clipboardRef.current = notes.map(cloneNote)
     persistPianoNoteClipboard(clipboardRef.current)
     const end = Math.max(...notes.map(note => note.start_ticks + note.duration_ticks))
@@ -3659,6 +3729,10 @@ export default function PianoRoll(props: Props) {
 
   function setSelectedNoteLanguage(language: string) {
     if (!props.track || !selectedNoteIds.length) return
+    if (isTrackFrozen) {
+      notifyFrozenTrack()
+      return
+    }
     flushPersistentTransactions()
     props.beginTransaction()
     mutateTrack(track => {
@@ -3679,6 +3753,10 @@ export default function PianoRoll(props: Props) {
 
   function fillBlankLyrics() {
     if (!props.track || props.track.type !== 'vocal' || !blankLyricCount) return
+    if (isTrackFrozen) {
+      notifyFrozenTrack()
+      return
+    }
     flushPersistentTransactions()
     props.beginTransaction()
     mutateTrack(track => {
@@ -3690,6 +3768,10 @@ export default function PianoRoll(props: Props) {
 
   function quantizeSelection() {
     if (!props.track) return
+    if (isTrackFrozen) {
+      notifyFrozenTrack()
+      return
+    }
     flushPersistentTransactions()
     const ids = selectedNoteIds.length ? selectedNoteIds : editorNotes.map(note => note.id)
     const step = Math.max(1, Math.round(ppq / gridDivision))
@@ -3748,6 +3830,10 @@ export default function PianoRoll(props: Props) {
 
   function openVibratoEditor(x = 90, y = 80) {
     if (selectedNoteIds.length !== 1) return
+    if (isTrackFrozen) {
+      notifyFrozenTrack()
+      return
+    }
     const rect = wrapRef.current?.getBoundingClientRect()
     const width = rect?.width || 900
     const height = rect?.height || 420
@@ -3777,6 +3863,10 @@ export default function PianoRoll(props: Props) {
   }
 
   function updateVibrato(noteId: string, patch: Partial<NonNullable<Note['vibrato']>> | null) {
+    if (isTrackFrozen) {
+      notifyFrozenTrack()
+      return
+    }
     mutateTrack(track => {
       const note = track.notes.find(item => item.id === noteId)
       if (!note) return
@@ -4074,6 +4164,10 @@ export default function PianoRoll(props: Props) {
 
   function nudgeSelection(direction: 'left' | 'right' | 'up' | 'down', octave = false) {
     if (!props.track || !selectedNoteIds.length) return
+    if (isTrackFrozen) {
+      notifyFrozenTrack()
+      return
+    }
     const notes = editorNotes.filter(note => selectedSet.has(note.id))
     if (!notes.length) return
     flushPersistentTransactions()
@@ -4349,10 +4443,10 @@ export default function PianoRoll(props: Props) {
           <label className="v2-toolbar-select-label"><span className="v2-sr-label">{t('Lang')}</span>
             <DawSelect
               compact
-              disabled={!selectedNoteIds.length}
+              disabled={!selectedNoteIds.length || isTrackFrozen}
               value={selectedNoteIds.length === 1 ? (editorNotes.find(note => note.id === selectedNoteIds[0])?.language || '') : ''}
               onChange={value => setSelectedNoteLanguage(value)}
-              title={t('Per-note lyric language; blank inherits the track language')}
+              title={isTrackFrozen ? frozenTrackMessage() : t('Per-note lyric language; blank inherits the track language')}
               options={[
                 { value: '', label: t('Track Lang') },
                 { value: 'zh', label: t('Mandarin') },
@@ -4384,8 +4478,9 @@ export default function PianoRoll(props: Props) {
             <button
               type="button"
               className="tool v2-ghost-text-btn"
+              disabled={isTrackFrozen}
               onClick={fillBlankLyrics}
-              title={t('Fill blank note lyrics with a singable starter syllable')}
+              title={isTrackFrozen ? frozenTrackMessage() : t('Fill blank note lyrics with a singable starter syllable')}
             >
               {t('Fill lyrics ({count})', { count: blankLyricCount })}
             </button>

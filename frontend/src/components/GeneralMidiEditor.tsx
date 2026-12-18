@@ -893,6 +893,10 @@ export default function GeneralMidiEditor(props: Props) {
 
   function setSelectedArticulation(articulation: NonNullable<MidiNote['articulation']>) {
     if (!clip || !activeSelectedNoteIds.length) return
+    if (isTrackFrozen) {
+      setClipboardError(frozenMessage())
+      return
+    }
     const ids = new Set(activeSelectedNoteIds)
     mutateClip(mutable => {
       mutable.notes.forEach(note => { if (ids.has(note.id)) note.articulation = articulation })
@@ -905,6 +909,10 @@ export default function GeneralMidiEditor(props: Props) {
   function moveSelectedNotesBy(deltaTicks: number, pitchDelta: number) {
     const selected = selectedNotes()
     if (!clip || !selected.length) return false
+    if (isTrackFrozen) {
+      setClipboardError(frozenMessage())
+      return false
+    }
     const minStart = Math.min(...selected.map(note => note.start_ticks))
     const maxEnd = Math.max(...selected.map(note => note.start_ticks + note.duration_ticks))
     const minPitch = Math.min(...selected.map(note => note.pitch))
@@ -942,6 +950,10 @@ export default function GeneralMidiEditor(props: Props) {
   function resizeSelectedNotesBy(deltaTicks: number) {
     const selected = selectedNotes()
     if (!clip || !selected.length) return false
+    if (isTrackFrozen) {
+      setClipboardError(frozenMessage())
+      return false
+    }
     const minDuration = Math.min(...selected.map(note => note.duration_ticks))
     const maxRoom = Math.max(0, Math.min(...selected.map(note => clip.duration_ticks - (note.start_ticks + note.duration_ticks))))
     const clamped = Math.max(-(minDuration - 1), Math.min(maxRoom, deltaTicks))
@@ -2031,6 +2043,10 @@ export default function GeneralMidiEditor(props: Props) {
 
   function duplicateClip() {
     if (!clip) return
+    if (isTrackFrozen) {
+      setClipboardError(frozenMessage())
+      return
+    }
     const sourceId = clip.id
     props.updateProject(project => {
       const track = project.tracks.find(item => item.id === props.track.id)
@@ -2047,6 +2063,10 @@ export default function GeneralMidiEditor(props: Props) {
 
   function splitClipAtPlayhead() {
     if (!clip) return
+    if (isTrackFrozen) {
+      setClipboardError(frozenMessage())
+      return
+    }
     const sourceId = clip.id
     const splitTicks = Math.max(0, Math.round(props.playheadTicks))
     props.updateProject(project => {
@@ -2100,6 +2120,10 @@ export default function GeneralMidiEditor(props: Props) {
       } else if (matchesShortcut(event, 'midi.toggle-clip-disabled')) {
         event.preventDefault()
         event.stopImmediatePropagation()
+        if (isTrackFrozen) {
+          setClipboardError(frozenMessage())
+          return
+        }
         mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)
       }
     }
@@ -2175,7 +2199,7 @@ export default function GeneralMidiEditor(props: Props) {
             selectClassName="articulation-select"
             ariaLabel={t('Articulation')}
             title={t('Assign articulation to selected notes. Glissando and scoop render as continuous pitch contours through MIDI-DDSP, arp-fall stays a stepped note series, and other articulations apply deterministic note transforms.')}
-            disabled={!activeSelectedNoteIds.length}
+            disabled={!activeSelectedNoteIds.length || isTrackFrozen}
             value={selectedArticulation}
             onChange={value => setSelectedArticulation(value as NonNullable<MidiNote['articulation']>)}
             options={[
@@ -2192,8 +2216,8 @@ export default function GeneralMidiEditor(props: Props) {
             ]}
           />
         )}
-        {!clip && <button className="primary" onClick={() => props.onCreateClip(props.track.id, props.playheadTicks)}>{t('Create clip at playhead')}</button>}
-        {clip && <input aria-label={t('MIDI clip name')} className="v2-gm-clip-name" value={clip.name} onChange={event => mutateClip(mutable => { mutable.name = event.target.value }, false)} />}
+        {!clip && <button className="primary" disabled={isTrackFrozen} onClick={() => { if (isTrackFrozen) { setClipboardError(frozenMessage()); return } props.onCreateClip(props.track.id, props.playheadTicks) }}>{t('Create clip at playhead')}</button>}
+        {clip && <input aria-label={t('MIDI clip name')} className="v2-gm-clip-name" disabled={isTrackFrozen} value={clip.name} onChange={event => { if (isTrackFrozen) return; mutateClip(mutable => { mutable.name = event.target.value }, false) }} />}
         {clipboardError && <span className="midi-clipboard-error" role="alert">{clipboardError}</span>}
         <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? t('Overlaps render as independent monophonic voice lanes · ') : ''}${t('MIDI-DDSP open render · continuous glissando/scoop + per-note vibrato/brightness/volume/attack · stepped arp-fall transform')}` : t('BDF Studio piano preview · clip-local polyphonic MIDI · no vocal lyrics/phonemes')}</span>
         <div className="v2-toolbar-right">
@@ -2212,11 +2236,11 @@ export default function GeneralMidiEditor(props: Props) {
               {actionsMenuOpen && (
                 <div className="v2-editor-actions-popover" role="menu" onClick={event => event.stopPropagation()}>
                   <div className="v2-actions-grid">
-                    <button onClick={() => { mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false); setActionsMenuOpen(false) }}>{clip.disabled ? t('Enable') : t('Disable')}</button>
+                    <button disabled={isTrackFrozen} onClick={() => { if (isTrackFrozen) { setClipboardError(frozenMessage()); setActionsMenuOpen(false); return } mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false); setActionsMenuOpen(false) }}>{clip.disabled ? t('Enable') : t('Disable')}</button>
                     <button title={t('Copy selected notes (Ctrl/⌘+C)').split('Ctrl/⌘+C').join(bindingHint('piano.copy'))} disabled={!activeSelectedNoteIds.length} onClick={() => { copySelectedNotes(); setActionsMenuOpen(false) }}>{t('Copy notes')}</button>
                     <button title={notePasteProblem() || t('Paste copied notes at the playhead (Ctrl/⌘+V)')} onClick={() => { void pasteGmNotesFromControls(); setActionsMenuOpen(false) }}>{t('Paste notes')}</button>
                     <button title={duplicateNotesProblem() || t('Duplicate selected notes immediately after their range (Ctrl/⌘+D)').split('Ctrl/⌘+D').join(bindingHint('piano.duplicate'))} disabled={Boolean(duplicateNotesProblem())} onClick={() => { duplicateSelectedNotes(); setActionsMenuOpen(false) }}>{t('Dup notes')}</button>
-                    <button title={`${t('Delete selected notes')} — ${bindingHint('piano.delete')}`} disabled={!activeSelectedNoteIds.length} onClick={() => { deleteSelectedNotes(); setActionsMenuOpen(false) }}>{t('Delete notes')}</button>
+                    <button title={`${t('Delete selected notes')} — ${bindingHint('piano.delete')}`} disabled={!activeSelectedNoteIds.length || isTrackFrozen} onClick={() => { deleteSelectedNotes(); setActionsMenuOpen(false) }}>{t('Delete notes')}</button>
                     <button title={t('Add another simultaneous controller lane (maximum three)')} disabled={controlLanes.length >= 3} onClick={() => {
                       const preferred = ['pitch_bend', 'cc1', 'cc7', 'cc64'].find(key => !controlLanes.some(lane => lane.key === key)) || `cc${controlLanes.length + 1}`
                       const id = `lane_${crypto.randomUUID().slice(0, 8)}`
@@ -2239,10 +2263,10 @@ export default function GeneralMidiEditor(props: Props) {
                     <button title={t('Make the active controller lane taller')} disabled={controllerLaneHeight(activeLane?.height) >= MAX_CONTROLLER_LANE_HEIGHT} onClick={() => { resizeActiveLane(13); setActionsMenuOpen(false) }}>{t('Lane taller')}</button>
                     <button title={t('Copy selected controller anchors across visible lanes (Ctrl/⌘+C)').split('Ctrl/⌘+C').join(bindingHint('piano.copy'))} disabled={!selectedControlIds.length} onClick={() => { copySelectedControlPoints(); setActionsMenuOpen(false) }}>{t('Copy anchors')}</button>
                     <button title={controllerPasteProblem() || t('Paste copied controller lanes at the playhead (Ctrl/⌘+V)')} onClick={() => { void pasteGmControllersFromControls(); setActionsMenuOpen(false) }}>{t('Paste anchors')}</button>
-                    <button title={`${t('Delete selected controller anchors across visible lanes')} — ${bindingHint('piano.delete')}`} disabled={!selectedControlIds.length} onClick={() => { deleteSelectedControlPoints(); setActionsMenuOpen(false) }}>{t('Del anchors')}</button>
-                    <button title={`${t('Split clip at playhead')} — ${bindingHint('midi.split-clip')}`} onClick={() => { splitClipAtPlayhead(); setActionsMenuOpen(false) }}>{t('Split clip')}</button>
-                    <button title={t('Duplicate clip immediately after its end')} onClick={() => { duplicateClip(); setActionsMenuOpen(false) }}>{t('Dup clip')}</button>
-                    <button className="danger" title={t('Delete this clip')} onClick={() => { props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false); setActionsMenuOpen(false) }}>{t('Delete clip')}</button>
+                    <button title={`${t('Delete selected controller anchors across visible lanes')} — ${bindingHint('piano.delete')}`} disabled={!selectedControlIds.length || isTrackFrozen} onClick={() => { deleteSelectedControlPoints(); setActionsMenuOpen(false) }}>{t('Del anchors')}</button>
+                    <button disabled={isTrackFrozen} title={`${t('Split clip at playhead')} — ${bindingHint('midi.split-clip')}`} onClick={() => { splitClipAtPlayhead(); setActionsMenuOpen(false) }}>{t('Split clip')}</button>
+                    <button disabled={isTrackFrozen} title={t('Duplicate clip immediately after its end')} onClick={() => { duplicateClip(); setActionsMenuOpen(false) }}>{t('Dup clip')}</button>
+                    <button className="danger" disabled={isTrackFrozen} title={t('Delete this clip')} onClick={() => { if (isTrackFrozen) { setClipboardError(frozenMessage()); setActionsMenuOpen(false); return } props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false); setActionsMenuOpen(false) }}>{t('Delete clip')}</button>
                   </div>
                 </div>
               )}

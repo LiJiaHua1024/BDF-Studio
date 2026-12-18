@@ -4468,9 +4468,17 @@ export default function ArrangementView(props: Props) {
 
 
   function rippleDeleteAcrossTracks(menuItem: { trackId: string; clipId: string | null }) {
+    const allItems = operationClips(menuItem)
+    if (!allItems.length) return
     const frozenTrackIds = new Set(props.project.tracks.filter(track => track.frozen).map(track => track.id))
     const items = operationClips(menuItem).filter(item => !frozenTrackIds.has(item.trackId))
-    if (!items.length) return
+    if (!items.length) {
+      const owner = trackById(allItems[0].trackId)
+      if (owner) setClipToolError(frozenTrackMessage(owner))
+      setMenu(null)
+      return
+    }
+    const skippedFrozen = allItems.find(item => frozenTrackIds.has(item.trackId))
     const ordered = [...items].sort((a, b) => a.clip.start_ticks - b.clip.start_ticks)
     const intervals: { start: number; end: number }[] = []
     for (const item of ordered) {
@@ -4548,7 +4556,11 @@ export default function ArrangementView(props: Props) {
         }
       }
     }, false)
-    setSelectedClips([])
+    if (skippedFrozen) {
+      const owner = trackById(skippedFrozen.trackId)
+      if (owner) setClipToolError(frozenTrackMessage(owner))
+    }
+    setSelectedClips(current => current.filter(sel => !items.some(item => item.trackId === sel.trackId && item.clipId === sel.clipId)))
     setMenu(null)
   }
 

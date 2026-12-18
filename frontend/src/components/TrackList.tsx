@@ -1049,8 +1049,22 @@ function TrackList(props: Props) {
           {menuTrack.type === 'vocal' && (
             <div className="track-menu-host" onClick={event => event.stopPropagation()}>
               <span>{t('OpenUtau host')}</span>
-              <input aria-label={t('OpenUtau singer id')} placeholder={t('singer id (optional)')} value={menuTrack.openutau_singer || ''} onChange={event => props.onPatchTrack(menuTrack.id, { openutau_singer: event.target.value })} />
-              <input aria-label={t('OpenUtau phonemizer id')} placeholder={t('phonemizer id (optional)')} value={menuTrack.openutau_phonemizer || ''} onChange={event => props.onPatchTrack(menuTrack.id, { openutau_phonemizer: event.target.value })} />
+              <input
+                aria-label={t('OpenUtau singer id')}
+                placeholder={t('singer id (optional)')}
+                disabled={Boolean(menuTrack.frozen)}
+                title={menuTrack.frozen ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: menuTrack.name }) : undefined}
+                value={menuTrack.openutau_singer || ''}
+                onChange={event => { if (!menuTrack.frozen) props.onPatchTrack(menuTrack.id, { openutau_singer: event.target.value }) }}
+              />
+              <input
+                aria-label={t('OpenUtau phonemizer id')}
+                placeholder={t('phonemizer id (optional)')}
+                disabled={Boolean(menuTrack.frozen)}
+                title={menuTrack.frozen ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: menuTrack.name }) : undefined}
+                value={menuTrack.openutau_phonemizer || ''}
+                onChange={event => { if (!menuTrack.frozen) props.onPatchTrack(menuTrack.id, { openutau_phonemizer: event.target.value }) }}
+              />
             </div>
           )}
           <div className="track-color-row">
