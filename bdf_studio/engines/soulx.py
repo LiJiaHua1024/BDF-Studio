@@ -595,16 +595,22 @@ def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: P
         append_item(duration_s, "<SP>", "<SP>", 0, 1)
 
     def steal_time_before_onset(amount_s: float, note: Note) -> None:
-        """Make room for a pre-vowel onset without overlapping the flattened stream."""
+        """Make room for a pre-vowel onset from trailing silence or at most the immediate predecessor note."""
         remaining = float(amount_s)
         index = len(durations) - 1
+        stole_from_note = False
         while remaining > 1e-9 and index >= 0:
-            minimum = 0.0 if types[index] == 1 else 0.02
+            is_spacer = types[index] == 1
+            if not is_spacer and stole_from_note:
+                break
+            minimum = 0.0 if is_spacer else 0.02
             reducible = max(0.0, durations[index] - minimum)
             take = min(reducible, remaining)
             durations[index] -= take
             remaining -= take
-            if types[index] == 1 and durations[index] <= 0.0005:
+            if not is_spacer:
+                stole_from_note = True
+            if is_spacer and durations[index] <= 0.0005:
                 remaining -= durations[index]
                 for values in (durations, text, phonemes, pitches, types):
                     values.pop(index)
@@ -691,7 +697,7 @@ def _trim_score_preroll(generated: Path, output_path: Path, preroll_s: float = S
     if audio.shape[0] <= trim_samples:
         raise EngineUnavailable("SoulX-Singer output is shorter than the score pre-roll")
     trimmed = audio[trim_samples:]
-    if kept > 0.0 and len(trimmed) > 1:
+    if trim_samples > 0 and len(trimmed) > 1:
         fade = min(len(trimmed), max(1, int(round(0.004 * sample_rate))))
         if fade > 1:
             trimmed = trimmed.copy()
