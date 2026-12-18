@@ -494,9 +494,7 @@ def apply_dynamic_envelope(audio: np.ndarray, sample_rate: int, project: Project
         return audio, False
     if audio.ndim == 1:
         audio = audio[:, None]
-    ordered = sorted(points, key=_ATTR_TICKS)
-    point_ticks = np.asarray([point.ticks for point in ordered], dtype=np.float64)
-    point_values = np.clip(np.asarray([point.value for point in ordered], dtype=np.float64), 0.0, 1.0)
+    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL)
     processed = np.array(audio, dtype=np.float32, copy=True)
     peak = 0.0
     chunk_size = 262144
@@ -504,7 +502,7 @@ def apply_dynamic_envelope(audio: np.ndarray, sample_rate: int, project: Project
         end = min(len(audio), start + chunk_size)
         sample_seconds = (start + np.arange(end - start, dtype=np.float64)) / sample_rate
         sample_ticks = _seconds_to_ticks_array(project, sample_seconds)
-        values = np.interp(sample_ticks, point_ticks, point_values, left=point_values[0], right=point_values[-1])
+        values = np.clip(compiled.values_at(sample_ticks), 0.0, 1.0)
         gains = 10.0 ** (((values - _NEUTRAL) * _DYNAMIC_RANGE_DB) / 20.0)
         processed[start:end] *= gains[:, None].astype(np.float32)
         if end:
@@ -527,16 +525,14 @@ def apply_air_envelope(audio: np.ndarray, sample_rate: int, project: Project, tr
     sos = signal.butter(2, min(3000.0, sample_rate * 0.45), btype="lowpass", fs=sample_rate, output="sos")
     low = signal.sosfiltfilt(sos, mono_reference)
     residue = (mono_reference - low)[:, None]
-    ordered = sorted(points, key=_ATTR_TICKS)
-    point_ticks = np.asarray([point.ticks for point in ordered], dtype=np.float64)
-    point_values = np.clip(np.asarray([point.value for point in ordered], dtype=np.float64), 0.0, 1.0)
+    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL)
     processed = np.array(audio, dtype=np.float32, copy=True)
     chunk_size = 262144
     for start in range(0, len(processed), chunk_size):
         end = min(len(processed), start + chunk_size)
         sample_seconds = (start + np.arange(end - start, dtype=np.float64)) / sample_rate
         sample_ticks = _seconds_to_ticks_array(project, sample_seconds)
-        values = np.interp(sample_ticks, point_ticks, point_values, left=point_values[0], right=point_values[-1])
+        values = np.clip(compiled.values_at(sample_ticks), 0.0, 1.0)
         bipolar = (values - _NEUTRAL) * 2.0
         amounts = np.where(bipolar >= 0.0, bipolar * 1.8, bipolar * 0.8)
         processed[start:end] += residue[start:end] * amounts[:, None].astype(np.float32)
@@ -562,16 +558,14 @@ def apply_energy_envelope(audio: np.ndarray, sample_rate: int, project: Project,
     cutoff = min(5200.0, sample_rate * 0.38)
     sos = signal.butter(2, cutoff, btype="lowpass", fs=sample_rate, output="sos")
     softened = signal.sosfiltfilt(sos, source, axis=0)
-    ordered = sorted(points, key=_ATTR_TICKS)
-    point_ticks = np.asarray([point.ticks for point in ordered], dtype=np.float64)
-    point_values = np.clip(np.asarray([point.value for point in ordered], dtype=np.float64), 0.0, 1.0)
+    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL)
     processed = np.array(source, dtype=np.float32, copy=True)
     chunk_size = 262144
     for start in range(0, len(processed), chunk_size):
         end = min(len(processed), start + chunk_size)
         sample_seconds = (start + np.arange(end - start, dtype=np.float64)) / sample_rate
         sample_ticks = _seconds_to_ticks_array(project, sample_seconds)
-        values = np.interp(sample_ticks, point_ticks, point_values, left=point_values[0], right=point_values[-1])
+        values = np.clip(compiled.values_at(sample_ticks), 0.0, 1.0)
         bipolar = (values - _NEUTRAL) * 2.0
         positive = np.clip(bipolar, 0.0, 1.0)[:, None].astype(np.float32)
         negative = np.clip(-bipolar, 0.0, 1.0)[:, None].astype(np.float32)
@@ -600,16 +594,14 @@ def apply_tension_envelope(audio: np.ndarray, sample_rate: int, project: Project
     low = signal.sosfiltfilt(low_sos, source, axis=0)
     high = signal.sosfiltfilt(high_sos, source, axis=0)
     presence = high - low
-    ordered = sorted(points, key=_ATTR_TICKS)
-    point_ticks = np.asarray([point.ticks for point in ordered], dtype=np.float64)
-    point_values = np.clip(np.asarray([point.value for point in ordered], dtype=np.float64), 0.0, 1.0)
+    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL)
     processed = np.array(source, dtype=np.float32, copy=True)
     chunk_size = 262144
     for start in range(0, len(processed), chunk_size):
         end = min(len(processed), start + chunk_size)
         sample_seconds = (start + np.arange(end - start, dtype=np.float64)) / sample_rate
         sample_ticks = _seconds_to_ticks_array(project, sample_seconds)
-        values = np.interp(sample_ticks, point_ticks, point_values, left=point_values[0], right=point_values[-1])
+        values = np.clip(compiled.values_at(sample_ticks), 0.0, 1.0)
         bipolar = (values - _NEUTRAL) * 2.0
         amounts = (bipolar * 0.75)[:, None].astype(np.float32)
         processed[start:end] += presence[start:end] * amounts
@@ -636,16 +628,14 @@ def apply_falsetto_envelope(audio: np.ndarray, sample_rate: int, project: Projec
     chest = signal.sosfiltfilt(chest_sos, source, axis=0)
     lowpassed_upper = signal.sosfiltfilt(upper_sos, source, axis=0)
     upper = source - lowpassed_upper
-    ordered = sorted(points, key=_ATTR_TICKS)
-    point_ticks = np.asarray([point.ticks for point in ordered], dtype=np.float64)
-    point_values = np.clip(np.asarray([point.value for point in ordered], dtype=np.float64), 0.0, 1.0)
+    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL)
     processed = np.array(source, dtype=np.float32, copy=True)
     chunk_size = 262144
     for start in range(0, len(processed), chunk_size):
         end = min(len(processed), start + chunk_size)
         sample_seconds = (start + np.arange(end - start, dtype=np.float64)) / sample_rate
         sample_ticks = _seconds_to_ticks_array(project, sample_seconds)
-        values = np.interp(sample_ticks, point_ticks, point_values, left=point_values[0], right=point_values[-1])
+        values = np.clip(compiled.values_at(sample_ticks), 0.0, 1.0)
         bipolar = (values - _NEUTRAL) * 2.0
         positive = np.clip(bipolar, 0.0, 1.0)[:, None].astype(np.float32)
         negative = np.clip(-bipolar, 0.0, 1.0)[:, None].astype(np.float32)
