@@ -585,12 +585,22 @@ export default function TempoLane(props: Props) {
     }, true)
   }
 
+  function releasePointerCaptureSafe(pointerId: number) {
+    try {
+      if (canvasRef.current?.hasPointerCapture?.(pointerId)) {
+        canvasRef.current.releasePointerCapture(pointerId)
+      }
+    } catch {
+      // Ignore already-released or uncaptured pointers.
+    }
+  }
+
   function onPointerUp(event: React.PointerEvent) {
     if (dragRef.current) {
       dragRef.current = null
       props.endTransaction()
     }
-    canvasRef.current?.releasePointerCapture(event.pointerId)
+    releasePointerCaptureSafe(event.pointerId)
   }
 
   function onDoubleClick(event: React.MouseEvent) {
@@ -801,7 +811,15 @@ export default function TempoLane(props: Props) {
       {menu && menuPoint && (
         <>
           <div className="tempo-menu-backdrop" onClick={() => setMenu(null)} />
-          <div ref={menuRef} className="tempo-context-menu" style={{ left: menu.x, top: menu.y }} onClick={event => event.stopPropagation()}>
+          <div
+            ref={menuRef}
+            className="tempo-context-menu"
+            style={{
+              left: Math.max(8, Math.min(menu.x, Math.max(8, window.innerWidth - 180))),
+              top: Math.max(8, Math.min(menu.y, Math.max(8, window.innerHeight - 120))),
+            }}
+            onClick={event => event.stopPropagation()}
+          >
             <label>BPM<input
               aria-label={t('Context tempo BPM')}
               type="text"

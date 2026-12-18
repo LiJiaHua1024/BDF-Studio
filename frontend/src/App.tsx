@@ -1375,33 +1375,32 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (!renderAlert) return
+    if (!voicePlacement && !renderAlert && !studioDrawerTab) return
     const onEscape = (event: KeyboardEvent) => {
-      if (isImeComposing(event) || event.defaultPrevented) return
-      if (event.key === 'Escape') {
+      if (isImeComposing(event) || event.defaultPrevented || event.key !== 'Escape') return
+      if (voicePlacement) {
+        event.preventDefault()
+        event.stopPropagation()
+        setVoicePlacement(null)
+        return
+      }
+      if (renderAlert) {
         event.preventDefault()
         event.stopPropagation()
         setRenderAlert(null)
+        return
+      }
+      if (studioDrawerTab) {
+        const target = event.target as HTMLElement | null
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable || target.closest('[role="dialog"]'))) return
+        event.preventDefault()
+        event.stopPropagation()
+        setStudioDrawerTab(null)
       }
     }
     window.addEventListener('keydown', onEscape)
     return () => window.removeEventListener('keydown', onEscape)
-  }, [renderAlert])
-
-  useEffect(() => {
-    if (!studioDrawerTab) return
-    const onEscape = (event: KeyboardEvent) => {
-      if (isImeComposing(event) || event.defaultPrevented) return
-      if (event.key !== 'Escape') return
-      const target = event.target as HTMLElement | null
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable || target.closest('[role="dialog"]'))) return
-      event.preventDefault()
-      event.stopPropagation()
-      setStudioDrawerTab(null)
-    }
-    window.addEventListener('keydown', onEscape)
-    return () => window.removeEventListener('keydown', onEscape)
-  }, [studioDrawerTab])
+  }, [voicePlacement, renderAlert, studioDrawerTab])
 
   useEffect(() => {
     if (!studioDrawerTab || drawerPinned || studioDrawerTab === 'ai') return
@@ -1422,19 +1421,6 @@ export default function App() {
     document.addEventListener('pointerdown', onPointerDown, true)
     return () => document.removeEventListener('pointerdown', onPointerDown, true)
   }, [studioDrawerTab, drawerPinned])
-  useEffect(() => {
-    if (!voicePlacement) return
-    const cancel = (event: KeyboardEvent) => {
-      if (isImeComposing(event) || event.defaultPrevented) return
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        setVoicePlacement(null)
-      }
-    }
-    window.addEventListener('keydown', cancel)
-    return () => window.removeEventListener('keydown', cancel)
-  }, [voicePlacement])
 
   const setClipEditorVisibility = useCallback((visible: boolean) => {
     window.localStorage.setItem('openace_clip_editor', visible ? 'visible' : 'hidden')
@@ -1520,7 +1506,7 @@ export default function App() {
   const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('openace_mixer_open') === 'on')
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([])
   const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
-  const inputMonitorGraphsRef = useRef<Map<string, { stream: MediaStream; source: MediaStreamAudioSourceNode; chainInput: AudioNode; inputRoutingNodes: AudioNode[]; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string; meterOwner: object }>>(new Map())
+  const inputMonitorGraphsRef = useRef<Map<string, { ctx: AudioContext; stream: MediaStream; source: MediaStreamAudioSourceNode; chainInput: AudioNode; inputRoutingNodes: AudioNode[]; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string; meterOwner: object }>>(new Map())
   const inputMonitorRequestsRef = useRef<Map<string, number>>(new Map())
   const midiMonitorNotesRef = useRef<Map<string, { trackId: string; pitch: number; velocity: number; sourceInputId: string | null; oscillators: OscillatorNode[]; envelope: GainNode; audibility: GainNode; filter: BiquadFilterNode; panner: StereoPannerNode; startedAt: number }>>(new Map())
   const selectedTrackIdRef = useRef(selectedTrackId)
@@ -3113,7 +3099,7 @@ export default function App() {
         }
         const ctx = playbackContext()
         await ensureLimiterWorklet(ctx)
-        if (inputMonitorRequestsRef.current.get(trackId) !== requestId || inputMonitorGraphsRef.current.has(trackId)) {
+        if (inputMonitorRequestsRef.current.get(trackId) !== requestId || inputMonitorGraphsRef.current.has(trackId) || ctx.state === 'closed' || ctx !== sharedPlaybackContext) {
           stream.getTracks().forEach(item => item.stop())
           return
         }
@@ -3146,7 +3132,7 @@ export default function App() {
         effectChainTail(ctx, chainInput, track.effects, effectNodes, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(currentProject, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(gain)
         gain.connect(panner).connect(analyser)
         analyser.connect(ctx.destination)
-        inputMonitorGraphsRef.current.set(trackId, { stream, source, chainInput, inputRoutingNodes, gain, panner, analyser, effectNodes, effectSignature: JSON.stringify((currentProject?.tracks || []).map(item => item.effects || [])), meterOwner })
+        inputMonitorGraphsRef.current.set(trackId, { ctx, stream, source, chainInput, inputRoutingNodes, gain, panner, analyser, effectNodes, effectSignature: JSON.stringify((currentProject?.tracks || []).map(item => item.effects || [])), meterOwner })
         stream.getAudioTracks().forEach(item => item.addEventListener('ended', () => stopInputMonitor(trackId)))
         setInputMonitorStates(current => ({ ...current, [trackId]: { active: true, error: '' } }))
       } catch (error: any) {
@@ -3163,7 +3149,11 @@ export default function App() {
     if (!current) return
     const ctx = inputMonitorGraphsRef.current.size ? playbackContext() : playback.current.ctx
     const soloed = current.tracks.some(track => track.solo) || Boolean(current.video_track?.solo)
-    for (const [trackId, graph] of inputMonitorGraphsRef.current.entries()) {
+    for (const [trackId, graph] of Array.from(inputMonitorGraphsRef.current.entries())) {
+      if (ctx && (graph.ctx !== ctx || graph.ctx.state === 'closed')) {
+        stopInputMonitor(trackId)
+        continue
+      }
       const track = current.tracks.find(item => item.id === trackId)
       if (!track) continue
       if (ctx) {
@@ -3188,7 +3178,7 @@ export default function App() {
         graph.panner.pan.value = track.pan
       }
     }
-  }, [project, inputMonitorStates])
+  }, [project, inputMonitorStates, stopInputMonitor])
 
   useEffect(() => {
     const activeIds = Object.entries(inputMonitorStates).filter(([, state]) => state.active).map(([trackId]) => trackId)
@@ -3974,13 +3964,19 @@ export default function App() {
   stopPlaybackAudioRef.current = stopPlaybackAudio
 
   const invalidatePlaybackOutput = useCallback(() => {
+    for (const trackId of Array.from(inputMonitorRequestsRef.current.keys())) {
+      inputMonitorRequestsRef.current.set(trackId, (inputMonitorRequestsRef.current.get(trackId) || 0) + 1)
+    }
+    for (const trackId of Array.from(inputMonitorGraphsRef.current.keys())) {
+      stopInputMonitor(trackId)
+    }
     playback.current.loudnessNode = undefined
     playback.current.loudnessSink = undefined
     playback.current.loudness = emptyLoudnessReading()
     playback.current.ctx = undefined
     playbackClockProbe.current = { clock: -1, wall: 0 }
     closeSharedPlaybackContext()
-  }, [])
+  }, [stopInputMonitor])
 
   const getTrackLevel = useCallback((trackId: string) => analyserPeakLevel(playback.current.analysers[trackId]), [])
   const getMasterLevel = useCallback(() => analyserPeakLevel(playback.current.masterAnalyser), [])
@@ -4618,10 +4614,15 @@ export default function App() {
           harmonicGain.gain.value = 0.18
           const noteGain = ctx.createGain()
           const velocityGain = 0.055 + (Math.max(1, Math.min(127, note.velocity)) / 127) * 0.12
+          const releaseStart = Math.max(start + 0.01, Math.min(stop - 0.01, endClock - 0.018))
+          const attackEnd = Math.min(start + 0.008, start + (releaseStart - start) * 0.5)
+          const decayEnd = Math.min(start + Math.min(0.42, Math.max(0.08, (stop - start) * 0.45)), releaseStart)
           noteGain.gain.setValueAtTime(0.0001, start)
-          noteGain.gain.exponentialRampToValueAtTime(velocityGain, start + 0.008)
-          noteGain.gain.exponentialRampToValueAtTime(Math.max(0.0002, velocityGain * 0.38), start + Math.min(0.42, Math.max(0.08, (stop - start) * 0.45)))
-          noteGain.gain.setTargetAtTime(0.0001, Math.max(start + 0.01, endClock - 0.018), 0.018)
+          noteGain.gain.exponentialRampToValueAtTime(velocityGain, attackEnd)
+          if (decayEnd > attackEnd + 0.002) {
+            noteGain.gain.exponentialRampToValueAtTime(Math.max(0.0002, velocityGain * 0.38), decayEnd)
+          }
+          noteGain.gain.setTargetAtTime(0.0001, releaseStart, 0.018)
           const clipGain = ctx.createGain()
           const clipStartSeconds = ticksToSeconds(targetProject, clip.start_ticks)
           const clipDurationSeconds = tickDurationSeconds(targetProject, clip.start_ticks, clip.duration_ticks)
