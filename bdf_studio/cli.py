@@ -2124,6 +2124,7 @@ def cmd_clip_vocal_to_midi(args) -> None:
         raise SystemExit("clip not found")
     try:
         track, provenance = vocal_midi_track_from_clip(project, clip)
+        editing.validate_project(project)
     except (ValueError, RuntimeError) as exc:
         raise SystemExit(str(exc)) from exc
     save_and_notify(store, project)

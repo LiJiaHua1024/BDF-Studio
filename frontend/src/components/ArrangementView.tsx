@@ -484,6 +484,8 @@ interface DragState {
   originalOutputOffset?: number
   originalOutputGraphEndTicks?: number
   originalFade?: number
+  originalFadeIn?: number
+  originalFadeOut?: number
   pairedClipId?: string
   pairedOriginalFade?: number
   originalMidiSourceType?: Track['type']
@@ -1810,7 +1812,12 @@ export default function ArrangementView(props: Props) {
       const el = playheadOverlayRef.current
       if (el) {
         const px = LABEL_WIDTH + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current
-        el.style.transform = `translateX(${px}px)`
+        if (px < LABEL_WIDTH) {
+          el.style.display = 'none'
+        } else {
+          el.style.display = ''
+          el.style.transform = `translateX(${px}px)`
+        }
       }
     })
   }, [])
@@ -2479,6 +2486,8 @@ export default function ArrangementView(props: Props) {
         originalOffset: edgeHit.clip.offset_ticks || 0,
         originalOutputOffset: dragGeometry.outputOffset,
         originalOutputGraphEndTicks: dragGeometry.outputGraphEndTicks,
+        originalFadeIn: edgeHit.clip.fade_in_ticks || 0,
+        originalFadeOut: edgeHit.clip.fade_out_ticks || 0,
       }
       canvasRef.current?.setPointerCapture(event.pointerId)
       return
@@ -3119,7 +3128,11 @@ export default function ArrangementView(props: Props) {
         props.updateProject(project => {
           const restoreTrack = project.tracks.find(item => item.id === drag.trackId)
           const restoreClip = restoreTrack?.clips.find(item => item.id === drag.clipId)
-          if (restoreClip) restoreClip.duration_ticks = drag.originalDuration!
+          if (restoreClip) {
+            restoreClip.duration_ticks = drag.originalDuration!
+            if (drag.originalFadeIn !== undefined) restoreClip.fade_in_ticks = drag.originalFadeIn
+            if (drag.originalFadeOut !== undefined) restoreClip.fade_out_ticks = drag.originalFadeOut
+          }
         }, true, true)
         dragRef.current = null
         props.endTransaction()
@@ -5486,9 +5499,12 @@ export default function ArrangementView(props: Props) {
         fraction = 1
       }
       if (fraction === null) return []
-      const x = xForTick(group.start)
-      const w = Math.max(10, ((group.end - group.start) / ppq) * pxPerBeat)
-      if (x + w < LABEL_WIDTH || x > window.innerWidth) return []
+      const rawX = xForTick(group.start)
+      const rawW = Math.max(10, ((group.end - group.start) / ppq) * pxPerBeat)
+      if (rawX + rawW <= LABEL_WIDTH || rawX > window.innerWidth) return []
+      const x = Math.max(LABEL_WIDTH, rawX)
+      const w = Math.max(0, rawX + rawW - x)
+      if (w < 1) return []
       return [{
         key: `${track.id}:${group.id || `legacy-${group.start}`}`,
         x,
@@ -5513,6 +5529,7 @@ export default function ArrangementView(props: Props) {
   const menuMargin = 4
   const menuLeft = menu ? Math.max(menuMargin, Math.min(menu.x, window.innerWidth - menuWidth - menuMargin)) : 0
   const menuTop = menu ? Math.max(menuMargin, Math.min(menu.y, window.innerHeight - menuHeight - menuMargin)) : 0
+  const playheadOverlayX = xForTick(props.playheadTicks)
 
   return (
     <div ref={arrangementRef} className={`arrangement-view${props.voicePlacement ? ' voice-placement-armed' : ''}`} style={{ height: arrangementViewportHeight }} onPointerEnter={() => { arrangementHoverRef.current = true }} onPointerLeave={() => { arrangementHoverRef.current = false }} onClick={() => setMenu(null)} onScroll={event => setArrangementScrollTop((event.target as HTMLDivElement).scrollTop)}>
@@ -5538,7 +5555,7 @@ export default function ArrangementView(props: Props) {
             </div>
           )
         })}
-        <div ref={playheadOverlayRef} className="arrangement-playhead-overlay" style={{ transform: `translateX(${xForTick(props.playheadTicks)}px)` }} />
+        <div ref={playheadOverlayRef} className="arrangement-playhead-overlay" style={{ display: playheadOverlayX < LABEL_WIDTH ? 'none' : undefined, transform: `translateX(${playheadOverlayX}px)` }} />
         <div ref={mediaDropIndicatorRef} className="media-drop-indicator" hidden />
         {props.voicePlacement && <div className="voice-placement-hint">{locale === 'zh-CN' ? <>点击人声轨或空白画布放置 <b>{props.voicePlacement.name}</b>；按 Esc 取消</> : <>Click a vocal lane or empty canvas to place <b>{props.voicePlacement.name}</b>; Esc cancels</>}</div>}
         <input ref={midiImportInputRef} className="midi-clip-import-input" type="file" accept=".mid,.midi,audio/midi" style={{ display: 'none' }} onChange={event => { void onMidiClipImportFile(event) }} />

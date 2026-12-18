@@ -56,6 +56,10 @@ interface Props {
   onUiZoomChange?(zoom: number): void
 }
 
+function isAudioTargetTrack(track?: Track): boolean {
+  return track?.type === 'audio' || track?.type === 'accompaniment'
+}
+
 function sourceClipForPath(project: Project, path: string, playheadTicks: number) {
   if (!path) return null
   const matches = project.tracks.flatMap(track => track.clips).filter(clip => clip.path === path)
@@ -1346,7 +1350,7 @@ function RenderPanel(props: Props) {
     setError('')
     try {
       await flushOrSaveProject(props.project, t('Please save the project before saving or inserting samples.'))
-      await api.placeMediaClip(props.project.id, item.file_name, props.playheadTicks, props.track?.type !== 'vocal' ? props.track?.id : undefined)
+      await api.placeMediaClip(props.project.id, item.file_name, props.playheadTicks, isAudioTargetTrack(props.track) ? props.track?.id : undefined)
     } catch (e: any) { setError(readableError(e)) }
   }
 
@@ -1561,7 +1565,7 @@ function RenderPanel(props: Props) {
     setError('')
     try {
       await flushOrSaveProject(props.project, t('Please save the project before importing.'))
-      const targetTrackId = props.track && props.track.type !== 'vocal' ? props.track.id : undefined
+      const targetTrackId = isAudioTargetTrack(props.track) ? props.track?.id : undefined
       const imported = isDesktopLocalImport(file)
         ? await api.importDesktopAudioClip({ project_id: props.project.id, path: file.path, start_ticks: props.playheadTicks, track_id: targetTrackId }, desktopSessionToken())
         : await importAudioClip(props.project.id, file, props.playheadTicks, targetTrackId)
@@ -1778,7 +1782,8 @@ function RenderPanel(props: Props) {
   useEffect(() => {
     if (exportRangeMode === 'loop' && !playbackLoop) setExportRangeMode('full')
     if (exportRangeMode === 'arrangement' && !arrangementScoreRange) setExportRangeMode('full')
-  }, [exportRangeMode, playbackLoop?.start, playbackLoop?.end, arrangementScoreRange?.start, arrangementScoreRange?.end])
+    if (videoRangeMode === 'loop' && !playbackLoop) setVideoRangeMode('video')
+  }, [exportRangeMode, videoRangeMode, playbackLoop?.start, playbackLoop?.end, arrangementScoreRange?.start, arrangementScoreRange?.end])
 
   const [internalTab, setInternalTab] = useState<StudioDrawerTab>('voice')
   const currentTab = props.activeTab ?? internalTab
@@ -2989,7 +2994,7 @@ function RenderPanel(props: Props) {
           project={props.project}
           playheadTicks={props.playheadTicks}
           selectionStartTicks={layerTimeSelection ? soundPositionTicks : null}
-          selectedAudioTrackId={props.track && (props.track.type === 'audio' || props.track.type === 'accompaniment') ? props.track.id : undefined}
+          selectedAudioTrackId={isAudioTargetTrack(props.track) ? props.track?.id : undefined}
           refreshToken={soundPoolRefresh + (props.soundPoolSyncVersion || 0)}
           onFlushSave={props.onFlushSave}
         />

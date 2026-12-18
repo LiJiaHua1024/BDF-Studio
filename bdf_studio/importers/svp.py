@@ -18,7 +18,12 @@ from bdf_studio.core.models import (
     TrackType,
     Vibrato,
 )
-from bdf_studio.core.phonemes import _is_vowel, build_timed_phonemes_from_symbols
+from bdf_studio.core.phonemes import (
+    PhonemeError,
+    _is_vowel,
+    build_timed_phonemes_from_symbols,
+    validate_phoneme_timing,
+)
 from bdf_studio.exporters.svp import UNITS_PER_TICK_AT_PPQ480
 from bdf_studio.importers import trim_overlapping_monophonic_notes
 
@@ -262,34 +267,51 @@ def import_svp(path: Path, title: str | None = None) -> Project:
                     symbols = [s for s in ph_str.split() if s]
                     dur_ratios = attrs.get("dur") if isinstance(attrs.get("dur"), list) else []
                     note_ms = max(20.0, project.tick_duration_seconds(start_ticks, dur_ticks) * 1000.0)
+                    first_vowel_idx = next((idx for idx, sym in enumerate(symbols) if _is_vowel(sym)), None)
                     if (
                         len(dur_ratios) == len(symbols)
+                        and first_vowel_idx is not None
+                        and first_vowel_idx * 5.0 <= 90.0
                         and all(
                             not isinstance(v, bool) and isinstance(v, int | float) and math.isfinite(float(v)) and float(v) > 0
                             for v in dur_ratios
                         )
                     ):
                         ratio_sum = sum(float(v) for v in dur_ratios)
-                        cursor_ms = 0.0
+                        raw_durs = [max(5.0, note_ms * (float(ratio) / ratio_sum)) for ratio in dur_ratios]
+                        if first_vowel_idx > 0:
+                            pre_durs = list(raw_durs[:first_vowel_idx])
+                            pre_total = sum(pre_durs)
+                            target_pre = min(90.0, max(40.0, pre_total))
+                            if pre_total > 0:
+                                scale = target_pre / pre_total
+                                pre_durs = [max(5.0, round(d * scale, 2)) for d in pre_durs]
+                            cursor_ms = -round(sum(pre_durs), 2)
+                            durs = pre_durs + [round(d, 2) for d in raw_durs[first_vowel_idx:]]
+                        else:
+                            cursor_ms = 0.0
+                            durs = [round(d, 2) for d in raw_durs]
                         built: list[Phoneme] = []
-                        for sym, ratio in zip(symbols, dur_ratios, strict=False):
-                            d_ms = max(5.0, note_ms * (float(ratio) / ratio_sum))
+                        for idx, (sym, d_ms) in enumerate(zip(symbols, durs, strict=False)):
+                            start_ms = 0.0 if idx == first_vowel_idx else round(cursor_ms, 2)
+                            duration_ms = round(d_ms, 2)
+                            if idx == first_vowel_idx and first_vowel_idx > 0 and built:
+                                built[-1].duration_ms = round(max(5.0, -built[-1].start_ms), 2)
                             built.append(
                                 Phoneme(
                                     symbol=sym,
-                                    start_ms=round(cursor_ms, 2),
-                                    duration_ms=round(d_ms, 2),
+                                    start_ms=start_ms,
+                                    duration_ms=duration_ms,
                                     is_vowel=_is_vowel(sym),
                                     locked=True,
                                 )
                             )
-                            cursor_ms += d_ms
-                        first_vowel = next((p for p in built if p.is_vowel), None)
-                        if first_vowel is not None and 0.0 < first_vowel.start_ms <= 90.0:
-                            shift = first_vowel.start_ms
-                            for p in built:
-                                p.start_ms = round(p.start_ms - shift, 2)
-                        note_obj.phonemes = built
+                            cursor_ms = start_ms + duration_ms
+                        try:
+                            validate_phoneme_timing(built, require_beat_anchor=True)
+                            note_obj.phonemes = built
+                        except (PhonemeError, ValueError):
+                            note_obj.phonemes = build_timed_phonemes_from_symbols(symbols, note_ms)
                     else:
                         note_obj.phonemes = build_timed_phonemes_from_symbols(symbols, note_ms)
                 notes.append(note_obj)

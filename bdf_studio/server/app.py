@@ -6521,10 +6521,11 @@ async def import_audio_file(file: Annotated[UploadFile, File(...)]):
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("media"))
     try:
         project = await asyncio.to_thread(project_from_audio, tmp_path, Path(file.filename or "Imported Audio").stem)
+        validate_project_editing_invariants(project)
         store.save(project)
         publish_project(project)
         return project.model_dump(mode="json")
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:
         tmp_path.unlink(missing_ok=True)

@@ -8,6 +8,7 @@ import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollSt
 import { videoTrack } from '../video'
 import { api } from '../api'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog } from '../desktopBridge'
+import { isImeComposing } from '../shortcuts'
 import { DawSlider } from './daw'
 import VideoPictureControls from './VideoPictureControls'
 
@@ -52,6 +53,14 @@ export default function VideoLane(props: Props) {
   const tickForX = (x: number) => Math.max(0, scrollTicksRef.current + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
   const state = videoTrack(props.project)
   const clip = state.clip
+  const [gainDraft, setGainDraft] = useState(clip ? String(clip.gain_db || 0) : '0')
+  const gainFocusedRef = useRef(false)
+
+  useEffect(() => {
+    if (!gainFocusedRef.current) {
+      setGainDraft(clip ? String(clip.gain_db || 0) : '0')
+    }
+  }, [clip?.id, clip?.gain_db])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -367,12 +376,41 @@ export default function VideoLane(props: Props) {
       {!clip && <button className="video-import-button" disabled={busy} onClick={() => void chooseVideoFile(false)}>{busy ? t('Importing…') : t('Import video')}</button>}
       {clip && (
         <div className="video-clip-controls" onPointerDown={event => event.stopPropagation()}>
-          <label>{t('gain')}<input aria-label={t('Video clip gain')} type="number" min="-60" max="12" step="0.5" value={clip.gain_db || 0} onChange={event => {
-            const raw = event.target.value.trim()
-            if (!raw) { patchClip({ gain_db: 0 }); return }
-            const value = Number(raw)
-            if (Number.isFinite(value)) patchClip({ gain_db: Math.max(-60, Math.min(12, value)) })
-          }} /></label>
+          <label>{t('gain')}<input
+            aria-label={t('Video clip gain')}
+            type="text"
+            inputMode="decimal"
+            value={gainDraft}
+            onFocus={() => { gainFocusedRef.current = true }}
+            onChange={event => {
+              const raw = event.target.value
+              setGainDraft(raw)
+              const trimmed = raw.trim()
+              if (!trimmed || trimmed === '-' || trimmed === '.' || trimmed === '-.' || trimmed.endsWith('.')) return
+              const value = Number(trimmed)
+              if (Number.isFinite(value)) patchClip({ gain_db: Math.max(-60, Math.min(12, value)) })
+            }}
+            onBlur={() => {
+              gainFocusedRef.current = false
+              const trimmed = gainDraft.trim()
+              if (!trimmed) {
+                patchClip({ gain_db: 0 })
+                setGainDraft('0')
+                return
+              }
+              const parsed = Number(trimmed)
+              if (Number.isFinite(parsed)) {
+                const clamped = Math.max(-60, Math.min(12, parsed))
+                patchClip({ gain_db: clamped })
+                setGainDraft(String(clamped))
+              } else {
+                setGainDraft(String(clip.gain_db || 0))
+              }
+            }}
+            onKeyDown={event => {
+              if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
+            }}
+          /></label>
           <label>{t('in')}<input aria-label={t('Video fade in ticks')} type="number" min="0" max={Math.max(0, clip.duration_ticks - (clip.fade_out_ticks || 0))} step="120" value={clip.fade_in_ticks || 0} onChange={event => {
             const raw = event.target.value.trim()
             if (!raw) { patchClip({ fade_in_ticks: 0 }); return }

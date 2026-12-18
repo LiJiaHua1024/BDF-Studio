@@ -145,6 +145,41 @@ function AutomationLane(props: Props) {
   const automationHoverRef = useRef(false)
   const globalPointerTxRef = useRef(false)
   const breathPointerTxRef = useRef(false)
+  const breathPointerCleanupRef = useRef<(() => void) | null>(null)
+  const beginTransactionRef = useRef(props.beginTransaction)
+  beginTransactionRef.current = props.beginTransaction
+  const endTransactionRef = useRef(props.endTransaction)
+  endTransactionRef.current = props.endTransaction
+
+  const finishBreathPointerTx = useCallback(() => {
+    breathPointerCleanupRef.current?.()
+    breathPointerCleanupRef.current = null
+    if (breathPointerTxRef.current) {
+      breathPointerTxRef.current = false
+      endTransactionRef.current()
+    }
+  }, [])
+
+  const startBreathPointerTx = useCallback(() => {
+    finishBreathPointerTx()
+    breathPointerTxRef.current = true
+    beginTransactionRef.current()
+    const onRelease = () => finishBreathPointerTx()
+    window.addEventListener('pointerup', onRelease)
+    window.addEventListener('pointercancel', onRelease)
+    window.addEventListener('blur', onRelease)
+    breathPointerCleanupRef.current = () => {
+      window.removeEventListener('pointerup', onRelease)
+      window.removeEventListener('pointercancel', onRelease)
+      window.removeEventListener('blur', onRelease)
+    }
+  }, [finishBreathPointerTx])
+
+  useEffect(() => () => finishBreathPointerTx(), [finishBreathPointerTx])
+
+  useEffect(() => {
+    finishBreathPointerTx()
+  }, [props.project.id, props.track?.id, props.clipId, tab, finishBreathPointerTx])
 
   useEffect(() => {
     setGlobalOffsetPct(0)
@@ -585,6 +620,7 @@ function AutomationLane(props: Props) {
   function onPointerDown(event: React.PointerEvent) {
     if (!props.track) return
     const pos = pointer(event)
+    if (pos.x < KEY_WIDTH) return
     const tick = tickForX(pos.x)
     if (tab !== 'breath' && event.button === 0 && event.shiftKey) {
       selectionDragRef.current = { anchorTicks: tick, startX: pos.x, moved: false }
@@ -1180,22 +1216,9 @@ function AutomationLane(props: Props) {
             <span>{t('Intensity')}</span>
             <span
               className="breath-slider-wrap"
-              onPointerDown={() => {
-                breathPointerTxRef.current = true
-                props.beginTransaction()
-              }}
-              onPointerUp={() => {
-                if (breathPointerTxRef.current) {
-                  breathPointerTxRef.current = false
-                  props.endTransaction()
-                }
-              }}
-              onPointerCancel={() => {
-                if (breathPointerTxRef.current) {
-                  breathPointerTxRef.current = false
-                  props.endTransaction()
-                }
-              }}
+              onPointerDown={startBreathPointerTx}
+              onPointerUp={finishBreathPointerTx}
+              onPointerCancel={finishBreathPointerTx}
             >
               <DawSlider
                 ariaLabel={t('Breath intensity')}
@@ -1206,12 +1229,7 @@ function AutomationLane(props: Props) {
                 value={selectedBreath.intensity ?? 1}
                 showValue={false}
                 onChange={value => updateSelectedBreath(breath => { breath.intensity = value }, breathPointerTxRef.current)}
-                onCommit={() => {
-                  if (breathPointerTxRef.current) {
-                    breathPointerTxRef.current = false
-                    props.endTransaction()
-                  }
-                }}
+                onCommit={finishBreathPointerTx}
               />
             </span>
             <span className="breath-value">{Math.round((selectedBreath.intensity ?? 1) * 100)}%</span>

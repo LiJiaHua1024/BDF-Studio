@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from bdf_studio.core.audio import read_audio, resample_linear
+from bdf_studio.core.editing import validate_project
 from bdf_studio.core.models import Note, PitchPoint, Project, Track
 from bdf_studio.core.pitch import correct_octave_errors, hz_to_midi
 from bdf_studio.core.platform_utils import env_get, is_windows, subprocess_no_window_kwargs
@@ -388,4 +389,5 @@ def project_from_audio(audio_path: Path, title: str | None = None) -> Project:
     if not assigned:
         raise RuntimeError("ASR lyrics could not be aligned to the transcribed melody; refusing fabricated lyric placement")
     track.language = detected_language
+    validate_project(project)
     return project

@@ -4216,6 +4216,10 @@ class RenderService:
                             pre_vocal_clip.model_copy(deep=True),
                         )
                         extracted_track.created_by_job_id = job.id
+                        candidate_project = analysis_project.model_copy(deep=True)
+                        if extracted_track.id not in {item.id for item in candidate_project.tracks}:
+                            candidate_project.add_track(extracted_track.model_copy(deep=True))
+                        validate_project(candidate_project)
                         extracted_track_candidate = extracted_track
                         extracted_midi_provenance = dict(provenance_meta)
                     except (JobCancelled, asyncio.CancelledError):
