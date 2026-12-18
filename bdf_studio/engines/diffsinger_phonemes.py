@@ -660,17 +660,28 @@ def _resolve_mandarin_char(char: str, resources: DsPhonemeResources, *, pinyin_o
     if f"zh/{syl}" in entries:
         return list(entries[f"zh/{syl}"])
     # Fallback via pinyin initial/final split (never feed IPA p/t/k into pinyin zh/* table)
+    zero_initial_finals = {
+        "yi": "i", "yin": "in", "ying": "ing", "ya": "ia", "ye": "ie", "yao": "iao",
+        "you": "iou", "yan": "ian", "yang": "iang", "yong": "iong",
+        "yu": "v", "yue": "ve", "yuan": "van", "yun": "vn",
+        "wu": "u", "wa": "ua", "wo": "uo", "wai": "uai", "wei": "uei",
+        "wan": "uan", "wen": "uen", "wang": "uang", "weng": "ueng",
+        "n": "en", "ng": "en", "hng": "en",
+    }
     pinyin_initials = (
         "zh", "ch", "sh", "b", "p", "m", "f", "d", "t", "n", "l",
         "g", "k", "h", "j", "q", "x", "r", "z", "c", "s",
     )
     init = ""
     fin = syl
-    for cand in pinyin_initials:
-        if syl.startswith(cand) and len(syl) > len(cand):
-            init = cand
-            fin = syl[len(cand):]
-            break
+    if syl in zero_initial_finals:
+        fin = zero_initial_finals[syl]
+    else:
+        for cand in pinyin_initials:
+            if syl.startswith(cand) and len(syl) > len(cand):
+                init = cand
+                fin = syl[len(cand):]
+                break
     # Canonicalize Mandarin pinyin finals to OpenVPI DiffSinger conventions
     if init in {"j", "q", "x"} and fin.startswith("u"):
         fin = "v" + fin[1:]
@@ -810,7 +821,8 @@ def resolve_note_diffsinger_phonemes(
     jyutping_override: str | None = None,
 ) -> tuple[list[str], bool]:
     """Resolve one OpenACE Note's lyrics/manual phonemes into voicebank DiffSinger tokens."""
-    if note.phonemes:
+    has_phrase_override = bool(pinyin_override or jyutping_override)
+    if note.phonemes and not (has_phrase_override and not any(ph.locked for ph in note.phonemes)):
         auto_lang = _effective_lang(note, track_language, "")
         try:
             automatic = [token.symbol for token in phonemes_for_text(note.lyric, auto_lang)]

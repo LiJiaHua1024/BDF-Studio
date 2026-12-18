@@ -317,12 +317,15 @@ def _continuation_seed_for_clip(track: Track, members) -> dict | None:
     first = members[0]
     if first.lyric.strip() not in {"-", "+"}:
         return None
+    rest_lyrics = {"", "_", "sp", "ap", "sil", "pau", "br", "r"}
     source = None
     for note in track.active_vocal_notes():
         if note.id == first.id:
             break
         lyric = note.lyric.strip()
-        if lyric and lyric not in {"-", "+"}:
+        if lyric.lower() in rest_lyrics:
+            source = None
+        elif lyric not in {"-", "+"}:
             source = note
     if source is None:
         raise ClipLocalRenderUnsupported(

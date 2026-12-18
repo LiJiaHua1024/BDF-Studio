@@ -118,9 +118,11 @@ def _is_vowel(symbol: str) -> bool:
     core = symbol.rsplit("/", 1)[-1]
     bare = re.sub(r"\d+$", "", core)
     bare_lower = bare.lower()
-    if bare == "Y" or bare_lower in _PALATAL_CONSONANTS:
+    if bare == "Y" or bare_lower in _PALATAL_CONSONANTS or (
+        bare_lower.endswith("y") and len(bare_lower) >= 2 and not any(ch in (VOWEL_CHARS - {"y", "Y"}) for ch in bare_lower)
+    ):
         return False
-    if bare_lower == "y" and prefix in {"en", "ja", "zh", "yue"}:
+    if bare_lower == "y" and prefix in {"en", "ja", "zh"}:
         return False
     if bare_lower in _ARPABET_VOWELS:
         return True
@@ -856,9 +858,13 @@ def ensure_ordered_note_phonemes(
     """
     ordered = sorted(notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
     language_for_note = language if callable(language) else lambda _note: language
+    rest_lyrics = {"", "_", "sp", "ap", "sil", "pau", "br", "r"}
     sustained_vowel: str | None = None
     for note in ordered:
         lyric = note.lyric.strip()
+        if lyric.lower() in rest_lyrics:
+            sustained_vowel = None
+            continue
         if lyric in {"-", "+"} and not note.phonemes:
             if sustained_vowel is None:
                 raise PhonemeError(f"melisma continuation '{lyric}' cannot appear before a sung lyric note")
