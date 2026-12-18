@@ -379,6 +379,8 @@ export const EDITORS_ZH_CN: Record<string, string> = {
   'Drag to trim or re-extend clip end': '拖动修剪或延展片段终点',
   'Full source waveform with the audible trim range; double-click to add a warp marker; middle-drag to pan': '完整源波形（高亮当前修剪可听范围）；双击添加弯曲锚点；中键拖动平移',
   'Loading waveform…': '正在加载波形…',
+  'Waveform unavailable': '波形不可用',
+  'Remove loop': '取消循环',
   'Insert warp marker at analyzed beat {time}s': '在检测节拍处 {time}s 插入弯曲锚点',
   'Warp marker source {source}s → target {target}s; drag the single start marker to slide audio, or drag interior/end markers, double-click interior markers to delete': '弯曲锚点：源 {source}s → 目标 {target}s；拖动单个起始锚点可滑动音频，拖动中间/末尾锚点拉伸，双击中间锚点删除',
   'Analyzing…': '分析中…',

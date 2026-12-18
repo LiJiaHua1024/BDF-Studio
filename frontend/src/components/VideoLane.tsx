@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Scaling } from 'lucide-react'
 import { useI18n } from '../i18n'
 import type { DesktopLocalFile, Project, TimelineState } from '../types'
-import { barForTick, ticksForBar } from '../tempo'
+import { barForTick, tickDurationSeconds, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { videoTrack } from '../video'
@@ -272,6 +272,7 @@ export default function VideoLane(props: Props) {
       if (!target) return
       const sanitized: Record<string, number | string> = {}
       const durationTicks = Math.max(0, Math.round(Number(target.duration_ticks) || 0))
+      const durationMs = Math.max(0, Math.floor(tickDurationSeconds(props.project, target.start_ticks, target.duration_ticks) * 1000))
       for (const [key, value] of Object.entries(patch)) {
         if (key === 'gain_db') {
           const num = Number(value)
@@ -287,9 +288,31 @@ export default function VideoLane(props: Props) {
           if (!Number.isFinite(num)) continue
           const fadeIn = Math.max(0, Math.round(Number(sanitized.fade_in_ticks ?? target.fade_in_ticks) || 0))
           sanitized.fade_out_ticks = Math.max(0, Math.min(Math.max(0, durationTicks - fadeIn), Math.round(num)))
+        } else if (key === 'fade_in_ms') {
+          const num = Number(value)
+          if (!Number.isFinite(num)) continue
+          sanitized.fade_in_ms = Math.max(0, Math.min(durationMs, Math.round(num)))
+        } else if (key === 'fade_out_ms') {
+          const num = Number(value)
+          if (!Number.isFinite(num)) continue
+          sanitized.fade_out_ms = Math.max(0, Math.min(durationMs, Math.round(num)))
         } else {
           if (typeof value === 'number' && !Number.isFinite(value)) continue
           sanitized[key] = value
+        }
+      }
+      if ('fade_in_ms' in sanitized || 'fade_out_ms' in sanitized) {
+        const nextIn = Math.max(0, Math.min(durationMs, Math.round(Number(sanitized.fade_in_ms ?? target.fade_in_ms) || 0)))
+        const nextOutRaw = Math.max(0, Math.min(durationMs, Math.round(Number(sanitized.fade_out_ms ?? target.fade_out_ms) || 0)))
+        if ('fade_in_ms' in sanitized && 'fade_out_ms' in sanitized) {
+          sanitized.fade_in_ms = nextIn
+          sanitized.fade_out_ms = Math.min(nextOutRaw, Math.max(0, durationMs - nextIn))
+        } else if ('fade_in_ms' in sanitized) {
+          sanitized.fade_in_ms = nextIn
+          sanitized.fade_out_ms = Math.min(nextOutRaw, Math.max(0, durationMs - nextIn))
+        } else {
+          sanitized.fade_out_ms = nextOutRaw
+          sanitized.fade_in_ms = Math.min(nextIn, Math.max(0, durationMs - nextOutRaw))
         }
       }
       if (Object.keys(sanitized).length) Object.assign(target, sanitized)

@@ -495,7 +495,7 @@ export default function ChordLane(props: Props) {
         const maxLoops = Number.isFinite(nextNeighborStart)
           ? Math.max(0, Math.floor((nextNeighborStart - clip.start_ticks) / Math.max(1, clip.duration_ticks)) - 1)
           : 128
-        clip.loop_count = Math.min(Math.min(128, maxLoops), Math.max(1, drag.originalLoops + Math.round(deltaTicks / Math.max(1, clip.duration_ticks))))
+        clip.loop_count = Math.min(Math.min(128, maxLoops), Math.max(0, drag.originalLoops + Math.round(deltaTicks / Math.max(1, clip.duration_ticks))))
       }
     }, true)
   }
@@ -581,12 +581,26 @@ export default function ChordLane(props: Props) {
           onChange={value => props.updateProject(project => { chordTrack(project).volume = value }, false, undefined, 'chord-volume')}
         />
       </div>
-      {menu && <div ref={menuRef} className="piano-context-menu chord-context-menu" style={{ left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 150) }} onClick={event => event.stopPropagation()}>
-        {menu.clipId && <button onClick={() => copyChordClip(menu.clipId!)}>{t('Copy chord clip')}</button>}
-        <button disabled={!chordClipboardRef.current} onClick={() => pasteChordClip(menu.ticks)}>{t('Paste chord clip here')}</button>
-        {menu.clipId && <button onClick={() => duplicateChordClipAtEnd(menu.clipId!)}>{t('Duplicate chord clip')}</button>}
-        {menu.clipId && <button className="danger" onClick={() => deleteChordClipById(menu.clipId!)}>{t('Delete chord clip')}</button>}
-      </div>}
+      {menu && (() => {
+        const menuClip = menu.clipId ? state.clips.find(item => item.id === menu.clipId) : null
+        return (
+          <div ref={menuRef} className="piano-context-menu chord-context-menu" style={{ left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 150) }} onClick={event => event.stopPropagation()}>
+            {menu.clipId && <button onClick={() => copyChordClip(menu.clipId!)}>{t('Copy chord clip')}</button>}
+            <button disabled={!chordClipboardRef.current} onClick={() => pasteChordClip(menu.ticks)}>{t('Paste chord clip here')}</button>
+            {menu.clipId && <button onClick={() => duplicateChordClipAtEnd(menu.clipId!)}>{t('Duplicate chord clip')}</button>}
+            {menuClip && (menuClip.loop_count || 0) > 0 && (
+              <button onClick={() => {
+                props.updateProject(project => {
+                  const target = chordTrack(project).clips.find(item => item.id === menuClip.id)
+                  if (target) target.loop_count = 0
+                }, false)
+                setMenu(null)
+              }}>{t('Remove loop')}</button>
+            )}
+            {menu.clipId && <button className="danger" onClick={() => deleteChordClipById(menu.clipId!)}>{t('Delete chord clip')}</button>}
+          </div>
+        )
+      })()}
       {error && <div className="chord-lane-error" onClick={() => setError('')}>{error}</div>}
       {selectedClip && selectedChord && (
         <div ref={chordEditorRef} className="chord-editor-panel" onClick={event => event.stopPropagation()}>

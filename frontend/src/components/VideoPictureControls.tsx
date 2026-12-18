@@ -103,8 +103,8 @@ export default function VideoPictureControls(props: Props) {
 
   function patchVisualFade(field: 'fade_in_ms' | 'fade_out_ms', value: number) {
     if (!Number.isFinite(value)) return
-    const bounded = Math.max(0, Math.min(600000, Math.round(value)))
-    const durationMs = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks) * 1000
+    const durationMs = Math.max(0, Math.floor(tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks) * 1000))
+    const bounded = Math.max(0, Math.min(600000, durationMs, Math.round(value)))
     if (field === 'fade_in_ms') {
       props.onPatch({ fade_in_ms: bounded, fade_out_ms: Math.min(clip.fade_out_ms || 0, Math.max(0, durationMs - bounded)) })
     } else {

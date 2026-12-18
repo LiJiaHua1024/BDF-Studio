@@ -128,6 +128,7 @@ interface Props {
   onShortcutHelp?(): void
   getLoudness?(): LoudnessReading
   onResetLoudness?(): void
+  registerRecordingController?: (ctrl: { cancelActiveRecording: () => void; onLoopBoundary: (endTicks: number) => void } | null) => void
 }
 
 
@@ -360,6 +361,13 @@ export default function TransportBar(props: Props) {
   const punchStopTimerRef = useRef<number | null>(null)
   const countInCancelRef = useRef<(() => void) | null>(null)
   const recordingStartedPlaybackRef = useRef(false)
+  const recordingDiscardedRef = useRef(false)
+  const punchTailTimerRef = useRef<number | null>(null)
+  const prevProjectIdRef = useRef(props.project.id)
+  const latencyCompMsRef = useRef(latencyCompMs)
+  latencyCompMsRef.current = latencyCompMs
+  const recordingRef = useRef(recording)
+  recordingRef.current = recording
   const managerTriggerRef = useRef<HTMLButtonElement | null>(null)
   const managerPopoverRef = useRef<HTMLDivElement | null>(null)
   const importTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -422,7 +430,8 @@ export default function TransportBar(props: Props) {
   }
 
   const allFolders = Array.from(new Set(props.projects.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
-  async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string, inputChannel = 0, punch?: { offsetSeconds: number; durationSeconds: number }) {
+  async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string, inputChannel = 0, punch?: { offsetSeconds: number; durationSeconds: number }, targetProjectId?: string) {
+    const projectId = targetProjectId || propsRef.current.project.id
     setRecordBusy(true)
     setRecordError('')
     try {
@@ -450,7 +459,8 @@ export default function TransportBar(props: Props) {
         const wav = encodeWav(output)
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const file = new File([wav], `recording-${stamp}.wav`, { type: 'audio/wav' })
-        await withTimeout(importAudioClip(props.project.id, file, startTicks, targetTrackId), 30000, t('Recording import'))
+        if (propsRef.current.project.id !== projectId) return
+        await withTimeout(importAudioClip(projectId, file, startTicks, targetTrackId), 30000, t('Recording import'))
       } finally {
         void decoder.close().catch(() => {})
       }
@@ -545,6 +555,8 @@ export default function TransportBar(props: Props) {
       setRecordError(t('This browser does not expose microphone recording.'))
       return
     }
+    const captureProjectId = propsRef.current.project.id
+    recordingDiscardedRef.current = false
     setRecordBusy(true)
     try {
       const requestedChannel = Math.max(0, Math.min(64, Math.round(props.recordingInputChannel || 0)))
@@ -553,6 +565,12 @@ export default function TransportBar(props: Props) {
         : { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
       if (props.recordingInputDeviceId) audioConstraints.deviceId = { exact: props.recordingInputDeviceId }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
+      if (recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) {
+        stream.getTracks().forEach(track => track.stop())
+        if (recordStreamRef.current === stream) recordStreamRef.current = null
+        setRecordBusy(false)
+        return
+      }
       props.onAudioInputRefresh?.()
       recordStreamRef.current = stream
       const settingsChannelCount = Number(stream.getAudioTracks()[0]?.getSettings().channelCount || 0)
@@ -569,14 +587,30 @@ export default function TransportBar(props: Props) {
       let capturePunch: { offsetSeconds: number; durationSeconds: number } | undefined
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
       recorder.onstop = () => {
+        const discarded = recordingDiscardedRef.current
+        recordingDiscardedRef.current = false
         stream.getTracks().forEach(track => track.stop())
-        recordStreamRef.current = null
-        recorderRef.current = null
+        if (recordStreamRef.current === stream) recordStreamRef.current = null
+        if (recorderRef.current === recorder) recorderRef.current = null
         punchSessionRef.current = null
-        void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), captureStartTicks, targetTrackId, requestedChannel, capturePunch)
+        if (discarded || propsRef.current.project.id !== captureProjectId) {
+          setRecordBusy(false)
+          return
+        }
+        void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), captureStartTicks, targetTrackId, requestedChannel, capturePunch, captureProjectId)
       }
       recorderRef.current = recorder
       const beginCapture = () => {
+        if (recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) {
+          stream.getTracks().forEach(track => track.stop())
+          if (recordStreamRef.current === stream) recordStreamRef.current = null
+          if (recorderRef.current === recorder) recorderRef.current = null
+          setPreCounting(false)
+          setCountInBeat('')
+          setRecording(false)
+          setRecordBusy(false)
+          return
+        }
         // Recompute live start position and punch offsets after count-in / device acquisition
         // so an already-running transport does not leave stale pre-count offsets.
         const startTicks = Math.max(0, Math.round(propsRef.current.playheadTicks))
@@ -607,7 +641,7 @@ export default function TransportBar(props: Props) {
           punchStopTimerRef.current = window.setTimeout(() => {
             punchStopTimerRef.current = null
             if (recorderRef.current === recorder && recorder.state !== 'inactive') stopRecording()
-          }, Math.max(50, (capturePunch.offsetSeconds + capturePunch.durationSeconds) * 1000))
+          }, Math.max(50, (capturePunch.offsetSeconds + capturePunch.durationSeconds) * 1000 + Math.max(0, latencyCompMsRef.current || 0) + 450))
         }
         setPreCounting(false)
         setCountInBeat('')
@@ -625,10 +659,11 @@ export default function TransportBar(props: Props) {
         let discarded = false
         countInCancelRef.current = () => {
           discarded = true
+          countInCancelRef.current = null
           countIn.cancel()
           stream.getTracks().forEach(track => track.stop())
-          recordStreamRef.current = null
-          recorderRef.current = null
+          if (recordStreamRef.current === stream) recordStreamRef.current = null
+          if (recorderRef.current === recorder) recorderRef.current = null
           setPreCounting(false)
           setCountInBeat('')
           setRecording(false)
@@ -636,7 +671,12 @@ export default function TransportBar(props: Props) {
         }
         const completed = await countIn.promise
         countInCancelRef.current = null
-        if (!completed || discarded) return
+        if (!completed || discarded || recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) {
+          stream.getTracks().forEach(track => track.stop())
+          if (recordStreamRef.current === stream) recordStreamRef.current = null
+          if (recorderRef.current === recorder) recorderRef.current = null
+          return
+        }
       }
       beginCapture()
     } catch (error: any) {
@@ -652,27 +692,70 @@ export default function TransportBar(props: Props) {
     }
   }
 
-  function stopRecording() {
-    const recorder = recorderRef.current
-    if (!recorder || recorder.state === 'inactive') return
+  function clearPunchTailTimer() {
+    if (punchTailTimerRef.current !== null) {
+      window.clearTimeout(punchTailTimerRef.current)
+      punchTailTimerRef.current = null
+    }
+  }
+
+  function clearPunchStopTimer() {
+    clearPunchTailTimer()
     if (punchStopTimerRef.current !== null) {
       window.clearTimeout(punchStopTimerRef.current)
       window.clearInterval(punchStopTimerRef.current)
       punchStopTimerRef.current = null
     }
+  }
+
+  function stopRecording() {
+    const recorder = recorderRef.current
+    if (!recorder || recorder.state === 'inactive') return
+    clearPunchStopTimer()
     punchSessionRef.current = null
     setRecording(false)
     setRecordBusy(true)
     recorder.stop()
   }
 
-  function clearPunchStopTimer() {
-    if (punchStopTimerRef.current !== null) {
-      window.clearTimeout(punchStopTimerRef.current)
-      window.clearInterval(punchStopTimerRef.current)
-      punchStopTimerRef.current = null
+  function triggerAutoPunchStop() {
+    if (!recordingRef.current || !punchSessionRef.current) return
+    punchSessionRef.current = null
+    clearPunchTailTimer()
+    const tailMs = Math.max(0, Math.round(latencyCompMsRef.current || 0))
+    if (tailMs > 0) {
+      punchTailTimerRef.current = window.setTimeout(() => {
+        punchTailTimerRef.current = null
+        stopRecording()
+      }, tailMs)
+    } else {
+      stopRecording()
     }
   }
+
+  function cancelActiveRecording() {
+    countInCancelRef.current?.()
+    clearPunchStopTimer()
+    punchSessionRef.current = null
+    recordingDiscardedRef.current = true
+    const recorder = recorderRef.current
+    recorderRef.current = null
+    if (recorder && recorder.state !== 'inactive') {
+      try { recorder.stop() } catch {}
+    }
+    recordStreamRef.current?.getTracks().forEach(track => track.stop())
+    recordStreamRef.current = null
+    recordingStartedPlaybackRef.current = false
+    setPreCounting(false)
+    setCountInBeat('')
+    setRecording(false)
+    setRecordBusy(false)
+  }
+
+  const cancelActiveRecordingRef = useRef(cancelActiveRecording)
+  cancelActiveRecordingRef.current = cancelActiveRecording
+  const triggerAutoPunchStopRef = useRef(triggerAutoPunchStop)
+  triggerAutoPunchStopRef.current = triggerAutoPunchStop
 
   function stopRecordingAndPlayback() {
     clearPunchStopTimer()
@@ -701,6 +784,8 @@ export default function TransportBar(props: Props) {
 
   async function startMidiRecording(trackIdOverride?: string) {
     setRecordError('')
+    const captureProjectId = propsRef.current.project.id
+    recordingDiscardedRef.current = false
     const activePunchRange = autoPunchEnabled ? propsRef.current.loopRange : null
     if (autoPunchEnabled && (!activePunchRange || activePunchRange.end <= activePunchRange.start)) {
       setRecordError(t('Automatic punch recording requires a valid loop range'))
@@ -711,6 +796,7 @@ export default function TransportBar(props: Props) {
       return
     }
     const beginCapture = () => {
+      if (recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) return
       const startTicks = Math.max(0, Math.round(propsRef.current.playheadTicks))
       const livePunchRange = autoPunchEnabled ? propsRef.current.loopRange : null
       if (autoPunchEnabled && (!livePunchRange || livePunchRange.end <= livePunchRange.start)) {
@@ -745,13 +831,14 @@ export default function TransportBar(props: Props) {
     let discarded = false
     countInCancelRef.current = () => {
       discarded = true
+      countInCancelRef.current = null
       countIn.cancel()
       setPreCounting(false)
       setCountInBeat('')
     }
     const completed = await countIn.promise
     countInCancelRef.current = null
-    if (!completed || discarded) return
+    if (!completed || discarded || recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) return
     beginCapture()
   }
 
@@ -794,10 +881,27 @@ export default function TransportBar(props: Props) {
     const punch = punchSessionRef.current
     if (!recording || !punch) return
     if (props.playheadTicks >= punch.outTicks) {
-      punchSessionRef.current = null
-      stopRecording()
+      triggerAutoPunchStop()
     }
   }, [recording, props.playheadTicks])
+
+  useEffect(() => {
+    if (prevProjectIdRef.current === props.project.id) return
+    prevProjectIdRef.current = props.project.id
+    cancelActiveRecordingRef.current()
+  }, [props.project.id])
+
+  useEffect(() => {
+    props.registerRecordingController?.({
+      cancelActiveRecording: () => cancelActiveRecordingRef.current(),
+      onLoopBoundary: (endTicks: number) => {
+        if (recordingRef.current && punchSessionRef.current && endTicks >= punchSessionRef.current.outTicks) {
+          triggerAutoPunchStopRef.current()
+        }
+      },
+    })
+    return () => props.registerRecordingController?.(null)
+  }, [props.registerRecordingController])
 
   useEffect(() => {
     if (!recording) return
@@ -825,10 +929,7 @@ export default function TransportBar(props: Props) {
   })
 
   useEffect(() => () => {
-    countInCancelRef.current?.()
-    if (punchStopTimerRef.current !== null) window.clearTimeout(punchStopTimerRef.current)
-    recorderRef.current?.state !== 'inactive' && recorderRef.current?.stop()
-    recordStreamRef.current?.getTracks().forEach(track => track.stop())
+    cancelActiveRecordingRef.current()
   }, [])
 
   useEffect(() => {
@@ -1073,6 +1174,7 @@ export default function TransportBar(props: Props) {
           selectClassName="project-select"
           ariaLabel={t('Open project')}
           title={t('Open project')}
+          disabled={anyRecording || recordBusy}
           value={props.project.id}
           onChange={value => props.onOpenProject(value)}
           options={projectSelectOptions.map(item => ({ value: item.id, label: item.title }))}
@@ -1082,6 +1184,7 @@ export default function TransportBar(props: Props) {
           ref={managerTriggerRef}
           className={`icon-button project-action ${managerOpen ? 'active' : ''}`}
           data-short="Proj"
+          disabled={anyRecording || recordBusy}
           onClick={() => {
             setImportMenuOpen(false)
             setRecordPrefsOpen(false)
@@ -1093,7 +1196,7 @@ export default function TransportBar(props: Props) {
         >
           <FolderOpen size={14} strokeWidth={1.8} aria-hidden="true" />
         </button>
-        <button type="button" className="new-project" data-short="+" onClick={props.onNewProject} title={t('New project')} aria-label={t('New project')}>
+        <button type="button" className="new-project" data-short="+" disabled={anyRecording || recordBusy} onClick={props.onNewProject} title={t('New project')} aria-label={t('New project')}>
           <Plus size={14} strokeWidth={2} aria-hidden="true" />
         </button>
         <input
@@ -1674,13 +1777,26 @@ export default function TransportBar(props: Props) {
           <span className="btn-label">{t('Studio')}</span>
         </button>
       </div>
-      <LatencyCalibrationWizard
-        open={latencyCalibrationOpen}
-        inputDeviceId={props.recordingInputDeviceId}
-        inputChannel={props.recordingInputChannel}
-        onClose={() => setLatencyCalibrationOpen(false)}
-        onApply={applyLatencyCalibration}
-      />
+      {typeof document !== 'undefined'
+        ? createPortal(
+            <LatencyCalibrationWizard
+              open={latencyCalibrationOpen}
+              inputDeviceId={props.recordingInputDeviceId}
+              inputChannel={props.recordingInputChannel}
+              onClose={() => setLatencyCalibrationOpen(false)}
+              onApply={applyLatencyCalibration}
+            />,
+            document.body,
+          )
+        : (
+            <LatencyCalibrationWizard
+              open={latencyCalibrationOpen}
+              inputDeviceId={props.recordingInputDeviceId}
+              inputChannel={props.recordingInputChannel}
+              onClose={() => setLatencyCalibrationOpen(false)}
+              onApply={applyLatencyCalibration}
+            />
+          )}
       <DesktopWindowControls />
     </header>
   )

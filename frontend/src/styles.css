@@ -427,7 +427,7 @@
   position: sticky; bottom: 0; z-index: 6; box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.32);
   user-select: text; -webkit-user-select: text; cursor: text;
 }
-.error-banner.global { position: fixed; right: 12px; bottom: 12px; z-index: 30; max-width: 520px; cursor: pointer; }
+.error-banner.global { position: fixed; right: 16px; bottom: 68px; z-index: 140; max-width: 520px; cursor: pointer; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: #0d1018; }

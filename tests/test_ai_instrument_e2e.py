@@ -132,7 +132,10 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
             assert unavailable.status_code == 422
             assert "overlapping" not in unavailable.text.lower()
             assert "monophonic" not in unavailable.text.lower()
-            page.wait_for_timeout(700)
+            page.wait_for_function(
+                "() => (document.querySelector('.midi-editor-truth')?.textContent || '').includes('Overlaps render as independent monophonic voice lanes')",
+                timeout=5000,
+            )
             warning = page.locator(".midi-editor-truth").inner_text()
             assert "Overlaps render as independent monophonic voice lanes" in warning
             assert "render will fail" not in warning
