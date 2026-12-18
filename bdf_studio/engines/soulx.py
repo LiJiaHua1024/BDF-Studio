@@ -351,12 +351,15 @@ def _reference_language_for_track(track: Track, reference: Path) -> str:
     Using target-clip language causes wrong-language ASR alignment on cross-lingual prompts
     and timbre discontinuities across Mandarin/English clips in mixed-language tracks.
     """
-    hints = f"{getattr(track, 'voice_id', '')} {reference.stem}".lower()
-    if any(tok in hints for tok in ("mandarin", "_zh", "-zh", "zh_", "zh-", "cmn")):
-        return "Mandarin"
-    if any(tok in hints for tok in ("cantonese", "_yue", "-yue", "yue_", "yue-", "zh-hk")):
+    raw = f"{getattr(track, 'voice_id', '')} {reference.stem}".lower()
+    tokens = [tok for tok in re.split(r"[^a-z0-9]+", raw) if tok]
+    token_set = set(tokens)
+    bigrams = {f"{a}-{b}" for a, b in zip(tokens, tokens[1:], strict=False)}
+    if "cantonese" in token_set or "yue" in token_set or "zh-hk" in bigrams:
         return "Cantonese"
-    if any(tok in hints for tok in ("english", "_en", "-en", "en_", "en-")):
+    if "mandarin" in token_set or "zh" in token_set or "cmn" in token_set:
+        return "Mandarin"
+    if "english" in token_set or "en" in token_set:
         return "English"
     lowered = str(track.language or "").lower()
     if lowered in {"mixed-yue", "yue-en", "en-yue", "cantonese-english"}:
