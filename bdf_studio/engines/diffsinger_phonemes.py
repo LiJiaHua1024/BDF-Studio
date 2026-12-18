@@ -655,14 +655,37 @@ def _resolve_mandarin_char(char: str, resources: DsPhonemeResources) -> list[str
         return list(entries[syl])
     if f"zh/{syl}" in entries:
         return list(entries[f"zh/{syl}"])
-    # Fallback via OpenACE Mandarin split -> normalize against zh/ prefix
-    from bdf_studio.core.phonemes import mandarin_tokens
+    # Fallback via pinyin initial/final split (never feed IPA p/t/k into pinyin zh/* table)
+    pinyin_initials = (
+        "zh", "ch", "sh", "b", "p", "m", "f", "d", "t", "n", "l",
+        "g", "k", "h", "j", "q", "x", "r", "z", "c", "s",
+    )
+    init = ""
+    fin = syl
+    for cand in pinyin_initials:
+        if syl.startswith(cand) and len(syl) > len(cand):
+            init = cand
+            fin = syl[len(cand):]
+            break
+    # Canonicalize Mandarin pinyin finals to OpenVPI DiffSinger conventions
+    if init in {"j", "q", "x"} and fin.startswith("u"):
+        fin = "v" + fin[1:]
+    if fin in {"ue", "ve", "yue"}:
+        fin = "ve"
+    elif init in {"zh", "ch", "sh", "r"} and fin == "i":
+        fin = "ir"
+    elif init in {"z", "c", "s"} and fin == "i":
+        fin = "i0"
+    parts = [p for p in (init, fin) if p]
     resolved: list[str] = []
-    for tok in mandarin_tokens(char):
-        norm = resources.normalize_symbol(tok.symbol, "zh") or resources.normalize_symbol(tok.symbol, "")
-        if norm:
-            resolved.append(norm)
-    if resolved:
+    all_mapped = True
+    for part in parts:
+        norm = resources.normalize_symbol(part, "zh") or resources.normalize_symbol(part, "")
+        if norm is None:
+            all_mapped = False
+            break
+        resolved.append(norm)
+    if all_mapped and resolved:
         return resolved
     raise PhonemeError(f"mandarin syllable '{syl}' is unsupported by DiffSinger voicebank")
 
