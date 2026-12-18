@@ -22,8 +22,8 @@ from bdf_studio.core.freeze import (
 )
 from bdf_studio.core.models import (
     AudioClip,
-    EQ3Settings,
     EffectInstance,
+    EQ3Settings,
     FrozenTrackState,
     Project,
     Track,
