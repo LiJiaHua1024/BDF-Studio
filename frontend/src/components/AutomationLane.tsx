@@ -977,8 +977,10 @@ function AutomationLane(props: Props) {
     automationPointDragRef.current = null
     dragRef.current.drawing = false
     dragRef.current.lineStart = undefined
+    dragRef.current.lineEnd = undefined
     if (hadTransaction) props.endTransaction()
     if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair'
+    drawRef.current()
     releasePointerCaptureSafe(event.pointerId)
   }
 

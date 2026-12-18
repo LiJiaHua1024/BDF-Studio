@@ -501,12 +501,22 @@ export default function ChordLane(props: Props) {
     }, true)
   }
 
+  function releasePointerCaptureSafe(pointerId: number) {
+    try {
+      if (canvasRef.current?.hasPointerCapture?.(pointerId)) {
+        canvasRef.current.releasePointerCapture(pointerId)
+      }
+    } catch {
+      // Ignore already-released or uncaptured pointers.
+    }
+  }
+
   function onPointerUp(event: React.PointerEvent) {
     if (dragRef.current) {
       dragRef.current = null
       props.endTransaction()
     }
-    canvasRef.current?.releasePointerCapture(event.pointerId)
+    releasePointerCaptureSafe(event.pointerId)
   }
 
   function onContextMenu(event: React.MouseEvent) {

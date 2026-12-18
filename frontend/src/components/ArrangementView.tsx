@@ -3076,6 +3076,16 @@ export default function ArrangementView(props: Props) {
     onPointerMove({ clientX, clientY } as React.PointerEvent)
   }
 
+  function releasePointerCaptureSafe(pointerId: number) {
+    try {
+      if (canvasRef.current?.hasPointerCapture?.(pointerId)) {
+        canvasRef.current.releasePointerCapture(pointerId)
+      }
+    } catch {
+      // Ignore already-released or uncaptured pointers.
+    }
+  }
+
   function onPointerUp(event: React.PointerEvent) {
     setSnapGuideTicks(null)
     edgePointerRef.current = null
@@ -3087,7 +3097,7 @@ export default function ArrangementView(props: Props) {
         else props.onLoopToggle?.()
       }
       loopDragRef.current = null
-      canvasRef.current?.releasePointerCapture(event.pointerId)
+      releasePointerCaptureSafe(event.pointerId)
       return
     }
     if (marquee) {
@@ -3151,7 +3161,7 @@ export default function ArrangementView(props: Props) {
         const startTicks = clip?.start_ticks ?? drag.originalStart ?? 0
         const endTicks = startTicks + (clip?.duration_ticks ?? drag.originalDuration ?? 1)
         dragRef.current = null
-        canvasRef.current?.releasePointerCapture(event.pointerId)
+        releasePointerCaptureSafe(event.pointerId)
         if (track?.frozen || (startTicks === drag.originalStart && endTicks === drag.originalStart + (drag.originalDuration || 0))) {
           props.endTransaction()
           return
@@ -3195,7 +3205,7 @@ export default function ArrangementView(props: Props) {
       if (drag.kind === 'vocal-range-move') {
         dragRef.current = null
         setVocalRangeDragPreview(null)
-        canvasRef.current?.releasePointerCapture(event.pointerId)
+        releasePointerCaptureSafe(event.pointerId)
         void finishVocalRangeMove(drag)
         return
       }
@@ -3216,7 +3226,7 @@ export default function ArrangementView(props: Props) {
         }
         dragRef.current = null
         props.endTransaction()
-        canvasRef.current?.releasePointerCapture(event.pointerId)
+        releasePointerCaptureSafe(event.pointerId)
         return
       }
       if (drag.kind === 'stretch-right' && drag.clipId && drag.originalDuration) {
@@ -3238,7 +3248,7 @@ export default function ArrangementView(props: Props) {
         if (Math.abs(factor - 1) > 0.000001) {
           void processClip({ trackId: drag.trackId, clipId: drag.clipId }, 'time_stretch', { tempoFactor: factor })
         }
-        canvasRef.current?.releasePointerCapture(event.pointerId)
+        releasePointerCaptureSafe(event.pointerId)
         return
       }
       const clickDistance = Math.hypot(pos.x - drag.startX, pos.y - drag.startY)
@@ -3277,7 +3287,7 @@ export default function ArrangementView(props: Props) {
       dragRef.current = null
       props.endTransaction()
     }
-    canvasRef.current?.releasePointerCapture(event.pointerId)
+    releasePointerCaptureSafe(event.pointerId)
   }
 
 
@@ -3309,10 +3319,15 @@ export default function ArrangementView(props: Props) {
   function setVocalClipColor(menuItem: { trackId: string; vocalClipId?: string | null }, color: string | null) {
     const item = vocalMenuClip(menuItem)
     if (!item) return
+    if (item.track.frozen) {
+      setClipToolError(frozenTrackMessage(item.track))
+      setMenu(null)
+      return
+    }
     props.updateProject(project => {
       const track = project.tracks.find(trackItem => trackItem.id === item.track.id)
       const clip = track?.vocal_clips?.find(clipItem => clipItem.id === item.clip.id)
-      if (clip) clip.color = color
+      if (clip && track && !track.frozen) clip.color = color
     }, false, false, `vocal-clip-color-${item.clip.id}-${color || 'track'}`)
     setMenu(null)
   }
@@ -3386,6 +3401,11 @@ export default function ArrangementView(props: Props) {
   }
 
   async function runMidiClipImport(file: File | null, localPath: string, target: { trackId: string; ticks: number }) {
+    const targetTrack = props.project.tracks.find(item => item.id === target.trackId)
+    if (targetTrack?.frozen) {
+      setClipToolError(frozenTrackMessage(targetTrack))
+      return
+    }
     setClipProcessing('midi-import')
     setClipToolError('')
     const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
@@ -3408,6 +3428,12 @@ export default function ArrangementView(props: Props) {
   }
 
   async function openMidiClipImport(menuItem: { trackId: string; ticks: number }) {
+    const targetTrack = props.project.tracks.find(item => item.id === menuItem.trackId)
+    if (targetTrack?.frozen) {
+      setClipToolError(frozenTrackMessage(targetTrack))
+      setMenu(null)
+      return
+    }
     const target = { trackId: menuItem.trackId, ticks: snapMusicalTicks(menuItem.ticks) }
     midiImportTargetRef.current = target
     setMenu(null)
@@ -3772,15 +3798,21 @@ export default function ArrangementView(props: Props) {
   }
 
   async function splitVocalClipAtCursor(menuItem: { trackId: string; vocalClipId?: string | null; ticks: number }) {
-    if (!menuItem.vocalClipId) return
+    const item = vocalMenuClip(menuItem)
+    if (!item) return
+    if (item.track.frozen) {
+      setClipToolError(frozenTrackMessage(item.track))
+      setMenu(null)
+      return
+    }
     setClipToolError('')
     props.beginTransaction()
     try {
       if (!(await flushBeforeServerOp())) return
-      const response = await api.splitVocalClip(props.project.id, menuItem.trackId, menuItem.vocalClipId, snapMusicalTicks(menuItem.ticks))
+      const response = await api.splitVocalClip(props.project.id, item.track.id, item.clip.id, snapMusicalTicks(menuItem.ticks))
       props.updateProject(project => {
-        const target = project.tracks.find(track => track.id === menuItem.trackId)
-        const incoming = response.project?.tracks?.find((track: any) => track.id === menuItem.trackId)
+        const target = project.tracks.find(track => track.id === item.track.id)
+        const incoming = response.project?.tracks?.find((track: any) => track.id === item.track.id)
         if (target && incoming) {
           target.notes = incoming.notes
           target.vocal_clips = incoming.vocal_clips || []
@@ -3922,18 +3954,21 @@ export default function ArrangementView(props: Props) {
     const wholeVocalClipboard = clipboard ? clipboard.vocalWhole : vocalWholeClipClipboardRef.current
     if (!audioClipboard.length && !midiClipboard.length && !vocalClipboard.length && !wholeVocalClipboard) return t('copy an arrangement clip or selected part first')
     if (wholeVocalClipboard && menuTrack.type !== 'vocal') return t('vocal clip paste target must be a vocal track')
+    if (wholeVocalClipboard && menuTrack.frozen) return frozenTrackMessage(menuTrack)
     const populatedTypes = [audioClipboard.length, midiClipboard.length, vocalClipboard.length, wholeVocalClipboard ? 1 : 0].filter(Boolean).length
     for (const item of audioClipboard) {
       const sourceTrack = props.project.tracks.find(track => track.id === item.trackId)
       const singleAudioClipboard = populatedTypes === 1 && audioClipboard.length === 1
       const targetTrack = singleAudioClipboard ? menuTrack : (sourceTrack || menuTrack)
       if (!targetTrack || (targetTrack.type !== 'audio' && targetTrack.type !== 'accompaniment')) return t('audio paste target must be an audio or accompaniment track')
+      if (targetTrack.frozen) return frozenTrackMessage(targetTrack)
     }
     for (const item of midiClipboard) {
       const sourceTrack = props.project.tracks.find(track => track.id === item.sourceTrackId)
       const singleMidiClipboard = populatedTypes === 1 && midiClipboard.length === 1
       const targetTrack = singleMidiClipboard ? menuTrack : (sourceTrack || menuTrack)
       if (!targetTrack || (targetTrack.type !== 'midi' && targetTrack.type !== 'ai_instrument')) return t('MIDI paste target must be a MIDI or AI-instrument track')
+      if (targetTrack.frozen) return frozenTrackMessage(targetTrack)
     }
     for (const item of vocalClipboard) {
       const sourceTrack = props.project.tracks.find(track => track.id === item.sourceTrackId)
@@ -3941,6 +3976,7 @@ export default function ArrangementView(props: Props) {
       if (!singleVocalClipboard && !sourceTrack) return t('mixed or multi-track vocal paste requires the original vocal source tracks')
       const targetTrack = singleVocalClipboard ? menuTrack : sourceTrack
       if (!targetTrack || targetTrack.type !== 'vocal') return t('vocal paste target must be a vocal track')
+      if (targetTrack.frozen) return frozenTrackMessage(targetTrack)
     }
     return null
   }
@@ -3972,14 +4008,23 @@ export default function ArrangementView(props: Props) {
     let targetTrack = selectedTrack
     if (populatedTypes === 1) {
       if (clipboard.vocalWhole || clipboard.vocalRange.length) {
-        if (!targetTrack || targetTrack.type !== 'vocal') targetTrack = props.project.tracks.find(track => track.type === 'vocal')
+        if (!targetTrack || targetTrack.type !== 'vocal') {
+          targetTrack = props.project.tracks.find(track => track.type === 'vocal' && !track.frozen)
+            || props.project.tracks.find(track => track.type === 'vocal')
+        }
       } else if (clipboard.midi.length) {
-        if (!targetTrack || (targetTrack.type !== 'midi' && targetTrack.type !== 'ai_instrument')) targetTrack = props.project.tracks.find(track => track.type === 'midi' || track.type === 'ai_instrument')
+        if (!targetTrack || (targetTrack.type !== 'midi' && targetTrack.type !== 'ai_instrument')) {
+          targetTrack = props.project.tracks.find(track => (track.type === 'midi' || track.type === 'ai_instrument') && !track.frozen)
+            || props.project.tracks.find(track => track.type === 'midi' || track.type === 'ai_instrument')
+        }
       } else if (clipboard.audio.length) {
-        if (!targetTrack || (targetTrack.type !== 'audio' && targetTrack.type !== 'accompaniment')) targetTrack = props.project.tracks.find(track => track.type === 'audio' || track.type === 'accompaniment')
+        if (!targetTrack || (targetTrack.type !== 'audio' && targetTrack.type !== 'accompaniment')) {
+          targetTrack = props.project.tracks.find(track => (track.type === 'audio' || track.type === 'accompaniment') && !track.frozen)
+            || props.project.tracks.find(track => track.type === 'audio' || track.type === 'accompaniment')
+        }
       }
     }
-    return targetTrack || props.project.tracks[0]
+    return targetTrack || props.project.tracks.find(track => !track.frozen) || props.project.tracks[0]
   }
 
   async function pasteArrangementClipboardShortcutAsync() {
@@ -4020,6 +4065,7 @@ export default function ArrangementView(props: Props) {
     const targetError = copiedPartPasteError(menuTrack, activeClipboard)
     if (targetError) {
       setClipToolError(targetError)
+      setMenu(null)
       return
     }
     setClipToolError('')
@@ -5495,6 +5541,14 @@ export default function ArrangementView(props: Props) {
       return true
     }
     const pos = mediaDropPosition(event)
+    if (!mixedFiles && audioFiles.length === 1 && pos.track && pos.track.type !== 'audio' && pos.track.type !== 'accompaniment') {
+      setClipToolError(t('Audio files can only be dropped onto audio/accompaniment tracks or empty arrangement canvas'))
+      return true
+    }
+    if (!mixedFiles && files.length === 1 && pos.track?.frozen) {
+      setClipToolError(frozenTrackMessage(pos.track))
+      return true
+    }
     setClipProcessing(mixedFiles ? 'mixed-drag-import' : audioFiles.length ? 'audio-drag-import' : 'score-drag-import')
     setClipToolError('')
     props.beginTransaction()
@@ -5625,12 +5679,17 @@ export default function ArrangementView(props: Props) {
       const separator = sampleDrag.indexOf(':')
       const kind = separator > 0 ? sampleDrag.slice(0, separator) : 'audio'
       const sampleId = separator > 0 ? sampleDrag.slice(separator + 1) : sampleDrag
+      const audioTarget = kind !== 'video' && pos.track && (pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track : undefined
+      if (audioTarget?.frozen) {
+        setClipToolError(frozenTrackMessage(audioTarget))
+        return
+      }
       const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
       try {
         if (!(await flushBeforeServerOp())) return
         const result = kind === 'video'
           ? await api.insertVideoSample(props.project.id, sampleId, pos.ticks)
-          : await api.insertAudioSample(props.project.id, sampleId, pos.ticks, pos.track && (pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track.id : undefined)
+          : await api.insertAudioSample(props.project.id, sampleId, pos.ticks, audioTarget?.id)
         if (result?.project && result.project.id === undoBase.id) {
           props.onProjectAdopted?.(result.project, undoBase)
         }
@@ -5645,6 +5704,10 @@ export default function ArrangementView(props: Props) {
       const pos = mediaDropPosition(event)
       clearMediaDropIndicator()
       const soundTarget = pos.track && (pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track : undefined
+      if (soundTarget?.frozen) {
+        setClipToolError(frozenTrackMessage(soundTarget))
+        return
+      }
       const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
       try {
         if (!(await flushBeforeServerOp())) return
@@ -5666,6 +5729,10 @@ export default function ArrangementView(props: Props) {
     const pos = mediaDropPosition(event)
     clearMediaDropIndicator()
     const targetTrack = pos.track && (pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track : undefined
+    if (targetTrack?.frozen) {
+      setClipToolError(frozenTrackMessage(targetTrack))
+      return
+    }
     const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
     try {
       if (!(await flushBeforeServerOp())) return
@@ -5724,7 +5791,11 @@ export default function ArrangementView(props: Props) {
   const arrangementContentHeight = Math.max(132, RULER_HEIGHT + props.project.tracks.length * ROW_HEIGHT + 6)
   const arrangementViewportHeight = Math.min(arrangementContentHeight, 210)
   const menuTrack = menu ? props.project.tracks.find(item => item.id === menu.trackId) : undefined
-  const copiedPartPasteProblem = menuTrack ? null : t('copy an arrangement clip or selected part first')
+  const copiedPartPasteProblem = !menuTrack
+    ? t('copy an arrangement clip or selected part first')
+    : menuTrack.frozen
+      ? frozenTrackMessage(menuTrack)
+      : null
   const midiArrangementMenu = Boolean(menuTrack && (menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument') && !menu?.clipId)
   const vocalArrangementMenu = Boolean(menuTrack && menuTrack.type === 'vocal')
   const vocalClipMenu = Boolean(menu?.vocalClipId)
@@ -5831,7 +5902,7 @@ export default function ArrangementView(props: Props) {
             {menu.midiClipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'replace')}>{t('Bounce clip in place')}</button>}
             {menu.midiClipId && <button disabled={Boolean(clipProcessing)} onClick={() => void bounceClipInPlace(menu, 'new_track')}>{t('Bounce clip to new audio track')}</button>}
             {menu.midiClipId && <button data-testid="arrangement-handoff-clip" disabled={Boolean(clipProcessing)} onClick={() => void handoffClipToDaw(menu, 'midi')}>{t('Handoff clip to DAW')}</button>}
-            <button className="wide-menu-action" disabled={clipProcessing === 'midi-import'} title={t('Import a MIDI file as clip content at this arrangement position; destination project tempo remains authoritative')} onClick={() => void openMidiClipImport(menu)}>{clipProcessing === 'midi-import' ? t('Importing MIDI…') : t('Import MIDI as clip here')}</button>
+            <button className="wide-menu-action" disabled={clipProcessing === 'midi-import' || Boolean(menuTrack?.frozen)} title={menuTrack?.frozen ? frozenTrackMessage(menuTrack) : t('Import a MIDI file as clip content at this arrangement position; destination project tempo remains authoritative')} onClick={() => void openMidiClipImport(menu)}>{clipProcessing === 'midi-import' ? t('Importing MIDI…') : t('Import MIDI as clip here')}</button>
           </>}
           {!midiArrangementMenu && menu.clipId && <div className="clip-color-menu" onClick={event => event.stopPropagation()}>
             <span>{t('Clip color')}</span>
