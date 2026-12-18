@@ -715,7 +715,7 @@ function FxLibraryModal(props: {
                 <p className="plugin-metadata-note">{t('Parameter names and ranges are reported or inferred by the plugin host; invalid or missing plugins remain visible honestly instead of being silently removed.')}</p>
               </section>
             )}
-            {props.library && ((showEffects && visibleEffects.length === 0) || (showChains && visibleChains.length === 0 && tab === 'chains') || (tab === 'all' && visibleEffects.length + visibleChains.length === 0)) && (
+            {props.library && ((showEffects && !showChains && visibleEffects.length === 0) || (tab === 'chains' && visibleChains.length === 0) || (tab === 'all' && visibleEffects.length + visibleChains.length === 0)) && (
               <div className="fx-library-empty">{t('No matching effects or chains.')}</div>
             )}
           </div>

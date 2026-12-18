@@ -10,6 +10,7 @@ import stat
 import tempfile
 import threading
 import zipfile
+import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -364,45 +365,48 @@ def _safe_extract_zip(archive_path: Path, dest_dir: Path) -> None:
     dest_resolved = dest_dir.resolve()
     dest_resolved.mkdir(parents=True, exist_ok=True)
     # Try UTF-8 first, fall back to cp932 when archive contains legacy Shift-JIS names
-    with zipfile.ZipFile(archive_path, "r") as zf:
-        infos = zf.infolist()
-        if len(infos) > _MAX_UNZIP_MEMBERS:
-            raise ValueError(f"archive contains too many entries (limit {_MAX_UNZIP_MEMBERS})")
-        total_bytes = sum(max(0, int(info.file_size)) for info in infos)
-        if total_bytes > _MAX_UNZIP_BYTES:
-            raise ValueError(f"archive uncompressed size exceeds {_MAX_UNZIP_BYTES} bytes safety limit")
-        actual_total = 0
-        for info in infos:
-            rel = _validate_zip_member(info)
-            if not rel.parts:
-                continue
-            target = (dest_resolved / Path(*rel.parts)).resolve()
-            try:
-                target.relative_to(dest_resolved)
-            except ValueError as exc:
-                raise ValueError(f"zip-slip attempt blocked: {info.filename!r}") from exc
-            if info.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                declared_member_size = max(0, int(info.file_size))
-                member_written = 0
-                with zf.open(info, "r") as src, target.open("wb") as dst:
-                    while True:
-                        chunk = src.read(_UNZIP_CHUNK_BYTES)
-                        if not chunk:
-                            break
-                        member_written += len(chunk)
-                        actual_total += len(chunk)
-                        if actual_total > _MAX_UNZIP_BYTES:
-                            raise ValueError(
-                                f"archive uncompressed size exceeds {_MAX_UNZIP_BYTES} bytes safety limit"
-                            )
-                        if member_written > declared_member_size:
-                            raise ValueError(
-                                f"archive entry uncompressed size exceeds declared header size: {info.filename!r}"
-                            )
-                        dst.write(chunk)
+    try:
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > _MAX_UNZIP_MEMBERS:
+                raise ValueError(f"archive contains too many entries (limit {_MAX_UNZIP_MEMBERS})")
+            total_bytes = sum(max(0, int(info.file_size)) for info in infos)
+            if total_bytes > _MAX_UNZIP_BYTES:
+                raise ValueError(f"archive uncompressed size exceeds {_MAX_UNZIP_BYTES} bytes safety limit")
+            actual_total = 0
+            for info in infos:
+                rel = _validate_zip_member(info)
+                if not rel.parts:
+                    continue
+                target = (dest_resolved / Path(*rel.parts)).resolve()
+                try:
+                    target.relative_to(dest_resolved)
+                except ValueError as exc:
+                    raise ValueError(f"zip-slip attempt blocked: {info.filename!r}") from exc
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    declared_member_size = max(0, int(info.file_size))
+                    member_written = 0
+                    with zf.open(info, "r") as src, target.open("wb") as dst:
+                        while True:
+                            chunk = src.read(_UNZIP_CHUNK_BYTES)
+                            if not chunk:
+                                break
+                            member_written += len(chunk)
+                            actual_total += len(chunk)
+                            if actual_total > _MAX_UNZIP_BYTES:
+                                raise ValueError(
+                                    f"archive uncompressed size exceeds {_MAX_UNZIP_BYTES} bytes safety limit"
+                                )
+                            if member_written > declared_member_size:
+                                raise ValueError(
+                                    f"archive entry uncompressed size exceeds declared header size: {info.filename!r}"
+                                )
+                            dst.write(chunk)
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, zlib.error, RuntimeError) as exc:
+        raise ValueError(f"invalid or corrupted zip archive: {exc}") from exc
 
 
 def _collapse_single_top_dir(extracted_dir: Path) -> Path:

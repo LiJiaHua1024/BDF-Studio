@@ -373,8 +373,17 @@ function AutomationLane(props: Props) {
       if (!track) return
       const points = clonePoints(pointsFor(track, lane))
       if (erase) {
-        const index = points.findIndex(p => Math.abs(p.ticks - tick) < 35)
-        if (index >= 0) points.splice(index, 1)
+        const eraseToleranceTicks = Math.max(35, Math.ceil((10 / Math.max(1, props.timeline.pxPerBeat)) * ppq))
+        let bestIndex = -1
+        let bestDistance = Infinity
+        for (let idx = 0; idx < points.length; idx++) {
+          const distance = Math.abs(points[idx].ticks - tick)
+          if (distance <= eraseToleranceTicks && distance < bestDistance) {
+            bestDistance = distance
+            bestIndex = idx
+          }
+        }
+        if (bestIndex >= 0) points.splice(bestIndex, 1)
       } else {
         upsertPoint(points, { ticks: Math.round(tick), value, curve: 'linear' })
       }
@@ -1114,18 +1123,25 @@ function AutomationLane(props: Props) {
 
 
   useEffect(() => {
-    const onCopyKey = (event: KeyboardEvent) => {
+    const onKeyDown = (event: KeyboardEvent) => {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
-      if (!matchesShortcut(event, 'arrangement.copy') || hasActiveTextSelection()) return
-      if (!automationHoverRef.current || !selection || tab === 'breath') return
-      copyAutomationSelection()
-      event.preventDefault()
-      event.stopImmediatePropagation()
+      if (!automationHoverRef.current || !selection || tab === 'breath' || hasActiveTextSelection()) return
+      if (matchesShortcut(event, 'arrangement.copy')) {
+        copyAutomationSelection()
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        return
+      }
+      if (matchesShortcut(event, 'arrangement.delete') || matchesShortcut(event, 'piano.delete')) {
+        deleteAutomationSelection()
+        event.preventDefault()
+        event.stopImmediatePropagation()
+      }
     }
-    window.addEventListener('keydown', onCopyKey, true)
-    return () => window.removeEventListener('keydown', onCopyKey, true)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   })
 
   useEffect(() => {

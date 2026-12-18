@@ -168,10 +168,13 @@ def import_ufdata(path: Path, title: str | None = None) -> Project:
             raise RuntimeError("invalid Ufdata time signature")
         signatures[bar] = (numerator, denominator)
     if signatures:
-        first_bar = min(signatures)
-        first = signatures[first_bar]
-        project.time_signature = TimeSignature(numerator=first[0], denominator=first[1])
-        project.signature_map = [TimeSignaturePoint(bar=bar, numerator=value[0], denominator=value[1]) for bar, value in sorted(signatures.items()) if bar > first_bar]
+        base_sig = signatures.get(0, (4, 4))
+        project.time_signature = TimeSignature(numerator=base_sig[0], denominator=base_sig[1])
+        project.signature_map = [
+            TimeSignaturePoint(bar=bar, numerator=value[0], denominator=value[1])
+            for bar, value in sorted(signatures.items())
+            if bar > 0
+        ]
 
     for index, raw_track in enumerate(_array_field(raw_project, "tracks", "tracks")):
         if not isinstance(raw_track, dict):

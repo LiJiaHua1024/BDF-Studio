@@ -2032,7 +2032,7 @@ export default function ArrangementView(props: Props) {
 
   function selectWholeClipRange(trackId: string, kind: 'audio' | 'midi', clipId: string) {
     const track = props.project.tracks.find(item => item.id === trackId)
-    if (!track) return
+    if (!track || track.frozen) return
     if (kind === 'audio') {
       const clip = track.clips.find(item => item.id === clipId)
       if (!clip) return
@@ -2154,7 +2154,7 @@ export default function ArrangementView(props: Props) {
     if (!selection) return []
     return [...new Set(selection.items.map(item => item.trackId).filter(trackId => {
       const track = props.project.tracks.find(item => item.id === trackId)
-      return track && track.type !== 'vocal'
+      return track && track.type !== 'vocal' && !track.frozen
     }))]
   }
 
@@ -2198,7 +2198,10 @@ export default function ArrangementView(props: Props) {
     const sourceIds = [...mediaTrackIds, ...vocalTrackIds]
     const targetIds = sourceIds.map(trackId => targetBySource.get(trackId) || trackId)
     const changed = targetIds.some((trackId, index) => trackId !== sourceIds[index])
-    return { trackDelta: changed ? requestedTrackDelta : 0, targetIds }
+    const appliedDelta = requestedTrackDelta >= 0
+      ? Math.max(audio.trackDelta, midi.trackDelta, vocal.trackDelta)
+      : Math.min(audio.trackDelta, midi.trackDelta, vocal.trackDelta)
+    return { trackDelta: changed ? appliedDelta : 0, targetIds }
   }
 
   function clipRangeMoveFloor(track: Track, startTicks: number, endTicks: number) {
@@ -3042,7 +3045,7 @@ export default function ArrangementView(props: Props) {
             if (clipX2 >= x1 && clipX1 <= x2) hits.push({ trackId: track.id, clipId: clip.id })
             if (!track.frozen && clipEnd > startTicks && clipStart < endTicks) rangeItems.push({ trackId: track.id, clipId: clip.id, kind: 'audio' })
           }
-          if (!frozenSourceHidden(track)) {
+          if (!track.frozen && !frozenSourceHidden(track)) {
             for (const clip of track.midi_clips || []) {
               const clipEnd = clip.start_ticks + clip.duration_ticks
               if (clipEnd > startTicks && clip.start_ticks < endTicks) {
@@ -3495,9 +3498,10 @@ export default function ArrangementView(props: Props) {
     const selection = rangeSelection
     const sourceClips = selection.items.flatMap(item => {
       const track = props.project.tracks.find(trackItem => trackItem.id === item.trackId)
+      if (!track || track.frozen) return []
       const clip = item.kind === 'audio'
-        ? track?.clips.find(clipItem => clipItem.id === item.clipId)
-        : (track?.midi_clips || []).find(clipItem => clipItem.id === item.clipId)
+        ? track.clips.find(clipItem => clipItem.id === item.clipId)
+        : (track.midi_clips || []).find(clipItem => clipItem.id === item.clipId)
       return clip ? [clip] : []
     })
     if (!sourceClips.length) return
@@ -3506,7 +3510,7 @@ export default function ArrangementView(props: Props) {
     props.updateProject(project => {
       for (const item of selection.items) {
         const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
-        if (!track) continue
+        if (!track || track.frozen) continue
         if (item.kind === 'audio') {
           const index = track.clips.findIndex(clipItem => clipItem.id === item.clipId)
           const source = index >= 0 ? track.clips[index] : undefined
@@ -3537,7 +3541,9 @@ export default function ArrangementView(props: Props) {
         }
       }
     }, false, false, `range-toggle-disabled-${selection.startTicks}-${selection.endTicks}`)
-    setRangeSelection({ startTicks: selection.startTicks, endTicks: selection.endTicks, items: remapped, scoreTrackIds: selection.scoreTrackIds })
+    if (remapped.length > 0) {
+      setRangeSelection({ startTicks: selection.startTicks, endTicks: selection.endTicks, items: remapped, scoreTrackIds: selection.scoreTrackIds })
+    }
     setMenu(null)
   }
 
@@ -3594,7 +3600,10 @@ export default function ArrangementView(props: Props) {
   }
 
   function vocalRangeTrackIds(selection: RangeSelectionState) {
-    return scoreExportTrackIds(selection).filter(trackId => props.project.tracks.find(track => track.id === trackId)?.type === 'vocal')
+    return scoreExportTrackIds(selection).filter(trackId => {
+      const track = props.project.tracks.find(item => item.id === trackId)
+      return Boolean(track && track.type === 'vocal' && !track.frozen)
+    })
   }
 
   function arrangementErrorDetail(error: unknown) {
@@ -4020,7 +4029,7 @@ export default function ArrangementView(props: Props) {
   function mutateAudioMidiRangeLocal(project: Project, selection: RangeSelectionState, operation: 'delete' | 'split') {
     for (const item of selection.items) {
       const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
-      if (!track) continue
+      if (!track || track.frozen) continue
       if (item.kind === 'audio') {
         const index = track.clips.findIndex(clipItem => clipItem.id === item.clipId)
         if (index >= 0) {

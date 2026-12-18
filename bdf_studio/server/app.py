@@ -5699,8 +5699,8 @@ def import_diffsinger_path(request: DiffSingerImportPathRequest):
         result = render_service.diffsinger_library.import_path(request.path, kind_hint=request.kind)
     except FileNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+    except (ValueError, zipfile.BadZipFile, EOFError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc) or "invalid archive") from exc
     event_bus.publish("diffsinger_library", {"action": "imported", **result})
     return result
 
@@ -5727,8 +5727,8 @@ async def import_diffsinger_archive(
             kind_hint=resolved_hint,
             name_hint=raw_stem or safe_stem,
         )
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+    except (ValueError, zipfile.BadZipFile, EOFError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc) or "invalid archive") from exc
     finally:
         tmp_path.unlink(missing_ok=True)
     event_bus.publish("diffsinger_library", {"action": "imported", **result})

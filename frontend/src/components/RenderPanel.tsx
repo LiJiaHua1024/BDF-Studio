@@ -216,7 +216,8 @@ function RenderPanel(props: Props) {
   const [dsRuntimeStatus, setDsRuntimeStatus] = useState<{ active_provider?: string; gpu_accelerated?: boolean; available_providers?: string[] } | null>(null)
   const [dsCatalogMirror, setDsCatalogMirror] = useState(() => locale === 'zh-CN')
   const [dsNotice, setDsNotice] = useState('')
-  const [dsBusy, setDsBusy] = useState<'import' | 'predict' | 'bake' | string | null>(null)
+  const [dsBusy, setDsBusy] = useState<'import' | 'predict' | 'bake' | null>(null)
+  const [dsCatalogBusyIds, setDsCatalogBusyIds] = useState<string[]>([])
   const [unisonPresets, setUnisonPresets] = useState<UnisonPreset[]>([])
   const [instrumentUnisonPresets, setInstrumentUnisonPresets] = useState<InstrumentUnisonPreset[]>([])
   const [presetName, setPresetName] = useState('')
@@ -285,12 +286,14 @@ function RenderPanel(props: Props) {
   const mountedRef = useRef(true)
   const dsPollTimerRef = useRef<number | null>(null)
   const dsPollGenRef = useRef(0)
+  const dsCatalogTrackedRef = useRef<Map<string, { primaryGrace: number; vocoderGrace: number }>>(new Map())
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
       dsPollGenRef.current += 1
+      dsCatalogTrackedRef.current.clear()
       if (dsPollTimerRef.current !== null) {
         window.clearInterval(dsPollTimerRef.current)
         dsPollTimerRef.current = null
@@ -592,15 +595,114 @@ function RenderPanel(props: Props) {
     }
   }
 
-  async function installDiffSingerCatalogPackage(itemId: string) {
+  const stopDsCatalogPolling = () => {
     if (dsPollTimerRef.current !== null) {
       window.clearInterval(dsPollTimerRef.current)
       dsPollTimerRef.current = null
     }
-    const pollGen = ++dsPollGenRef.current
+  }
+
+  const ensureDsCatalogPolling = (mountGen: number) => {
+    if (dsPollTimerRef.current !== null) return
+    const isRunningState = (state?: string) => state === 'downloading' || state === 'verifying' || state === 'installing' || state === 'queued'
+    const hasFailedState = (entry?: import('../types').OpenCatalogItem) => Boolean(entry?.job?.error || entry?.job?.state === 'error' || entry?.job?.state === 'failed')
+    let pollInFlight = false
+    dsPollTimerRef.current = window.setInterval(() => {
+      if (!mountedRef.current || dsPollGenRef.current !== mountGen || dsCatalogTrackedRef.current.size === 0) {
+        stopDsCatalogPolling()
+        return
+      }
+      if (pollInFlight) return
+      pollInFlight = true
+      api.listDiffSingerCatalog().then(res => {
+        if (!mountedRef.current || dsPollGenRef.current !== mountGen) return
+        const items = res.items || []
+        setDsCatalog(items)
+        const completedIds: string[] = []
+        let refreshLibrary = false
+        let installedLabel = ''
+        for (const [trackedId, meta] of [...dsCatalogTrackedRef.current.entries()]) {
+          const finished = items.find(entry => entry.id === trackedId)
+          if (isRunningState(finished?.job?.state)) {
+            meta.primaryGrace = 0
+            continue
+          }
+          if (hasFailedState(finished)) {
+            dsCatalogTrackedRef.current.delete(trackedId)
+            completedIds.push(trackedId)
+            setError(finished?.job?.error || t('DiffSinger installation failed'))
+            continue
+          }
+          if (!finished?.installed) {
+            if (meta.primaryGrace < 2) {
+              meta.primaryGrace += 1
+              continue
+            }
+            dsCatalogTrackedRef.current.delete(trackedId)
+            completedIds.push(trackedId)
+            continue
+          }
+          const recVocoderId = finished.recommended_vocoder_id || ''
+          const vocEntry = recVocoderId ? items.find(entry => entry.id === recVocoderId) : undefined
+          if (vocEntry) {
+            if (isRunningState(vocEntry.job?.state)) {
+              meta.vocoderGrace = 0
+              continue
+            }
+            if (hasFailedState(vocEntry)) {
+              dsCatalogTrackedRef.current.delete(trackedId)
+              completedIds.push(trackedId)
+              refreshLibrary = true
+              setError(vocEntry.job?.error || t('Recommended vocoder installation failed'))
+              continue
+            }
+            if (!vocEntry.installed && (!vocEntry.job?.state || vocEntry.job.state === 'idle') && meta.vocoderGrace < 3) {
+              meta.vocoderGrace += 1
+              continue
+            }
+            dsCatalogTrackedRef.current.delete(trackedId)
+            completedIds.push(trackedId)
+            refreshLibrary = true
+            if (!vocEntry.installed) {
+              setError(t('Voicebank installed, but recommended vocoder {id} did not finish installing', { id: vocEntry.id }))
+            } else {
+              installedLabel = locale === 'zh-CN' ? finished.name_zh : finished.name
+            }
+            continue
+          }
+          dsCatalogTrackedRef.current.delete(trackedId)
+          completedIds.push(trackedId)
+          refreshLibrary = true
+          installedLabel = locale === 'zh-CN' ? finished.name_zh : finished.name
+        }
+        if (completedIds.length) {
+          setDsCatalogBusyIds(ids => ids.filter(id => !completedIds.includes(id)))
+        }
+        if (refreshLibrary) {
+          api.listDiffSingerVoicebanks().then(setDsVoicebanks).catch(() => {})
+          api.listDiffSingerVocoders().then(setDsVocoders).catch(() => {})
+        }
+        if (installedLabel) {
+          setDsNotice(t('Installed DiffSinger catalog package: {name}', { name: installedLabel }))
+        }
+        if (dsCatalogTrackedRef.current.size === 0) stopDsCatalogPolling()
+      }).catch(err => {
+        if (!mountedRef.current || dsPollGenRef.current !== mountGen) return
+        dsCatalogTrackedRef.current.clear()
+        stopDsCatalogPolling()
+        setDsCatalogBusyIds([])
+        setError(readableError(err))
+      }).finally(() => {
+        pollInFlight = false
+      })
+    }, 1000)
+  }
+
+  async function installDiffSingerCatalogPackage(itemId: string) {
+    const mountGen = dsPollGenRef.current
     setError('')
     setDsNotice('')
-    setDsBusy(`catalog:${itemId}`)
+    setDsCatalogBusyIds(ids => (ids.includes(itemId) ? ids : [...ids, itemId]))
     try {
       await api.installDiffSingerCatalogItem({
         item_id: itemId,
@@ -608,97 +710,14 @@ function RenderPanel(props: Props) {
         include_recommended_vocoder: true,
         wait: false,
       })
-      if (!mountedRef.current || dsPollGenRef.current !== pollGen) return
+      if (!mountedRef.current || dsPollGenRef.current !== mountGen) return
       setDsNotice(t('Started downloading open-source DiffSinger package…'))
-      const isRunningState = (state?: string) => state === 'downloading' || state === 'verifying' || state === 'installing'
-      const hasFailedState = (entry?: import('../types').OpenCatalogItem) => Boolean(entry?.job?.error || entry?.job?.state === 'error' || entry?.job?.state === 'failed')
-      let primaryGraceTicks = 0
-      let vocoderGraceTicks = 0
-      let pollInFlight = false
-      const stopPoll = () => {
-        if (dsPollTimerRef.current !== null) {
-          window.clearInterval(dsPollTimerRef.current)
-          dsPollTimerRef.current = null
-        }
-      }
-      const timer = window.setInterval(() => {
-        if (!mountedRef.current || dsPollGenRef.current !== pollGen) {
-          stopPoll()
-          return
-        }
-        if (pollInFlight) return
-        pollInFlight = true
-        api.listDiffSingerCatalog().then(res => {
-          if (!mountedRef.current || dsPollGenRef.current !== pollGen) return
-          const items = res.items || []
-          setDsCatalog(items)
-          const finished = items.find(entry => entry.id === itemId)
-          if (isRunningState(finished?.job?.state)) {
-            primaryGraceTicks = 0
-            return
-          }
-          if (hasFailedState(finished)) {
-            stopPoll()
-            setDsBusy(null)
-            setError(finished?.job?.error || t('DiffSinger installation failed'))
-            return
-          }
-          if (!finished?.installed) {
-            if (primaryGraceTicks < 2) {
-              primaryGraceTicks += 1
-              return
-            }
-            stopPoll()
-            setDsBusy(null)
-            return
-          }
-          const recVocoderId = finished.recommended_vocoder_id || ''
-          const vocEntry = recVocoderId ? items.find(entry => entry.id === recVocoderId) : undefined
-          if (vocEntry) {
-            if (isRunningState(vocEntry.job?.state)) {
-              vocoderGraceTicks = 0
-              return
-            }
-            if (hasFailedState(vocEntry)) {
-              stopPoll()
-              setDsBusy(null)
-              api.listDiffSingerVoicebanks().then(setDsVoicebanks).catch(() => {})
-              api.listDiffSingerVocoders().then(setDsVocoders).catch(() => {})
-              setError(vocEntry.job?.error || t('Recommended vocoder installation failed'))
-              return
-            }
-            if (!vocEntry.installed && (!vocEntry.job?.state || vocEntry.job.state === 'idle') && vocoderGraceTicks < 3) {
-              vocoderGraceTicks += 1
-              return
-            }
-            if (!vocEntry.installed) {
-              stopPoll()
-              setDsBusy(null)
-              api.listDiffSingerVoicebanks().then(setDsVoicebanks).catch(() => {})
-              api.listDiffSingerVocoders().then(setDsVocoders).catch(() => {})
-              setError(t('Voicebank installed, but recommended vocoder {id} did not finish installing', { id: vocEntry.id }))
-              return
-            }
-          }
-          stopPoll()
-          setDsBusy(null)
-          api.listDiffSingerVoicebanks().then(setDsVoicebanks).catch(() => {})
-          api.listDiffSingerVocoders().then(setDsVocoders).catch(() => {})
-          setDsNotice(t('Installed DiffSinger catalog package: {name}', { name: locale === 'zh-CN' ? finished.name_zh : finished.name }))
-        }).catch(err => {
-          if (!mountedRef.current || dsPollGenRef.current !== pollGen) return
-          stopPoll()
-          setDsBusy(null)
-          setError(readableError(err))
-        }).finally(() => {
-          pollInFlight = false
-        })
-      }, 1000)
-      dsPollTimerRef.current = timer
+      dsCatalogTrackedRef.current.set(itemId, { primaryGrace: 0, vocoderGrace: 0 })
+      ensureDsCatalogPolling(mountGen)
     } catch (e: any) {
-      if (mountedRef.current && dsPollGenRef.current === pollGen) {
+      if (mountedRef.current && dsPollGenRef.current === mountGen) {
         setError(readableError(e))
-        setDsBusy(null)
+        setDsCatalogBusyIds(ids => ids.filter(id => id !== itemId))
       }
     }
   }
@@ -2417,7 +2436,7 @@ function RenderPanel(props: Props) {
                       <div className="ds-catalog-list">
                       {dsCatalog.filter(item => item.category === 'diffsinger_voicebank' || !item.installed).map(item => {
                         const jobState = item.job?.state || 'idle'
-                        const active = jobState === 'downloading' || jobState === 'verifying' || jobState === 'installing' || dsBusy === `catalog:${item.id}`
+                        const active = jobState === 'downloading' || jobState === 'verifying' || jobState === 'installing' || jobState === 'queued' || dsCatalogBusyIds.includes(item.id)
                         const mb = Math.max(1, Math.round(item.size_bytes / (1024 * 1024)))
                         const displayName = locale === 'zh-CN' ? item.name_zh : item.name
                         return (

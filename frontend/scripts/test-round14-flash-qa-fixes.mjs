@@ -7,9 +7,9 @@ const frontendDir = new URL('..', import.meta.url).pathname
 
 test('VideoLane captures pre-mutation undoBase snapshot before async adopt calls (W14-D1-01)', () => {
   const src = readFileSync(join(frontendDir, 'src/components/VideoLane.tsx'), 'utf-8')
-  assert.match(src, /onProjectAdopted\(project: Project, undoBase\?: Project\): void/)
+  assert.match(src, /onProjectAdopted\(project: Project, undoBase\?: Project\): boolean \| void/)
   assert.match(src, /const projectRef = useRef\(props\.project\)\s*projectRef\.current = props\.project/)
-  const matches = src.match(/const undoBase = JSON\.parse\(JSON\.stringify\(projectRef\.current\)\) as Project[\s\S]{0,360}props\.onProjectAdopted\(result\.project, undoBase\)/g) || []
+  const matches = src.match(/const undoBase = JSON\.parse\(JSON\.stringify\(projectRef\.current\)\) as Project[\s\S]{0,450}props\.onProjectAdopted\(result\.project, undoBase\)/g) || []
   assert.equal(matches.length, 4, 'importVideo, replaceVideo, detachAudio, and reattachAudio should all pass undoBase')
 })
 

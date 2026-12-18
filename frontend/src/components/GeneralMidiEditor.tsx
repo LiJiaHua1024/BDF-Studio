@@ -1395,6 +1395,7 @@ export default function GeneralMidiEditor(props: Props) {
 
   function onPointerDown(event: React.PointerEvent) {
     if (!clip) return
+    suppressSelectDoubleClickRef.current = false
     if (event.button === 2) rightPressRef.current = { x: event.clientX, y: event.clientY }
     const pos = point(event)
     const previousEmptyGridClick = emptyGridClickRef.current
@@ -1767,9 +1768,14 @@ export default function GeneralMidiEditor(props: Props) {
       props.endTransaction()
     }
     if (dragRef.current) {
+      const currentDrag = dragRef.current
       const pendingAdditive = pendingAdditiveNoteRef.current
-      if (pendingAdditive && pendingAdditive.wasSelected) {
-        const pos = point(event)
+      const pos = (pendingAdditive && pendingAdditive.wasSelected) || currentDrag.mode === 'create' ? point(event) : null
+      if (pos && currentDrag.mode === 'create') {
+        const moved = Math.hypot(pos.x - currentDrag.startX, pos.y - currentDrag.startY) > 3
+        if (moved) suppressSelectDoubleClickRef.current = false
+      }
+      if (pendingAdditive && pendingAdditive.wasSelected && pos) {
         const moved = Math.hypot(pos.x - pendingAdditive.startX, pos.y - pendingAdditive.startY) > 3
         if (!moved) setSelectedNoteIds(ids => ids.filter(id => id !== pendingAdditive.noteId))
       }
@@ -1782,6 +1788,7 @@ export default function GeneralMidiEditor(props: Props) {
 
   function onPointerCancel(event: React.PointerEvent) {
     rightPressRef.current = null
+    suppressSelectDoubleClickRef.current = false
     if (noteMarqueeRef.current) {
       noteMarqueeRef.current = null
       setNoteMarquee(null)
@@ -1830,7 +1837,7 @@ export default function GeneralMidiEditor(props: Props) {
       return
     }
     const lane = controlLanes[controlLaneIndex]
-    if (!lane || lane.key === 'velocity') return
+    if (!lane || lane.key === 'velocity' || tool !== 'select') return
     setActiveControlLaneId(lane.id)
     const key = lane.key
     const hitPoint = hitControlPoint(x, y, rect.height, controlLaneIndex, key)

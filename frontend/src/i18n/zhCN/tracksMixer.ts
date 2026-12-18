@@ -436,5 +436,8 @@ export const TRACKS_MIXER_ZH_CN: Record<string, string> = {
   'Parameter values are static project snapshots in M5.1; automation, native editor windows, and plugin preset blobs are not claimed.': '参数值为静态工程快照；实时自动化与原生编辑器窗口需在宿主端运行。',
   'Native Plugin': '原生插件',
   'Native plugin insertion is available in the main mixer window.': '请在主混音器窗口插入原生插件。',
+  'Save failed; please retry saving before inserting a native plugin.': '保存失败；请先重试保存，再插入原生插件。',
+  'Save failed; could not sync latest arrangement edits before server operation': '保存失败；在执行服务端操作前未能同步最新的编排编辑',
+  'Failed to save pending project changes before server operation': '在执行服务端操作前未能保存待提交的工程修改',
 }
 

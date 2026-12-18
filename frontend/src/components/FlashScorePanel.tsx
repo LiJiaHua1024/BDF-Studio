@@ -493,12 +493,14 @@ export default function FlashScorePanel(props: Props) {
   const handleControl = async (action: 'pause' | 'resume' | 'stop') => {
     if (!sessionId) return
     const targetProjectId = props.project.id
-    const epoch = sessionEpochRef.current
+    const wasPaused = pausedRef.current
+    const epoch = action === 'stop' ? ++sessionEpochRef.current : sessionEpochRef.current
     setSessionError('')
     if (action === 'pause') {
       pausedRef.current = true
       pauseAudioStream()
     } else if (action === 'stop') {
+      pollInFlightRef.current = false
       stopAudioStream()
     }
     try {
@@ -513,6 +515,12 @@ export default function FlashScorePanel(props: Props) {
     } catch (error) {
       if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === epoch) {
         setSessionError(responseErrorMessage(error))
+        if (action === 'pause' && !wasPaused) {
+          pausedRef.current = false
+          resumeAudioStream()
+        } else if (action === 'stop' && shouldPollFlashStatus(sessionStatus)) {
+          setSessionPollNonce(count => count + 1)
+        }
       }
     }
   }
