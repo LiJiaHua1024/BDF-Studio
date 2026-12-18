@@ -899,11 +899,12 @@ class DiffSingerEngine:
                     if per_note_spans and per_note_spans[-1][1]:
                         prev_rn, prev_items = per_note_spans[-1]
                         last_sym, last_s, last_e, last_v, last_g, last_l = prev_items[-1]
-                        max_borrow = max(0.0, (last_e - last_s) - max(frame_ms * 2.0, 25.0))
-                        actual_borrow = min(borrow, max_borrow)
-                        if actual_borrow > 0.0:
-                            prev_items[-1] = (last_sym, last_s, last_e - actual_borrow, last_v, last_g, last_l)
-                            prev_occupied_end_ms -= actual_borrow
+                        if not prev_rn.is_rest and not last_l:
+                            max_borrow = max(0.0, (last_e - last_s) - max(frame_ms * 2.0, 25.0))
+                            actual_borrow = min(borrow, max_borrow)
+                            if actual_borrow > 0.0:
+                                prev_items[-1] = (last_sym, last_s, last_e - actual_borrow, last_v, last_g, last_l)
+                                prev_occupied_end_ms -= actual_borrow
                     cursor = max(desired_cursor, prev_occupied_end_ms)
                 else:
                     cursor = desired_cursor
@@ -911,14 +912,14 @@ class DiffSingerEngine:
                 durs = [max(frame_ms, float(d)) for d in rn.manual_durations_ms]
                 if shift_right > 0.0 and durs:
                     # Trim the unborrowed shift from the trailing vowel/segment so subsequent notes do not drift
-                    trim_idx = next((i for i in range(len(durs) - 1, -1, -1) if rn.is_vowel[i]), len(durs) - 1)
+                    trim_idx = next((i for i in range(len(durs) - 1, -1, -1) if i < len(rn.is_vowel) and rn.is_vowel[i]), len(durs) - 1)
                     durs[trim_idx] = max(frame_ms, durs[trim_idx] - shift_right)
                 items = []
                 for idx, sym in enumerate(phones):
                     d = durs[idx]
                     items.append((sym, cursor, cursor + d, rn.is_vowel[idx], rn.is_glide[idx], bool(rn.manual_locked)))
                     cursor += d
-                prev_occupied_end_ms = max(prev_occupied_end_ms, cursor)
+                prev_occupied_end_ms = cursor
                 per_note_spans.append((rn, items))
                 continue
 
@@ -1942,8 +1943,8 @@ class DiffSingerEngine:
             progress(0.46, "predicting DiffSinger neural variance curves")
         var_t0 = time.perf_counter()
         var_midis = (
-            (frame_midis + float(pitch_shift)).astype(np.float32)
-            if (abs(pitch_shift) > 0 and vocoder.pitch_controllable)
+            np.clip(frame_midis + float(pitch_shift), 24.0, 108.0).astype(np.float32)
+            if abs(pitch_shift) > 0
             else frame_midis
         )
         var_preds = self._predict_variance(
@@ -1956,7 +1957,7 @@ class DiffSingerEngine:
         hidden = int(vb.raw_config.get("hidden_size", 384) or 384)
         tokens = np.array([[int(resources.phoneme_to_id.get(seg.phoneme, resources.phoneme_to_id.get("SP", 0))) for seg in segments]], dtype=np.int64)
         durations = np.array([[int(seg.duration_frames) for seg in segments]], dtype=np.int64)
-        f0_for_acoustic = shifted_f0 if vocoder.pitch_controllable else unshifted_f0
+        f0_for_acoustic = shifted_f0
 
         acoustic_inputs: dict[str, Any] = {
             "tokens": tokens,
