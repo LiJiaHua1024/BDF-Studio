@@ -326,12 +326,21 @@ class CompiledEnvelope:
         self.pure_linear = (not has_step) and (not has_dup)
 
     @classmethod
-    def from_points(cls, points: Sequence[EnvelopePoint] | None, default: float = _NEUTRAL) -> CompiledEnvelope:
+    def from_points(
+        cls,
+        points: Sequence[EnvelopePoint] | None,
+        default: float = _NEUTRAL,
+        value_range: tuple[float, float] | None = None,
+    ) -> CompiledEnvelope:
         if not points:
             return cls([], [], [], default=default)
         ordered = sorted(points, key=_ATTR_TICKS) if len(points) > 1 else list(points)
         tick_list = [float(p.ticks) for p in ordered]
-        val_list = [float(p.value) for p in ordered]
+        if value_range is not None:
+            lo, hi = float(value_range[0]), float(value_range[1])
+            val_list = [max(lo, min(hi, float(p.value))) for p in ordered]
+        else:
+            val_list = [float(p.value) for p in ordered]
         step_list = [getattr(p, "curve", "linear") == "step" for p in ordered]
         return cls(tick_list, val_list, step_list, default=default)
 
@@ -494,7 +503,7 @@ def apply_dynamic_envelope(audio: np.ndarray, sample_rate: int, project: Project
         return audio, False
     if audio.ndim == 1:
         audio = audio[:, None]
-    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL)
+    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL, value_range=(0.0, 1.0))
     processed = np.array(audio, dtype=np.float32, copy=True)
     peak = 0.0
     chunk_size = 262144
@@ -525,7 +534,7 @@ def apply_air_envelope(audio: np.ndarray, sample_rate: int, project: Project, tr
     sos = signal.butter(2, min(3000.0, sample_rate * 0.45), btype="lowpass", fs=sample_rate, output="sos")
     low = signal.sosfiltfilt(sos, source, axis=0).astype(np.float32, copy=False)
     residue = source - low
-    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL)
+    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL, value_range=(0.0, 1.0))
     processed = np.array(source, dtype=np.float32, copy=True)
     chunk_size = 262144
     for start in range(0, len(processed), chunk_size):
@@ -558,7 +567,7 @@ def apply_energy_envelope(audio: np.ndarray, sample_rate: int, project: Project,
     cutoff = min(5200.0, sample_rate * 0.38)
     sos = signal.butter(2, cutoff, btype="lowpass", fs=sample_rate, output="sos")
     softened = signal.sosfiltfilt(sos, source, axis=0)
-    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL)
+    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL, value_range=(0.0, 1.0))
     processed = np.array(source, dtype=np.float32, copy=True)
     chunk_size = 262144
     for start in range(0, len(processed), chunk_size):
@@ -594,7 +603,7 @@ def apply_tension_envelope(audio: np.ndarray, sample_rate: int, project: Project
     low = signal.sosfiltfilt(low_sos, source, axis=0)
     high = signal.sosfiltfilt(high_sos, source, axis=0)
     presence = high - low
-    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL)
+    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL, value_range=(0.0, 1.0))
     processed = np.array(source, dtype=np.float32, copy=True)
     chunk_size = 262144
     for start in range(0, len(processed), chunk_size):
@@ -628,7 +637,7 @@ def apply_falsetto_envelope(audio: np.ndarray, sample_rate: int, project: Projec
     chest = signal.sosfiltfilt(chest_sos, source, axis=0)
     lowpassed_upper = signal.sosfiltfilt(upper_sos, source, axis=0)
     upper = source - lowpassed_upper
-    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL)
+    compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL, value_range=(0.0, 1.0))
     processed = np.array(source, dtype=np.float32, copy=True)
     chunk_size = 262144
     for start in range(0, len(processed), chunk_size):

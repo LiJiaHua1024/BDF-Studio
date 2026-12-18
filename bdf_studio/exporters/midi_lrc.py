@@ -152,7 +152,7 @@ def _note_pitchbend_events(
         compiled_pitch = CompiledPitchEnvelope(pitch_points)
         if compiled_pitch.has_abs:
             all_cents = np.zeros(cursor, dtype=np.float64)
-            for (s_i, e_i, _end_t), note in zip(slice_bounds, notes, strict=False):
+            for (s_i, e_i, _end_t), note in zip(slice_bounds, notes, strict=True):
                 note_cents, note_voiced = compiled_pitch.evaluate_array(all_ticks_float[s_i:e_i], float(note.pitch))
                 all_cents[s_i:e_i] = np.where(note_voiced, note_cents, 0.0)
         else:

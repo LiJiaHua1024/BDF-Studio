@@ -270,9 +270,11 @@ def _localized_envelope_segment(points: list[EnvelopePoint], start: int, end: in
 
     localized: list[EnvelopePoint] = []
     if not any(int(point.ticks) == start for point in ordered):
-        if start < int(ordered[0].ticks) and getattr(ordered[0], "absolute_pitch", None) is not None:
-            pass
-        else:
+        skip_start = (
+            (start < int(ordered[0].ticks) and getattr(ordered[0], "absolute_pitch", None) is not None)
+            or (start > int(ordered[-1].ticks) and getattr(ordered[-1], "absolute_pitch", None) is not None)
+        )
+        if not skip_start:
             value = envelope_value(ordered, start)
             abs_val, voiced_val, curve = _boundary_attrs(start)
             localized.append(
@@ -291,9 +293,13 @@ def _localized_envelope_segment(points: list[EnvelopePoint], start: int, end: in
             localized.append(copy)
     # The end point itself is outside the owned shell, but it is still the right
     # interpolation vertex for every time inside the shell. Omit the synthetic end
-    # vertex when the envelope already ended inside the clip on an absolute-pitch
-    # point so we do not linearly drag the tail back toward relative 0 cents.
-    if end <= int(ordered[-1].ticks) or getattr(ordered[-1], "absolute_pitch", None) is None:
+    # vertex when the envelope already ended before or starts after the clip on an
+    # absolute-pitch point so we do not linearly drag the pitch toward relative 0 cents.
+    skip_end = (
+        (end > int(ordered[-1].ticks) and getattr(ordered[-1], "absolute_pitch", None) is not None)
+        or (end < int(ordered[0].ticks) and getattr(ordered[0], "absolute_pitch", None) is not None)
+    )
+    if not skip_end:
         end_abs, end_voiced, _ = _boundary_attrs(end)
         localized.append(
             EnvelopePoint(

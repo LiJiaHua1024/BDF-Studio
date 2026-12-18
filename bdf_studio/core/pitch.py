@@ -301,7 +301,13 @@ def pitch_envelope_state(points: Sequence, tick: float, reference_pitch: float |
     """Return interpolated pitch cents plus the forward-held user voicing state in O(log P) lookup."""
     if not points:
         return 0.0, True
-    ordered = sorted(points, key=_ATTR_TICKS) if len(points) > 1 else list(points)
+    raw_ordered = sorted(points, key=_ATTR_TICKS) if len(points) > 1 else list(points)
+    ordered: list = []
+    for pt in raw_ordered:
+        if ordered and ordered[-1].ticks == pt.ticks:
+            ordered[-1] = pt
+        else:
+            ordered.append(pt)
 
     def legacy_cents() -> float:
         if tick <= ordered[0].ticks:
