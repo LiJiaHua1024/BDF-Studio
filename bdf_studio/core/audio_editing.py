@@ -341,6 +341,41 @@ def stamp_warp_marker_ticks(project: Project, clip: AudioClip, markers: list[War
     return [item.model_copy(update={"target_ticks": round(warp_target_ticks(project, clip, item.target_seconds), 6)}) for item in markers]
 
 
+def _project_snapshot_metadata_through_warp(
+    snapshot: dict,
+    source_offset: float,
+    input_seconds: float,
+    active: list[WarpMarker],
+) -> tuple[list[TimedLyric], list[float], list[float]]:
+    """Project snapshot lyrics and beat/downbeat markers from file seconds into warp output seconds."""
+    original_words = [TimedLyric.model_validate(item) for item in snapshot.get("transcribed_lyrics", [])]
+    mapped_words: list[TimedLyric] = []
+    end_limit = source_offset + input_seconds
+    for word in original_words:
+        if word.end < source_offset or word.start > end_limit:
+            continue
+        start_rel = max(source_offset, float(word.start)) - source_offset
+        end_rel = min(end_limit, float(word.end)) - source_offset
+        mapped_words.append(word.model_copy(update={
+            "start": round(_warp_map_time(start_rel, active), 6),
+            "end": round(_warp_map_time(end_rel, active), 6),
+        }))
+
+    def mapped_times(times: list[float]) -> list[float]:
+        values = []
+        for source_time in times:
+            if source_time < source_offset or source_time > end_limit:
+                continue
+            values.append(round(_warp_map_time(float(source_time) - source_offset, active), 6))
+        return sorted(values)
+
+    return (
+        mapped_words,
+        mapped_times(list(snapshot.get("beat_times") or [])),
+        mapped_times(list(snapshot.get("downbeat_times") or [])),
+    )
+
+
 def update_clip_warp_markers(
     project: Project,
     clip: AudioClip,
@@ -434,29 +469,9 @@ def update_clip_warp_markers(
     clip.warp_markers = ordered
     clip.warp_active = True
 
-    original_words = [TimedLyric.model_validate(item) for item in snapshot.get("transcribed_lyrics", [])]
-    mapped_words: list[TimedLyric] = []
-    end_limit = source_offset + input_seconds
-    for word in original_words:
-        if word.end < source_offset or word.start > end_limit:
-            continue
-        start_rel = max(source_offset, float(word.start)) - source_offset
-        end_rel = min(end_limit, float(word.end)) - source_offset
-        mapped_words.append(word.model_copy(update={
-            "start": round(_warp_map_time(start_rel, active), 6),
-            "end": round(_warp_map_time(end_rel, active), 6),
-        }))
-    clip.transcribed_lyrics = mapped_words
-
-    def mapped_times(times: list[float]) -> list[float]:
-        values = []
-        for source_time in times:
-            if source_time < source_offset or source_time > end_limit:
-                continue
-            values.append(round(_warp_map_time(float(source_time) - source_offset, active), 6))
-        return sorted(values)
-    clip.beat_times = mapped_times(list(snapshot.get("beat_times") or []))
-    clip.downbeat_times = mapped_times(list(snapshot.get("downbeat_times") or []))
+    clip.transcribed_lyrics, clip.beat_times, clip.downbeat_times = _project_snapshot_metadata_through_warp(
+        snapshot, source_offset, input_seconds, active
+    )
     return clip, output
 
 
@@ -656,6 +671,22 @@ def set_clip_warp_enabled(project: Project, clip: AudioClip, enabled: bool, uplo
             and int(snapshot.get("duration_ticks") or 0) == _clip_duration(project, clip)
         )
         if identity and reference_unchanged:
+            source_offset = float(
+                snapshot.get("source_offset_seconds")
+                if snapshot.get("source_offset_seconds") is not None
+                else project.seconds_between_ticks(clip.start_ticks - int(snapshot.get("offset_ticks") or 0), clip.start_ticks)
+            )
+            input_seconds = float(
+                snapshot.get("visible_seconds")
+                if snapshot.get("visible_seconds") is not None
+                else _warp_visible_seconds(project, clip)
+            )
+            ordered = _validate_warp_markers(clip.warp_markers, input_seconds)
+            active = _active_warp_chain(ordered, input_seconds)
+            clip.warp_markers = stamp_warp_marker_ticks(project, clip, ordered)
+            clip.transcribed_lyrics, clip.beat_times, clip.downbeat_times = _project_snapshot_metadata_through_warp(
+                snapshot, source_offset, input_seconds, active
+            )
             clip.warp_active = True
             return clip, None
         return update_clip_warp_markers(project, clip, clip.warp_markers, uploads_dir, materialize_slide_pin=False)
@@ -1240,7 +1271,15 @@ def vocal_midi_track_from_clip(project: Project, clip: AudioClip) -> tuple[Track
 def project_tempo_signature(project: Project) -> tuple:
     return (
         round(float(project.bpm), 8),
-        tuple((int(point.ticks), round(float(point.bpm), 8), str(point.curve or "step")) for point in project.normalized_tempo_map()),
+        tuple(
+            (
+                int(point.ticks),
+                round(float(point.bpm), 8),
+                str(point.curve or "step"),
+                None if point.curve_mid_bpm is None else round(float(point.curve_mid_bpm), 8),
+            )
+            for point in project.normalized_tempo_map()
+        ),
     )
 
 

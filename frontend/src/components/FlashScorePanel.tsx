@@ -522,6 +522,14 @@ export default function FlashScorePanel(props: Props) {
     setImporting(true)
     setSessionError('')
     try {
+      if (props.onFlushSave) {
+        const ok = await props.onFlushSave()
+        if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== epoch) return
+        if (!ok) {
+          setSessionError(t('Please save the project before importing.'))
+          return
+        }
+      }
       const result = await api.importFlashSession(targetProjectId, sessionId, {
         track_name: importTrackName.trim(),
         start_ticks: Math.max(0, Math.round(props.playheadTicks)),

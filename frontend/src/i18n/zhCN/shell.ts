@@ -578,6 +578,8 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Please save the project before syncing presets.': '请先保存工程后再同步预设。',
   'Please save the project before generating.': '请先保存工程后再生成。',
   'Please save the project before creating handoff artifacts.': '请先保存工程后再创建交接产物。',
+  'Please save the project before committing changes.': '请先保存工程后再提交更改。',
+  'Please save the project before importing.': '请先保存工程后再导入。',
   'Unable to play audio: {reason}': '无法播放音频：{reason}',
 
 }

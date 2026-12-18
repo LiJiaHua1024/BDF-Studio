@@ -5763,7 +5763,12 @@ def media_path_for(media_name: str) -> Path:
     safe = Path(media_name).name
     path = (UPLOADS / safe).resolve()
     root = UPLOADS.resolve()
-    if path.parent != root or not path.exists() or not path.is_file():
+    if (
+        path.parent != root
+        or not path.exists()
+        or not path.is_file()
+        or path.suffix.lower() not in AUDIO_MEDIA_EXTENSIONS
+    ):
         raise HTTPException(404, "media file not found")
     return path
 

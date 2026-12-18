@@ -20,7 +20,12 @@ def resolve_media(root: Path, media_name: str) -> Path:
     if not safe:
         raise KeyError("media file not found")
     path = (root / safe).resolve()
-    if path.parent != root.resolve() or not path.exists() or not path.is_file():
+    if (
+        path.parent != root.resolve()
+        or not path.exists()
+        or not path.is_file()
+        or path.suffix.lower() not in AUDIO_MEDIA_EXTENSIONS
+    ):
         raise KeyError("media file not found")
     return path
 
@@ -297,7 +302,7 @@ def list_media(root: Path) -> list[dict[str, Any]]:
     return [media_entry(path) for path in sorted(root.iterdir(), key=lambda item: item.stat().st_mtime, reverse=True) if path.is_file() and path.suffix.lower() in AUDIO_MEDIA_EXTENSIONS]
 
 
-def _clip_referenced_media_paths(clip: AudioClip) -> set[str]:
+def _clip_referenced_media_paths(clip: Any) -> set[str]:
     paths: set[str] = set()
     clip_path = str(getattr(clip, "path", "") or "").strip()
     if clip_path:
@@ -323,7 +328,16 @@ def projects_using_media(store: ProjectStore, path: Path) -> list[str]:
         except Exception:
             unreadable.append(str(summary.get("id") or "unknown"))
             continue
-        if any(target in _clip_referenced_media_paths(clip) for track in project.tracks for clip in track.clips):
+        video_clip = project.video_track.clip
+        video_used = video_clip is not None and target in _clip_referenced_media_paths(video_clip)
+        if not video_used and video_clip is not None and video_clip.path:
+            raw_video_str = str(video_clip.path).strip()
+            raw_video = Path(raw_video_str)
+            if raw_video_str.startswith("/uploads/"):
+                video_used = str((path.parent / raw_video.name).resolve()) == target
+            elif not raw_video.is_absolute():
+                video_used = str((path.parent / raw_video).resolve()) == target
+        if video_used or any(target in _clip_referenced_media_paths(clip) for track in project.tracks for clip in track.clips):
             users.append(project.id)
     if unreadable:
         shown = ", ".join(unreadable[:3])

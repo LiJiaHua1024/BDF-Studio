@@ -30,6 +30,7 @@ interface Props {
   loopRange?: { start: number; end: number } | null
   jobs: RenderJob[]
   onJobCreated?(job: RenderJob): void
+  onFlushSave?: () => Promise<boolean>
   updateProject?(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   onClose(): void
   onPopOut?(): void
@@ -149,6 +150,14 @@ export default function VideoMonitor(props: Props) {
     const projectId = props.project.id
     setComposerError('')
     try {
+      if (props.onFlushSave) {
+        const ok = await props.onFlushSave()
+        if (activeProjectIdRef.current !== projectId) return
+        if (!ok) {
+          setComposerError(t('Please save the project before generating.'))
+          return
+        }
+      }
       const session = await api.createVideoComposerSession(projectId)
       if (activeProjectIdRef.current !== projectId) return
       setLocalSessions(current => ({ ...current, [session.id]: session }))
@@ -166,6 +175,14 @@ export default function VideoMonitor(props: Props) {
     setBusy(true)
     setComposerError('')
     try {
+      if (props.onFlushSave) {
+        const ok = await props.onFlushSave()
+        if (activeProjectIdRef.current !== projectId) return
+        if (!ok) {
+          setComposerError(t('Please save the project before generating.'))
+          return
+        }
+      }
       let sessionId = activeSession?.id || ''
       if (!sessionId) {
         const session = await api.createVideoComposerSession(projectId)

@@ -733,7 +733,13 @@ def duplicate_project(project_id: str, title: str | None = None) -> str:
         duplicate.title = title or f"{source.title} Copy"
         duplicate.metadata = dict(source.metadata or {})
         duplicate.metadata["pinned"] = False
-        store_obj.save(duplicate)
+        templates = _template_library()
+        duplicate = templates.detach_instance_assets(duplicate)
+        try:
+            store_obj.save(duplicate)
+        except Exception:
+            templates.cleanup_instance_assets(duplicate.id, store=store_obj)
+            raise
     notify_web(duplicate)
     return dumps(duplicate.model_dump(mode="json"))
 

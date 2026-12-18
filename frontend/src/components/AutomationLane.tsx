@@ -745,7 +745,8 @@ function AutomationLane(props: Props) {
           if (breathDrag.mode === 'move') {
             breath.start_ticks = snap(breathDrag.originalStart + deltaTicks)
           } else if (breathDrag.mode === 'resize-start') {
-            breath.start_ticks = Math.min(snap(breathDrag.originalStart + deltaTicks), originalEnd - grid)
+            const maxStart = Math.max(0, originalEnd - grid)
+            breath.start_ticks = Math.max(0, Math.min(snap(breathDrag.originalStart + deltaTicks), maxStart))
             breath.duration_ticks = Math.max(grid, originalEnd - breath.start_ticks)
           } else {
             breath.duration_ticks = Math.max(grid, snap(breathDrag.originalDuration + deltaTicks))

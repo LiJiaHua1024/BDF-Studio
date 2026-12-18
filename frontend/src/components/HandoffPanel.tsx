@@ -202,6 +202,9 @@ function HandoffPanel(props: Props) {
     setError('')
     setNotice('')
     try {
+      if (props.onFlushSave && !(await props.onFlushSave())) {
+        throw new Error(t('Please save the project before importing.'))
+      }
       if (isDesktopWebView()) {
         // Desktop uses the existing validated local-file import atom rather than
         // round-tripping bytes through a browser File object.

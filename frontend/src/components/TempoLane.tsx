@@ -86,12 +86,18 @@ function writePositivePoints(project: Project, points: LanePoint[]) {
   project.tempo_map = Array.from(deduped.values()).sort((a, b) => a.ticks - b.ticks)
 }
 
-function displayLimits(project: Project, points: LanePoint[]): { minimum: number; maximum: number; manual: boolean } {
-  const rawMin = Number(project.metadata?.tempo_display_min)
-  const rawMax = Number(project.metadata?.tempo_display_max)
-  if (Number.isFinite(rawMin) && Number.isFinite(rawMax) && rawMax > rawMin) {
-    return { minimum: Math.max(MIN_BPM, rawMin), maximum: Math.min(MAX_BPM, rawMax), manual: true }
+function readFiniteTempoLimit(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : null
   }
+  return null
+}
+
+function displayLimits(project: Project, points: LanePoint[]): { minimum: number; maximum: number; manual: boolean } {
+  const rawMin = readFiniteTempoLimit(project.metadata?.tempo_display_min)
+  const rawMax = readFiniteTempoLimit(project.metadata?.tempo_display_max)
   let minimum = DEFAULT_MIN_DISPLAY
   let maximum = DEFAULT_MAX_DISPLAY
   const allPoints = [{ ticks: 0, bpm: project.bpm, curve: 'step' as const, curve_mid_bpm: null }, ...points]
@@ -116,6 +122,19 @@ function displayLimits(project: Project, points: LanePoint[]): { minimum: number
   minimum = Math.max(MIN_BPM, Math.floor(minimum))
   maximum = Math.min(MAX_BPM, Math.ceil(maximum))
   if (maximum <= minimum) maximum = Math.min(MAX_BPM, minimum + 20)
+  if (rawMin !== null && rawMax !== null) {
+    const boundedMin = Math.max(MIN_BPM, Math.min(MAX_BPM, rawMin))
+    const boundedMax = Math.max(MIN_BPM, Math.min(MAX_BPM, rawMax))
+    if (boundedMax > boundedMin) return { minimum: boundedMin, maximum: boundedMax, manual: true }
+  } else if (rawMin !== null) {
+    const boundedMin = Math.max(MIN_BPM, Math.min(MAX_BPM - 1, rawMin))
+    const boundedMax = Math.max(boundedMin + 1, Math.min(MAX_BPM, maximum))
+    return { minimum: boundedMin, maximum: boundedMax, manual: true }
+  } else if (rawMax !== null) {
+    const boundedMax = Math.max(MIN_BPM + 1, Math.min(MAX_BPM, rawMax))
+    const boundedMin = Math.min(boundedMax - 1, Math.max(MIN_BPM, minimum))
+    return { minimum: boundedMin, maximum: boundedMax, manual: true }
+  }
   return { minimum, maximum, manual: false }
 }
 

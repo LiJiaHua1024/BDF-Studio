@@ -895,7 +895,7 @@ export default function GeneralMidiEditor(props: Props) {
     const maxEnd = Math.max(...selected.map(note => note.start_ticks + note.duration_ticks))
     const minPitch = Math.min(...selected.map(note => note.pitch))
     const maxPitch = Math.max(...selected.map(note => note.pitch))
-    const clampedTicks = Math.max(-minStart, Math.min(clip.duration_ticks - maxEnd, deltaTicks))
+    const clampedTicks = Math.max(-minStart, Math.min(Math.max(0, clip.duration_ticks - maxEnd), deltaTicks))
     const clampedPitch = Math.max(MIN_PITCH - minPitch, Math.min(MAX_PITCH - maxPitch, pitchDelta))
     const ids = new Set(activeSelectedNoteIds)
     const folded = foldedScalePitches()
@@ -929,7 +929,7 @@ export default function GeneralMidiEditor(props: Props) {
     const selected = selectedNotes()
     if (!clip || !selected.length) return false
     const minDuration = Math.min(...selected.map(note => note.duration_ticks))
-    const maxRoom = Math.min(...selected.map(note => clip.duration_ticks - (note.start_ticks + note.duration_ticks)))
+    const maxRoom = Math.max(0, Math.min(...selected.map(note => clip.duration_ticks - (note.start_ticks + note.duration_ticks))))
     const clamped = Math.max(-(minDuration - 1), Math.min(maxRoom, deltaTicks))
     const ids = new Set(selectedNoteIds)
     mutateClip(mutable => {
@@ -1593,7 +1593,7 @@ export default function GeneralMidiEditor(props: Props) {
           const pixelDeltaY = controlDrag.startY - pos.y
           const minimumTick = Math.min(...originals.map(point => point.tick))
           const maximumTick = Math.max(...originals.map(point => point.tick))
-          const deltaTicks = Math.max(-minimumTick, Math.min(clip.duration_ticks - maximumTick, rawDeltaTicks))
+          const deltaTicks = Math.max(-minimumTick, Math.min(Math.max(0, clip.duration_ticks - maximumTick), rawDeltaTicks))
           const keys = [...new Set(originals.map(point => point.key))]
           const valueDeltas = new Map<string, number>()
           for (const key of keys) {
@@ -1643,7 +1643,7 @@ export default function GeneralMidiEditor(props: Props) {
         const maxEnd = Math.max(...originals.map(note => note.start + note.duration))
         const minPitch = Math.min(...originals.map(note => note.pitch))
         const maxPitch = Math.max(...originals.map(note => note.pitch))
-        const clampedDeltaTicks = Math.max(-minStart, Math.min(clip.duration_ticks - maxEnd, deltaTicks))
+        const clampedDeltaTicks = Math.max(-minStart, Math.min(Math.max(0, clip.duration_ticks - maxEnd), deltaTicks))
         const pitchDelta = Math.max(MIN_PITCH - minPitch, Math.min(MAX_PITCH - maxPitch, rawPitchDelta))
         const draggedOriginal = originals.find(note => note.id === drag.noteId) || originals[0]
         const folded = foldedScalePitches()
@@ -1672,7 +1672,7 @@ export default function GeneralMidiEditor(props: Props) {
         mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
       } else if (drag.mode === 'resize' && originals.length) {
         const minDuration = Math.min(...originals.map(note => note.duration))
-        const maxRoom = Math.min(...originals.map(note => clip.duration_ticks - (note.start + note.duration)))
+        const maxRoom = Math.max(0, Math.min(...originals.map(note => clip.duration_ticks - (note.start + note.duration))))
         const clampedDelta = Math.max(-(minDuration - 1), Math.min(maxRoom, deltaTicks))
         for (const original of originals) {
           const note = mutable.notes.find(item => item.id === original.id)
