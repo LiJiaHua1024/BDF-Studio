@@ -937,7 +937,19 @@ class DiffSingerEngine:
             if pre_count > 0:
                 floor_ms = max(0.0, prev_occupied_end_ms) if prev_occupied_end_ms > -float("inf") else 0.0
                 available_gap = max(0.0, rn.start_ms - floor_ms)
-                total_pre = min(total_pre, available_gap, 90.0)
+                desired_pre = min(total_pre, 90.0)
+                if available_gap < desired_pre and per_note_spans and per_note_spans[-1][1]:
+                    prev_rn, prev_items = per_note_spans[-1]
+                    if not prev_rn.is_rest and not prev_items[-1][5]:
+                        last_sym, last_s, last_e, last_v, last_g, last_l = prev_items[-1]
+                        prev_dur = last_e - last_s
+                        max_borrow = max(0.0, min(prev_dur * 0.45, prev_dur - max(frame_ms * 2.0, 30.0)))
+                        borrow = min(desired_pre - available_gap, max_borrow)
+                        if borrow > 0.0:
+                            prev_items[-1] = (last_sym, last_s, last_e - borrow, last_v, last_g, last_l)
+                            prev_occupied_end_ms = last_e - borrow
+                            available_gap += borrow
+                total_pre = min(desired_pre, available_gap)
                 if total_pre < pre_count * frame_ms:
                     pre_in_note = True
                     pre_each = min(45.0, max(frame_ms, (dur_ms * 0.20) / pre_count))
@@ -1078,20 +1090,20 @@ class DiffSingerEngine:
         tokens = np.array([[int(dur_res.phoneme_to_id.get(seg.phoneme, dur_res.phoneme_to_id.get("SP", 0))) for seg in segments]], dtype=np.int64)
         ph_dur = [int(seg.duration_frames) for seg in segments]
 
-        vowel_ids = [
+        word_starts = [
             i
             for i in range(1, len(segments) - 1)
-            if segments[i].is_vowel and not segments[i].is_rest and segments[i].phoneme not in {"SP", "AP"}
+            if segments[i].is_vowel or segments[i].is_rest or segments[i].phoneme in {"SP", "AP"}
         ]
         if len(segments) <= 2:
             word_div_list = [1] * len(segments)
         else:
-            if not vowel_ids:
-                vowel_ids = [max(1, len(segments) - 2)]
+            if not word_starts:
+                word_starts = [max(1, len(segments) - 2)]
             tail_idx = len(segments) - 1
-            word_div_list = [vowel_ids[0]]
-            word_div_list.extend(b - a for a, b in zip(vowel_ids, vowel_ids[1:], strict=False))
-            word_div_list.append(tail_idx - vowel_ids[-1])
+            word_div_list = [word_starts[0]]
+            word_div_list.extend(b - a for a, b in zip(word_starts, word_starts[1:], strict=False))
+            word_div_list.append(tail_idx - word_starts[-1])
             word_div_list.append(1)
         word_dur_list: list[int] = []
         off = 0
