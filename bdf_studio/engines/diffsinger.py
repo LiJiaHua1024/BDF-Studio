@@ -32,7 +32,7 @@ from bdf_studio.core.diffsinger_library import (
     DiffSingerVoicebank,
 )
 from bdf_studio.core.models import Project, Track
-from bdf_studio.core.pitch import midi_to_hz, note_expression_cents, pitch_envelope_state
+from bdf_studio.core.pitch import CompiledPitchEnvelope, midi_to_hz, note_expression_cents, pitch_envelope_state
 from bdf_studio.core.platform_utils import atomic_replace, env_get, is_windows, runtime_cache_dir
 
 from .base import EngineUnavailable
@@ -1515,7 +1515,7 @@ class DiffSingerEngine:
             for n in notes
         ]
         pitch_auto = track.active_vocal_lane("pitch_cents", copy_points=False)
-        abs_pitch_drawn = any(getattr(p, "absolute_pitch", None) is not None for p in pitch_auto)
+        compiled_pitch = CompiledPitchEnvelope(pitch_auto) if pitch_auto else None
 
         for i in range(total_frames):
             abs_ms = origin_ms + i * frame_ms
@@ -1533,15 +1533,18 @@ class DiffSingerEngine:
             extra_cents = 0.0
             if active_note is not None:
                 extra_cents += note_expression_cents(active_note, abs_ms - active_start_ms, max(1.0, active_end_ms - active_start_ms))
-            if pitch_auto:
+            if compiled_pitch is not None and not compiled_pitch.empty:
                 ref_pitch = float(active_note.pitch) if active_note is not None else float(frame_midis[i])
-                auto_cents, voiced = pitch_envelope_state(pitch_auto, abs_tick, ref_pitch)
-                if control_mode == "melody" or (abs_pitch_drawn and control_mode == "auto" and active_note is not None):
-                    frame_midis[i] = ref_pitch + (auto_cents + extra_cents) / 100.0
-                elif voiced:
-                    frame_midis[i] += (auto_cents + extra_cents) / 100.0
-                else:
+                auto_cents_arr, voiced_arr = compiled_pitch.evaluate_array([abs_tick], ref_pitch)
+                auto_cents = float(auto_cents_arr[0])
+                voiced = bool(voiced_arr[0])
+                is_abs_frame = bool(compiled_pitch.is_absolute_at([abs_tick])[0])
+                if not voiced:
                     frame_midis[i] += extra_cents / 100.0
+                elif control_mode == "melody" or (is_abs_frame and control_mode == "auto" and active_note is not None):
+                    frame_midis[i] = ref_pitch + (auto_cents + extra_cents) / 100.0
+                else:
+                    frame_midis[i] += (auto_cents + extra_cents) / 100.0
             else:
                 frame_midis[i] += extra_cents / 100.0
 

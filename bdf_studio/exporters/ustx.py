@@ -8,6 +8,7 @@ import numpy as np
 import yaml
 
 from bdf_studio.core.models import Note, Project, TrackType
+from bdf_studio.core.pitch import pitch_envelope_state
 from bdf_studio.core.timing import stepped_tempo_events
 
 # OpenUtau's UI palette is name-based, not hex-based. Map OpenACE's freely colored
@@ -133,13 +134,38 @@ def _curve_vectorized(points, abbr: str, tick_scale: float) -> dict[str, object]
     return {"abbr": abbr, "xs": xs, "ys": ys}
 
 
-def _part_curves(track, tick_scale: float) -> list[dict[str, object]]:
+def _reference_pitch_at_tick(notes: list[Note], tick: float) -> float | None:
+    if not notes:
+        return None
+    for note in notes:
+        if note.start_ticks <= tick <= note.end_ticks:
+            return float(note.pitch)
+    nearest = min(notes, key=lambda n: min(abs(tick - n.start_ticks), abs(tick - n.end_ticks)))
+    return float(nearest.pitch)
+
+
+def _pitch_curve_ustx(points, notes: list[Note], tick_scale: float) -> dict[str, object]:
+    if not any(getattr(p, "absolute_pitch", None) is not None for p in points):
+        return _curve_vectorized(points, "pitd", tick_scale)
+    ordered = sorted(points, key=lambda p: p.ticks)
+    xs = [int(round(p.ticks * tick_scale)) for p in ordered]
+    ys = []
+    for p in ordered:
+        ref = _reference_pitch_at_tick(notes, float(p.ticks))
+        cents, voiced = pitch_envelope_state(ordered, float(p.ticks), ref)
+        val = cents if voiced else 0.0
+        ys.append(int(round(max(-1200.0, min(1200.0, val)))))
+    return {"abbr": "pitd", "xs": xs, "ys": ys}
+
+
+def _part_curves(track, tick_scale: float, notes: list[Note] | None = None) -> list[dict[str, object]]:
     curves: list[dict[str, object]] = []
     auto = track.active_vocal_automation(copy_points=False)
     if auto.dynamic:
         curves.append(_curve_vectorized(auto.dynamic, "dyn", tick_scale))
     if auto.pitch_cents:
-        curves.append(_curve_vectorized(auto.pitch_cents, "pitd", tick_scale))
+        resolved_notes = track.active_vocal_notes() if notes is None else notes
+        curves.append(_pitch_curve_ustx(auto.pitch_cents, resolved_notes, tick_scale))
     if auto.air:
         curves.append(_curve_vectorized(auto.air, "brec", tick_scale))
     if auto.tension:
@@ -271,7 +297,7 @@ def export_ustx(project: Project, output_path: Path) -> Path:
                 "position": 0,
                 "duration": _part_duration(project, max_end if sorted_notes else 480, tick_scale),
                 "notes": notes,
-                "curves": _part_curves(track, tick_scale),
+                "curves": _part_curves(track, tick_scale, sorted_notes),
                 "masked_curves": [],
             }
         )

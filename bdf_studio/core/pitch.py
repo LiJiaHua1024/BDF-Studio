@@ -191,16 +191,32 @@ def note_expression_cents_array(note: Note, offsets_ms: np.ndarray, duration_ms:
 class CompiledPitchEnvelope:
     """Pre-compiled pitch_cents + forward-held voicing evaluator supporting mixed absolute/relative points."""
 
-    __slots__ = ("abs_base_env", "abs_coeff_env", "empty", "has_abs", "legacy_env", "ticks_arr", "voiced_after")
+    __slots__ = (
+        "abs_base_env",
+        "abs_coeff_env",
+        "empty",
+        "first_is_abs",
+        "has_abs",
+        "is_abs_arr",
+        "last_is_abs",
+        "legacy_env",
+        "step_arr",
+        "ticks_arr",
+        "voiced_after",
+    )
 
     def __init__(self, points: Sequence | None) -> None:
         if not points:
             self.empty = True
             self.has_abs = False
+            self.first_is_abs = False
+            self.last_is_abs = False
             self.legacy_env = CompiledEnvelope([], [], [], default=0.0)
             self.abs_base_env = self.legacy_env
             self.abs_coeff_env = self.legacy_env
             self.ticks_arr = np.empty(0, dtype=np.float64)
+            self.is_abs_arr = np.empty(0, dtype=bool)
+            self.step_arr = np.empty(0, dtype=bool)
             self.voiced_after = np.empty(0, dtype=bool)
             return
 
@@ -211,9 +227,13 @@ class CompiledPitchEnvelope:
         step_list = [getattr(p, "curve", "linear") == "step" for p in ordered]
         self.legacy_env = CompiledEnvelope(tick_list, val_list, step_list, default=0.0)
         self.ticks_arr = self.legacy_env.ticks_arr
+        self.step_arr = np.asarray(step_list, dtype=bool)
 
         abs_raw = [getattr(p, "absolute_pitch", None) for p in ordered]
-        self.has_abs = any(a is not None for a in abs_raw)
+        self.is_abs_arr = np.asarray([a is not None for a in abs_raw], dtype=bool)
+        self.has_abs = bool(np.any(self.is_abs_arr))
+        self.first_is_abs = bool(self.is_abs_arr[0])
+        self.last_is_abs = bool(self.is_abs_arr[-1])
         if self.has_abs:
             base_vals = [float(a) * 100.0 if a is not None else v for a, v in zip(abs_raw, val_list, strict=False)]
             coeff_vals = [-100.0 if a is not None else 0.0 for a in abs_raw]
@@ -229,6 +249,37 @@ class CompiledPitchEnvelope:
             dtype=bool,
         )
 
+    def is_absolute_at(self, ticks: np.ndarray | Sequence[float]) -> np.ndarray:
+        arr = np.asarray(ticks, dtype=np.float64)
+        if self.empty or not self.has_abs:
+            return np.zeros(arr.shape, dtype=bool)
+        flat = arr.ravel()
+        out = np.zeros(flat.shape, dtype=bool)
+        t0 = self.ticks_arr[0]
+        t_last = self.ticks_arr[-1]
+        in_range = (flat >= t0) & (flat <= t_last)
+        if not np.any(in_range):
+            return out.reshape(arr.shape)
+        in_ticks = flat[in_range]
+        idx = np.searchsorted(self.ticks_arr, in_ticks, side="left")
+        idx = np.clip(idx, 0, len(self.ticks_arr) - 1)
+        exact = self.ticks_arr[idx] == in_ticks
+        res = np.zeros(in_ticks.shape, dtype=bool)
+        if np.any(exact):
+            # For duplicate ticks, match the last point at that tick
+            exact_right = np.searchsorted(self.ticks_arr, in_ticks[exact], side="right") - 1
+            res[exact] = self.is_abs_arr[exact_right]
+        between = ~exact
+        if np.any(between):
+            r_idx = idx[between]
+            l_idx = np.maximum(0, r_idx - 1)
+            l_abs = self.is_abs_arr[l_idx]
+            r_abs = self.is_abs_arr[r_idx]
+            is_step = self.step_arr[l_idx]
+            res[between] = np.where(is_step, l_abs, l_abs | r_abs)
+        out[in_range] = res
+        return out.reshape(arr.shape)
+
     def evaluate_array(self, ticks: np.ndarray | Sequence[float], reference_pitch: float | None = None) -> tuple[np.ndarray, np.ndarray]:
         arr = np.asarray(ticks, dtype=np.float64)
         if self.empty:
@@ -237,6 +288,10 @@ class CompiledPitchEnvelope:
             cents = self.legacy_env.values_at(arr)
         else:
             cents = self.abs_base_env.values_at(arr) + float(reference_pitch) * self.abs_coeff_env.values_at(arr)
+            if self.first_is_abs:
+                cents = np.where(arr < self.ticks_arr[0], 0.0, cents)
+            if self.last_is_abs:
+                cents = np.where(arr > self.ticks_arr[-1], 0.0, cents)
         v_idx = np.searchsorted(self.ticks_arr, arr, side="right") - 1
         voiced = np.where(v_idx < 0, True, self.voiced_after[np.maximum(0, v_idx)])
         return cents, voiced
@@ -271,10 +326,20 @@ def pitch_envelope_state(points: Sequence, tick: float, reference_pitch: float |
                 return float(absolute)
             return float(reference_pitch) + float(point.value) / 100.0
 
-        if tick <= ordered[0].ticks:
-            absolute = absolute_value(ordered[0])
-        elif tick >= ordered[-1].ticks:
-            absolute = absolute_value(ordered[-1])
+        if tick < ordered[0].ticks:
+            if getattr(ordered[0], "absolute_pitch", None) is not None:
+                cents = 0.0
+            else:
+                cents = float(ordered[0].value)
+        elif tick > ordered[-1].ticks:
+            if getattr(ordered[-1], "absolute_pitch", None) is not None:
+                cents = 0.0
+            else:
+                cents = float(ordered[-1].value)
+        elif tick == ordered[0].ticks:
+            cents = (absolute_value(ordered[0]) - float(reference_pitch)) * 100.0
+        elif tick == ordered[-1].ticks:
+            cents = (absolute_value(ordered[-1]) - float(reference_pitch)) * 100.0
         else:
             idx = bisect_left(ordered, tick, key=_ATTR_TICKS)
             left = ordered[idx - 1]
@@ -286,7 +351,7 @@ def pitch_envelope_state(points: Sequence, tick: float, reference_pitch: float |
                 ratio = (tick - left.ticks) / span
                 l_abs = absolute_value(left)
                 absolute = l_abs + (absolute_value(right) - l_abs) * ratio
-        cents = (float(absolute) - float(reference_pitch)) * 100.0
+            cents = (float(absolute) - float(reference_pitch)) * 100.0
 
     v_pos = bisect_right(ordered, tick, key=_ATTR_TICKS) - 1
     if v_pos < 0:

@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 
 from bdf_studio.core.models import Project, TrackType
+from bdf_studio.core.pitch import pitch_envelope_state
 from bdf_studio.core.timing import stepped_tempo_events
 
 
@@ -14,6 +15,28 @@ def _svp_curve(project: Project, points, mapper) -> dict:
     flattened = []
     for point in sorted(points, key=lambda item: item.ticks):
         flattened.extend([_units(project, point.ticks), round(float(mapper(point.value)), 6)])
+    return {"mode": "linear", "points": flattened}
+
+
+def _svp_pitch_curve(project: Project, points, notes) -> dict:
+    if not points:
+        return {"mode": "linear", "points": []}
+    if not any(getattr(p, "absolute_pitch", None) is not None for p in points):
+        return _svp_curve(project, points, lambda value: value)
+    ordered = sorted(points, key=lambda item: item.ticks)
+    flattened = []
+    for point in ordered:
+        ref = None
+        if notes:
+            for n in notes:
+                if n.start_ticks <= point.ticks <= n.end_ticks:
+                    ref = float(n.pitch)
+                    break
+            if ref is None:
+                nearest = min(notes, key=lambda n: min(abs(point.ticks - n.start_ticks), abs(point.ticks - n.end_ticks)))
+                ref = float(nearest.pitch)
+        cents, voiced = pitch_envelope_state(ordered, float(point.ticks), ref)
+        flattened.extend([_units(project, point.ticks), round(float(cents if voiced else 0.0), 6)])
     return {"mode": "linear", "points": flattened}
 
 
@@ -106,7 +129,7 @@ def export_svp(project: Project, output_path: Path) -> Path:
                 "name": track.name,
                 "notes": notes,
                 "parameters": {
-                    "pitchDelta": _svp_curve(project, eff_auto.pitch_cents, lambda value: value),
+                    "pitchDelta": _svp_pitch_curve(project, eff_auto.pitch_cents, active_notes),
                     "loudness": _svp_curve(project, eff_auto.dynamic, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 12.0),
                     "tension": _svp_curve(project, eff_auto.tension, _centered_unit),
                     "breathiness": _svp_curve(project, eff_auto.air, _centered_unit),

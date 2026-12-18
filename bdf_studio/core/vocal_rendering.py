@@ -228,29 +228,82 @@ def _localized_envelope_segment(points: list[EnvelopePoint], start: int, end: in
     if not points:
         return []
     ordered = sorted(points, key=lambda point: point.ticks)
+
+    def _boundary_attrs(target_tick: int) -> tuple[float | None, bool | None, str]:
+        voiced_state: bool | None = None
+        for pt in ordered:
+            if int(pt.ticks) <= target_tick:
+                if getattr(pt, "voiced", None) is not None:
+                    voiced_state = bool(pt.voiced)
+            else:
+                break
+
+        if target_tick < int(ordered[0].ticks):
+            return None, voiced_state, "step"
+        if target_tick > int(ordered[-1].ticks):
+            return None, voiced_state, "linear"
+        if target_tick == int(ordered[0].ticks):
+            return getattr(ordered[0], "absolute_pitch", None), voiced_state, ordered[0].curve
+        if target_tick == int(ordered[-1].ticks):
+            return getattr(ordered[-1], "absolute_pitch", None), voiced_state, ordered[-1].curve
+
+        for left, right in zip(ordered, ordered[1:], strict=False):
+            lt = int(left.ticks)
+            rt = int(right.ticks)
+            if lt <= target_tick <= rt:
+                l_abs = getattr(left, "absolute_pitch", None)
+                r_abs = getattr(right, "absolute_pitch", None)
+                if left.curve == "step":
+                    abs_val = r_abs if target_tick >= rt else l_abs
+                elif l_abs is not None and r_abs is not None:
+                    span = max(1e-9, float(rt - lt))
+                    ratio = float(target_tick - lt) / span
+                    abs_val = float(l_abs) + (float(r_abs) - float(l_abs)) * ratio
+                elif target_tick == lt:
+                    abs_val = l_abs
+                elif target_tick == rt:
+                    abs_val = r_abs
+                else:
+                    abs_val = None
+                return abs_val, voiced_state, left.curve
+        return None, voiced_state, "linear"
+
     localized: list[EnvelopePoint] = []
     if not any(int(point.ticks) == start for point in ordered):
-        value = envelope_value(ordered, start)
-        if start < int(ordered[0].ticks):
-            curve = "step"
-        elif start >= int(ordered[-1].ticks):
-            curve = "linear"
+        if start < int(ordered[0].ticks) and getattr(ordered[0], "absolute_pitch", None) is not None:
+            pass
         else:
-            curve = "linear"
-            for left, right in zip(ordered, ordered[1:], strict=False):
-                if int(left.ticks) <= start < int(right.ticks):
-                    curve = left.curve
-                    break
-        localized.append(EnvelopePoint(ticks=0, value=value, curve=curve))
+            value = envelope_value(ordered, start)
+            abs_val, voiced_val, curve = _boundary_attrs(start)
+            localized.append(
+                EnvelopePoint(
+                    ticks=0,
+                    value=value,
+                    curve=curve,
+                    voiced=voiced_val,
+                    absolute_pitch=abs_val,
+                )
+            )
     for point in ordered:
         if start <= int(point.ticks) < end:
             copy = point.model_copy(deep=True)
             copy.ticks = int(copy.ticks) - start
             localized.append(copy)
     # The end point itself is outside the owned shell, but it is still the right
-    # interpolation vertex for every time inside the shell. Without it a linear
-    # envelope whose endpoints surround the clip would incorrectly flatten.
-    localized.append(EnvelopePoint(ticks=max(1, end - start), value=envelope_value(ordered, end), curve="linear"))
+    # interpolation vertex for every time inside the shell. Omit the synthetic end
+    # vertex when the envelope already ended inside the clip on an absolute-pitch
+    # point so we do not linearly drag the tail back toward relative 0 cents.
+    if end <= int(ordered[-1].ticks) or getattr(ordered[-1], "absolute_pitch", None) is None:
+        end_abs, end_voiced, _ = _boundary_attrs(end)
+        localized.append(
+            EnvelopePoint(
+                ticks=max(1, end - start),
+                value=envelope_value(ordered, end),
+                curve="linear",
+                voiced=end_voiced,
+                absolute_pitch=end_abs,
+            )
+        )
     return localized
 
 

@@ -11,7 +11,7 @@ from bdf_studio.core.expression import CompiledEnvelope, _seconds_to_ticks_array
 from bdf_studio.core.instruments import ai_instrument_performance_segments
 from bdf_studio.core.midi_clips import visible_midi_notes
 from bdf_studio.core.models import Project, Track, TrackType
-from bdf_studio.core.pitch import note_expression_cents_array
+from bdf_studio.core.pitch import CompiledPitchEnvelope, note_expression_cents_array
 from bdf_studio.core.timing import stepped_tempo_events
 
 
@@ -149,9 +149,18 @@ def _note_pitchbend_events(
     all_positions_s = np.concatenate(pos_chunks)
     all_ticks_float = _seconds_to_ticks_array(project, all_positions_s)
     if pitch_points:
-        all_cents = CompiledEnvelope.from_points(pitch_points, default=0.0).values_at(all_ticks_float)
-        if expr_overlays:
-            all_cents = all_cents.copy()
+        compiled_pitch = CompiledPitchEnvelope(pitch_points)
+        if compiled_pitch.has_abs:
+            all_cents = np.zeros(cursor, dtype=np.float64)
+            for (s_i, e_i, _end_t), note in zip(slice_bounds, notes, strict=False):
+                note_cents, note_voiced = compiled_pitch.evaluate_array(all_ticks_float[s_i:e_i], float(note.pitch))
+                all_cents[s_i:e_i] = np.where(note_voiced, note_cents, 0.0)
+        else:
+            all_cents, all_voiced = compiled_pitch.evaluate_array(all_ticks_float)
+            if not bool(np.all(all_voiced)):
+                all_cents = np.where(all_voiced, all_cents, 0.0)
+            elif expr_overlays:
+                all_cents = all_cents.copy()
     else:
         all_cents = np.zeros(cursor, dtype=np.float64)
 
