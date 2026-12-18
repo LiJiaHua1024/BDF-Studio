@@ -692,6 +692,21 @@ def create_vocal_doubles(
             room_distance=source.room_distance,
         )
         double.automation = source.automation.model_copy(deep=True)
+        clip_id_map: dict[str, str] = {}
+        double.vocal_clips = []
+        for original_clip in source.vocal_clips or []:
+            copied_clip = original_clip.model_copy(deep=True)
+            new_clip_id = new_id("vocalclip")
+            clip_id_map[original_clip.id] = new_clip_id
+            copied_clip.id = new_clip_id
+            copied_clip.render_path = None
+            copied_clip.render_revision = 0
+            copied_clip.render_fingerprint = None
+            copied_clip.render_preroll_seconds = 0.0
+            if randomize_user_pitch:
+                for point in copied_clip.automation.pitch_cents:
+                    point.value = max(-600.0, min(600.0, point.value + rng.uniform(-35.0, 35.0) * dissimilarity))
+            double.vocal_clips.append(copied_clip)
         double.breaths = [breath.model_copy(deep=True) for breath in source.breaths]
         for breath in double.breaths:
             breath.id = new_id("br")
@@ -706,6 +721,8 @@ def create_vocal_doubles(
         for original in source.sorted_notes():
             note = original.model_copy(deep=True)
             note.id = new_id("note")
+            if note.clip_id and note.clip_id in clip_id_map:
+                note.clip_id = clip_id_map[note.clip_id]
             if not note.phonemes and note.lyric.strip() and note.lyric.strip() != "-":
                 ensure_note_phonemes(note, effective_note_language(note, source), project.tick_duration_seconds(original.start_ticks, original.duration_ticks) * 1000.0)
             max_shift = round(original.duration_ticks * 0.20 * dissimilarity)
@@ -766,6 +783,32 @@ def create_vocal_doubles(
                 note.start_ticks = previous_end
             previous_end = note.start_ticks + note.duration_ticks
         double.notes = copied
+        if double.vocal_clips:
+            double.vocal_clips.sort(key=lambda clip: (clip.start_ticks, clip.id))
+            members_by_clip: dict[str, list[Note]] = {}
+            for note in copied:
+                if note.clip_id:
+                    members_by_clip.setdefault(note.clip_id, []).append(note)
+            for clip in double.vocal_clips:
+                members = members_by_clip.get(clip.id)
+                if not members:
+                    continue
+                clip_start = min(int(clip.start_ticks), min(int(n.start_ticks) for n in members))
+                clip_end = max(int(clip.start_ticks) + int(clip.duration_ticks), max(int(n.start_ticks) + int(n.duration_ticks) for n in members))
+                clip.start_ticks = clip_start
+                clip.duration_ticks = max(1, clip_end - clip_start)
+            for prev_clip, next_clip in zip(double.vocal_clips, double.vocal_clips[1:], strict=False):
+                prev_end = int(prev_clip.start_ticks) + int(prev_clip.duration_ticks)
+                if prev_end > int(next_clip.start_ticks):
+                    prev_members = members_by_clip.get(prev_clip.id) or []
+                    next_members = members_by_clip.get(next_clip.id) or []
+                    min_boundary = max((int(n.start_ticks) + int(n.duration_ticks) for n in prev_members), default=int(prev_clip.start_ticks) + 1)
+                    max_boundary = min((int(n.start_ticks) for n in next_members), default=prev_end)
+                    boundary = max(min_boundary, min(int(next_clip.start_ticks), max_boundary))
+                    prev_clip.duration_ticks = max(1, boundary - int(prev_clip.start_ticks))
+                    next_end = max(boundary + 1, int(next_clip.start_ticks) + int(next_clip.duration_ticks))
+                    next_clip.start_ticks = boundary
+                    next_clip.duration_ticks = max(1, next_end - boundary)
         created.append(double)
 
     for offset, double in enumerate(created, start=1):

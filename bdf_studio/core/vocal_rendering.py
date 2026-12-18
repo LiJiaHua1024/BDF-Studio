@@ -374,9 +374,11 @@ def build_vocal_clip_render_input(project: Project, track: Track, clip: VocalCli
             raise ClipLocalRenderUnsupported(
                 "legacy track-level Vocal Control has duplicate same-tick points; whole-track rendering is required"
             )
+        clip_ticks = {int(point.ticks) for point in clip_points}
+        filtered_legacy = [point for point in legacy_points if int(point.ticks) not in clip_ticks]
         combined_points = [
             point.model_copy(deep=True)
-            for point in [*legacy_points, *clip_points]
+            for point in [*filtered_legacy, *clip_points]
         ]
         localized = _localized_envelope_segment(combined_points, start, end)
         if tempo_tick_scale != 1:

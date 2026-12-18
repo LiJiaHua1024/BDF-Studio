@@ -478,13 +478,17 @@ def move_vocal_note_range(project: Project, track_id: str, start_ticks: int, end
     moving = [note for note in split_notes if int(note.start_ticks) < end and int(note.start_ticks) + int(note.duration_ticks) > start]
     if not moving:
         return {"vocal_notes_moved": 0, "delta_ticks": 0}
-    allowed_delta = max(int(delta_ticks), -min(int(note.start_ticks) for note in moving))
     moving_ids = {note.id for note in moving}
     split_clips = _split_vocal_clip_objects_at_range(track, start, end)
-    moving_clip_ids = {
-        clip.id for clip in split_clips
+    moving_clips = [
+        clip for clip in split_clips
         if int(clip.start_ticks) < end and int(clip.start_ticks) + int(clip.duration_ticks) > start
-    }
+    ]
+    moving_clip_ids = {clip.id for clip in moving_clips}
+    earliest_start = min(
+        [*(int(note.start_ticks) for note in moving), *(int(clip.start_ticks) for clip in moving_clips)]
+    )
+    allowed_delta = max(int(delta_ticks), -earliest_start)
     candidate: list[Note] = []
     for note in split_notes:
         item = note.model_copy(deep=True)
@@ -520,7 +524,13 @@ def _vocal_move_floor(project: Project, track_id: str, start_ticks: int, end_tic
     track = _vocal_track(project, track_id)
     split_notes = _split_vocal_notes_at_range(project, track, start_ticks, end_ticks)
     moving = [note for note in split_notes if int(note.start_ticks) < end_ticks and int(note.start_ticks) + int(note.duration_ticks) > start_ticks]
-    return min((int(note.start_ticks) for note in moving), default=int(start_ticks))
+    split_clips = _split_vocal_clip_objects_at_range(track, start_ticks, end_ticks)
+    moving_clips = [
+        clip for clip in split_clips
+        if int(clip.start_ticks) < end_ticks and int(clip.start_ticks) + int(clip.duration_ticks) > start_ticks
+    ]
+    starts = [*(int(note.start_ticks) for note in moving), *(int(clip.start_ticks) for clip in moving_clips)]
+    return min(starts, default=int(start_ticks))
 
 
 def move_vocal_note_ranges(project: Project, track_ids: list[str], start_ticks: int, end_ticks: int, delta_ticks: int, track_delta: int = 0) -> dict:
