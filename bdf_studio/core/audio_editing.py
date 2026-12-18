@@ -286,8 +286,9 @@ def _warp_map_time(relative_seconds: float, markers: list[WarpMarker]) -> float:
 
 
 def _render_piecewise_warp(segment: np.ndarray, sample_rate: int, markers: list[WarpMarker], transients: str = "crisp") -> np.ndarray:
-    pieces: list[np.ndarray] = []
+    piece_records: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
     channels = segment.shape[1]
+    half_xfade = max(1, int(round(0.004 * sample_rate)))
     for left, right in zip(markers, markers[1:], strict=False):
         source_len = right.source_seconds - left.source_seconds
         target_len = right.target_seconds - left.target_seconds
@@ -308,11 +309,29 @@ def _render_piecewise_warp(segment: np.ndarray, sample_rate: int, markers: list[
             piece = np.zeros((max(2, int(0.01 * sample_rate)), channels), dtype=np.float32)
         processed = _rubberband(piece, sample_rate, tempo=tempo, transients=transients)
         trim = min(len(processed), int(round((left_pad / tempo) * sample_rate)))
-        main = processed[trim:trim + expected]
-        pieces.append(_fit_length(main, expected))
-    if not pieces:
+        main = _fit_length(processed[trim:trim + expected], expected)
+        pre_tail = processed[max(0, trim - half_xfade):trim]
+        post_tail = processed[trim + expected:trim + expected + half_xfade]
+        piece_records.append((main, pre_tail, post_tail))
+    if not piece_records:
         return np.asarray(segment, dtype=np.float32)
-    output = np.concatenate(pieces, axis=0)
+    output = np.concatenate([main for main, _, _ in piece_records], axis=0)
+    seam = 0
+    for idx in range(len(piece_records) - 1):
+        prev_main, _, prev_post = piece_records[idx]
+        curr_main, curr_pre, _ = piece_records[idx + 1]
+        seam += len(prev_main)
+        pre_n = min(half_xfade, len(prev_main), len(curr_pre))
+        post_n = min(half_xfade, len(curr_main), len(prev_post))
+        total = pre_n + post_n
+        if total >= 2:
+            weights = (0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, total, dtype=np.float32))))[:, None]
+            if pre_n > 0:
+                w_pre = weights[:pre_n]
+                output[seam - pre_n:seam] = prev_main[-pre_n:] * (1.0 - w_pre) + curr_pre[-pre_n:] * w_pre
+            if post_n > 0:
+                w_post = weights[pre_n:]
+                output[seam:seam + post_n] = prev_post[:post_n] * (1.0 - w_post) + curr_main[:post_n] * w_post
     # Per-segment sample rounding may otherwise drift the fixed boundary by a few
     # samples; pin the complete proxy to the exact endpoint target duration.
     return np.asarray(_fit_length(output, max(1, int(round(markers[-1].target_seconds * sample_rate)))), dtype=np.float32)
@@ -487,8 +506,18 @@ def update_clip_warp_markers(
 
 def _unwarped_timing_reference(project: Project, clip: AudioClip) -> tuple[dict, float, float]:
     snapshot = dict(clip.warp_source or _warp_snapshot(project, clip))
-    source_offset = project.seconds_between_ticks(clip.start_ticks - int(snapshot.get("offset_ticks") or 0), clip.start_ticks)
-    visible_seconds = project.tick_duration_seconds(clip.start_ticks, int(snapshot.get("duration_ticks") or _clip_duration(project, clip)))
+    offset_ticks = int(snapshot.get("offset_ticks") or 0)
+    duration_ticks = int(snapshot.get("duration_ticks") or _clip_duration(project, clip))
+    source_offset = float(
+        snapshot["source_offset_seconds"]
+        if snapshot.get("source_offset_seconds") is not None
+        else project.seconds_between_ticks(clip.start_ticks - offset_ticks, clip.start_ticks)
+    )
+    visible_seconds = float(
+        snapshot["visible_seconds"]
+        if snapshot.get("visible_seconds") is not None
+        else project.tick_duration_seconds(clip.start_ticks, duration_ticks)
+    )
     return snapshot, source_offset, visible_seconds
 
 
@@ -611,7 +640,7 @@ def project_sync_warp_markers(project: Project, clip: AudioClip) -> list[WarpMar
     downbeats = list(snapshot.get("downbeat_times") or [])
     if not downbeats:
         raise ValueError("sync to project requires analyzed downbeats; run Analyze BPM first")
-    clip_start_seconds = project.ticks_to_seconds(clip.start_ticks)
+    clip_start_seconds = project.ticks_to_seconds(warp_graph_origin_ticks(clip))
     interior: list[WarpMarker] = []
     edge = 0.021
     for downbeat in sorted(float(item) for item in downbeats):
