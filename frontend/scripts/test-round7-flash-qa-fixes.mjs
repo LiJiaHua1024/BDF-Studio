@@ -97,3 +97,12 @@ test('TransportBar portals LatencyCalibrationWizard to document.body and .error-
   assert.ok(bannerMatch, 'expected .error-banner.global z-index rule')
   assert.ok(Number(bannerMatch[1]) >= 120, `expected .error-banner.global z-index >= 120, got ${bannerMatch[1]}`)
 })
+
+test('App undo/redo use synchronous pastRef/futureRef and ArrangementView skips mid-drag range-move autosave', () => {
+  const app = readFileSync(join(frontendDir, 'src/App.tsx'), 'utf-8')
+  const arr = readFileSync(join(frontendDir, 'src/components/ArrangementView.tsx'), 'utf-8')
+
+  assert.match(app, /const currentPast = pastRef\.current/)
+  assert.match(app, /const currentFuture = futureRef\.current/)
+  assert.match(arr, /drag\.kind === 'range-move' \|\| drag\.kind === 'stretch-right'/)
+})

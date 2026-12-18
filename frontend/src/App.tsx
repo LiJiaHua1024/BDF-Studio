@@ -1438,8 +1438,20 @@ export default function App() {
     setAddLayerAuditionState(value)
   }, [])
   const [projectList, setProjectList] = useState<{ id: string; title: string; bpm?: number | null; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[]; corrupt?: boolean; openable?: boolean; file_name?: string; error?: string }[]>([])
-  const [past, setPast] = useState<Project[]>([])
-  const [future, setFuture] = useState<Project[]>([])
+  const [past, setPastState] = useState<Project[]>([])
+  const [future, setFutureState] = useState<Project[]>([])
+  const pastRef = useRef<Project[]>([])
+  const futureRef = useRef<Project[]>([])
+  const setPast = useCallback((updater: Project[] | ((items: Project[]) => Project[])) => {
+    const next = typeof updater === 'function' ? updater(pastRef.current) : updater
+    pastRef.current = next
+    setPastState(next)
+  }, [])
+  const setFuture = useCallback((updater: Project[] | ((items: Project[]) => Project[])) => {
+    const next = typeof updater === 'function' ? updater(futureRef.current) : updater
+    futureRef.current = next
+    setFutureState(next)
+  }, [])
   const [error, setError] = useState('')
   const [saveState, setSaveState] = useState<'saved'|'saving'|'error'>('saved')
   const [saveError, setSaveError] = useState('')
@@ -2550,8 +2562,9 @@ export default function App() {
 
   const undo = useCallback(() => {
     const current = projectRef.current
-    if (!current || !past.length) return
-    const previous = past[past.length - 1]
+    const currentPast = pastRef.current
+    if (!current || !currentPast.length) return
+    const previous = currentPast[currentPast.length - 1]
     setPast(items => items.slice(0, -1))
     setFuture(items => [...items, clone(current)])
     const versioned = clone(previous)
@@ -2563,12 +2576,13 @@ export default function App() {
     reconcileMidiSelection(versioned)
     reconcileVocalSelection(versioned)
     void saveProjectNow(versioned)
-  }, [past, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature, reconcileMidiSelection, reconcileVocalSelection])
+  }, [setPast, setFuture, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature, reconcileMidiSelection, reconcileVocalSelection])
 
   const redo = useCallback(() => {
     const current = projectRef.current
-    if (!current || !future.length) return
-    const next = future[future.length - 1]
+    const currentFuture = futureRef.current
+    if (!current || !currentFuture.length) return
+    const next = currentFuture[currentFuture.length - 1]
     setFuture(items => items.slice(0, -1))
     setPast(items => [...items, clone(current)])
     const versioned = clone(next)
@@ -2580,7 +2594,7 @@ export default function App() {
     reconcileMidiSelection(versioned)
     reconcileVocalSelection(versioned)
     void saveProjectNow(versioned)
-  }, [future, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature, reconcileMidiSelection, reconcileVocalSelection])
+  }, [setPast, setFuture, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature, reconcileMidiSelection, reconcileVocalSelection])
 
 
   const changeSourceAudio = useCallback((path: string, clipId?: string) => {

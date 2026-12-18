@@ -2961,7 +2961,7 @@ export default function ArrangementView(props: Props) {
           if (original !== undefined) note.start_ticks = original + allowedDelta
         }
       }
-    }, true, drag.kind === 'stretch-right' || drag.kind === 'vocal-resize-left' || drag.kind === 'vocal-resize-right')
+    }, true, drag.kind === 'range-move' || drag.kind === 'stretch-right' || drag.kind === 'vocal-resize-left' || drag.kind === 'vocal-resize-right')
   }
 
   arrangementDragUpdateRef.current = (clientX, clientY) => {
