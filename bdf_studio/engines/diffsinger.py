@@ -18,7 +18,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -873,8 +873,11 @@ class DiffSingerEngine:
             note_timelines.append((rn.start_ms, rn.end_ms, rn.midi, rn.is_rest or rn.is_extension, rn.note_id))
             if rn.is_extension and merged_notes:
                 prev = merged_notes[-1]
-                prev.end_ms = max(prev.end_ms, rn.end_ms)
-                prev.manual_durations_ms = None
+                merged_notes[-1] = replace(
+                    prev,
+                    end_ms=max(prev.end_ms, rn.end_ms),
+                    manual_durations_ms=None,
+                )
             else:
                 merged_notes.append(rn)
 
