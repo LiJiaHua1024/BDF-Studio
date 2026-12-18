@@ -94,6 +94,10 @@ export default function AddLayerPanel(props: Props) {
     setCommittingJobId(job.id)
     setFormError('')
     try {
+      if (props.onFlushSave && !(await props.onFlushSave())) {
+        setFormError(t('Please save the project before committing changes.'))
+        return
+      }
       await api.commitAddLayerCandidate(props.project.id, job.id)
     } catch (error) {
       setFormError(responseErrorMessage(error))

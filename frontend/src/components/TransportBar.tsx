@@ -93,6 +93,8 @@ interface Props {
   onRecordingMode?(trackId: string, mode: 'audio' | 'midi'): void
   recordingTrackId?: string
   recordingTrackType?: string
+  recordingTrackName?: string
+  recordingTrackFrozen?: boolean
   recordingInputDeviceId?: string
   recordingInputChannel?: number
   onAudioInputRefresh?(): void
@@ -105,7 +107,7 @@ interface Props {
   onMidiClockEnabledChange?(enabled: boolean): void
   onMidiClockInputChange?(inputId: string): void
   midiRecording?: boolean
-  onMidiRecordToggle?(trackIdOverride?: string, punchRange?: { startTicks: number; endTicks: number }): void
+  onMidiRecordToggle?(trackIdOverride?: string, punchRange?: { startTicks: number; endTicks: number }): boolean | void
   virtualKeyboardActive?: boolean
   virtualKeyboardOctave?: number
   virtualKeyboardVelocity?: number
@@ -542,6 +544,10 @@ export default function TransportBar(props: Props) {
 
   async function startRecording(targetTrackIdOverride?: string) {
     setRecordError('')
+    if (propsRef.current.recordingTrackFrozen) {
+      setRecordError(t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: propsRef.current.recordingTrackName || '' }))
+      return
+    }
     const activePunchRange = autoPunchEnabled ? propsRef.current.loopRange : null
     if (autoPunchEnabled && (!activePunchRange || activePunchRange.end <= activePunchRange.start)) {
       setRecordError(t('Automatic punch recording requires a valid loop range'))
@@ -784,6 +790,11 @@ export default function TransportBar(props: Props) {
 
   async function startMidiRecording(trackIdOverride?: string) {
     setRecordError('')
+    if (propsRef.current.recordingTrackFrozen) {
+      setRecordError(t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: propsRef.current.recordingTrackName || '' }))
+      propsRef.current.onMidiRecordToggle?.(trackIdOverride)
+      return
+    }
     const captureProjectId = propsRef.current.project.id
     recordingDiscardedRef.current = false
     const activePunchRange = autoPunchEnabled ? propsRef.current.loopRange : null
@@ -816,7 +827,8 @@ export default function TransportBar(props: Props) {
       }
       setPreCounting(false)
       setCountInBeat('')
-      propsRef.current.onMidiRecordToggle?.(trackIdOverride, livePunchRange ? { startTicks: effectivePunchStartTicks, endTicks: punchOutTicks } : undefined)
+      const punch = livePunchRange ? { startTicks: effectivePunchStartTicks, endTicks: punchOutTicks } : undefined
+      if (propsRef.current.onMidiRecordToggle?.(trackIdOverride, punch) === false) return
       if (!propsRef.current.playing) {
         recordingStartedPlaybackRef.current = true
         propsRef.current.onPlayToggle(true)
@@ -859,6 +871,14 @@ export default function TransportBar(props: Props) {
     }
     if (recording || preCounting || props.midiRecording) {
       stopRecordingAndPlayback()
+      return
+    }
+    if (props.recordingTrackFrozen) {
+      if (props.recordingTrackType === 'vocal' || props.recordingTrackType === 'midi' || props.recordingTrackType === 'ai_instrument') {
+        void startMidiRecording()
+      } else {
+        void startRecording()
+      }
       return
     }
     if (props.recordingTrackEmpty && props.armedTrackId && props.recordingTrackType !== 'midi' && props.recordingTrackType !== 'ai_instrument') {

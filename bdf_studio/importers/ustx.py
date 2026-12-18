@@ -21,6 +21,7 @@ from bdf_studio.core.models import (
     Vibrato,
 )
 from bdf_studio.core.phonemes import build_timed_phonemes_from_symbols
+from bdf_studio.importers import trim_overlapping_monophonic_notes
 
 _OPENUTAU_COLOR_HEX = {
     "Pink": "#F06292", "Red": "#EF5350", "Orange": "#FF8A65", "Yellow": "#FBC02D",
@@ -346,7 +347,7 @@ def import_ustx(
             track.automation.energy.extend(curves["energy"])
             track.automation.falsetto.extend(curves["falsetto"])
             track.automation.gender.extend(curves["gender"])
-        track.notes.sort(key=lambda note: (note.start_ticks, note.pitch))
+        track.notes = trim_overlapping_monophonic_notes(track.notes)
         track.automation.dynamic.sort(key=lambda point: point.ticks)
         track.automation.pitch_cents.sort(key=lambda point: point.ticks)
         track.automation.air.sort(key=lambda point: point.ticks)

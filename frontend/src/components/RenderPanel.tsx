@@ -1345,6 +1345,7 @@ function RenderPanel(props: Props) {
   async function placeMedia(item: MediaFile) {
     setError('')
     try {
+      await flushOrSaveProject(props.project, t('Please save the project before saving or inserting samples.'))
       await api.placeMediaClip(props.project.id, item.file_name, props.playheadTicks, props.track?.type !== 'vocal' ? props.track?.id : undefined)
     } catch (e: any) { setError(readableError(e)) }
   }
@@ -1559,6 +1560,7 @@ function RenderPanel(props: Props) {
   async function importClipFile(file: File | DesktopLocalFile) {
     setError('')
     try {
+      await flushOrSaveProject(props.project, t('Please save the project before importing.'))
       const targetTrackId = props.track && props.track.type !== 'vocal' ? props.track.id : undefined
       const imported = isDesktopLocalImport(file)
         ? await api.importDesktopAudioClip({ project_id: props.project.id, path: file.path, start_ticks: props.playheadTicks, track_id: targetTrackId }, desktopSessionToken())
@@ -2989,6 +2991,7 @@ function RenderPanel(props: Props) {
           selectionStartTicks={layerTimeSelection ? soundPositionTicks : null}
           selectedAudioTrackId={props.track && (props.track.type === 'audio' || props.track.type === 'accompaniment') ? props.track.id : undefined}
           refreshToken={soundPoolRefresh + (props.soundPoolSyncVersion || 0)}
+          onFlushSave={props.onFlushSave}
         />
         <div className="add-layer-panel speech-generator-panel">
           <div className="inspire-me-title">{t('Speech Generator')} <span>{t('bounded local Piper neural TTS')}</span></div>

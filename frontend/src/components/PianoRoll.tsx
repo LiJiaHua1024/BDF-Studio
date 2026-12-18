@@ -551,6 +551,14 @@ export default function PianoRoll(props: Props) {
   function minTopPitchFor(rowHeight: number) {
     return Math.min(MAX_PITCH, MIN_PITCH + visiblePitchRowsFor(rowHeight) - 1)
   }
+  function withClampedRowHeight(current: { topPitch: number; rowHeight: number }, nextRowHeight: number) {
+    const rowHeight = Math.max(8, Math.min(28, nextRowHeight))
+    const folded = foldedScalePitches()
+    return {
+      rowHeight,
+      topPitch: folded ? current.topPitch : Math.max(minTopPitchFor(rowHeight), Math.min(MAX_PITCH, current.topPitch)),
+    }
+  }
   const editorTrack = useMemo(() => {
     if (!props.track || !props.clipId) return props.track
     const clip = (props.track.vocal_clips || []).find(item => item.id === props.clipId)
@@ -711,7 +719,7 @@ export default function PianoRoll(props: Props) {
   }, [view, scaleFoldActive, foldedPitches])
   const pitchForY = useCallback((y: number) => {
     const folded = foldedScalePitches()
-    if (!folded) return view.topPitch - Math.floor((y - RULER_HEIGHT) / view.rowHeight)
+    if (!folded) return Math.max(MIN_PITCH, Math.min(MAX_PITCH, view.topPitch - Math.floor((y - RULER_HEIGHT) / view.rowHeight)))
     const row = Math.floor((y - RULER_HEIGHT) / view.rowHeight)
     const index = Math.max(0, Math.min(folded.length - 1, foldedAnchorIndex(folded) + row))
     return folded[index]
@@ -3189,15 +3197,18 @@ export default function PianoRoll(props: Props) {
     }
     const noteId = editing.note.id
     let nextNote: Note | null = null
-    const ordered = props.track ? [...editorNotes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch) : []
-    const startIndex = ordered.findIndex(note => note.id === noteId)
+    const folded = foldedScalePitches()
+    const visibleOrdered = props.track
+      ? [...editorNotes].filter(note => !folded || folded.includes(note.pitch)).sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+      : []
+    const startIndex = visibleOrdered.findIndex(note => note.id === noteId)
     if (advance && props.track && startIndex >= 0) {
-      nextNote = ordered[startIndex + advance] || null
+      nextNote = visibleOrdered[startIndex + advance] || null
     }
     const currentLyric = editorNotes.find(note => note.id === noteId)?.lyric ?? ''
-    const tokens = props.track ? batchLyricTokens(value, props.track.language) : []
+    const tokens = props.track ? batchLyricTokens(value, editing.note.language || props.track.language) : []
     const changed = tokens.length > 1
-      ? tokens.slice(0, Math.max(0, ordered.length - startIndex)).some((token, index) => ordered[startIndex + index]?.lyric !== token)
+      ? tokens.slice(0, Math.max(0, visibleOrdered.length - startIndex)).some((token, index) => visibleOrdered[startIndex + index]?.lyric !== token)
       : value !== currentLyric
     let nextNoteValue = nextNote ? nextNote.lyric : ''
     if (changed && props.track) {
@@ -3205,7 +3216,7 @@ export default function PianoRoll(props: Props) {
       props.beginTransaction()
       mutateTrack(track => {
         const scoped = writeClipId ? track.notes.filter(item => item.clip_id === writeClipId) : track.notes
-        const mutableOrdered = [...scoped].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+        const mutableOrdered = [...scoped].filter(item => !folded || folded.includes(item.pitch)).sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
         const mutableStart = mutableOrdered.findIndex(note => note.id === noteId)
         if (mutableStart < 0) return
         if (tokens.length > 1) {
@@ -3233,7 +3244,11 @@ export default function PianoRoll(props: Props) {
     setLyricEditError('')
     if (nextNote) {
       const rect = noteRect(nextNote)
-      setEditing({ note: nextNote, x: rect.x + rect.w / 2, y: rect.y + rect.h / 2, value: nextNoteValue })
+      if (Number.isFinite(rect.y)) {
+        setEditing({ note: nextNote, x: rect.x + rect.w / 2, y: rect.y + rect.h / 2, value: nextNoteValue })
+      } else {
+        setEditing(null)
+      }
     } else {
       setEditing(null)
     }
@@ -3429,8 +3444,6 @@ export default function PianoRoll(props: Props) {
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
     const reqSeq = ++mutationSeqRef.current
-    asyncTxSeqRef.current = reqSeq
-    asyncTxProjectIdRef.current = reqProjectId
     const isStillCurrent = () =>
       mutationSeqRef.current === reqSeq
       && activeTargetRef.current.projectId === reqProjectId
@@ -3607,7 +3620,7 @@ export default function PianoRoll(props: Props) {
       props.onTimelineChange(zoomTimelineAt(current, event.clientX - rect.left, KEY_WIDTH, factor, ppq))
     } else if (event.altKey) {
       const factor = event.deltaY > 0 ? 0.9 : 1.1
-      setView(v => ({ ...v, rowHeight: Math.max(8, Math.min(28, v.rowHeight * factor)) }))
+      setView(v => withClampedRowHeight(v, v.rowHeight * factor))
     } else if (event.shiftKey) {
       const folded = foldedScalePitches()
       if (folded) {
@@ -3744,8 +3757,6 @@ export default function PianoRoll(props: Props) {
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
     const reqSeq = ++mutationSeqRef.current
-    asyncTxSeqRef.current = reqSeq
-    asyncTxProjectIdRef.current = reqProjectId
     const isStillCurrent = () =>
       mutationSeqRef.current === reqSeq
       && activeTargetRef.current.projectId === reqProjectId
@@ -3777,8 +3788,6 @@ export default function PianoRoll(props: Props) {
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
     const reqSeq = ++mutationSeqRef.current
-    asyncTxSeqRef.current = reqSeq
-    asyncTxProjectIdRef.current = reqProjectId
     const isStillCurrent = () =>
       mutationSeqRef.current === reqSeq
       && activeTargetRef.current.projectId === reqProjectId
@@ -3805,8 +3814,6 @@ export default function PianoRoll(props: Props) {
     const reqProjectId = props.project.id
     const reqTrackId = props.track.id
     const reqSeq = ++mutationSeqRef.current
-    asyncTxSeqRef.current = reqSeq
-    asyncTxProjectIdRef.current = reqProjectId
     const isStillCurrent = () =>
       mutationSeqRef.current === reqSeq
       && activeTargetRef.current.projectId === reqProjectId
@@ -4302,7 +4309,7 @@ export default function PianoRoll(props: Props) {
                 </div>
                 <div className="v2-actions-sliders">
                   <label><span>{t('Zoom')}</span><DawSlider min={32} max={360} step={1} value={props.timeline.pxPerBeat} showValue={false} onChange={value => props.onTimelineChange({ ...props.timeline, pxPerBeat: value })} /></label>
-                  <label><span>{t('Row')}</span><DawSlider min={8} max={28} step={1} value={view.rowHeight} showValue={false} onChange={value => setView(v => ({ ...v, rowHeight: value }))} /></label>
+                  <label><span>{t('Row')}</span><DawSlider min={8} max={28} step={1} value={view.rowHeight} showValue={false} onChange={value => setView(v => withClampedRowHeight(v, value))} /></label>
                   {props.track?.type === 'vocal' && (
                     <DawCheckbox
                       checked={autoFillLyric}

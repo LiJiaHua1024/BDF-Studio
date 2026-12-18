@@ -5731,8 +5731,8 @@ export default function ArrangementView(props: Props) {
             }
           }
         }
-        const liveBeatTimes = (clip.beat_times || []).map(remapPreviewTime)
-        const liveDownbeatTimes = (clip.downbeat_times || []).map(remapPreviewTime)
+        const liveBeatTimes = (clip.beat_times || []).map(time => warpTargetToEditorTime(clip, remapPreviewTime(time)))
+        const liveDownbeatTimes = (clip.downbeat_times || []).map(time => warpTargetToEditorTime(clip, remapPreviewTime(time)))
         const suggestedWarpBeats = clip.warp_active ? unwarpedBeatSourceTimes(clip, warpInputLength)
           .filter(source => !activeWarpMarkers.some(item => Math.abs(item.source_seconds - source) < 0.025))
           .map(source => ({

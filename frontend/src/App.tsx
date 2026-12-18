@@ -3427,6 +3427,7 @@ export default function App() {
       return
     }
     const sourceTrack = current.tracks.find(track => track.id === session.trackId)
+    const targetTrackFrozen = Boolean(sourceTrack?.frozen)
     const overlappedExistingNotes = notes.some(note => sourceTrack?.notes.some(existing =>
       note.start_ticks < existing.start_ticks + existing.duration_ticks && note.start_ticks + note.duration_ticks > existing.start_ticks
     ))
@@ -3501,7 +3502,7 @@ export default function App() {
       setError(overlappedExistingNotes
         ? tr('Recorded MIDI overlapped existing notes, so the take was preserved on a new vocal track')
         : tr('Recorded MIDI crossed an existing vocal clip boundary, so the take was preserved on a new vocal track'))
-    } else setError('')
+    } else if (!targetTrackFrozen) setError('')
   }
 
   function toggleMidiRecording(trackIdOverride?: string, punchRange?: { startTicks: number; endTicks: number }) {
@@ -3514,7 +3515,11 @@ export default function App() {
       : recordingArmTrack
     if (!isMidiCapableTrack(targetTrack)) {
       setError(tr('Select a vocal, AI instrument, or instrument MIDI track to record MIDI'))
-      return
+      return false
+    }
+    if (targetTrack.frozen) {
+      setError(tr('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: targetTrack.name }))
+      return false
     }
     midiSessionRef.current = {
       trackId: targetTrack.id,
@@ -3528,6 +3533,7 @@ export default function App() {
     }
     setMidiRecording(true)
     setError('')
+    return true
   }
 
   const createVocalDoubles = useCallback(async (trackId: string, options: { count: number; similarity: number; randomize_user_pitch: boolean }) => {
@@ -5818,6 +5824,8 @@ export default function App() {
         onRecordingMode={prepareRecordingMode}
         recordingTrackId={isAudioInputTrack(recordingArmTrack) ? recordingArmTrack?.id : undefined}
         recordingTrackType={recordingArmTrack?.type}
+        recordingTrackName={recordingArmTrack?.name}
+        recordingTrackFrozen={Boolean(recordingArmTrack?.frozen)}
         recordingInputDeviceId={isAudioInputTrack(recordingArmTrack) ? audioInputForTrack(recordingArmTrack?.id) : ''}
         recordingInputChannel={isAudioInputTrack(recordingArmTrack) ? audioInputChannelForTrack(recordingArmTrack?.id) : 0}
         onAudioInputRefresh={() => void refreshAudioInputDevices()}
@@ -6425,6 +6433,7 @@ export default function App() {
           loopRange={loopRange}
           jobs={jobs}
           onJobCreated={handleJobCreated}
+          onFlushSave={flushPendingSave}
           updateProject={updateProject}
           onClose={() => setVideoMonitorOpen(false)}
           onPopOut={() => void handlePopOutWindow('video')}

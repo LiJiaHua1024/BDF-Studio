@@ -648,7 +648,13 @@ def cmd_duplicate_project(args) -> None:
     duplicate.title = args.title or f"{source.title} Copy"
     duplicate.metadata = dict(source.metadata or {})
     duplicate.metadata["pinned"] = False
-    save_and_notify(store, duplicate)
+    templates = template_library()
+    duplicate = templates.detach_instance_assets(duplicate)
+    try:
+        save_and_notify(store, duplicate)
+    except Exception:
+        templates.cleanup_instance_assets(duplicate.id, store=store)
+        raise
     emit(duplicate.model_dump(mode="json"))
 
 

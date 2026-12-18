@@ -20,6 +20,7 @@ from bdf_studio.core.models import (
 )
 from bdf_studio.core.phonemes import _is_vowel, build_timed_phonemes_from_symbols
 from bdf_studio.exporters.svp import UNITS_PER_TICK_AT_PPQ480
+from bdf_studio.importers import trim_overlapping_monophonic_notes
 
 
 def _svp_error(label: str) -> RuntimeError:
@@ -320,7 +321,7 @@ def import_svp(path: Path, title: str | None = None) -> Project:
             solo=bool(mixer.get("solo", False)),
             volume=vol,
             pan=pan,
-            notes=sorted(notes, key=lambda n: (n.start_ticks, n.pitch)),
+            notes=[] if is_inst else trim_overlapping_monophonic_notes(notes),
         )
         track.automation.pitch_cents = sorted(pitch_auto, key=lambda p: p.ticks)
         track.automation.dynamic = sorted(dyn_auto, key=lambda p: p.ticks)

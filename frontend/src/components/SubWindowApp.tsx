@@ -298,6 +298,8 @@ export default function SubWindowApp(props: Props) {
     localDirtySeqRef.current = 0
     syncedDirtySeqRef.current = 0
     setCrossWindowConflict(null)
+    setPastMutations([])
+    setFutureMutations([])
   }, [])
 
   const hasLocalDirtyChanges = useCallback(() => {
@@ -368,12 +370,13 @@ export default function SubWindowApp(props: Props) {
     const list = await api.listProjects()
     if (!isCurrentLoad()) return
     const remembered = window.localStorage.getItem('openace_current_project_id')
-    const rememberedValid = remembered && list.some(item => item.id === remembered) ? remembered : null
-    const preferredValid = preferredId && list.some(item => item.id === preferredId) ? preferredId : null
+    const openableProjects = list.filter(item => !item.corrupt && item.openable !== false)
+    const rememberedValid = remembered && openableProjects.some(item => item.id === remembered) ? remembered : null
+    const preferredValid = preferredId && openableProjects.some(item => item.id === preferredId) ? preferredId : null
     const desktopRestoration = parseSubWindowParams(window.location.search).isDesktop
     const targetId =
       (desktopRestoration ? rememberedValid || preferredValid : preferredValid || rememberedValid) ||
-      list[0]?.id
+      openableProjects[0]?.id
     if (targetId) {
       const loaded = await api.getProject(targetId)
       if (!isCurrentLoad()) return
@@ -389,8 +392,6 @@ export default function SubWindowApp(props: Props) {
       setSelectedTrackId(current =>
         current && loaded.tracks.some(track => track.id === current) ? current : loaded.tracks[0]?.id,
       )
-      setPastMutations([])
-      setFutureMutations([])
       lastUndoableEditRef.current = { key: '', time: 0 }
       return
     }
@@ -406,8 +407,6 @@ export default function SubWindowApp(props: Props) {
     reportDesktopProject(created.id)
     syncChannelRef.current?.post({ type: 'sync_request', projectId: created.id })
     setSelectedTrackId(created.tracks[0]?.id)
-    setPastMutations([])
-    setFutureMutations([])
     lastUndoableEditRef.current = { key: '', time: 0 }
   }, [markCleanServerSnapshot, reportDesktopProject, setProjectRef])
 
@@ -565,7 +564,7 @@ export default function SubWindowApp(props: Props) {
     return () => window.clearInterval(timer)
   }, [hasActiveJobs])
 
-  const persistProjectRef = useRef<(next: Project) => void>(() => {})
+  const persistProjectRef = useRef<(next: Project, immediate?: boolean) => void>(() => {})
 
   const reconcileIncomingProject = useCallback((incoming: Project) => {
     const current = projectRef.current
@@ -595,6 +594,8 @@ export default function SubWindowApp(props: Props) {
       const { merged, conflicts } = mergeCrossWindowProjects(base, current, incoming)
       if (conflicts.length === 0) {
         recordServerSnapshot(incoming)
+        setPastMutations([])
+        setFutureMutations([])
         merged.updated_at = Math.max(Number(current.updated_at || 0), remoteUpdated, Date.now() / 1000)
         setCrossWindowConflict(null)
         setProjectRef(merged)
@@ -617,12 +618,14 @@ export default function SubWindowApp(props: Props) {
 
   reconcileIncomingProjectRef.current = reconcileIncomingProject
 
-  const persistProject = useCallback((next: Project) => {
+  const persistProject = useCallback((next: Project, immediate = false) => {
     if (crossWindowConflictRef.current) return
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
-    const versionAtSchedule = saveVersionRef.current
-    saveTimerRef.current = window.setTimeout(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current)
       saveTimerRef.current = null
+    }
+    const versionAtSchedule = saveVersionRef.current
+    const enqueueSave = () => {
       if (saveVersionRef.current !== versionAtSchedule || crossWindowConflictRef.current) return
       const runSave = saveChainRef.current.catch(() => {}).then(async () => {
         if (saveVersionRef.current !== versionAtSchedule || crossWindowConflictRef.current) return
@@ -652,6 +655,8 @@ export default function SubWindowApp(props: Props) {
                 return
               }
               recordServerSnapshot(latestRemote)
+              setPastMutations([])
+              setFutureMutations([])
               payloadToSave = mergedResult.merged
               payloadToSave.updated_at = Math.max(
                 Number(latest.updated_at || 0),
@@ -700,10 +705,29 @@ export default function SubWindowApp(props: Props) {
         }
       })
       saveChainRef.current = runSave
+    }
+    if (immediate) {
+      enqueueSave()
+      return
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null
+      enqueueSave()
     }, 90)
   }, [recordServerSnapshot, setProjectRef])
 
   persistProjectRef.current = persistProject
+
+  const flushPendingSave = useCallback(async () => {
+    if (crossWindowConflictRef.current) return false
+    const current = projectRef.current
+    if (!current) return false
+    if (saveTimerRef.current || (hasLocalDirtyChanges() && !inFlightSaveRef.current)) {
+      persistProject(current, true)
+    }
+    await saveChainRef.current.catch(() => {})
+    return !crossWindowConflictRef.current && !hasLocalDirtyChanges()
+  }, [hasLocalDirtyChanges, persistProject])
 
   const mutateProject = useCallback((mutator: (next: Project) => void, undoKey?: string) => {
     const current = projectRef.current
@@ -975,6 +999,8 @@ export default function SubWindowApp(props: Props) {
               const current = projectRef.current
               const base = serverBaseProjectRef.current
               recordServerSnapshot(remoteSnapshot)
+              setPastMutations([])
+              setFutureMutations([])
               crossWindowConflictRef.current = null
               setCrossWindowConflict(null)
               if (current) {
@@ -1110,6 +1136,7 @@ export default function SubWindowApp(props: Props) {
             loopRange={transport.loopRange}
             jobs={jobs}
             onJobCreated={job => setJobs(curr => [job, ...curr.filter(item => item.id !== job.id)])}
+            onFlushSave={flushPendingSave}
             updateProject={mutator => mutateProject(mutator, 'video-picture-transform')}
             onClose={closeCurrentWindow}
             hideCloseButton={framelessDesktopChrome}

@@ -10,6 +10,7 @@ interface Props {
   selectionStartTicks?: number | null
   selectedAudioTrackId?: string
   refreshToken?: number
+  onFlushSave?: () => Promise<boolean>
 }
 
 /** Durable local Sound Generator history pool: real audition, exact-tick reuse, drag source. */
@@ -123,6 +124,14 @@ export default function SoundPool(props: Props) {
     setBusyKey(`place-${entry.id}`)
     setError('')
     try {
+      if (props.onFlushSave) {
+        const ok = await props.onFlushSave()
+        if (!mountedRef.current || activeProjectIdRef.current !== projectId) return
+        if (!ok) {
+          setError(t('Please save the project before saving or inserting samples.'))
+          return
+        }
+      }
       const startTicks = Math.max(0, Math.round(props.selectionStartTicks ?? props.playheadTicks))
       await api.placeSoundPoolEntry(projectId, entry.id, startTicks, props.selectedAudioTrackId || undefined)
     } catch (exc) {
@@ -134,7 +143,7 @@ export default function SoundPool(props: Props) {
         setBusyKey('')
       }
     }
-  }, [busyKey, props.playheadTicks, props.project.id, props.selectedAudioTrackId, props.selectionStartTicks])
+  }, [busyKey, props.onFlushSave, props.playheadTicks, props.project.id, props.selectedAudioTrackId, props.selectionStartTicks, t])
 
   const commitRename = useCallback(async (entry: SoundPoolEntry) => {
     const name = renameValue.trim()

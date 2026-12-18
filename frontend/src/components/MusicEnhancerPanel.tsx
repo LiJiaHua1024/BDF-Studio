@@ -191,6 +191,10 @@ export default function MusicEnhancerPanel(props: Props) {
     setCommittingKey(`${job.id}:${placement}`)
     setFormError('')
     try {
+      if (props.onFlushSave && !(await props.onFlushSave())) {
+        setFormError(t('Please save the project before committing changes.'))
+        return
+      }
       await api.commitEnhancement(props.project.id, job.id, placement)
       setPendingReplaceJobId('')
     } catch (error) {
