@@ -776,7 +776,21 @@ def create_vocal_doubles(
                     note.phonemes = ordered
             copied.append(note)
 
-        copied.sort(key=lambda note: (note.start_ticks, note.pitch, note.id))
+        if double.vocal_clips:
+            double.vocal_clips.sort(key=lambda clip: (clip.start_ticks, clip.id))
+            clip_order = {clip.id: idx for idx, clip in enumerate(double.vocal_clips)}
+            clip_orig_start = {clip.id: int(clip.start_ticks) for clip in double.vocal_clips}
+            copied.sort(
+                key=lambda note: (
+                    clip_orig_start.get(note.clip_id or "", note.start_ticks),
+                    clip_order.get(note.clip_id or "", -1),
+                    note.start_ticks,
+                    note.pitch,
+                    note.id,
+                )
+            )
+        else:
+            copied.sort(key=lambda note: (note.start_ticks, note.pitch, note.id))
         previous_end = 0
         for note in copied:
             if note.start_ticks < previous_end:
@@ -784,7 +798,6 @@ def create_vocal_doubles(
             previous_end = note.start_ticks + note.duration_ticks
         double.notes = copied
         if double.vocal_clips:
-            double.vocal_clips.sort(key=lambda clip: (clip.start_ticks, clip.id))
             members_by_clip: dict[str, list[Note]] = {}
             for note in copied:
                 if note.clip_id:
@@ -797,6 +810,24 @@ def create_vocal_doubles(
                 clip_end = max(int(clip.start_ticks) + int(clip.duration_ticks), max(int(n.start_ticks) + int(n.duration_ticks) for n in members))
                 clip.start_ticks = clip_start
                 clip.duration_ticks = max(1, clip_end - clip_start)
+            kept_clips = []
+            for idx, clip in enumerate(double.vocal_clips):
+                if members_by_clip.get(clip.id):
+                    kept_clips.append(clip)
+                    continue
+                prev_end = (int(kept_clips[-1].start_ticks) + int(kept_clips[-1].duration_ticks)) if kept_clips else 0
+                next_start = next(
+                    (
+                        int(later.start_ticks)
+                        for later in double.vocal_clips[idx + 1:]
+                        if members_by_clip.get(later.id)
+                    ),
+                    None,
+                )
+                if next_start is not None and prev_end >= next_start:
+                    continue
+                kept_clips.append(clip)
+            double.vocal_clips = kept_clips
             for prev_clip, next_clip in zip(double.vocal_clips, double.vocal_clips[1:], strict=False):
                 prev_end = int(prev_clip.start_ticks) + int(prev_clip.duration_ticks)
                 if prev_end > int(next_clip.start_ticks):

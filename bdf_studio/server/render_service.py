@@ -3240,23 +3240,6 @@ class RenderService:
                     np.asarray(all_pred_times, dtype=np.float32),
                     np.asarray(all_pred_f0, dtype=np.float32),
                 )
-                track_pred_path = self.render_root / project.id / f"predicted_f0_{track.id}.json"
-                pred_midi = [
-                    round(69.0 + 12.0 * math.log2(float(f) / 440.0), 4) if float(f) > 1.0 else 0.0
-                    for f in all_pred_f0
-                ]
-                await asyncio.to_thread(
-                    atomic_write_text,
-                    track_pred_path,
-                    json.dumps({
-                        "voicebank_id": render_synth_meta.get("voicebank_id", ""),
-                        "times": [round(float(t), 5) for t in all_pred_times],
-                        "f0_hz": [round(float(f), 3) for f in all_pred_f0],
-                        "pitch_midi": pred_midi,
-                        "vocal_input_hash": vocal_render_input_hash(project, render_track),
-                        "source": "diffsinger_pitch_onnx",
-                    }),
-                )
                 job.predicted_f0_path = str(pred_f0_path)
             else:
                 job.predicted_f0_path = None
@@ -3301,29 +3284,20 @@ class RenderService:
                 provenance += " + Falsetto lane spectral-tilt DSP (not neural conditioning)"
             completed_fingerprint = vocal_render_input_hash(project, render_track)
             use_async_diag = self._use_async_diagnostics()
-            if not use_async_diag:
-                self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
-                await self._finalize_vocal_diagnostics(
-                    job,
-                    project,
-                    render_track,
-                    wav,
-                    diagnostic,
-                    f0_path,
-                    acoustic_metrics_path,
-                    provenance,
-                    publish_when_done=False,
-                )
             self.raise_if_cancelled(job_id)
             save_t0 = time.perf_counter()
+            adopted = False
 
             def _commit_vocal(latest_project: Project) -> Project:
+                nonlocal adopted
                 try:
                     latest_track = latest_project.track(job.track_id or "")
                 except KeyError as exc:
                     raise RuntimeError("vocal track was deleted before render completion; output was not adopted") from exc
                 if vocal_render_input_hash(latest_project, latest_track) != completed_fingerprint:
+                    adopted = False
                     return latest_project
+                adopted = True
                 latest_track.render_path = str(wav)
                 latest_track.render_revision += 1
                 latest_track.render_fingerprint = completed_fingerprint
@@ -3349,27 +3323,63 @@ class RenderService:
 
             latest_project, _ = await asyncio.to_thread(self._commit_project_mutation, project.id, _commit_vocal)
             self._record_stage_timing(job, "store_save_ms", (time.perf_counter() - save_t0) * 1000.0)
+            if adopted and all_pred_times and all_pred_f0:
+                track_pred_path = self.render_root / project.id / f"predicted_f0_{track.id}.json"
+                pred_midi = [
+                    round(69.0 + 12.0 * math.log2(float(f) / 440.0), 4) if float(f) > 1.0 else 0.0
+                    for f in all_pred_f0
+                ]
+                await asyncio.to_thread(
+                    atomic_write_text,
+                    track_pred_path,
+                    json.dumps({
+                        "voicebank_id": render_synth_meta.get("voicebank_id", ""),
+                        "times": [round(float(t), 5) for t in all_pred_times],
+                        "f0_hz": [round(float(f), 3) for f in all_pred_f0],
+                        "pitch_midi": pred_midi,
+                        "vocal_input_hash": completed_fingerprint,
+                        "source": "diffsinger_pitch_onnx",
+                    }),
+                )
+            if adopted and not use_async_diag:
+                self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
+                await self._finalize_vocal_diagnostics(
+                    job,
+                    project,
+                    render_track,
+                    wav,
+                    diagnostic,
+                    f0_path,
+                    acoustic_metrics_path,
+                    provenance,
+                    publish_when_done=False,
+                )
             self._publish_project(latest_project)
-            if applied_lanes and breath_applied:
-                completed_message = f"completed with {'/'.join(applied_lanes)} post-processing and {breath_applied} real-donor breath overlay(s)"
-            elif applied_lanes:
-                completed_message = f"completed with {'/'.join(applied_lanes)} post-processing"
-            elif breath_applied:
-                completed_message = f"completed with {breath_applied} real-donor breath overlay(s)"
+            if not adopted:
+                completed_message = "completed (stale render superseded by newer edits; output not adopted)"
             else:
-                completed_message = "completed"
-            if not breath_applied and render_track.breaths:
-                if breath_donor_available:
-                    completed_message += "; breath events out-of-range/too-short, no synthetic noise inserted"
+                if applied_lanes and breath_applied:
+                    completed_message = f"completed with {'/'.join(applied_lanes)} post-processing and {breath_applied} real-donor breath overlay(s)"
+                elif applied_lanes:
+                    completed_message = f"completed with {'/'.join(applied_lanes)} post-processing"
+                elif breath_applied:
+                    completed_message = f"completed with {breath_applied} real-donor breath overlay(s)"
                 else:
-                    completed_message += "; breath donor unavailable, no synthetic noise inserted"
-            if breath_applied and breath_skipped:
-                completed_message += f"; {breath_skipped} out-of-range/too-short breath event(s) skipped"
-            if clip_specs is not None and (len(clip_specs) > 1 or cache_hits):
-                completed_message += f"; clip-local {len(clip_specs)} clip(s), {cache_hits} cache reuse(s)"
+                    completed_message = "completed"
+                if not breath_applied and render_track.breaths:
+                    if breath_donor_available:
+                        completed_message += "; breath events out-of-range/too-short, no synthetic noise inserted"
+                    else:
+                        completed_message += "; breath donor unavailable, no synthetic noise inserted"
+                if breath_applied and breath_skipped:
+                    completed_message += f"; {breath_skipped} out-of-range/too-short breath event(s) skipped"
+                if clip_specs is not None and (len(clip_specs) > 1 or cache_hits):
+                    completed_message += f"; clip-local {len(clip_specs)} clip(s), {cache_hits} cache reuse(s)"
             with self._state_lock:
-                job.output_path = str(wav)
-                if use_async_diag:
+                job.output_path = str(wav) if adopted else None
+                if not adopted:
+                    job.predicted_f0_path = None
+                if use_async_diag or not adopted:
                     job.diagnostic_path = None
                     job.acoustic_metrics_path = None
                     job.acoustic_metrics = None
@@ -3379,7 +3389,7 @@ class RenderService:
                 job.finished_at = time.time()
                 self._dirty_job_ids.add(job.id)
             self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
-            if use_async_diag:
+            if adopted and use_async_diag:
                 self._publish_job(job)
                 event_bus.publish("project_updated", {"project_id": job.project_id})
                 self._spawn_background_diagnostic(
@@ -3497,13 +3507,18 @@ class RenderService:
                 raise RuntimeError("MIDI-DDSP output is empty or silent")
             save_t0 = time.perf_counter()
 
+            adopted = False
+
             def _commit_instrument(latest_project: Project) -> Project:
+                nonlocal adopted
                 try:
                     latest_track = latest_project.track(job.track_id or "")
                 except KeyError as exc:
                     raise RuntimeError("AI instrument track was deleted before render completion; output was not adopted") from exc
                 if instrument_render_input_hash(latest_project, latest_track) != fingerprint:
+                    adopted = False
                     return latest_project
+                adopted = True
                 latest_track.render_path = str(wav)
                 latest_track.render_revision += 1
                 latest_track.render_fingerprint = fingerprint
@@ -3515,10 +3530,12 @@ class RenderService:
             self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
             self._publish_project(latest_project)
             with self._state_lock:
-                job.output_path = str(wav)
+                job.output_path = str(wav) if adopted else None
                 job.status = RenderJobStatus.COMPLETED
                 job.progress = 1.0
-                if track.instrument_unison_enabled:
+                if not adopted:
+                    job.message = "completed (stale render superseded by newer edits; output not adopted)"
+                elif track.instrument_unison_enabled:
                     job.message = f"completed with MIDI-DDSP URMP {len(track.instrument_unison_layers)}-layer instrument unison ({sample_rate}Hz model audio)"
                 else:
                     job.message = f"completed with MIDI-DDSP URMP {track.instrument_name} ({sample_rate}Hz model audio)"
