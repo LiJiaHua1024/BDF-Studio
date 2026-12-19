@@ -1746,8 +1746,23 @@
 .fx-truth-details > .oa-disclosure-summary {
   cursor: pointer;
   list-style: none;
-  color: #7c8392;
+  color: #6c7280;
   user-select: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.65;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.fx-truth-details > .oa-disclosure-summary:hover {
+  opacity: 1;
+  color: #a6b0c3;
+}
+
+.fx-truth-icon-trigger {
+  display: inline-flex;
+  align-items: center;
 }
 
 .fx-truth-details summary::-webkit-details-marker {

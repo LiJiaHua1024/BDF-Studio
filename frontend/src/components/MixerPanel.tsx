@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Headphones, Heart, Power, Redo2, Undo2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Headphones, Heart, Info, Power, Redo2, Undo2, X } from 'lucide-react'
 import type { BuiltInEffectType, BusTrack, EffectInstance, FxChainPreset, FxLibraryState, LoudnessReading, PluginDescriptor, ExternalPluginParameterMetadata, PluginHostCapabilities, PluginScanResult, Project, SendRoute, Track } from '../types'
 import { projectMasterVolume } from '../types'
 import LevelMeter from './LevelMeter'
@@ -1556,7 +1556,14 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
           </div>
         )
       })()}
-      <DawDisclosure className="fx-truth-details" summary={t('DSP notes')}>
+      <DawDisclosure
+        className="fx-truth-details"
+        summary={(
+          <span className="fx-truth-icon-trigger" title={t('DSP notes')} aria-label={t('DSP notes')}>
+            <Info size={12} aria-hidden="true" />
+          </span>
+        )}
+      >
         <div className="fx-truth-note">{t('Shelf filters use WebAudio/export slopes and compressor uses a smooth internal knee. Native plug-ins run during offline host render. Reverb spaces, Vocal EQ curves, and de-esser processing run inside BDF Studio DSP; Master Limiter uses a 5ms lookahead with delay compensation and live output/reduction metering.')}</div>
       </DawDisclosure>
     </div>

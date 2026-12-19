@@ -54,9 +54,9 @@ IGNORED_HOTFOLDER_SUFFIXES = {".tmp", ".part", ".partial", ".crdownload", ".down
 MIRRORED_RENDER_MODES = {RenderMode.SVS_SCORE.value, RenderMode.SVC.value, RenderMode.SEPARATE.value, RenderMode.EXTRACT_STEM.value}
 
 HANDOFF_TRUTH_BOUNDARY = (
-    "DAW handoff writes real local files atomically. Clip audio contains the exact visible source/proxy slice with clip gain, "
-    "clip fades, and same-track overlap envelopes, but intentionally excludes track inserts, room effect, fader/pan, sends, bus, "
-    "and master processing. MIDI retains project-timeline positions. HTML5 drag-out is host-dependent; copy path/Reveal are the truthful fallback."
+    "DAW handoff writes local files atomically. Clip audio includes visible clip gain, fades, and overlap envelopes "
+    "(excluding track inserts, room effect, fader/pan, sends, bus, and master processing). MIDI retains timeline positions. "
+    "If direct drag-out is unavailable in your DAW, use Copy Path or Reveal in Folder."
 )
 
 

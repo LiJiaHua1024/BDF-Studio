@@ -375,7 +375,7 @@ export const TRACKS_MIXER_ZH_CN: Record<string, string> = {
   'Clear Bypass': '取消旁通',
   'Activate': '启用',
   'Deactivate': '停用',
-  'DSP notes': 'DSP 实现说明',
+  'DSP notes': '处理说明',
   'Shelf filters use WebAudio/export slopes and compressor uses a smooth internal knee. Native plug-ins run during offline host render. Reverb spaces, Vocal EQ curves, and de-esser processing run inside BDF Studio DSP; Master Limiter uses a 5ms lookahead with delay compensation and live output/reduction metering.': '搁架滤波器遵循标准响应斜率，压缩器采用平滑内部拐点；原生 VST3/AU 插件将在离线渲染宿主中真实处理。混响空间、人声 EQ 曲线与齿音消除由 BDF Studio 本地 DSP 执行；母带限制器采用 5ms 前瞻延迟补偿，并实时展示输出与衰减表头。',
   'Room Effect': '空间声场',
   'Room size': '房间规格',

@@ -4,7 +4,7 @@ import { api, authedFetch, importAudioClip, whenAuthSessionReady } from '../api'
 import { useI18n } from '../i18n'
 import type { HandoffArtifact, HandoffSettings, HandoffStatus, Project } from '../types'
 import { desktopSessionToken, isDesktopWebView, openDesktopFolderDialog, revealDesktopPath } from '../desktopBridge'
-import { DawCheckbox, DawSelect } from './daw'
+import { DawCheckbox, DawDisclosure, DawSelect } from './daw'
 
 interface Props {
   project: Project
@@ -407,7 +407,11 @@ function HandoffPanel(props: Props) {
           {recentEvents.map((event, index) => <div key={`${event.time}:${index}`} className="handoff-recent-row"><span>{event.type}</span><em>{String(event.payload?.file_name || event.payload?.operation || '')}</em></div>)}
         </div>
       )}
-      {status?.truth_boundary && <p className="handoff-truth">{status.truth_boundary}</p>}
+      {status?.truth_boundary && (
+        <DawDisclosure className="handoff-truth-details" summary={t('Handoff notes')}>
+          <p className="handoff-truth">{t(status.truth_boundary)}</p>
+        </DawDisclosure>
+      )}
     </section>
   )
 }
