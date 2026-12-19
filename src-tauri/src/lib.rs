@@ -331,7 +331,7 @@ fn resolve_runtime_paths(app: &AppHandle) -> Result<RuntimePaths, String> {
             let bundled_python = runtime_dir.join("python").join("bin").join("python3");
 
             let bundled_app = strip_windows_verbatim_prefix(runtime_dir.join("app"));
-            if bundled_python.is_file() && bundled_app.join("bdf_studio").is_dir() {
+            if bundled_runtime_is_valid(&bundled_python, &bundled_app) {
                 let ffmpeg_dir = strip_windows_verbatim_prefix(runtime_dir.join("ffmpeg").join("bin"));
                 return Ok(RuntimePaths {
                     python_exe: bundled_python,
@@ -372,7 +372,13 @@ fn resolve_runtime_paths(app: &AppHandle) -> Result<RuntimePaths, String> {
         });
     }
 
-    Err("Embedded Python runtime was not found. Reinstall BDF Studio using BDFStudio-Setup-x64.exe.".to_string())
+    Err("Embedded Python runtime or bundled UI assets (frontend/dist/index.html) were not found. Reinstall BDF Studio using BDFStudio-Setup-x64.exe.".to_string())
+}
+
+fn bundled_runtime_is_valid(bundled_python: &Path, bundled_app: &Path) -> bool {
+    bundled_python.is_file()
+        && bundled_app.join("bdf_studio").is_dir()
+        && bundled_app.join("frontend").join("dist").join("index.html").is_file()
 }
 
 fn kill_child_process(shared: &SharedState) {
@@ -708,6 +714,7 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
         }
 
         let timeout_msg = "Timed out waiting 60s for local BDF Studio engine health check.";
+        kill_child_process(&shared);
         push_log(&shared, timeout_msg, Some(&log_file));
         set_status(&shared, false, 0.9, "启动超时，可展开技术日志排查 / Startup timed out", timeout_msg, port);
     });
@@ -1856,6 +1863,35 @@ mod tests {
         assert_eq!(
             parsed.iter().map(String::as_str).collect::<Vec<_>>(),
             vec!["wav", "mp3", "flac", "a-b_1", "tar"]
+        );
+    }
+
+    #[test]
+    fn bundled_runtime_is_valid_requires_python_package_and_frontend_dist() {
+        let temp = TempDir::new("运行时_校验");
+        let python = temp.path().join("python").join("python.exe");
+        let app = temp.path().join("app");
+        std::fs::create_dir_all(python.parent().unwrap()).expect("create python dir");
+        std::fs::write(&python, b"stub").expect("create stub python");
+        std::fs::create_dir_all(app.join("bdf_studio")).expect("create bdf_studio dir");
+
+        assert!(
+            !super::bundled_runtime_is_valid(&python, &app),
+            "bundle missing frontend/dist/index.html must be rejected"
+        );
+
+        let dist = app.join("frontend").join("dist");
+        std::fs::create_dir_all(&dist).expect("create dist dir");
+        std::fs::write(dist.join("index.html"), b"<!doctype html>").expect("create index.html");
+        assert!(
+            super::bundled_runtime_is_valid(&python, &app),
+            "complete bundle with python, bdf_studio, and frontend/dist/index.html must be valid"
+        );
+
+        std::fs::remove_file(&python).expect("remove stub python");
+        assert!(
+            !super::bundled_runtime_is_valid(&python, &app),
+            "bundle missing python executable must be rejected"
         );
     }
 }
