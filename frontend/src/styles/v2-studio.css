@@ -3696,14 +3696,10 @@
 .sys-install-mirror-toggle {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   font-size: 10.5px;
   color: #d6dce8;
   cursor: pointer;
-}
-
-.sys-install-mirror-toggle input {
-  accent-color: #0099d6;
 }
 
 .sys-install-mirror-note {
@@ -5405,25 +5401,37 @@
 }
 
 /* Modal-scoped DawCheckbox -> Dark minimalist DAW Toggle switch (0 native blue checkboxes) */
-.oa-modal .oa-checkbox {
+.oa-modal .oa-checkbox,
+.karaoke-style-editor .oa-checkbox,
+.sys-install-mirror-toggle.oa-checkbox {
   gap: 8px;
-  font-size: 12px;
+  font-size: 11px;
   color: #c2d4ea;
   line-height: 1.3;
 }
 
-.oa-modal .oa-checkbox:hover:not(.disabled) {
+.oa-modal .oa-checkbox {
+  font-size: 12px;
+}
+
+.oa-modal .oa-checkbox:hover:not(.disabled),
+.karaoke-style-editor .oa-checkbox:hover:not(.disabled),
+.sys-install-mirror-toggle.oa-checkbox:hover:not(.disabled) {
   color: #eaf4ff;
 }
 
-.oa-modal .oa-checkbox-control {
+.oa-modal .oa-checkbox-control,
+.karaoke-style-editor .oa-checkbox-control,
+.sys-install-mirror-toggle.oa-checkbox .oa-checkbox-control {
   width: 30px;
   height: 16px;
   border-radius: 999px;
 }
 
 .oa-modal .oa-checkbox-native,
-.oa-modal .add-layer-context-toggle input {
+.oa-modal .add-layer-context-toggle input,
+.karaoke-style-editor .oa-checkbox-native,
+.sys-install-mirror-toggle.oa-checkbox .oa-checkbox-native {
   -webkit-appearance: none !important;
   appearance: none !important;
   position: absolute !important;
@@ -5436,7 +5444,9 @@
   z-index: 1;
 }
 
-.oa-modal .oa-checkbox-box {
+.oa-modal .oa-checkbox-box,
+.karaoke-style-editor .oa-checkbox-box,
+.sys-install-mirror-toggle.oa-checkbox .oa-checkbox-box {
   position: relative;
   width: 30px;
   height: 16px;
@@ -5447,11 +5457,15 @@
   transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.oa-modal .oa-checkbox-box svg {
+.oa-modal .oa-checkbox-box svg,
+.karaoke-style-editor .oa-checkbox-box svg,
+.sys-install-mirror-toggle.oa-checkbox .oa-checkbox-box svg {
   display: none;
 }
 
-.oa-modal .oa-checkbox-box::before {
+.oa-modal .oa-checkbox-box::before,
+.karaoke-style-editor .oa-checkbox-box::before,
+.sys-install-mirror-toggle.oa-checkbox .oa-checkbox-box::before {
   content: '';
   position: absolute;
   top: 2px;
@@ -5463,23 +5477,31 @@
   transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 
-.oa-modal .oa-checkbox:hover:not(.disabled) .oa-checkbox-box {
+.oa-modal .oa-checkbox:hover:not(.disabled) .oa-checkbox-box,
+.karaoke-style-editor .oa-checkbox:hover:not(.disabled) .oa-checkbox-box,
+.sys-install-mirror-toggle.oa-checkbox:hover:not(.disabled) .oa-checkbox-box {
   border-color: rgba(56, 189, 248, 0.42);
 }
 
-.oa-modal .oa-checkbox.checked .oa-checkbox-box {
+.oa-modal .oa-checkbox.checked .oa-checkbox-box,
+.karaoke-style-editor .oa-checkbox.checked .oa-checkbox-box,
+.sys-install-mirror-toggle.oa-checkbox.checked .oa-checkbox-box {
   background: rgba(14, 165, 233, 0.22);
   border-color: rgba(56, 189, 248, 0.65);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 10px rgba(56, 189, 248, 0.18);
 }
 
-.oa-modal .oa-checkbox.checked .oa-checkbox-box::before {
+.oa-modal .oa-checkbox.checked .oa-checkbox-box::before,
+.karaoke-style-editor .oa-checkbox.checked .oa-checkbox-box::before,
+.sys-install-mirror-toggle.oa-checkbox.checked .oa-checkbox-box::before {
   transform: translateX(14px);
   background: #38bdf8;
   box-shadow: 0 0 8px rgba(56, 189, 248, 0.65);
 }
 
-.oa-modal .oa-checkbox-native:focus-visible + .oa-checkbox-box {
+.oa-modal .oa-checkbox-native:focus-visible + .oa-checkbox-box,
+.karaoke-style-editor .oa-checkbox-native:focus-visible + .oa-checkbox-box,
+.sys-install-mirror-toggle.oa-checkbox .oa-checkbox-native:focus-visible + .oa-checkbox-box {
   box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
 }
 
@@ -5828,6 +5850,8 @@
 .flash-score-modal .flash-abc-preview {
   display: block;
   width: 100%;
+  min-height: 132px;
+  box-sizing: border-box;
   resize: none !important;
   border: 0 !important;
   border-radius: 0 !important;
@@ -5836,7 +5860,7 @@
   color: #cde6ff;
   font-family: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12.5px;
-  line-height: 1.55;
+  line-height: 1.5;
   padding: 8px 10px;
 }
 

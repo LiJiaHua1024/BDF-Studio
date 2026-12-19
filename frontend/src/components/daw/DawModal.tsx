@@ -44,7 +44,7 @@ function focusInitialDialogElement(modal: HTMLElement) {
   const bodyFocusable = body ? getFocusableElements(body) : []
   const footerFocusable = footer ? getFocusableElements(footer) : []
   const target = bodyFocusable[0] || footerFocusable[0] || getFocusableElements(modal)[0] || modal
-  target.focus()
+  target.focus({ preventScroll: true })
 }
 
 function handleDialogTabKey(event: KeyboardEvent, modal: HTMLElement | null) {
@@ -90,7 +90,12 @@ export function DawModal(props: DawModalProps) {
     activeModalStack.push(modalId)
     previousFocusRef.current = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
     const modal = modalRef.current
+    const body = modal?.querySelector<HTMLElement>('.oa-modal-body') ?? null
+    if (body) body.scrollTop = 0
     if (modal) focusInitialDialogElement(modal)
+    const resetFrame = typeof window !== 'undefined' ? window.requestAnimationFrame(() => {
+      if (body) body.scrollTop = 0
+    }) : 0
 
     const isTopModal = () => activeModalStack[activeModalStack.length - 1] === modalId
 
@@ -125,6 +130,7 @@ export function DawModal(props: DawModalProps) {
     document.addEventListener('keydown', onDocumentKeyDown)
     document.addEventListener('focusin', onDocumentFocusIn)
     return () => {
+      if (resetFrame && typeof window !== 'undefined') window.cancelAnimationFrame(resetFrame)
       document.removeEventListener('keydown', onDocumentKeyDown)
       document.removeEventListener('focusin', onDocumentFocusIn)
       const idx = activeModalStack.lastIndexOf(modalId)

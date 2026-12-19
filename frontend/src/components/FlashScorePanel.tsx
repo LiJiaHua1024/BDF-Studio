@@ -784,7 +784,7 @@ export default function FlashScorePanel(props: Props) {
                   <textarea
                     id="flash-abc-score"
                     className="flash-abc-preview"
-                    rows={5}
+                    rows={6}
                     value={abcDraft}
                     placeholder={t('ABC notation (L:1/16, chords, V: Vocal) exported from your BDF Studio score…')}
                     onChange={event => {

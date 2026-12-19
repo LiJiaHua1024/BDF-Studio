@@ -926,7 +926,7 @@
   font-size: 10px;
 }
 
-.karaoke-style-editor input,
+.karaoke-style-editor input:not(.oa-checkbox-native),
 .karaoke-style-editor select {
   width: 100%;
   box-sizing: border-box;
@@ -946,11 +946,7 @@
 .karaoke-style-editor .check-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-}
-
-.karaoke-style-editor .check-row input {
-  width: auto;
+  gap: 6px;
 }
 
 .voice-quality {

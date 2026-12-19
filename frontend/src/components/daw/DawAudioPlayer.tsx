@@ -7,6 +7,7 @@ export interface DawAudioPlayerProps {
   ariaLabel?: string
   className?: string
   preload?: 'none' | 'metadata' | 'auto'
+  fallbackDurationSeconds?: number
   compact?: boolean
 }
 
@@ -51,15 +52,17 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
       setPlaying(false)
       setCurrentTime(0)
     }
-    const onLoadedMetadata = () => {
-      setDuration(Number.isFinite(el.duration) ? el.duration : 0)
+    const syncDuration = () => {
+      if (Number.isFinite(el.duration) && el.duration > 0) {
+        setDuration(el.duration)
+      }
     }
-    const onDurationChange = () => {
-      setDuration(Number.isFinite(el.duration) ? el.duration : 0)
-    }
+    const onLoadedMetadata = syncDuration
+    const onDurationChange = syncDuration
     const onTimeUpdate = () => {
       if (!seeking) setCurrentTime(el.currentTime || 0)
     }
+    if (el.readyState >= 1) syncDuration()
     el.addEventListener('play', onPlay)
     el.addEventListener('pause', onPause)
     el.addEventListener('ended', onEnded)
@@ -84,8 +87,12 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
     setDuration(0)
   }, [props.src])
 
+  const fallbackDuration = Number.isFinite(props.fallbackDurationSeconds) && (props.fallbackDurationSeconds || 0) > 0
+    ? Number(props.fallbackDurationSeconds)
+    : 0
+  const effectiveDuration = duration > 0 ? duration : fallbackDuration
   const disabled = !props.src
-  const pct = duration > 0 ? Math.max(0, Math.min(100, (currentTime / duration) * 100)) : 0
+  const pct = effectiveDuration > 0 ? Math.max(0, Math.min(100, (currentTime / effectiveDuration) * 100)) : 0
 
   function togglePlay() {
     const el = audioRef.current
@@ -165,7 +172,7 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
 
   return (
     <div className={classes} role="group" aria-label={props.ariaLabel || t('Audio preview')}>
-      <audio ref={audioRef} src={props.src} preload={props.preload ?? 'none'} controls={false} className="oa-audio-hidden" />
+      <audio ref={audioRef} src={props.src} preload={props.preload ?? 'metadata'} controls={false} className="oa-audio-hidden" />
       <button
         type="button"
         className="oa-audio-btn oa-audio-play"
@@ -176,7 +183,7 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
         {playing ? <Pause size={11} aria-hidden="true" /> : <Play size={11} aria-hidden="true" />}
       </button>
       <span className="oa-audio-time">
-        {formatTime(currentTime)} / {formatTime(duration)}
+        {formatTime(currentTime)} / {formatTime(effectiveDuration)}
       </span>
       <div
         ref={trackRef}
@@ -185,7 +192,7 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
         tabIndex={disabled ? -1 : 0}
         aria-label={t('Seek audio')}
         aria-valuemin={0}
-        aria-valuemax={Math.round(duration)}
+        aria-valuemax={Math.round(effectiveDuration)}
         aria-valuenow={Math.round(currentTime)}
         onPointerDown={onTrackPointerDown}
         onPointerMove={onTrackPointerMove}

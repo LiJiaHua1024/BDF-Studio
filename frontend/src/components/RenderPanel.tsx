@@ -1978,7 +1978,7 @@ function RenderPanel(props: Props) {
             <input ref={referenceInput} hidden type="file" accept="audio/*" onChange={e => { const file = e.target.files?.[0]; if (file) uploadReference(file); e.target.value = '' }} />
             {selectedVoice && (
               <div className="voice-quality">
-                <DawAudioPlayer preload="none" src={voiceAudioUrl(selectedVoice.id) || undefined} ariaLabel={t('Reference voice preview')} />
+                <DawAudioPlayer preload="metadata" src={voiceAudioUrl(selectedVoice.id) || undefined} ariaLabel={t('Reference voice preview')} />
                 <div className="voice-metrics">
                   {t('peak {peak} · RMS {rms}dB · voiced {voiced}s', { peak: selectedVoice.peak_level.toFixed(2), rms: selectedVoice.rms_dbfs.toFixed(1), voiced: selectedVoice.voiced_seconds.toFixed(1) })}
                 </div>
@@ -3294,7 +3294,7 @@ function RenderPanel(props: Props) {
                   <span>{item.valid ? `${(item.duration_seconds || 0).toFixed(2)}s · ${Math.round((item.sample_rate || 0) / 100) / 10}k` : t('invalid')}</span>
                 </div>
                 {(!!item.tags?.length || !!item.folders?.length) && <div className="media-labels">{(item.folders || []).map(folder => <span key={`f${folder}`} className="media-folder">▸{folder}</span>)}{(item.tags || []).map(tag => <span key={`t${tag}`} className="media-tag">#{tag}</span>)}</div>}
-                {url && <DawAudioPlayer preload="none" src={url} ariaLabel={item.name} />}
+                {url && <DawAudioPlayer preload="metadata" fallbackDurationSeconds={item.duration_seconds || undefined} src={url} ariaLabel={item.name} />}
                 <div className="media-actions">
                   <button onClick={() => void renameMedia(item)}>{t('Rename')}</button><button onClick={() => void editMediaOrganization(item)}>{t('Tags')}</button>
                   <button disabled={!item.valid} onClick={() => void placeMedia(item)}>{t('Add at playhead')}</button>

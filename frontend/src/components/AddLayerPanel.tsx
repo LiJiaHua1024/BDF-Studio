@@ -253,7 +253,13 @@ export default function AddLayerPanel(props: Props) {
                   {job.status === 'completed' && (
                     <div className="add-layer-candidate-actions">
                       {outputUrl ? (
-                        <DawAudioPlayer className="add-layer-isolated-audio" preload="none" src={outputUrl} ariaLabel={t('Isolated candidate audio')} />
+                        <DawAudioPlayer
+                          className="add-layer-isolated-audio"
+                          preload="metadata"
+                          fallbackDurationSeconds={Math.max(0, Number(job.end_s || 0) - Number(job.start_s || 0)) || undefined}
+                          src={outputUrl}
+                          ariaLabel={t('Isolated candidate audio')}
+                        />
                       ) : <span className="add-layer-muted">{t('Output audio unavailable')}</span>}
                       <div className="add-layer-action-buttons">
                         <button
