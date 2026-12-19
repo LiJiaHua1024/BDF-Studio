@@ -822,14 +822,15 @@ def resolve_note_diffsinger_phonemes(
 ) -> tuple[list[str], bool]:
     """Resolve one OpenACE Note's lyrics/manual phonemes into voicebank DiffSinger tokens."""
     has_phrase_override = bool(pinyin_override or jyutping_override)
-    if note.phonemes and not (has_phrase_override and not any(ph.locked for ph in note.phonemes)):
+    has_locked = any(bool(getattr(ph, "locked", False)) for ph in note.phonemes) if note.phonemes else False
+    if note.phonemes and not (has_phrase_override and not has_locked):
         auto_lang = _effective_lang(note, track_language, "")
         try:
             automatic = [token.symbol for token in phonemes_for_text(note.lyric, auto_lang)]
         except PhonemeError:
             automatic = []
         current = [ph.symbol for ph in note.phonemes]
-        if not (automatic and current == automatic):
+        if has_locked or not (automatic and current == automatic):
             lang = _effective_lang(note, track_language, diffsinger_language).split("-")[0]
             resources.ensure_language_loaded(lang)
             resolved: list[str] = []

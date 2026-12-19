@@ -841,7 +841,7 @@ def ensure_note_phonemes(
     return note.phonemes
 
 
-_ORDERED_REST_LYRICS = frozenset({"", "_", "sp", "ap", "sil", "pau", "br"})
+_ORDERED_REST_LYRICS = frozenset({"", "_", "sp", "ap", "sil", "pau", "br", "r"})
 
 
 def ensure_ordered_note_phonemes(
@@ -858,19 +858,16 @@ def ensure_ordered_note_phonemes(
     """
     ordered = sorted(notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
     language_for_note = language if callable(language) else lambda _note: language
-    rest_lyrics = {"", "_", "sp", "ap", "sil", "pau", "br", "r"}
     sustained_vowel: str | None = None
     for note in ordered:
         lyric = note.lyric.strip()
-        if lyric.lower() in rest_lyrics:
+        if lyric.lower() in _ORDERED_REST_LYRICS:
             sustained_vowel = None
             continue
         if lyric in {"-", "+"} and not note.phonemes:
             if sustained_vowel is None:
                 raise PhonemeError(f"melisma continuation '{lyric}' cannot appear before a sung lyric note")
             note.phonemes = timed_phonemes([PhonemeToken(symbol=sustained_vowel, is_vowel=True)], duration_ms_for_note(note))
-        elif lyric.lower() in _ORDERED_REST_LYRICS and not note.phonemes:
-            continue
         elif lyric:
             ensure_note_phonemes(
                 note,
