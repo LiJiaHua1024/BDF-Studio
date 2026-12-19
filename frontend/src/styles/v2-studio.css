@@ -5221,3 +5221,590 @@
   pointer-events: none;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
 }
+
+/* === AI Modal Forms Dark Professional DAW Polish (scoped to .oa-modal) === */
+.oa-modal-backdrop {
+  background: rgba(3, 6, 12, 0.74);
+  backdrop-filter: blur(4px);
+}
+
+.oa-modal {
+  background: linear-gradient(180deg, rgba(16, 24, 39, 0.98) 0%, #0d1421 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.78),
+    0 0 0 1px rgba(56, 189, 248, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(16px);
+}
+
+.oa-modal-header {
+  background: rgba(9, 14, 24, 0.88);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 10px 14px;
+}
+
+.oa-modal-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #eaf4ff;
+}
+
+.oa-modal-close {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: #7c93b0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.oa-modal-close:hover {
+  background: rgba(148, 163, 184, 0.12);
+  color: #f1f7ff;
+}
+
+.oa-modal-body {
+  padding: 12px 14px;
+  gap: 10px;
+}
+
+.oa-modal-footer {
+  background: rgba(9, 14, 24, 0.88);
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 10px 14px;
+}
+
+/* Modal-scoped inputs & textareas: eliminate native resize handle & admin-form bulk */
+.oa-modal textarea,
+.oa-modal input[type="text"],
+.oa-modal input[type="number"],
+.oa-modal input[type="search"],
+.oa-modal input:not([type]) {
+  background: #0b111c;
+  background-color: rgba(10, 15, 26, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 7px;
+  color: #e4eefb;
+  font-size: 13px;
+  line-height: 1.55;
+  box-sizing: border-box;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.oa-modal textarea {
+  resize: none !important;
+  padding: 7px 10px;
+  min-height: 50px;
+}
+
+.oa-modal input[type="text"],
+.oa-modal input[type="number"],
+.oa-modal input[type="search"],
+.oa-modal input:not([type]) {
+  height: 30px;
+  padding: 0 9px;
+}
+
+.oa-modal textarea::placeholder,
+.oa-modal input::placeholder {
+  color: rgba(148, 163, 184, 0.44);
+}
+
+.oa-modal textarea:hover:not(:focus):not(:disabled),
+.oa-modal input[type="text"]:hover:not(:focus):not(:disabled),
+.oa-modal input[type="number"]:hover:not(:focus):not(:disabled),
+.oa-modal input[type="search"]:hover:not(:focus):not(:disabled),
+.oa-modal input:not([type]):hover:not(:focus):not(:disabled) {
+  border-color: rgba(148, 163, 184, 0.24);
+}
+
+.oa-modal textarea:focus,
+.oa-modal input[type="text"]:focus,
+.oa-modal input[type="number"]:focus,
+.oa-modal input[type="search"]:focus,
+.oa-modal input:not([type]):focus {
+  outline: none;
+  background-color: #090e18;
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18), 0 0 12px rgba(56, 189, 248, 0.2);
+}
+
+/* Modal-scoped DawSelect refinement */
+.oa-modal .oa-select {
+  height: 30px;
+  border-radius: 7px;
+  background: rgba(10, 15, 26, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.oa-modal .oa-select.compact {
+  height: 26px;
+  border-radius: 6px;
+}
+
+.oa-modal .oa-select-face {
+  font-size: 12px;
+  padding: 0 9px;
+}
+
+.oa-modal .oa-select:hover:not(.disabled) {
+  border-color: rgba(148, 163, 184, 0.26);
+  background: #0d1524;
+}
+
+.oa-modal .oa-select.open {
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+}
+
+/* Modal-scoped DawCheckbox -> Dark minimalist DAW Toggle switch (0 native blue checkboxes) */
+.oa-modal .oa-checkbox {
+  gap: 8px;
+  font-size: 12px;
+  color: #c2d4ea;
+  line-height: 1.3;
+}
+
+.oa-modal .oa-checkbox:hover:not(.disabled) {
+  color: #eaf4ff;
+}
+
+.oa-modal .oa-checkbox-control {
+  width: 30px;
+  height: 16px;
+  border-radius: 999px;
+}
+
+.oa-modal .oa-checkbox-native,
+.oa-modal .add-layer-context-toggle input {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  opacity: 0 !important;
+  margin: 0 !important;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.oa-modal .oa-checkbox-box {
+  position: relative;
+  width: 30px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: #080d17;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.oa-modal .oa-checkbox-box svg {
+  display: none;
+}
+
+.oa-modal .oa-checkbox-box::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #6e84a1;
+  transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.oa-modal .oa-checkbox:hover:not(.disabled) .oa-checkbox-box {
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+.oa-modal .oa-checkbox.checked .oa-checkbox-box {
+  background: rgba(14, 165, 233, 0.22);
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 10px rgba(56, 189, 248, 0.18);
+}
+
+.oa-modal .oa-checkbox.checked .oa-checkbox-box::before {
+  transform: translateX(14px);
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.65);
+}
+
+.oa-modal .oa-checkbox-native:focus-visible + .oa-checkbox-box {
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
+}
+
+/* Modal section cards & form grids */
+.oa-modal .add-layer-selection-summary,
+.oa-modal .add-layer-form-section,
+.oa-modal .add-layer-candidates-section {
+  border: 1px solid rgba(148, 163, 184, 0.11);
+  border-radius: 9px;
+  background: rgba(11, 17, 29, 0.68);
+  padding: 9px 12px;
+}
+
+.oa-modal .add-layer-selection-summary {
+  padding: 8px 12px;
+}
+
+.oa-modal .add-layer-form-grid,
+.oa-modal .enhancer-form-grid {
+  grid-template-columns: 118px minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: start;
+}
+
+.oa-modal .add-layer-form-grid > label,
+.oa-modal .add-layer-form-grid > span,
+.oa-modal .enhancer-form-grid > label {
+  margin-top: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #8ea7c4;
+  opacity: 1;
+}
+
+.oa-modal .add-layer-context-hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: #6b84a3;
+}
+
+/* Unified primary cyan-blue CTA buttons inside AI modals */
+.oa-modal .render-button,
+.oa-modal .add-layer-generate-button,
+.oa-modal .enhancer-generate-button,
+.oa-modal .flash-primary-actions > .add-layer-commit-button,
+.oa-modal .oa-btn.primary {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 189, 248, 0.62);
+  background-color: #0284c7;
+  background-image: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+  color: #f0f9ff;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  box-shadow: 0 2px 12px rgba(14, 165, 233, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transition: filter 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+}
+
+.oa-modal .render-button:hover:not(:disabled),
+.oa-modal .add-layer-generate-button:hover:not(:disabled),
+.oa-modal .enhancer-generate-button:hover:not(:disabled),
+.oa-modal .flash-primary-actions > .add-layer-commit-button:hover:not(:disabled),
+.oa-modal .oa-btn.primary:hover:not(:disabled) {
+  background-color: #0ea5e9;
+  background-image: linear-gradient(180deg, #38bdf8 0%, #0ea5e9 100%);
+  border-color: rgba(125, 211, 252, 0.8);
+  box-shadow: 0 4px 16px rgba(56, 189, 248, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  filter: none;
+}
+
+/* Secondary & candidate buttons inside modals */
+.oa-modal .add-layer-small-button,
+.oa-modal .add-layer-audition-button,
+.oa-modal .enhancer-compare-button,
+.oa-modal .enhancer-ab-transport,
+.oa-modal .enhancer-ab-stop {
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbdcf0;
+  font-size: 11px;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.oa-modal .add-layer-small-button:hover:not(:disabled),
+.oa-modal .add-layer-audition-button:hover:not(:disabled),
+.oa-modal .enhancer-compare-button:hover:not(:disabled),
+.oa-modal .enhancer-ab-transport:hover:not(:disabled),
+.oa-modal .enhancer-ab-stop:hover:not(:disabled) {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(14, 165, 233, 0.12);
+  color: #eef6ff;
+  filter: none;
+}
+
+.oa-modal .add-layer-commit-button {
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: rgba(14, 165, 233, 0.16);
+  color: #dff4ff;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.oa-modal .add-layer-commit-button:hover:not(:disabled) {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(14, 165, 233, 0.26);
+  filter: none;
+}
+
+.oa-modal .enhancer-preset-chip {
+  font-size: 11px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(15, 23, 42, 0.65);
+  color: #a9c0db;
+  opacity: 1;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.oa-modal .enhancer-preset-chip:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(14, 165, 233, 0.14);
+  color: #e8f4ff;
+}
+
+.oa-modal .enhancer-ab-toggle {
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: #080d17;
+  padding: 2px;
+  gap: 2px;
+}
+
+.oa-modal .enhancer-ab-side {
+  border-radius: 5px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #8ea7c4;
+  opacity: 1;
+}
+
+.oa-modal .enhancer-ab-side.active {
+  background: rgba(14, 165, 233, 0.22);
+  color: #e0f2fe;
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.42);
+}
+
+.oa-modal .enhancer-ab-a.active {
+  color: #7dd3fc;
+}
+
+.oa-modal .enhancer-ab-b.active {
+  background: rgba(168, 85, 247, 0.22);
+  color: #e9d5ff;
+  box-shadow: inset 0 0 0 1px rgba(192, 132, 252, 0.45);
+}
+
+.oa-modal .add-layer-candidate {
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: 8px;
+  background: rgba(13, 21, 36, 0.78);
+  padding: 8px 10px;
+}
+
+.oa-modal .add-layer-candidate.auditioning {
+  border-color: rgba(56, 189, 248, 0.45);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.16);
+}
+
+/* === FlashScorePanel compact daemon bar & ABC code editor === */
+.flash-score-modal .oa-modal-body {
+  gap: 9px;
+}
+
+.flash-score-modal .flash-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+  margin-bottom: 0;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: 8px;
+  background: rgba(9, 14, 24, 0.78);
+}
+
+.flash-score-modal .flash-status-card.is-offline {
+  border-color: rgba(248, 113, 113, 0.22);
+  background: linear-gradient(90deg, rgba(30, 18, 25, 0.62) 0%, rgba(10, 15, 26, 0.82) 55%);
+}
+
+.flash-score-modal .flash-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.flash-score-modal .flash-status-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 11.5px;
+  color: #cfe0f4;
+}
+
+.flash-score-modal .flash-status-title svg {
+  flex: none;
+  color: #38bdf8;
+}
+
+.flash-score-modal .flash-status-title strong {
+  flex: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.flash-score-modal .flash-status-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: #748da9;
+}
+
+.flash-score-modal .sys-diag-status-chip.is-err {
+  background: rgba(248, 113, 113, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.32);
+  color: #fca5a5;
+}
+
+.flash-score-modal .sys-diag-status-chip.is-ok {
+  background: rgba(52, 211, 153, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  color: #6ee7b7;
+}
+
+.flash-score-modal .sys-diag-status-chip.is-warn {
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  color: #fcd34d;
+}
+
+.flash-score-modal .flash-status-actions {
+  flex: none;
+  gap: 5px;
+}
+
+.flash-score-modal .flash-status-actions .add-layer-small-button {
+  min-height: 22px;
+  padding: 0 8px;
+  font-size: 10.5px;
+}
+
+.flash-score-modal .flash-mode-row {
+  margin-bottom: 8px;
+}
+
+.flash-score-modal .flash-score-options {
+  gap: 12px;
+}
+
+.flash-score-modal .flash-abc-field {
+  min-width: 0;
+}
+
+.flash-score-modal .flash-abc-editor {
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 8px;
+  background: #070b14;
+  overflow: hidden;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.flash-score-modal .flash-abc-editor:focus-within {
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18), 0 0 12px rgba(56, 189, 248, 0.2);
+}
+
+.flash-score-modal .flash-abc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  background: rgba(14, 22, 36, 0.92);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.flash-score-modal .flash-abc-header-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.flash-score-modal .flash-abc-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: rgba(14, 165, 233, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  color: #7dd3fc;
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  flex: none;
+}
+
+.flash-score-modal .flash-abc-meta {
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  font-size: 10.5px;
+  color: #8ba3bf;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.flash-score-modal .flash-abc-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.flash-score-modal .flash-abc-action-btn {
+  min-height: 21px;
+  padding: 0 7px;
+  font-size: 10.5px;
+  border-radius: 5px;
+}
+
+.flash-score-modal .flash-abc-preview {
+  display: block;
+  width: 100%;
+  resize: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: #070b14 !important;
+  color: #cde6ff;
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  padding: 8px 10px;
+}
+
+.flash-score-modal .flash-inline-input input {
+  width: 76px;
+  height: 28px;
+  font-size: 12.5px;
+}
+
+.flash-score-modal .flash-advanced-row {
+  gap: 12px;
+}
+
+.flash-score-modal .flash-primary-actions {
+  margin-top: 9px;
+}

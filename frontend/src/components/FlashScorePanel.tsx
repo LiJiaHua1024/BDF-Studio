@@ -632,10 +632,10 @@ export default function FlashScorePanel(props: Props) {
       className="flash-score-modal"
       onClose={props.onClose}
     >
-      <section className="flash-status-card" aria-label={t('Flash daemon status')}>
+      <section className={`flash-status-card ${status?.available ? 'is-online' : 'is-offline'}`} aria-label={t('Flash daemon status')}>
         <div className="flash-status-head">
           <div className="flash-status-title">
-            <Zap size={14} aria-hidden="true" />
+            <Zap size={12} aria-hidden="true" />
             <strong>{t('Local acemusic service')}</strong>
             <span className={`sys-diag-status-chip ${statusChipClass}`}>
               {!status?.available
@@ -644,10 +644,20 @@ export default function FlashScorePanel(props: Props) {
                   ? t('Ready')
                   : t(status.readiness || 'Cold')}
             </span>
+            <span
+              className="flash-status-meta"
+              title={status?.available
+                ? `${status.base_url || ''} · v${status.version || '?'} · ${status.flash_precision || status.lm_backend || (status.audio_backend && status.audio_device ? `${status.audio_backend}/${status.audio_device}` : status.audio_backend || 'local')}`
+                : (status?.error || t('Install and start local acemusic on 127.0.0.1:23765–23784 (use `acemusic service start --staged` on 16 GB GPUs for Demucs headroom).'))}
+            >
+              {status?.available
+                ? `${status.base_url || ''} · v${status.version || '?'} · ${status.flash_precision || status.lm_backend || (status.audio_backend && status.audio_device ? `${status.audio_backend}/${status.audio_device}` : status.audio_backend || 'local')}`
+                : (status?.error || t('Install and start local acemusic on 127.0.0.1:23765–23784 (use `acemusic service start --staged` on 16 GB GPUs for Demucs headroom).'))}
+            </span>
           </div>
           <div className="flash-status-actions">
             <button type="button" className="add-layer-small-button" disabled={statusLoading} onClick={() => void refreshStatus()}>
-              <RefreshCw size={12} className={statusLoading ? 'spin' : ''} aria-hidden="true" />
+              <RefreshCw size={11} className={statusLoading ? 'spin' : ''} aria-hidden="true" />
               {t('Refresh')}
             </button>
             <button
@@ -675,11 +685,6 @@ export default function FlashScorePanel(props: Props) {
               </a>
             )}
           </div>
-        </div>
-        <div className="flash-status-meta">
-          {status?.available
-            ? `${status.base_url || ''} · v${status.version || '?'} · ${status.flash_precision || status.lm_backend || (status.audio_backend && status.audio_device ? `${status.audio_backend}/${status.audio_device}` : status.audio_backend || 'local')}`
-            : (status?.error || t('Install and start local acemusic on 127.0.0.1:23765–23784 (use `acemusic service start --staged` on 16 GB GPUs for Demucs headroom).'))}
         </div>
         {status?.license_notice && <div className="flash-license-note">{status.license_notice}</div>}
       </section>
@@ -743,40 +748,52 @@ export default function FlashScorePanel(props: Props) {
                 />
                 <DawCheckbox checked={includeChords} onChange={setIncludeChords} label={t('Include Chord Track')} />
                 <DawCheckbox checked={includeIns} onChange={setIncludeIns} label={t('Include MIDI Instrument')} />
-                <button type="button" className="add-layer-small-button" disabled={abcLoading} onClick={() => void refreshAbcFromProject(true)}>
-                  {abcLoading ? t('Exporting…') : t('Sync ABC')}
-                </button>
-                <button type="button" className="flash-install-link" onClick={() => void downloadAbc()}>
-                  <Download size={12} aria-hidden="true" />
-                  {t('Download .abc')}
-                </button>
               </div>
 
               <label htmlFor="flash-abc-score">{t('ABC score')}</label>
-              <div>
-                <textarea
-                  id="flash-abc-score"
-                  className="flash-abc-preview"
-                  rows={5}
-                  value={abcDraft}
-                  placeholder={t('ABC notation (L:1/16, chords, V: Vocal) exported from your BDF Studio score…')}
-                  onChange={event => {
-                    abcDirtyRef.current = true
-                    setAbcDirty(true)
-                    setAbcDraft(event.target.value)
-                  }}
-                />
-                {abcMeta && (
-                  <div className="flash-abc-meta">
-                    {t('{bars} bars · {notes} vocal notes · {chords} chords · {bpm} BPM · {key}', {
-                      bars: abcMeta.bar_count,
-                      notes: abcMeta.note_count,
-                      chords: abcMeta.chord_count,
-                      bpm: abcMeta.bpm,
-                      key: abcMeta.keyscale,
-                    })}
+              <div className="flash-abc-field">
+                <div className="flash-abc-editor">
+                  <div className="flash-abc-header">
+                    <div className="flash-abc-header-left">
+                      <span className="flash-abc-badge">ABC</span>
+                      {abcMeta ? (
+                        <span className="flash-abc-meta">
+                          {t('{bars} bars · {notes} vocal notes · {chords} chords · {bpm} BPM · {key}', {
+                            bars: abcMeta.bar_count,
+                            notes: abcMeta.note_count,
+                            chords: abcMeta.chord_count,
+                            bpm: abcMeta.bpm,
+                            key: abcMeta.keyscale,
+                          })}
+                        </span>
+                      ) : (
+                        <span className="flash-abc-meta">L:1/16 · Score Notation</span>
+                      )}
+                    </div>
+                    <div className="flash-abc-header-actions">
+                      <button type="button" className="add-layer-small-button flash-abc-action-btn" disabled={abcLoading} onClick={() => void refreshAbcFromProject(true)}>
+                        <RefreshCw size={11} className={abcLoading ? 'spin' : ''} aria-hidden="true" />
+                        {abcLoading ? t('Exporting…') : t('Sync ABC')}
+                      </button>
+                      <button type="button" className="flash-install-link flash-abc-action-btn" onClick={() => void downloadAbc()}>
+                        <Download size={11} aria-hidden="true" />
+                        {t('Download .abc')}
+                      </button>
+                    </div>
                   </div>
-                )}
+                  <textarea
+                    id="flash-abc-score"
+                    className="flash-abc-preview"
+                    rows={5}
+                    value={abcDraft}
+                    placeholder={t('ABC notation (L:1/16, chords, V: Vocal) exported from your BDF Studio score…')}
+                    onChange={event => {
+                      abcDirtyRef.current = true
+                      setAbcDirty(true)
+                      setAbcDraft(event.target.value)
+                    }}
+                  />
+                </div>
                 {abcMeta?.warnings?.map((warn, idx) => (
                   <div key={idx} className="voice-warning">{warn}</div>
                 ))}
