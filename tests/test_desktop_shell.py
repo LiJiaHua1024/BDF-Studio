@@ -1259,6 +1259,51 @@ def test_retried_close_request_invalidates_stale_hook_fallback(monkeypatch):
     assert evaluations >= 2
 
 
+def test_wait_server_ready_bypasses_system_proxy(monkeypatch):
+    seen_kwargs: list[dict] = []
+    base_url = desktop._format_base_url("127.0.0.1", 8787)
+
+    class _FakeResponse:
+        status_code = 200
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            seen_kwargs.append(kwargs)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def get(self, url):
+            assert url == f"{base_url}/api/health"
+            return _FakeResponse()
+
+    alive_thread = type("_AliveThread", (), {"is_alive": lambda self: True})()
+    monkeypatch.setattr(desktop.httpx, "Client", _FakeClient)
+    desktop._wait_server_ready(base_url, alive_thread, timeout_s=1.0)
+    assert seen_kwargs and seen_kwargs[0].get("trust_env") is False
+
+
+def test_missing_webview_fallback_opens_browser(monkeypatch, tmp_path):
+    called: list[tuple[str, str, int, bool]] = []
+
+    monkeypatch.setattr(desktop, "_has_graphical_display", lambda: True)
+    monkeypatch.setattr(desktop, "_load_webview", lambda: None)
+    monkeypatch.setattr(
+        desktop,
+        "_fallback_to_web",
+        lambda reason, host, port, open_browser: called.append((reason, host, port, open_browser)) or 0,
+    )
+
+    args = desktop.parse_args(["--host", "127.0.0.1", "--port", "8787"])
+    assert args.open_browser is False
+    assert desktop._main_inner(args, tmp_path / "bdf-studio.log") == 0
+    assert len(called) == 1
+    assert called[0][1:] == ("127.0.0.1", 8787, True)
+
+
 def test_frameless_main_close_button_uses_dirty_close_handshake_before_destroy():
     fake_wv = _FakeWebViewModule()
     manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)

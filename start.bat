@@ -96,7 +96,14 @@ if "%BDF_STUDIO_WEB_MODE%"=="1" (
 ".venv\Scripts\python.exe" -c "import webview" >nul 2>&1
 if errorlevel 1 (
   echo [BDF Studio] Installing desktop WebView shell ^(pywebview^)...
-  ".venv\Scripts\python.exe" -m pip install -e ".[desktop]" >nul 2>&1
+  ".venv\Scripts\python.exe" -m pip install -e ".[desktop]"
+  ".venv\Scripts\python.exe" -c "import webview" >nul 2>&1
+  if errorlevel 1 (
+    echo [BDF Studio] Warning: pywebview is unavailable; falling back to browser mode ^(--open-browser^).
+    ".venv\Scripts\python.exe" -m bdf_studio.server.app --open-browser %*
+    if errorlevel 1 goto :fail
+    exit /b 0
+  )
 )
 
 if "%BDF_STUDIO_CONSOLE_MODE%"=="1" (

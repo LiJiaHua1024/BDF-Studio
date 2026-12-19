@@ -181,9 +181,15 @@ if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import webview")) {
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        & $VenvPython -m pip install -e ".[desktop]" *> $null
+        & $VenvPython -m pip install -e ".[desktop]"
+        $pipExit = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $previousPreference
+    }
+    if ($pipExit -ne 0 -or -not (Test-PythonCommand -PythonExe $VenvPython -Code "import webview")) {
+        Write-Warning "[BDF Studio] pywebview install failed (exit $pipExit) or WebView2 is unavailable. Falling back to browser mode (--open-browser) / 桌面壳不可用，已自动回退浏览器模式。"
+        & $VenvPython -m bdf_studio.server.app --host $BindHost --port "$Port" --open-browser
+        exit $LASTEXITCODE
     }
 }
 

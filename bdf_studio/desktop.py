@@ -629,15 +629,16 @@ def _wait_for_initial_document_ready(window: Any, timeout: float = 4.0, paint_se
 def _wait_server_ready(base_url: str, server_thread: threading.Thread, timeout_s: float = 15.0) -> None:
     deadline = time.monotonic() + timeout_s
     health_url = f"{base_url}/api/health"
-    while time.monotonic() < deadline:
-        if not server_thread.is_alive():
-            raise RuntimeError("BDF Studio backend thread exited before becoming healthy")
-        try:
-            response = httpx.get(health_url, timeout=0.5)
-            if response.status_code == 200:
-                return
-        except Exception:
-            time.sleep(0.1)
+    with httpx.Client(trust_env=False, timeout=0.5) as client:
+        while time.monotonic() < deadline:
+            if not server_thread.is_alive():
+                raise RuntimeError("BDF Studio backend thread exited before becoming healthy")
+            try:
+                response = client.get(health_url)
+                if response.status_code == 200:
+                    return
+            except Exception:
+                time.sleep(0.1)
     raise RuntimeError(f"BDF Studio backend did not respond at {health_url} within {timeout_s:.1f}s")
 
 
@@ -1639,7 +1640,8 @@ def _main_inner(args: argparse.Namespace, log_path: Path) -> int:
 
     webview = _load_webview()
     if webview is None:
-        return _fallback_to_web("pywebview is not installed (install with `pip install -e .[desktop]`)", args.host, args.port, args.open_browser)
+        logger.warning("pywebview is unavailable; falling back to browser mode with auto-open enabled")
+        return _fallback_to_web("pywebview is not installed (install with `pip install -e .[desktop]`)", args.host, args.port, open_browser=True)
 
     connect = _connect_host(args.host)
     frameless = frameless_chrome_enabled(args.native_frame)
