@@ -1219,21 +1219,26 @@ export default function PianoRoll(props: Props) {
               ctx.fill()
             }
           }
-          if (drawDenseLabels && w >= 12) {
-            const labelBaseline = y + view.rowHeight * 0.68
+          if (drawDenseLabels && w >= 18) {
             if (note.lyric) {
+              ctx.save()
+              ctx.beginPath()
+              ctx.rect(x + 2, y + 1, Math.max(0, noteW - 4), noteH)
+              ctx.clip()
               ctx.fillStyle = lyricColor
               ctx.font = `600 ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, system-ui, sans-serif`
-              const padX = w > 20 ? 5 : 2
-              const maxLabelW = Math.max(1, w - (w > 20 ? 7 : 4))
-              ctx.fillText(note.lyric, x + padX, labelBaseline, maxLabelW)
+              ctx.textAlign = 'center'
+              ctx.textBaseline = 'middle'
+              const maxLabelW = Math.max(10, noteW - (w >= 28 ? 8 : 4))
+              ctx.fillText(note.lyric, x + noteW / 2, y + 1 + noteH / 2, maxLabelW)
+              ctx.restore()
             }
-            if (note.phonemes?.length && w > 22 && y > RULER_HEIGHT + 10) {
+            if (note.phonemes?.length && !showPhonemeStrip && w >= 44 && y > RULER_HEIGHT + 10) {
               ctx.fillStyle = '#8c92a1'
               ctx.font = '500 9px Inter, system-ui, sans-serif'
-              ctx.fillText(note.phonemes.map(p => `[${p.symbol}]`).join(''), x + 2, y - 3, Math.max(24, w + 18))
+              ctx.fillText(note.phonemes.map(p => `[${p.symbol}]`).join(''), x + 2, y - 3, Math.max(16, noteW - 4))
             }
-            if (props.track && lyricLanguageMismatch(note.lyric, note.language || props.track.language) && w > 18) {
+            if (props.track && lyricLanguageMismatch(note.lyric, note.language || props.track.language) && w >= 22) {
               ctx.fillStyle = '#ff596d'
               ctx.font = `bold ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, sans-serif`
               ctx.fillText('!', x + 4, Math.max(10, y - 3))
@@ -1334,39 +1339,40 @@ export default function PianoRoll(props: Props) {
 
           const strip = phonemeStripForNote(note)
           if (strip) {
+            ctx.save()
+            ctx.beginPath()
+            ctx.rect(strip.x, strip.y, strip.w, strip.h)
+            ctx.clip()
             for (const ph of note.phonemes) {
               const px = strip.x + ph.start_ms * strip.pxPerMs
-              const pw = Math.max(4, ph.duration_ms * strip.pxPerMs)
+              const pw = Math.max(2, ph.duration_ms * strip.pxPerMs)
               ctx.fillStyle = ph.is_vowel
                 ? (ph.locked ? '#38c499dd' : '#2f9e7acc')
                 : (ph.locked ? '#68a8f0dd' : '#4d8bd8cc')
               ctx.fillRect(px, strip.y, pw, strip.h)
-              ctx.strokeStyle = ph.locked ? '#ffd76d99' : 'rgba(15, 22, 34, 0.55)'
+              ctx.strokeStyle = ph.locked ? '#ffd76d99' : 'rgba(15, 22, 34, 0.5)'
               ctx.lineWidth = 1
               ctx.strokeRect(px + 0.5, strip.y + 0.5, Math.max(1, pw - 1), strip.h - 1)
-              if (pw >= 12) {
+              if (pw >= 18) {
                 ctx.save()
                 ctx.beginPath()
-                ctx.rect(px + 1, strip.y, pw - 2, strip.h)
+                ctx.rect(px + 2, strip.y, pw - 4, strip.h)
                 ctx.clip()
                 ctx.fillStyle = '#f2f7ff'
                 ctx.font = '600 9px Inter, system-ui, sans-serif'
-                ctx.fillText(ph.symbol, px + 2, strip.y + strip.h - 3)
+                ctx.textAlign = 'center'
+                ctx.textBaseline = 'middle'
+                ctx.fillText(ph.symbol, px + pw / 2, strip.y + strip.h / 2, pw - 4)
                 ctx.restore()
               }
             }
-            const first = note.phonemes[0]
-            const last = note.phonemes[note.phonemes.length - 1]
-            const edges = [first.start_ms]
             for (let index = 0; index < note.phonemes.length - 1; index++) {
-              edges.push(note.phonemes[index].start_ms + note.phonemes[index].duration_ms)
+              const boundaryMs = note.phonemes[index].start_ms + note.phonemes[index].duration_ms
+              const ex = Math.round(strip.x + boundaryMs * strip.pxPerMs)
+              ctx.fillStyle = 'rgba(234, 242, 255, 0.72)'
+              ctx.fillRect(ex, strip.y + 1, 1, strip.h - 2)
             }
-            edges.push(last.start_ms + last.duration_ms)
-            for (const boundaryMs of edges) {
-              const ex = strip.x + boundaryMs * strip.pxPerMs
-              ctx.fillStyle = '#eaf2ffee'
-              ctx.fillRect(ex - 1, strip.y, 2, strip.h)
-            }
+            ctx.restore()
           }
         }
       }
@@ -2121,9 +2127,10 @@ export default function PianoRoll(props: Props) {
     if (props.track?.type !== 'vocal' || !showPhonemeStrip || !note.phonemes?.length) return null
     const rect = noteRect(note)
     if (Number.isNaN(rect.y)) return null
-    const stripY = rect.y + rect.h + 1
+    const stripY = rect.y + rect.h + 2
     const stripH = 13
-    if (rect.w < 24 || stripY + stripH >= laneTop()) return null
+    const minReadableWidth = Math.max(42, note.phonemes.length * 16)
+    if (rect.w < minReadableWidth || stripY + stripH >= laneTop()) return null
     const durationMs = Math.max(1, noteDurationMs(note))
     return {
       x: rect.x,

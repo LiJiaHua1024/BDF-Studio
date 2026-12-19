@@ -1142,8 +1142,8 @@
 }
 
 .audio-clip-waveform u, .audio-clip-waveform s { position: absolute; top: 0; bottom: 0; width: 1px; pointer-events: none; text-decoration: none; }
-.audio-clip-waveform u { background: #6f7fa8aa; }
-.audio-clip-waveform s { width: 2px; background: #ffd166dd; }
+.audio-clip-waveform u { background: rgba(148, 163, 196, 0.16); }
+.audio-clip-waveform s { width: 1px; background: rgba(255, 209, 102, 0.28); }
 .audio-clip-waveform .warp-marker {
   position: absolute;
   top: 0;
@@ -1151,7 +1151,7 @@
   width: 10px;
   margin: 0 0 0 -5px;
   padding: 0;
-  background: linear-gradient(90deg, transparent 0, transparent 4px, #54e6c7 4px, #54e6c7 6px, transparent 6px);
+  background: linear-gradient(90deg, transparent 0, transparent 4.5px, rgba(226, 232, 240, 0.26) 4.5px, rgba(226, 232, 240, 0.26) 5.5px, transparent 5.5px);
   box-shadow: none;
   cursor: ew-resize;
   z-index: 4;
@@ -1165,18 +1165,30 @@
   width: 8px;
   height: 8px;
   transform: rotate(45deg);
-  background: #54e6c7;
-  border: 1px solid #d8fff5;
+  background: rgba(203, 213, 225, 0.52);
+  border: 1px solid rgba(15, 23, 42, 0.72);
 }
 .audio-clip-waveform .warp-marker-end {
   width: 14px;
   margin-left: -12px;
-  background: linear-gradient(90deg, transparent 0, transparent 10px, #54e6c7 10px, #54e6c7 12px, transparent 12px);
+  background: linear-gradient(90deg, transparent 0, transparent 10.5px, rgba(226, 232, 240, 0.26) 10.5px, rgba(226, 232, 240, 0.26) 11.5px, transparent 11.5px);
   box-shadow: none;
 }
 .audio-clip-waveform .warp-marker-end::after { left: 8px; }
-.audio-clip-waveform .warp-marker.selected { z-index: 6; }
-.audio-clip-waveform .warp-marker.selected::after { background: #ffd166; border-color: #fff2c2; box-shadow: 0 0 8px #ffd166; }
+.audio-clip-waveform .warp-marker:hover,
+.audio-clip-waveform .warp-marker.selected,
+.audio-clip-waveform .warp-marker.dragging {
+  z-index: 6;
+  background: linear-gradient(90deg, transparent 0, transparent 4px, rgba(255, 209, 102, 0.92) 4px, rgba(255, 209, 102, 0.92) 5.5px, transparent 5.5px);
+}
+.audio-clip-waveform .warp-marker-end:hover,
+.audio-clip-waveform .warp-marker-end.selected,
+.audio-clip-waveform .warp-marker-end.dragging {
+  background: linear-gradient(90deg, transparent 0, transparent 10px, rgba(255, 209, 102, 0.92) 10px, rgba(255, 209, 102, 0.92) 11.5px, transparent 11.5px);
+}
+.audio-clip-waveform .warp-marker:hover::after,
+.audio-clip-waveform .warp-marker.selected::after,
+.audio-clip-waveform .warp-marker.dragging::after { background: #ffd166; border-color: #fff2c2; box-shadow: 0 0 8px #ffd166; }
 .audio-clip-editor-controls select.clip-extract-stem-select {
   max-width: 92px;
   background: #0f1320;

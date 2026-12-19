@@ -2629,19 +2629,26 @@
   gap: 8px;
 }
 
-.v2-audio-tools-trigger {
+.v2-audio-tools-trigger,
+.v2-audio-header-right .v2-audio-analyze-btn {
   height: 22px;
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   background: #1e2026;
-  color: #9ba1ae;
+  color: #c5cbd6;
   font-size: 10px;
   font-weight: 500;
+  white-space: nowrap;
+}
+
+.v2-audio-tools-trigger {
+  color: #9ba1ae;
 }
 
 .v2-audio-tools-trigger:hover,
-.v2-audio-tools-trigger.active {
+.v2-audio-tools-trigger.active,
+.v2-audio-header-right .v2-audio-analyze-btn:hover:not(:disabled) {
   background: #272a33;
   border-color: rgba(255, 255, 255, 0.16);
   color: #eef1f6;
@@ -3023,30 +3030,44 @@
 }
 
 .v2-audio-waveform .warp-marker {
-  background: linear-gradient(90deg, transparent 0, transparent 4px, rgba(238, 241, 246, 0.88) 4px, rgba(238, 241, 246, 0.88) 5.5px, transparent 5.5px);
+  background: linear-gradient(90deg, transparent 0, transparent 4.5px, rgba(226, 232, 240, 0.24) 4.5px, rgba(226, 232, 240, 0.24) 5.5px, transparent 5.5px);
 }
 
 .v2-audio-waveform .warp-marker::after {
-  width: 7px;
-  height: 11px;
-  left: 1.5px;
+  width: 6px;
+  height: 9px;
+  left: 2px;
   top: 2px;
-  border-radius: 2px 2px 4px 4px;
+  border-radius: 2px 2px 3px 3px;
   transform: none;
-  background: #ffffff;
-  border: 1px solid #141518;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
+  background: rgba(214, 222, 235, 0.48);
+  border: 1px solid rgba(20, 21, 24, 0.78);
+  box-shadow: none;
 }
 
 .v2-audio-waveform .warp-marker-end {
-  background: linear-gradient(90deg, transparent 0, transparent 10px, rgba(238, 241, 246, 0.88) 10px, rgba(238, 241, 246, 0.88) 11.5px, transparent 11.5px);
+  background: linear-gradient(90deg, transparent 0, transparent 10.5px, rgba(226, 232, 240, 0.24) 10.5px, rgba(226, 232, 240, 0.24) 11.5px, transparent 11.5px);
 }
 
 .v2-audio-waveform .warp-marker-end::after {
-  left: 7.5px;
+  left: 8px;
 }
 
-.v2-audio-waveform .warp-marker.selected::after {
+.v2-audio-waveform .warp-marker:hover,
+.v2-audio-waveform .warp-marker.selected,
+.v2-audio-waveform .warp-marker.dragging {
+  background: linear-gradient(90deg, transparent 0, transparent 4px, rgba(255, 209, 102, 0.92) 4px, rgba(255, 209, 102, 0.92) 5.5px, transparent 5.5px);
+}
+
+.v2-audio-waveform .warp-marker-end:hover,
+.v2-audio-waveform .warp-marker-end.selected,
+.v2-audio-waveform .warp-marker-end.dragging {
+  background: linear-gradient(90deg, transparent 0, transparent 10px, rgba(255, 209, 102, 0.92) 10px, rgba(255, 209, 102, 0.92) 11.5px, transparent 11.5px);
+}
+
+.v2-audio-waveform .warp-marker:hover::after,
+.v2-audio-waveform .warp-marker.selected::after,
+.v2-audio-waveform .warp-marker.dragging::after {
   background: #ffd166;
   border-color: #141518;
   box-shadow: 0 0 8px rgba(255, 209, 102, 0.72);
