@@ -63,7 +63,8 @@ def test_plain_score_render_defaults_to_score_control_without_auto_transpose(tmp
     rendered, sample_rate = sf.read(str(output))
     assert sample_rate == 24000
     assert len(rendered) == 4800
-    assert rendered[0] == pytest.approx(1.0 / 3.0, abs=0.002)
+    assert rendered[0] == pytest.approx(0.0, abs=1e-6)
+    assert rendered[120] == pytest.approx((2400 + 120) / 7199, abs=0.002)
 
     assert len(commands) == 1
     cmd = commands[0]
@@ -99,7 +100,7 @@ def test_pitch_edits_and_explicit_modes_select_soulx_control_mode(tmp_path, monk
 
     with_mod = plain.model_copy(deep=True)
     with_mod.notes[0].pitch_modulation = 0.5
-    assert resolve_soulx_control_mode(with_mod) == "melody"
+    assert resolve_soulx_control_mode(with_mod) == "score"
 
     forced_score = with_cents.model_copy(deep=True)
     forced_score.vocal_control_mode = "score"

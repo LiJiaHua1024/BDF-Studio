@@ -513,8 +513,8 @@ def test_eng02_03_04_05_diffsinger_cache_trt_fp32_and_word_div(tmp_path: Path, m
 
     res = engine_cpu.synthesize(proj, track, tmp_path / "ds_out.wav")
     assert res.stage_timings_ms["phrase_cache_hits"] == 1.0
-    # ENG-05: [SP_head, zh/n, zh/a, SP_gap, zh/b, zh/o, SP_tail] -> vowels at 2 and 5 -> [2, 3, 1, 1]
-    assert recorded_word_divs[0] == [2, 3, 1, 1]
+    # ENG-05: [SP_head, zh/n, zh/a, SP_gap, zh/b, zh/o, SP_tail] with standalone internal SP -> [2, 1, 2, 1, 1]
+    assert recorded_word_divs[0] == [2, 1, 2, 1, 1]
     # ENG-02: Second phrase phoneme_timings must reference n3/n4 IDs and later start_ms (~2400ms+)
     p2_timings = [t for t in res.phoneme_timings if t["note_id"] in {n3.id, n4.id}]
     assert len(p2_timings) == 4

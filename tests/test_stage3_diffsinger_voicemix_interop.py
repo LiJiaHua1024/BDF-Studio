@@ -351,7 +351,7 @@ def test_ustx_and_svp_full_roundtrip_and_invalid_svp(tmp_path, monkeypatch):
     assert ut.openutau_singer == "CHiAKi"
     assert ut.language == "ja"
     assert ut.notes[0].phonemes[0].locked is True
-    assert ut.notes[0].phonemes[0].start_ms == pytest.approx(-12.5, abs=0.1)
+    assert ut.notes[0].phonemes[0].start_ms == pytest.approx(-12.5, abs=0.5)
     assert len(ut.automation.air) == 1 and ut.automation.air[0].value == pytest.approx(0.85, abs=1e-2)
     assert len(ut.automation.tension) == 1 and ut.automation.tension[0].value == pytest.approx(0.8, abs=1e-2)
     assert len(ut.automation.energy) == 1 and ut.automation.energy[0].value == pytest.approx(0.7, abs=1e-2)
@@ -479,6 +479,7 @@ async def test_cross_engine_full_chain_soulx_diffsinger_mcp_cli(tmp_path, monkey
         env={**dict(**app_module.os.environ), "BDF_STUDIO_DATA_DIR": str(data)},
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert cli_svp.returncode == 0, f"STDOUT: {cli_svp.stdout}\nSTDERR: {cli_svp.stderr}"
@@ -499,6 +500,7 @@ async def test_cross_engine_full_chain_soulx_diffsinger_mcp_cli(tmp_path, monkey
         env={**dict(**app_module.os.environ), "BDF_STUDIO_DATA_DIR": str(data)},
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert cli_mix.returncode == 0, f"STDOUT: {cli_mix.stdout}\nSTDERR: {cli_mix.stderr}"

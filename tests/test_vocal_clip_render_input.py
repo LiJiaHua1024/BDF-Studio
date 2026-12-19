@@ -180,16 +180,19 @@ def test_cross_type_same_tick_ordering_is_preserved_in_localized_envelopes():
         EnvelopePoint(ticks=960, value=0.7),
     ]
     spec = build_vocal_clip_render_input(project, track, clip)
-    assert [(point.ticks, point.value) for point in spec.track.automation.dynamic[:4]] == [
-        (0, 0.2),
+    assert [(point.ticks, point.value) for point in spec.track.automation.dynamic] == [
         (0, 0.9),
-        (480, 0.4),
         (480, 0.7),
+        (960, 0.8),
     ]
-    combined = sorted([*track.automation.dynamic, *clip.automation.dynamic], key=lambda point: point.ticks)
+    expected = [
+        EnvelopePoint(ticks=480, value=0.9),
+        EnvelopePoint(ticks=960, value=0.7),
+        EnvelopePoint(ticks=1440, value=0.8),
+    ]
     for local_tick in [0, 1, 479, 480, 481, 959]:
         assert envelope_value(spec.track.automation.dynamic, local_tick) == pytest.approx(
-            envelope_value(combined, 480 + local_tick), abs=1e-9
+            envelope_value(expected, 480 + local_tick), abs=1e-9
         )
 
 

@@ -213,6 +213,7 @@ def test_shortcut_wrapper_cli_dry_run_outputs_json():
         cwd=ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert completed.returncode == 0, completed.stderr

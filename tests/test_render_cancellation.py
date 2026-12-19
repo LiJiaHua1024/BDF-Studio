@@ -290,13 +290,14 @@ def test_vocal_completion_cancellation_before_integration_save_is_not_adopted(tm
 
     import bdf_studio.server.render_service as render_service_module
 
-    original_diagnostic = render_service_module.write_diagnostic
+    original_hash = render_service_module.vocal_render_input_hash
 
-    def cancel_after_diagnostic(*args, **kwargs):
-        original_diagnostic(*args, **kwargs)
+    def cancel_before_commit(*args, **kwargs):
+        digest = original_hash(*args, **kwargs)
         service.cancel_job(job.id)
+        return digest
 
-    monkeypatch.setattr(render_service_module, "write_diagnostic", cancel_after_diagnostic)
+    monkeypatch.setattr(render_service_module, "vocal_render_input_hash", cancel_before_commit)
     result = asyncio.run(service.run_vocal_render(job.id))
 
     completion = service.store.get(project.id)

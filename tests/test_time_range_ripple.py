@@ -43,7 +43,7 @@ def test_time_range_ripple_delete_splits_boundary_media_and_shifts_downstream():
         (480, 960, 960),
     ]
     assert lead.breaths == []
-    assert [(p.ticks, p.value) for p in lead.automation.dynamic] == [(0, 0.2), (480, 0.8666666666666667), (960, 1.0)]
+    assert [(p.ticks, p.value) for p in lead.automation.dynamic] == [(0, 0.2), (479, pytest.approx(0.6)), (480, pytest.approx(0.8666666666666667)), (960, 1.0)]
     assert [(p.ticks, p.bpm) for p in project.tempo_map] == [(0, 120), (1440, 140)]
     assert [(c.start_ticks, c.duration_ticks) for c in project.tracks[1].clips] == [(1440, 480)]
 
@@ -78,8 +78,8 @@ def test_time_range_ripple_shifts_volume_and_pan_automation():
 
     assert result["removed"]["automation_points"] == 2
     updated = project.tracks[0]
-    assert [(point.ticks, point.value) for point in updated.automation.volume] == [(240, 0.2), (480, pytest.approx(0.7)), (1200, 0.4)]
-    assert [(point.ticks, point.value) for point in updated.automation.pan] == [(240, -0.5), (480, pytest.approx(0.125)), (1200, -1.0)]
+    assert [(point.ticks, point.value) for point in updated.automation.volume] == [(240, 0.2), (479, pytest.approx(0.5)), (480, pytest.approx(0.7)), (1200, 0.4)]
+    assert [(point.ticks, point.value) for point in updated.automation.pan] == [(240, -0.5), (479, pytest.approx(0.0)), (480, pytest.approx(0.125)), (1200, -1.0)]
 
 
 def test_time_range_ripple_delete_rejects_frozen_track_without_mutating_project():

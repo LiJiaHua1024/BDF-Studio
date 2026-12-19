@@ -525,7 +525,7 @@ def test_handoff_cli_configure_status_scan_and_clip_atom(tmp_path):
     import sys
 
     def run(*args):
-        completed = subprocess.run([sys.executable, "-m", "bdf_studio.cli", *args], cwd=Path(__file__).resolve().parent.parent, env=env, capture_output=True, text=True, timeout=30)
+        completed = subprocess.run([sys.executable, "-m", "bdf_studio.cli", *args], cwd=Path(__file__).resolve().parent.parent, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30)
         assert completed.returncode == 0, completed.stderr + completed.stdout
         return json.loads(completed.stdout)
 
