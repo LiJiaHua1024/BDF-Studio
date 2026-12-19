@@ -246,10 +246,101 @@ for (const bridgeClass of ['.oa-select-native', '.oa-checkbox-native', '.oa-slid
   }
 }
 
+const cssFiles = walk(SRC_DIR, ['.css'])
+const allCss = cssFiles.map(f => fs.readFileSync(f, 'utf8')).join('\n')
+const cssClassSet = new Set()
+const buttonParentClassSet = new Set()
+for (const m of allCss.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) {
+  cssClassSet.add(m[1])
+}
+for (const m of allCss.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)[^,{;]*\bbutton\b/g)) {
+  buttonParentClassSet.add(m[1])
+}
+
+function getStaticClasses(opening) {
+  const classes = []
+  for (const attr of opening.attributes || []) {
+    if (attr.type !== 'JSXAttribute' || attr.name?.name !== 'className' || !attr.value) continue
+    if (attr.value.type === 'Literal' && typeof attr.value.value === 'string') {
+      classes.push(...attr.value.value.split(/\s+/).filter(Boolean))
+    } else if (attr.value.type === 'JSXExpressionContainer') {
+      const collect = n => {
+        if (!n || typeof n !== 'object') return
+        if (n.type === 'Literal' && typeof n.value === 'string') {
+          classes.push(...n.value.split(/\s+/).filter(Boolean))
+        } else if (n.type === 'TemplateElement' && n.value?.cooked) {
+          classes.push(...n.value.cooked.split(/\s+/).filter(Boolean))
+        }
+        for (const k of Object.keys(n)) {
+          if (k === 'start' || k === 'end') continue
+          const v = n[k]
+          if (Array.isArray(v)) v.forEach(collect)
+          else if (v && typeof v === 'object') collect(v)
+        }
+      }
+      collect(attr.value.expression)
+    }
+  }
+  return classes
+}
+
+for (const filePath of walk(SRC_DIR, ['.tsx'])) {
+  const text = fs.readFileSync(filePath, 'utf8')
+  const parsed = parseSync(filePath, text)
+  if (parsed.errors && parsed.errors.length > 0) continue
+
+  function visitButtons(node, ancestorClasses) {
+    if (!node || typeof node !== 'object') return
+    let nextAncestors = ancestorClasses
+    if (node.type === 'JSXElement' && node.openingElement?.name?.type === 'JSXIdentifier') {
+      const tag = node.openingElement.name.name
+      const ownClasses = getStaticClasses(node.openingElement)
+      if (tag === 'button') {
+        const styledByAncestor = ancestorClasses.some(c => buttonParentClassSet.has(c))
+        if (ownClasses.length === 0) {
+          if (!styledByAncestor) {
+            report(
+              filePath,
+              text,
+              node.openingElement.start,
+              'unstyled-bare-button',
+              'Bare <button> has no className and no styled button-container ancestor in CSS.',
+            )
+          }
+        } else if (!ownClasses.some(c => cssClassSet.has(c)) && !styledByAncestor) {
+          report(
+            filePath,
+            text,
+            node.openingElement.start,
+            'orphan-button-class',
+            `<button className="${ownClasses.join(' ')}"> has no matching CSS rule or button-container ancestor.`,
+          )
+        }
+      }
+      if (ownClasses.length > 0) {
+        nextAncestors = [...ancestorClasses, ...ownClasses]
+      }
+    }
+    for (const key of Object.keys(node)) {
+      if (key === 'start' || key === 'end' || key === 'loc') continue
+      const val = node[key]
+      if (Array.isArray(val)) {
+        for (const item of val) {
+          if (item && typeof item === 'object' && typeof item.type === 'string') visitButtons(item, nextAncestors)
+        }
+      } else if (val && typeof val === 'object' && typeof val.type === 'string') {
+        visitButtons(val, nextAncestors)
+      }
+    }
+  }
+
+  visitButtons(parsed.program, [])
+}
+
 if (violations.length > 0) {
   console.error(`Native control gate FAILED (${violations.length} violation${violations.length === 1 ? '' : 's'}):`)
   for (const item of violations) console.error(`  - ${item}`)
   process.exit(1)
 }
 
-console.log(`test-no-native-controls: PASS (0 native control violations across ${scannedFiles.length} TS/TSX files and splash/)`)
+console.log(`test-no-native-controls: PASS (0 native control or orphan-button violations across ${scannedFiles.length} TS/TSX files, ${cssFiles.length} CSS files, and splash/)`)
