@@ -745,7 +745,7 @@
   width: 100%;
   box-sizing: border-box;
   margin: 0;
-  padding: 6px 4px 4px;
+  padding: 5px 2px 3px;
   border: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 0;
@@ -754,7 +754,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
   overflow: hidden;
 }
 
@@ -776,19 +776,19 @@
   position: absolute;
   top: 0;
   left: 0;
-  width: 18px;
-  height: 18px;
+  width: 15px;
+  height: 15px;
   clip-path: polygon(0 0, 100% 0, 0 100%);
   display: flex;
   align-items: flex-start;
   justify-content: flex-start;
-  padding: 1.5px 0 0 2.5px;
+  padding: 1px 0 0 2px;
   pointer-events: none;
   z-index: 2;
 }
 
 .track-corner-index span {
-  font-size: 8px;
+  font-size: 7.5px;
   font-weight: 700;
   line-height: 1;
   color: #101216;
@@ -799,13 +799,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  margin-top: 2px;
   flex: none;
 }
 
 .track-list.v2-track-rail .track-avatar-badge {
-  width: 30px;
-  height: 30px;
-  min-width: 30px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
   border-radius: 50%;
   border: 1.5px solid #0099d6;
   background: #1b1d23;
@@ -847,13 +848,14 @@
 }
 
 .track-list.v2-track-rail .track-name {
-  width: 60px;
-  max-width: 60px;
+  width: 64px;
+  max-width: 64px;
   height: 14px;
   min-height: 14px;
-  padding: 0 2px;
-  font-size: 9.5px;
+  padding: 0 1px;
+  font-size: 9px;
   font-weight: 500;
+  letter-spacing: -0.02em;
   line-height: 14px;
   text-align: center;
   color: #a0a7b4;

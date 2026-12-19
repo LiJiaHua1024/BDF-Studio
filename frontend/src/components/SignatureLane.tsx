@@ -132,9 +132,6 @@ export default function SignatureLane(props: Props) {
         const x = Math.floor(xForTick(tick)) + 0.5
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
-        ctx.fillStyle = '#6c7280'
-        ctx.font = '500 8px Inter, system-ui, sans-serif'
-        ctx.fillText(String(bar + 1), x + 3, 10)
       }
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'
       ctx.beginPath(); ctx.moveTo(0, HEIGHT - .5); ctx.lineTo(width, HEIGHT - .5); ctx.stroke()

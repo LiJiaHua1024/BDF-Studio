@@ -332,10 +332,26 @@ export default function TempoLane(props: Props) {
         ctx.fillStyle = point.ticks === 0 ? '#60a5fa' : '#3b82f6'
         ctx.strokeStyle = selected ? '#ffffff' : '#14161b'
         ctx.beginPath(); ctx.arc(x, y, selected ? 5 : 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
-        if (selected || x - lastLabelX > 42) {
-          ctx.fillStyle = selected ? '#ffffff' : '#bfdbfe'
+        if (selected || x - lastLabelX > 48) {
+          const labelText = `${point.bpm.toFixed(1)}`
+          ctx.save()
           ctx.font = '600 9px Inter, system-ui, sans-serif'
-          ctx.fillText(`${point.bpm.toFixed(1)}`, x + 7, y + 3)
+          const textWidth = ctx.measureText(labelText).width
+          const pillW = Math.ceil(textWidth) + 8
+          const pillH = 13
+          const pillX = x + 7
+          const pillY = y >= 19 ? Math.max(2, y - pillH - 4) : Math.min(HEIGHT - pillH - 2, y + 5)
+          ctx.fillStyle = 'rgba(13, 17, 26, 0.92)'
+          ctx.strokeStyle = selected ? '#93c5fd' : 'rgba(59, 130, 246, 0.45)'
+          ctx.lineWidth = 1
+          ctx.beginPath()
+          ctx.roundRect(pillX, pillY, pillW, pillH, 4)
+          ctx.fill()
+          ctx.stroke()
+          ctx.fillStyle = selected ? '#ffffff' : '#dbeafe'
+          ctx.textBaseline = 'middle'
+          ctx.fillText(labelText, pillX + 4, pillY + pillH / 2 + 0.5)
+          ctx.restore()
           lastLabelX = x
         }
       }
