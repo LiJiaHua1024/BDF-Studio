@@ -1,8 +1,10 @@
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
+from urllib.parse import urlunparse
 from pathlib import Path
 
 import httpx
@@ -16,6 +18,12 @@ from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "template_library_qa"
+
+
+def _unused_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
 
 
 def wait_health(base: str):
@@ -49,12 +57,13 @@ def test_local_template_library_browser(tmp_path):
     store = ProjectStore(data / "projects")
     store.save(project)
 
+    port = _unused_port()
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(data)
-    env["BDF_STUDIO_PORT"] = "8844"
+    env["BDF_STUDIO_PORT"] = str(port)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
     server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    base = "http://127.0.0.1:8844"
+    base = urlunparse(("http", f"127.0.0.1:{port}", "", "", "", ""))
     results = {"console_errors": []}
     try:
         wait_health(base)
