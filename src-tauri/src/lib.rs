@@ -1335,4 +1335,527 @@ mod tests {
         let long_verbatim = format!(r"\\?\{long_rest}");
         assert_eq!(super::strip_windows_verbatim_str(&long_verbatim), long_verbatim);
     }
+
+    struct TempDir {
+        path: std::path::PathBuf,
+    }
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+            let seq = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let path = std::env::temp_dir().join(format!(
+                "bdf_studio_unit_{tag}_{}_{seq}_{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).expect("create isolated test temp dir");
+            Self { path }
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            for _ in 0..10 {
+                if std::fs::remove_dir_all(&self.path).is_ok() || !self.path.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+    }
+
+    fn spawn_health_stub(status_line: &'static str) -> (u16, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind health stub");
+        let port = listener.local_addr().expect("health stub addr").port();
+        listener
+            .set_nonblocking(true)
+            .expect("make health stub nonblocking");
+        let handle = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                        let mut request_bytes = Vec::new();
+                        let mut req_buf = [0u8; 512];
+                        while request_bytes.len() < 1024 {
+                            match stream.read(&mut req_buf) {
+                                Ok(0) => break,
+                                Ok(read) => {
+                                    request_bytes.extend_from_slice(&req_buf[..read]);
+                                    if request_bytes.windows(4).any(|w| w == b"\r\n\r\n") {
+                                        break;
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        let request = String::from_utf8_lossy(&request_bytes).to_string();
+                        let response = format!(
+                            "{status_line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                        let _ = stream.flush();
+                        return request;
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        if std::time::Instant::now() >= deadline {
+                            panic!("health stub timed out waiting for probe_health connection");
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(err) => panic!("health stub accept failed: {err}"),
+                }
+            }
+        });
+        (port, handle)
+    }
+
+    fn spawn_sleeping_child() -> std::process::Child {
+        #[cfg(target_os = "windows")]
+        let mut cmd = {
+            let mut cmd = std::process::Command::new("ping");
+            cmd.args(["-n", "30", "127.0.0.1"]);
+            cmd
+        };
+        #[cfg(not(target_os = "windows"))]
+        let mut cmd = {
+            let mut cmd = std::process::Command::new("sleep");
+            cmd.arg("30");
+            cmd
+        };
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(super::CREATE_NO_WINDOW);
+        }
+        cmd.spawn()
+            .expect("spawn long-running dummy child process")
+    }
+
+    fn process_is_alive(pid: u32) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            let filter = format!("PID eq {pid}");
+            let output = std::process::Command::new("tasklist")
+                .args(["/FI", &filter, "/NH"])
+                .output()
+                .expect("run tasklist");
+            String::from_utf8_lossy(&output.stdout).contains(&pid.to_string())
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false)
+        }
+    }
+
+    struct FailingAfterFirstChunk {
+        sent: bool,
+    }
+
+    impl std::io::Read for FailingAfterFirstChunk {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.sent {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "simulated sidecar pipe failure",
+                ));
+            }
+            self.sent = true;
+            let payload = "第一行正常\r\n残留未换行".as_bytes();
+            let len = payload.len().min(buf.len());
+            buf[..len].copy_from_slice(&payload[..len]);
+            Ok(len)
+        }
+    }
+
+    #[test]
+    fn pick_free_port_avoids_occupied_ports_and_returns_bindable_port() {
+        let mut listeners = Vec::new();
+        let mut picked_ports = Vec::new();
+        for _ in 0..4 {
+            let blocker =
+                std::net::TcpListener::bind("127.0.0.1:0").expect("occupy a loopback port");
+            let blocked_port = blocker.local_addr().expect("blocker addr").port();
+            let picked = super::pick_free_port();
+            assert_ne!(picked, 0, "pick_free_port must return a usable port");
+            assert_ne!(
+                picked, blocked_port,
+                "pick_free_port returned the already occupied port {blocked_port}"
+            );
+            assert!(
+                !picked_ports.contains(&picked),
+                "pick_free_port returned duplicate port {picked}"
+            );
+            let picked_listener = std::net::TcpListener::bind(("127.0.0.1", picked))
+                .expect("picked port should be immediately bindable");
+            picked_ports.push(picked);
+            listeners.push(blocker);
+            listeners.push(picked_listener);
+        }
+        drop(listeners);
+    }
+
+    #[test]
+    fn probe_health_accepts_http_200_from_local_endpoint() {
+        let (port, stub) = spawn_health_stub("HTTP/1.1 200 OK");
+        assert!(
+            super::probe_health(port),
+            "HTTP 200 from /api/health must be treated as ready"
+        );
+        let request = stub.join().expect("health stub thread must not panic");
+        assert!(
+            request.starts_with("GET /api/health HTTP/1.1\r\n"),
+            "unexpected health request: {request:?}"
+        );
+        assert!(
+            request.contains(&format!("Host: 127.0.0.1:{port}\r\n")),
+            "missing Host header for port {port}: {request:?}"
+        );
+    }
+
+    #[test]
+    fn probe_health_rejects_non_200_response_and_closed_port() {
+        let (port, stub) = spawn_health_stub("HTTP/1.1 503 Service Unavailable");
+        assert!(
+            !super::probe_health(port),
+            "non-200 health response must be rejected"
+        );
+        let request = stub.join().expect("health stub thread must not panic");
+        assert!(
+            request.starts_with("GET /api/health HTTP/1.1"),
+            "unexpected health request: {request:?}"
+        );
+
+        let closed_listener =
+            std::net::TcpListener::bind("127.0.0.1:0").expect("reserve a loopback port");
+        let closed_port = closed_listener.local_addr().expect("reserved addr").port();
+        drop(closed_listener);
+        assert!(
+            !super::probe_health(closed_port),
+            "health probe must fail when no listener is bound"
+        );
+    }
+
+    #[test]
+    fn stream_child_pipe_splits_utf8_lines_and_writes_non_ascii_log_file() {
+        let temp = TempDir::new("侧车_日志");
+        let log_dir = temp.path().join("嵌套目录");
+        std::fs::create_dir_all(&log_dir).expect("create nested non-ascii log dir");
+        let log_file = log_dir.join("sidecar_日志.log");
+        let shared = std::sync::Arc::new(super::SharedState::default());
+        let payload = "第一行\r\nsecond line\n\n  最后一行".as_bytes().to_vec();
+
+        super::stream_child_pipe(
+            std::io::Cursor::new(payload),
+            std::sync::Arc::clone(&shared),
+            log_file.clone(),
+        );
+
+        let logs: Vec<String> = shared
+            .logs
+            .lock()
+            .expect("logs lock")
+            .iter()
+            .cloned()
+            .collect();
+        assert_eq!(
+            logs,
+            vec![
+                "第一行".to_string(),
+                "second line".to_string(),
+                "  最后一行".to_string()
+            ]
+        );
+        let content = std::fs::read_to_string(&log_file).expect("read utf8 log file");
+        assert_eq!(content, "第一行\nsecond line\n  最后一行\n");
+    }
+
+    #[test]
+    fn stream_child_pipe_keeps_complete_lines_and_stops_on_read_error() {
+        let temp = TempDir::new("pipe_error");
+        let log_file = temp.path().join("pipe_error.log");
+        let shared = std::sync::Arc::new(super::SharedState::default());
+
+        super::stream_child_pipe(
+            FailingAfterFirstChunk { sent: false },
+            std::sync::Arc::clone(&shared),
+            log_file.clone(),
+        );
+
+        let logs: Vec<String> = shared
+            .logs
+            .lock()
+            .expect("logs lock")
+            .iter()
+            .cloned()
+            .collect();
+        assert_eq!(logs, vec!["第一行正常".to_string()]);
+        let content = std::fs::read_to_string(&log_file).expect("read pipe error log");
+        assert_eq!(content, "第一行正常\n");
+    }
+
+    #[test]
+    fn push_log_evicts_oldest_entries_at_queue_limit_and_keeps_file_history() {
+        let temp = TempDir::new("log_cap");
+        let log_file = temp.path().join("cap.log");
+        let shared = super::SharedState::default();
+        let total = super::MAX_LOG_LINES + 17;
+
+        for index in 0..total {
+            super::push_log(&shared, format!("line-{index:03}\r\n"), Some(&log_file));
+        }
+
+        let last = format!("line-{:03}", total - 1);
+        {
+            let queue = shared.logs.lock().expect("logs lock");
+            assert_eq!(queue.len(), super::MAX_LOG_LINES);
+            assert_eq!(queue.front().map(String::as_str), Some("line-017"));
+            assert_eq!(queue.back().map(String::as_str), Some(last.as_str()));
+        }
+        let file_text = std::fs::read_to_string(&log_file).expect("read log file");
+        let file_lines: Vec<&str> = file_text.lines().collect();
+        assert_eq!(file_lines.len(), total, "log file should keep full history");
+        assert_eq!(file_lines.first().copied(), Some("line-000"));
+        assert_eq!(file_lines.last().copied(), Some(last.as_str()));
+    }
+
+    #[test]
+    fn push_log_handles_blank_lines_missing_log_dir_and_poisoned_queue() {
+        let temp = TempDir::new("log_errors");
+        let shared = super::SharedState::default();
+
+        let blank_log = temp.path().join("blank.log");
+        super::push_log(&shared, "", Some(&blank_log));
+        super::push_log(&shared, "\r\n\n", Some(&blank_log));
+        assert!(shared.logs.lock().expect("logs lock").is_empty());
+        assert!(!blank_log.exists(), "blank lines must not create log files");
+
+        let unwritable = temp.path().join("missing_parent").join("sidecar.log");
+        super::push_log(&shared, "memory survives bad path", Some(&unwritable));
+        {
+            let logs = shared.logs.lock().expect("logs lock");
+            assert_eq!(logs.len(), 1);
+            assert_eq!(
+                logs.front().map(String::as_str),
+                Some("memory survives bad path")
+            );
+        }
+        assert!(!unwritable.exists());
+
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = shared.logs.lock().expect("logs lock before poison");
+            panic!("intentional log queue lock poisoning");
+        }));
+        assert!(poisoned.is_err());
+        assert!(shared.logs.is_poisoned());
+
+        let fallback_file = temp.path().join("poisoned_file.log");
+        super::push_log(
+            &shared,
+            "file still receives line after poison\r\n",
+            Some(&fallback_file),
+        );
+        assert_eq!(
+            std::fs::read_to_string(&fallback_file).expect("read fallback log"),
+            "file still receives line after poison\n"
+        );
+        assert!(
+            shared.logs.lock().is_err(),
+            "poisoned queue stays unavailable without panicking"
+        );
+    }
+
+    #[test]
+    fn kill_child_process_terminates_running_child_and_clears_slot() {
+        let child = spawn_sleeping_child();
+        let pid = child.id();
+        assert!(process_is_alive(pid), "dummy child should be running");
+        let shared = super::SharedState::default();
+        *shared.child.lock().expect("child lock") = Some(child);
+
+        super::kill_child_process(&shared);
+
+        assert!(
+            shared.child.lock().expect("child lock").is_none(),
+            "child slot must be cleared after kill"
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while process_is_alive(pid) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(
+            !process_is_alive(pid),
+            "killed sidecar child process {pid} is still alive"
+        );
+    }
+
+    #[test]
+    fn kill_child_process_handles_absent_and_poisoned_child_slot() {
+        let shared = super::SharedState::default();
+        super::kill_child_process(&shared);
+        assert!(shared.child.lock().expect("child lock").is_none());
+
+        let poison_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = shared.child.lock().expect("child lock before poison");
+            panic!("intentional child slot lock poisoning");
+        }));
+        assert!(poison_result.is_err());
+        assert!(shared.child.is_poisoned());
+
+        super::kill_child_process(&shared);
+        assert!(
+            shared.child.lock().is_err(),
+            "kill_child_process must return cleanly on a poisoned mutex"
+        );
+    }
+
+    #[test]
+    fn set_status_updates_shared_state_and_handles_zero_port_and_poisoned_lock() {
+        let shared = super::SharedState::default();
+        {
+            let initial = shared.status.lock().expect("status lock");
+            assert!(!initial.ready);
+            assert_eq!(initial.port, 0);
+            assert!(initial.base_url.is_empty());
+        }
+
+        super::set_status(&shared, true, 1.0, "Ready / 就绪", "", 51234);
+        {
+            let status = shared.status.lock().expect("status lock");
+            assert!(status.ready);
+            assert_eq!(status.progress, 1.0);
+            assert_eq!(status.message, "Ready / 就绪");
+            assert!(status.error.is_empty());
+            assert_eq!(status.port, 51234);
+            assert_eq!(status.base_url, "http://127.0.0.1:51234");
+        }
+
+        super::set_status(&shared, false, 0.5, "Engine exited", "boom", 0);
+        {
+            let status = shared.status.lock().expect("status lock");
+            assert!(!status.ready);
+            assert_eq!(status.progress, 0.5);
+            assert_eq!(status.message, "Engine exited");
+            assert_eq!(status.error, "boom");
+            assert_eq!(status.port, 0);
+            assert!(
+                status.base_url.is_empty(),
+                "port 0 must not produce a base_url"
+            );
+        }
+
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = shared.status.lock().expect("status lock before poison");
+            panic!("intentional status lock poisoning");
+        }));
+        assert!(poisoned.is_err());
+        super::set_status(&shared, true, 1.0, "ignored", "", 9999);
+        assert!(shared.status.is_poisoned());
+    }
+
+    #[test]
+    fn strip_windows_verbatim_prefix_handles_non_ascii_unc_and_length_boundary() {
+        let cjk_rest = "C:\\用户\\李家华\\AppData\\Local\\BDF Studio\\音频数据";
+        let cjk_verbatim = format!("\\\\?\\{cjk_rest}");
+        assert_eq!(
+            super::strip_windows_verbatim_prefix(std::path::PathBuf::from(&cjk_verbatim)),
+            std::path::PathBuf::from(cjk_rest)
+        );
+
+        let cjk_long_rest = format!("C:\\用户\\{}", "音".repeat(300));
+        let cjk_long_verbatim = format!("\\\\?\\{cjk_long_rest}");
+        assert_eq!(
+            super::strip_windows_verbatim_prefix(std::path::PathBuf::from(&cjk_long_verbatim)),
+            std::path::PathBuf::from(&cjk_long_verbatim),
+            "verbatim paths over the safe limit must stay verbatim"
+        );
+
+        let boundary_below = "a".repeat(super::WINDOWS_SAFE_PATH_THRESHOLD - 1);
+        let below = format!("\\\\?\\{boundary_below}");
+        assert_eq!(
+            super::strip_windows_verbatim_prefix(std::path::PathBuf::from(&below)),
+            std::path::PathBuf::from(&boundary_below)
+        );
+
+        let boundary_at = "a".repeat(super::WINDOWS_SAFE_PATH_THRESHOLD);
+        let at = format!("\\\\?\\{boundary_at}");
+        assert_eq!(
+            super::strip_windows_verbatim_prefix(std::path::PathBuf::from(&at)),
+            std::path::PathBuf::from(&at),
+            "the exact safe-length boundary must not be stripped"
+        );
+
+        let unc_tail = format!("服务器\\共享\\资料\\{}", "文".repeat(250));
+        let overlong_unc = format!("\\\\?\\UNC\\{unc_tail}");
+        assert_eq!(
+            super::strip_windows_verbatim_prefix(std::path::PathBuf::from(&overlong_unc)),
+            std::path::PathBuf::from(&overlong_unc),
+            "overlong UNC verbatim paths must stay verbatim"
+        );
+
+        let short_unc = r"\\?\unc\服务器\共享\音频";
+        assert_eq!(
+            super::strip_windows_verbatim_prefix(std::path::PathBuf::from(short_unc)),
+            std::path::PathBuf::from(r"\\服务器\共享\音频")
+        );
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::ffi::OsString;
+            use std::os::windows::ffi::OsStringExt;
+            let wide: Vec<u16> = vec![
+                '\\' as u16,
+                '\\' as u16,
+                '?' as u16,
+                '\\' as u16,
+                'C' as u16,
+                ':' as u16,
+                '\\' as u16,
+                0xD800,
+            ];
+            let non_utf8 = std::path::PathBuf::from(OsString::from_wide(&wide));
+            assert_eq!(
+                super::strip_windows_verbatim_prefix(non_utf8.clone()),
+                non_utf8,
+                "paths that are not valid UTF-16/UTF-8 must pass through unchanged"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_filter_extensions_handles_empty_multi_pattern_and_dedup() {
+        let empty: Vec<String> = Vec::new();
+        assert!(super::parse_filter_extensions(&empty).is_empty());
+
+        let patterns = vec![
+            "Audio (*.WAV;*.mp3)".to_string(),
+            "*.wav, *.Flac".to_string(),
+            "no extension here".to_string(),
+            "*.a-b_1;*.tar.gz;*.".to_string(),
+        ];
+        let parsed = super::parse_filter_extensions(&patterns);
+        assert_eq!(
+            parsed.iter().map(String::as_str).collect::<Vec<_>>(),
+            vec!["wav", "mp3", "flac", "a-b_1", "tar"]
+        );
+    }
 }
