@@ -82,8 +82,8 @@ def test_corrupt_project_file_is_visible_but_not_openable(tmp_path):
             assert overflow <= 1
 
             initial_project_id = page.locator("select.project-select").input_value()
-            page.once("dialog", lambda dialog: dialog.accept())
             page.locator(".project-manager-row.current button[title='Delete project']").click()
+            page.get_by_test_id("daw-dialog-confirm").click()
             page.wait_for_function(
                 "previous => document.querySelector('select.project-select')?.value && document.querySelector('select.project-select').value !== previous",
                 arg=initial_project_id,

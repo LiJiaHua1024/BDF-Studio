@@ -12,6 +12,8 @@ export interface DawSelectOption {
 }
 
 export interface DawSelectProps {
+  id?: string
+  testId?: string
   value: string
   options: DawSelectOption[]
   onChange(value: string): void
@@ -186,6 +188,8 @@ export function DawSelect(props: DawSelectProps) {
       </div>
       <select
         ref={selectRef}
+        id={props.id}
+        data-testid={props.testId}
         className={['oa-select-native', props.selectClassName || ''].filter(Boolean).join(' ')}
         aria-label={props.ariaLabel}
         title={props.title}

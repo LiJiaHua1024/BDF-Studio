@@ -196,6 +196,7 @@ def test_arrangement_range_sample_browser(tmp_path):
 
             row = page.locator(".sample-row", has_text="Browser Range Sample")
             row.locator(".sample-delete-button").click()
+            page.get_by_test_id("daw-dialog-confirm").click()
             page.wait_for_timeout(500)
             assert httpx.get(f"{base}/api/samples", timeout=3).json() == []
             persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()

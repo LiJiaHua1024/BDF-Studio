@@ -6,7 +6,7 @@ import LevelMeter from './LevelMeter'
 import LoudnessMeter from './LoudnessMeter'
 import { api, whenAuthSessionReady } from '../api'
 import { tr, useI18n } from '../i18n'
-import { DawKnob, DawSelect, DawSlider, DraftNumberInput } from './daw'
+import { DawCheckbox, DawDisclosure, DawKnob, DawSelect, DawSlider, DraftNumberInput } from './daw'
 import { isImeComposing } from '../shortcuts'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { MASTER_OUTPUT_TARGET, activeSends, routingOutputTarget, routingPatchCreatesCycle } from '../routing'
@@ -688,10 +688,12 @@ function FxLibraryModal(props: {
                 {pluginError && <div className="fx-library-error plugin-error">{pluginError}</div>}
                 {pluginScan?.truncated && <div className="plugin-scan-warning">{t('Scan stopped at the safety limit; narrow the folder to inspect additional plugins.')}</div>}
                 {pluginScan && pluginScan.errors.length > 0 && (
-                  <details className="plugin-scan-errors">
-                    <summary>{t('Some plugins could not be inspected ({count})', { count: pluginScan.errors.length })}</summary>
+                  <DawDisclosure
+                    className="plugin-scan-errors"
+                    summary={t('Some plugins could not be inspected ({count})', { count: pluginScan.errors.length })}
+                  >
                     {pluginScan.errors.map((item, index) => <code key={`${item.path}-${index}`}>{item.path}: {item.error}</code>)}
-                  </details>
+                  </DawDisclosure>
                 )}
                 {!pluginScan && !pluginScanning && <div className="fx-library-empty plugin-empty">{t('Scan a folder to discover VST3/AU plugins. Nothing is mounted automatically.')}</div>}
                 {pluginScan && visiblePlugins.length === 0 && !pluginScanning && <div className="fx-library-empty plugin-empty">{pluginScan.plugins.length ? t('No native plugins match the search.') : t('No native plugins found in the scanned folders.')}</div>}
@@ -757,11 +759,10 @@ function ExternalPluginEffectControls(props: {
           return (
             <label className="external-plugin-param boolean" data-plugin-parameter={parameter.name} key={parameter.name}>
               <span>{label}</span>
-              <input
-                aria-label={label}
-                type="checkbox"
+              <DawCheckbox
+                ariaLabel={label}
                 checked={Boolean(value)}
-                onChange={event => props.onPatchParameter(parameter.name, event.target.checked)}
+                onChange={next => props.onPatchParameter(parameter.name, next)}
               />
               {parameter.units && <em>{parameter.units}</em>}
             </label>
@@ -772,9 +773,13 @@ function ExternalPluginEffectControls(props: {
             <label className="external-plugin-param string" data-plugin-parameter={parameter.name} key={parameter.name}>
               <span>{label}</span>
               {parameter.options?.length ? (
-                <select aria-label={label} value={String(value)} onChange={event => props.onPatchParameter(parameter.name, event.target.value)}>
-                  {parameter.options.map(option => <option key={option} value={option}>{option}</option>)}
-                </select>
+                <DawSelect
+                  compact
+                  ariaLabel={label}
+                  value={String(value)}
+                  onChange={next => props.onPatchParameter(parameter.name, next)}
+                  options={parameter.options.map(option => ({ value: option, label: option }))}
+                />
               ) : (
                 <input aria-label={label} value={String(value)} onChange={event => props.onPatchParameter(parameter.name, event.target.value)} />
               )}
@@ -789,9 +794,13 @@ function ExternalPluginEffectControls(props: {
           return (
             <label className="external-plugin-param string" data-plugin-parameter={parameter.name} key={parameter.name}>
               <span>{label}</span>
-              <select aria-label={label} value={String(numeric)} onChange={event => props.onPatchParameter(parameter.name, Number(event.target.value))}>
-                {discreteNumericOptions.map(option => <option key={option} value={String(Number(option))}>{option}{parameter.units || ''}</option>)}
-              </select>
+              <DawSelect
+                compact
+                ariaLabel={label}
+                value={String(numeric)}
+                onChange={next => props.onPatchParameter(parameter.name, Number(next))}
+                options={discreteNumericOptions.map(option => ({ value: String(Number(option)), label: `${option}${parameter.units || ''}` }))}
+              />
             </label>
           )
         }
@@ -822,11 +831,10 @@ function ExternalPluginEffectControls(props: {
           </label>
         )
       })}
-      <details className="external-plugin-details">
-        <summary>{t('Plugin details')}</summary>
+      <DawDisclosure className="external-plugin-details" summary={t('Plugin details')}>
         <code>{settings.path}</code>
         <span>{t('Parameter values are static project snapshots in M5.1; automation, native editor windows, and plugin preset blobs are not claimed.')}</span>
-      </details>
+      </DawDisclosure>
     </div>
   )
 }
@@ -1548,10 +1556,9 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
           </div>
         )
       })()}
-      <details className="fx-truth-details">
-        <summary>{t('DSP notes')}</summary>
+      <DawDisclosure className="fx-truth-details" summary={t('DSP notes')}>
         <div className="fx-truth-note">{t('Shelf filters use WebAudio/export slopes and compressor uses a smooth internal knee. Native plug-ins run during offline host render. Reverb spaces, Vocal EQ curves, and de-esser processing run inside BDF Studio DSP; Master Limiter uses a 5ms lookahead with delay compensation and live output/reduction metering.')}</div>
-      </details>
+      </DawDisclosure>
     </div>
   )
 }

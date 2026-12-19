@@ -4,7 +4,7 @@ import { api, renderFileUrl } from '../api'
 import { tStatus, useI18n } from '../i18n'
 import type { Project, RenderJob } from '../types'
 import { ADD_LAYER_TYPES, addLayerCandidateCommitted, addLayerSelectionValid, groupAddLayerCandidates, formatAddLayerSeconds, layerTypeLabelKey, validateAddLayerForm, type AddLayerType } from '../addLayer'
-import { DawModal } from './daw/DawModal'
+import { DawAudioPlayer, DawCheckbox, DawModal, DawProgress, DawSelect } from './daw'
 
 interface Props {
   open: boolean
@@ -137,9 +137,14 @@ export default function AddLayerPanel(props: Props) {
       <section className="add-layer-form-section" aria-label={t('Layer generation settings')}>
         <div className="oa-form-grid add-layer-form-grid">
           <label htmlFor="add-layer-type">{t('Layer type')}</label>
-          <select id="add-layer-type" className="add-layer-type-select" value={layerType} onChange={event => setLayerType(event.target.value as AddLayerType)}>
-            {ADD_LAYER_TYPES.map(type => <option key={type} value={type}>{t(layerTypeLabelKey(type))}</option>)}
-          </select>
+          <DawSelect
+            id="add-layer-type"
+            selectClassName="add-layer-type-select"
+            ariaLabel={t('Layer type')}
+            value={layerType}
+            onChange={value => setLayerType(value as AddLayerType)}
+            options={ADD_LAYER_TYPES.map(type => ({ value: type, label: t(layerTypeLabelKey(type)) }))}
+          />
 
           {layerType === 'custom' && (
             <>
@@ -182,15 +187,22 @@ export default function AddLayerPanel(props: Props) {
           )}
 
           <label htmlFor="add-layer-candidate-count">{t('Candidates')}</label>
-          <select id="add-layer-candidate-count" className="add-layer-count-select" value={candidateCount} onChange={event => setCandidateCount(Number(event.target.value))}>
-            {[1, 2, 3, 4].map(count => <option key={count} value={count}>{t('{count} candidates', { count })}</option>)}
-          </select>
+          <DawSelect
+            id="add-layer-candidate-count"
+            selectClassName="add-layer-count-select"
+            ariaLabel={t('Candidates')}
+            value={String(candidateCount)}
+            onChange={value => setCandidateCount(Number(value))}
+            options={[1, 2, 3, 4].map(count => ({ value: String(count), label: t('{count} candidates', { count }) }))}
+          />
 
           <span>{t('Context')}</span>
-          <label className="add-layer-context-toggle">
-            <input type="checkbox" checked={useFullProjectContext} onChange={event => setUseFullProjectContext(event.target.checked)} />
-            <span>{t('Inject full-song context mix')}</span>
-          </label>
+          <DawCheckbox
+            className="add-layer-context-toggle"
+            checked={useFullProjectContext}
+            onChange={setUseFullProjectContext}
+            label={t('Inject full-song context mix')}
+          />
         </div>
         <p className="add-layer-context-hint">
           {useFullProjectContext
@@ -231,7 +243,7 @@ export default function AddLayerPanel(props: Props) {
                   </div>
                   {(job.status === 'queued' || job.status === 'running') && (
                     <div className="add-layer-progress-row">
-                      <progress value={Math.max(0, Math.min(1, job.progress || 0))} max={1} />
+                      <DawProgress value={Math.max(0, Math.min(1, job.progress || 0))} max={1} ariaLabel={t('Candidate generation progress')} />
                       <span>{Math.round((job.progress || 0) * 100)}%</span>
                       <button type="button" className="add-layer-small-button" disabled={cancelingJobId === job.id} onClick={() => void cancel(job)}>{cancelingJobId === job.id ? t('Canceling…') : t('Cancel')}</button>
                     </div>
@@ -241,7 +253,7 @@ export default function AddLayerPanel(props: Props) {
                   {job.status === 'completed' && (
                     <div className="add-layer-candidate-actions">
                       {outputUrl ? (
-                        <audio className="add-layer-isolated-audio" controls preload="none" src={outputUrl} aria-label={t('Isolated candidate audio')} />
+                        <DawAudioPlayer className="add-layer-isolated-audio" preload="none" src={outputUrl} ariaLabel={t('Isolated candidate audio')} />
                       ) : <span className="add-layer-muted">{t('Output audio unavailable')}</span>}
                       <div className="add-layer-action-buttons">
                         <button

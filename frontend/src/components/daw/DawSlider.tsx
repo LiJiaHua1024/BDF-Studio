@@ -1,4 +1,6 @@
 export interface DawSliderProps {
+  id?: string
+  testId?: string
   value: number
   min: number
   max: number
@@ -75,6 +77,8 @@ export function DawSlider(props: DawSliderProps) {
           <div className="oa-slider-thumb" style={thumbStyle} />
         </div>
         <input
+          id={props.id}
+          data-testid={props.testId}
           type="range"
           className={['oa-slider-native', props.inputClassName || ''].filter(Boolean).join(' ')}
           aria-label={props.ariaLabel || props.label}

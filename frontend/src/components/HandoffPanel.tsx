@@ -4,6 +4,7 @@ import { api, authedFetch, importAudioClip, whenAuthSessionReady } from '../api'
 import { useI18n } from '../i18n'
 import type { HandoffArtifact, HandoffSettings, HandoffStatus, Project } from '../types'
 import { desktopSessionToken, isDesktopWebView, openDesktopFolderDialog, revealDesktopPath } from '../desktopBridge'
+import { DawCheckbox, DawSelect } from './daw'
 
 interface Props {
   project: Project
@@ -302,10 +303,14 @@ function HandoffPanel(props: Props) {
       <div className="panel-title">{t('DAW Handoff')}</div>
       <p className="handoff-intro">{t('Write explicit project, stem, or clip packages to a folder for another DAW. Watching reports stable external audio without automatic hotfolder import.')}</p>
 
-      <label className="handoff-toggle-row">
-        <input data-testid="handoff-enabled-toggle" type="checkbox" checked={Boolean(settings?.enabled)} disabled={busy === 'settings'} onChange={event => void toggleEnabled(event.target.checked)} />
-        <span>{t('Enable handoff directory')}</span>
-      </label>
+      <DawCheckbox
+        className="handoff-toggle-row"
+        testId="handoff-enabled-toggle"
+        checked={Boolean(settings?.enabled)}
+        disabled={busy === 'settings'}
+        onChange={checked => void toggleEnabled(checked)}
+        label={t('Enable handoff directory')}
+      />
 
       <label className="handoff-directory-row">
         <span>{t('Folder')}</span>
@@ -320,9 +325,9 @@ function HandoffPanel(props: Props) {
       {settings?.settings_error && <div className="handoff-error" role="alert">{settings.settings_error}</div>}
 
       <div className="handoff-options-grid">
-        <label><input data-testid="handoff-auto-render-toggle" type="checkbox" checked={Boolean(settings?.auto_mirror_renders)} disabled={!settings || busy === 'settings'} onChange={event => void updateSettings(patchWithPendingDirectory({ auto_mirror_renders: event.target.checked }))} /> <span>{t('Mirror completed vocal renders')}</span></label>
-        <label><input data-testid="handoff-auto-export-toggle" type="checkbox" checked={Boolean(settings?.auto_mirror_exports)} disabled={!settings || busy === 'settings'} onChange={event => void updateSettings(patchWithPendingDirectory({ auto_mirror_exports: event.target.checked }))} /> <span>{t('Mirror WAV/stem exports')}</span></label>
-        <label><input data-testid="handoff-watch-toggle" type="checkbox" checked={Boolean(settings?.watch_enabled)} disabled={!settings?.enabled || busy === 'settings'} onChange={event => void updateSettings(patchWithPendingDirectory({ watch_enabled: event.target.checked }))} /> <span>{t('Watch hotfolder (notification only)')}</span></label>
+        <DawCheckbox testId="handoff-auto-render-toggle" checked={Boolean(settings?.auto_mirror_renders)} disabled={!settings || busy === 'settings'} onChange={checked => void updateSettings(patchWithPendingDirectory({ auto_mirror_renders: checked }))} label={t('Mirror completed vocal renders')} />
+        <DawCheckbox testId="handoff-auto-export-toggle" checked={Boolean(settings?.auto_mirror_exports)} disabled={!settings || busy === 'settings'} onChange={checked => void updateSettings(patchWithPendingDirectory({ auto_mirror_exports: checked }))} label={t('Mirror WAV/stem exports')} />
+        <DawCheckbox testId="handoff-watch-toggle" checked={Boolean(settings?.watch_enabled)} disabled={!settings?.enabled || busy === 'settings'} onChange={checked => void updateSettings(patchWithPendingDirectory({ watch_enabled: checked }))} label={t('Watch hotfolder (notification only)')} />
       </div>
 
       <div className="handoff-actions">
@@ -331,18 +336,26 @@ function HandoffPanel(props: Props) {
       </div>
 
       <div className="handoff-target-row">
-        <select data-testid="handoff-vocal-track-select" aria-label={t('Rendered vocal track')} value={vocalTrackId} onChange={event => setVocalTrackId(event.target.value)}>
-          {vocalTracks.length === 0 && <option value="">{t('No vocal track')}</option>}
-          {vocalTracks.map(track => <option key={track.id} value={track.id}>{track.name}</option>)}
-        </select>
+        <DawSelect
+          compact
+          testId="handoff-vocal-track-select"
+          ariaLabel={t('Rendered vocal track')}
+          value={vocalTrackId}
+          onChange={setVocalTrackId}
+          options={vocalTracks.length === 0 ? [{ value: '', label: t('No vocal track') }] : vocalTracks.map(track => ({ value: track.id, label: track.name }))}
+        />
         <button type="button" data-testid="handoff-rendered-vocal-button" disabled={!handoffReady || !vocalTrackId || Boolean(busy)} onClick={() => void runArtifact('vocal')}>{busy === 'vocal' ? t('Copying…') : t('Handoff rendered vocal')}</button>
       </div>
 
       <div className="handoff-target-row">
-        <select data-testid="handoff-clip-select" aria-label={t('Clip for DAW handoff')} value={clipChoice} onChange={event => setClipChoice(event.target.value)}>
-          {clipOptions.length === 0 && <option value="">{t('No clips in project')}</option>}
-          {clipOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
-        </select>
+        <DawSelect
+          compact
+          testId="handoff-clip-select"
+          ariaLabel={t('Clip for DAW handoff')}
+          value={clipChoice}
+          onChange={setClipChoice}
+          options={clipOptions.length === 0 ? [{ value: '', label: t('No clips in project') }] : clipOptions.map(option => ({ value: option.key, label: option.label }))}
+        />
         <button type="button" data-testid="handoff-clip-button" disabled={!handoffReady || !clipChoice || Boolean(busy)} onClick={() => void runArtifact('clip')}>{busy === 'clip' ? t('Writing…') : t('Handoff selected clip')}</button>
       </div>
 

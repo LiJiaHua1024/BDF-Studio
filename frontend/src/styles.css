@@ -428,12 +428,17 @@
   position: sticky; bottom: 0; z-index: 6; box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.32);
   user-select: text; -webkit-user-select: text; cursor: text;
 }
-.error-banner.global { position: fixed; right: 16px; bottom: 68px; z-index: 140; max-width: 520px; cursor: pointer; }
-
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: #0d1018; }
-::-webkit-scrollbar-thumb { background: #30384f; border-radius: 99px; border: 2px solid #0d1018; }
-::-webkit-scrollbar-thumb:hover { background: #485473; }
+.error-banner.global { position: fixed; right: 16px; bottom: 68px; z-index: 140; max-width: 520px; cursor: pointer; display: flex; align-items: center; gap: 8px; }
+.error-banner button, .mini-btn, .mini-action {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  background: var(--bdf-bg-control, #1e2d44); color: var(--bdf-text-primary, #e8f3ff);
+  border: 1px solid var(--bdf-border-default, rgba(232, 243, 255, 0.16));
+  border-radius: var(--bdf-radius-sm, 4px); padding: 3px 8px; font-size: 10.5px; font-weight: 500;
+  white-space: nowrap; flex: none; transition: background 0.12s ease, border-color 0.12s ease;
+}
+.error-banner button:hover, .mini-btn:hover, .mini-action:hover {
+  background: var(--bdf-bg-control-hover, #263956); border-color: var(--bdf-accent-border, rgba(0, 200, 255, 0.5));
+}
 
 @media (max-width: 1050px) {
   .workspace-grid { grid-template-columns: 190px minmax(360px, 1fr) 280px; }
@@ -1285,6 +1290,43 @@
   cursor: pointer;
 }
 .warp-context-menu button:hover { background: #26314f; }
+.media-smart-collections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 8px;
+}
+.media-smart-collections button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bdf-bg-elevated, #151b2c);
+  color: var(--bdf-text-secondary, #aeb7d4);
+  border: 1px solid var(--bdf-border-default, #35405c);
+  border-radius: var(--bdf-radius-sm, 5px);
+  padding: 3px 7px;
+  font-size: 10px;
+  line-height: 1.3;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.media-smart-collections button b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--bdf-text-muted, #7f94b0);
+}
+.media-smart-collections button:hover {
+  background: var(--bdf-bg-control, #1e2d44);
+  color: var(--bdf-text-primary, #e8f3ff);
+  border-color: var(--bdf-accent-border, rgba(0, 200, 255, 0.5));
+}
+.media-smart-collections button.active {
+  background: var(--bdf-accent-soft, rgba(0, 200, 255, 0.16));
+  color: var(--bdf-text-primary, #e8f3ff);
+  border-color: var(--bdf-accent-hover, #00c8ff);
+}
+.media-smart-collections button.active b {
+  color: var(--bdf-accent-bright, #00f5ff);
+}
 .media-smart-actions { display: flex; gap: 5px; margin: -3px 0 7px; }
 .media-smart-actions button, .media-smart-editor button { background: #151b2c; color: #aeb7d4; border: 1px solid #35405c; border-radius: 5px; padding: 3px 7px; font-size: 10px; }
 .media-smart-actions button:hover, .media-smart-editor button:hover { color: #e9fbff; border-color: #54e6c7; }
@@ -1512,7 +1554,7 @@
 .plugin-standard-dirs span.exists { border-color: #3c6f61; color: #91d8c1; }
 .plugin-scan-warning { border: 1px solid #755d2e; border-radius: 8px; background: #241c10; color: #f0c979; padding: 7px 9px; font-size: 10.5px; }
 .plugin-scan-errors { border: 1px solid #4a3441; border-radius: 8px; background: #1a1119; color: #b7a0ad; padding: 7px 9px; font-size: 10px; }
-.plugin-scan-errors summary { cursor: pointer; color: #dfb6c5; }
+.plugin-scan-errors summary, .plugin-scan-errors > .oa-disclosure-summary { cursor: pointer; color: #dfb6c5; }
 .plugin-scan-errors code { display: block; overflow-wrap: anywhere; margin-top: 5px; }
 .plugin-card { min-height: 96px; }
 .plugin-card-main { cursor: default; padding-right: 72px; }
@@ -1527,7 +1569,7 @@
 .external-plugin-param.string, .external-plugin-param.boolean { grid-template-columns: 76px minmax(0, 1fr) 44px; }
 .external-plugin-param em { color: #dce4f8; font-style: normal; text-align: right; font-size: 9px; }
 .external-plugin-details { flex: 0 0 100%; color: #8f9bb5; font-size: 9.5px; }
-.external-plugin-details summary { cursor: pointer; color: #afbad2; }
+.external-plugin-details summary, .external-plugin-details > .oa-disclosure-summary { cursor: pointer; color: #afbad2; }
 .external-plugin-details code, .external-plugin-details span { display: block; overflow-wrap: anywhere; margin-top: 4px; }
 
 @media (max-width: 680px) {
@@ -1774,10 +1816,11 @@
 .video-export-button { text-align: center; border-color: #7558c9 !important; background: linear-gradient(180deg, #35215e, #211638) !important; }
 
 .video-composer { margin-top: 8px; padding-top: 7px; border-top: 1px solid #29334a; color: #dce7f8; font-size: 11px; }
-.video-composer summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; user-select: none; }
+.video-composer summary, .video-composer > .oa-disclosure-summary { display: flex; align-items: center; gap: 8px; width: 100%; cursor: pointer; list-style: none; user-select: none; }
 .video-composer summary::-webkit-details-marker { display: none; }
-.video-composer summary span { font-weight: 700; color: #eef5ff; }
-.video-composer summary em { margin-left: auto; color: #7f91ad; font-size: 9px; font-style: normal; text-transform: uppercase; letter-spacing: .06em; }
+.video-composer > .oa-disclosure-summary .oa-disclosure-summary-inner { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.video-composer summary span, .video-composer > .oa-disclosure-summary span { font-weight: 700; color: #eef5ff; }
+.video-composer summary em, .video-composer > .oa-disclosure-summary em { margin-left: auto; color: #7f91ad; font-size: 9px; font-style: normal; text-transform: uppercase; letter-spacing: .06em; }
 .video-composer-toolbar { display: flex; align-items: center; gap: 6px; margin-top: 7px; }
 .video-composer-toolbar strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: #d7e6ff; }
 .video-composer-toolbar button, .video-composer-toolbar select, .video-composer-history { background: #0b101a; color: #e8f2ff; border: 1px solid #354158; border-radius: 5px; min-height: 24px; font-size: 10px; }

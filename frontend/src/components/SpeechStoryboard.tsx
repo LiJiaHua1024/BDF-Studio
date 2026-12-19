@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type SpeechStoryboardRowPayload } from '../api'
 import { useI18n } from '../i18n'
 import { isImeComposing } from '../shortcuts'
+import { DawDisclosure, DawSelect } from './daw'
 
 export interface SpeechVoiceOption {
   id: string
@@ -427,8 +428,7 @@ export default function SpeechStoryboard(props: Props) {
 
   return (
     <div className="speech-storyboard" data-testid="speech-storyboard">
-      <details className="speech-script-import">
-        <summary>{t('Import @mention script into the table')}</summary>
+      <DawDisclosure className="speech-script-import" summary={t('Import @mention script into the table')}>
         <textarea
           className="speech-script-input"
           rows={4}
@@ -443,21 +443,21 @@ export default function SpeechStoryboard(props: Props) {
           ))}
         </div>
         <button type="button" className="secondary speech-parse-button" disabled={!script.trim()} onClick={() => void parseScript()}>{t('Parse into table rows')}</button>
-      </details>
+      </DawDisclosure>
       {error && <div className="hint speech-storyboard-error" role="alert">{error}</div>}
       <div className="speech-storyboard-rows">
         {rows.map((row, index) => (
           <div className="speech-storyboard-row" key={index} data-testid={`speech-row-${index}`}>
             <div className="speech-row-head">
               <span className="speech-row-index">{index + 1}</span>
-              <select
-                className="speech-row-voice"
-                aria-label={t('row voice')}
+              <DawSelect
+                compact
+                selectClassName="speech-row-voice"
+                ariaLabel={t('row voice')}
                 value={row.voice}
-                onChange={event => updateRow(index, { voice: event.target.value })}
-              >
-                {props.voices.map(voice => <option key={voice.id} value={voice.id}>{t(voice.label)}</option>)}
-              </select>
+                onChange={value => updateRow(index, { voice: value })}
+                options={props.voices.map(voice => ({ value: voice.id, label: t(voice.label) }))}
+              />
               <button type="button" className={`speech-row-audition${auditioning === index ? ' active' : ''}`} disabled={!row.text.trim()} title={t('single-line re-render: synthesize only this row for audition')} onClick={() => void audition(index)}>{auditioning === index ? t('Stop') : t('Play')}</button>
               <button type="button" className="danger speech-row-delete" onClick={() => removeRow(index)}>{t('Delete')}</button>
             </div>

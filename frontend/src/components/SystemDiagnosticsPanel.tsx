@@ -3,7 +3,7 @@ import { AlertTriangle, Check, Copy, Cpu, Download, FileText, Film, FolderOpen, 
 import { api } from '../api'
 import { copyTextToClipboard } from '../clipboard'
 import { useI18n } from '../i18n'
-import { DawCheckbox } from './daw'
+import { DawCheckbox, DawDisclosure } from './daw'
 import type { BootstrapInstallState, FlashStatus, RuntimeDiagnostics, RuntimeLogTail, RuntimeModelStatus, SoulxWorkerStatus, SystemUpdateCheckState } from '../types'
 
 interface Props {
@@ -1168,11 +1168,11 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
             </div>
           )}
 
-          <details className="sys-diag-section sys-diag-details">
-            <summary className="sys-diag-section-title sys-diag-details-summary">
-              <Terminal size={12} aria-hidden="true" />
-              <span>{t('Quick Setup Commands')}</span>
-            </summary>
+          <DawDisclosure
+            className="sys-diag-section sys-diag-details"
+            summaryClassName="sys-diag-section-title sys-diag-details-summary"
+            summary={<><Terminal size={12} aria-hidden="true" /><span>{t('Quick Setup Commands')}</span></>}
+          >
             <div className="sys-diag-cmd-list">
               {setupEntries.map(entry => (
                 <div key={entry.key} className="sys-diag-cmd-card">
@@ -1200,13 +1200,13 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                 </div>
               ))}
             </div>
-          </details>
+          </DawDisclosure>
 
-          <details className="sys-diag-section sys-diag-details">
-            <summary className="sys-diag-section-title sys-diag-details-summary">
-              <FileText size={12} aria-hidden="true" />
-              <span>{t('Open-Source Engines & Licenses')}</span>
-            </summary>
+          <DawDisclosure
+            className="sys-diag-section sys-diag-details"
+            summaryClassName="sys-diag-section-title sys-diag-details-summary"
+            summary={<><FileText size={12} aria-hidden="true" /><span>{t('Open-Source Engines & Licenses')}</span></>}
+          >
             <div className="sys-diag-cmd-list">
               <div className="sys-diag-cmd-card">
                 <div className="sys-diag-cmd-head">
@@ -1217,7 +1217,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                 </div>
               </div>
             </div>
-          </details>
+          </DawDisclosure>
         </>
       )}
     </section>

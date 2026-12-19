@@ -23,7 +23,7 @@ import TransportBar from './components/TransportBar'
 import { BdfStudioMark } from './components/DesktopWindowChrome'
 import FirstRunWelcomeCard from './components/FirstRunWelcomeCard'
 import ShortcutHelp from './components/ShortcutHelp'
-import { DawModal } from './components/daw'
+import { DawModal, dawConfirm } from './components/daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale, vocalRenderPathUsableForPlayback } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
@@ -2904,7 +2904,7 @@ export default function App() {
     const targetId = projectId || current?.id
     if (!targetId) return
     const targetTitle = targetId === current?.id ? current.title : (projectList.find(item => item.id === targetId)?.title || targetId)
-    if (!window.confirm(tr('Delete project “{title}”? This cannot be undone.', { title: targetTitle }))) return
+    if (!(await dawConfirm(tr('Delete project “{title}”? This cannot be undone.', { title: targetTitle }), { danger: true }))) return
     const deletingActive = targetId === current?.id
     const transitionSeq = deletingActive ? ++projectTransitionSeqRef.current : projectTransitionSeqRef.current
     let epoch = activeProjectEpochRef.current

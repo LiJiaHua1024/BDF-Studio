@@ -11,7 +11,7 @@ import {
   validateEnhancerForm,
 } from '../musicEnhancer'
 import { EnhancerABPlayer, type ABSide } from '../enhancerAB'
-import { DawModal } from './daw/DawModal'
+import { DawModal, DawProgress, DawSelect, DawSlider } from './daw'
 
 interface Props {
   open: boolean
@@ -304,15 +304,17 @@ export default function MusicEnhancerPanel(props: Props) {
         <div className="oa-form-grid enhancer-form-grid">
           <label htmlFor="enhancer-backend">{t('Enhancement backend')}</label>
           <div>
-            <select
+            <DawSelect
               id="enhancer-backend"
-              className="enhancer-key-input"
+              selectClassName="enhancer-key-input"
+              ariaLabel={t('Enhancement backend')}
               value={musicBackend}
-              onChange={event => setMusicBackend((event.target.value === 'flash' || event.target.value === 'auto') ? event.target.value : 'acestep')}
-            >
-              <option value="acestep">{t('ACE-Step 1.5 (audio cover)')}</option>
-              <option value="flash">{t('ACE Music v1 Flash (ABC / prompt rearrange)')}</option>
-            </select>
+              onChange={value => setMusicBackend((value === 'flash' || value === 'auto') ? value : 'acestep')}
+              options={[
+                { value: 'acestep', label: t('ACE-Step 1.5 (audio cover)') },
+                { value: 'flash', label: t('ACE Music v1 Flash (ABC / prompt rearrange)') },
+              ]}
+            />
             {musicBackend === 'flash' && (
               <div className="hint enhancer-analysis-line">{t('Flash re-arranges from your ABC score & style prompt and aligns length to the selection for A/B compare (not raw audio-to-audio).')}</div>
             )}
@@ -337,15 +339,17 @@ export default function MusicEnhancerPanel(props: Props) {
 
           <label htmlFor="enhancer-consistency">{t('Consistency with original')}</label>
           <div>
-            <input
+            <DawSlider
               id="enhancer-consistency"
-              className="enhancer-consistency-slider"
-              type="range"
+              inputClassName="enhancer-consistency-slider"
+              ariaLabel={t('Consistency with original')}
               min={0}
               max={1}
               step={0.05}
+              defaultValue={0.5}
               value={consistency}
-              onChange={event => setConsistency(Number(event.target.value))}
+              showValue={false}
+              onChange={setConsistency}
             />
             <div className="enhancer-consistency-labels">
               <span>{t('Strongest transformation')}</span>
@@ -417,7 +421,7 @@ export default function MusicEnhancerPanel(props: Props) {
               </div>
               {(job.status === 'queued' || job.status === 'running') && (
                 <div className="add-layer-progress-row">
-                  <progress value={Math.max(0, Math.min(1, job.progress || 0))} max={1} />
+                  <DawProgress value={Math.max(0, Math.min(1, job.progress || 0))} max={1} ariaLabel={t('Enhancement progress')} />
                   <span>{Math.round((job.progress || 0) * 100)}%</span>
                   <button type="button" className="add-layer-small-button" disabled={cancelingJobId === job.id} onClick={() => void cancel(job)}>{cancelingJobId === job.id ? t('Canceling…') : t('Cancel')}</button>
                 </div>
@@ -452,15 +456,16 @@ export default function MusicEnhancerPanel(props: Props) {
                           <button type="button" className={`enhancer-ab-side enhancer-ab-a ${abState.side === 'A' ? 'active' : ''}`} onClick={() => switchSide('A')}>{t('A · original')}</button>
                           <button type="button" className={`enhancer-ab-side enhancer-ab-b ${abState.side === 'B' ? 'active' : ''}`} onClick={() => switchSide('B')}>{t('B · enhanced')}</button>
                         </div>
-                        <input
-                          type="range"
+                        <DawSlider
                           className="enhancer-ab-seek"
+                          inputClassName="enhancer-ab-seek"
                           min={0}
                           max={abState.player?.loopDuration || selectionSeconds || 1}
                           step={0.01}
                           value={Math.min(abState.position, abState.player?.loopDuration || 1)}
-                          aria-label={t('Comparison position')}
-                          onChange={event => seekCompare(Number(event.target.value))}
+                          ariaLabel={t('Comparison position')}
+                          showValue={false}
+                          onChange={seekCompare}
                         />
                         <span className="enhancer-ab-position">{abState.position.toFixed(1)}s</span>
                         <button type="button" className="enhancer-ab-stop" aria-label={t('Stop comparison')} onClick={stopCompare}>

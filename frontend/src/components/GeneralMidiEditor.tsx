@@ -2183,7 +2183,7 @@ export default function GeneralMidiEditor(props: Props) {
             { value: 'other', label: t('Other CC') },
           ]}
         />
-        {laneKey === 'other' && <input aria-label={t('Other MIDI CC')} type="number" min={0} max={127} value={otherCcInput} onChange={event => {
+        {laneKey === 'other' && <input aria-label={t('Other MIDI CC')} type="text" inputMode="numeric" value={otherCcInput} onChange={event => {
           const raw = event.target.value
           setOtherCcInput(raw)
           const trimmed = raw.trim()

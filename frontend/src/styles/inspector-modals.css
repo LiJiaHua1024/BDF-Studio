@@ -1692,7 +1692,8 @@
 .speech-storyboard {
   margin-top: 8px;
 }
-.speech-script-import summary {
+.speech-script-import summary,
+.speech-script-import > .oa-disclosure-summary {
   cursor: pointer;
   font-size: 12px;
   opacity: 0.85;

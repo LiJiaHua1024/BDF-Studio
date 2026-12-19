@@ -475,9 +475,8 @@ export default function SignatureLane(props: Props) {
           <input
             aria-label={t('Signature numerator')}
             autoFocus
-            type="number"
-            min="1"
-            max="32"
+            type="text"
+            inputMode="numeric"
             value={editing.numerator}
             onChange={event => setEditing({ ...editing, numerator: event.target.value })}
             onKeyDown={event => {
@@ -492,10 +491,8 @@ export default function SignatureLane(props: Props) {
           <span>/</span>
           <input
             aria-label={t('Signature denominator')}
-            type="number"
-            min="1"
-            max="32"
-            step="1"
+            type="text"
+            inputMode="numeric"
             value={editing.denominator}
             onChange={event => setEditing({ ...editing, denominator: event.target.value })}
             onKeyDown={event => {

@@ -177,6 +177,7 @@ def test_local_sample_library_browser(tmp_path):
             for name in ("Browser MIDI Sample", "Browser Vocal Sample"):
                 sample_row = page.locator(".sample-row", has_text=name)
                 sample_row.locator(".sample-delete-button").click()
+                page.get_by_test_id("daw-dialog-confirm").click()
                 page.wait_for_timeout(400)
             assert httpx.get(f"{base}/api/samples", timeout=3).json() == []
             persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()

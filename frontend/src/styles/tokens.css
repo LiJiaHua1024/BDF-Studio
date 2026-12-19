@@ -90,7 +90,50 @@ button, input, select, textarea {
 }
 
 button {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
   cursor: pointer;
+}
+
+summary {
+  list-style: none;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: var(--bdf-text-primary);
+  -webkit-box-shadow: 0 0 0 1000px var(--bdf-bg-void) inset;
+  transition: background-color 9999s ease-in-out 0s;
+}
+
+input[type="color"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--bdf-bg-void);
+  border: 1px solid var(--bdf-border-default);
+  border-radius: var(--bdf-radius-sm);
+  padding: 2px;
+  cursor: pointer;
+}
+
+input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+input[type="color"]::-webkit-color-swatch {
+  border: 0;
+  border-radius: 2px;
 }
 
 button:disabled {
@@ -232,6 +275,8 @@ input[type="checkbox"]:not(.oa-checkbox-native):checked::after {
 
 /* Clean dark pill baseline for any remaining select elements */
 select:not(.oa-select-native) {
+  -webkit-appearance: none;
+  appearance: none;
   background: var(--bdf-bg-void);
   color: var(--bdf-text-primary);
   border: 1px solid var(--bdf-border-default);

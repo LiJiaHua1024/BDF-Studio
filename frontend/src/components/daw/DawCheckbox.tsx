@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import { Check } from 'lucide-react'
 
 export interface DawCheckboxProps {
+  id?: string
+  testId?: string
   checked: boolean
   onChange(checked: boolean): void
   label?: ReactNode
@@ -27,6 +29,8 @@ export function DawCheckbox(props: DawCheckboxProps) {
     <label className={classes} title={props.title}>
       <span className="oa-checkbox-control">
         <input
+          id={props.id}
+          data-testid={props.testId}
           type="checkbox"
           className={['oa-checkbox-native', props.inputClassName || ''].filter(Boolean).join(' ')}
           aria-label={props.ariaLabel}

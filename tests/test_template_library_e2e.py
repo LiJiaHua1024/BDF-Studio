@@ -117,6 +117,7 @@ def test_local_template_library_browser(tmp_path):
             row = page.locator(".template-library-row", has_text="Browser Template")
             row.wait_for(timeout=5000)
             row.locator(".template-delete-button").click()
+            page.get_by_test_id("daw-dialog-confirm").click()
             page.wait_for_timeout(700)
             assert page.locator(".template-library-row", has_text="Browser Template").count() == 0
             assert clip_path.is_file(), "template deletion must not delete instantiated project assets"
@@ -132,6 +133,7 @@ def test_local_template_library_browser(tmp_path):
             assert imported_templates[0]["asset_count"] >= 1
             page.screenshot(path=str(ARTIFACTS / "04_template_package_imported.png"), full_page=True)
             imported_row.locator(".template-delete-button").click()
+            page.get_by_test_id("daw-dialog-confirm").click()
             page.wait_for_timeout(600)
             assert httpx.get(f"{base}/api/templates", timeout=3).json() == []
             assert clip_path.is_file(), "deleting an imported template must not delete existing instance assets"

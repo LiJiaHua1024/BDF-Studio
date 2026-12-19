@@ -804,10 +804,8 @@ export default function FlashScorePanel(props: Props) {
             <label className="flash-inline-input">
               <span>{t('Duration (s)')}</span>
               <input
-                type="number"
-                min={0.08}
-                max={600}
-                step={0.5}
+                type="text"
+                inputMode="decimal"
                 value={durationOverride}
                 placeholder={abcMeta && Number.isFinite(abcMeta.duration_seconds) ? String(Math.round(abcMeta.duration_seconds)) : t('auto')}
                 onChange={event => setDurationOverride(event.target.value)}
@@ -816,7 +814,8 @@ export default function FlashScorePanel(props: Props) {
             <label className="flash-inline-input">
               <span>{t('Seed')}</span>
               <input
-                type="number"
+                type="text"
+                inputMode="numeric"
                 value={seedInput}
                 placeholder={t('Random')}
                 onChange={event => setSeedInput(event.target.value)}
@@ -889,10 +888,8 @@ export default function FlashScorePanel(props: Props) {
                 ) : (
                   <>
                     <input
-                      type="number"
-                      min={0}
-                      max={600}
-                      step={1}
+                      type="text"
+                      inputMode="decimal"
                       aria-label={t('Retake from seconds')}
                       value={retakeSeconds}
                       onChange={event => setRetakeSeconds(event.target.value)}

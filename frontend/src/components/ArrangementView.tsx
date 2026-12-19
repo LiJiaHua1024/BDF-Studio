@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { api, authedFetch, renderFileUrl } from '../api'
 import { tStatus, tr, useI18n } from '../i18n'
-import { DawKnob, DawSelect, SegmentedControl } from './daw'
+import { DawKnob, DawSelect, SegmentedControl, dawConfirm } from './daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
 import type { ArrangementScoreSelection, AudioClip, MidiClip, Note, Project, RenderJob, TimelineState, Track, VocalClip, WarpMarker } from '../types'
 import { frozenTrackIsFresh } from '../freeze'
@@ -6193,14 +6193,14 @@ export default function ArrangementView(props: Props) {
                 <div className="audio-clip-secondary-controls">
                   <label>
                     BPM
-                    <input key={`panel-bpm-${clip.id}:${clip.analyzed_bpm ?? 'blank'}`} ref={bpmInputRef} type="number" min="30" max="300" step="0.001" defaultValue={clip.analyzed_bpm ?? ''} placeholder="—" disabled={clipLocked} />
+                    <input key={`panel-bpm-${clip.id}:${clip.analyzed_bpm ?? 'blank'}`} ref={bpmInputRef} type="text" inputMode="decimal" defaultValue={clip.analyzed_bpm ?? ''} placeholder="—" disabled={clipLocked} />
                     <button type="button" disabled={clipLocked} onClick={() => applyManualClipBpm(target)}>{t('Set')}</button>
                     <button type="button" disabled={clipLocked || clip.analyzed_bpm == null} onClick={() => applyManualClipBpm(target, true)}>{t('Clear')}</button>
                   </label>
                   <button type="button" disabled={clipLocked || !clip.analyzed_bpm} onClick={() => { void processClip(target, 'align_tempo') }}>{clipProcessing === 'align_tempo' ? t('Aligning…') : t('Align project BPM')}</button>
                   <label>
                     {t('Speed %')}
-                    <input key={`panel-speed-${clip.id}`} ref={stretchInputRef} type="number" min="50" max="200" step="1" defaultValue="125" disabled={clipLocked} />
+                    <input key={`panel-speed-${clip.id}`} ref={stretchInputRef} type="text" inputMode="numeric" defaultValue="125" disabled={clipLocked} />
                     <button type="button" disabled={clipLocked} onClick={() => timeStretchFromInput(target)}>{clipProcessing === 'time_stretch' ? t('Stretching…') : t('Apply')}</button>
                   </label>
                 </div>
@@ -6405,9 +6405,9 @@ export default function ArrangementView(props: Props) {
                     />
                   </div>
                   <div className="v2-audio-warp-btns">
-                    <button type="button" className="v2-audio-sync-btn" disabled={clipLocked || !(clip.downbeat_times || []).length} onClick={() => {
+                    <button type="button" className="v2-audio-sync-btn" disabled={clipLocked || !(clip.downbeat_times || []).length} onClick={async () => {
                       const custom = (clip.warp_markers || []).some(item => Math.abs(item.source_seconds - item.target_seconds) > 0.0005)
-                      if (!custom || window.confirm(t('Sync to Project overwrites existing warp marker positions. Continue?'))) void applyWarp(target, { sync_project: true }, 'warp_sync')
+                      if (!custom || (await dawConfirm(t('Sync to Project overwrites existing warp marker positions. Continue?')))) void applyWarp(target, { sync_project: true }, 'warp_sync')
                     }}>{clipProcessing === 'warp_sync' ? t('Syncing…') : t('Sync to Project')}</button>
                     <button type="button" className="v2-audio-reset-btn" disabled={clipLocked || !(clip.warp_markers || []).length} onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset') }}>{clipProcessing === 'warp_reset' ? '…' : t('Reset')}</button>
                   </div>

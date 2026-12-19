@@ -78,6 +78,8 @@
 }
 
 .oa-select-native {
+  -webkit-appearance: none;
+  appearance: none;
   position: absolute;
   inset: 0;
   width: 100%;
@@ -211,6 +213,8 @@
 }
 
 .oa-checkbox-native {
+  -webkit-appearance: none;
+  appearance: none;
   position: absolute;
   inset: 0;
   width: 100%;
@@ -286,6 +290,8 @@
 }
 
 .oa-slider-native {
+  -webkit-appearance: none;
+  appearance: none;
   position: absolute;
   inset: 0;
   width: 100%;
@@ -623,4 +629,287 @@
   font-size: 10px;
   color: var(--bdf-text-muted);
   font-family: var(--bdf-font-mono);
+}
+
+/* === DawAudioPlayer === */
+.oa-audio-hidden {
+  display: none;
+}
+
+.oa-audio-player {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 7px;
+  margin-bottom: 6px;
+  border-radius: var(--bdf-radius-md);
+  background: var(--bdf-bg-void);
+  border: 1px solid var(--bdf-border-default);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.oa-audio-player.playing {
+  border-color: var(--bdf-accent-border);
+  background: rgba(0, 200, 255, 0.06);
+}
+
+.oa-audio-player.disabled {
+  opacity: 0.48;
+}
+
+.oa-audio-btn {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--bdf-radius-sm);
+  background: var(--bdf-bg-control);
+  border: 1px solid var(--bdf-border-subtle);
+  color: var(--bdf-text-primary);
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.oa-audio-btn:hover:not(:disabled) {
+  background: var(--bdf-bg-control-hover);
+  border-color: var(--bdf-accent-border);
+  color: #ffffff;
+}
+
+.oa-audio-player.playing .oa-audio-play {
+  background: var(--bdf-accent);
+  border-color: var(--bdf-accent-hover);
+  color: #ffffff;
+}
+
+.oa-audio-mute.muted {
+  color: var(--bdf-text-muted);
+}
+
+.oa-audio-time {
+  flex: none;
+  font-size: 10px;
+  font-family: var(--bdf-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--bdf-text-secondary);
+  white-space: nowrap;
+}
+
+.oa-audio-track {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 36px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.oa-audio-track-bg {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bdf-bg-control);
+  border: 1px solid var(--bdf-border-subtle);
+}
+
+.oa-audio-track-fill {
+  position: absolute;
+  left: 0;
+  top: -1px;
+  bottom: -1px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--bdf-accent), var(--bdf-accent-hover));
+  pointer-events: none;
+}
+
+.oa-audio-track-thumb {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: var(--bdf-text-primary);
+  border: 1px solid var(--bdf-accent-hover);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+/* === DawProgress === */
+.oa-progress {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bdf-bg-void);
+  border: 1px solid var(--bdf-border-subtle);
+  overflow: hidden;
+}
+
+.oa-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--bdf-accent), var(--bdf-accent-hover));
+  transition: width 0.16s ease;
+}
+
+/* === DawFileTrigger === */
+.oa-file-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.oa-file-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--bdf-radius-sm);
+  background: var(--bdf-bg-control);
+  border: 1px solid var(--bdf-border-default);
+  color: var(--bdf-text-primary);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.oa-file-trigger-btn:hover:not(:disabled) {
+  background: var(--bdf-bg-control-hover);
+  border-color: var(--bdf-accent-border);
+}
+
+.oa-file-trigger-name {
+  font-size: 10.5px;
+  color: var(--bdf-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* === DawDisclosure === */
+.oa-disclosure-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  text-align: left;
+  font-size: 11px;
+  color: var(--bdf-text-secondary);
+  padding: 3px 0;
+  transition: color 0.12s ease;
+}
+
+.oa-disclosure-summary:hover {
+  color: var(--bdf-text-primary);
+}
+
+.oa-disclosure-summary-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.oa-disclosure-chevron {
+  flex: none;
+  color: var(--bdf-text-muted);
+  transition: transform 0.14s ease, color 0.12s ease;
+}
+
+.oa-disclosure.open > .oa-disclosure-summary .oa-disclosure-chevron {
+  transform: rotate(90deg);
+  color: var(--bdf-accent-hover);
+}
+
+/* === DawColorSwatch === */
+.oa-color-swatch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 2px 6px;
+  border-radius: var(--bdf-radius-sm);
+  background: var(--bdf-bg-void);
+  border: 1px solid var(--bdf-border-default);
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+}
+
+.oa-color-swatch:hover {
+  border-color: var(--bdf-accent-border);
+}
+
+.oa-color-chip {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  flex: none;
+}
+
+.oa-color-hex {
+  font-size: 10px;
+  font-family: var(--bdf-font-mono);
+  color: var(--bdf-text-secondary);
+}
+
+.oa-color-native {
+  -webkit-appearance: none;
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+
+/* === DawDialogHost === */
+.oa-dialog-message {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--bdf-text-primary);
+}
+
+.oa-dialog-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--bdf-radius-md);
+  background: var(--bdf-bg-void);
+  border: 1px solid var(--bdf-border-strong);
+  color: var(--bdf-text-primary);
+  font-size: 12px;
+}
+
+.oa-dialog-input:focus {
+  outline: none;
+  border-color: var(--bdf-accent-hover);
+  box-shadow: 0 0 0 2px var(--bdf-accent-soft);
+}
+
+.oa-dialog-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }

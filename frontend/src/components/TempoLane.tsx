@@ -803,8 +803,8 @@ export default function TempoLane(props: Props) {
       </div>
       {rangeOpen && (
         <div ref={rangePopoverRef} className="tempo-range-popover">
-          <label>{t('Min')}<input key={`min-${minimum}`} aria-label={t('Tempo display minimum')} type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={minimum} onBlur={event => writeDisplayLimit('tempo_display_min', Number(event.target.value))} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
-          <label>{t('Max')}<input key={`max-${maximum}`} aria-label={t('Tempo display maximum')} type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={maximum} onBlur={event => writeDisplayLimit('tempo_display_max', Number(event.target.value))} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
+          <label>{t('Min')}<input key={`min-${minimum}`} aria-label={t('Tempo display minimum')} type="text" inputMode="decimal" defaultValue={minimum} onBlur={event => writeDisplayLimit('tempo_display_min', Number(event.target.value))} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
+          <label>{t('Max')}<input key={`max-${maximum}`} aria-label={t('Tempo display maximum')} type="text" inputMode="decimal" defaultValue={maximum} onBlur={event => writeDisplayLimit('tempo_display_max', Number(event.target.value))} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
           <button onClick={resetDisplayLimits}>{t('Auto')}</button>
         </div>
       )}
@@ -865,7 +865,7 @@ export default function TempoLane(props: Props) {
       )}
       {selectedPoint && (
         <div ref={tempoEditorRef} className={`tempo-editor ${editorOnLeft ? 'left' : ''}`}>
-          <label>{t('Tick')}<input type="number" min={selectedPoint.ticks === 0 ? 0 : minimumPointStep} step={minimumPointStep} value={selectedPoint.ticks === 0 ? 0 : tickDraft} disabled={selectedPoint.ticks === 0} onChange={event => { setTickDraft(event.target.value); setTempoNotice('') }} onBlur={() => {
+          <label>{t('Tick')}<input type="text" inputMode="numeric" value={selectedPoint.ticks === 0 ? 0 : tickDraft} disabled={selectedPoint.ticks === 0} onChange={event => { setTickDraft(event.target.value); setTempoNotice('') }} onBlur={() => {
             if (!selectedPoint || selectedPoint.ticks === 0) return
             const parsed = Number(tickDraft.trim())
             if (!tickDraft.trim() || !Number.isFinite(parsed)) {

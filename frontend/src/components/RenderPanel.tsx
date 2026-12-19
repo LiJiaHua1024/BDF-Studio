@@ -11,7 +11,7 @@ import type { ArrangementScoreSelection, BootstrapInstallState, DesktopExportRes
 import { hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalRenderIsStale } from '../renderFingerprint'
 import { analyzeTrackPitchFit, midiToNoteLabel, pitchComfortBand, resolveEffectiveControlMode } from '../vocalAssist'
 import { classifyRenderFailure, preferredDefaultVoiceForTrack } from '../vocalGuidePreview'
-import { DawCheckbox, DawSelect, DawSlider, DraftNumberInput } from './daw'
+import { DawAudioPlayer, DawCheckbox, DawColorSwatch, DawFileTrigger, DawSelect, DawSlider, DraftNumberInput, dawConfirm, dawPrompt } from './daw'
 import type { StudioDrawerTab } from './StudioDock'
 import SystemDiagnosticsPanel from './SystemDiagnosticsPanel'
 import HandoffPanel from './HandoffPanel'
@@ -812,7 +812,7 @@ function RenderPanel(props: Props) {
   }
 
   async function renameSavedUnisonPreset(preset: UnisonPreset) {
-    const name = window.prompt(t('Rename local Unison preset'), preset.name)?.trim()
+    const name = (await dawPrompt(t('Rename local Unison preset'), preset.name))?.trim()
     if (!name || name === preset.name) return
     setPresetError('')
     try {
@@ -825,7 +825,7 @@ function RenderPanel(props: Props) {
   }
 
   async function deleteSavedUnisonPreset(preset: UnisonPreset) {
-    if (!window.confirm(t('Delete local Unison preset “{name}”? Tracks already using it are unchanged.', { name: preset.name }))) return
+    if (!await dawConfirm(t('Delete local Unison preset “{name}”? Tracks already using it are unchanged.', { name: preset.name }), { danger: true })) return
     setPresetError('')
     try {
       await api.deleteUnisonPreset(preset.id)
@@ -875,7 +875,7 @@ function RenderPanel(props: Props) {
   }
 
   async function renameSavedInstrumentUnisonPreset(preset: InstrumentUnisonPreset) {
-    const name = window.prompt(t('Rename local instrument Unison preset'), preset.name)?.trim()
+    const name = (await dawPrompt(t('Rename local instrument Unison preset'), preset.name))?.trim()
     if (!name || name === preset.name) return
     try {
       const updated = await api.updateInstrumentUnisonPreset(preset.id, { name })
@@ -884,7 +884,7 @@ function RenderPanel(props: Props) {
   }
 
   async function deleteSavedInstrumentUnisonPreset(preset: InstrumentUnisonPreset) {
-    if (!window.confirm(t('Delete local instrument Unison preset “{name}”? Tracks already using it are unchanged.', { name: preset.name }))) return
+    if (!await dawConfirm(t('Delete local instrument Unison preset “{name}”? Tracks already using it are unchanged.', { name: preset.name }), { danger: true })) return
     try {
       await api.deleteInstrumentUnisonPreset(preset.id)
       setInstrumentUnisonPresets(current => current.filter(item => item.id !== preset.id))
@@ -1030,7 +1030,7 @@ function RenderPanel(props: Props) {
   async function renameSelectedVoice() {
     const voice = selectedVoice
     if (!voice) return
-    const name = window.prompt(t('Rename reference voice'), voice.name)?.trim()
+    const name = (await dawPrompt(t('Rename reference voice'), voice.name))?.trim()
     if (!name) return
     setError('')
     try {
@@ -1052,7 +1052,7 @@ function RenderPanel(props: Props) {
 
   async function deleteSelectedVoice() {
     const voice = selectedVoice
-    if (!voice || !window.confirm(t('Delete reference voice "{name}" and unassign it from projects?', { name: voice.name }))) return
+    if (!voice || !await dawConfirm(t('Delete reference voice "{name}" and unassign it from projects?', { name: voice.name }), { danger: true })) return
     setError('')
     try {
       await api.deleteVoice(voice.id, true)
@@ -1257,7 +1257,7 @@ function RenderPanel(props: Props) {
   }
 
   async function deleteSample(sample: any) {
-    if (!window.confirm(t('Delete local sample “{name}”? Inserted project clips are not affected.', { name: sample.name }))) return
+    if (!await dawConfirm(t('Delete local sample “{name}”? Inserted project clips are not affected.', { name: sample.name }), { danger: true })) return
     try {
       await api.deleteSample(sample.id)
       setSamples(await api.listSamples())
@@ -1324,7 +1324,7 @@ function RenderPanel(props: Props) {
   })
 
   async function renameMedia(item: MediaFile) {
-    const name = window.prompt(t('Media display name (blank restores file name)'), item.name)
+    const name = await dawPrompt(t('Media display name (blank restores file name)'), item.name)
     if (name === null) return
     setError('')
     try {
@@ -1334,9 +1334,9 @@ function RenderPanel(props: Props) {
   }
 
   async function editMediaOrganization(item: MediaFile) {
-    const tags = window.prompt(t('Comma-separated media tags'), (item.tags || []).join(', '))
+    const tags = await dawPrompt(t('Comma-separated media tags'), (item.tags || []).join(', '))
     if (tags === null) return
-    const folders = window.prompt(t('Comma-separated media folders'), (item.folders || []).join(', '))
+    const folders = await dawPrompt(t('Comma-separated media folders'), (item.folders || []).join(', '))
     if (folders === null) return
     setError('')
     try {
@@ -1368,7 +1368,7 @@ function RenderPanel(props: Props) {
   }
 
   async function deleteActiveSmartCollection() {
-    if (!activeUserCollection || !window.confirm(t('Delete smart collection "{name}"?', { name: activeUserCollection.name }))) return
+    if (!activeUserCollection || !await dawConfirm(t('Delete smart collection "{name}"?', { name: activeUserCollection.name }), { danger: true })) return
     setError('')
     try {
       await api.deleteSmartMediaCollection(activeUserCollection.id)
@@ -1406,7 +1406,7 @@ function RenderPanel(props: Props) {
   }
 
   async function deleteMedia(item: MediaFile) {
-    if (!window.confirm(t('Delete media file "{name}"?', { name: item.name }))) return
+    if (!await dawConfirm(t('Delete media file "{name}"?', { name: item.name }), { danger: true })) return
     setError('')
     try {
       await api.deleteMedia(item.file_name)
@@ -1585,15 +1585,15 @@ function RenderPanel(props: Props) {
     }
   }
 
-  function addClipLyric(clipId: string, index: number) {
+  async function addClipLyric(clipId: string, index: number) {
     if (!props.track) return
+    const text = (await dawPrompt(t('New lyric word')))?.trim()
+    if (!text) return
     props.onPatchTrack(props.track.id, {
       clips: props.track.clips.map(clip => {
         if (clip.id !== clipId) return clip
         const words = [...(clip.transcribed_lyrics || [])]
         const anchor = words[index]
-        const text = window.prompt(t('New lyric word'))?.trim()
-        if (!text) return clip
         const start = anchor ? anchor.end + 0.02 : 0
         words.splice(index + 1, 0, { text, start, end: start + 0.3 })
         return { ...clip, transcribed_lyrics: words }
@@ -1978,7 +1978,7 @@ function RenderPanel(props: Props) {
             <input ref={referenceInput} hidden type="file" accept="audio/*" onChange={e => { const file = e.target.files?.[0]; if (file) uploadReference(file); e.target.value = '' }} />
             {selectedVoice && (
               <div className="voice-quality">
-                <audio controls preload="none" src={voiceAudioUrl(selectedVoice.id) || undefined} />
+                <DawAudioPlayer preload="none" src={voiceAudioUrl(selectedVoice.id) || undefined} ariaLabel={t('Reference voice preview')} />
                 <div className="voice-metrics">
                   {t('peak {peak} · RMS {rms}dB · voiced {voiced}s', { peak: selectedVoice.peak_level.toFixed(2), rms: selectedVoice.rms_dbfs.toFixed(1), voiced: selectedVoice.voiced_seconds.toFixed(1) })}
                 </div>
@@ -2752,9 +2752,9 @@ function RenderPanel(props: Props) {
                 {clip.transcribed_lyrics!.map((word, index) => (
                   <div className="clip-lyric-row" key={`${clip.id}:${index}:${word.text}:${word.start}:${word.end}`}>
                     <input className="clip-lyric-text" defaultValue={word.text} onBlur={event => updateClipLyric(clip.id, index, { text: event.target.value.trim() })} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') (event.target as HTMLInputElement).blur() }} />
-                    <input className="clip-lyric-time" type="number" step="0.01" min="0" defaultValue={word.start} onBlur={event => updateClipLyric(clip.id, index, { start: Number(event.target.value) })} />
-                    <input className="clip-lyric-time" type="number" step="0.01" min="0" defaultValue={word.end} onBlur={event => updateClipLyric(clip.id, index, { end: Number(event.target.value) })} />
-                    <button title={t('Add word after')} onClick={() => addClipLyric(clip.id, index)}><Plus size={11} aria-hidden="true" /></button>
+                    <DraftNumberInput className="clip-lyric-time" min={0} max={86400} value={word.start} format={val => String(Number(val.toFixed(2)))} onCommit={val => updateClipLyric(clip.id, index, { start: val })} />
+                    <DraftNumberInput className="clip-lyric-time" min={0} max={86400} value={word.end} format={val => String(Number(val.toFixed(2)))} onCommit={val => updateClipLyric(clip.id, index, { end: val })} />
+                    <button type="button" title={t('Add word after')} onClick={() => void addClipLyric(clip.id, index)}><Plus size={11} aria-hidden="true" /></button>
                     <button title={t('Delete word')} onClick={() => deleteClipLyric(clip.id, index)}><X size={11} aria-hidden="true" /></button>
                   </div>
                 ))}
@@ -2848,7 +2848,7 @@ function RenderPanel(props: Props) {
           onClick={() => run('extract-stem', () => api.extractStem(props.project.id, effectiveSourceAudio, extractTrack, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
         >{t('Extract stem')}</button>
         <div className="repaint-grid cover-grid">
-          <label>{t('Cover strength')}<input className="cover-strength-input" type="number" min="0" max="1" step="0.05" value={coverStrength} onChange={event => setCoverStrength(event.target.value)} /></label>
+          <label>{t('Cover strength')}<DraftNumberInput className="cover-strength-input" min={0} max={1} value={Number(coverStrength) || 0} format={val => String(Number(val.toFixed(2)))} onCommit={val => setCoverStrength(String(val))} /></label>
         </div>
         <button
           disabled={!effectiveSourceAudio || !caption.trim() || selectedVocalRenderBlocked || busy === 'cover'}
@@ -2859,7 +2859,7 @@ function RenderPanel(props: Props) {
         <div className="inspire-me-panel">
           <div className="inspire-me-title">{t('Inspire Me')} <span>{t('local ACE-Step approximation')}</span></div>
           <div className="repaint-grid instrumental-grid">
-            <label>{t('Seconds')}<input className="instrumental-duration-input" type="number" min="1" max="180" step="1" value={instrumentalDuration} onChange={event => setInstrumentalDuration(event.target.value)} /></label>
+            <label>{t('Seconds')}<DraftNumberInput className="instrumental-duration-input" min={1} max={180} integer value={Number(instrumentalDuration) || 8} onCommit={val => setInstrumentalDuration(String(val))} /></label>
             <DawCheckbox
               className="inspire-instrumental-check"
               inputClassName="inspire-instrumental-input"
@@ -2942,22 +2942,20 @@ function RenderPanel(props: Props) {
               <button type="button" className="sound-example-shuffle" onClick={() => setSoundExampleOffset((soundExampleOffset + 3) % SOUND_PROMPT_EXAMPLES.length)}>{t('Shuffle examples')}</button>
             </div>
           )}
-          <label className="field-label">{t('Reference audio optional · one file ≤30s/10MB')}
-            <input
-              className="sound-reference-input"
-              type="file"
+          <div className="field-label">{t('Reference audio optional · one file ≤30s/10MB')}
+            <DawFileTrigger
+              inputClassName="sound-reference-input"
               accept="audio/*,.wav,.mp3,.flac,.ogg,.aiff,.aif,.ape"
-              onChange={event => {
-                const file = event.target.files?.[0]
-                event.target.value = ''
-                if (!file) return
+              label={t('Choose audio file')}
+              fileName={soundReferenceName}
+              onFile={file => {
                 void uploadFile(file).then(uploaded => {
                   setSoundReferenceAudio(uploaded.path)
                   setSoundReferenceName(file.name)
                 }).catch(exc => setError(t('Reference upload failed: {error}', { error: exc instanceof Error ? exc.message : String(exc) })))
               }}
             />
-          </label>
+          </div>
           {soundReferenceAudio && <div className="hint sound-reference-chip">{t('reference:')} {soundReferenceName || soundReferenceAudio.split('/').pop()} <button type="button" className="sound-reference-clear" onClick={() => { setSoundReferenceAudio(''); setSoundReferenceName('') }}>{t('Remove')}</button></div>}
           <div className="repaint-grid sound-settings-grid">
             <label>{t('Pitch')} <span className="hint-inline">{Number(soundPitch) || 0}st</span>
@@ -3004,10 +3002,14 @@ function RenderPanel(props: Props) {
             {soundDurationPreset > 0 && <span className="hint-inline sound-preset-seconds">{soundPresetSeconds.toFixed(2)}s</span>}
           </div>
           <div className="sound-loop-row">
-            <label className="sound-loop-toggle" title={t('quantize the duration up to whole beats and crossfade the generated continuation tail over the opening so the loop wrap is continuous; real local DSP, not a proprietary loop-aware model')}>
-              <input type="checkbox" className="sound-loop-checkbox" checked={soundLoopReady} onChange={event => setSoundLoopReady(event.target.checked)} />
-              {t('Loop-ready seamless output')}
-            </label>
+            <DawCheckbox
+              className="sound-loop-toggle"
+              inputClassName="sound-loop-checkbox"
+              title={t('quantize the duration up to whole beats and crossfade the generated continuation tail over the opening so the loop wrap is continuous; real local DSP, not a proprietary loop-aware model')}
+              checked={soundLoopReady}
+              onChange={setSoundLoopReady}
+              label={t('Loop-ready seamless output')}
+            />
             {soundLoopReady && (
               <label className="sound-loop-crossfade">{t('crossfade')} <span className="hint-inline">{Number(soundLoopCrossfade) || 250}ms</span>
                 <DawSlider
@@ -3127,7 +3129,7 @@ function RenderPanel(props: Props) {
           </label>
           {svcTransposeMode === 'manual' && (
             <label className="field-label svc-semitone-field">{t('Semitones')}
-              <input type="number" min="-24" max="24" step="1" value={svcPitchShift} onChange={event => setSvcPitchShift(event.target.value)} onBlur={() => setSvcPitchShift(current => String(Math.max(-24, Math.min(24, Math.round(Number(current) || 0)))))} />
+              <DraftNumberInput min={-24} max={24} integer value={Number(svcPitchShift) || 0} onCommit={val => setSvcPitchShift(String(val))} />
             </label>
           )}
         </div>
@@ -3292,7 +3294,7 @@ function RenderPanel(props: Props) {
                   <span>{item.valid ? `${(item.duration_seconds || 0).toFixed(2)}s · ${Math.round((item.sample_rate || 0) / 100) / 10}k` : t('invalid')}</span>
                 </div>
                 {(!!item.tags?.length || !!item.folders?.length) && <div className="media-labels">{(item.folders || []).map(folder => <span key={`f${folder}`} className="media-folder">▸{folder}</span>)}{(item.tags || []).map(tag => <span key={`t${tag}`} className="media-tag">#{tag}</span>)}</div>}
-                {url && <audio controls preload="none" src={url} />}
+                {url && <DawAudioPlayer preload="none" src={url} ariaLabel={item.name} />}
                 <div className="media-actions">
                   <button onClick={() => void renameMedia(item)}>{t('Rename')}</button><button onClick={() => void editMediaOrganization(item)}>{t('Tags')}</button>
                   <button disabled={!item.valid} onClick={() => void placeMedia(item)}>{t('Add at playhead')}</button>
@@ -3344,7 +3346,7 @@ function RenderPanel(props: Props) {
             {job.mode === 'svs_score' && !!job.acoustic_metrics && <div className="job-message acoustic-metrics">{t('acoustics: onset {med}ms med / {max}ms max ({measured}/{total}); pitch {pitchMed}¢ med / {pitchP95}¢ p95', { med: job.acoustic_metrics.onset?.median_abs_error_ms ?? '—', max: job.acoustic_metrics.onset?.max_abs_error_ms ?? '—', measured: job.acoustic_metrics.onset?.measured_count ?? 0, total: job.acoustic_metrics.onset ? (job.acoustic_metrics.onset.measured_count || 0) + (job.acoustic_metrics.onset.unmeasured_count || 0) : 0, pitchMed: job.acoustic_metrics.pitch?.median_abs_error_cents ?? '—', pitchP95: job.acoustic_metrics.pitch?.p95_abs_error_cents ?? '—' })}</div>}
             <div className="job-timing">{jobTiming(job)}</div>
             {(job.status === 'queued' || job.status === 'running') && <button className="job-cancel danger" onClick={() => void cancelRenderJob(job)}>{job.status === 'queued' ? t('Cancel queued job') : t('Cancel running job')}</button>}
-            {job.output_path && renderFileUrl(job.output_path) && <audio controls src={renderFileUrl(job.output_path)!} />}
+            {job.output_path && renderFileUrl(job.output_path) && <DawAudioPlayer src={renderFileUrl(job.output_path)!} ariaLabel={t('Render output preview')} />}
             {isDesktopWebView() && job.output_path && (
               <button type="button" className="job-reveal-button" title={t('Reveal output in file manager')} onClick={() => void revealOutputPath(job.output_path!)}>
                 <FolderOpen size={12} aria-hidden="true" />
@@ -3563,10 +3565,10 @@ function RenderPanel(props: Props) {
           <label>{t('Lyric font')}<input value={karaokeStyle.font_family} onChange={event => updateKaraokeStyle({ font_family: event.target.value })} /></label>
           <label>{t('Font size')}<DraftNumberInput min={36} max={96} integer value={karaokeStyle.font_size} onCommit={val => updateKaraokeStyle({ font_size: val })} /></label>
           <label>{t('Lane spacing')}<DraftNumberInput min={52} max={112} integer value={karaokeStyle.lane_spacing} onCommit={val => updateKaraokeStyle({ lane_spacing: val })} /></label>
-          <label>{t('Sung')}<input type="color" value={karaokeStyle.sung_color} onChange={event => updateKaraokeStyle({ sung_color: event.target.value })} /></label>
-          <label>{t('Unsung')}<input type="color" value={karaokeStyle.unsung_color} onChange={event => updateKaraokeStyle({ unsung_color: event.target.value })} /></label>
-          <label>{t('Primary')}<input aria-label={t('Karaoke primary color')} type="color" value={karaokeStyle.primary_color} onChange={event => updateKaraokeStyle({ primary_color: event.target.value })} /></label>
-          <label>{t('Accent')}<input aria-label={t('Karaoke accent color')} type="color" value={karaokeStyle.accent_color} onChange={event => updateKaraokeStyle({ accent_color: event.target.value })} /></label>
+          <label>{t('Sung')}<DawColorSwatch value={karaokeStyle.sung_color} onChange={val => updateKaraokeStyle({ sung_color: val })} ariaLabel={t('Sung')} /></label>
+          <label>{t('Unsung')}<DawColorSwatch value={karaokeStyle.unsung_color} onChange={val => updateKaraokeStyle({ unsung_color: val })} ariaLabel={t('Unsung')} /></label>
+          <label>{t('Primary')}<DawColorSwatch ariaLabel={t('Karaoke primary color')} value={karaokeStyle.primary_color} onChange={val => updateKaraokeStyle({ primary_color: val })} /></label>
+          <label>{t('Accent')}<DawColorSwatch ariaLabel={t('Karaoke accent color')} value={karaokeStyle.accent_color} onChange={val => updateKaraokeStyle({ accent_color: val })} /></label>
           <label>{t('Aspect')}
             <DawSelect
               compact
@@ -3643,7 +3645,7 @@ function RenderPanel(props: Props) {
               ]}
             />
           </label>
-          <label>{t('Visual color')}<input type="color" value={karaokeStyle.visualizer_color} onChange={event => updateKaraokeStyle({ visualizer_color: event.target.value })} /></label>
+          <label>{t('Visual color')}<DawColorSwatch value={karaokeStyle.visualizer_color} onChange={val => updateKaraokeStyle({ visualizer_color: val })} ariaLabel={t('Visual color')} /></label>
           <label>{t('Visual height')}<DraftNumberInput min={72} max={240} integer value={karaokeStyle.visualizer_height} onCommit={val => updateKaraokeStyle({ visualizer_height: val })} /></label>
           <label>{t('Visual opacity')}<DraftNumberInput min={0.2} max={0.9} value={karaokeStyle.visualizer_opacity} onCommit={val => updateKaraokeStyle({ visualizer_opacity: val })} /></label>
           <label>{t('Visual position')}

@@ -1,0 +1,255 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseSync } from 'rolldown/experimental'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const FRONTEND_DIR = path.resolve(__dirname, '..')
+const SRC_DIR = path.join(FRONTEND_DIR, 'src')
+const DAW_PRIMITIVES_DIR = path.join(SRC_DIR, 'components', 'daw')
+const SPLASH_HTML = path.resolve(FRONTEND_DIR, '..', 'src-tauri', 'splash', 'index.html')
+
+const BANNED_JSX_TAGS = new Set([
+  'audio',
+  'select',
+  'progress',
+  'meter',
+  'dialog',
+  'details',
+  'summary',
+])
+
+const ALLOWED_INPUT_TYPES = new Set(['', 'text', 'password', 'email'])
+
+const BANNED_WINDOW_DIALOGS = new Set(['alert', 'confirm', 'prompt'])
+
+function walk(dir, extensions) {
+  const out = []
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      out.push(...walk(full, extensions))
+    } else if (extensions.some(ext => entry.name.endsWith(ext))) {
+      out.push(full)
+    }
+  }
+  return out
+}
+
+function isInsideDawPrimitives(filePath) {
+  const rel = path.relative(DAW_PRIMITIVES_DIR, filePath)
+  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+
+function lineColAt(text, offset) {
+  let line = 1
+  let lastNl = -1
+  for (let i = 0; i < offset && i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) {
+      line++
+      lastNl = i
+    }
+  }
+  return { line, col: offset - lastNl }
+}
+
+function getJsxAttr(opening, name) {
+  for (const attr of opening.attributes || []) {
+    if (attr.type === 'JSXAttribute' && attr.name?.type === 'JSXIdentifier' && attr.name.name === name) {
+      return attr
+    }
+  }
+  return null
+}
+
+function getStaticString(attr) {
+  if (!attr || !attr.value) return null
+  if (attr.value.type === 'Literal' && typeof attr.value.value === 'string') return attr.value.value
+  if (attr.value.type === 'JSXExpressionContainer') {
+    const expr = attr.value.expression
+    if (expr?.type === 'Literal' && typeof expr.value === 'string') return expr.value
+    if (expr?.type === 'TemplateLiteral' && expr.expressions.length === 0 && expr.quasis.length === 1) {
+      return expr.quasis[0].value.cooked
+    }
+  }
+  return null
+}
+
+function isStaticFalse(attr) {
+  if (!attr || !attr.value) return false
+  if (attr.value.type === 'JSXExpressionContainer') {
+    const expr = attr.value.expression
+    return expr?.type === 'Literal' && expr.value === false
+  }
+  return false
+}
+
+function isHiddenFileInput(opening, sourceText) {
+  const hiddenAttr = getJsxAttr(opening, 'hidden')
+  if (hiddenAttr && !isStaticFalse(hiddenAttr)) return true
+  const styleAttr = getJsxAttr(opening, 'style')
+  if (styleAttr && typeof styleAttr.start === 'number' && typeof styleAttr.end === 'number') {
+    const raw = sourceText.slice(styleAttr.start, styleAttr.end)
+    if (/display\s*:\s*['"]none['"]/.test(raw)) return true
+  }
+  const classVal = getStaticString(getJsxAttr(opening, 'className'))
+  if (classVal && /\b(sr-only|visually-hidden)\b/.test(classVal)) return true
+  return false
+}
+
+function walkAst(node, visitor) {
+  if (!node || typeof node !== 'object') return
+  visitor(node)
+  for (const key of Object.keys(node)) {
+    if (key === 'start' || key === 'end' || key === 'loc') continue
+    const val = node[key]
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        if (item && typeof item === 'object' && typeof item.type === 'string') {
+          walkAst(item, visitor)
+        }
+      }
+    } else if (val && typeof val === 'object' && typeof val.type === 'string') {
+      walkAst(val, visitor)
+    }
+  }
+}
+
+const violations = []
+
+function report(filePath, text, offset, rule, detail) {
+  const { line, col } = lineColAt(text, offset || 0)
+  const rel = path.relative(FRONTEND_DIR, filePath).replace(/\\/g, '/')
+  violations.push(`${rel}:${line}:${col} [${rule}] ${detail}`)
+}
+
+const scannedFiles = walk(SRC_DIR, ['.ts', '.tsx'])
+
+for (const filePath of scannedFiles) {
+  if (isInsideDawPrimitives(filePath)) continue
+  const text = fs.readFileSync(filePath, 'utf8')
+  const parsed = parseSync(filePath, text)
+  if (parsed.errors && parsed.errors.length > 0) {
+    violations.push(`${path.relative(FRONTEND_DIR, filePath)} [parse-error] ${parsed.errors[0].message}`)
+    continue
+  }
+
+  walkAst(parsed.program, node => {
+    if (node.type === 'JSXOpeningElement' && node.name?.type === 'JSXIdentifier') {
+      const tag = node.name.name
+      if (BANNED_JSX_TAGS.has(tag)) {
+        report(
+          filePath,
+          text,
+          node.start,
+          'no-native-tag',
+          `Native <${tag}> is forbidden outside components/daw/; use the matching DAW primitive.`,
+        )
+      } else if (tag === 'video') {
+        const controlsAttr = getJsxAttr(node, 'controls')
+        if (!controlsAttr || !isStaticFalse(controlsAttr)) {
+          report(
+            filePath,
+            text,
+            node.start,
+            'video-hardening',
+            '<video> must explicitly specify controls={false} outside components/daw/.',
+          )
+        }
+        if (!getJsxAttr(node, 'disablePictureInPicture')) {
+          report(
+            filePath,
+            text,
+            node.start,
+            'video-hardening',
+            '<video> must specify disablePictureInPicture.',
+          )
+        }
+      } else if (tag === 'input') {
+        const typeVal = (getStaticString(getJsxAttr(node, 'type')) || '').toLowerCase()
+        if (typeVal === 'file') {
+          if (!isHiddenFileInput(node, text)) {
+            report(
+              filePath,
+              text,
+              node.start,
+              'no-visible-file-input',
+              'Visible <input type="file"> is forbidden; use <DawFileTrigger> or mark it hidden.',
+            )
+          }
+        } else if (!ALLOWED_INPUT_TYPES.has(typeVal)) {
+          report(
+            filePath,
+            text,
+            node.start,
+            'no-native-input',
+            `Native <input type="${typeVal}"> is forbidden outside components/daw/; use DAW primitives or text+inputMode.`,
+          )
+        }
+      }
+    }
+
+    if (node.type === 'CallExpression') {
+      const callee = node.callee
+      if (callee?.type === 'Identifier' && BANNED_WINDOW_DIALOGS.has(callee.name)) {
+        report(
+          filePath,
+          text,
+          node.start,
+          'no-native-dialog',
+          `Native ${callee.name}() is forbidden; use dawConfirm() or dawPrompt() from components/daw/.`,
+        )
+      } else if (
+        callee?.type === 'MemberExpression' &&
+        !callee.computed &&
+        callee.object?.type === 'Identifier' &&
+        (callee.object.name === 'window' || callee.object.name === 'globalThis') &&
+        callee.property?.type === 'Identifier' &&
+        BANNED_WINDOW_DIALOGS.has(callee.property.name)
+      ) {
+        report(
+          filePath,
+          text,
+          node.start,
+          'no-native-dialog',
+          `Native ${callee.object.name}.${callee.property.name}() is forbidden; use dawConfirm() or dawPrompt() from components/daw/.`,
+        )
+      }
+    }
+  })
+}
+
+if (fs.existsSync(SPLASH_HTML)) {
+  const splash = fs.readFileSync(SPLASH_HTML, 'utf8')
+  const forbiddenSplashTags = ['<details', '<summary', '<select', '<audio', '<progress']
+  for (const tag of forbiddenSplashTags) {
+    if (splash.toLowerCase().includes(tag)) {
+      violations.push(`../src-tauri/splash/index.html [splash-native-tag] Found forbidden ${tag}> in splash screen.`)
+    }
+  }
+}
+
+const tokensCss = fs.readFileSync(path.join(SRC_DIR, 'styles', 'tokens.css'), 'utf8')
+if (!/button\s*\{[^}]*appearance\s*:\s*none/s.test(tokensCss)) {
+  violations.push('src/styles/tokens.css [css-foundation] Missing global button { appearance: none } reset.')
+}
+
+const mainStylesCss = fs.readFileSync(path.join(SRC_DIR, 'styles.css'), 'utf8')
+if (!/\.media-smart-collections\s+button\b/.test(mainStylesCss)) {
+  violations.push('src/styles.css [orphan-button-regression] Missing .media-smart-collections button styling.')
+}
+
+const primitivesCss = fs.readFileSync(path.join(SRC_DIR, 'styles', 'primitives.css'), 'utf8')
+for (const bridgeClass of ['.oa-select-native', '.oa-checkbox-native', '.oa-slider-native', '.oa-color-native', '.oa-audio-hidden']) {
+  if (!primitivesCss.includes(bridgeClass)) {
+    violations.push(`src/styles/primitives.css [daw-bridge] Missing hidden bridge rule for ${bridgeClass}.`)
+  }
+}
+
+if (violations.length > 0) {
+  console.error(`Native control gate FAILED (${violations.length} violation${violations.length === 1 ? '' : 's'}):`)
+  for (const item of violations) console.error(`  - ${item}`)
+  process.exit(1)
+}
+
+console.log(`test-no-native-controls: PASS (0 native control violations across ${scannedFiles.length} TS/TSX files and splash/)`)

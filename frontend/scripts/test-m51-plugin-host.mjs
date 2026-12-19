@@ -65,7 +65,7 @@ test('native insert editor uses real metadata controls and explicitly bypasses r
     'parameter.maximum',
     'parameter.options',
     'discreteNumericOptions',
-    'onPatchParameter(parameter.name, Number(event.target.value))',
+    'onPatchParameter(parameter.name, Number(next))',
     'patchPluginParameter',
     'parameters: { ...(effect.external_plugin.parameters || {}), [name]: value }',
   ]) assert.ok(mixer.includes(pattern), `MixerPanel parameter editor missing ${pattern}`)

@@ -6,7 +6,7 @@ import { tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { api, renderFileUrl } from '../api'
 import { videoClipTiming, videoPictureTransform, videoTrack, videoVisualAlphaAt } from '../video'
 import VideoPictureControls from './VideoPictureControls'
-import { DawCheckbox, DawSelect } from './daw'
+import { DawCheckbox, DawDisclosure, DawSelect } from './daw'
 import { isImeComposing } from '../shortcuts'
 
 interface VideoComposerMessage {
@@ -247,7 +247,7 @@ export default function VideoMonitor(props: Props) {
               style={{ transform: `translate(${pictureTransform.x * 100}%, ${pictureTransform.y * 100}%)` }}
             >
               <div className="video-transform-scale" style={{ transform: `scale(${pictureTransform.scale})` }}>
-                <video ref={videoRef} src={src} playsInline preload="auto" controls={false} />
+                <video ref={videoRef} src={src} playsInline preload="auto" controls={false} disablePictureInPicture controlsList="nodownload noplaybackrate noremoteplayback" onContextMenu={event => event.preventDefault()} />
               </div>
             </div>
           </div>
@@ -259,13 +259,19 @@ export default function VideoMonitor(props: Props) {
           {t('Reattach is intentionally conservative: only an unmodified generated detached clip can be removed and folded back into embedded playback.')}
         </div>
 
-        <details className="video-picture-controls" open>
-          <summary><span>{t('Picture transform')}</span><em>{t('non-destructive · preview matches export')}</em></summary>
+        <DawDisclosure
+          className="video-picture-controls"
+          defaultOpen
+          summary={<><span>{t('Picture transform')}</span><em>{t('non-destructive · preview matches export')}</em></>}
+        >
           <VideoPictureControls project={props.project} clip={clip} onPatch={patchPicture} />
-        </details>
+        </DawDisclosure>
 
-        <details className="video-composer" open>
-          <summary><span>{t('Video Composer')}</span><em>{t('local music scoring')}</em></summary>
+        <DawDisclosure
+          className="video-composer"
+          defaultOpen
+          summary={<><span>{t('Video Composer')}</span><em>{t('local music scoring')}</em></>}
+        >
           <div className="video-composer-toolbar">
             <button type="button" className="video-composer-new" title={t('Start a new scoring session')} onClick={() => void createSession()}><Plus size={12} aria-hidden="true" /></button>
             <button type="button" className={showHistory ? 'video-composer-history-toggle active' : 'video-composer-history-toggle'} title={t('Reopen an earlier scoring session')} onClick={() => setShowHistory(current => !current)}><Clock size={12} aria-hidden="true" /></button>
@@ -345,7 +351,7 @@ export default function VideoMonitor(props: Props) {
             <span>Ctrl/⌘+Enter</span>
           </div>
           {composerError && <div className="inline-error video-composer-error" onClick={() => setComposerError('')}>{composerError}</div>}
-        </details>
+        </DawDisclosure>
       </div>
     </div>
   )

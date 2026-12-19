@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { api, renderFileUrl, whenAuthSessionReady } from '../api'
+import { DawAudioPlayer } from './daw'
 import { chordTrack } from '../chords'
 import {
   applyDesktopOrCssZoom,
@@ -1154,7 +1155,7 @@ export default function SubWindowApp(props: Props) {
                     {job.status === 'queued' ? t('Cancel queued job') : t('Cancel running job')}
                   </button>
                 )}
-                {job.output_path && renderFileUrl(job.output_path) && <audio controls src={renderFileUrl(job.output_path)!} />}
+                {job.output_path && renderFileUrl(job.output_path) && <DawAudioPlayer src={renderFileUrl(job.output_path)!} ariaLabel={t('Render output preview')} />}
               </div>
             ))}
           </section>

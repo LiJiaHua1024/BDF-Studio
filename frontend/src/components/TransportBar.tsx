@@ -51,7 +51,7 @@ import type { StudioDrawerTab } from './StudioDock'
 import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
-import { DawCheckbox, DawSelect, DraftNumberInput, MetronomeIcon } from './daw'
+import { DawCheckbox, DawSelect, DraftNumberInput, MetronomeIcon, dawConfirm } from './daw'
 import { BdfStudioMark, DesktopWindowBrand, DesktopWindowControls } from './DesktopWindowChrome'
 import { CompactLoudnessMeter } from './LoudnessMeter'
 import LatencyCalibrationWizard, { qualityLabelKey, type LatencyCalibrationMeasurement } from './LatencyCalibrationWizard'
@@ -993,7 +993,7 @@ export default function TransportBar(props: Props) {
   }
 
   async function deleteTemplate(templateId: string) {
-    if (!window.confirm(t('Delete this local template? Instantiated projects keep their copied assets.'))) return
+    if (!(await dawConfirm(t('Delete this local template? Instantiated projects keep their copied assets.'), { danger: true }))) return
     try {
       await api.deleteTemplate(templateId)
       await refreshTemplateList()
@@ -1575,14 +1575,21 @@ export default function TransportBar(props: Props) {
                 </div>
                 <label className="prefs-row midi-clock-enable-row">
                   <span>{t('External clock')}</span>
-                  <input data-testid="midi-clock-enabled-toggle" type="checkbox" aria-label={t('Enable MIDI Clock sync')} checked={midiClockEnabled} onChange={event => props.onMidiClockEnabledChange?.(event.target.checked)} />
+                  <DawCheckbox testId="midi-clock-enabled-toggle" ariaLabel={t('Enable MIDI Clock sync')} checked={midiClockEnabled} onChange={next => props.onMidiClockEnabledChange?.(next)} />
                 </label>
                 <label className="prefs-row midi-clock-input-row">
                   <span>{t('Input')}</span>
-                  <select data-testid="midi-clock-input-select" aria-label={t('MIDI Clock input')} value={props.midiClockInputId || ''} onChange={event => props.onMidiClockInputChange?.(event.target.value)}>
-                    <option value="">{t('Any input')}</option>
-                    {(props.midiInputDevices || []).map(input => <option key={input.id} value={input.id}>{input.name}</option>)}
-                  </select>
+                  <DawSelect
+                    compact
+                    testId="midi-clock-input-select"
+                    ariaLabel={t('MIDI Clock input')}
+                    value={props.midiClockInputId || ''}
+                    onChange={next => props.onMidiClockInputChange?.(next)}
+                    options={[
+                      { value: '', label: t('Any input') },
+                      ...(props.midiInputDevices || []).map(input => ({ value: input.id, label: input.name })),
+                    ]}
+                  />
                 </label>
                 <div className="midi-clock-status" data-testid="midi-clock-status" data-running={midiClockState?.running ? '1' : '0'} data-corrections={midiClockState?.corrections || 0}>
                   <strong>{midiClockSummary}</strong>

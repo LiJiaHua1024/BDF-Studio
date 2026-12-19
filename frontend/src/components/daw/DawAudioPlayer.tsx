@@ -1,0 +1,212 @@
+import { useEffect, useRef, useState } from 'react'
+import { Pause, Play, Volume2, VolumeX } from 'lucide-react'
+import { useI18n } from '../../i18n'
+
+export interface DawAudioPlayerProps {
+  src?: string
+  ariaLabel?: string
+  className?: string
+  preload?: 'none' | 'metadata' | 'auto'
+  compact?: boolean
+}
+
+const activeAudioElements = new Set<HTMLAudioElement>()
+
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
+  const total = Math.floor(seconds)
+  const mins = Math.floor(total / 60)
+  const secs = total % 60
+  return `${mins}:${secs.toString().padStart(2, '0')}`
+}
+
+/**
+ * Custom dark DAW mini audio player replacing native `<audio controls>`.
+ * Enforces single-instance audition playback across the workstation.
+ */
+export function DawAudioPlayer(props: DawAudioPlayerProps) {
+  const { t } = useI18n()
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const trackRef = useRef<HTMLDivElement | null>(null)
+  const [playing, setPlaying] = useState(false)
+  const [muted, setMuted] = useState(false)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [duration, setDuration] = useState(0)
+  const [seeking, setSeeking] = useState(false)
+
+  useEffect(() => {
+    const el = audioRef.current
+    if (!el) return
+    activeAudioElements.add(el)
+    const onPlay = () => {
+      for (const other of activeAudioElements) {
+        if (other !== el && !other.paused) {
+          other.pause()
+        }
+      }
+      setPlaying(true)
+    }
+    const onPause = () => setPlaying(false)
+    const onEnded = () => {
+      setPlaying(false)
+      setCurrentTime(0)
+    }
+    const onLoadedMetadata = () => {
+      setDuration(Number.isFinite(el.duration) ? el.duration : 0)
+    }
+    const onDurationChange = () => {
+      setDuration(Number.isFinite(el.duration) ? el.duration : 0)
+    }
+    const onTimeUpdate = () => {
+      if (!seeking) setCurrentTime(el.currentTime || 0)
+    }
+    el.addEventListener('play', onPlay)
+    el.addEventListener('pause', onPause)
+    el.addEventListener('ended', onEnded)
+    el.addEventListener('loadedmetadata', onLoadedMetadata)
+    el.addEventListener('durationchange', onDurationChange)
+    el.addEventListener('timeupdate', onTimeUpdate)
+    return () => {
+      el.pause()
+      activeAudioElements.delete(el)
+      el.removeEventListener('play', onPlay)
+      el.removeEventListener('pause', onPause)
+      el.removeEventListener('ended', onEnded)
+      el.removeEventListener('loadedmetadata', onLoadedMetadata)
+      el.removeEventListener('durationchange', onDurationChange)
+      el.removeEventListener('timeupdate', onTimeUpdate)
+    }
+  }, [seeking])
+
+  useEffect(() => {
+    setPlaying(false)
+    setCurrentTime(0)
+    setDuration(0)
+  }, [props.src])
+
+  const disabled = !props.src
+  const pct = duration > 0 ? Math.max(0, Math.min(100, (currentTime / duration) * 100)) : 0
+
+  function togglePlay() {
+    const el = audioRef.current
+    if (!el || !props.src) return
+    if (el.paused) {
+      void el.play().catch(() => setPlaying(false))
+    } else {
+      el.pause()
+    }
+  }
+
+  function toggleMute() {
+    const el = audioRef.current
+    if (!el) return
+    const next = !muted
+    el.muted = next
+    setMuted(next)
+  }
+
+  function seekToClientX(clientX: number) {
+    const el = audioRef.current
+    const track = trackRef.current
+    if (!el || !track || !duration) return
+    const rect = track.getBoundingClientRect()
+    if (rect.width <= 0) return
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
+    const nextTime = ratio * duration
+    el.currentTime = nextTime
+    setCurrentTime(nextTime)
+  }
+
+  function onTrackPointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    if (disabled || !duration) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    setSeeking(true)
+    seekToClientX(event.clientX)
+  }
+
+  function onTrackPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    if (!seeking) return
+    seekToClientX(event.clientX)
+  }
+
+  function onTrackPointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    if (!seeking) return
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    setSeeking(false)
+  }
+
+  function onTrackKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    const el = audioRef.current
+    if (!el || !duration) return
+    if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      const next = Math.min(duration, el.currentTime + 2)
+      el.currentTime = next
+      setCurrentTime(next)
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      const next = Math.max(0, el.currentTime - 2)
+      el.currentTime = next
+      setCurrentTime(next)
+    }
+  }
+
+  const classes = [
+    'oa-audio-player',
+    props.compact ? 'compact' : '',
+    playing ? 'playing' : '',
+    disabled ? 'disabled' : '',
+    props.className || '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  return (
+    <div className={classes} role="group" aria-label={props.ariaLabel || t('Audio preview')}>
+      <audio ref={audioRef} src={props.src} preload={props.preload ?? 'none'} controls={false} className="oa-audio-hidden" />
+      <button
+        type="button"
+        className="oa-audio-btn oa-audio-play"
+        disabled={disabled}
+        aria-label={playing ? t('Pause') : t('Play')}
+        onClick={togglePlay}
+      >
+        {playing ? <Pause size={11} aria-hidden="true" /> : <Play size={11} aria-hidden="true" />}
+      </button>
+      <span className="oa-audio-time">
+        {formatTime(currentTime)} / {formatTime(duration)}
+      </span>
+      <div
+        ref={trackRef}
+        className="oa-audio-track"
+        role="slider"
+        tabIndex={disabled ? -1 : 0}
+        aria-label={t('Seek audio')}
+        aria-valuemin={0}
+        aria-valuemax={Math.round(duration)}
+        aria-valuenow={Math.round(currentTime)}
+        onPointerDown={onTrackPointerDown}
+        onPointerMove={onTrackPointerMove}
+        onPointerUp={onTrackPointerUp}
+        onPointerCancel={onTrackPointerUp}
+        onKeyDown={onTrackKeyDown}
+      >
+        <div className="oa-audio-track-bg" aria-hidden="true">
+          <div className="oa-audio-track-fill" style={{ width: `${pct}%` }} />
+          <div className="oa-audio-track-thumb" style={{ left: `${pct}%` }} />
+        </div>
+      </div>
+      <button
+        type="button"
+        className={`oa-audio-btn oa-audio-mute ${muted ? 'muted' : ''}`}
+        disabled={disabled}
+        aria-label={muted ? t('Unmute') : t('Mute')}
+        onClick={toggleMute}
+      >
+        {muted ? <VolumeX size={11} aria-hidden="true" /> : <Volume2 size={11} aria-hidden="true" />}
+      </button>
+    </div>
+  )
+}

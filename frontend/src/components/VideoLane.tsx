@@ -9,7 +9,7 @@ import { videoTrack } from '../video'
 import { api } from '../api'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog } from '../desktopBridge'
 import { isImeComposing } from '../shortcuts'
-import { DawSlider, DraftNumberInput } from './daw'
+import { DawDisclosure, DawSlider, DraftNumberInput } from './daw'
 import VideoPictureControls from './VideoPictureControls'
 
 const HEIGHT = 58
@@ -414,13 +414,18 @@ export default function VideoLane(props: Props) {
           onChange={value => props.updateProject(project => { videoTrack(project).volume = value }, false, undefined, 'video-volume')}
         />
         {clip && (
-          <details className="video-picture-mini">
-            <summary aria-label={t('Video picture transform controls')} title={t('Picture transform and visual fades')}><Scaling size={11} aria-hidden="true" /></summary>
+          <DawDisclosure
+            className="video-picture-mini"
+            hideChevron
+            ariaLabel={t('Video picture transform controls')}
+            title={t('Picture transform and visual fades')}
+            summary={<Scaling size={11} aria-hidden="true" />}
+          >
             <div className="video-picture-popover">
               <div className="video-picture-popover-title"><span>{t('Picture transform')}</span><em>{t('non-destructive')}</em></div>
               <VideoPictureControls project={props.project} clip={clip} onPatch={patchClip} />
             </div>
-          </details>
+          </DawDisclosure>
         )}
       </div>
       <input ref={importInput} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" onChange={event => { const file = event.target.files?.[0]; if (file) importVideo(file); event.target.value = '' }} />
