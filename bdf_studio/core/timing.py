@@ -75,22 +75,41 @@ def stepped_tempo_events(project: Project, resolution_ticks: int = 120) -> list[
     points = project.normalized_tempo_map()
     events: dict[int, float] = {0: float(points[0].bpm)}
     ppq = float(project.ppq)
+    linear_segments: list[tuple[list[int], float]] = []
     for previous, point in zip(points, points[1:], strict=False):
         span = point.ticks - previous.ticks
         if point.curve == "linear" and span > 0:
             step = max(1, min(int(resolution_ticks), span))
             boundaries = list(range(int(previous.ticks), int(point.ticks), step))
             boundaries.append(int(point.ticks))
-            for t0, t1 in zip(boundaries, boundaries[1:], strict=False):
-                dt_s = project.ticks_to_seconds(t1) - project.ticks_to_seconds(t0)
+            linear_segments.append((boundaries, float(point.bpm)))
+        else:
+            events[int(point.ticks)] = float(point.bpm)
+    if linear_segments:
+        import numpy as np
+        from .expression import _ticks_to_seconds_array
+
+        flat_ticks: list[int] = []
+        slices: list[tuple[int, int, list[int], float]] = []
+        cursor = 0
+        for boundaries, end_bpm in linear_segments:
+            next_cursor = cursor + len(boundaries)
+            flat_ticks.extend(boundaries)
+            slices.append((cursor, next_cursor, boundaries, end_bpm))
+            cursor = next_cursor
+        all_secs = _ticks_to_seconds_array(project, np.asarray(flat_ticks, dtype=np.float64))
+        for s_i, e_i, boundaries, end_bpm in slices:
+            seg_secs = all_secs[s_i:e_i]
+            for idx in range(len(boundaries) - 1):
+                t0 = boundaries[idx]
+                t1 = boundaries[idx + 1]
+                dt_s = float(seg_secs[idx + 1] - seg_secs[idx])
                 if dt_s > 1e-12:
                     bpm_eff = ((t1 - t0) / ppq) * 60.0 / dt_s
                 else:
                     bpm_eff = float(project.bpm_at(t0))
                 events[t0] = float(bpm_eff)
-            events[int(point.ticks)] = float(point.bpm)
-        else:
-            events[int(point.ticks)] = float(point.bpm)
+            events[boundaries[-1]] = end_bpm
     return sorted(events.items())
 
 def quantize_ticks(ticks: float, ppq: int, division: int = 4) -> int:

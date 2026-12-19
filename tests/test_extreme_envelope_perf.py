@@ -68,7 +68,8 @@ def _legacy_reference_pitchbend_events(project: Project, track: Track) -> list[t
             absolute_ticks = project.seconds_to_ticks_float(position_s)
             offset_ms = (position_s - start_s) * 1000.0
             cents = note_expression_cents(note, offset_ms, duration_ms)
-            cents += _legacy_reference_envelope_value(pitch_pts, absolute_ticks, default=0.0)
+            env_cents, env_voiced = pitch_envelope_state(pitch_pts, absolute_ticks, float(note.pitch))
+            cents += env_cents if env_voiced else 0.0
             value = _bend_value(cents)
             if value != last_value:
                 events.append((int(round(absolute_ticks)), value))
