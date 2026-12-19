@@ -1032,11 +1032,16 @@
 
 .mixer-panel.v2-mixer-panel .mixer-master-strip .toggle {
   height: 18px;
-  min-width: 24px;
-  padding: 0 5px;
+  min-width: 32px;
+  padding: 0 6px;
   font-size: 9px;
   border: 0;
   background: #23262e;
+  white-space: nowrap;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .mixer-panel.v2-mixer-panel .mixer-chord-strip,
@@ -1286,12 +1291,16 @@
 }
 
 .mixer-input-inline .oa-select {
-  min-width: 0;
-  flex: 1 1 auto;
+  min-width: 48px;
+  flex: 1 1 56px;
   height: 20px;
   border-radius: 4px;
   background: #1a1c22;
   border-color: rgba(255, 255, 255, 0.07);
+}
+
+.mixer-input-inline.midi-input .oa-select {
+  min-width: 56px;
 }
 
 .mixer-input-inline .oa-select-face {

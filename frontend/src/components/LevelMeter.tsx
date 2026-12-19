@@ -29,8 +29,9 @@ export default function LevelMeter(props: Props) {
       }
       lastPaint = time
       const raw = Math.max(0, Math.min(1, getLevelRef.current()))
-      smoothed = raw > smoothed ? raw : (smoothed < 0.002 ? 0 : smoothed * 0.84)
-      const width = smoothed === 0 ? 0 : Math.round(Math.pow(smoothed, 0.68) * 200) / 200
+      smoothed = raw > smoothed ? raw : (smoothed < 0.0005 ? 0 : smoothed * 0.84)
+      const normalized = smoothed <= 0.0005 ? 0 : Math.max(0, Math.min(1, (20 * Math.log10(smoothed) + 54) / 54))
+      const width = normalized === 0 ? 0 : Math.round(normalized * 200) / 200
       const isHot = smoothed > 0.88
       const isWarm = smoothed > 0.62 && !isHot
       if (width !== lastWidth || isHot !== lastHot || isWarm !== lastWarm) {

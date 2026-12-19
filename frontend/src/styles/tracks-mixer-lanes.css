@@ -726,9 +726,13 @@
 
 .fx-gain-row {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 42px;
+  grid-template-columns: minmax(48px, auto) minmax(0, 1fr) 44px;
   align-items: center;
   gap: 6px;
+}
+
+.fx-gain-row > span {
+  white-space: nowrap;
 }
 
 .fx-gain-row em {
@@ -737,6 +741,8 @@
   font-size: 9.5px;
   font-family: var(--bdf-font-mono);
   color: var(--bdf-text-secondary);
+  text-transform: none;
+  white-space: nowrap;
 }
 
 .room-effect-panel {

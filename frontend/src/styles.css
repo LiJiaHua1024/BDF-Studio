@@ -1461,14 +1461,17 @@
 .limiter-monitor { flex: 0 0 100%; width: 100%; height: 74px; display: block; border: 1px solid #303a53; border-radius: 7px; background: #080d16; }
 
 
-.fx-gain-row { display: grid !important; grid-template-columns: 32px minmax(0, 1fr) 42px !important; gap: 4px !important; }
+.fx-gain-row { display: grid !important; grid-template-columns: minmax(48px, auto) minmax(0, 1fr) 44px !important; gap: 4px !important; }
+.fx-gain-row > span { white-space: nowrap; }
+.fx-gain-row em { text-transform: none; white-space: nowrap; }
 .fx-gain-row input[type="range"] { min-width: 0 !important; width: 100% !important; }
 .fx-chip-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
 .fx-chip-actions { flex: 0 0 auto; margin-left: auto; }
 
-.comp-monitor { flex: 0 0 100%; display: grid; grid-template-columns: 38px 24px 24px 42px; align-items: center; gap: 6px; height: 96px; margin: 2px 0 5px; }
-.comp-monitor-copy { display: flex; flex-direction: column; gap: 4px; color: #93a0bf; font-size: 9px; text-transform: uppercase; letter-spacing: .04em; }
-.comp-monitor-copy em { color: #e4ebfb; font-style: normal; font-size: 10px; letter-spacing: 0; }
+.comp-monitor { flex: 0 0 100%; display: grid; grid-template-columns: 42px 24px 24px 44px; align-items: center; gap: 6px; height: 96px; margin: 2px 0 5px; }
+.comp-monitor-copy { display: flex; flex-direction: column; gap: 4px; color: #93a0bf; font-size: 9px; letter-spacing: .04em; }
+.comp-monitor-copy span { text-transform: uppercase; }
+.comp-monitor-copy em { color: #e4ebfb; font-style: normal; font-size: 10px; letter-spacing: 0; text-transform: none; white-space: nowrap; }
 .comp-meter-lane { position: relative; height: 88px; border: 1px solid #303a53; border-radius: 5px; overflow: hidden; background: linear-gradient(#151b2a, #0b0f18); cursor: ns-resize; }
 .comp-meter-lane.reduction { cursor: default; }
 .comp-meter-fill { position: absolute; inset: 0; transform: scaleY(0); transform-origin: bottom; background: linear-gradient(to top, #3cc987, #d9d66d 72%, #ff736d 94%); }

@@ -212,10 +212,18 @@ function EqGraph(props: {
     mid: { frequency_hz: 1000, gain_db: 0, q: 0.9 },
     high: { frequency_hz: 6000, gain_db: 0, q: 0.707 },
   }
+  const eqPadY = 6
+  const eqDisplayMaxDb = 28
   const freqForX = (x: number, width: number) => 20 * Math.pow(1000, Math.max(0, Math.min(1, x / Math.max(1, width))))
   const xForFreq = (frequency: number, width: number) => Math.log(frequency / 20) / Math.log(1000) * width
-  const gainForY = (y: number, height: number) => Math.max(-24, Math.min(24, 24 - (y / Math.max(1, height)) * 48))
-  const yForGain = (gain: number, height: number) => (24 - gain) / 48 * height
+  const gainForY = (y: number, height: number) => {
+    const usable = Math.max(1, height - eqPadY * 2)
+    return Math.max(-24, Math.min(24, eqDisplayMaxDb - ((y - eqPadY) / usable) * (eqDisplayMaxDb * 2)))
+  }
+  const yForGain = (gain: number, height: number) => {
+    const usable = Math.max(1, height - eqPadY * 2)
+    return eqPadY + ((eqDisplayMaxDb - gain) / (eqDisplayMaxDb * 2)) * usable
+  }
   const hitBand = (x: number, y: number, width: number, height: number): EqBandKey | null => {
     const eq = propsRef.current.effect.eq3
     if (!eq) return null
@@ -277,7 +285,7 @@ function EqGraph(props: {
           for (let x = 0; x <= width; x += 2) {
             const frequency = freqForX(x, width)
             const db = coefficients.reduce((sum, item) => sum + biquadDbAt(item, frequency, sampleRate), 0)
-            const y = yForGain(Math.max(-24, Math.min(24, db)), height)
+            const y = yForGain(Math.max(-eqDisplayMaxDb, Math.min(eqDisplayMaxDb, db)), height)
             if (x === 0) ctx.moveTo(x, y)
             else ctx.lineTo(x, y)
           }

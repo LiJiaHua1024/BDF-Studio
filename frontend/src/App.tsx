@@ -1053,6 +1053,16 @@ function unregisterCompressorMeters(owner?: object) {
 
 function analyserPeakLevel(analyser?: AnalyserNode): number {
   if (!analyser) return 0
+  if (typeof analyser.getFloatTimeDomainData === 'function') {
+    const data = new Float32Array(analyser.fftSize)
+    analyser.getFloatTimeDomainData(data)
+    let peak = 0
+    for (let i = 0; i < data.length; i++) {
+      const abs = Math.abs(data[i])
+      if (abs > peak) peak = abs
+    }
+    return peak
+  }
   const data = new Uint8Array(analyser.fftSize)
   analyser.getByteTimeDomainData(data)
   let peak = 0
@@ -2263,6 +2273,9 @@ export default function App() {
     const levels: Record<string, number> = {}
     for (const [trackId, analyser] of Object.entries(playback.current.analysers)) {
       levels[trackId] = analyserPeakLevel(analyser)
+    }
+    for (const [trackId, graph] of inputMonitorGraphsRef.current.entries()) {
+      levels[trackId] = Math.max(levels[trackId] || 0, analyserPeakLevel(graph.analyser))
     }
     syncChannelRef.current?.post({
       type: 'mixer_levels',
@@ -3978,7 +3991,10 @@ export default function App() {
     closeSharedPlaybackContext()
   }, [stopInputMonitor])
 
-  const getTrackLevel = useCallback((trackId: string) => analyserPeakLevel(playback.current.analysers[trackId]), [])
+  const getTrackLevel = useCallback((trackId: string) => Math.max(
+    analyserPeakLevel(playback.current.analysers[trackId]),
+    analyserPeakLevel(inputMonitorGraphsRef.current.get(trackId)?.analyser),
+  ), [])
   const getMasterLevel = useCallback(() => analyserPeakLevel(playback.current.masterAnalyser), [])
   const getCompressorMeter = useCallback((effectId: string): CompressorMeterReading => {
     const owners = compressorMeterRegistry.get(effectId)
