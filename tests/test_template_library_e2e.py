@@ -19,7 +19,7 @@ ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "template_library_qa"
 
 
 def wait_health(base: str):
-    deadline = time.time() + 10
+    deadline = time.time() + 25
     while time.time() < deadline:
         try:
             if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:

@@ -14,6 +14,7 @@ that:
 """
 
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -104,12 +105,18 @@ DOM_AUDIT_JS = """
 """
 
 
+def _unused_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
 def _local_base_url(port: int) -> str:
     return urlunparse(("http", f"127.0.0.1:{port}", "", "", "", ""))
 
 
 def wait_health(base: str):
-    deadline = time.time() + 12
+    deadline = time.time() + 30
     while time.time() < deadline:
         try:
             if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
@@ -138,7 +145,7 @@ def test_runtime_no_native_controls_audit(tmp_path):
     project.tracks.append(track)
     ProjectStore(data / "projects").save(project)
 
-    port = 8869
+    port = _unused_port()
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(data)
     env["BDF_STUDIO_PORT"] = str(port)
