@@ -511,6 +511,84 @@ def test_karaoke_ass_bounded_int_gaps_center_stacking_and_header_duration(tmp_pa
     assert "-t" in captured_cmds[0] and "1.000" in captured_cmds[0]
 
 
+def test_karaoke_long_unpunctuated_cjk_wrapping_and_vinyl_centering(tmp_path, monkeypatch):
+    import math
+    import re
+
+    from bdf_studio.exporters.master import _estimate_ass_text_width, karaoke_vinyl_layout
+
+    long_lyrics = (
+        "夜色沿着窗台慢慢落下来城市霓虹映亮远方云层微风吹过街角树影轻轻晃动"
+        "我们在安静旋律里听见星河缓缓流淌把所有未说完的心事都唱进今夜温柔的光里轻轻唱"
+    )
+    assert len(long_lyrics) == 71
+
+    project = Project(title="Long CJK Karaoke", bpm=120.0)
+    track = project.add_track(Track(name="Lead", type=TrackType.VOCAL))
+    for idx, ch in enumerate(long_lyrics):
+        track.add_note(Note(start_ticks=idx * 120, duration_ticks=120, pitch=60, lyric=ch))
+    project.metadata = {
+        "karaoke_style": {
+            "font_size": 68,
+            "lyric_bold": True,
+            "letter_spacing": 1,
+            "outline_width": 4,
+            "aspect_ratio": "16:9",
+            "background_effect": "vinyl",
+        }
+    }
+
+    ass = build_karaoke_ass(project, duration=12.0)
+    style_line = next(line for line in ass.splitlines() if line.startswith("Style: Lyrics,"))
+    style_fields = style_line.split(",")
+    margin_l = int(style_fields[19])
+    margin_r = int(style_fields[20])
+    assert margin_l >= math.ceil(1920 * 0.08)
+    assert margin_r >= math.ceil(1920 * 0.08)
+
+    dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:") and ",Lyrics," in line]
+    assert len(dialogues) >= 2
+    usable_width = 1920 - 2 * margin_l
+    reconstructed = []
+    visual_line_count = 0
+    for dialogue in dialogues:
+        payload = dialogue.split(",,", 2)[-1]
+        for visual_line in payload.split(r"\N"):
+            plain = re.sub(r"\{[^}]*\}", "", visual_line)
+            assert plain
+            visual_line_count += 1
+            assert _estimate_ass_text_width(plain, 68, 1, True) <= usable_width
+            reconstructed.append(plain)
+    assert visual_line_count >= 3
+    assert "".join(reconstructed) == long_lyrics
+
+    project.metadata["karaoke_style"]["aspect_ratio"] = "9:16"
+    portrait_ass = build_karaoke_ass(project, duration=12.0)
+    portrait_style = next(line for line in portrait_ass.splitlines() if line.startswith("Style: Lyrics,"))
+    assert int(portrait_style.split(",")[19]) >= math.ceil(1080 * 0.08)
+
+    for width, height in ((1920, 1080), (1080, 1920)):
+        layout = karaoke_vinyl_layout(width, height)
+        assert abs((layout["ring_x"] + layout["ring_size"] / 2) - width / 2) <= 1.0
+        assert abs((layout["vinyl_x"] + layout["vinyl_size"] / 2) - width / 2) <= 1.0
+
+    project.metadata["karaoke_style"]["aspect_ratio"] = "16:9"
+    wav_path = _write_wav(tmp_path / "vinyl_master.wav", np.zeros((24000, 2), dtype=np.float32), 24000)
+    captured: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        captured.append(list(cmd))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    export_lyrics_video(project, wav_path, tmp_path / "vinyl.mp4")
+    assert len(captured) == 1
+    fc = captured[0][captured[0].index("-filter_complex") + 1]
+    expected = karaoke_vinyl_layout(1920, 1080)
+    assert f"[spectrumguide]overlay=x={expected['ring_x']}:y={expected['ring_y']}" in fc
+    assert f"[vinylspin]overlay=x={expected['vinyl_x']}:y={expected['vinyl_y']}" in fc
+
+
 def test_video_core_and_export_contracts_with_mocked_ffmpeg(tmp_path, monkeypatch):
     src = tmp_path / "clip.mp4"
     src.write_bytes(b"mock-video")

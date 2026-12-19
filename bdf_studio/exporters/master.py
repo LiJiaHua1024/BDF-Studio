@@ -5,6 +5,7 @@ import math
 import re
 import subprocess
 import tempfile
+import unicodedata
 import zipfile
 from pathlib import Path
 
@@ -1224,6 +1225,130 @@ def karaoke_lyric_phrases(project: Project) -> list[tuple[str, list[tuple[float,
     return phrases
 
 
+_KARAOKE_BREAK_PUNCT = set("，。！？、；：,.!?;:·—… ")
+
+
+def _karaoke_horizontal_margin(play_res_x: int, vertical: bool) -> int:
+    """Keep at least 8% safe horizontal margin on each side of the lyric frame."""
+    return max(88 if vertical else 154, math.ceil(play_res_x * 0.08))
+
+
+def _estimate_ass_char_width(ch: str, font_size: int, letter_spacing: int, bold: bool = True) -> float:
+    if ch.isspace():
+        base = font_size * 0.34
+    elif unicodedata.east_asian_width(ch) in {"W", "F"}:
+        base = font_size * (1.06 if bold else 1.0)
+    elif ch.isupper() or ch.isdigit():
+        base = font_size * (0.66 if bold else 0.60)
+    else:
+        base = font_size * (0.58 if bold else 0.52)
+    return base + max(0, letter_spacing)
+
+
+def _estimate_ass_text_width(text: str, font_size: int, letter_spacing: int, bold: bool = True) -> float:
+    return sum(_estimate_ass_char_width(ch, font_size, letter_spacing, bold) for ch in text)
+
+
+def _wrap_ass_single_text(text: str, max_width: float, font_size: int, letter_spacing: int, bold: bool = True) -> str:
+    """Insert explicit \\N breaks into an overlong single-note lyric string."""
+    if _estimate_ass_text_width(text, font_size, letter_spacing, bold) <= max_width or len(text) <= 1:
+        return _ass_escape(text)
+    total_width = _estimate_ass_text_width(text, font_size, letter_spacing, bold)
+    target_lines = max(2, math.ceil(total_width / max_width))
+    target_width = total_width / target_lines
+    wrapped_lines: list[str] = []
+    current: list[str] = []
+    current_width = 0.0
+    for idx, ch in enumerate(text):
+        ch_w = _estimate_ass_char_width(ch, font_size, letter_spacing, bold)
+        remaining = len(text) - idx
+        if current and (current_width + ch_w > max_width or (current_width >= target_width * 0.92 and remaining > 1 and ch in _KARAOKE_BREAK_PUNCT)):
+            wrapped_lines.append(_ass_escape("".join(current)))
+            current = []
+            current_width = 0.0
+        current.append(ch)
+        current_width += ch_w
+        if current_width >= target_width and ch in _KARAOKE_BREAK_PUNCT and idx + 1 < len(text):
+            wrapped_lines.append(_ass_escape("".join(current)))
+            current = []
+            current_width = 0.0
+    if current:
+        wrapped_lines.append(_ass_escape("".join(current)))
+    return r"\N".join(wrapped_lines)
+
+
+def _wrap_karaoke_phrase_lines(
+    phrase: list[tuple[float, float, str]],
+    max_width: float,
+    font_size: int,
+    letter_spacing: int,
+    bold: bool = True,
+) -> list[list[tuple[float, float, str]]]:
+    """Break a karaoke note phrase into width-safe balanced visual lines."""
+    if not phrase:
+        return []
+    widths = [_estimate_ass_text_width(lyric, font_size, letter_spacing, bold) for _s, _e, lyric in phrase]
+    total_width = sum(widths)
+    if total_width <= max_width or len(phrase) == 1:
+        return [phrase]
+
+    line_count = max(2, math.ceil(total_width / max_width))
+    target_width = min(max_width, total_width / line_count)
+    result: list[list[tuple[float, float, str]]] = []
+    start = 0
+    n = len(phrase)
+    while start < n:
+        remaining_width = sum(widths[start:])
+        if remaining_width <= max_width:
+            result.append(phrase[start:])
+            break
+        acc = 0.0
+        hard_end = start
+        while hard_end < n and (hard_end == start or acc + widths[hard_end] <= max_width):
+            acc += widths[hard_end]
+            hard_end += 1
+        # Prefer a balanced split close to target_width (or punctuation break near it).
+        best_end = hard_end
+        best_score = float("inf")
+        scan_acc = 0.0
+        for idx in range(start, hard_end):
+            scan_acc += widths[idx]
+            cut = idx + 1
+            if cut >= n:
+                continue
+            if scan_acc < max_width * 0.45:
+                continue
+            score = abs(scan_acc - target_width)
+            lyric = phrase[idx][2]
+            if lyric and lyric[-1] in _KARAOKE_BREAK_PUNCT:
+                score -= font_size * 0.8
+            if score < best_score:
+                best_score = score
+                best_end = cut
+        result.append(phrase[start:best_end])
+        start = best_end
+    return result
+
+
+def karaoke_vinyl_layout(width: int, height: int) -> dict[str, int]:
+    """Return centered vinyl disc and spectrum ring coordinates for the given frame."""
+    vertical = height > width
+    ring_size = _even_at_least_two(min(660, height * 0.58, width * 0.58))
+    vinyl_size = _even_at_least_two(ring_size * 0.76)
+    ring_x = (width - ring_size) // 2
+    ring_y = max(70, (height - ring_size) // 2 - (int(height * 0.06) if vertical else 0))
+    vinyl_x = ring_x + (ring_size - vinyl_size) // 2
+    vinyl_y = ring_y + (ring_size - vinyl_size) // 2
+    return {
+        "ring_size": ring_size,
+        "vinyl_size": vinyl_size,
+        "ring_x": ring_x,
+        "ring_y": ring_y,
+        "vinyl_x": vinyl_x,
+        "vinyl_y": vinyl_y,
+    }
+
+
 def build_karaoke_ass(project: Project, duration: float, time_offset: float = 0.0) -> str:
     """Build the UTF-8 ASS karaoke subtitle script with melisma-folded \\kf sweeps."""
     phrases = karaoke_lyric_phrases(project)
@@ -1242,7 +1367,7 @@ def build_karaoke_ass(project: Project, duration: float, time_offset: float = 0.
     style = karaoke_style_settings(project)
     play_res_x, play_res_y = karaoke_video_geometry(project)
     vertical = play_res_y > play_res_x
-    horizontal_margin = 86 if vertical else 100
+    horizontal_margin = _karaoke_horizontal_margin(play_res_x, vertical)
     base_margin_v = 168 if vertical else 96
     ui_margin = 58 if vertical else 72
 
@@ -1252,6 +1377,7 @@ def build_karaoke_ass(project: Project, duration: float, time_offset: float = 0.
         "ScriptType: v4.00+",
         f"PlayResX: {play_res_x}",
         f"PlayResY: {play_res_y}",
+        "WrapStyle: 0",
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
@@ -1262,14 +1388,16 @@ def build_karaoke_ass(project: Project, duration: float, time_offset: float = 0.
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     lyric_style_names = []
+    lane_font_sizes: list[int] = []
     for lane in range(lane_count):
         style_name = "Lyrics" if lane == 0 else f"LyricsLane{lane}"
         lyric_style_names.append(style_name)
         font_size = max(30, int(style['font_size']) - lane * int(style['lane_font_step']))
+        lane_font_sizes.append(font_size)
         margin_v = base_margin_v + lane * int(style['lane_spacing'])
         alignment = {"bottom": 2, "center": 5, "top": 8}[str(style["lyric_position"])]
         bold = -1 if style["lyric_bold"] else 0
-        lines.insert(8 + lane, f"Style: {style_name},{style['font_family']},{font_size},{_ass_color(str(style['sung_color']))},{_ass_color(str(style['unsung_color']))},&HCC07101E,&H66000000,{bold},0,0,0,100,100,{style['letter_spacing']},0,1,{style['outline_width']},{style['shadow_depth']},{alignment},{horizontal_margin},{horizontal_margin},{margin_v},1")
+        lines.insert(9 + lane, f"Style: {style_name},{style['font_family']},{font_size},{_ass_color(str(style['sung_color']))},{_ass_color(str(style['unsung_color']))},&HCC07101E,&H66000000,{bold},0,0,0,100,100,{style['letter_spacing']},0,1,{style['outline_width']},{style['shadow_depth']},{alignment},{horizontal_margin},{horizontal_margin},{margin_v},1")
     video_end = _ass_timestamp(duration)
     if style["show_title"]:
         lines.append(f"Dialogue: 0,0:00:00.00,{video_end},Title,,0,0,0,,{_ass_escape(project.title)}")
@@ -1278,37 +1406,51 @@ def build_karaoke_ass(project: Project, duration: float, time_offset: float = 0.
     lyric_position = str(style["lyric_position"])
     center_x = play_res_x // 2
     lane_spacing = int(style["lane_spacing"])
+    letter_spacing = int(style["letter_spacing"])
+    outline_width = int(style["outline_width"])
+    is_bold = bool(style["lyric_bold"])
     for lane, _track_id, phrase in laned_phrases:
-        phrase_start = phrase[0][0] - time_offset
-        phrase_end = phrase[-1][1] - time_offset
-        if phrase_end <= 0:
-            continue
-        phrase_start = max(0.0, phrase_start)
-        phrase_start_cs = max(0, int(round(phrase_start * 100)))
-        if lyric_position == "center":
-            lane_y = max(80, play_res_y // 2 - lane * lane_spacing)
-            chunks = [f"{{\\pos({center_x},{lane_y})\\fad(160,140)}}"]
-        else:
-            chunks = ["{\\fad(160,140)}"]
-        cursor_cs = 0
-        for note_start, note_end, lyric in phrase:
-            rel_start = max(0.0, note_start - time_offset)
-            rel_end = max(0.0, note_end - time_offset)
-            if rel_end <= 0:
+        font_size = lane_font_sizes[lane]
+        usable_width = max(float(font_size * 4), float(play_res_x - 2 * horizontal_margin - max(0, outline_width) * 2))
+        wrapped_lines = _wrap_karaoke_phrase_lines(phrase, usable_width, font_size, letter_spacing, is_bold)
+        # Group at most 2 visual lines per timed Dialogue page so ultra-long phrases stay readable.
+        for page_start_idx in range(0, len(wrapped_lines), 2):
+            page_lines = wrapped_lines[page_start_idx:page_start_idx + 2]
+            page_notes = [note for visual_line in page_lines for note in visual_line]
+            phrase_start = page_notes[0][0] - time_offset
+            phrase_end = page_notes[-1][1] - time_offset
+            if phrase_end <= 0:
                 continue
-            note_start_cs = max(0, int(round(rel_start * 100)) - phrase_start_cs)
-            if note_start_cs > cursor_cs:
-                gap_cs = note_start_cs - cursor_cs
-                chunks.append(f"{{\\k{gap_cs}}}")
-                cursor_cs += gap_cs
-            note_end_cs = max(0, int(round(rel_end * 100)) - phrase_start_cs)
-            duration_cs = max(1, note_end_cs - cursor_cs)
-            chunks.append(f"{{\\kf{duration_cs}}}{_ass_escape(lyric)}")
-            cursor_cs += duration_cs
-        dialogue_end = max(phrase_end, (phrase_start_cs + cursor_cs) / 100.0)
-        lines.append(
-            f"Dialogue: 0,{_ass_timestamp(phrase_start)},{_ass_timestamp(dialogue_end)},{lyric_style_names[lane]},,0,0,0,,{''.join(chunks)}"
-        )
+            phrase_start = max(0.0, phrase_start)
+            phrase_start_cs = max(0, int(round(phrase_start * 100)))
+            if lyric_position == "center":
+                lane_y = max(80, play_res_y // 2 - lane * lane_spacing)
+                chunks = [f"{{\\pos({center_x},{lane_y})\\fad(160,140)}}"]
+            else:
+                chunks = ["{\\fad(160,140)}"]
+            cursor_cs = 0
+            for line_idx, visual_line in enumerate(page_lines):
+                if line_idx > 0:
+                    chunks.append(r"\N")
+                for note_start, note_end, lyric in visual_line:
+                    rel_start = max(0.0, note_start - time_offset)
+                    rel_end = max(0.0, note_end - time_offset)
+                    if rel_end <= 0:
+                        continue
+                    note_start_cs = max(0, int(round(rel_start * 100)) - phrase_start_cs)
+                    if note_start_cs > cursor_cs:
+                        gap_cs = note_start_cs - cursor_cs
+                        chunks.append(f"{{\\k{gap_cs}}}")
+                        cursor_cs += gap_cs
+                    note_end_cs = max(0, int(round(rel_end * 100)) - phrase_start_cs)
+                    duration_cs = max(1, note_end_cs - cursor_cs)
+                    escaped = _wrap_ass_single_text(lyric, usable_width, font_size, letter_spacing, is_bold)
+                    chunks.append(f"{{\\kf{duration_cs}}}{escaped}")
+                    cursor_cs += duration_cs
+            dialogue_end = max(phrase_end, (phrase_start_cs + cursor_cs) / 100.0)
+            lines.append(
+                f"Dialogue: 0,{_ass_timestamp(phrase_start)},{_ass_timestamp(dialogue_end)},{lyric_style_names[lane]},,0,0,0,,{''.join(chunks)}"
+            )
     return "\n".join(lines) + "\n"
 
 
@@ -1592,12 +1734,13 @@ def _render_lyrics_composition(
             ])
             composite = "[scenebg]"
         elif effect == "vinyl":
-            ring_size = _even_at_least_two(min(660, height * 0.58, width * 0.58))
-            vinyl_size = _even_at_least_two(ring_size * 0.76)
-            ring_x = (width - ring_size) // 2 if vertical else max(72, int(width * 0.07))
-            ring_y = max(70, (height - ring_size) // 2 - (int(height * 0.06) if vertical else 0))
-            vinyl_x = ring_x + (ring_size - vinyl_size) // 2
-            vinyl_y = ring_y + (ring_size - vinyl_size) // 2
+            vinyl_layout = karaoke_vinyl_layout(width, height)
+            ring_size = vinyl_layout["ring_size"]
+            vinyl_size = vinyl_layout["vinyl_size"]
+            ring_x = vinyl_layout["ring_x"]
+            ring_y = vinyl_layout["ring_y"]
+            vinyl_x = vinyl_layout["vinyl_x"]
+            vinyl_y = vinyl_layout["vinyl_y"]
             vinyl_asset = asset_dir / "openace-generated-vinyl.png"
             mask_asset = asset_dir / "openace-generated-spectrum-ring.png"
             guide_asset = asset_dir / "openace-generated-spectrum-guide.png"
