@@ -27,7 +27,7 @@ import soundfile as sf
 
 from bdf_studio.core.models import AudioClip, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -155,7 +155,7 @@ def test_runtime_no_native_controls_audit(tmp_path):
         wait_health(base)
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
-            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="en-US")
             native_dialogs = []
             page.on("dialog", lambda d: (native_dialogs.append(d.message), d.dismiss()))
 
@@ -166,27 +166,22 @@ def test_runtime_no_native_controls_audit(tmp_path):
             assert res_main["checkedButtons"] > 10
             assert res_main["violations"] == [], f"Main workspace violations: {res_main['violations']}"
 
-            lib_btn = page.locator("button[data-studio-tab='library'], .studio-dock-tab[data-tab='library']").first
-            if lib_btn.count() > 0:
-                lib_btn.click()
-                page.wait_for_timeout(500)
-                res_lib = page.evaluate(DOM_AUDIT_JS)
-                assert res_lib["violations"] == [], f"Media Library violations: {res_lib['violations']}"
+            open_studio_tab(page, "library")
+            page.wait_for_timeout(500)
+            assert page.locator(".media-smart-collections button").count() >= 1
+            res_lib = page.evaluate(DOM_AUDIT_JS)
+            assert res_lib["violations"] == [], f"Media Library violations: {res_lib['violations']}"
 
-            proj_btn = page.locator("button.project-action").first
-            if proj_btn.count() > 0:
-                proj_btn.click()
-                page.wait_for_timeout(400)
-                res_proj = page.evaluate(DOM_AUDIT_JS)
-                assert res_proj["violations"] == [], f"Project Manager violations: {res_proj['violations']}"
+            page.locator("button.project-action").first.click()
+            page.wait_for_timeout(400)
+            res_proj = page.evaluate(DOM_AUDIT_JS)
+            assert res_proj["violations"] == [], f"Project Manager violations: {res_proj['violations']}"
 
-                del_btn = page.locator(".project-manager-row.current button[title='Delete project']").first
-                if del_btn.count() > 0:
-                    del_btn.click()
-                    page.get_by_test_id("daw-dialog-cancel").wait_for(timeout=3000)
-                    res_dialog = page.evaluate(DOM_AUDIT_JS)
-                    assert res_dialog["violations"] == [], f"DawDialogHost violations: {res_dialog['violations']}"
-                    page.get_by_test_id("daw-dialog-cancel").click()
+            page.locator(".project-manager-row.current button[title='Delete project']").first.click()
+            page.get_by_test_id("daw-dialog-cancel").wait_for(timeout=3000)
+            res_dialog = page.evaluate(DOM_AUDIT_JS)
+            assert res_dialog["violations"] == [], f"DawDialogHost violations: {res_dialog['violations']}"
+            page.get_by_test_id("daw-dialog-cancel").click()
 
             assert native_dialogs == [], f"Unexpected native browser dialogs fired: {native_dialogs}"
             browser.close()

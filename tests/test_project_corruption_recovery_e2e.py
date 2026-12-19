@@ -59,7 +59,7 @@ def test_corrupt_project_file_is_visible_but_not_openable(tmp_path):
         wait_health(base)
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page = browser.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base + "/?qa=project-corruption-recovery", wait_until="networkidle")
             page.wait_for_selector(".title-input", timeout=9000)
