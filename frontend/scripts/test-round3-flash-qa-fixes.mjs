@@ -90,7 +90,7 @@ test('AutomationLane snapshots otherPoints during live drag instead of destructi
 
 test('PianoRoll unifies clip pitch_cents via vocalAutomation helpers and closes vibrato/anchor transactions (H1-5..H1-6)', () => {
   const src = readFileSync(join(frontendDir, 'src/components/PianoRoll.tsx'), 'utf-8')
-  assert.ok(src.includes('vocalAutomationPointsForLane, writeVocalAutomationLanePoints'))
+  assert.ok(src.includes('vocalAutomationPointsForLane, vocalClipAutomationBounds, writeVocalAutomationLanePoints'))
   assert.ok(!src.includes('vocalAutomationTarget('))
   assert.ok(src.indexOf('anchorSessionRef = useRef') < src.indexOf('[props.project.id, props.track?.id, props.clipId]'))
   assert.ok(src.includes('closeVibratoEditor()'))

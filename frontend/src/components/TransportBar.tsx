@@ -1728,7 +1728,10 @@ export default function TransportBar(props: Props) {
       </div>
 
       <div className="transport-group transport-right" data-tauri-drag-region={dragRegionAttr}>
-        {recordError && <button type="button" className="record-error" title={recordError} onClick={() => setRecordError('')}>{t('Record failed')}</button>}
+        {recordError && typeof document !== 'undefined' && createPortal(
+          <button type="button" className="record-error" title={recordError} onClick={() => setRecordError('')}>{t('Record failed')}</button>,
+          document.body,
+        )}
         <button type="button" data-testid="undo-button" data-undo-depth={props.undoDepth} className="icon-button transport-icon" title={`${t('Undo')} — ${bindingHint('edit.undo')}`} aria-label={t('Undo')} disabled={!props.canUndo} onClick={props.onUndo}>
           <Undo2 size={13} strokeWidth={1.85} aria-hidden="true" />
         </button>

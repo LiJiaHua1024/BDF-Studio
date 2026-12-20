@@ -1355,7 +1355,7 @@
 .record-toggle { line-height: 1; padding-left: 5px; padding-right: 5px; }
 .record-error, .save-state { flex: 0 0 auto; }
 .transport-bar { overflow-x: auto; overflow-y: visible; scrollbar-width: thin; }
-.record-error { position: fixed; top: 47px; right: 12px; z-index: 1000; height: 22px; }
+.record-error { position: fixed; top: 47px; right: 12px; z-index: 150; height: 22px; }
 .virtual-midi-toggle { font-size: 10px; min-width: 40px; }
 .virtual-midi-toggle.active { color: #ffe28a; border-color: #8c6a25; background: #332711; }
 .virtual-midi-toggle.active { white-space: nowrap; padding: 0 5px; font-size: 9px; }

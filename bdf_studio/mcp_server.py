@@ -412,7 +412,8 @@ async def render_job_payload(result) -> dict:
         try:
             await asyncio.wrap_future(future)
         except Exception as exc:
-            render_handoff_mirrors[result.id] = {"ok": False, "operation": "mirror_render", "error": str(exc)}
+            with render_handoff_state_lock:
+                render_handoff_mirrors[result.id] = {"ok": False, "operation": "mirror_render", "error": str(exc)}
     with render_handoff_state_lock:
         mirror = render_handoff_mirrors.pop(result.id, None)
     if mirror:

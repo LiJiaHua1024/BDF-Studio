@@ -48,8 +48,8 @@ test('FX Library contains an honest native-plugin browser rather than faked buil
     'plugin.kind === \'effect\'',
     'onInsertExternalPlugin',
     'api.saveProject(props.project)',
-    'api.addExternalPluginEffect(props.project.id',
-    'api.getProject(props.project.id)',
+    'api.addExternalPluginEffect(targetProjectId',
+    'api.getProject(targetProjectId)',
     'props.onProjectAdopted(fresh, undoBase)',
   ]) assert.ok(mixer.includes(pattern), `MixerPanel missing ${pattern}`)
   assert.ok(!mixer.includes('VST3/AU hosting are not copied or faked'), 'stale no-host disclaimer must not remain in the active UI copy')

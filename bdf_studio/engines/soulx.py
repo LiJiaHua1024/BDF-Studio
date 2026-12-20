@@ -280,12 +280,13 @@ def _mixed_mandarin_english_tokens(text: str, phoneset: set[str]) -> list[str]:
     """
     import re
 
-    pieces = re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)?", text)
+    normalized = str(text or "").replace("\u2019", "'").replace("\u2018", "'")
+    pieces = re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*", normalized)
     if not pieces:
-        if re.search(r"[\u3040-\u30ff]", text):
+        if re.search(r"[\u3040-\u30ff]", normalized):
             raise PhonemeError("Japanese script is not supported in mixed Mandarin/English mode; choose a supported explicit language instead of silent substitution")
         raise PhonemeError(f"no Mandarin or English lyric units found in '{text}'")
-    remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)?|[\s，。！？、,.!?]+", "", text)
+    remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", normalized)
     if remainder:
         raise PhonemeError(f"mixed Mandarin/English lyrics contain unsupported character '{remainder[0]}'")
     tokens: list[str] = []
@@ -303,10 +304,11 @@ def _mixed_cantonese_english_tokens(text: str, phoneset: set[str]) -> list[str]:
     """Build explicit mixed yue_/en_ tokens without guessing Cantonese."""
     import re
 
-    pieces = re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)?", text)
+    normalized = str(text or "").replace("\u2019", "'").replace("\u2018", "'")
+    pieces = re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*", normalized)
     if not pieces:
         raise PhonemeError(f"no Cantonese or English lyric units found in '{text}'")
-    remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)?|[\s，。！？、,.!?]+", "", text)
+    remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", normalized)
     if remainder:
         raise PhonemeError(f"mixed Cantonese/English lyrics contain unsupported character '{remainder[0]}'")
     tokens: list[str] = []
@@ -335,7 +337,7 @@ def _metadata_language_for_track(track: Track) -> str:
     active_notes = track.active_vocal_notes()
     if lowered in {"mixed-yue", "yue-en", "en-yue", "cantonese-english"}:
         cjk_units = sum(len(re.findall(r"[\u3400-\u9fff\uf900-\ufaff]", note.lyric)) for note in active_notes)
-        english_units = sum(len(re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?", note.lyric)) for note in active_notes)
+        english_units = sum(len(re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)*", note.lyric.replace("\u2019", "'").replace("\u2018", "'"))) for note in active_notes)
         return "English" if english_units > cjk_units else "Cantonese"
     if lowered not in {"mixed", "multilingual", "zh-en", "en-zh"}:
         return _canonical_language(track.language)
@@ -343,7 +345,7 @@ def _metadata_language_for_track(track: Track) -> str:
     english_units = 0
     for note in active_notes:
         cjk_units += len(re.findall(r"[\u3400-\u9fff\uf900-\ufaff]", note.lyric))
-        english_units += len(re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?", note.lyric))
+        english_units += len(re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)*", note.lyric.replace("\u2019", "'").replace("\u2018", "'")))
     return "English" if english_units > cjk_units else "Mandarin"
 
 

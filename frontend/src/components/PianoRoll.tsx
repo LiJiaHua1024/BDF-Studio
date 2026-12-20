@@ -8,7 +8,7 @@ import { zoomTimelineAt } from '../timelineZoom'
 import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { hasFreshIndependentVocalRender, vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 import { countBlankLyrics, defaultBeginnerLyric, fillBlankNoteLyrics, pitchComfortBand } from '../vocalAssist'
-import { vocalAutomationPointsForLane, writeVocalAutomationLanePoints } from '../vocalAutomation'
+import { vocalAutomationPointsForLane, vocalClipAutomationBounds, writeVocalAutomationLanePoints } from '../vocalAutomation'
 import { noteHasSingableContent } from '../vocalGuidePreview'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses, validScaleType } from '../scales'
@@ -542,9 +542,23 @@ export default function PianoRoll(props: Props) {
     }
     setVibratoEditor(null)
     setBatchLyricEditor(null)
+    const prevScope = dragScopeRef.current
+    dragScopeRef.current = {
+      projectId: props.project.id,
+      trackId: props.track?.id,
+      clipId: props.clipId,
+    }
+    const projectOrTrackChanged = prevScope.projectId !== props.project.id || prevScope.trackId !== props.track?.id
+    const clipSwitchedAwayFromActiveDrag = prevScope.clipId !== undefined
+      && prevScope.clipId !== props.clipId
+      && !(dragRef.current && dragRef.current.clipId === props.clipId)
+    if (projectOrTrackChanged || clipSwitchedAwayFromActiveDrag) {
+      cancelCanvasDragsRef.current()
+    }
   }, [props.project.id, props.track?.id, props.clipId])
 
   useEffect(() => () => {
+    cancelCanvasDragsRef.current()
     if (vibratoTransactionOpenRef.current || anchorSessionRef.current || asyncTxSeqRef.current !== null) {
       vibratoTransactionOpenRef.current = false
       vibratoProjectIdRef.current = null
@@ -555,6 +569,12 @@ export default function PianoRoll(props: Props) {
       endTransactionRef.current()
     }
   }, [])
+  const cancelCanvasDragsRef = useRef<() => void>(() => {})
+  const dragScopeRef = useRef<{ projectId: string; trackId: string | undefined; clipId: string | undefined }>({
+    projectId: props.project.id,
+    trackId: props.track?.id,
+    clipId: props.clipId,
+  })
   const dragRef = useRef<DragState | null>(null)
   const pitchDragRef = useRef<{ noteId: string; pointIndex: number; startX: number; startY: number; originals: { noteId: string; pointIndex: number; offset_ms: number; cents: number }[] } | null>(null)
   const suppressAnchorContextMenuUntilRef = useRef(0)
@@ -1826,7 +1846,9 @@ export default function PianoRoll(props: Props) {
       return
     }
     const note = occupyingNote
-    const ticks = Math.max(0, Math.round(rawTick))
+    const rawTicks = Math.max(0, Math.round(rawTick))
+    const clipBounds = vocalClipAutomationBounds(props.track, props.clipId, 'pitch_cents')
+    const ticks = clipBounds ? Math.max(clipBounds.start, Math.min(clipBounds.end, rawTicks)) : rawTicks
     const drawnPitch = Math.max(0, Math.min(127, continuousPitchForY(y - view.rowHeight / 2)))
     const cents = note ? Math.max(-600, Math.min(600, Math.round((drawnPitch - note.pitch) * 100))) : 0
     stroke.minTick = Math.min(stroke.minTick, ticks)
@@ -1884,6 +1906,8 @@ export default function PianoRoll(props: Props) {
     const rightmost = [...stroke.points].sort((a, b) => b.ticks - a.ticks)[0]
     if (!rightmost || rightmost.voiced !== false) return
     const boundaryTick = stroke.maxTick + 1
+    const clipBounds = vocalClipAutomationBounds(props.track, props.clipId, 'pitch_cents')
+    if (clipBounds && boundaryTick > clipBounds.end) return
     mutateTrack(track => {
       const existing = vocalAutomationPointsForLane(track, props.clipId, 'pitch_cents')
       if (!existing.some(point => point.ticks === boundaryTick)) {
@@ -1967,7 +1991,9 @@ export default function PianoRoll(props: Props) {
   function writeFixedBrushAt(x: number) {
     const stroke = fixedStrokeRef.current
     if (!stroke || !props.track) return
-    const ticks = Math.max(0, Math.round(tickForX(x)))
+    const rawTicks = Math.max(0, Math.round(tickForX(x)))
+    const clipBounds = vocalClipAutomationBounds(props.track, props.clipId, 'pitch_cents')
+    const ticks = clipBounds ? Math.max(clipBounds.start, Math.min(clipBounds.end, rawTicks)) : rawTicks
     const note = editorNotes.find(item => ticks >= item.start_ticks && ticks < item.start_ticks + item.duration_ticks)
     if (!note || !pitchVisibleWhenFolded(note.pitch)) {
       stroke.spanOpen = false
@@ -3250,7 +3276,7 @@ export default function PianoRoll(props: Props) {
     }
   }
 
-  function onPointerCancel(event: React.PointerEvent) {
+  function cancelActiveCanvasDrags() {
     let shouldEndTransaction = false
     if (pianoPhonemeDragRef.current) {
       pianoPhonemeDragRef.current = null
@@ -3300,8 +3326,14 @@ export default function PianoRoll(props: Props) {
     setMarquee(null)
     newlyCreatedNoteIdRef.current = null
     emptyGridClickRef.current = null
-    if (shouldEndTransaction) props.endTransaction()
+    if (shouldEndTransaction) endTransactionRef.current()
     if (canvasRef.current) canvasRef.current.style.cursor = ''
+    setPitchReadout(null)
+  }
+  cancelCanvasDragsRef.current = cancelActiveCanvasDrags
+
+  function onPointerCancel(event: React.PointerEvent) {
+    cancelActiveCanvasDrags()
     try {
       if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
         canvasRef.current.releasePointerCapture(event.pointerId)
@@ -3309,7 +3341,6 @@ export default function PianoRoll(props: Props) {
     } catch {
       // Ignore already-released pointer captures on cancel.
     }
-    setPitchReadout(null)
   }
 
   function onDoubleClick(event: React.MouseEvent) {
@@ -4208,7 +4239,7 @@ export default function PianoRoll(props: Props) {
           `bake-ai-pitch:${reqTrackId}`,
         )
         setPitchReadout(t('Baked {count} editable AI pitch points', { count: result.baked_points }))
-        if (!predictedF0 && api.predictedF0) {
+        if (api.predictedF0) {
           api.predictedF0(reqProjectId, reqTrackId, true)
             .then(curve => {
               if (!isStillCurrent() || !curve || !curve.times?.length) return

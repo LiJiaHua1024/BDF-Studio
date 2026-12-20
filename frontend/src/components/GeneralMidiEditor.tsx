@@ -283,6 +283,8 @@ export default function GeneralMidiEditor(props: Props) {
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([])
   const [topPitch, setTopPitch] = useState(84)
   const dragRef = useRef<DragState | null>(null)
+  const endTransactionRef = useRef(props.endTransaction)
+  endTransactionRef.current = props.endTransaction
   const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
   const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('bdf_studio_note_audition') !== 'off')
   const pendingAdditiveNoteRef = useRef<{ noteId: string; wasSelected: boolean; startX: number; startY: number } | null>(null)
@@ -463,7 +465,20 @@ export default function GeneralMidiEditor(props: Props) {
     setNoteMarquee(null)
     controlMarqueeRef.current = null
     noteMarqueeRef.current = null
+    if (controlDragRef.current || dragRef.current) {
+      controlDragRef.current = null
+      dragRef.current = null
+      endTransactionRef.current()
+    }
   }, [clip?.id])
+
+  useEffect(() => () => {
+    if (controlDragRef.current || dragRef.current) {
+      controlDragRef.current = null
+      dragRef.current = null
+      endTransactionRef.current()
+    }
+  }, [])
 
   useEffect(() => {
     const projectLanes = projectControllerLanes(props.project, controllerLayoutMetadataKey)

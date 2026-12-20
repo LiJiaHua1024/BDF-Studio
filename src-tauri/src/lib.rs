@@ -932,6 +932,11 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                                 let _ = main_win.navigate(recovery_url);
                             }
                         }
+                        for (win_label, win) in app.webview_windows() {
+                            if win_label.starts_with("sub_") {
+                                let _ = win.destroy();
+                            }
+                        }
                         return;
                     }
                 } else {
@@ -1175,11 +1180,6 @@ async fn desktop_open_subwindow(
         return Err(format!("Unsupported subwindow kind: {kind}"));
     }
     let label = format!("sub_{normalized_kind}");
-    if let Some(existing) = app.get_webview_window(&label) {
-        let _ = existing.unminimize();
-        let _ = existing.set_focus();
-        return Ok(true);
-    }
     let port = state.status.lock().map(|s| s.port).unwrap_or(0);
     if port == 0 {
         return Err("Backend port is not ready yet".to_string());
@@ -1195,6 +1195,14 @@ async fn desktop_open_subwindow(
         if let Some(pid) = project_id.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
             qp.append_pair("project", pid);
         }
+    }
+    if let Some(existing) = app.get_webview_window(&label) {
+        if existing.url().ok().and_then(|u| u.port()) != Some(port) {
+            let _ = existing.navigate(url);
+        }
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(true);
     }
     let builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
         .title(title)

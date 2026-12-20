@@ -5425,7 +5425,11 @@ async def speech_preview_line(project_id: str, payload: SpeechPreviewLineRequest
         handle, name = tempfile.mkstemp(suffix=".wav", prefix="bdf-studio-speech-preview-")
         os.close(handle)
         target = Path(name)
-        render_service.speech_engine.synthesize_storyboard(target, [row])
+        try:
+            render_service.speech_engine.synthesize_storyboard(target, [row])
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
         return target
 
     try:
@@ -5874,10 +5878,20 @@ def publish_media_library(action: str, media: dict[str, Any]) -> None:
 
 @app.get("/api/media")
 def list_media_files():
+    entries: list[tuple[float, Path]] = []
+    for path in UPLOADS.iterdir():
+        try:
+            if path.is_file() and path.suffix.lower() in AUDIO_MEDIA_EXTENSIONS:
+                entries.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    entries.sort(key=lambda item: item[0], reverse=True)
     files = []
-    for path in sorted(UPLOADS.iterdir(), key=lambda item: item.stat().st_mtime, reverse=True):
-        if path.is_file() and path.suffix.lower() in AUDIO_MEDIA_EXTENSIONS:
+    for _, path in entries:
+        try:
             files.append(media_entry(path))
+        except OSError:
+            continue
     return files
 
 

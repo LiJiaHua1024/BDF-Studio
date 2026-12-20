@@ -4520,6 +4520,10 @@
   margin-bottom: 10px;
 }
 
+.first-run-primary-actions > button:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
 .first-run-template-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

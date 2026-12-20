@@ -77,7 +77,19 @@ def probe_video_export_source(path: Path) -> dict:
             return rate if math.isfinite(rate) and rate > 0 else 0.0
         except Exception:
             return 0.0
-    duration = float(payload.get("format", {}).get("duration") or video.get("duration") or 0.0)
+    def _parse_duration(*candidates: object) -> float:
+        for raw in candidates:
+            if raw is None or str(raw).strip().upper() in {"", "N/A"}:
+                continue
+            try:
+                val = float(raw)
+                if math.isfinite(val) and val >= 0.0:
+                    return val
+            except (TypeError, ValueError):
+                continue
+        return 0.0
+
+    duration = _parse_duration(payload.get("format", {}).get("duration"), video.get("duration"))
     return {
         "format_name": str(payload.get("format", {}).get("format_name") or ""),
         "duration_seconds": duration,
