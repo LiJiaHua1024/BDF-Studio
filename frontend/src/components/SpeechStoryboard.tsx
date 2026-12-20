@@ -298,6 +298,7 @@ export default function SpeechStoryboard(props: Props) {
       setSaveError('')
       setDraftNotice('')
       setSaveState('idle')
+      setScript('')
     } else if (
       pendingSaveRef.current
       || inFlightPutCountRef.current > 0

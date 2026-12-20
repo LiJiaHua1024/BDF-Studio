@@ -254,6 +254,9 @@ export default function VideoLane(props: Props) {
   useEffect(() => {
     setActionError('')
     setBusy(false)
+    dragRef.current = null
+    gainFocusedRef.current = false
+    setGainDraft(clip ? String(clip.gain_db || 0) : '0')
   }, [props.project.id])
 
   function isDesktopLocalImport(file: File | DesktopLocalFile): file is DesktopLocalFile {
@@ -293,6 +296,7 @@ export default function VideoLane(props: Props) {
   }
 
   async function chooseVideoFile(replace: boolean) {
+    const targetProjectId = props.project.id
     const input = replace ? replaceInput.current : importInput.current
     if (!isDesktopWebView()) {
       input?.click()
@@ -302,6 +306,7 @@ export default function VideoLane(props: Props) {
       file_types: ['Video files (*.mp4;*.webm;*.mov;*.m4v)'],
       allow_multiple: false,
     })
+    if (projectRef.current.id !== targetProjectId) return
     const selected = dialog?.ok && !dialog.canceled ? dialog.path : ''
     if (!selected) {
       if (!dialog) input?.click()
@@ -456,6 +461,7 @@ export default function VideoLane(props: Props) {
       {clip && (
         <div className="video-clip-controls" onPointerDown={event => event.stopPropagation()}>
           <label>{t('gain')}<input
+            key={clip.id}
             aria-label={t('Video clip gain')}
             type="text"
             inputMode="decimal"

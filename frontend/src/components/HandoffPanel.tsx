@@ -61,6 +61,8 @@ function HandoffPanel(props: Props) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [artifact, setArtifact] = useState<HandoffArtifact | null>(null)
+  const activeProjectIdRef = useRef(props.project.id)
+  activeProjectIdRef.current = props.project.id
   useEffect(() => {
     setArtifact(null)
   }, [props.project.id])
@@ -174,7 +176,7 @@ function HandoffPanel(props: Props) {
         setError(result.error)
       }
     } finally {
-      setBusy('')
+      setBusy(settingsPendingRef.current > 0 ? 'settings' : '')
     }
   }
 
@@ -222,6 +224,7 @@ function HandoffPanel(props: Props) {
   }
 
   async function importIncomingAudio(item: HandoffStatus['recent_hotfolder'][number]) {
+    const targetProjectId = props.project.id
     setBusy(`import:${item.path}`)
     setError('')
     setNotice('')
@@ -229,22 +232,26 @@ function HandoffPanel(props: Props) {
       if (props.onFlushSave && !(await props.onFlushSave())) {
         throw new Error(t('Please save the project before importing.'))
       }
+      if (activeProjectIdRef.current !== targetProjectId) return
       if (isDesktopWebView()) {
         // Desktop uses the existing validated local-file import atom rather than
         // round-tripping bytes through a browser File object.
-        await api.importDesktopAudioClip({ project_id: props.project.id, path: item.path, start_ticks: props.playheadTicks }, desktopSessionToken())
+        await api.importDesktopAudioClip({ project_id: targetProjectId, path: item.path, start_ticks: props.playheadTicks }, desktopSessionToken())
       } else {
         const response = await authedFetch(api.handoffFileUrl(item.path))
         if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`)
         const blob = await response.blob()
+        if (activeProjectIdRef.current !== targetProjectId) return
         const file = new File([blob], item.file_name, { type: audioMimeForName(item.file_name) })
-        await importAudioClip(props.project.id, file, props.playheadTicks)
+        await importAudioClip(targetProjectId, file, props.playheadTicks)
       }
-      setNotice(t('Imported {name} at the playhead; hotfolder watching itself remains manual and non-mutating.', { name: item.file_name }))
+      if (activeProjectIdRef.current === targetProjectId) {
+        setNotice(t('Imported {name} at the playhead; hotfolder watching itself remains manual and non-mutating.', { name: item.file_name }))
+      }
     } catch (err) {
-      setError(errorText(err))
+      if (activeProjectIdRef.current === targetProjectId) setError(errorText(err))
     } finally {
-      setBusy('')
+      if (activeProjectIdRef.current === targetProjectId) setBusy('')
     }
   }
 
@@ -264,6 +271,7 @@ function HandoffPanel(props: Props) {
   }
 
   async function runArtifact(kind: 'package' | 'stems' | 'vocal' | 'clip') {
+    const targetProjectId = props.project.id
     setBusy(kind)
     setError('')
     setNotice('')
@@ -271,22 +279,24 @@ function HandoffPanel(props: Props) {
       if (props.onFlushSave && !(await props.onFlushSave())) {
         throw new Error(t('Please save the project before creating handoff artifacts.'))
       }
+      if (activeProjectIdRef.current !== targetProjectId) return
       let next: HandoffArtifact
-      if (kind === 'package') next = await api.createHandoffPackage(props.project.id)
-      else if (kind === 'stems') next = await api.createHandoffStems(props.project.id)
-      else if (kind === 'vocal') next = await api.prepareHandoffRenderedVocal(props.project.id, vocalTrackId)
+      if (kind === 'package') next = await api.createHandoffPackage(targetProjectId)
+      else if (kind === 'stems') next = await api.createHandoffStems(targetProjectId)
+      else if (kind === 'vocal') next = await api.prepareHandoffRenderedVocal(targetProjectId, vocalTrackId)
       else {
         const option = clipOptions.find(item => item.key === clipChoice)
         if (!option) throw new Error(t('Choose a clip first'))
-        next = await api.prepareHandoffClip(props.project.id, option.trackId, option.kind, option.clipId)
+        next = await api.prepareHandoffClip(targetProjectId, option.trackId, option.kind, option.clipId)
       }
+      if (activeProjectIdRef.current !== targetProjectId) return
       setArtifact(next)
       setNotice(t('Handoff artifact written atomically: {name}', { name: fileStem(next.primary_path) }))
       await refresh()
     } catch (err) {
-      setError(errorText(err))
+      if (activeProjectIdRef.current === targetProjectId) setError(errorText(err))
     } finally {
-      setBusy('')
+      if (activeProjectIdRef.current === targetProjectId) setBusy('')
     }
   }
 

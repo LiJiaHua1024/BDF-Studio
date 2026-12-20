@@ -592,6 +592,9 @@ fn trigger_main_close_flow(app: AppHandle, shared: Arc<SharedState>) {
             .as_ref()
             .map(|prev| prev.elapsed() < Duration::from_secs(4))
             .unwrap_or(false);
+        if shared.close_prompt_acked.load(Ordering::SeqCst) {
+            return;
+        }
         if double_click && !shared.close_prompt_acked.load(Ordering::SeqCst) {
             *guard = None;
             drop(guard);

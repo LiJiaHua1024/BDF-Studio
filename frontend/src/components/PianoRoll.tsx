@@ -3271,7 +3271,9 @@ export default function PianoRoll(props: Props) {
       canvasRef.current.releasePointerCapture(event.pointerId)
     }
     if (createdId && props.track) {
-      const created = createdNote || editorNotes.find(note => note.id === createdId)
+      const created = hadDrag && (hadDrag.mode === 'move' || hadDrag.mode === 'resize' || hadDrag.mode === 'resize-start' || hadDrag.mode === 'create')
+        ? createdNote
+        : (createdNote || editorNotes.find(note => note.id === createdId))
       if (created) {
         const rect = noteRect(created)
         setEditing({ note: created, x: rect.x + rect.w / 2, y: rect.y + rect.h / 2, value: created.lyric })

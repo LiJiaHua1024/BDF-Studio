@@ -5,6 +5,8 @@ import builtins
 import json
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO
@@ -16,6 +18,7 @@ from pydantic import BaseModel
 from bdf_studio.core.models import new_id
 from bdf_studio.core.platform_utils import (
     atomic_write_text,
+    exclusive_file_lock,
     read_text_shared,
     sanitize_filename_component,
 )
@@ -304,16 +307,36 @@ def analyze_voice_quality(path: Path, duration: float, sample_rate: int) -> dict
 
 _ROOT_LOCK_GUARD = threading.Lock()
 _ROOT_LOCKS: dict[Path, threading.RLock] = {}
+_THREAD_LOCK_STATE = threading.local()
 
 
-def _lock_for_root(root: Path) -> threading.RLock:
+@contextmanager
+def _lock_for_root(root: Path) -> Iterator[None]:
     resolved = Path(root).resolve(strict=False)
     with _ROOT_LOCK_GUARD:
         lock = _ROOT_LOCKS.get(resolved)
         if lock is None:
             lock = threading.RLock()
             _ROOT_LOCKS[resolved] = lock
-        return lock
+    depths: dict[Path, int] | None = getattr(_THREAD_LOCK_STATE, "depths", None)
+    if depths is None:
+        depths = {}
+        _THREAD_LOCK_STATE.depths = depths
+    with lock:
+        depth = depths.get(resolved, 0)
+        if depth == 0:
+            with exclusive_file_lock(resolved / ".voice_library.lock"):
+                depths[resolved] = 1
+                try:
+                    yield
+                finally:
+                    depths.pop(resolved, None)
+        else:
+            depths[resolved] = depth + 1
+            try:
+                yield
+            finally:
+                depths[resolved] = depth
 
 
 class VoiceLibrary:
@@ -321,10 +344,10 @@ class VoiceLibrary:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.metadata_path = self.root / "voices.json"
-        self._lock = _lock_for_root(self.root)
+        self._lock_root = self.root
 
     def _load(self) -> builtins.list[VoiceProfile]:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             if not self.metadata_path.exists():
                 return []
             try:
@@ -334,7 +357,7 @@ class VoiceLibrary:
                 return []
 
     def _save(self, voices: builtins.list[VoiceProfile]) -> None:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             payload = json.dumps([voice.model_dump(mode="json") for voice in voices], ensure_ascii=False, indent=2)
             atomic_write_text(self.metadata_path, payload)
 
@@ -361,7 +384,7 @@ class VoiceLibrary:
         return updated
 
     def list(self) -> builtins.list[VoiceProfile]:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             loaded = self._backfill_missing_pitch_ranges(self._load())
             customs = sorted(
                 [voice for voice in loaded if Path(voice.path).exists()],
@@ -371,7 +394,7 @@ class VoiceLibrary:
             return customs + list(premade_voice_profiles())
 
     def get(self, voice_id: str) -> VoiceProfile:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             loaded = self._load()
             for voice in loaded:
                 if voice.id == voice_id:
@@ -436,7 +459,7 @@ class VoiceLibrary:
             size_bytes=destination.stat().st_size,
             **quality,
         )
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             voices = self._load()
             voices.append(voice)
             self._save(voices)
@@ -489,7 +512,7 @@ class VoiceLibrary:
             license_label=source_voice.license_label,
             **quality,
         )
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             voices = self._load()
             voices.append(voice)
             self._save(voices)
@@ -501,7 +524,7 @@ class VoiceLibrary:
         cleaned = name.strip()
         if not cleaned:
             raise ValueError("voice name must not be empty")
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             voices = self._load()
             for index, voice in enumerate(voices):
                 if voice.id == voice_id:
@@ -514,7 +537,7 @@ class VoiceLibrary:
     def delete(self, voice_id: str) -> VoiceProfile:
         if any(voice.id == voice_id for voice in premade_voice_profiles()):
             raise ValueError("built-in open demo voices cannot be deleted; assign a different voice or create a trimmed custom copy")
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             voices = self._load()
             for index, voice in enumerate(voices):
                 if voice.id == voice_id:
@@ -534,7 +557,7 @@ class VoiceLibrary:
 
     def load_library_state(self) -> dict:
         """Load persistent local voice likes/recents, pruning references to deleted voices."""
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             valid_ids = self._library_voice_ids()
             state = {"likes": [], "recent": []}
             if self.library_state_path.exists():
@@ -565,12 +588,12 @@ class VoiceLibrary:
             return {"likes": likes[:128], "recent": recent[:24]}
 
     def _save_library_state(self, state: dict) -> None:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             atomic_write_text(self.library_state_path, json.dumps(state, ensure_ascii=False, indent=2))
 
     def set_voice_like(self, voice_id: str, liked: bool) -> dict:
         """Persist whether an existing custom or premade voice is liked."""
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             self.get(voice_id)
             state = self.load_library_state()
             likes = [item for item in state["likes"] if item != voice_id]
@@ -582,7 +605,7 @@ class VoiceLibrary:
 
     def record_voice_use(self, voice_id: str) -> dict:
         """Record a real assignment/placement use for local Recent ordering."""
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             self.get(voice_id)
             state = self.load_library_state()
             entry = {"voice_id": voice_id, "at": time.time()}
@@ -593,7 +616,7 @@ class VoiceLibrary:
 
     def library_payload(self) -> dict:
         """Return voices plus truthful local-only library state for API/CLI/MCP clients."""
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             state = self.load_library_state()
             return {
                 "voices": [voice.model_dump(mode="json") for voice in self.list()],
@@ -608,7 +631,7 @@ class VoiceLibrary:
         return self.root / "unison_presets.json"
 
     def _load_unison_presets(self) -> builtins.list[UnisonPreset]:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             if not self.unison_presets_path.exists():
                 return []
             try:
@@ -618,16 +641,16 @@ class VoiceLibrary:
                 return []
 
     def _save_unison_presets(self, presets: builtins.list[UnisonPreset]) -> None:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             payload = json.dumps([preset.model_dump(mode="json") for preset in presets], ensure_ascii=False, indent=2)
             atomic_write_text(self.unison_presets_path, payload)
 
     def list_unison_presets(self) -> builtins.list[UnisonPreset]:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             return sorted(self._load_unison_presets(), key=lambda preset: preset.updated_at, reverse=True)
 
     def get_unison_preset(self, preset_id: str) -> UnisonPreset:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             for preset in self._load_unison_presets():
                 if preset.id == preset_id:
                     return preset
@@ -637,14 +660,14 @@ class VoiceLibrary:
         fields = validate_unison_preset_fields(name, tags, language, offset_ms, spread, voices)
         now = time.time()
         preset = UnisonPreset(id=new_id("unisonpreset"), created_at=now, updated_at=now, **fields)
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             presets = self._load_unison_presets()
             presets.append(preset)
             self._save_unison_presets(presets)
             return preset
 
     def update_unison_preset(self, preset_id: str, name: str | None = None, tags: builtins.list[str] | None = None, language: str | None = None) -> UnisonPreset:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             presets = self._load_unison_presets()
             for index, preset in enumerate(presets):
                 if preset.id != preset_id:
@@ -663,7 +686,7 @@ class VoiceLibrary:
         raise KeyError(f"unison preset not found: {preset_id}")
 
     def delete_unison_preset(self, preset_id: str) -> UnisonPreset:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             presets = self._load_unison_presets()
             for index, preset in enumerate(presets):
                 if preset.id == preset_id:

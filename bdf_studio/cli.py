@@ -1526,11 +1526,19 @@ def cmd_video_compose(args) -> None:
         arrangement_start_ticks=prepared["start_ticks"],
         music_backend=args.backend,
     )
-    with project_mutation_lock(store, args.project):
-        latest = store.get(args.project)
-        use_session_id = session_id or create_video_composer_session(latest, args.session_title)["id"]
-        session = record_video_composer_generation(latest, use_session_id, args.prompt, prepared, job.id)
-        store.save(latest)
+    try:
+        with project_mutation_lock(store, args.project):
+            latest = store.get(args.project)
+            if session_id and not any(
+                item.get("id") == session_id for item in latest.metadata.get("video_composer_sessions", [])
+            ):
+                raise KeyError("video composer session not found")
+            use_session_id = session_id or create_video_composer_session(latest, args.session_title)["id"]
+            session = record_video_composer_generation(latest, use_session_id, args.prompt, prepared, job.id)
+            store.save(latest)
+    except Exception:
+        service.cancel_job(job.id)
+        raise
     result = asyncio.run(service.run_music_generation(job.id, None, prepared["caption"]))
     notify_web(store.get(args.project))
     emit({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})

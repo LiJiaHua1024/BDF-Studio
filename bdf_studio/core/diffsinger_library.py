@@ -947,6 +947,15 @@ class DiffSingerLibrary:
             return self.import_path(pkg, kind_hint=resolved_hint, name_hint=raw_stem or safe_stem)
 
     def _import_directory(self, content_root: Path, *, name_hint: str, kind_hint: str = "auto") -> dict[str, Any]:
+        if content_root.is_symlink():
+            raise ValueError("Refusing DiffSinger import: source directory cannot be a symlink")
+        for walk_root, dir_names, file_names in os.walk(content_root, followlinks=False):
+            base = Path(walk_root)
+            for entry_name in (*dir_names, *file_names):
+                if (base / entry_name).is_symlink():
+                    raise ValueError(
+                        f"Refusing DiffSinger import containing symlink: {entry_name}"
+                    )
         has_ds = bool(_find_subbank_configs(content_root, "dsconfig.yaml"))
         has_voc = bool(_find_subbank_configs(content_root, "vocoder.yaml"))
         if not has_ds and not has_voc:

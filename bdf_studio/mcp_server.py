@@ -1995,9 +1995,11 @@ def cancel_render_job(job_id: str) -> str:
         return dumps(service.cancel_job(job_id).model_dump(mode="json"))
     try:
         import urllib.error
+        import urllib.parse
         import urllib.request
 
-        request = urllib.request.Request(f"{loopback_server_base_url()}/api/jobs/{job_id}/cancel", data=b"{}", headers=loopback_request_headers(), method="POST")
+        encoded_job_id = urllib.parse.quote(str(job_id), safe="")
+        request = urllib.request.Request(f"{loopback_server_base_url()}/api/jobs/{encoded_job_id}/cancel", data=b"{}", headers=loopback_request_headers(), method="POST")
         with urllib.request.urlopen(request, timeout=1.0) as response:
             return response.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
@@ -2016,7 +2018,8 @@ def cancel_render_job(job_id: str) -> str:
         raise RuntimeError(
             "running render job is owned by another live process; cancel it through the BDF Studio server API/UI so the engine subprocess can be terminated"
         )
-    service.jobs[job_id] = job
+    with service._state_lock:
+        service.jobs[job_id] = job
     return dumps(service.cancel_job(job_id).model_dump(mode="json"))
 
 
@@ -3149,7 +3152,8 @@ async def bake_diffsinger_pitch(
         end_ticks=end_ticks,
         recalculate=recalculate,
     )
-    notify_web(_store().get(project_id))
+    project = await asyncio.to_thread(_store().get, project_id)
+    await asyncio.to_thread(notify_web, project)
     return dumps({k: v for k, v in result.items() if k != "project"})
 
 
@@ -3209,7 +3213,8 @@ async def apply_diffsinger_predicted_phonemes(
         steps=steps,
         overwrite_locked=overwrite_locked,
     )
-    notify_web(_store().get(project_id))
+    project = await asyncio.to_thread(_store().get, project_id)
+    await asyncio.to_thread(notify_web, project)
     return dumps(result)
 
 
@@ -3308,8 +3313,9 @@ async def flash_generate_from_score(
             split_stems=split_stems,
             extract_vocal_midi=extract_vocal_midi,
         )
-        notify_web(imported["project"])
-        notify_media(core_media_entry(imported["audio_path"]), "created")
+        await asyncio.to_thread(notify_web, imported["project"])
+        media_entry = await asyncio.to_thread(core_media_entry, imported["audio_path"])
+        await asyncio.to_thread(notify_media, media_entry, "created")
         payload["track"] = imported["track"].model_dump(mode="json")
         payload["clip"] = imported["clip"].model_dump(mode="json")
         if imported["separation_job"] is not None:
@@ -3317,7 +3323,8 @@ async def flash_generate_from_score(
                 service.run_separation(imported["separation_job"].id, imported["separation_job"].source_audio or ""),
                 imported["separation_job"],
             )
-            notify_web(store_obj.get(project_id))
+            latest_project = await asyncio.to_thread(store_obj.get, project_id)
+            await asyncio.to_thread(notify_web, latest_project)
             payload["separation_job"] = await render_job_payload(sep_res)
     return dumps(payload)
 
@@ -3341,8 +3348,9 @@ async def flash_import_session(project_id: str, session_id: str, track_name: str
         split_stems=split_stems,
         extract_vocal_midi=extract_vocal_midi,
     )
-    notify_web(imported["project"])
-    notify_media(core_media_entry(imported["audio_path"]), "created")
+    await asyncio.to_thread(notify_web, imported["project"])
+    media_entry = await asyncio.to_thread(core_media_entry, imported["audio_path"])
+    await asyncio.to_thread(notify_media, media_entry, "created")
     payload: dict[str, Any] = {
         "track": imported["track"].model_dump(mode="json"),
         "clip": imported["clip"].model_dump(mode="json"),
@@ -3353,7 +3361,8 @@ async def flash_import_session(project_id: str, session_id: str, track_name: str
             service.run_separation(imported["separation_job"].id, imported["separation_job"].source_audio or ""),
             imported["separation_job"],
         )
-        notify_web(store_obj.get(project_id))
+        latest_project = await asyncio.to_thread(store_obj.get, project_id)
+        await asyncio.to_thread(notify_web, latest_project)
         payload["separation_job"] = await render_job_payload(sep_res)
     return dumps(payload)
 

@@ -1720,6 +1720,9 @@ export default function App() {
       inFlightSaveRef.current = true
       try {
         const active = projectRef.current?.id === next.id ? projectRef.current : next
+        if (!options?.forceOverwrite && crossWindowConflictRef.current?.projectId === active.id) {
+          throw new Error(tr('Another window saved conflicting changes. Choose whether to keep your edits or reload the newer version.'))
+        }
         const seqAtExec = localDirtySeqRef.current
         const preMergeLocal = clone(active)
         let needsPostSaveMerge = false
@@ -1740,6 +1743,7 @@ export default function App() {
             toSave = merged
             if (isSameActiveProject() && localDirtySeqRef.current === seqAtExec) {
               setProjectRef(clone(merged))
+              applyLoopFromProject(merged)
               needsPostSaveMerge = false
             }
           }
@@ -1786,6 +1790,7 @@ export default function App() {
           } else if (mergedRemoteDuringSave) {
             syncSource.updated_at = Math.max(Number(syncSource.updated_at || 0), Number(savedProject.updated_at || 0))
             setProjectRef(syncSource)
+            applyLoopFromProject(syncSource)
           }
         }
         return { savedProject, seqAtExec }
@@ -2204,12 +2209,23 @@ export default function App() {
               try {
                 if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
                 clearTransactionState()
+                pendingSseProjectRef.current = null
                 const list = await api.listProjects()
                 if (disposed || projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
                 const loadable = list.filter(item => !item.corrupt && item.openable !== false)
-                const next = loadable.length ? await api.getProject(loadable[0].id) : await api.createProject('Untitled BDF Studio Project')
+                let next: Project
+                let nextList = list
+                if (loadable.length) {
+                  next = await api.getProject(loadable[0].id)
+                } else {
+                  next = await api.createProject('Untitled BDF Studio Project')
+                  nextList = await api.listProjects().catch(() => list)
+                  if (!nextList.some(item => item.id === next.id)) {
+                    nextList = [{ id: next.id, title: next.title, bpm: next.bpm, track_count: next.tracks?.length, updated_at: next.updated_at }, ...nextList]
+                  }
+                }
                 if (disposed || projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
-                setProjectList(list.length ? list : [{ id: next.id, title: next.title }])
+                setProjectList(nextList)
                 setProjectRef(next)
                 markCleanServerSnapshot(next)
                 applyLoopFromProject(next)
@@ -4196,10 +4212,15 @@ export default function App() {
       if (!gain || fadedGains.has(gain)) continue
       fadedGains.add(gain)
       try {
-        const current = Math.max(0.0001, gain.gain.value || 1)
+        const rawVal = gain.gain.value
+        const current = Math.max(0.0001, Number.isFinite(rawVal) ? rawVal : 1)
         const curve = new Float32Array(17)
         for (let step = 0; step < curve.length; step++) curve[step] = current * Math.cos((step / (curve.length - 1)) * Math.PI / 2)
-        gain.gain.cancelScheduledValues(now)
+        if (typeof (gain.gain as any).cancelAndHoldAtTime === 'function') {
+          ;(gain.gain as any).cancelAndHoldAtTime(now)
+        } else {
+          gain.gain.cancelScheduledValues(now)
+        }
         gain.gain.setValueAtTime(current, now)
         gain.gain.setValueCurveAtTime(curve, now, fadeSeconds)
       } catch {}
@@ -5430,7 +5451,7 @@ export default function App() {
   }, [stopPlaybackAudio])
 
   useEffect(() => {
-    const whiteKeys: Record<string, number> = { a: 0, s: 2, d: 4, f: 5, g: 7, h: 9, j: 11, k: 12, l: 14 }
+    const whiteKeys: Record<string, number> = { a: 0, s: 2, d: 4, f: 5, g: 7, h: 9, j: 11, k: 12 }
     const blackKeys: Record<string, number> = { w: 1, e: 3, t: 6, y: 8, u: 10 }
     const midiPitchForKey = (key: string) => {
       const offset = whiteKeys[key] ?? blackKeys[key]
@@ -5449,7 +5470,7 @@ export default function App() {
         toggleVirtualKeyboard()
         return
       }
-      if (!virtualKeyboardActive || event.ctrlKey || event.metaKey || event.altKey) return
+      if (!virtualKeyboardActive || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
       if (key === 'z' || key === 'x' || key === 'c' || key === 'v') {
         event.preventDefault()
         event.stopImmediatePropagation()

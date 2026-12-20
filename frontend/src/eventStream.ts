@@ -1,4 +1,4 @@
-import { whenAuthSessionReady } from './api'
+import { refreshAuthSession, whenAuthSessionReady } from './api'
 
 type EventListenerFn = (event: MessageEvent) => void
 
@@ -7,6 +7,9 @@ let refCount = 0
 let opening = false
 let lifecycleBound = false
 let activeGeneration = 0
+let reconnectTimer: number | null = null
+let reconnectDelayMs = 1000
+const MAX_RECONNECT_DELAY_MS = 15000
 const listenersByEvent = new Map<string, Set<EventListenerFn>>()
 const boundEventTypes = new Set<string>()
 
@@ -28,14 +31,35 @@ function attachEventType(source: EventSource, type: string) {
   source.addEventListener(type, event => dispatchEvent(type, event))
 }
 
+function clearReconnectTimer() {
+  if (reconnectTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+}
+
 function closeSharedSource() {
   activeGeneration += 1
   opening = false
+  clearReconnectTimer()
   if (sharedSource) {
     sharedSource.close()
     sharedSource = null
   }
   boundEventTypes.clear()
+}
+
+function scheduleReconnect() {
+  if (reconnectTimer !== null || refCount <= 0 || typeof window === 'undefined') return
+  const delay = reconnectDelayMs
+  reconnectDelayMs = Math.min(MAX_RECONNECT_DELAY_MS, reconnectDelayMs * 2)
+  reconnectTimer = window.setTimeout(() => {
+    reconnectTimer = null
+    if (refCount <= 0) return
+    void refreshAuthSession().finally(() => {
+      if (refCount > 0) ensureSharedSource()
+    })
+  }, delay)
 }
 
 function bindPageLifecycle() {
@@ -74,6 +98,18 @@ function ensureSharedSource() {
     sharedSource = source
     opening = false
     boundEventTypes.clear()
+    source.addEventListener('open', () => {
+      if (source !== sharedSource) return
+      reconnectDelayMs = 1000
+      clearReconnectTimer()
+    })
+    source.addEventListener('error', () => {
+      if (source !== sharedSource) return
+      if (source.readyState === EventSource.CLOSED && refCount > 0) {
+        closeSharedSource()
+        scheduleReconnect()
+      }
+    })
     for (const type of listenersByEvent.keys()) {
       attachEventType(source, type)
     }

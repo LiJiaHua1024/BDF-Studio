@@ -188,9 +188,13 @@ function TrackList(props: Props) {
   const [voiceLanguageFilter, setVoiceLanguageFilter] = useState('all')
   const [voiceQualityFilter, setVoiceQualityFilter] = useState('all')
   const [voiceInfoId, setVoiceInfoId] = useState<string | null>(null)
+  const projectIdRef = useRef(props.project.id)
+  projectIdRef.current = props.project.id
   useEffect(() => {
     setDoublesTrackId(null)
+    setDoublesBusy(false)
     setHarmonyTrackId(null)
+    setHarmonyBusy(false)
     setDoublesError('')
     setHarmonyError('')
     setMenu(null)
@@ -547,6 +551,7 @@ function TrackList(props: Props) {
 
   async function submitDoubles() {
     if (!doublesTrackId || !props.onCreateVocalDoubles || doublesBusy) return
+    const targetProjectId = props.project.id
     setDoublesBusy(true)
     setDoublesError('')
     try {
@@ -555,11 +560,11 @@ function TrackList(props: Props) {
         similarity: doublesSimilarity,
         randomize_user_pitch: doublesRandomPitch,
       })
-      setDoublesTrackId(null)
+      if (projectIdRef.current === targetProjectId) setDoublesTrackId(null)
     } catch (error: any) {
-      setDoublesError(error?.message || String(error))
+      if (projectIdRef.current === targetProjectId) setDoublesError(error?.message || String(error))
     } finally {
-      setDoublesBusy(false)
+      if (projectIdRef.current === targetProjectId) setDoublesBusy(false)
     }
   }
 
@@ -577,6 +582,7 @@ function TrackList(props: Props) {
 
   async function submitHarmony() {
     if (!harmonyTrackId || !props.onCreateHarmony || harmonyBusy) return
+    const targetProjectId = props.project.id
     setHarmonyBusy(true)
     setHarmonyError('')
     try {
@@ -587,11 +593,11 @@ function TrackList(props: Props) {
         scale_root: harmonyScaleRoot,
         scale_type: harmonyScaleType,
       })
-      setHarmonyTrackId(null)
+      if (projectIdRef.current === targetProjectId) setHarmonyTrackId(null)
     } catch (error: any) {
-      setHarmonyError(error?.message || String(error))
+      if (projectIdRef.current === targetProjectId) setHarmonyError(error?.message || String(error))
     } finally {
-      setHarmonyBusy(false)
+      if (projectIdRef.current === targetProjectId) setHarmonyBusy(false)
     }
   }
 

@@ -268,6 +268,8 @@ function RenderPanel(props: Props) {
   const coverPreviewRequestRef = useRef(0)
   const [desktopExportBusy, setDesktopExportBusy] = useState('')
   const [desktopExportResult, setDesktopExportResult] = useState<DesktopExportResult | null>(null)
+  const activeProjectIdRef = useRef(props.project.id)
+  activeProjectIdRef.current = props.project.id
   useEffect(() => {
     setDesktopExportResult(null)
   }, [props.project.id])
@@ -1790,15 +1792,18 @@ function RenderPanel(props: Props) {
       }
       return
     }
+    const targetProjectId = props.project.id
     const extension = desktopExportExtension(fmt)
     setDesktopExportBusy(fmt)
     setDesktopExportResult(null)
     try {
       await flushOrSaveProject(props.project, t('Please save the project before exporting.'))
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId) return
       const dialog = await saveDesktopFileDialog({
         save_filename: desktopExportFilename(fmt),
         file_types: desktopExportFileTypes(fmt),
       })
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId) return
       if (!dialog) {
         window.location.href = browserUrl
         return
@@ -1811,16 +1816,22 @@ function RenderPanel(props: Props) {
       let targetPath = dialog.path
       if (!targetPath.toLowerCase().endsWith(extension.toLowerCase())) targetPath += extension
       const result = await api.exportDesktopProject({
-        project_id: props.project.id,
+        project_id: targetProjectId,
         fmt,
         target_path: targetPath,
         ...(isVideo ? videoExportParams() : exportParamsForFormat(fmt)),
       }, desktopSessionToken())
-      setDesktopExportResult(result)
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId) {
+        setDesktopExportResult(result)
+      }
     } catch (exportError: any) {
-      setError(readableError(exportError))
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId) {
+        setError(readableError(exportError))
+      }
     } finally {
-      setDesktopExportBusy('')
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId) {
+        setDesktopExportBusy('')
+      }
     }
   }
 
@@ -2743,16 +2754,16 @@ function RenderPanel(props: Props) {
       {transcribedClips.length > 0 && (
         <section className="side-section clip-lyrics-section">
           <div className="panel-title">{t('SVC clip lyrics')}</div>
+          {lyricsError && <div className="inline-error">{lyricsError}</div>}
+          {lyricsNotice && <div className="batch-lyric-warning clip-lyrics-notice">{lyricsNotice}</div>}
           {transcribedClips.map(clip => (
             <div className="clip-lyrics-card" key={clip.id}>
               <div className="lyric-summary">{locale === 'zh-CN' ? <><strong>{clip.transcribed_lyrics!.length}</strong> 个可编辑歌词词条 · {clip.label || t('audio clip')}</> : <><strong>{clip.transcribed_lyrics!.length}</strong> editable lyric words · {clip.label || 'audio clip'}</>}</div>
               <button className="wide-action secondary corrected-vocal-midi" disabled={busy === 'corrected-vocal-midi'} title={t('Convert the visible clip segment to editable vocal notes using these corrected words and timings instead of running a second ASR guess')} onClick={() => void convertCorrectedClipToMidi(clip.id)}>{busy === 'corrected-vocal-midi' ? t('Converting…') : t('Use corrected words → Vocal MIDI')}</button>
-              {lyricsError && <div className="inline-error">{lyricsError}</div>}
-              {lyricsNotice && <div className="batch-lyric-warning clip-lyrics-notice">{lyricsNotice}</div>}
               <div className="clip-lyrics-list">
                 {clip.transcribed_lyrics!.map((word, index) => (
                   <div className="clip-lyric-row" key={`${clip.id}:${index}:${word.text}:${word.start}:${word.end}`}>
-                    <input className="clip-lyric-text" defaultValue={word.text} onBlur={event => { const trimmed = event.target.value.trim(); if (!trimmed) event.currentTarget.value = word.text; updateClipLyric(clip.id, index, { text: trimmed }) }} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') (event.target as HTMLInputElement).blur() }} />
+                    <input className="clip-lyric-text" defaultValue={word.text} onBlur={event => { const trimmed = event.target.value.trim(); if (!trimmed) { event.currentTarget.value = word.text; setLyricsError(''); return } updateClipLyric(clip.id, index, { text: trimmed }) }} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') (event.target as HTMLInputElement).blur() }} />
                     <DraftNumberInput className="clip-lyric-time" min={0} max={86400} value={word.start} format={val => String(Number(val.toFixed(2)))} onCommit={val => updateClipLyric(clip.id, index, { start: val })} />
                     <DraftNumberInput className="clip-lyric-time" min={0} max={86400} value={word.end} format={val => String(Number(val.toFixed(2)))} onCommit={val => updateClipLyric(clip.id, index, { end: val })} />
                     <button type="button" title={t('Add word after')} onClick={() => void addClipLyric(clip.id, index)}><Plus size={11} aria-hidden="true" /></button>

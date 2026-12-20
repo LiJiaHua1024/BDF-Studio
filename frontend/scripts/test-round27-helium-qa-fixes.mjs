@@ -90,7 +90,7 @@ test('W27-D3-01..04: ArrangementView ripple delete, async project guards, sticky
   assert.match(arr, /if \(projectIdRef\.current === targetProjectId\) setClipProcessing\(''\)/)
 
   const video = read('components/VideoLane.tsx')
-  assert.match(video, /useEffect\(\(\) => \{\s*setActionError\(''\)\s*setBusy\(false\)\s*\}, \[props\.project\.id\]\)/)
+  assert.match(video, /useEffect\(\(\) => \{\s*setActionError\(''\)\s*setBusy\(false\)[\s\S]{0,200}\}, \[props\.project\.id\]\)/)
   assert.match(video, /if \(projectRef\.current\.id === targetProjectId\) setBusy\(false\)/)
 })
 

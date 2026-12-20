@@ -18,7 +18,7 @@ test('W28-D1-01..05: eventStream lifecycle, App saveProjectNow merge guard, osci
 
   const app = read('App.tsx')
   assert.match(app, /let needsPostSaveMerge = false/)
-  assert.match(app, /setProjectRef\(clone\(merged\)\)\s*\n\s*needsPostSaveMerge = false/)
+  assert.match(app, /setProjectRef\(clone\(merged\)\)\s*\n\s*applyLoopFromProject\(merged\)\s*\n\s*needsPostSaveMerge = false/)
   assert.match(app, /if \(needsPostSaveMerge && localDirtySeqRef\.current !== seqAtExec\)/)
   assert.match(app, /const fadedGains = new Set<GainNode>\(\)/)
   assert.match(app, /const ensureMidiTransitionGain = \(\) =>/)
@@ -61,7 +61,7 @@ test('W28-D3-01..06: ArrangementView chord loop_count=0-based ripple, async guar
   assert.match(arr, /const repaintLabelMaxW = ex - repaintLabelStart - 4/)
 
   const tracks = read('components/TrackList.tsx')
-  assert.match(tracks, /setDoublesTrackId\(null\)\s*\n\s*setHarmonyTrackId\(null\)/)
+  assert.match(tracks, /setDoublesTrackId\(null\)\s*\n\s*setDoublesBusy\(false\)\s*\n\s*setHarmonyTrackId\(null\)\s*\n\s*setHarmonyBusy\(false\)/)
 
   const mixer = read('components/MixerPanel.tsx')
   assert.match(mixer, /setSaveChainDraft\(null\)/)

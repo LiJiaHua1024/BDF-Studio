@@ -243,7 +243,7 @@ function AutomationLane(props: Props) {
   useEffect(() => {
     setGlobalOffsetPct(0)
     prevGlobalPctRef.current = 0
-  }, [props.track?.id, props.clipId, lane])
+  }, [props.project.id, props.track?.id, props.clipId, lane])
 
   useEffect(() => {
     setSelection(null)

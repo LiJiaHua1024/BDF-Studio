@@ -157,7 +157,12 @@ def delete_pool_entry(root: Path, entry_id: str) -> None:
         target = next(entry for entry in entries if entry.get("id") == entry_id)
         save_pool_index(root, remaining)
     try:
-        (root / str(target.get("file") or "")).unlink(missing_ok=True)
+        raw_file = str(target.get("file") or "")
+        safe_name = sanitize_filename_component(raw_file, fallback="", preserve_spaces=True)
+        if safe_name and safe_name == raw_file:
+            candidate = (root / safe_name).resolve()
+            if candidate.parent == root.resolve() and not (root / safe_name).is_symlink():
+                candidate.unlink(missing_ok=True)
     except OSError:
         pass
 

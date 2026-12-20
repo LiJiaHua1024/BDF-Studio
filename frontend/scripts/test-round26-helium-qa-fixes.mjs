@@ -179,7 +179,7 @@ test('W26-D4: DawProgress aria, TransportBar popovers & labels, CSS z-index, Sub
 
   const rp = read('components/RenderPanel.tsx')
   assert.match(rp, /aria-label=\{t\('Dismiss error'\)\}/)
-  assert.match(rp, /if \(!trimmed\) event\.currentTarget\.value = word\.text/)
+  assert.match(rp, /if \(!trimmed\) \{ event\.currentTarget\.value = word\.text; setLyricsError\(''\); return \}/)
   assert.match(read('i18n/zhCN/studioInspector.ts'), /'Dismiss error':/)
 
   const files = ['shell.ts', 'tracksMixer.ts', 'editors.ts', 'studioInspector.ts']
