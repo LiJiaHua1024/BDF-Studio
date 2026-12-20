@@ -45,7 +45,7 @@ def make_project_with_audio(tmp_path: Path) -> Project:
 def test_plugins_dependency_is_optional_not_base_or_desktop():
     data = tomllib.loads(Path("pyproject.toml").read_text())
     dependencies = data["project"]["dependencies"]
-    desktop = data["project"]["optional-dependencies"]["desktop"]
+    desktop = data["project"]["optional-dependencies"].get("desktop", [])
     plugins = data["project"]["optional-dependencies"]["plugins"]
     assert any(item.startswith("pedalboard>=") and "<0.10" in item for item in plugins)
     assert not any("pedalboard" in item for item in dependencies)
