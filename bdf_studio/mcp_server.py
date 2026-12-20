@@ -1866,7 +1866,7 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
     """
     store_obj = _store()
     service = _render_service()
-    snapshot = store_obj.get(project_id)
+    snapshot = await asyncio.to_thread(store_obj.get, project_id)
     existing_session = next((item for item in snapshot.metadata.get("video_composer_sessions", []) if item.get("id") == session_id), None) if session_id else None
     if session_id and existing_session is None:
         raise KeyError("video composer session not found")
@@ -1889,19 +1889,29 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
         arrangement_start_ticks=prepared["start_ticks"],
         music_backend=backend,
     )
-    with _project_mutation_lock(project_id):
-        fresh = store_obj.get(project_id)
-        if session_id:
-            if not any(item.get("id") == session_id for item in fresh.metadata.get("video_composer_sessions", [])):
-                raise KeyError("video composer session not found")
-            actual_session_id = session_id
-        else:
-            actual_session_id = create_video_composer_session_record(fresh, session_title)["id"]
-        session = record_video_composer_generation(fresh, actual_session_id, prompt, prepared, job.id)
-        store_obj.save(fresh)
+    def _commit_video_session():
+        with _project_mutation_lock(project_id):
+            fresh = store_obj.get(project_id)
+            if session_id:
+                if not any(item.get("id") == session_id for item in fresh.metadata.get("video_composer_sessions", [])):
+                    return None, None
+                actual_session_id = session_id
+            else:
+                actual_session_id = create_video_composer_session_record(fresh, session_title)["id"]
+            rec = record_video_composer_generation(fresh, actual_session_id, prompt, prepared, job.id)
+            store_obj.save(fresh)
+            return fresh, rec
+
+    fresh, session = await asyncio.to_thread(_commit_video_session)
+    if fresh is None:
+        try:
+            await asyncio.to_thread(service.cancel_job, job.id)
+        except Exception:
+            pass
+        raise KeyError("video composer session not found")
     notify_web(fresh)
     result = await _await_mcp_render(service.run_music_generation(job.id, None, prepared["caption"]), job)
-    notify_web(store_obj.get(project_id))
+    notify_web(await asyncio.to_thread(store_obj.get, project_id))
     return dumps({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})
 
 
@@ -2402,7 +2412,7 @@ def set_clip_bpm(project_id: str, track_id: str, clip_id: str, bpm: float | None
 async def clip_vocal_to_midi(project_id: str, track_id: str, clip_id: str) -> str:
     """Convert the exact visible segment of an arrangement audio clip into aligned editable vocal notes with best-effort real lyric alignment."""
     store_obj = _store()
-    snapshot = store_obj.get(project_id)
+    snapshot = await asyncio.to_thread(store_obj.get, project_id)
     source_track = snapshot.track(track_id)
     clip = next((item for item in source_track.clips if item.id == clip_id), None)
     if clip is None:
@@ -2410,18 +2420,22 @@ async def clip_vocal_to_midi(project_id: str, track_id: str, clip_id: str) -> st
     analysis_project = snapshot.model_copy(deep=True)
     clip_copy = clip.model_copy(deep=True)
     track, provenance = await asyncio.to_thread(vocal_midi_track_from_clip, analysis_project, clip_copy)
-    with _project_mutation_lock(project_id):
-        fresh = store_obj.get(project_id)
-        fresh_track = fresh.track(track_id)
-        if next((item for item in fresh_track.clips if item.id == clip_id), None) is None:
-            raise KeyError(f"clip not found: {clip_id}")
-        if track.id not in {item.id for item in fresh.tracks}:
-            fresh.add_track(track.model_copy(deep=True))
-        editing.validate_project(fresh)
-        conversions = list(fresh.metadata.get("vocal_midi_conversions", []))
-        conversions.append(dict(provenance))
-        fresh.metadata["vocal_midi_conversions"] = conversions
-        save_and_notify(fresh)
+
+    def _commit_vocal_to_midi():
+        with _project_mutation_lock(project_id):
+            fresh = store_obj.get(project_id)
+            fresh_track = fresh.track(track_id)
+            if next((item for item in fresh_track.clips if item.id == clip_id), None) is None:
+                raise KeyError(f"clip not found: {clip_id}")
+            if track.id not in {item.id for item in fresh.tracks}:
+                fresh.add_track(track.model_copy(deep=True))
+            editing.validate_project(fresh)
+            conversions = list(fresh.metadata.get("vocal_midi_conversions", []))
+            conversions.append(dict(provenance))
+            fresh.metadata["vocal_midi_conversions"] = conversions
+            save_and_notify(fresh)
+
+    await asyncio.to_thread(_commit_vocal_to_midi)
     return dumps({"track": track.model_dump(mode="json"), "provenance": provenance})
 
 

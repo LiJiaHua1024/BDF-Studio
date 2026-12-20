@@ -61,6 +61,9 @@ function HandoffPanel(props: Props) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [artifact, setArtifact] = useState<HandoffArtifact | null>(null)
+  useEffect(() => {
+    setArtifact(null)
+  }, [props.project.id])
   const [vocalTrackId, setVocalTrackId] = useState('')
   const [clipChoice, setClipChoice] = useState('')
 

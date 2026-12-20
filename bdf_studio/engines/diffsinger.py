@@ -1468,7 +1468,11 @@ class DiffSingerEngine:
         preds: dict[str, np.ndarray] = {}
         for o_name, val in zip(out_names, out_vals, strict=False):
             key = o_name.replace("_pred", "")
-            preds[key] = np.asarray(val, dtype=np.float32).reshape(-1)
+            arr = np.asarray(val, dtype=np.float32).reshape(-1)
+            if not np.isfinite(arr).all():
+                logger.warning("DiffSinger variance predictor output '%s' contained non-finite values; dropping channel", key)
+                continue
+            preds[key] = arr
         return preds
 
     def _apply_note_pitch_modulation(
@@ -2030,7 +2034,7 @@ class DiffSingerEngine:
 
         if "breathiness" in a_names:
             base_b = var_preds.get("breathiness")
-            if base_b is None or len(base_b) != total_frames:
+            if base_b is None or len(base_b) != total_frames or not np.isfinite(base_b).all():
                 base_b = _fallback_dbfs_curve(active_db=-36.0, ap_db=-24.0)
             # OpenUtau BREC math + falsetto breathiness synergy
             brec_user = (air_vals - 0.5) * 200.0 + np.maximum(0.0, falsetto_vals - 0.5) * 80.0
@@ -2038,21 +2042,21 @@ class DiffSingerEngine:
             neural_channels.append("air")
         if "tension" in a_names:
             base_t = var_preds.get("tension", np.zeros(total_frames, dtype=np.float32))
-            if len(base_t) != total_frames:
+            if len(base_t) != total_frames or not np.isfinite(base_t).all():
                 base_t = np.zeros(total_frames, dtype=np.float32)
             tenc_user = (tension_vals - 0.5) * 200.0
             acoustic_inputs["tension"] = np.clip(base_t + tenc_user / 20.0, -10.0, 10.0).reshape(1, total_frames).astype(np.float32)
             neural_channels.append("tension")
         if "energy" in a_names:
             base_e = var_preds.get("energy")
-            if base_e is None or len(base_e) != total_frames:
+            if base_e is None or len(base_e) != total_frames or not np.isfinite(base_e).all():
                 base_e = _fallback_dbfs_curve(active_db=-18.0, ap_db=-36.0)
             ene_user = (energy_vals - 0.5) * 200.0
             acoustic_inputs["energy"] = np.clip(base_e + ene_user * 12.0 / 100.0, -96.0, 0.0).reshape(1, total_frames).astype(np.float32)
             neural_channels.append("energy")
         if "voicing" in a_names:
             base_v = var_preds.get("voicing")
-            if base_v is None or len(base_v) != total_frames:
+            if base_v is None or len(base_v) != total_frames or not np.isfinite(base_v).all():
                 base_v = _fallback_dbfs_curve(active_db=-18.0, ap_db=-96.0, unvoiced_db=-60.0)
             voic_user = 100.0 - np.maximum(0.0, falsetto_vals - 0.5) * 200.0
             acoustic_inputs["voicing"] = np.clip(base_v + (voic_user - 100.0) * 12.0 / 100.0, -96.0, 0.0).reshape(1, total_frames).astype(np.float32)

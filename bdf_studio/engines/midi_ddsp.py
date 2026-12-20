@@ -14,6 +14,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import numpy as np
+
 from bdf_studio.core.audio import read_audio, write_wav
 from bdf_studio.core.instruments import (
     AI_INSTRUMENTS,
@@ -177,7 +179,9 @@ class MidiDDSPEngine:
             if not mix.exists():
                 raise EngineUnavailable("MIDI-DDSP completed without producing mix.wav")
             audio, sample_rate = read_audio(mix)
-            if not len(audio) or float(abs(audio).max()) < 1e-8:
+            if not len(audio) or not np.isfinite(audio).all():
+                raise EngineUnavailable("MIDI-DDSP produced non-finite or empty instrument audio")
+            if float(np.max(np.abs(audio))) < 1e-8:
                 raise EngineUnavailable("MIDI-DDSP produced silent/empty instrument audio")
             write_wav(output_path, audio, sample_rate, normalize=False)
         if progress:

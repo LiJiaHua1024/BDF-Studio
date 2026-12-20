@@ -500,7 +500,7 @@ class HandoffService:
                 # file; package folders carry the manifest beside their master WAV.
                 if package_output_dir:
                     try:
-                        manifest_payload = json.loads((current_path / "handoff_manifest.json").read_text(encoding="utf-8"))
+                        manifest_payload = json.loads(read_text_shared(current_path / "handoff_manifest.json", encoding="utf-8"))
                         manifest_entries = manifest_payload.get("files") if isinstance(manifest_payload, dict) else None
                         manifest_signature = next((item for item in manifest_entries or [] if isinstance(item, dict) and item.get("file_name") == name), None)
                     except Exception:
@@ -511,7 +511,7 @@ class HandoffService:
                 if sidecar_name in metadata_names:
                     sidecar_payload = None
                     try:
-                        loaded = json.loads((current_path / sidecar_name).read_text(encoding="utf-8"))
+                        loaded = json.loads(read_text_shared(current_path / sidecar_name, encoding="utf-8"))
                         if isinstance(loaded, dict):
                             sidecar_payload = loaded.get("output_file") if isinstance(loaded.get("output_file"), dict) else None
                     except Exception:

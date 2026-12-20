@@ -33,7 +33,7 @@ test('DraftNumberInput suppresses blur re-commit after Escape cancel or Enter su
   const source = readFileSync(join(frontendDir, 'src/components/daw/DraftNumberInput.tsx'), 'utf-8')
   assert.match(source, /const skipNextBlurCommitRef = useRef\(false\)/)
   assert.match(source, /if \(skipNextBlurCommitRef\.current\) \{\s*skipNextBlurCommitRef\.current = false\s*return\s*\}/)
-  assert.match(source, /if \(event\.key === 'Escape'\) \{\s*event\.preventDefault\(\)\s*skipNextBlurCommitRef\.current = true[\s\S]{0,220}setDraft\(null\)\s*event\.currentTarget\.blur\(\)/)
+  assert.match(source, /if \(event\.key === 'Escape'\) \{\s*event\.preventDefault\(\)\s*skipNextBlurCommitRef\.current = true[\s\S]{0,320}setDraft\(null\)\s*event\.currentTarget\.blur\(\)/)
   assert.match(source, /else if \(event\.key === 'Enter'\) \{\s*event\.preventDefault\(\)\s*skipNextBlurCommitRef\.current = true\s*commitDraft\(\)\s*event\.currentTarget\.blur\(\)/)
 })
 

@@ -369,6 +369,8 @@ def synthesize_with_expression_overrides(
     )
     if len(midi_audio_all) > 1:
         midi_audio_mix = midi_audio_mix / math.sqrt(float(len(midi_audio_all)))
+    if midi_audio_mix.size and not np.isfinite(midi_audio_mix).all():
+        raise RuntimeError("MIDI-DDSP produced non-finite instrument audio")
     mix_peak = float(np.max(np.abs(midi_audio_mix))) if midi_audio_mix.size else 0.0
     if mix_peak > 0.98:
         midi_audio_mix = midi_audio_mix * (0.98 / mix_peak)

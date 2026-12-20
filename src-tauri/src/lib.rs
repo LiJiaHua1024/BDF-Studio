@@ -1204,9 +1204,9 @@ async fn desktop_open_subwindow(
         return Err(format!("Unsupported subwindow kind: {kind}"));
     }
     let label = format!("sub_{normalized_kind}");
-    let port = state.status.lock().map(|s| s.port).unwrap_or(0);
-    if port == 0 {
-        return Err("Backend port is not ready yet".to_string());
+    let (ready, port) = state.status.lock().map(|s| (s.ready, s.port)).unwrap_or((false, 0));
+    if !ready || port == 0 {
+        return Err("Backend is not ready yet".to_string());
     }
     let (title, width, height) = subwindow_spec(&normalized_kind);
     let mut url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/")).map_err(|e| e.to_string())?;

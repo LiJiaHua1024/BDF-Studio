@@ -500,7 +500,11 @@ export default function SubWindowApp(props: Props) {
               await flushPendingSaveRef.current().catch(() => false)
             }
             if (projectRef.current?.id !== targetProjectId) {
-              await loadProjectById(targetProjectId, { preferExplicit: true })
+              try {
+                await loadProjectById(targetProjectId, { preferExplicit: true })
+              } catch (err: any) {
+                setError(err?.message || String(err))
+              }
             }
           })()
         }

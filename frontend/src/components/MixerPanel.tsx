@@ -888,6 +888,9 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
     setDropIndex(null)
   }, [props.ownerKind, props.ownerId])
   useEffect(() => {
+    setSaveChainDraft(null)
+  }, [props.project.id])
+  useEffect(() => {
     if (!libraryOpen) return
     let cancelled = false
     setLibraryError('')
@@ -1610,6 +1613,9 @@ function RoutingEditor(props: {
 }) {
   const { t } = useI18n()
   const [cycleNotice, setCycleNotice] = useState(false)
+  useEffect(() => {
+    setCycleNotice(false)
+  }, [props.ownerKind, props.ownerId])
   const owner = props.ownerKind === 'track'
     ? props.project.tracks.find(track => track.id === props.ownerId)
     : (props.project.buses || []).find(bus => bus.id === props.ownerId)
@@ -1975,6 +1981,11 @@ export default function MixerPanel(props: Props) {
   const [fxTarget, setFxTarget] = useState<{ kind: 'master' } | { kind: 'track'; trackId: string } | { kind: 'bus'; busId: string } | null>(null)
   const [routingTarget, setRoutingTarget] = useState<{ kind: 'track' | 'bus'; id: string } | null>(null)
   const [confirmDeleteBusId, setConfirmDeleteBusId] = useState<string | null>(null)
+  useEffect(() => {
+    setFxTarget(null)
+    setRoutingTarget(null)
+    setConfirmDeleteBusId(null)
+  }, [props.project.id])
   const [roomOpen, setRoomOpen] = useState(false)
   const [loudnessOpen, setLoudnessOpen] = useState(false)
   const mixerHeadRef = useRef<HTMLDivElement | null>(null)

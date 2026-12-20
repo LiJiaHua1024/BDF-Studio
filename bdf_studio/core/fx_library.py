@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import EffectInstance, Project, new_id
-from .platform_utils import atomic_write_text, read_text_shared
+from .platform_utils import _WINDOWS_RESERVED_NAMES, atomic_write_text, read_text_shared
 
 EFFECT_TYPES = ("eq3", "vocal_compressor", "studio_reverb", "vocal_deesser", "vocal_eq", "master_limiter")
 BUILTIN_EFFECTS = [
@@ -213,8 +213,9 @@ def record_effect_use(root: Path, kind: str) -> dict[str, Any]:
 
 
 def _safe_chain_id(value: str) -> str:
-    safe = "".join(ch for ch in str(value) if ch.isalnum() or ch in {"_", "-"})
-    if not safe:
+    raw = str(value)
+    safe = "".join(ch for ch in raw if ch.isalnum() or ch in {"_", "-"})
+    if not safe or safe != raw or safe.upper() in _WINDOWS_RESERVED_NAMES:
         raise KeyError("FX chain preset not found")
     return safe
 

@@ -2,17 +2,38 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from .audio_editing import auto_analyze_long_clip_tempo
 from .audio_file_imports import delete_audio_source_and_orphaned_decode_cache, probe_audio_file
 from .models import AudioClip, Project, Track, TrackType, new_id
-from .platform_utils import atomic_write_text, read_text_shared, sanitize_filename_component
+from .platform_utils import (
+    atomic_write_text,
+    exclusive_file_lock,
+    read_text_shared,
+    sanitize_filename_component,
+)
 from .project_store import ProjectStore
 
 AUDIO_MEDIA_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
+
+_MEDIA_LOCKS: dict[Path, threading.RLock] = {}
+_MEDIA_LOCKS_GUARD = threading.Lock()
+
+
+@contextmanager
+def media_library_lock(root: Path) -> Iterator[None]:
+    """Serialize read-modify-write updates to media metadata and smart collections."""
+    resolved = Path(root).resolve()
+    with _MEDIA_LOCKS_GUARD:
+        lock = _MEDIA_LOCKS.setdefault(resolved, threading.RLock())
+    with lock, exclusive_file_lock(resolved / ".media_library.lock"):
+        yield
 
 
 def resolve_media(root: Path, media_name: str) -> Path:
@@ -130,29 +151,31 @@ def validate_smart_collection(payload: dict[str, Any], collection_id: str | None
 
 
 def upsert_smart_collection(root: Path, payload: dict[str, Any], collection_id: str | None = None) -> dict[str, Any]:
-    collections = load_smart_collections(root)
-    existing = next((item for item in collections if item.get("id") == collection_id), None) if collection_id else None
-    if collection_id and existing is None:
-        raise KeyError("smart collection not found")
-    merged = {**(existing or {}), **payload}
-    collection = validate_smart_collection(merged, collection_id=collection_id)
-    if collection_id:
-        collections = [collection if item.get("id") == collection_id else item for item in collections]
-    else:
-        if len(collections) >= 64:
-            raise ValueError("at most 64 smart collections are supported")
-        collections.append(collection)
-    save_smart_collections(root, collections)
-    return collection
+    with media_library_lock(root):
+        collections = load_smart_collections(root)
+        existing = next((item for item in collections if item.get("id") == collection_id), None) if collection_id else None
+        if collection_id and existing is None:
+            raise KeyError("smart collection not found")
+        merged = {**(existing or {}), **payload}
+        collection = validate_smart_collection(merged, collection_id=collection_id)
+        if collection_id:
+            collections = [collection if item.get("id") == collection_id else item for item in collections]
+        else:
+            if len(collections) >= 64:
+                raise ValueError("at most 64 smart collections are supported")
+            collections.append(collection)
+        save_smart_collections(root, collections)
+        return collection
 
 
 def delete_smart_collection(root: Path, collection_id: str) -> dict[str, Any]:
-    collections = load_smart_collections(root)
-    collection = next((item for item in collections if item.get("id") == collection_id), None)
-    if collection is None:
-        raise KeyError("smart collection not found")
-    save_smart_collections(root, [item for item in collections if item.get("id") != collection_id])
-    return collection
+    with media_library_lock(root):
+        collections = load_smart_collections(root)
+        collection = next((item for item in collections if item.get("id") == collection_id), None)
+        if collection is None:
+            raise KeyError("smart collection not found")
+        save_smart_collections(root, [item for item in collections if item.get("id") != collection_id])
+        return collection
 
 
 def media_matches_smart_rule(item: dict[str, Any], rule: dict[str, Any]) -> bool:
@@ -229,25 +252,26 @@ def update_media_organization(
     path = resolve_media(root, media_name)
     cleaned_tags = clean_media_labels(tags, "tags") if tags is not None else None
     cleaned_folders = clean_media_labels(folders, "folders") if folders is not None else None
-    metadata = load_media_metadata(root)
-    current = dict(metadata.get(path.name) or {})
-    if cleaned_tags is not None:
-        current["tags"] = cleaned_tags
-    if cleaned_folders is not None:
-        current["folders"] = cleaned_folders
-    if display_name is not None:
-        display = str(display_name).strip()
-        if len(display) > 120:
-            raise ValueError("media display name must be 120 characters or fewer")
-        if display:
-            current["display_name"] = display
+    with media_library_lock(root):
+        metadata = load_media_metadata(root)
+        current = dict(metadata.get(path.name) or {})
+        if cleaned_tags is not None:
+            current["tags"] = cleaned_tags
+        if cleaned_folders is not None:
+            current["folders"] = cleaned_folders
+        if display_name is not None:
+            display = str(display_name).strip()
+            if len(display) > 120:
+                raise ValueError("media display name must be 120 characters or fewer")
+            if display:
+                current["display_name"] = display
+            else:
+                current.pop("display_name", None)
+        if current.get("tags") or current.get("folders") or current.get("display_name"):
+            metadata[path.name] = current
         else:
-            current.pop("display_name", None)
-    if current.get("tags") or current.get("folders") or current.get("display_name"):
-        metadata[path.name] = current
-    else:
-        metadata.pop(path.name, None)
-    save_media_metadata(root, metadata)
+            metadata.pop(path.name, None)
+        save_media_metadata(root, metadata)
     return media_entry(path)
 
 
@@ -257,17 +281,18 @@ def rename_media(root: Path, media_name: str, display_name: str) -> dict[str, An
     display = str(display_name).strip()
     if len(display) > 120:
         raise ValueError("media display name must be 120 characters or fewer")
-    metadata = load_media_metadata(root)
-    current = dict(metadata.get(path.name) or {})
-    if display:
-        current["display_name"] = display
-    else:
-        current.pop("display_name", None)
-    if current:
-        metadata[path.name] = current
-    else:
-        metadata.pop(path.name, None)
-    save_media_metadata(root, metadata)
+    with media_library_lock(root):
+        metadata = load_media_metadata(root)
+        current = dict(metadata.get(path.name) or {})
+        if display:
+            current["display_name"] = display
+        else:
+            current.pop("display_name", None)
+        if current:
+            metadata[path.name] = current
+        else:
+            metadata.pop(path.name, None)
+        save_media_metadata(root, metadata)
     return media_entry(path)
 
 
@@ -374,7 +399,8 @@ def delete_media_file(store: ProjectStore, root: Path, media_name: str) -> dict[
         raise ValueError(f"media file is used by arrangement clips in {len(users)} project(s); remove those clips before deleting it")
     entry = media_entry(path)
     delete_audio_source_and_orphaned_decode_cache(path, root, root.parent / "decoded_audio")
-    metadata = load_media_metadata(root)
-    if metadata.pop(path.name, None) is not None:
-        save_media_metadata(root, metadata)
+    with media_library_lock(root):
+        metadata = load_media_metadata(root)
+        if metadata.pop(path.name, None) is not None:
+            save_media_metadata(root, metadata)
     return entry

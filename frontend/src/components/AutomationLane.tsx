@@ -244,6 +244,12 @@ function AutomationLane(props: Props) {
     setGlobalOffsetPct(0)
     prevGlobalPctRef.current = 0
   }, [props.track?.id, props.clipId, lane])
+
+  useEffect(() => {
+    setSelection(null)
+    setSelectedBreathId(null)
+    setAutomationClipboardError('')
+  }, [props.project.id, props.track?.id, props.clipId])
   const ppq = props.project.ppq
   const snapGrid = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
   const musicalSnapStep = gridStepTicks(props.timeline, ppq, true)
@@ -1338,9 +1344,12 @@ function AutomationLane(props: Props) {
         const startTick = clip ? clip.start_ticks : 0
         const noteEnds = track.notes.map(n => n.start_ticks + n.duration_ticks)
         const endTick = clip ? clip.start_ticks + clip.duration_ticks : Math.max(ppq * 8, ...(noteEnds.length ? noteEnds : [0]))
+        const seedEnd = clip && lane !== 'volume' && lane !== 'pan'
+          ? endTick
+          : Math.max(startTick + ppq, endTick)
         points = [
           { ticks: startTick, value: base, curve: 'linear' },
-          { ticks: Math.max(startTick + ppq, endTick), value: base, curve: 'linear' },
+          { ticks: seedEnd, value: base, curve: 'linear' },
         ]
       }
       points = points.map(point => {

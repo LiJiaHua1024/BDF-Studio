@@ -283,7 +283,8 @@ export default function MusicEnhancerPanel(props: Props) {
   const enhancerJobIds = useMemo(() => new Set(versions.map(version => version.job.id)), [versions])
   // If the auditioned job disappears (project switch), stop comparing.
   useEffect(() => {
-    if (abJobRef.current && !enhancerJobIds.has(abJobRef.current)) disposePlayer()
+    const activeJobId = abJobRef.current || abRequestRef.current
+    if (activeJobId && !enhancerJobIds.has(activeJobId)) disposePlayer()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enhancerJobIds])
 

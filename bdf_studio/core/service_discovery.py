@@ -6,7 +6,7 @@ import os
 import time
 from pathlib import Path
 
-from bdf_studio.core.platform_utils import atomic_write_text, env_get
+from bdf_studio.core.platform_utils import atomic_write_text, env_get, read_text_shared
 
 DEFAULT_BDF_STUDIO_PORT = 8787
 
@@ -79,7 +79,7 @@ def clear_loopback_discovery() -> None:
     """Remove this process's discovery record without deleting a newer server's record."""
     path = runtime_discovery_path()
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(read_text_shared(path, encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return
     if isinstance(payload, dict) and payload.get("pid") == os.getpid():
@@ -97,7 +97,7 @@ def loopback_server_base_url() -> str:
     if explicit is not None:
         return f"http://127.0.0.1:{explicit}"
     try:
-        raw_payload = json.loads(runtime_discovery_path().read_text(encoding="utf-8"))
+        raw_payload = json.loads(read_text_shared(runtime_discovery_path(), encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         raw_payload = {}
     payload = raw_payload if isinstance(raw_payload, dict) else {}

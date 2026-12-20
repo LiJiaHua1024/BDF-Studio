@@ -34,12 +34,18 @@ export function DraftNumberInput({
 }: DraftNumberInputProps) {
   const [draft, setDraft] = useState<string | null>(null)
   const skipNextBlurCommitRef = useRef(false)
+  const dirtyRef = useRef(false)
   const baselineRef = useRef<number | null>(null)
   const committedDuringFocusRef = useRef(false)
   const displayValue = value === null ? '' : (format ? format(value) : String(value))
 
   function commitDraft() {
     if (draft === null) return
+    if (!dirtyRef.current) {
+      setDraft(null)
+      return
+    }
+    dirtyRef.current = false
     const trimmed = draft.trim()
     if (trimmed === '') {
       if (allowEmpty) {
@@ -69,6 +75,7 @@ export function DraftNumberInput({
       value={draft !== null ? draft : displayValue}
       onFocus={() => {
         skipNextBlurCommitRef.current = false
+        dirtyRef.current = false
         baselineRef.current = value
         committedDuringFocusRef.current = false
         setDraft(displayValue)
@@ -83,6 +90,7 @@ export function DraftNumberInput({
       onDoubleClick={() => {
         if (onDoubleClick) {
           skipNextBlurCommitRef.current = false
+          dirtyRef.current = false
           setDraft(null)
           onDoubleClick()
         }
@@ -92,6 +100,7 @@ export function DraftNumberInput({
         if (event.key === 'Escape') {
           event.preventDefault()
           skipNextBlurCommitRef.current = true
+          dirtyRef.current = false
           if (committedDuringFocusRef.current && baselineRef.current !== null) {
             onCommit(baselineRef.current)
           }
@@ -107,6 +116,7 @@ export function DraftNumberInput({
       }}
       onChange={event => {
         skipNextBlurCommitRef.current = false
+        dirtyRef.current = true
         const raw = event.target.value
         setDraft(raw)
         const trimmed = raw.trim()

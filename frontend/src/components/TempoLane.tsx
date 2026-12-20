@@ -657,6 +657,7 @@ export default function TempoLane(props: Props) {
 
   function onDoubleClick(event: React.MouseEvent) {
     const pos = pointer(event)
+    if (pos.x < LABEL_WIDTH) return
     const curveHit = curveHandleHit(pos.x, pos.y)
     if (curveHit) {
       props.updateProject(project => {
