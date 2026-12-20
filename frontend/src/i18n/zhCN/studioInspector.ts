@@ -1083,4 +1083,13 @@ export const STUDIO_INSPECTOR_ZH_CN: Record<string, string> = {
   'One-click install an open DiffSinger voicebank (and recommended vocoder) to synthesize vocals immediately on CPU or GPU.': '一键安装开源 DiffSinger 声库（并自动补齐推荐声码器），立即解锁 CPU/GPU 人声演唱。',
   'SoulX-Singer (Apache-2.0) · OpenUtau & DiffSinger ONNX / NSF-HiFiGAN (MIT) · CHiAKi DiffSinger (CHiAKi Terms) · Qixuan v2.7.0 · Keiro Revenant (LUNAI Project) · Nishiren DS · CHiAKi Vocoder (Apache-2.0) · OpenVPI NSF-HiFiGAN (CC BY-NC-SA 4.0) · ACE-Step 1.5 & ACE Music v1 Flash (Apache-2.0) · MIDI-DDSP (Apache-2.0) · FluidSynth (LGPL-2.1) & GeneralUser GS / FluidR3_GM · Demucs (MIT) · ONNX Runtime & Tauri v2 (MIT / Apache-2.0).': 'SoulX-Singer (Apache-2.0) · OpenUtau 与 DiffSinger ONNX / NSF-HiFiGAN (MIT) · CHiAKi 声库 (CHiAKi Terms) · Qixuan 绮萱 v2.7.0 · Keiro Revenant (LUNAI Project) · Nishiren DS · CHiAKi 声码器 (Apache-2.0) · OpenVPI NSF-HiFiGAN (CC BY-NC-SA 4.0) · ACE-Step 1.5 与 ACE Music v1 Flash (Apache-2.0) · MIDI-DDSP (Apache-2.0) · FluidSynth (LGPL-2.1) 与 GeneralUser GS / FluidR3_GM · Demucs (MIT) · ONNX Runtime 与 Tauri v2 (MIT / Apache-2.0)。',
   'SoulX-Singer (Apache-2.0) · OpenUtau & DiffSinger ONNX / NSF-HiFiGAN (MIT) · CHiAKi DiffSinger Voicebank (CC0-1.0) · ACE-Step 1.5 & ACE Music v1 Flash (Apache-2.0) · MIDI-DDSP (Apache-2.0) · FluidSynth (LGPL-2.1) & GeneralUser GS / FluidR3_GM · Demucs (MIT) · ONNX Runtime & Tauri v2 (MIT / Apache-2.0).': 'SoulX-Singer (Apache-2.0) · OpenUtau & DiffSinger ONNX / NSF-HiFiGAN (MIT) · CHiAKi DiffSinger 声库 (CC0-1.0) · ACE-Step 1.5 与 ACE Music v1 Flash (Apache-2.0) · MIDI-DDSP (Apache-2.0) · FluidSynth (LGPL-2.1) 与 GeneralUser GS / FluidR3_GM · Demucs (MIT) · ONNX Runtime 与 Tauri v2 (MIT / Apache-2.0)。',
+  'Choose file': '选择文件',
+  'Choose audio file': '选择音频文件',
+  'Audio preview': '音频试听',
+  'Seek audio': '拖动试听进度',
+  'Unmute': '取消静音',
+  'Reference voice preview': '参考音色试听',
+  'Render output preview': '渲染输出试听',
+  'Enhancement progress': '增强进度',
+  'Candidate generation progress': '候选生成进度',
 }

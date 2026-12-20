@@ -825,6 +825,7 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
         let start = Instant::now();
         let timeout = Duration::from_secs(60);
         let mut became_ready = false;
+        let mut splash_url: Option<tauri::Url> = None;
         while start.elapsed() < timeout {
             if shared.generation.lock().map(|g| *g != generation).unwrap_or(true) {
                 return;
@@ -849,6 +850,11 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                 let target_str = format!("http://127.0.0.1:{port}/?desktop=1&shell=tauri&chrome=frameless");
                 if let Ok(url) = tauri::Url::parse(&target_str) {
                     if let Some(main_win) = app.get_webview_window("main") {
+                        if let Ok(current_url) = main_win.url() {
+                            if current_url.scheme() == "tauri" || current_url.host_str() == Some("tauri.localhost") {
+                                splash_url = Some(current_url);
+                            }
+                        }
                         let _ = main_win.navigate(url);
                     }
                 }
@@ -895,6 +901,16 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                             &err,
                             port,
                         );
+                        let fallback_splash = if cfg!(target_os = "windows") {
+                            "http://tauri.localhost/index.html"
+                        } else {
+                            "tauri://localhost/index.html"
+                        };
+                        if let Some(recovery_url) = splash_url.clone().or_else(|| tauri::Url::parse(fallback_splash).ok()) {
+                            if let Some(main_win) = app.get_webview_window("main") {
+                                let _ = main_win.navigate(recovery_url);
+                            }
+                        }
                         return;
                     }
                 } else {
@@ -1341,12 +1357,27 @@ async fn desktop_resolve_close(
     }
 }
 
+fn normalize_open_file_arg(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    if !path.exists() {
+        return None;
+    }
+    let resolved = fs::canonicalize(path)
+        .or_else(|_| std::env::current_dir().map(|cwd| cwd.join(path)))
+        .unwrap_or_else(|_| path.to_path_buf());
+    Some(strip_windows_verbatim_prefix(resolved).to_string_lossy().to_string())
+}
+
 pub fn run() {
     let shared = Arc::new(SharedState::default());
     if let Some(arg) = std::env::args().nth(1) {
-        if !arg.starts_with('-') && Path::new(&arg).exists() {
+        if let Some(normalized) = normalize_open_file_arg(&arg) {
             if let Ok(mut g) = shared.open_file_arg.lock() {
-                *g = Some(arg);
+                *g = Some(normalized);
             }
         }
     }

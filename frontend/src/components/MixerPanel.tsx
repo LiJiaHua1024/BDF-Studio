@@ -582,7 +582,11 @@ function FxLibraryModal(props: {
     return true
   })
   if (tab === 'recent') visibleEffects = [...visibleEffects].sort((a, b) => (recentRank.get(a.key) ?? 999) - (recentRank.get(b.key) ?? 999))
-  const visibleChains = chains.filter(chain => !normalized || `${chain.name} ${chain.vendor} ${chain.description || ''}`.toLowerCase().includes(normalized))
+  const visibleChains = chains.filter(chain => {
+    if (vendor !== 'all' && chain.vendor !== vendor) return false
+    if (normalized && !`${chain.name} ${chain.vendor} ${chain.description || ''}`.toLowerCase().includes(normalized)) return false
+    return true
+  })
   const visiblePlugins = (pluginScan?.plugins || []).filter(plugin => !normalized || `${plugin.name} ${plugin.vendor || ''} ${plugin.category || ''} ${plugin.path}`.toLowerCase().includes(normalized))
   const showEffects = tab !== 'chains' && tab !== 'plugins'
   const showChains = tab === 'all' || tab === 'chains'
@@ -620,7 +624,7 @@ function FxLibraryModal(props: {
         <div className="fx-library-body">
           <nav className="fx-library-vendors" aria-label={t('FX vendors')}>
             <button className={vendor === 'all' ? 'active' : ''} onClick={() => setVendor('all')}><span>{t('All')}</span><em>{effects.length + chains.length}</em></button>
-            <button className={vendor === 'BDF Studio' ? 'active' : ''} onClick={() => setVendor('BDF Studio')}><span>BDF Studio</span><em>{effects.length}</em></button>
+            <button className={vendor === 'BDF Studio' ? 'active' : ''} onClick={() => setVendor('BDF Studio')}><span>BDF Studio</span><em>{effects.filter(effect => effect.vendor === 'BDF Studio').length + chains.filter(chain => chain.vendor === 'BDF Studio').length}</em></button>
             <button className={vendor === 'chains' ? 'active' : ''} onClick={() => { setVendor('all'); setTab('chains') }}><span>{t('FX Chain')}</span><em>{chains.length}</em></button>
           </nav>
           <div className="fx-library-results">
@@ -1125,7 +1129,9 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
             disabled={Boolean(props.locked)}
             onClick={() => {
               const nextActive = !basicEffectsActive
-              commitEffects(props.effects.map(item => (item.type === 'eq3' || item.type === 'studio_reverb') ? { ...item, active: nextActive } : item))
+              commitEffects(props.effects.map(item => (item.type === 'eq3' || item.type === 'studio_reverb')
+                ? { ...item, active: nextActive, ...(nextActive ? { bypassed: false } : {}) }
+                : item))
             }}
           >
             <Power size={12} aria-hidden="true" />

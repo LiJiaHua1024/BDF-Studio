@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Download, ExternalLink, Pause, Play, RefreshCw, Scissors, Sparkles, Square, Zap } from 'lucide-react'
 import { api } from '../api'
-import { useI18n } from '../i18n'
+import { tStatus, useI18n } from '../i18n'
 import type { FlashAbcExport, FlashStatus, Project, RenderJob } from '../types'
 import {
   decodeFlashPcmF32Stereo,
@@ -54,7 +54,7 @@ function responseErrorMessage(error: unknown): string {
 }
 
 export default function FlashScorePanel(props: Props) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   const [status, setStatus] = useState<FlashStatus | null>(null)
   const [statusLoading, setStatusLoading] = useState(false)
   const [waking, setWaking] = useState(false)
@@ -642,7 +642,7 @@ export default function FlashScorePanel(props: Props) {
                 ? t('Offline')
                 : status.readiness === 'ready'
                   ? t('Ready')
-                  : t(status.readiness || 'Cold')}
+                  : tStatus(status.readiness || 'Cold', locale)}
             </span>
             <span
               className="flash-status-meta"

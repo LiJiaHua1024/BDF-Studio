@@ -49,6 +49,12 @@ const COPYABLE_UI_SELECTOR = [
   '.sys-diag-sub',
   '.sys-install-desc',
   '.sys-install-mirror-note',
+  '.add-layer-error',
+  '.add-layer-warning',
+  '.handoff-error',
+  '.latency-calibration-error',
+  '.inline-error',
+  '.sound-pool-error',
 ].join(', ')
 
 /** Return true when the user currently has non-empty DOM text highlighted. */

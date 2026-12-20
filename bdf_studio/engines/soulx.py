@@ -567,14 +567,14 @@ def _is_soulx_rest_note(note: Note) -> bool:
 
 
 def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: Path, preroll_s: float = SCORE_PREROLL_S, continuation_seed: tuple[str, str] | None = None) -> list[dict]:
-    raw_notes = track.sorted_notes()
+    raw_notes = track.active_vocal_notes()
     if not raw_notes:
         raise ValueError("cannot render an empty vocal track")
     notes = [note for note in raw_notes if not _is_soulx_rest_note(note)]
     if not notes:
         raise ValueError("cannot render a vocal track with no singable lyrics")
     for note in notes:
-        if note.lyric.strip() != "-":
+        if note.lyric.strip() not in {"-", "+"}:
             ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
     validate_absolute_beat_anchor(notes, project.ppq, project.bpm, project=project)
     phoneset = set(json.loads(phoneset_path.read_text(encoding="utf-8")))
@@ -630,7 +630,7 @@ def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: P
         project_start_s = project.ticks_to_seconds(note.start_ticks)
         duration_s = project.tick_duration_seconds(note.start_ticks, note.duration_ticks)
         project_end_s = project_start_s + duration_s
-        is_continuation = note.lyric.strip() == "-"
+        is_continuation = note.lyric.strip() in {"-", "+"}
         if is_continuation:
             if continuation_token is None or continuation_lyric is None:
                 raise PhonemeError("melisma continuation '-' cannot appear before a sung lyric note")
@@ -676,7 +676,7 @@ def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: P
     )
     spacer(project_end_timeline_s - cursor_s)
     end_ms = int(round(project_end_timeline_s * 1000.0))
-    f0 = _f0_for_notes(project, notes, end_ms, track.automation.pitch_cents, leading_ms=preroll_s * 1000.0)
+    f0 = _f0_for_notes(project, notes, end_ms, track.active_vocal_lane("pitch_cents", copy_points=False), leading_ms=preroll_s * 1000.0)
     return [
         {
             "index": f"bdf_studio_{track.id}",

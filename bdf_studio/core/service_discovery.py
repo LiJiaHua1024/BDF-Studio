@@ -103,3 +103,14 @@ def loopback_server_base_url() -> str:
     payload = raw_payload if isinstance(raw_payload, dict) else {}
     discovered = _valid_port(payload.get("port")) if _pid_running(payload.get("pid")) else None
     return f"http://127.0.0.1:{discovered or DEFAULT_BDF_STUDIO_PORT}"
+
+
+def loopback_request_headers(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Build JSON headers for loopback CLI/MCP requests, attaching API auth when configured."""
+    headers: dict[str, str] = {"Content-Type": "application/json"}
+    token = (env_get("BDF_STUDIO_API_TOKEN", "") or "").strip()
+    if token:
+        headers["X-BDF-Studio-Token"] = token
+    if extra:
+        headers.update(extra)
+    return headers

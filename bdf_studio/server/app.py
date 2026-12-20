@@ -5000,7 +5000,7 @@ def rendered_f0(project_id: str, track_id: str):
 @app.post("/api/projects/{project_id}/tracks/{track_id}/predict-pitch")
 async def predict_vocal_pitch(project_id: str, track_id: str, request: DiffSingerPredictPitchRequest):
     """Run DiffSinger linguistic + dur + pitch ONNX predictors without full acoustic rendering."""
-    project = get_project(project_id)
+    project = await asyncio.to_thread(get_project, project_id)
     try:
         project.track(track_id)
     except KeyError as exc:
@@ -5024,7 +5024,7 @@ async def predict_vocal_pitch(project_id: str, track_id: str, request: DiffSinge
 @app.post("/api/projects/{project_id}/tracks/{track_id}/bake-predicted-pitch")
 async def bake_vocal_predicted_pitch(project_id: str, track_id: str, request: DiffSingerBakePitchRequest):
     """Bake DiffSinger AI predicted pitch curve into editable pitch_cents points."""
-    project = get_project(project_id)
+    project = await asyncio.to_thread(get_project, project_id)
     try:
         project.track(track_id)
     except KeyError as exc:
@@ -5074,7 +5074,7 @@ def set_track_diffsinger_voice_mix(project_id: str, track_id: str, request: Diff
 @app.post("/api/projects/{project_id}/tracks/{track_id}/apply-predicted-phonemes")
 async def apply_track_predicted_phonemes(project_id: str, track_id: str, request: DiffSingerPredictPitchRequest):
     """Populate Note.phonemes with predicted DiffSinger phoneme onsets & durations for boundary editing."""
-    project = get_project(project_id)
+    project = await asyncio.to_thread(get_project, project_id)
     try:
         project.track(track_id)
     except KeyError as exc:
@@ -5179,8 +5179,8 @@ async def render_add_layer_candidates(project_id: str, request: AddLayerCandidat
 
 @app.post("/api/projects/{project_id}/render/add-layer/{job_id}/commit")
 async def commit_add_layer_candidate(project_id: str, job_id: str):
-    get_project(project_id)
-    job = render_service.jobs.get(job_id)
+    await asyncio.to_thread(get_project, project_id)
+    job = render_service.get_job_snapshot(job_id)
     if job is None or job.project_id != project_id:
         raise HTTPException(404, f"render job not found: {job_id}")
     try:
@@ -5411,7 +5411,7 @@ class SpeechPreviewLineRequest(StrictRequestModel):
 @app.post("/api/projects/{project_id}/speech/preview-line")
 async def speech_preview_line(project_id: str, payload: SpeechPreviewLineRequest) -> FileResponse:
     """Single-line re-render: synthesize one storyboard row independently for audition."""
-    get_project(project_id)
+    await asyncio.to_thread(get_project, project_id)
     import tempfile
 
     from bdf_studio.core.speech import SpeechStoryboardRow, validate_storyboard_rows
@@ -6269,7 +6269,7 @@ async def import_mixed_arrangement_files_endpoint(
     start_ticks: int = Form(0),
     split_polyphony: bool = Form(False),
 ):
-    project = get_project(project_id)
+    project = await asyncio.to_thread(get_project, project_id)
     if len(files) < 2:
         raise HTTPException(400, "mixed arrangement import requires at least two files")
     temporary: list[tuple[Path, str]] = []
@@ -6357,7 +6357,7 @@ async def import_audio_files_endpoint(
     track_id: str = Form(""),
     start_ticks: int = Form(0),
 ):
-    project = get_project(project_id)
+    project = await asyncio.to_thread(get_project, project_id)
     if not files:
         raise HTTPException(400, "audio file import requires at least one audio file")
     temporary: list[tuple[Path, str]] = []
@@ -6411,7 +6411,7 @@ async def import_audio_files_endpoint(
 
 @app.post("/api/projects/{project_id}/clips/import")
 async def import_audio_clip(project_id: str, file: Annotated[UploadFile, File(...)], start_ticks: int = Form(0), track_id: str | None = Form(None)):
-    project = get_project(project_id)
+    project = await asyncio.to_thread(get_project, project_id)
     safe = sanitize_filename_component(file.filename or "clip.wav", fallback="clip.wav", preserve_spaces=True)
     if track_id:
         try:

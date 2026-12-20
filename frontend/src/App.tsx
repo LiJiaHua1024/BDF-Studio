@@ -633,6 +633,7 @@ function ensureLimiterWorklet(ctx: BaseAudioContext): Promise<void> {
     if (!ctx.audioWorklet) return Promise.reject(new Error('This browser does not expose AudioWorklet'))
     promise = ctx.audioWorklet.addModule('/limiter-worklet.js')
     limiterWorkletLoads.set(ctx, promise)
+    promise.catch(() => limiterWorkletLoads.delete(ctx))
   }
   return promise
 }
@@ -887,12 +888,18 @@ function playbackAudioSnapshot(project: Project, addLayerAudition: AddLayerAudit
       sends: track.sends || [],
       effects: track.effects || [],
       mix_automation: { volume: track.automation?.volume || [], pan: track.automation?.pan || [] },
+      vocal_render_mode: track.vocal_render_mode || null,
+      render_fingerprint: track.render_fingerprint || null,
       render_path: track.render_path,
       vocal_clips: (track.vocal_clips || []).map(clip => ({
         id: clip.id,
         start_ticks: clip.start_ticks,
         duration_ticks: clip.duration_ticks,
         disabled: clip.disabled,
+        render_path: clip.render_path || null,
+        render_revision: clip.render_revision || 0,
+        render_fingerprint: clip.render_fingerprint || null,
+        render_preroll_seconds: clip.render_preroll_seconds || 0,
       })),
       guide_notes: track.type === 'vocal' && !vocalRenderPathUsableForPlayback(project, track) && !hasFreshIndependentVocalRender(project, track)
         ? activeVocalGuideNotes(track).map(note => ({
@@ -2292,6 +2299,7 @@ export default function App() {
     syncChannelRef.current = channel
     const unsubscribe = channel.subscribe(message => {
       if (message.type === 'sync_request') {
+        setSubWindowConnected(true)
         const current = projectRef.current
         if (current && message.projectId === current.id) {
           channel.post({
@@ -2380,7 +2388,9 @@ export default function App() {
     })
   }, [project?.id, playing, playheadTicks, loopEnabled, loopRange])
 
-  const hasOpenSubWindows = Boolean(desktopCapabilities?.open_windows?.length)
+  const [subWindowConnected, setSubWindowConnected] = useState(false)
+  const hasOpenSubWindows = Boolean(desktopCapabilities?.open_windows?.length || subWindowConnected)
+  const anyInputMonitorActive = Object.values(inputMonitorStates).some(state => state?.active)
   useEffect(() => {
     if (!project?.id) return
     let raf = 0
@@ -2391,7 +2401,7 @@ export default function App() {
       postCurrentMixerLevels()
     }
     publishLevels(performance.now(), true)
-    if (!playing && !hasOpenSubWindows) return
+    if (!playing && !hasOpenSubWindows && !anyInputMonitorActive) return
     const tick = (time: number) => {
       publishLevels(time)
       raf = requestAnimationFrame(tick)
@@ -2405,7 +2415,7 @@ export default function App() {
       cancelAnimationFrame(raf)
       window.clearInterval(timer)
     }
-  }, [project?.id, playing, hasOpenSubWindows, postCurrentMixerLevels])
+  }, [project?.id, playing, hasOpenSubWindows, anyInputMonitorActive, postCurrentMixerLevels])
 
   const handlePopOutWindow = useCallback(async (kind: SubWindowKind) => {
     const opened = await openSubWindow(kind, projectRef.current?.id, desktopCapabilities)
@@ -2501,7 +2511,7 @@ export default function App() {
 
   useEffect(() => {
     if (!effectiveAutoRender || !vocalEngineReady || !project) return
-    if (inFlightSaveRef.current || saveStateRef.current === 'error' || crossWindowConflictRef.current !== null) return
+    if (saveStateRef.current === 'error' || crossWindowConflictRef.current !== null) return
     const timer = window.setTimeout(() => {
       void (async () => {
         if (!(await flushPendingSave())) return
@@ -3109,7 +3119,10 @@ export default function App() {
           return
         }
         const ctx = playbackContext()
-        await ensureLimiterWorklet(ctx)
+        const needsLimiterWorklet = (track.effects || []).some(effect => effect.type === 'master_limiter' && effect.active && !effect.bypassed)
+        if (needsLimiterWorklet) {
+          await ensureLimiterWorklet(ctx)
+        }
         if (inputMonitorRequestsRef.current.get(trackId) !== requestId || inputMonitorGraphsRef.current.has(trackId) || ctx.state === 'closed' || ctx !== sharedPlaybackContext) {
           stream.getTracks().forEach(item => item.stop())
           return
@@ -4355,7 +4368,7 @@ export default function App() {
         }
         let loudnessNode = playback.current.loudnessNode
         let loudnessSink = playback.current.loudnessSink
-        if (!loudnessNode || !loudnessSink) {
+        if (!loudnessNode || !loudnessSink || loudnessNode.context !== ctx) {
           loudnessNode = new AudioWorkletNode(ctx, 'bdf-studio-loudness', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] })
           loudnessSink = ctx.createGain()
           loudnessSink.gain.value = 0

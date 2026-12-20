@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Copy, Cpu, Download, FileText, Film, FolderOpen, HardDrive, RefreshCw, Square, Terminal, Zap } from 'lucide-react'
 import { api } from '../api'
 import { copyTextToClipboard } from '../clipboard'
-import { useI18n } from '../i18n'
+import { tStatus, useI18n } from '../i18n'
 import { DawCheckbox, DawDisclosure } from './daw'
 import type { BootstrapInstallState, FlashStatus, RuntimeDiagnostics, RuntimeLogTail, RuntimeModelStatus, SoulxWorkerStatus, SystemUpdateCheckState } from '../types'
 
@@ -1096,7 +1096,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                   </span>
                   <div className="sys-diag-inline-actions">
                     <span className={`sys-diag-status-chip ${flashStatus?.available ? (flashStatus.readiness === 'ready' ? 'is-ok' : 'is-warn') : 'is-muted'}`}>
-                      {!flashStatus?.available ? t('Offline') : flashStatus.readiness === 'ready' ? t('Ready') : t(flashStatus.readiness || 'Cold')}
+                      {!flashStatus?.available ? t('Offline') : flashStatus.readiness === 'ready' ? t('Ready') : tStatus(flashStatus.readiness || 'Cold', locale)}
                     </span>
                     <button
                       type="button"

@@ -982,7 +982,17 @@ def build_diffsinger_note_sequence(
         raw = str(note.lyric or "").strip()
         lang = _effective_lang(note, track_language, diffsinger_language)
         is_single_han = len(raw) == 1 and ("\u3400" <= raw <= "\u9fff" or "\uf900" <= raw <= "\ufaff")
-        if is_single_han and not note.phonemes:
+        has_locked = any(bool(getattr(ph, "locked", False)) for ph in note.phonemes) if note.phonemes else False
+        is_auto_unlocked = False
+        if is_single_han and note.phonemes and not has_locked:
+            auto_lang = _effective_lang(note, track_language, "")
+            try:
+                automatic = [token.symbol for token in phonemes_for_text(note.lyric, auto_lang)]
+            except PhonemeError:
+                automatic = []
+            current = [ph.symbol for ph in note.phonemes]
+            is_auto_unlocked = bool(automatic and current == automatic)
+        if is_single_han and (not note.phonemes or is_auto_unlocked):
             kind = "yue" if lang in {"yue", "cantonese", "zh-hk", "mixed-yue", "yue-en", "en-yue", "cantonese-english"} else ("zh" if lang not in {"ja", "jp", "japanese", "en", "en-us", "en-gb", "english"} else "")
             if kind and (not run_kind or run_kind == kind):
                 run_kind = kind
