@@ -268,6 +268,9 @@ function RenderPanel(props: Props) {
   const coverPreviewRequestRef = useRef(0)
   const [desktopExportBusy, setDesktopExportBusy] = useState('')
   const [desktopExportResult, setDesktopExportResult] = useState<DesktopExportResult | null>(null)
+  useEffect(() => {
+    setDesktopExportResult(null)
+  }, [props.project.id])
   const [svcTransposeMode, setSvcTransposeMode] = useState<'preserve' | 'auto' | 'manual'>('preserve')
   const [svcPitchShift, setSvcPitchShift] = useState('0')
   const [instrumentalDuration, setInstrumentalDuration] = useState('8')

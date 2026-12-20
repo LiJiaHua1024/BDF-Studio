@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
 
-from bdf_studio.core.platform_utils import exclusive_file_lock
+from bdf_studio.core.platform_utils import exclusive_file_lock, safe_project_id
 from bdf_studio.core.project_store import ProjectStore
 
 
@@ -97,8 +97,11 @@ def _reentrant_file_lock(lock_key: str, lock_path: Path):
 
 def _project_lock_identity(store: ProjectStore, project_id: str) -> tuple[str, Path]:
     root = Path(store.root).resolve()
-    safe_id = "".join(ch for ch in str(project_id) if ch.isalnum() or ch in {"_", "-"}) or "project"
-    lock_path = root / ".locks" / f"{safe_id}.lock"
+    safe_id = safe_project_id(project_id)
+    locks_dir = (root / ".locks").resolve()
+    lock_path = (locks_dir / f"{safe_id}.lock").resolve()
+    if not lock_path.is_relative_to(locks_dir):
+        raise ValueError("Invalid project id")
     return f"project:{root}:{safe_id}", lock_path
 
 

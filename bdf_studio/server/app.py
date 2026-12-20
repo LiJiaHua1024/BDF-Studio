@@ -133,6 +133,7 @@ from bdf_studio.core.instruments import AI_INSTRUMENTS, create_ai_instrument_tra
 from bdf_studio.core.media_library import (
     delete_smart_collection,
     load_smart_collections,
+    media_library_lock,
     projects_using_media,
     upsert_smart_collection,
 )
@@ -207,6 +208,7 @@ from bdf_studio.core.platform_utils import (
     configure_utf8_stdio,
     env_get,
     read_text_shared,
+    safe_project_id,
     sanitize_filename_component,
     sanitize_windows_verbatim_runtime_paths,
 )
@@ -517,7 +519,11 @@ async def serialize_existing_project_mutations(request: Request, call_next):
     project_id = _project_id_for_serialized_mutation(request.method, request.url.path)
     if not project_id:
         return await call_next(request)
-    async with async_project_mutation_lock(store, project_id):
+    try:
+        safe_id = safe_project_id(project_id)
+    except ValueError:
+        return JSONResponse({"detail": "Invalid project id"}, status_code=400)
+    async with async_project_mutation_lock(store, safe_id):
         return await call_next(request)
 
 
@@ -2455,8 +2461,8 @@ def update_handoff_settings(payload: HandoffSettingsRequest) -> dict[str, Any]:
     }:
         target_dir = patch.get("directory")
         if target_dir is None and patch.get("enabled"):
-            existing = handoff_service.configured_directory()
-            target_dir = str(existing) if existing is not None else None
+            existing = handoff_service.settings().get("directory")
+            target_dir = str(existing).strip() if existing else None
         if target_dir:
             try:
                 resolved_target = Path(str(target_dir)).expanduser().resolve(strict=False)
@@ -4973,8 +4979,9 @@ def materialize_independent_vocal_mix(project_id: str, track_id: str, payload: P
     depend on the debounced project save having landed first. The snapshot is used only
     for validation/cache identity; it is not persisted by this endpoint.
     """
-    project = payload or get_project(project_id)
-    if project.id != project_id:
+    stored = get_project(project_id)
+    project = payload or stored
+    if project.id != stored.id:
         raise HTTPException(422, "independent vocal mix project snapshot id does not match the URL")
     try:
         track = project.track(track_id)
@@ -4983,7 +4990,7 @@ def materialize_independent_vocal_mix(project_id: str, track_id: str, payload: P
     if track.type != TrackType.VOCAL:
         raise HTTPException(404, "independent vocal mix is not available")
     try:
-        mix = build_independent_vocal_mix(project, track, render_service.render_root / project_id / "vocal_independent_mixes")
+        mix = build_independent_vocal_mix(project, track, render_service._project_dir(stored.id) / "vocal_independent_mixes")
     except RuntimeError as exc:
         raise HTTPException(422, str(exc)) from exc
     if mix is None:
@@ -5770,6 +5777,12 @@ async def import_diffsinger_archive(
 
 @app.delete("/api/diffsinger/voicebanks/{voicebank_id:path}")
 def delete_diffsinger_voicebank(voicebank_id: str):
+    try:
+        render_service.diffsinger_library.get_voicebank(voicebank_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     render_service.diffsinger_engine.unload()
     try:
         render_service.diffsinger_library.delete_voicebank(voicebank_id)
@@ -5783,6 +5796,14 @@ def delete_diffsinger_voicebank(voicebank_id: str):
 
 @app.delete("/api/diffsinger/vocoders/{vocoder_id:path}")
 def delete_diffsinger_vocoder(vocoder_id: str):
+    try:
+        voc = render_service.diffsinger_library.get_vocoder(vocoder_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if voc.source != "standalone":
+        raise HTTPException(422, "cannot delete a vocoder bundled inside a voicebank; delete the voicebank instead")
     render_service.diffsinger_engine.unload()
     try:
         render_service.diffsinger_library.delete_vocoder(vocoder_id)
@@ -5970,9 +5991,10 @@ def delete_media_file(media_name: str):
     if users:
         raise HTTPException(409, f"media file is used by arrangement clips in {len(users)} project(s); remove those clips before deleting it")
     delete_audio_source_and_orphaned_decode_cache(path, UPLOADS, UPLOADS.parent / "decoded_audio")
-    metadata = load_media_metadata()
-    if metadata.pop(path.name, None) is not None:
-        save_media_metadata(metadata)
+    with media_library_lock(UPLOADS):
+        metadata = load_media_metadata()
+        if metadata.pop(path.name, None) is not None:
+            save_media_metadata(metadata)
     publish_media_library("deleted", entry)
     return {"ok": True, "deleted": entry}
 

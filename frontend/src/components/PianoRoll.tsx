@@ -390,11 +390,13 @@ function lyricLanguageProblem(text: string, language: string): string {
   const value = text.trim()
   if (!value) return ''
   const lower = (language || '').toLowerCase()
-  const punctuation = new Set(Array.from(' \t\r\n，。！？、,.!?'))
+  const punctuation = new Set(Array.from('，。！？、,.!?'))
+  const jaPunctuation = new Set(Array.from("・「」『』〜~'"))
   const cjk = (char: string) => /[\u3400-\u9fff\uf900-\ufaff]/u.test(char)
   const latin = (char: string) => /[A-Za-z']/u.test(char)
   const chars = Array.from(value)
-  const firstInvalid = (allowed: (char: string) => boolean) => chars.find(char => !punctuation.has(char) && char !== '-' && char !== '_' && !allowed(char))
+  const firstInvalid = (allowed: (char: string) => boolean, extraPunct?: Set<string>) =>
+    chars.find(char => !/\s/u.test(char) && !punctuation.has(char) && !(extraPunct && extraPunct.has(char)) && char !== '-' && char !== '_' && !allowed(char))
   if (['zh', 'zh-cn', 'mandarin', 'cmn'].includes(lower)) {
     const invalid = firstInvalid(cjk)
     if (invalid) return tr("Mandarin lyrics contain unsupported character '{char}'", { char: invalid })
@@ -407,7 +409,7 @@ function lyricLanguageProblem(text: string, language: string): string {
     if (invalid) return tr("mixed-language lyrics contain unsupported character '{char}'", { char: invalid })
   } else if (['ja', 'jp', 'japanese'].includes(lower)) {
     const kanaKanjiOrLatin = (char: string) => /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff々ー]/u.test(char) || latin(char)
-    const invalid = firstInvalid(kanaKanjiOrLatin)
+    const invalid = firstInvalid(kanaKanjiOrLatin, jaPunctuation)
     if (invalid) return tr("Japanese lyrics contain unsupported character '{char}'", { char: invalid })
   } else if (['en', 'en-us', 'en-gb', 'english'].includes(lower) && value !== '-' && value !== '_' && !/[A-Za-z]/u.test(value)) {
     return tr("no English words found in '{value}'", { value })
@@ -786,7 +788,7 @@ export default function PianoRoll(props: Props) {
   }, [xForTick, yForPitch, ppq, props.timeline.pxPerBeat, view.rowHeight, scaleFoldActive, foldedPitches])
 
   const hitNote = useCallback((x: number, y: number) => {
-    if (!props.track || y >= laneTop()) return null
+    if (!props.track || x < KEY_WIDTH || y < RULER_HEIGHT || y >= laneTop()) return null
     for (let i = editorNotes.length - 1; i >= 0; i--) {
       const note = editorNotes[i]
       const rect = noteRect(note)
@@ -3611,6 +3613,7 @@ export default function PianoRoll(props: Props) {
     if (props.track.frozen) {
       melismaGestureRef.current = null
       setMelismaDraft(null)
+      props.endTransaction()
       notifyFrozenTrack()
       return
     }

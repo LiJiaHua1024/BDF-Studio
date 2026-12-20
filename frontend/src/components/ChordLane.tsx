@@ -499,7 +499,7 @@ export default function ChordLane(props: Props) {
         const maxDuration = Math.max(1, nextStart - chord.start_ticks)
         chord.duration_ticks = Math.max(1, Math.min(maxDuration, drag.originalDuration + deltaTicks))
       } else if (drag.kind === 'clip-end') {
-        const lastEnd = Math.max(...clip.chords.map(chord => chord.start_ticks + chord.duration_ticks))
+        const lastEnd = Math.max(1, ...clip.chords.map(chord => chord.start_ticks + chord.duration_ticks))
         const nextNeighborStart = chordTrack(project).clips
           .filter(other => other.id !== clip.id && other.start_ticks >= clip.start_ticks)
           .reduce((minStart, other) => Math.min(minStart, other.start_ticks), Infinity)

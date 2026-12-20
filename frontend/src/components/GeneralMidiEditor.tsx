@@ -472,6 +472,12 @@ export default function GeneralMidiEditor(props: Props) {
     }
   }, [clip?.id])
 
+  useEffect(() => {
+    setClipboardError('')
+    setContextMenu(null)
+    setActionsMenuOpen(false)
+  }, [props.project.id, props.track.id, clip?.id])
+
   useEffect(() => () => {
     if (controlDragRef.current || dragRef.current) {
       controlDragRef.current = null

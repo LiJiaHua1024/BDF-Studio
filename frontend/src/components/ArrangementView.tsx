@@ -742,6 +742,12 @@ export default function ArrangementView(props: Props) {
     setVocalRangeDragPreview(null)
     setMarquee(null)
     setWaveformFailures({})
+    setClipProcessing('')
+    setWarpDragPreview(null)
+    setSnapGuideTicks(null)
+    dragRef.current = null
+    loopDragRef.current = null
+    repaintDragRef.current = null
   }, [props.project.id])
 
   function retryWaveform(cacheKey: string) {
@@ -1864,7 +1870,9 @@ export default function ArrangementView(props: Props) {
           ctx.fillRect(sx - 2, rulerTop, 4, rulerBottom - rulerTop)
           ctx.fillRect(ex - 2, rulerTop, 4, rulerBottom - rulerTop)
           ctx.font = '600 9.5px Inter, system-ui, sans-serif'
-          if (ex - sx > 42) ctx.fillText(props.loopEnabled ? t('loop') : t('loop off'), Math.max(LABEL_WIDTH + 5, sx + 6), arrangementScrollTop + 16)
+          const loopLabelStart = Math.max(LABEL_WIDTH + 5, sx + 6)
+          const loopLabelMaxW = ex - loopLabelStart - 4
+          if (loopLabelMaxW > 6) ctx.fillText(props.loopEnabled ? t('loop') : t('loop off'), loopLabelStart, arrangementScrollTop + 16, loopLabelMaxW)
         }
       }
       if (props.repaintRange.end > props.repaintRange.start) {
@@ -1880,7 +1888,9 @@ export default function ArrangementView(props: Props) {
           ctx.strokeRect(sx, bodyTopY, ex - sx, Math.max(0, height - bodyTopY))
           ctx.fillStyle = '#ffd27a'
           ctx.font = '10px Inter'
-          ctx.fillText(t('repaint region'), Math.max(LABEL_WIDTH + 5, sx + 5), bodyTopY + 13)
+          const repaintLabelStart = Math.max(LABEL_WIDTH + 5, sx + 5)
+          const repaintLabelMaxW = ex - repaintLabelStart - 4
+          if (repaintLabelMaxW > 6) ctx.fillText(t('repaint region'), repaintLabelStart, bodyTopY + 13, repaintLabelMaxW)
         }
       }
       ctx.restore()
@@ -3925,9 +3935,12 @@ export default function ArrangementView(props: Props) {
   async function copyVocalClip(menuItem: { trackId: string; vocalClipId?: string | null }) {
     const item = vocalMenuClip(menuItem)
     if (!item) return
+    const targetProjectId = props.project.id
     try {
       if (!(await flushBeforeServerOp())) return
-      const payload = await api.copyVocalClip(props.project.id, item.track.id, item.clip.id)
+      if (projectIdRef.current !== targetProjectId) return
+      const payload = await api.copyVocalClip(targetProjectId, item.track.id, item.clip.id)
+      if (projectIdRef.current !== targetProjectId) return
       vocalWholeClipClipboardRef.current = { sourceTrackId: item.track.id, payload }
       vocalRangeClipboardRef.current = []
       clipClipboardRef.current = []
@@ -3937,7 +3950,7 @@ export default function ArrangementView(props: Props) {
       setClipToolError('')
       setMenu(null)
     } catch (error) {
-      setClipToolError(arrangementErrorDetail(error))
+      if (projectIdRef.current === targetProjectId) setClipToolError(arrangementErrorDetail(error))
     }
   }
 
@@ -4005,14 +4018,16 @@ export default function ArrangementView(props: Props) {
     }
   }
 
-  async function copyVocalSelection(selection: RangeSelectionState) {
+  async function copyVocalSelection(selection: RangeSelectionState, targetProjectId = props.project.id) {
     const vocalTrackIds = vocalRangeTrackIds(selection)
     if (!vocalTrackIds.length) return []
     if (!(await flushBeforeServerOp())) throw new Error(t('Save failed; could not sync latest arrangement edits before server operation'))
+    if (projectIdRef.current !== targetProjectId) return null
     const items: { sourceTrackId: string; notes: Note[]; rangeRelativeStart?: number }[] = []
     for (const trackId of vocalTrackIds) {
-      const result = await api.copyVocalRange(props.project.id, trackId, selection.startTicks, selection.endTicks)
-      const track = props.project.tracks.find(item => item.id === trackId)
+      const result = await api.copyVocalRange(targetProjectId, trackId, selection.startTicks, selection.endTicks)
+      if (projectIdRef.current !== targetProjectId) return null
+      const track = projectRef.current.tracks.find(item => item.id === trackId)
       const overlapStarts = (track?.notes || [])
         .filter(note => note.start_ticks < selection.endTicks && note.start_ticks + note.duration_ticks > selection.startTicks)
         .map(note => Math.max(note.start_ticks, selection.startTicks))
@@ -4022,22 +4037,25 @@ export default function ArrangementView(props: Props) {
     return items
   }
 
-  async function runVocalRangeMutation(selection: RangeSelectionState, operation: 'split' | 'delete' | 'move', deltaTicks = 0) {
+  async function runVocalRangeMutation(selection: RangeSelectionState, operation: 'split' | 'delete' | 'move', deltaTicks = 0, targetProjectId = props.project.id) {
     const vocalTrackIds = vocalRangeTrackIds(selection)
     if (!vocalTrackIds.length) return null
     if (!(await flushBeforeServerOp())) throw new Error(t('Save failed; could not sync latest arrangement edits before server operation'))
+    if (projectIdRef.current !== targetProjectId) return null
     // Copy is a non-mutating validation pass using the same boundary splitter. It
     // catches sustained-vowel/vibrato transition failures before any track is mutated.
     for (const trackId of vocalTrackIds) {
-      await api.copyVocalRange(props.project.id, trackId, selection.startTicks, selection.endTicks)
+      await api.copyVocalRange(targetProjectId, trackId, selection.startTicks, selection.endTicks)
+      if (projectIdRef.current !== targetProjectId) return null
     }
     let serverProject: any = null
     for (const trackId of vocalTrackIds) {
-      const response = await api.vocalRangeOperation(props.project.id, trackId, operation, {
+      const response = await api.vocalRangeOperation(targetProjectId, trackId, operation, {
         start_ticks: selection.startTicks,
         end_ticks: selection.endTicks,
         delta_ticks: deltaTicks,
       })
+      if (projectIdRef.current !== targetProjectId) return null
       serverProject = response.project
     }
     return { serverProject, vocalTrackIds }
@@ -4262,13 +4280,15 @@ export default function ArrangementView(props: Props) {
         if (end > start) midiItems.push({ sourceTrackId: track.id, sourceTrackType: track.type, clip: makeMidiClipPiece(clip, start, end, true), relativeStart: start - selection.startTicks })
       }
     }
-    let vocalItems: { sourceTrackId: string; notes: Note[] }[] = []
+    const targetProjectId = props.project.id
+    let vocalItems: { sourceTrackId: string; notes: Note[] }[] | null = []
     try {
-      vocalItems = await copyVocalSelection(selection)
+      vocalItems = await copyVocalSelection(selection, targetProjectId)
     } catch (error) {
-      setClipToolError(arrangementErrorDetail(error))
+      if (projectIdRef.current === targetProjectId) setClipToolError(arrangementErrorDetail(error))
       return
     }
+    if (vocalItems === null || projectIdRef.current !== targetProjectId) return
     if (!audioItems.length && !midiItems.length && !vocalItems.length) return
     clipClipboardRef.current = audioItems
     midiClipClipboardRef.current = midiItems
@@ -4315,7 +4335,8 @@ export default function ArrangementView(props: Props) {
       if (!(await flushBeforeServerOp())) return
       if (projectIdRef.current !== targetProjectId) return
       const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
-      const vocalMutation = await runVocalRangeMutation(selection, operation)
+      const vocalMutation = await runVocalRangeMutation(selection, operation, 0, targetProjectId)
+      if (projectIdRef.current !== targetProjectId) return
       if (!commitAsyncServerMutation(targetProjectId, undoBase, project => {
         if (vocalMutation) mergeVocalRangeMutation(project, vocalMutation.serverProject, vocalMutation.vocalTrackIds)
         mutateAudioMidiRangeLocal(project, selection, operation)
@@ -4576,7 +4597,7 @@ export default function ArrangementView(props: Props) {
           }
           if (project.chord_track?.clips?.length) {
             project.chord_track.clips = project.chord_track.clips.flatMap(cc => {
-              const loops = Math.max(1, cc.loop_count || 1)
+              const loops = Math.max(0, cc.loop_count || 0) + 1
               const cStart = cc.start_ticks
               const cEnd = cStart + cc.duration_ticks * loops
               if (cEnd <= interval.start) return [cc]
@@ -4585,18 +4606,30 @@ export default function ArrangementView(props: Props) {
               const nextStart = cStart >= interval.start ? interval.start : cStart
               const nextEnd = cEnd >= interval.end ? cEnd - ripple : interval.start
               if (nextEnd <= nextStart) return []
-              const nextChords = (cc.chords || []).flatMap(ev => {
-                const absStart = cStart + ev.start_ticks
-                const absEnd = absStart + ev.duration_ticks
-                if (absEnd <= interval.start) return [{ ...ev, start_ticks: absStart - nextStart }]
-                if (absStart >= interval.end) return [{ ...ev, start_ticks: Math.max(0, absStart - ripple - nextStart) }]
-                if (absStart >= interval.start && absEnd <= interval.end) return []
-                const evStart = absStart >= interval.start ? interval.start : absStart
-                const evEnd = absEnd >= interval.end ? absEnd - ripple : interval.start
-                if (evEnd <= evStart) return []
-                return [{ ...ev, start_ticks: Math.max(0, evStart - nextStart), duration_ticks: Math.max(1, evEnd - evStart) }]
-              })
-              return [{ ...cc, start_ticks: nextStart, duration_ticks: Math.max(1, nextEnd - nextStart), loop_count: 1, chords: nextChords }]
+              const nextChords = []
+              for (let r = 0; r < loops; r += 1) {
+                for (const ev of cc.chords || []) {
+                  const absStart = cStart + r * cc.duration_ticks + ev.start_ticks
+                  const absEnd = absStart + ev.duration_ticks
+                  const id = r === 0 ? ev.id : `chord_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
+                  if (absEnd <= interval.start) {
+                    nextChords.push({ ...ev, id, start_ticks: absStart - nextStart })
+                  } else if (absStart >= interval.end) {
+                    nextChords.push({ ...ev, id, start_ticks: Math.max(0, absStart - ripple - nextStart) })
+                  } else if (absStart >= interval.start && absEnd <= interval.end) {
+                    continue
+                  } else {
+                    const evStart = absStart >= interval.start ? interval.start : absStart
+                    const evEnd = absEnd >= interval.end ? absEnd - ripple : interval.start
+                    if (evEnd > evStart) {
+                      nextChords.push({ ...ev, id, start_ticks: Math.max(0, evStart - nextStart), duration_ticks: Math.max(1, evEnd - evStart) })
+                    }
+                  }
+                }
+              }
+              if (!nextChords.length) return []
+              nextChords.sort((a, b) => a.start_ticks - b.start_ticks)
+              return [{ ...cc, start_ticks: nextStart, duration_ticks: Math.max(1, nextEnd - nextStart), loop_count: 0, chords: nextChords }]
             }).sort((a, b) => a.start_ticks - b.start_ticks)
           }
         }
@@ -4743,18 +4776,22 @@ export default function ArrangementView(props: Props) {
   async function handoffClipToDaw(menuItem: { trackId: string; clipId?: string | null; vocalClipId?: string | null; midiClipId?: string | null }, kind: 'audio' | 'vocal' | 'midi') {
     const clipId = kind === 'vocal' ? menuItem.vocalClipId : kind === 'midi' ? menuItem.midiClipId : menuItem.clipId
     if (!clipId) return
+    const targetProjectId = props.project.id
     setClipToolError('')
     setClipToolNotice('')
     setClipProcessing(`handoff-${kind}`)
     try {
-      const result = await api.prepareHandoffClip(props.project.id, menuItem.trackId, kind, clipId)
+      const result = await api.prepareHandoffClip(targetProjectId, menuItem.trackId, kind, clipId)
+      if (projectIdRef.current !== targetProjectId) return
       setClipToolNotice(t('Handoff clip written atomically: {name}', { name: result.files.find(file => file.role === 'primary')?.file_name || result.primary_path.split('/').pop() || result.primary_path }))
       setMenu(null)
     } catch (error: any) {
-      const raw = error?.message || String(error)
-      setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+      if (projectIdRef.current === targetProjectId) {
+        const raw = error?.message || String(error)
+        setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+      }
     } finally {
-      setClipProcessing('')
+      if (projectIdRef.current === targetProjectId) setClipProcessing('')
     }
   }
 
@@ -4791,7 +4828,7 @@ export default function ArrangementView(props: Props) {
         setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
       }
     } finally {
-      setClipProcessing('')
+      if (projectIdRef.current === targetProjectId) setClipProcessing('')
     }
   }
 
@@ -4824,7 +4861,7 @@ export default function ArrangementView(props: Props) {
         setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
       }
     } finally {
-      setClipProcessing('')
+      if (projectIdRef.current === targetProjectId) setClipProcessing('')
     }
   }
 
@@ -4852,8 +4889,10 @@ export default function ArrangementView(props: Props) {
         setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
       }
     } finally {
-      setClipProcessing('')
-      setWarpDragPreview(null)
+      if (projectIdRef.current === targetProjectId) {
+        setClipProcessing('')
+        setWarpDragPreview(null)
+      }
     }
   }
 
@@ -5338,17 +5377,21 @@ export default function ArrangementView(props: Props) {
   }
 
   async function extractStemFromClip(targetItem: { trackId: string; clipId: string }, clip: AudioClip) {
+    const targetProjectId = props.project.id
     setClipToolError('')
     setClipToolNotice('')
     setClipProcessing('extract_stem')
     try {
-      const job = await api.extractStem(props.project.id, clip.path, clipExtractTrack, undefined, targetItem.clipId)
+      const job = await api.extractStem(targetProjectId, clip.path, clipExtractTrack, undefined, targetItem.clipId)
+      if (projectIdRef.current !== targetProjectId) return
       setClipToolNotice(t('Queued {stem} stem extraction ({status}); output will appear as an aligned audio lane', { stem: t(clipExtractTrack.replace('_', ' ')), status: tStatus(job.status, locale) }))
     } catch (error: any) {
-      const raw = error?.message || String(error)
-      setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+      if (projectIdRef.current === targetProjectId) {
+        const raw = error?.message || String(error)
+        setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+      }
     } finally {
-      setClipProcessing('')
+      if (projectIdRef.current === targetProjectId) setClipProcessing('')
     }
   }
 
@@ -5399,7 +5442,7 @@ export default function ArrangementView(props: Props) {
         setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
       }
     } finally {
-      setClipProcessing('')
+      if (projectIdRef.current === targetProjectId) setClipProcessing('')
     }
   }
 
@@ -5806,7 +5849,7 @@ export default function ArrangementView(props: Props) {
     } catch (error) {
       if (projectIdRef.current === targetProjectId) setClipToolError(arrangementErrorDetail(error))
     } finally {
-      setClipProcessing('')
+      if (projectIdRef.current === targetProjectId) setClipProcessing('')
     }
     return true
   }

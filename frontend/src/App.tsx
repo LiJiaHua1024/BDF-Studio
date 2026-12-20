@@ -1722,7 +1722,7 @@ export default function App() {
         const active = projectRef.current?.id === next.id ? projectRef.current : next
         const seqAtExec = localDirtySeqRef.current
         const preMergeLocal = clone(active)
-        let remoteMerged = false
+        let needsPostSaveMerge = false
         let toSave = clone(active)
         if (!options?.forceOverwrite && serverUpdatedAtRef.current > 0) {
           const serverLatest = await api.getProject(toSave.id)
@@ -1736,10 +1736,11 @@ export default function App() {
               throw new Error(tr('Another window saved conflicting changes. Choose whether to keep your edits or reload the newer version.'))
             }
             recordServerSnapshot(serverLatest)
-            remoteMerged = true
+            needsPostSaveMerge = true
             toSave = merged
             if (isSameActiveProject() && localDirtySeqRef.current === seqAtExec) {
               setProjectRef(clone(merged))
+              needsPostSaveMerge = false
             }
           }
         }
@@ -1762,7 +1763,7 @@ export default function App() {
         if (activeAfterSave?.id === savedProject.id) {
           let syncSource = activeAfterSave
           let mergedRemoteDuringSave = false
-          if (remoteMerged && localDirtySeqRef.current !== seqAtExec) {
+          if (needsPostSaveMerge && localDirtySeqRef.current !== seqAtExec) {
             const postMerge = mergeCrossWindowProjects(preMergeLocal, activeAfterSave, toSave)
             if (postMerge.conflicts.length > 0) {
               const conflict = { projectId: savedProject.id, incoming: savedProject, conflicts: postMerge.conflicts }
@@ -2213,6 +2214,8 @@ export default function App() {
                 markCleanServerSnapshot(next)
                 applyLoopFromProject(next)
                 setSelectedTrackId(next.tracks[0]?.id)
+                setSourceAudio('')
+                setSourceClipId(undefined)
                 lastDirectEdit.current = { key: '', time: 0 }
                 setPast([]); setFuture([]); setPlayheadTicks(0); setClipEditorAnchorTicks(0)
               } catch (err: any) {
@@ -4188,17 +4191,21 @@ export default function App() {
       return
     }
     const now = ctx.currentTime
-    oldSources.forEach((source, index) => {
-      const gain = oldGains[index]
+    const fadedGains = new Set<GainNode>()
+    for (const gain of oldGains) {
+      if (!gain || fadedGains.has(gain)) continue
+      fadedGains.add(gain)
       try {
-        if (gain) {
-          const current = Math.max(0.0001, gain.gain.value || 1)
-          const curve = new Float32Array(17)
-          for (let step = 0; step < curve.length; step++) curve[step] = current * Math.cos((step / (curve.length - 1)) * Math.PI / 2)
-          gain.gain.cancelScheduledValues(now)
-          gain.gain.setValueAtTime(current, now)
-          gain.gain.setValueCurveAtTime(curve, now, fadeSeconds)
-        }
+        const current = Math.max(0.0001, gain.gain.value || 1)
+        const curve = new Float32Array(17)
+        for (let step = 0; step < curve.length; step++) curve[step] = current * Math.cos((step / (curve.length - 1)) * Math.PI / 2)
+        gain.gain.cancelScheduledValues(now)
+        gain.gain.setValueAtTime(current, now)
+        gain.gain.setValueCurveAtTime(curve, now, fadeSeconds)
+      } catch {}
+    }
+    oldSources.forEach(source => {
+      try {
         source.stop(now + fadeSeconds + 0.03)
       } catch {}
     })
@@ -4693,6 +4700,21 @@ export default function App() {
     }
     for (const track of audible) {
       if (track.type !== 'midi') continue
+      let midiTransitionGain: GainNode | null = null
+      const ensureMidiTransitionGain = () => {
+        if (midiTransitionGain) return midiTransitionGain
+        const tg = ctx.createGain()
+        tg.gain.value = 1
+        if (transitionFadeInSeconds > 0) {
+          const curve = new Float32Array(17)
+          for (let step = 0; step < curve.length; step++) curve[step] = Math.max(0.0001, Math.sin((step / (curve.length - 1)) * Math.PI / 2))
+          tg.gain.setValueCurveAtTime(curve, baseClock, transitionFadeInSeconds)
+        }
+        tg.connect(inputForTrack(track))
+        nextTransitionGains.push(tg)
+        midiTransitionGain = tg
+        return tg
+      }
       for (const clip of [...(track.midi_clips || [])].sort((a, b) => a.start_ticks - b.start_ticks)) {
         if (clip.disabled) continue
         for (const note of clip.notes || []) {
@@ -4771,7 +4793,7 @@ export default function App() {
           clipGain.gain.setValueCurveAtTime(curve, start, Math.max(0.001, stop - start))
           osc.connect(noteGain)
           harmonic.connect(harmonicGain).connect(noteGain)
-          noteGain.connect(clipGain).connect(inputForTrack(track))
+          noteGain.connect(clipGain).connect(ensureMidiTransitionGain())
           osc.start(start)
           harmonic.start(start)
           osc.stop(stop)
@@ -4794,7 +4816,15 @@ export default function App() {
       filter.type = 'lowpass'
       filter.frequency.value = 1800
       filter.Q.value = 0.7
-      filter.connect(inputForTrack(track))
+      const guideTransitionGain = ctx.createGain()
+      guideTransitionGain.gain.value = 1
+      if (transitionFadeInSeconds > 0) {
+        const curve = new Float32Array(17)
+        for (let step = 0; step < curve.length; step++) curve[step] = Math.max(0.0001, Math.sin((step / (curve.length - 1)) * Math.PI / 2))
+        guideTransitionGain.gain.setValueCurveAtTime(curve, baseClock, transitionFadeInSeconds)
+      }
+      filter.connect(guideTransitionGain).connect(inputForTrack(track))
+      nextTransitionGains.push(guideTransitionGain)
       let bucketStart = Number.NEGATIVE_INFINITY
       let bucketCount = 0
       for (const note of activeVocalGuideNotes(track)) {
@@ -4984,6 +5014,7 @@ export default function App() {
     if (snapshot === playbackSnapshotRef.current) return
     playbackSnapshotRef.current = snapshot
     if (playbackRebuildTimer.current) window.clearTimeout(playbackRebuildTimer.current)
+    let rebuildDeferCount = 0
     const attemptRebuild = () => {
       playbackRebuildTimer.current = null
       void (async () => {
@@ -4993,9 +5024,14 @@ export default function App() {
         const activeLoop = loopEnabledRef.current ? loopRangeRef.current : null
         const currentTimingProject = playback.current.timingProject || current
         let boundaryClock: number | null = null
+        let boundaryDeferWindow = 0.55
         if (ctx && activeLoop) {
           const epochStartSeconds = ticksToSeconds(currentTimingProject, playback.current.startTicks)
-          boundaryClock = playback.current.startContextTime + ticksToSeconds(currentTimingProject, activeLoop.end) - epochStartSeconds
+          const loopStartSeconds = ticksToSeconds(currentTimingProject, activeLoop.start)
+          const loopEndSeconds = ticksToSeconds(currentTimingProject, activeLoop.end)
+          const loopSeconds = Math.max(0.05, loopEndSeconds - loopStartSeconds)
+          boundaryDeferWindow = Math.min(0.55, loopSeconds * 0.4)
+          boundaryClock = playback.current.startContextTime + loopEndSeconds - epochStartSeconds
         }
         const timeUntilBoundary = ctx && boundaryClock !== null ? boundaryClock - ctx.currentTime : Number.POSITIVE_INFINITY
         if (
@@ -5003,8 +5039,9 @@ export default function App() {
           || loopRestarting.current
           || (playback.current.pendingSeekTicks !== null && playback.current.pendingSeekTicks !== undefined)
           || playback.current.starting
-          || (timeUntilBoundary > 0 && timeUntilBoundary < 0.55)
+          || (rebuildDeferCount < 6 && timeUntilBoundary > 0 && timeUntilBoundary < boundaryDeferWindow)
         ) {
+          rebuildDeferCount += 1
           playbackRebuildTimer.current = window.setTimeout(attemptRebuild, 80)
           return
         }

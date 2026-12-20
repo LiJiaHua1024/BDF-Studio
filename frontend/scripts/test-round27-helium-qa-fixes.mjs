@@ -99,8 +99,9 @@ test('W27-D4-01..06: shared eventStream singleton, TransportBar latency ref, Fla
   assert.match(stream, /export function subscribeServerEvent/)
   assert.match(stream, /export function subscribeServerEvents/)
   assert.match(stream, /whenAuthSessionReady\(\)\.then\(/)
-  assert.match(stream, /window\.addEventListener\('beforeunload', onUnload\)/)
-  assert.match(stream, /window\.addEventListener\('pagehide', onUnload\)/)
+  assert.match(stream, /window\.addEventListener\('pagehide', onPageHide\)/)
+  assert.match(stream, /window\.addEventListener\('pageshow', onPageShow\)/)
+  assert.match(stream, /EventSource\.CLOSED/)
 
   for (const rel of [
     'App.tsx',

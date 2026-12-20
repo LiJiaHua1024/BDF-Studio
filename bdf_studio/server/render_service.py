@@ -3598,7 +3598,7 @@ class RenderService:
         project = self.store.get(project_id)
         start_ticks = project.seconds_to_ticks(float(start_s))
         end_ticks = project.seconds_to_ticks(float(end_s))
-        token = hashlib.sha256(f"analyze:{project_id}:{time.time_ns()}".encode()).hexdigest()[:16]
+        token = hashlib.sha256(f"analyze:{project_id}:{time.time_ns()}:{uuid.uuid4().hex}".encode()).hexdigest()[:16]
         mixture = self._project_dir(project_id) / "music_enhance_inputs" / f"probe-{token}.wav"
         try:
             render_master_range_input(project, mixture, start_ticks, end_ticks)
@@ -3632,7 +3632,7 @@ class RenderService:
         project = self.store.get(project_id)
         start_ticks = project.seconds_to_ticks(float(start_s))
         end_ticks = project.seconds_to_ticks(float(end_s))
-        token = hashlib.sha256(f"{project_id}:{time.time_ns()}".encode()).hexdigest()[:16]
+        token = hashlib.sha256(f"{project_id}:{time.time_ns()}:{uuid.uuid4().hex}".encode()).hexdigest()[:16]
         mixture = self._project_dir(project_id) / "music_enhance_inputs" / f"{token}.wav"
         try:
             render_master_range_input(project, mixture, start_ticks, end_ticks)

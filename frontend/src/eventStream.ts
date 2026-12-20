@@ -41,20 +41,26 @@ function closeSharedSource() {
 function bindPageLifecycle() {
   if (lifecycleBound || typeof window === 'undefined') return
   lifecycleBound = true
-  const onUnload = () => {
+  const onPageHide = () => {
     closeSharedSource()
   }
-  window.addEventListener('beforeunload', onUnload)
-  window.addEventListener('pagehide', onUnload)
+  const onPageShow = () => {
+    if (refCount > 0) ensureSharedSource()
+  }
+  window.addEventListener('pagehide', onPageHide)
+  window.addEventListener('pageshow', onPageShow)
 }
 
 function ensureSharedSource() {
   bindPageLifecycle()
-  if (sharedSource) {
+  if (sharedSource && sharedSource.readyState !== EventSource.CLOSED) {
     for (const type of listenersByEvent.keys()) {
       attachEventType(sharedSource, type)
     }
     return
+  }
+  if (sharedSource && sharedSource.readyState === EventSource.CLOSED) {
+    closeSharedSource()
   }
   if (opening) return
   opening = true
@@ -84,9 +90,12 @@ export function subscribeServerEvent(eventType: string, listener: EventListenerF
   }
   set.add(listener)
   refCount += 1
-  if (sharedSource) {
+  if (sharedSource && sharedSource.readyState !== EventSource.CLOSED) {
     attachEventType(sharedSource, eventType)
   } else {
+    if (sharedSource && sharedSource.readyState === EventSource.CLOSED) {
+      closeSharedSource()
+    }
     ensureSharedSource()
   }
   let unsubscribed = false

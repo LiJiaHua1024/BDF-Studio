@@ -1447,6 +1447,7 @@ export default function TransportBar(props: Props) {
                 commitBpmDraft()
               }}
               onKeyDown={event => {
+                if (isImeComposing(event)) return
                 if (event.key === 'Escape') {
                   event.preventDefault()
                   event.stopPropagation()

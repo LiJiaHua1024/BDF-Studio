@@ -34,7 +34,7 @@ test('App saveProjectNow stamps monotonic updated_at and skips stale metadata no
   )
   assert.match(
     app,
-    /if \(remoteMerged && localDirtySeqRef\.current !== seqAtExec\) \{\s*const postMerge = mergeCrossWindowProjects\(preMergeLocal, activeAfterSave, toSave\)/,
+    /if \(needsPostSaveMerge && localDirtySeqRef\.current !== seqAtExec\) \{\s*const postMerge = mergeCrossWindowProjects\(preMergeLocal, activeAfterSave, toSave\)/,
   )
   assert.match(
     app,

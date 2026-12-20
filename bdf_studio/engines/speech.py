@@ -1,5 +1,6 @@
 """Real local Piper neural speech synthesis adapter."""
 
+import math
 import subprocess
 import sys
 import time
@@ -21,7 +22,11 @@ from bdf_studio.engines.processes import (
 def apply_true_peak_ceiling(path: Path, ceiling_dbtp: float = -1.0) -> None:
     """Apply broadband gain only when PCM speech exceeds the true-peak ceiling."""
     audio, sample_rate = read_audio(path)
+    if audio.size and not np.isfinite(audio).all():
+        raise RuntimeError("Piper speech audio contains non-finite samples")
     measured = true_peak_db(audio, sample_rate)
+    if not math.isfinite(measured):
+        raise RuntimeError("Piper speech true-peak measurement is non-finite")
     if measured <= ceiling_dbtp:
         return
     gain = 10.0 ** ((ceiling_dbtp - measured) / 20.0)
@@ -122,6 +127,8 @@ class PiperSpeechEngine:
                     raise RuntimeError(f"Piper produced no audio for speaker turn {index + 1}")
                 samples = np.concatenate(arrays)
                 sample_rate = int(chunks[0].sample_rate)
+                if not np.isfinite(samples).all():
+                    raise RuntimeError(f"Piper synthesized non-finite audio for speaker turn {index + 1}")
                 if not np.max(np.abs(samples)) > 1e-4:
                     raise RuntimeError(f"Piper produced silent audio for speaker turn {index + 1}")
                 temporary = output_path.with_name(f".{output_path.stem}.segment{index}-{time.time_ns()}.wav")
@@ -189,6 +196,8 @@ class PiperSpeechEngine:
             raise RuntimeError("Piper produced no audio for this speech row")
         samples = np.concatenate(arrays)
         sample_rate = int(chunks[0].sample_rate)
+        if not np.isfinite(samples).all():
+            raise RuntimeError("Piper synthesized non-finite audio for this speech row")
         if not np.max(np.abs(samples)) > 1e-4:
             raise RuntimeError("Piper produced silent audio for this speech row")
         return samples, sample_rate
