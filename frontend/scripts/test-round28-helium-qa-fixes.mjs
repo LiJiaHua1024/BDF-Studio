@@ -81,7 +81,7 @@ test('W28-D4-01..05: DraftNumberInput dirtyRef, MusicEnhancer abRequestRef, Tran
   assert.match(tb, /onKeyDown=\{event => \{\s*if \(isImeComposing\(event\)\) return\s*if \(event\.key === 'Escape'\)/)
 
   const sub = read('components/SubWindowApp.tsx')
-  assert.match(sub, /await loadProjectById\(targetProjectId, \{ preferExplicit: true \}\)\s*\n\s*\} catch \(err: any\) \{\s*setError\(err\?\.message \|\| String\(err\)\)/)
+  assert.match(sub, /await loadProjectById\(targetProjectId, \{ preferExplicit: true \}\)\s*\n\s*\} catch \(err: any\) \{\s*if \(projectSwitchSeqRef\.current === switchSeq\) setError\(err\?\.message \|\| String\(err\)\)/)
 
   assert.match(read('components/HandoffPanel.tsx'), /setArtifact\(null\)\s*\n\s*\}, \[props\.project\.id\]\)/)
   assert.match(read('components/RenderPanel.tsx'), /setDesktopExportResult\(null\)\s*\n\s*\}, \[props\.project\.id\]\)/)

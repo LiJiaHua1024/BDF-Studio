@@ -24,8 +24,18 @@ interface ClipOption {
 
 function errorText(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error)
-  const detail = raw.match(/"detail":"((?:\\.|[^"])*)"/)?.[1]
-  if (detail) return detail.replace(/\\"/g, '"')
+  const jsonStart = raw.indexOf('{')
+  if (jsonStart >= 0) {
+    try {
+      const parsed = JSON.parse(raw.slice(jsonStart))
+      if (typeof parsed?.detail === 'string' && parsed.detail) return parsed.detail
+    } catch {
+      const detail = raw.match(/"detail"\s*:\s*"((?:\\.|[^"\\])*)"/)?.[1]
+      if (detail) {
+        try { return JSON.parse(`"${detail}"`) } catch { return detail.replace(/\\"/g, '"') }
+      }
+    }
+  }
   return raw.replace(/^\d+:\s*/, '')
 }
 
@@ -75,11 +85,12 @@ function HandoffPanel(props: Props) {
   const [clipChoice, setClipChoice] = useState('')
 
   const refresh = useCallback(async () => {
+    const targetProjectId = activeProjectIdRef.current
     try {
       const next = await api.handoffStatus()
       setStatus(next)
     } catch (err) {
-      setError(errorText(err))
+      if (activeProjectIdRef.current === targetProjectId) setError(errorText(err))
     }
   }, [])
 
@@ -162,8 +173,8 @@ function HandoffPanel(props: Props) {
           settingsPendingRef.current = Math.max(0, settingsPendingRef.current - 1)
           if (settingsPendingRef.current === 0) {
             setOptimisticSettings(null)
-            if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
-              setBusy('')
+            if (activeProjectIdRef.current === targetProjectId) {
+              setBusy(current => (actionSeqRef.current === seq || current === 'settings' || current === 'directory' ? '' : current))
             }
           }
         }
@@ -349,7 +360,7 @@ function HandoffPanel(props: Props) {
         <input data-testid="handoff-directory-input" type="text" value={directoryDraft} placeholder={t('/absolute/path/to/DAW handoff')} onChange={event => setDirectoryDraft(event.target.value)} onBlur={() => { if (directoryDraft.trim() && directoryDraft.trim() !== settings?.directory) void applyDirectory(directoryDraft, { lockControls: false }) }} />
       </label>
       <div className="handoff-button-row">
-        <button type="button" data-testid="handoff-browse-button" disabled={!desktopNative || busy === 'browse'} title={desktopNative ? t('Choose the handoff folder with the native folder dialog') : t('Native folder browsing requires desktop mode; enter the absolute path manually in a browser')} onClick={() => void browseForDirectory()}>{busy === 'browse' ? t('Choosing…') : t('Browse…')}</button>
+        <button type="button" data-testid="handoff-browse-button" disabled={!desktopNative || Boolean(busy)} title={desktopNative ? t('Choose the handoff folder with the native folder dialog') : t('Native folder browsing requires desktop mode; enter the absolute path manually in a browser')} onClick={() => void browseForDirectory()}>{busy === 'browse' ? t('Choosing…') : t('Browse…')}</button>
         <button type="button" disabled={busy === 'settings' || busy === 'directory' || !directoryDraft.trim()} onClick={() => void applyDirectory()}>{t('Use folder')}</button>
         {settings?.directory && desktopNative && <button type="button" title={settings.directory} onClick={() => void revealPathTruthfully(settings.directory)}><FolderOpen size={12} aria-hidden="true" /> {t('Reveal')}</button>}
       </div>
@@ -392,7 +403,7 @@ function HandoffPanel(props: Props) {
       </div>
 
       <div className="handoff-button-row">
-        <button type="button" data-testid="handoff-scan-button" disabled={!handoffReady || busy === 'scan'} onClick={() => void scanNow()}><RefreshCw size={12} aria-hidden="true" /> {busy === 'scan' ? t('Scanning…') : t('Scan hotfolder now')}</button>
+        <button type="button" data-testid="handoff-scan-button" disabled={!handoffReady || Boolean(busy)} onClick={() => void scanNow()}><RefreshCw size={12} aria-hidden="true" /> {busy === 'scan' ? t('Scanning…') : t('Scan hotfolder now')}</button>
       </div>
 
       <div className="handoff-status" data-testid="handoff-status" aria-live="polite">

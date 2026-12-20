@@ -100,6 +100,9 @@ export default function FlashScorePanel(props: Props) {
   const availableFramesRef = useRef(0)
   const pausedRef = useRef(false)
   const pollInFlightRef = useRef(false)
+  const pollSeqRef = useRef(0)
+  const activePollTokenRef = useRef(0)
+  const abcDownloadSeqRef = useRef(0)
   const livePreviewRef = useRef(livePreviewAudio)
   livePreviewRef.current = livePreviewAudio
   const activeProjectIdRef = useRef(props.project.id)
@@ -203,12 +206,16 @@ export default function FlashScorePanel(props: Props) {
   useEffect(() => () => stopAudioStream(), [stopAudioStream])
 
   const refreshStatus = useCallback(async () => {
+    const targetProjectId = activeProjectIdRef.current
+    const targetEpoch = sessionEpochRef.current
     setStatusLoading(true)
     try {
       const next = await api.flashStatus()
       setStatus(next)
     } catch (error) {
-      setSessionError(responseErrorMessage(error))
+      if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === targetEpoch) {
+        setSessionError(responseErrorMessage(error))
+      }
     } finally {
       setStatusLoading(false)
     }
@@ -272,6 +279,7 @@ export default function FlashScorePanel(props: Props) {
     seenSeqRef.current = 0
     fetchedFramesRef.current = 0
     availableFramesRef.current = 0
+    activePollTokenRef.current = 0
     pollInFlightRef.current = false
     setAbcDirty(false)
     setLyricsDirty(false)
@@ -288,6 +296,7 @@ export default function FlashScorePanel(props: Props) {
     setSessionError('')
     setImportedSummary('')
     sessionEpochRef.current += 1
+    abcDownloadSeqRef.current += 1
     submittingSeqRef.current += 1
     retakingSeqRef.current += 1
     importingSeqRef.current += 1
@@ -305,6 +314,7 @@ export default function FlashScorePanel(props: Props) {
 
   const downloadAbc = useCallback(async () => {
     const projectId = props.project.id
+    const downloadSeq = ++abcDownloadSeqRef.current
     const currentKey = `${projectId}|${selectedTrackId}|${includeChords}|${includeIns}`
     setAbcError('')
     try {
@@ -312,7 +322,7 @@ export default function FlashScorePanel(props: Props) {
       if (!abcDirtyRef.current && (!content.trim() || abcSyncedKeyRef.current !== currentKey)) {
         if (props.onFlushSave) {
           const ok = await props.onFlushSave()
-          if (activeProjectIdRef.current !== projectId) return
+          if (activeProjectIdRef.current !== projectId || abcDownloadSeqRef.current !== downloadSeq) return
           if (!ok) {
             setAbcError(t('Please save the project before exporting.'))
             return
@@ -323,7 +333,7 @@ export default function FlashScorePanel(props: Props) {
           include_chords: includeChords,
           include_ins: includeIns,
         })
-        if (activeProjectIdRef.current !== projectId) return
+        if (activeProjectIdRef.current !== projectId || abcDownloadSeqRef.current !== downloadSeq) return
         content = exported.abc || ''
       }
       if (!content.trim()) {
@@ -341,7 +351,7 @@ export default function FlashScorePanel(props: Props) {
       document.body.removeChild(link)
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (error) {
-      if (activeProjectIdRef.current === projectId) {
+      if (activeProjectIdRef.current === projectId && abcDownloadSeqRef.current === downloadSeq) {
         setAbcError(responseErrorMessage(error))
       }
     }
@@ -357,6 +367,8 @@ export default function FlashScorePanel(props: Props) {
     const isStale = () => cancelled || !openRef.current || activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== targetEpoch
     const poll = async () => {
       if (isStale() || pollInFlightRef.current) return
+      const pollToken = ++pollSeqRef.current
+      activePollTokenRef.current = pollToken
       pollInFlightRef.current = true
       try {
         const page = await api.flashSessionEvents(sessionId, seenSeqRef.current)
@@ -392,7 +404,10 @@ export default function FlashScorePanel(props: Props) {
       } catch (error) {
         if (!isStale()) setSessionError(responseErrorMessage(error))
       } finally {
-        pollInFlightRef.current = false
+        if (activePollTokenRef.current === pollToken) {
+          activePollTokenRef.current = 0
+          pollInFlightRef.current = false
+        }
       }
     }
     void poll()
@@ -404,31 +419,40 @@ export default function FlashScorePanel(props: Props) {
   }, [props.open, props.project.id, sessionId, sessionStatus, sessionPollNonce, pauseAudioStream, schedulePcmBuffer, t])
 
   const handleWake = async () => {
+    const targetProjectId = props.project.id
+    const targetEpoch = sessionEpochRef.current
     setWaking(true)
     setSessionError('')
     try {
       const next = await api.flashWake()
       setStatus(next)
     } catch (error) {
-      setSessionError(responseErrorMessage(error))
+      if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === targetEpoch) {
+        setSessionError(responseErrorMessage(error))
+      }
     } finally {
       setWaking(false)
     }
   }
 
   const handleReleaseVram = async () => {
+    const targetProjectId = props.project.id
+    const targetEpoch = sessionEpochRef.current
     setReleasingVram(true)
     setSessionError('')
     try {
       const res = await api.flashShutdown()
       if (res.status) setStatus(res.status)
+      if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== targetEpoch) return
       if (res.released) {
         setImportedSummary(t('Released ACE Music Flash GPU memory so ACE-Step / SoulX can run cleanly.'))
       } else if (res.message) {
         setSessionError(res.message)
       }
     } catch (error) {
-      setSessionError(responseErrorMessage(error))
+      if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === targetEpoch) {
+        setSessionError(responseErrorMessage(error))
+      }
     } finally {
       setReleasingVram(false)
     }

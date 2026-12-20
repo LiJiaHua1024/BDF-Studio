@@ -2973,7 +2973,7 @@ export default function App() {
     if (!targetId) return
     const targetTitle = targetId === current?.id ? current.title : (projectList.find(item => item.id === targetId)?.title || targetId)
     if (!(await dawConfirm(tr('Delete project “{title}”? This cannot be undone.', { title: targetTitle }), { danger: true }))) return
-    const deletingActive = targetId === current?.id
+    const deletingActive = targetId === projectRef.current?.id
     const transitionSeq = deletingActive ? ++projectTransitionSeqRef.current : projectTransitionSeqRef.current
     let epoch = activeProjectEpochRef.current
     try {
@@ -4623,7 +4623,11 @@ export default function App() {
       const prerollSeconds = Math.max(0, Number(item.prerollSeconds || 0))
       const prerollClipped = Math.max(0, prerollSeconds - rawStartSeconds)
       const sourceStartSeconds = Math.max(0, rawStartSeconds - prerollSeconds)
-      const sourceOffsetSeconds = secondsBetweenTicks(targetProject, item.sourceStartTicks - item.sourceOffsetTicks, item.sourceStartTicks) + prerollClipped
+      const sourceOffsetSeconds = (
+        item.track.id === 'bdf-studio-video-track'
+          ? ticksToSeconds(targetProject, item.sourceOffsetTicks)
+          : secondsBetweenTicks(targetProject, item.sourceStartTicks - item.sourceOffsetTicks, item.sourceStartTicks)
+      ) + prerollClipped
       const clipDurationSeconds = item.sourceDurationTicks
         ? tickDurationSeconds(targetProject, item.sourceStartTicks, item.sourceDurationTicks)
         : Math.max(0, item.buffer.duration - sourceOffsetSeconds)
@@ -5078,6 +5082,8 @@ export default function App() {
         const ok = await rebuildPromise
         if (!ok && playback.current.generation === rebuildGen && !playback.current.starting) {
           stopPlaybackAudio()
+          setPlaying(false)
+          cancelAnimationFrame(playback.current.raf)
         }
       })()
     }
@@ -5293,6 +5299,8 @@ export default function App() {
               .then(ok => {
                 if (!ok && playback.current.generation === resumeGen && !playback.current.starting) {
                   stopPlaybackAudio()
+                  setPlaying(false)
+                  cancelAnimationFrame(playback.current.raf)
                 }
               })
               .finally(() => { loopRestarting.current = false })

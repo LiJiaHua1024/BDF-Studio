@@ -1467,6 +1467,7 @@ export default function GeneralMidiEditor(props: Props) {
       const lane = controlLanes[controlLaneIndex]
       if (!lane) return
       if (event.button === 2 && lane.key !== 'velocity') {
+        if (dragRef.current || controlDragRef.current) return
         if (isTrackFrozen) {
           setClipboardError(frozenMessage())
           return
@@ -1815,7 +1816,7 @@ export default function GeneralMidiEditor(props: Props) {
     if (event.button === 2) {
       const start = rightPressRef.current
       rightPressRef.current = null
-      if (controlDragRef.current) {
+      if (controlDragRef.current?.mode === 'erase') {
         controlDragRef.current = null
         props.endTransaction()
       }
@@ -2230,7 +2231,7 @@ export default function GeneralMidiEditor(props: Props) {
           updateActiveLaneKey(`cc${clamped}`)
           setOtherCcInput(String(clamped))
         }} onKeyDown={event => {
-          if (event.key === 'Enter') event.currentTarget.blur()
+          if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
         }} />}
         {clip && props.track.type === 'ai_instrument' && (
           <DawSelect

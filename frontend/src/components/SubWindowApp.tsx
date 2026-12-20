@@ -309,6 +309,7 @@ export default function SubWindowApp(props: Props) {
   }, [])
   const projectRef = useRef<Project | null>(null)
   const projectLoadGenerationRef = useRef(0)
+  const projectSwitchSeqRef = useRef(0)
   const saveTimerRef = useRef<number | null>(null)
   const saveChainRef = useRef<Promise<void>>(Promise.resolve())
   const serverBaseProjectRef = useRef<Project | null>(null)
@@ -456,6 +457,7 @@ export default function SubWindowApp(props: Props) {
       saveTimerRef.current = null
     }
     saveVersionRef.current += 1
+    loudnessResetPendingRef.current = false
     markCleanServerSnapshot(created)
     setProjectRef(created)
     reportDesktopProject(created.id)
@@ -494,6 +496,7 @@ export default function SubWindowApp(props: Props) {
       if (message.type === 'project_switch') {
         if (projectRef.current?.id !== message.projectId) {
           const targetProjectId = message.projectId
+          const switchSeq = ++projectSwitchSeqRef.current
           syncedMixerLevelsRef.current = null
           syncedLoudnessRef.current = null
           loudnessResetPendingRef.current = false
@@ -501,11 +504,12 @@ export default function SubWindowApp(props: Props) {
             if (saveTimerRef.current || hasLocalDirtyChanges() || inFlightSaveRef.current) {
               await flushPendingSaveRef.current().catch(() => false)
             }
+            if (projectSwitchSeqRef.current !== switchSeq) return
             if (projectRef.current?.id !== targetProjectId) {
               try {
                 await loadProjectById(targetProjectId, { preferExplicit: true })
               } catch (err: any) {
-                setError(err?.message || String(err))
+                if (projectSwitchSeqRef.current === switchSeq) setError(err?.message || String(err))
               }
             }
           })()

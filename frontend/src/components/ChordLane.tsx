@@ -73,6 +73,7 @@ export default function ChordLane(props: Props) {
   const [showBassKeyboard, setShowBassKeyboard] = useState(false)
   const [error, setError] = useState('')
   const [menu, setMenu] = useState<{ x: number; y: number; clipId: string | null; ticks: number } | null>(null)
+  const laneRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const chordEditorRef = useRef<HTMLDivElement | null>(null)
   useDismissibleLayer(Boolean(menu), () => setMenu(null), menuRef)
@@ -575,6 +576,16 @@ export default function ChordLane(props: Props) {
       || !selected
     ) return
     if (!matchesShortcut(event, 'arrangement.delete')) return
+    const active = document.activeElement
+    const focusedInsideLane = Boolean(active && laneRef.current?.contains(active))
+    const hoveringOtherPanel = Boolean(
+      document.querySelector(
+        '.piano-roll-shell:hover, .general-midi-editor:hover, .automation-panel:hover, .tempo-lane:hover, .signature-lane:hover, .video-lane:hover, .track-list:hover, .mixer-panel:hover',
+      ),
+    )
+    const hoveredArrangement = document.querySelector('.arrangement-view:hover') as HTMLElement | null
+    const hoveringArrangementBody = Boolean(hoveredArrangement && !laneRef.current?.matches(':hover'))
+    if ((hoveringOtherPanel || hoveringArrangementBody) && !focusedInsideLane) return
     if (selected.chordId) {
       const clip = state.clips.find(item => item.id === selected.clipId)
       if (!clip) return
@@ -611,7 +622,7 @@ export default function ChordLane(props: Props) {
   const selectedChord = selectedClip?.chords.find(chord => chord.id === selected?.chordId)
 
   return (
-    <div className="chord-lane">
+    <div className="chord-lane" ref={laneRef}>
       <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
       {(() => {
         const px = Math.floor(xForTick(props.playheadTicks))

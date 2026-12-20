@@ -890,7 +890,11 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
     setDropIndex(null)
   }, [props.ownerKind, props.ownerId])
   useEffect(() => {
+    projectEpochRef.current += 1
     setSaveChainDraft(null)
+    return () => {
+      projectEpochRef.current += 1
+    }
   }, [props.project.id])
   useEffect(() => {
     if (!libraryOpen) return

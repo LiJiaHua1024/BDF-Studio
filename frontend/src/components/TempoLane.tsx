@@ -480,6 +480,10 @@ export default function TempoLane(props: Props) {
     const pos = pointer(event)
     if (pos.x < LABEL_WIDTH) return
     setMenu(null)
+    if (document.activeElement instanceof HTMLInputElement && tempoEditorRef.current?.contains(document.activeElement)) {
+      document.activeElement.blur()
+      selectedBpmFocusedRef.current = false
+    }
     const hit = pointHit(pos.x, pos.y)
     const curveHit = curveHandleHit(pos.x, pos.y)
     if (event.button === 2) {
@@ -529,10 +533,6 @@ export default function TempoLane(props: Props) {
     }
 
     props.beginTransaction()
-    if (document.activeElement instanceof HTMLInputElement && tempoEditorRef.current?.contains(document.activeElement)) {
-      document.activeElement.blur()
-      selectedBpmFocusedRef.current = false
-    }
     if (hit) {
       const ordered = sortedPositivePoints(props.project)
       const index = ordered.findIndex(point => point.ticks === hit.ticks)

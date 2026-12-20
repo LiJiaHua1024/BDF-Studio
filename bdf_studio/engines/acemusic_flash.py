@@ -417,7 +417,10 @@ class AceMusicFlashClient:
         if seed is not None:
             body["seed"] = int(seed)
         if bpm is not None:
-            body["bpm"] = float(bpm)
+            bpm_value = float(bpm)
+            if not math.isfinite(bpm_value) or bpm_value <= 0.0:
+                raise FlashRequestError("bpm must be a finite positive number")
+            body["bpm"] = bpm_value
         if keyscale:
             body["keyscale"] = str(keyscale).strip()
         if timesignature is not None:

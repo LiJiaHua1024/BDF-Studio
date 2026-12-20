@@ -486,9 +486,12 @@ class DiffSingerEngine:
         try:
             model = onnx.load(str(resolved))
             model_fp16 = convert_float_to_float16(model, keep_io_types=True)
-            tmp_out = fp16_path.with_name(f".{fp16_path.name}.{os.getpid()}.tmp")
-            onnx.save(model_fp16, str(tmp_out))
-            atomic_replace(tmp_out, fp16_path)
+            tmp_out = fp16_path.with_name(f".{fp16_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+            try:
+                onnx.save(model_fp16, str(tmp_out))
+                atomic_replace(tmp_out, fp16_path)
+            finally:
+                tmp_out.unlink(missing_ok=True)
             return fp16_path, "fp16"
         except Exception as exc:
             logger.debug("Skipping DiffSinger FP16 conversion for %s (%s); keeping FP32", resolved.name, exc)

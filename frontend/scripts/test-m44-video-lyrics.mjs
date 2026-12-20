@@ -37,7 +37,7 @@ test('video transform schema, monitor preview, lane/monitor controls, and ffmpeg
   assert.match(lane, /video-picture-mini/)
   assert.match(lane, /VideoPictureControls/)
   assert.match(exporter, /video_picture_transform_active/)
-  assert.match(exporter, /fade=t=in:st=0/)
+  assert.match(exporter, /fade=t=in:st=\{source_offset_seconds:\.6f\}/)
   assert.match(exporter, /overlay=x=\(W-w\)\/2/)
   assert.match(exporter, /and not video_picture_transform_active\(clip\)/)
   assert.ok(css.includes('.video-canvas-preview'), 'monitor canvas css')

@@ -118,10 +118,9 @@ VOCAL_CASES: dict[str, dict[str, Any]] = {
 
 
 def reject_fixture_mode() -> None:
-    fixture_mode = (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE"))
-    os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
-    if fixture_mode == "1":
+    if (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE") or "").strip() == "1":
         raise RuntimeError("fixture mode is forbidden for real GPU v0.2 validation")
+    os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
 
 
 def build_vocal_project(project_id: str, case: dict[str, Any]) -> Project:
