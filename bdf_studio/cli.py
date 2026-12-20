@@ -159,7 +159,7 @@ from bdf_studio.core.runtime_diagnostics import collect_runtime_diagnostics
 from bdf_studio.core.sample_library import LocalSampleLibrary
 from bdf_studio.core.score_batch_imports import place_imported_score_file_batch
 from bdf_studio.core.score_range import slice_project_score_range
-from bdf_studio.core.service_discovery import loopback_server_base_url
+from bdf_studio.core.service_discovery import loopback_request_headers, loopback_server_base_url
 from bdf_studio.core.sound_pool import (
     delete_pool_entry,
     load_pool_index,
@@ -300,7 +300,7 @@ def notify_web(project) -> None:
         request = urllib.request.Request(
             loopback_server_base_url() + "/api/internal/project-updated",
             data=body,
-            headers={"Content-Type": "application/json"},
+            headers=loopback_request_headers(),
             method="POST",
         )
         urllib.request.urlopen(request, timeout=0.25).read()
@@ -316,7 +316,7 @@ def notify_project_deleted(project_id: str) -> None:
         request = urllib.request.Request(
             loopback_server_base_url() + "/api/internal/project-deleted",
             data=body,
-            headers={"Content-Type": "application/json"},
+            headers=loopback_request_headers(),
             method="POST",
         )
         urllib.request.urlopen(request, timeout=0.25).read()
@@ -328,7 +328,7 @@ def notify_sound_pool(payload: dict) -> None:
     try:
         import urllib.request
         body = json.dumps(payload).encode("utf-8")
-        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/sound-pool-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/sound-pool-updated", data=body, headers=loopback_request_headers(), method="POST")
         urllib.request.urlopen(request, timeout=0.25).read()
     except Exception:
         pass
@@ -339,7 +339,7 @@ def notify_template_library(action: str, template: dict | None = None, template_
         import urllib.request
         payload = {"action": action, "template": template, "template_id": template_id or str((template or {}).get("id") or "")}
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/template-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/template-library-updated", data=body, headers=loopback_request_headers(), method="POST")
         urllib.request.urlopen(request, timeout=0.25).read()
     except Exception:
         pass
@@ -350,7 +350,7 @@ def notify_fx_library(action: str, effect_type: str = "", chain: dict | None = N
         import urllib.request
         payload = {"action": action, "effect_type": effect_type, "chain": chain, "chain_id": chain_id or str((chain or {}).get("id") or "")}
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/fx-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/fx-library-updated", data=body, headers=loopback_request_headers(), method="POST")
         urllib.request.urlopen(request, timeout=0.25).read()
     except Exception:
         pass
@@ -361,7 +361,7 @@ def notify_sample_library(action: str, sample: dict | None = None, sample_id: st
         import urllib.request
         payload = {"action": action, "sample": sample, "sample_id": sample_id or str((sample or {}).get("id") or "")}
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/sample-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/sample-library-updated", data=body, headers=loopback_request_headers(), method="POST")
         urllib.request.urlopen(request, timeout=0.25).read()
     except Exception:
         pass
@@ -380,7 +380,7 @@ def notify_speech_storyboard(project_id: str, rows: list[dict]) -> None:
     try:
         import urllib.request
         body = json.dumps({"project_id": project_id, "rows": rows}, ensure_ascii=False).encode("utf-8")
-        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/speech-storyboard-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/speech-storyboard-updated", data=body, headers=loopback_request_headers(), method="POST")
         urllib.request.urlopen(request, timeout=0.25).read()
     except Exception:
         pass
@@ -390,7 +390,7 @@ def notify_media(media: dict, action: str) -> None:
     try:
         import urllib.request
         body = json.dumps({"action": action, "media": media}).encode("utf-8")
-        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/media-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/media-updated", data=body, headers=loopback_request_headers(), method="POST")
         urllib.request.urlopen(request, timeout=0.25).read()
     except Exception:
         pass
@@ -400,7 +400,7 @@ def notify_voice_library(payload: dict) -> None:
     try:
         import urllib.request
         body = json.dumps(payload).encode("utf-8")
-        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/voice-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/voice-library-updated", data=body, headers=loopback_request_headers(), method="POST")
         urllib.request.urlopen(request, timeout=0.25).read()
     except Exception:
         pass
@@ -410,7 +410,7 @@ def notify_instrument_library(payload: dict) -> None:
     try:
         import urllib.request
         body = json.dumps(payload).encode("utf-8")
-        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/instrument-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/instrument-library-updated", data=body, headers=loopback_request_headers(), method="POST")
         urllib.request.urlopen(request, timeout=0.25).read()
     except Exception:
         pass
@@ -448,7 +448,7 @@ def notify_handoff_settings() -> None:
     try:
         import urllib.request
 
-        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/handoff-settings-updated", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/handoff-settings-updated", data=b"{}", headers=loopback_request_headers(), method="POST")
         urllib.request.urlopen(request, timeout=0.25).read()
     except Exception:
         pass
@@ -1593,7 +1593,7 @@ def server_cancel_job(job_id: str) -> dict | None:
     try:
         import urllib.request
 
-        request = urllib.request.Request(f"{loopback_server_base_url()}/api/jobs/{job_id}/cancel", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(f"{loopback_server_base_url()}/api/jobs/{job_id}/cancel", data=b"{}", headers=loopback_request_headers(), method="POST")
         with urllib.request.urlopen(request, timeout=1.0) as response:
             return json.loads(response.read().decode("utf-8"))
     except Exception as exc:

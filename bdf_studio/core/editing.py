@@ -468,10 +468,52 @@ def add_external_plugin_effect(project: Project, descriptor: dict[str, Any], tra
 
 def update_effect(project: Project, effect_id: str, patch: dict[str, Any], track_id: str | None = None) -> EffectInstance:
     """Update insert state/bypass/active/order atomically on a source track, bus, or master chain."""
-    allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reverb", "deesser", "vocal_eq", "limiter", "plugin_parameters", "reorder_index"}
+    canonical_aliases = {
+        "vocal_compressor": "compressor",
+        "studio_reverb": "reverb",
+        "vocal_deesser": "deesser",
+        "master_limiter": "limiter",
+    }
+    allowed = {
+        "active",
+        "bypassed",
+        "eq3",
+        "low",
+        "mid",
+        "high",
+        "compressor",
+        "vocal_compressor",
+        "reverb",
+        "studio_reverb",
+        "deesser",
+        "vocal_deesser",
+        "vocal_eq",
+        "limiter",
+        "master_limiter",
+        "plugin_parameters",
+        "reorder_index",
+    }
     unknown = sorted(set(patch) - allowed)
     if unknown:
         raise ValueError("unsupported effect patch fields: " + ", ".join(unknown))
+    normalized_patch: dict[str, Any] = dict(patch)
+    for canonical_key, alias_key in canonical_aliases.items():
+        if canonical_key in normalized_patch:
+            if alias_key in normalized_patch:
+                raise ValueError(f"cannot pass both '{canonical_key}' and '{alias_key}' in the same effect patch")
+            normalized_patch[alias_key] = normalized_patch.pop(canonical_key)
+    if "eq3" in normalized_patch:
+        eq3_patch = normalized_patch.pop("eq3")
+        if not isinstance(eq3_patch, dict):
+            raise ValueError("eq3 patch must be an object")
+        unknown_eq3 = sorted(set(eq3_patch) - {"low", "mid", "high"})
+        if unknown_eq3:
+            raise ValueError("unsupported eq3 fields: " + ", ".join(unknown_eq3))
+        for band, band_val in eq3_patch.items():
+            if band in normalized_patch:
+                raise ValueError(f"cannot pass both 'eq3.{band}' and '{band}' in the same effect patch")
+            normalized_patch[band] = band_val
+    patch = normalized_patch
     chain = list(_effect_chain(project, track_id))
     index = next((i for i, item in enumerate(chain) if item.id == effect_id), None)
     if index is None:

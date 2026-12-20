@@ -182,6 +182,11 @@ function batchLyricTokens(text: string, language: string): string[] {
         tokens.push(char)
         continue
       }
+      if (/[\u3400-\u4dbf\u4e00-\u9fff々]/u.test(char)) {
+        flushLatin()
+        tokens.push(char)
+        continue
+      }
       if (/[\p{Script=Latin}\p{Number}']/u.test(char)) {
         latin += char
         continue
@@ -373,7 +378,7 @@ function lyricLanguageMismatch(lyric: string, language: string): boolean {
   if (['mixed', 'multilingual', 'zh-en', 'en-zh'].includes(mode)) return hasKana
   if (['mixed-yue', 'yue-en', 'en-yue', 'cantonese-english'].includes(mode)) return hasKana
   if (['en', 'en-us', 'en-gb', 'english'].includes(mode)) return hasHan || hasKana
-  if (['ja', 'jp', 'japanese'].includes(mode)) return hasHan
+  if (['ja', 'jp', 'japanese'].includes(mode)) return false
   if (['yue', 'cantonese', 'zh-hk'].includes(mode)) return hasKana
   if (['zh', 'zh-cn', 'mandarin', 'cmn'].includes(mode)) return hasKana || hasLatin
   return false
@@ -826,7 +831,7 @@ export default function PianoRoll(props: Props) {
       setPredictedF0(null)
       return
     }
-    const targetsDiffSinger = isDiffSingerTrack
+    const targetsDiffSinger = props.track.vocal_engine !== 'soulx'
     if (!targetsDiffSinger) {
       setPredictedF0(null)
     } else {
@@ -1341,7 +1346,17 @@ export default function PianoRoll(props: Props) {
           if (strip) {
             ctx.save()
             ctx.beginPath()
-            ctx.rect(strip.x, strip.y, strip.w, strip.h)
+            const minPhX = Math.min(
+              strip.x,
+              ...note.phonemes.map(ph => strip.x + ph.start_ms * strip.pxPerMs),
+            )
+            const maxPhX = Math.max(
+              strip.x + strip.w,
+              ...note.phonemes.map(ph => strip.x + (ph.start_ms + ph.duration_ms) * strip.pxPerMs),
+            )
+            const clipLeft = Math.max(KEY_WIDTH, minPhX - 1)
+            const clipRight = Math.min(width, maxPhX + 1)
+            ctx.rect(clipLeft, strip.y, Math.max(0, clipRight - clipLeft), strip.h)
             ctx.clip()
             for (const ph of note.phonemes) {
               const px = strip.x + ph.start_ms * strip.pxPerMs
@@ -2700,6 +2715,12 @@ export default function PianoRoll(props: Props) {
     }
 
     if (tool === 'pencil' && !hit) {
+      const siblingHit = !event.shiftKey ? hitSiblingNote(x, y) : null
+      if (siblingHit) {
+        if (siblingHit.clip_id) props.onSelectVocalClip?.(siblingHit.clip_id)
+        selectOnly(siblingHit.id)
+        return
+      }
       if (isTrackFrozen) {
         notifyFrozenTrack()
         return
@@ -4165,6 +4186,17 @@ export default function PianoRoll(props: Props) {
           `bake-ai-pitch:${reqTrackId}`,
         )
         setPitchReadout(t('Baked {count} editable AI pitch points', { count: result.baked_points }))
+        if (!predictedF0 && api.predictedF0) {
+          api.predictedF0(reqProjectId, reqTrackId, true)
+            .then(curve => {
+              if (!isStillCurrent() || !curve || !curve.times?.length) return
+              setPredictedF0(curve)
+              window.dispatchEvent(new CustomEvent('bdf-studio:predicted-f0-updated', {
+                detail: { projectId: reqProjectId, trackId: reqTrackId, payload: curve },
+              }))
+            })
+            .catch(() => {})
+        }
       }
       window.setTimeout(() => setPitchReadout(null), 2400)
     } catch (error) {

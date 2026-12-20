@@ -84,7 +84,7 @@ test('pure stop state no longer claims clock-driven transport', () => {
 test('handoff panel exposes copy/path/drag fallback and explicit hotfolder import atoms', () => {
   for (const pattern of [
     'handoff-copy-path-button',
-    'navigator.clipboard.writeText',
+    'copyTextToClipboard',
     'handoff-drag-out',
     'DownloadURL',
     'dataTransfer.setData',

@@ -5374,6 +5374,18 @@
   box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18), 0 0 12px rgba(56, 189, 248, 0.2);
 }
 
+.bdf-modal .shortcut-search input,
+.bdf-modal .shortcut-search input:hover:not(:focus):not(:disabled),
+.bdf-modal .shortcut-search input:focus {
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  background-color: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+
 /* Modal-scoped DawSelect refinement */
 .bdf-modal .bdf-select {
   height: 30px;
@@ -5704,7 +5716,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   min-width: 0;
 }
 

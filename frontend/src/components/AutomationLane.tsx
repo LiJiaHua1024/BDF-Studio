@@ -363,7 +363,11 @@ function AutomationLane(props: Props) {
       const prev = points[existing]
       const merged: EnvelopePoint = { ...point }
       if (merged.voiced === undefined && prev.voiced != null) merged.voiced = prev.voiced
-      if (merged.absolute_pitch === undefined && prev.absolute_pitch != null) merged.absolute_pitch = prev.absolute_pitch
+      if (lane === 'pitch_cents') {
+        if (merged.absolute_pitch === undefined) merged.absolute_pitch = null
+      } else if (merged.absolute_pitch === undefined && prev.absolute_pitch != null) {
+        merged.absolute_pitch = prev.absolute_pitch
+      }
       points[existing] = merged
     } else {
       points.push(point)
@@ -910,7 +914,12 @@ function AutomationLane(props: Props) {
       props.updateProject(project => {
         const track = project.tracks.find(t => t.id === props.track?.id)
         if (!track) return
-        const movedPoint: EnvelopePoint = { ...pointDrag.basePoint, ticks: nextTicks, value: nextValue }
+        const movedPoint: EnvelopePoint = {
+          ...pointDrag.basePoint,
+          ticks: nextTicks,
+          value: nextValue,
+          ...(lane === 'pitch_cents' ? { absolute_pitch: null } : {}),
+        }
         const merged = [
           ...clonePoints(pointDrag.otherPoints).filter(point => point.ticks !== nextTicks),
           movedPoint,
@@ -1300,6 +1309,7 @@ function AutomationLane(props: Props) {
       points = points.map(point => ({
         ...point,
         value: Math.max(minVal, Math.min(maxVal, point.value + deltaVal)),
+        ...(lane === 'pitch_cents' && point.absolute_pitch != null ? { absolute_pitch: point.absolute_pitch + deltaVal / 100 } : {}),
       }))
       writeVocalAutomationLanePoints(track, props.clipId, lane, points)
     }, globalPointerTxRef.current)

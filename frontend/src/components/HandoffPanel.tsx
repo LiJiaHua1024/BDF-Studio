@@ -5,6 +5,7 @@ import { useI18n } from '../i18n'
 import type { HandoffArtifact, HandoffSettings, HandoffStatus, Project } from '../types'
 import { desktopSessionToken, isDesktopWebView, openDesktopFolderDialog, revealDesktopPath } from '../desktopBridge'
 import { DawCheckbox, DawDisclosure, DawSelect } from './daw'
+import { copyTextToClipboard } from '../clipboard'
 
 interface Props {
   project: Project
@@ -203,7 +204,11 @@ function HandoffPanel(props: Props) {
     setError('')
     setNotice('')
     try {
-      await navigator.clipboard.writeText(artifact.primary_path)
+      const ok = await copyTextToClipboard(artifact.primary_path)
+      if (!ok) {
+        setError(t('Clipboard copy failed; select and copy the visible path manually.'))
+        return
+      }
       setNotice(t('Real handoff path copied to the clipboard.'))
     } catch (err) {
       setError(`${t('Clipboard copy failed; select and copy the visible path manually.')}: ${errorText(err)}`)

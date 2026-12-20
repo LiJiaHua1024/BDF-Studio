@@ -8,6 +8,7 @@ import { videoClipTiming, videoPictureTransform, videoTrack, videoVisualAlphaAt 
 import VideoPictureControls from './VideoPictureControls'
 import { DawCheckbox, DawDisclosure, DawSelect } from './daw'
 import { isImeComposing } from '../shortcuts'
+import { hasActiveTextSelection } from '../clipboard'
 
 interface VideoComposerMessage {
   id: string
@@ -350,7 +351,7 @@ export default function VideoMonitor(props: Props) {
             <button type="button" className="video-composer-generate" disabled={!prompt.trim() || busy} onClick={() => void generateMusic()}>{busy ? t('Analyzing…') : t('Generate music cue')}</button>
             <span>Ctrl/⌘+Enter</span>
           </div>
-          {composerError && <div className="inline-error video-composer-error" onClick={() => setComposerError('')}>{composerError}</div>}
+          {composerError && <div className="inline-error video-composer-error" onClick={() => { if (!hasActiveTextSelection()) setComposerError('') }}>{composerError}</div>}
         </DawDisclosure>
       </div>
     </div>

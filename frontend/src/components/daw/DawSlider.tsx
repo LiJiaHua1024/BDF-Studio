@@ -90,6 +90,11 @@ export function DawSlider(props: DawSliderProps) {
           onChange={event => props.onChange(Number(event.target.value))}
           onMouseUp={event => props.onCommit?.(Number((event.target as HTMLInputElement).value))}
           onTouchEnd={event => props.onCommit?.(Number((event.target as HTMLInputElement).value))}
+          onKeyUp={event => {
+            if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
+              props.onCommit?.(Number((event.target as HTMLInputElement).value))
+            }
+          }}
         />
       </div>
       {props.showValue && (

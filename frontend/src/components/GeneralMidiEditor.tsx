@@ -1399,7 +1399,11 @@ export default function GeneralMidiEditor(props: Props) {
       const x1 = xForLocal(note.start_ticks)
       const x2 = xForLocal(Math.min(note.start_ticks + note.duration_ticks, clip.duration_ticks))
       const ny = yForPitch(note.pitch, rowHeight)
-      if (x >= x1 && x <= x2 && y >= ny && y <= ny + rowHeight) return { note, edge: Math.abs(x - x2) <= 5 ? 'right' as const : 'body' as const }
+      if (x >= x1 && x <= x2 && y >= ny && y <= ny + rowHeight) {
+        const w = x2 - x1
+        const handleW = Math.min(5, Math.max(2, Math.floor(w / 4)))
+        return { note, edge: w > 6 && x >= x2 - handleW ? 'right' as const : 'body' as const }
+      }
     }
     return null
   }

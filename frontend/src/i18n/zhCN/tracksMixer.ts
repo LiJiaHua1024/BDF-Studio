@@ -121,6 +121,7 @@ export const TRACKS_MIXER_ZH_CN: Record<string, string> = {
   'Track is frozen; source editing is locked': '轨道已冻结；源内容编辑已锁定',
   'Frozen audio is stale because tempo or room context changed': '速度或房间上下文已变化，冻结音频已过期',
   'Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.': '轨道“{name}”已冻结。编辑音符、片段或效果前请先解冻。',
+  'Drop score samples onto a matching track lane': '请将乐谱素材拖放到匹配的轨道行上',
   'Bounce track in place': '原地落轨',
   'Bounce track to new audio track': '落轨到新音频轨',
   'Render the whole track source to a standard editable PCM audio clip on this lane': '将整轨源内容渲染为本轨上的标准可编辑 PCM 音频片段',

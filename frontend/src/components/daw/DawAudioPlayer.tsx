@@ -33,6 +33,7 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
   const [muted, setMuted] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
+  const seekingRef = useRef(false)
   const [seeking, setSeeking] = useState(false)
 
   useEffect(() => {
@@ -60,7 +61,7 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
     const onLoadedMetadata = syncDuration
     const onDurationChange = syncDuration
     const onTimeUpdate = () => {
-      if (!seeking) setCurrentTime(el.currentTime || 0)
+      if (!seekingRef.current) setCurrentTime(el.currentTime || 0)
     }
     if (el.readyState >= 1) syncDuration()
     el.addEventListener('play', onPlay)
@@ -79,7 +80,7 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
       el.removeEventListener('durationchange', onDurationChange)
       el.removeEventListener('timeupdate', onTimeUpdate)
     }
-  }, [seeking])
+  }, [])
 
   useEffect(() => {
     setPlaying(false)
@@ -127,20 +128,22 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
   function onTrackPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (disabled || !duration) return
     event.currentTarget.setPointerCapture(event.pointerId)
+    seekingRef.current = true
     setSeeking(true)
     seekToClientX(event.clientX)
   }
 
   function onTrackPointerMove(event: React.PointerEvent<HTMLDivElement>) {
-    if (!seeking) return
+    if (!seekingRef.current) return
     seekToClientX(event.clientX)
   }
 
   function onTrackPointerUp(event: React.PointerEvent<HTMLDivElement>) {
-    if (!seeking) return
+    if (!seekingRef.current) return
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
+    seekingRef.current = false
     setSeeking(false)
   }
 

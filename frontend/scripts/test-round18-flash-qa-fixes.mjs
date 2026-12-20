@@ -98,7 +98,7 @@ test('ArrangementView guards frozen tracks across paste, vocal split/color, MIDI
   assert.match(arr, /async function openMidiClipImport[\s\S]{0,260}if \(targetTrack\?\.frozen\) \{\s*setClipToolError\(frozenTrackMessage\(targetTrack\)\)\s*setMenu\(null\)\s*return\s*\}/)
   assert.match(arr, /disabled=\{clipProcessing === 'midi-import' \|\| Boolean\(menuTrack\?\.frozen\)\}/)
   assert.match(arr, /async function handleExternalFileDrop[\s\S]{0,1400}if \(!mixedFiles && files\.length === 1 && pos\.track\?\.frozen\) \{\s*setClipToolError\(frozenTrackMessage\(pos\.track\)\)\s*return true\s*\}/)
-  assert.match(arr, /if \(audioTarget\?\.frozen\) \{\s*setClipToolError\(frozenTrackMessage\(audioTarget\)\)\s*return\s*\}/)
+  assert.match(arr, /if \(sampleDrag\) \{[\s\S]{0,900}if \(targetTrack\?\.frozen\) \{\s*setClipToolError\(frozenTrackMessage\(targetTrack\)\)\s*return\s*\}/)
   assert.match(arr, /if \(soundTarget\?\.frozen\) \{\s*setClipToolError\(frozenTrackMessage\(soundTarget\)\)\s*return\s*\}/)
   assert.match(arr, /if \(targetTrack\?\.frozen\) \{\s*setClipToolError\(frozenTrackMessage\(targetTrack\)\)\s*return\s*\}/)
 })

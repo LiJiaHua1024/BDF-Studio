@@ -1374,8 +1374,9 @@ export default function ArrangementView(props: Props) {
             if (w > 22) {
               ctx.fillStyle = group.disabled ? '#d0d5df' : clipTextColor(clipColor)
               ctx.font = '600 10.5px Inter, system-ui, sans-serif'
-              const label = fittedCanvasText(ctx, group.name, Math.max(0, w - 12))
-              if (label) ctx.fillText(label, x + 6, clipTop + 13)
+              const labelX = Math.max(LABEL_WIDTH + 6, x + 6)
+              const label = fittedCanvasText(ctx, group.name, Math.max(0, x + w - labelX - 6))
+              if (label) ctx.fillText(label, labelX, clipTop + 13)
             }
             const durableClip = group.id ? (track.vocal_clips || []).find(clip => clip.id === group.id) || null : null
             const renderedSource = vocalWaveformSource(props.project, track, durableClip, group.start)
@@ -1460,8 +1461,9 @@ export default function ArrangementView(props: Props) {
           if (w > 32) {
             ctx.fillStyle = midiClip.disabled ? '#d0d5df' : clipTextColor(clipColor)
             ctx.font = '600 10.5px Inter, system-ui, sans-serif'
-            const label = fittedCanvasText(ctx, midiClip.name || 'MIDI', Math.max(0, w - 12))
-            if (label) ctx.fillText(label, x + 6, clipTop + 13)
+            const labelX = Math.max(LABEL_WIDTH + 6, x + 6)
+            const label = fittedCanvasText(ctx, midiClip.name || 'MIDI', Math.max(0, x + w - labelX - 6))
+            if (label) ctx.fillText(label, labelX, clipTop + 13)
           }
           const visibleNotes = (midiClip.notes || []).filter(note => note.start_ticks < midiClip.duration_ticks)
           if (visibleNotes.length) {
@@ -1558,9 +1560,10 @@ export default function ArrangementView(props: Props) {
           if (w > 32) {
             ctx.fillStyle = clip.disabled ? '#d0d5df' : clipTextColor(clipColor)
             ctx.font = '600 10.5px Inter, system-ui, sans-serif'
-            const maxLabelWidth = clip.analyzed_bpm && w > 110 ? w - 62 : w - 12
-            const label = fittedCanvasText(ctx, clip.label || t('Audio'), Math.max(0, maxLabelWidth))
-            if (label) ctx.fillText(label, x + 6, clipTop + 13)
+            const labelX = Math.max(LABEL_WIDTH + 6, x + 6)
+            const rightReserve = clip.analyzed_bpm && w > 110 ? 56 : 6
+            const label = fittedCanvasText(ctx, clip.label || t('Audio'), Math.max(0, x + w - labelX - rightReserve))
+            if (label) ctx.fillText(label, labelX, clipTop + 13)
           }
           if ((clip.processing_history || []).length && w > 120) {
             ctx.fillStyle = 'rgba(16, 18, 22, 0.72)'; ctx.font = '700 8px Inter, system-ui, sans-serif'
@@ -3194,30 +3197,23 @@ export default function ArrangementView(props: Props) {
             restoreClip.duration_ticks = drag.originalDuration || restoreClip.duration_ticks
           }
         }, true, true)
+        props.endTransaction()
+        const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
+        const undoTrack = undoBase.tracks.find(item => item.id === drag.trackId)
+        const undoClip = undoTrack?.vocal_clips?.find(item => item.id === drag.clipId)
+        if (undoClip) {
+          undoClip.start_ticks = drag.originalStart
+          undoClip.duration_ticks = drag.originalDuration || undoClip.duration_ticks
+        }
         void (async () => {
           try {
             if (!(await flushBeforeServerOp())) return
             const response = await api.resizeVocalClip(props.project.id, drag.trackId, drag.clipId!, startTicks, endTicks)
-            props.updateProject(project => {
-              const target = project.tracks.find(item => item.id === drag.trackId)
-              const incoming = response.project?.tracks?.find((item: any) => item.id === drag.trackId)
-              if (target && incoming) {
-                target.notes = incoming.notes
-                target.vocal_clips = incoming.vocal_clips || []
-              }
-            }, true)
+            if (response.project && response.project.id === undoBase.id) {
+              props.onProjectAdopted?.(response.project, undoBase)
+            }
           } catch (error) {
-            props.updateProject(project => {
-              const target = project.tracks.find(item => item.id === drag.trackId)
-              const clip = target?.vocal_clips?.find(item => item.id === drag.clipId)
-              if (clip) {
-                clip.start_ticks = drag.originalStart
-                clip.duration_ticks = drag.originalDuration || clip.duration_ticks
-              }
-            }, true)
             setClipToolError(arrangementErrorDetail(error))
-          } finally {
-            props.endTransaction()
           }
         })()
         return
@@ -5534,10 +5530,12 @@ export default function ArrangementView(props: Props) {
       return false
     }
     startTicks = Math.max(0, Math.round(startTicks))
+    const ppq = props.project.ppq || 480
     const durationTicks = musicalBarTicks(props.project, startTicks)
+    const existingViews = target ? vocalClipViews(target, ppq) : []
     if (target) {
       const endTicks = startTicks + durationTicks
-      const overlap = (target.vocal_clips || []).some(clip => startTicks < clip.start_ticks + clip.duration_ticks && endTicks > clip.start_ticks)
+      const overlap = existingViews.some(clip => startTicks < clip.end && endTicks > clip.start)
       if (overlap) {
         setClipToolError(t('Voice placement would overlap an existing vocal clip'))
         return false
@@ -5572,6 +5570,25 @@ export default function ArrangementView(props: Props) {
           render_revision: 0,
         } as Track
         project.tracks.push(mutableTrack)
+      } else {
+        const adoptedClips = [...(mutableTrack.vocal_clips || [])]
+        for (const group of existingViews) {
+          if (group.id) continue
+          const siblingId = `vocalclip_${crypto.randomUUID().slice(0, 12)}`
+          adoptedClips.push({
+            id: siblingId,
+            name: group.name || 'Vocal Clip',
+            start_ticks: group.start,
+            duration_ticks: Math.max(1, group.end - group.start),
+            disabled: false,
+          })
+          for (const note of mutableTrack.notes) {
+            if (!note.clip_id && note.start_ticks >= group.start && note.start_ticks < group.end) {
+              note.clip_id = siblingId
+            }
+          }
+        }
+        mutableTrack.vocal_clips = adoptedClips
       }
       mutableTrack.voice_id = voice.id
       mutableTrack.reference_voice_path = voice.path
@@ -5767,17 +5784,29 @@ export default function ArrangementView(props: Props) {
       const separator = sampleDrag.indexOf(':')
       const kind = separator > 0 ? sampleDrag.slice(0, separator) : 'audio'
       const sampleId = separator > 0 ? sampleDrag.slice(separator + 1) : sampleDrag
-      const audioTarget = kind !== 'video' && pos.track && (pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track : undefined
-      if (audioTarget?.frozen) {
-        setClipToolError(frozenTrackMessage(audioTarget))
+      const isAudioSample = kind === 'audio'
+      const isVideoSample = kind === 'video'
+      const targetTrack = !isVideoSample && pos.track
+        ? (isAudioSample
+          ? ((pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track : undefined)
+          : pos.track)
+        : undefined
+      if (targetTrack?.frozen) {
+        setClipToolError(frozenTrackMessage(targetTrack))
+        return
+      }
+      if (!isAudioSample && !isVideoSample && !targetTrack) {
+        setClipToolError(t('Drop score samples onto a matching track lane'))
         return
       }
       const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
       try {
         if (!(await flushBeforeServerOp())) return
-        const result = kind === 'video'
+        const result = isVideoSample
           ? await api.insertVideoSample(props.project.id, sampleId, pos.ticks)
-          : await api.insertAudioSample(props.project.id, sampleId, pos.ticks, audioTarget?.id)
+          : isAudioSample
+            ? await api.insertAudioSample(props.project.id, sampleId, pos.ticks, targetTrack?.id)
+            : await api.insertSample(props.project.id, sampleId, { target_track_id: targetTrack!.id, start_ticks: pos.ticks })
         if (result?.project && result.project.id === undoBase.id) {
           props.onProjectAdopted?.(result.project, undoBase)
         }
@@ -5865,12 +5894,16 @@ export default function ArrangementView(props: Props) {
       const x = Math.max(LABEL_WIDTH, rawX)
       const w = Math.max(0, rawX + rawW - x)
       if (w < 1) return []
+      const bodyTopY = arrangementScrollTop + RULER_HEIGHT
+      const overlayTop = Math.max(clipTop, bodyTopY)
+      const overlayHeight = clipTop + clipH - overlayTop
+      if (overlayHeight < 4) return []
       return [{
         key: `${track.id}:${group.id || `legacy-${group.start}`}`,
         x,
-        y: clipTop,
+        y: overlayTop,
         width: w,
-        height: clipH,
+        height: overlayHeight,
         fraction,
         queued,
       }]

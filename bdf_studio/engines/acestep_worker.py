@@ -310,6 +310,10 @@ def _ensure_real_handler(cfg: dict[str, Any], cache: dict[str, Any]):
         if compile_model:
             configure_torch_compile_cache("torchinductor")
         dit_handler = AceStepHandler()
+        if forced_dtype:
+            os.environ["ACESTEP_DTYPE"] = forced_dtype
+        else:
+            os.environ.pop("ACESTEP_DTYPE", None)
         enforce_handler_dtype(dit_handler, forced_dtype, cast_modules=False)
         if cfg.get("use_flash_attention") is not None:
             use_flash_attention = bool(cfg["use_flash_attention"])

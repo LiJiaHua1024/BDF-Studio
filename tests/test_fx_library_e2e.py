@@ -119,7 +119,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             assert page.locator(".fx-library-card[data-effect-key]").count() == 6
             assert page.locator(".fx-library-card[data-chain-id]").count() == 5
             vendor_text = page.locator(".fx-library-vendors").inner_text()
-            assert "BDF Studio" in vendor_text and "6" in vendor_text and "FX Chain" in vendor_text and "5" in vendor_text
+            assert "All" in vendor_text and "BDF Studio" in vendor_text and "11" in vendor_text and "FX Chain" in vendor_text and "5" in vendor_text
             page.screenshot(path=str(ARTIFACTS / "01_fx_library_all.png"))
 
             search = page.get_by_label("Search FX library")
