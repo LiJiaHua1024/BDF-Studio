@@ -103,7 +103,7 @@ def test_m44_video_transforms_and_dynamic_lyrics_browser_slice(tmp_path):
                 assert lane_box
                 page.mouse.dblclick(lane_box["x"] + 110, lane_box["y"] + 30)
                 page.wait_for_selector(".video-monitor .video-canvas-preview video", timeout=5000)
-                page.locator(".video-picture-mini > .oa-disclosure-summary").click()
+                page.locator(".video-picture-mini > .bdf-disclosure-summary").click()
                 lane_picture = page.locator(".video-picture-popover")
                 lane_picture.locator("input[aria-label='Video picture scale']").fill("1.4")
                 lane_picture.locator("input[aria-label='Video picture offset X']").fill("0.25")

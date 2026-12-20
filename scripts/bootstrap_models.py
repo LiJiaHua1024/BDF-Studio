@@ -162,7 +162,7 @@ def _requirements_for_local_hardware(requirements: Path) -> Path:
         filtered = list(lines)
         dropped_flash_attn = False
 
-    # torch 1.x/2.2-era Linux wheels are compiled against the NumPy 1.x ABI. OpenACE
+    # torch 1.x/2.2-era Linux wheels are compiled against the NumPy 1.x ABI. BDF Studio
     # provisions a current CUDA torch through its own [gpu] extra before installing
     # upstream requirements; downgrading it underneath a NumPy 2.x environment makes
     # every tensor/NumPy roundtrip emit _ARRAY_API errors and can leave cu12/cu13
@@ -313,8 +313,8 @@ def pip_install(requirements: Path, mirror: str = "") -> None:
 
 # Pinned to the torch build ACE-Step pins for win32; bleeding-edge torch has shipped
 # broken Windows CUDA wheels before. Env vars allow emergency overrides.
-WINDOWS_TORCH_PIN = os.environ.get("BDF_STUDIO_WINDOWS_TORCH_PIN", os.environ.get("OPENACE_WINDOWS_TORCH_PIN", "torch==2.7.1+cu128"))
-WINDOWS_TORCHAUDIO_PIN = os.environ.get("BDF_STUDIO_WINDOWS_TORCHAUDIO_PIN", os.environ.get("OPENACE_WINDOWS_TORCHAUDIO_PIN", "torchaudio==2.7.1+cu128"))
+WINDOWS_TORCH_PIN = os.environ.get("BDF_STUDIO_WINDOWS_TORCH_PIN", os.environ.get("BDF_STUDIO_WINDOWS_TORCH_PIN", "torch==2.7.1+cu128"))
+WINDOWS_TORCHAUDIO_PIN = os.environ.get("BDF_STUDIO_WINDOWS_TORCHAUDIO_PIN", os.environ.get("BDF_STUDIO_WINDOWS_TORCHAUDIO_PIN", "torchaudio==2.7.1+cu128"))
 
 
 def _warn_if_windows_commit_limit_low() -> None:
@@ -783,7 +783,7 @@ def main() -> int:
     parser.add_argument("--pypi-mirror", default=os.environ.get("PIP_INDEX_URL", ""))
     parser.add_argument(
         "--torch-index-url",
-        default=os.environ.get("BDF_STUDIO_TORCH_INDEX_URL", os.environ.get("OPENACE_TORCH_INDEX_URL", "https://download.pytorch.org/whl/cu128")),
+        default=os.environ.get("BDF_STUDIO_TORCH_INDEX_URL", os.environ.get("BDF_STUDIO_TORCH_INDEX_URL", "https://download.pytorch.org/whl/cu128")),
         help="PyTorch CUDA wheel index used on Windows NVIDIA GPUs when torch CUDA is absent",
     )
     parser.add_argument("--skip-cuda-torch", action="store_true", help="skip automatic Windows CUDA PyTorch wheel installation")
@@ -836,7 +836,7 @@ def main() -> int:
         if profile == "full" and acestep is not None:
             pip_install(acestep / "requirements.txt", args.pypi_mirror)
             # ACE-Step's pyproject declares these inference modules, but its pip
-            # requirements.txt currently omits them. OpenACE runs the source-tree CLI
+            # requirements.txt currently omits them. BDF Studio runs the source-tree CLI
             # rather than installing the Python<3.13-constrained upstream package,
             # so install the missing runtime dependencies explicitly.
             pip_install_packages(["diskcache", "pytorch-wavelets>=1.3.0", "pywavelets>=1.9.0"], args.pypi_mirror)

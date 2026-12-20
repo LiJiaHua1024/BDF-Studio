@@ -448,7 +448,7 @@ _VELOCITY_NEUTRAL = 90
 
 
 def velocity_gain_db(velocity: int) -> float:
-    """Map OpenACE note velocity to explicit post-render loudness gain."""
+    """Map BDF Studio note velocity to explicit post-render loudness gain."""
     value = max(1, min(127, int(velocity)))
     if value >= _VELOCITY_NEUTRAL:
         return (value - _VELOCITY_NEUTRAL) / 37.0 * 6.0
@@ -459,7 +459,7 @@ def apply_note_velocity(audio: np.ndarray, sample_rate: int, project: Project, t
     """Apply per-note velocity as click-safe post-render gain.
 
     SoulX-Singer's score interface does not consume velocity as neural articulation
-    conditioning. OpenACE therefore treats the velocity lane honestly as a per-note
+    conditioning. BDF Studio therefore treats the velocity lane honestly as a per-note
     loudness-performance control: the existing default value 90 is transparent,
     higher values reach +6 dB at 127, and lower values reach -18 dB at 1. Gains are
     placed by exact tempo-aware note boundaries and smoothed over approximately 4 ms

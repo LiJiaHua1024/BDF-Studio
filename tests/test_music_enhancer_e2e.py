@@ -237,7 +237,7 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
             # The transport undo button lives behind the modal backdrop, so undo/redo is
             # verified with the panel closed and the panel reopened afterwards — versions
             # are durable job state and survive the round trip.
-            page.locator('.music-enhancer-modal .oa-modal-close').click()
+            page.locator('.music-enhancer-modal .bdf-modal-close').click()
             wait_for(lambda: page.locator('.music-enhancer-modal').count() == 0, message="panel did not close")
             undo = page.locator('[data-testid="undo-button"]')
             redo = page.locator('button[aria-label="Redo"]')
@@ -279,7 +279,7 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
 
             # Replacement is one undoable project mutation: undo restores the untouched
             # original clip and removes the enhanced placement; redo reapplies both exactly.
-            page.locator('.music-enhancer-modal .oa-modal-close').click()
+            page.locator('.music-enhancer-modal .bdf-modal-close').click()
             wait_for(lambda: page.locator('.music-enhancer-modal').count() == 0, message="panel did not close for replace undo")
             wait_for(lambda: undo.is_enabled() and int(undo.get_attribute("data-undo-depth") or "0") > 0, message="replace commit did not become undoable")
             undo.click()
@@ -324,7 +324,7 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
             # versions survive reload even though the transient selection does not. The panel is
             # opened before narrowing because the pre-existing floating dock capsules physically
             # overlap below ~670px viewport width (unchanged by this milestone).
-            page.evaluate("window.localStorage.setItem('openace_ui_locale', 'zh-CN')")
+            page.evaluate("window.localStorage.setItem('bdf_studio_ui_locale', 'zh-CN')")
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
             page.locator(".enhancer-dock-button").click()

@@ -32,7 +32,7 @@
 - **Complete Multi-Track DAW Workspace**
   - Variable tempo curves, sectioned time signatures, interactive Chord Track with automatic Piano Roll `Scale`/`Chord` folding, dual-channel Rubber Band Audio Warp markers, equal-power crossfades, track inserts (`EQ 3`, `Vocal EQ`, `Vocal Comp`, `De-Esser`, `Studio Reverb`, `Master Limiter`) + spatial `Room Effect`, isolated native `VST3`/`AU`/`LV2` hosting, and synchronized karaoke `.mp4` MV export.
 - **Open Project Interchange & Agent Automation**
-  - Bi-directional `.ustx` (OpenUtau), `.svp` (Synthesizer V JSON), `.ufdata` (UtaFormatix), `.vpr`, Standard MIDI+LRC, and MusicXML import/export, alongside full backward read compatibility for legacy `.openace.json` projects and `.openace-template.zip` template bundles.
+  - Bi-directional `.ustx` (OpenUtau), `.svp` (Synthesizer V JSON), `.ufdata` (UtaFormatix), `.vpr`, Standard MIDI+LRC, and MusicXML import/export, alongside full backward read compatibility for legacy `.bdfproj` projects and `.bdf-template.zip` template bundles.
   - Headless scriptability via `bdf-tool` CLI and `bdf-mcp` Model Context Protocol server (`stdio` / `streamable-http`).
 
 ---

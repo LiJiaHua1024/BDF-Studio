@@ -1,8 +1,0 @@
-{
-  "exception": "JobCancelled: render job cancelled",
-  "thread_finished": true,
-  "processes": 1,
-  "terminated": true,
-  "final_model_exists": false,
-  "final_config_exists": false
-}

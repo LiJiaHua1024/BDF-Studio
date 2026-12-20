@@ -100,7 +100,7 @@ def write_diagnostic(
     rendered_audio: np.ndarray | None = None,
     sample_rate: int = 48000,
     actual_f0_hz: tuple[np.ndarray, np.ndarray] | None = None,
-    provenance: str = "OpenACE render",
+    provenance: str = "BDF Studio render",
     pitch_automation=None,
     actual_onsets_s: Sequence[float] | None = None,
 ) -> Path:

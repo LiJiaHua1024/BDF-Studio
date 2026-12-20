@@ -40,7 +40,7 @@ interface Props {
 
 function readStoredActiveSession(projectId: string): string {
   try {
-    return window.localStorage.getItem(`openace_video_composer_active_${projectId}`) || ''
+    return window.localStorage.getItem(`bdf_studio_video_composer_active_${projectId}`) || ''
   } catch {
     return ''
   }
@@ -48,7 +48,7 @@ function readStoredActiveSession(projectId: string): string {
 
 function writeStoredActiveSession(projectId: string, sessionId: string) {
   try {
-    window.localStorage.setItem(`openace_video_composer_active_${projectId}`, sessionId)
+    window.localStorage.setItem(`bdf_studio_video_composer_active_${projectId}`, sessionId)
   } catch {}
 }
 

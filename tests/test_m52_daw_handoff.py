@@ -280,9 +280,9 @@ def test_hotfolder_scan_baselines_existing_files_and_requires_stable_new_audio(t
     assert service.scan_once() == []
     write_tone(handoff / ".partial.wav", seconds=0.05)
     (handoff / "notes.txt").write_text("not audio", encoding="utf-8")
-    outgoing = write_tone(handoff / "openace artifact.wav", seconds=0.05)
+    outgoing = write_tone(handoff / "bdf_studio artifact.wav", seconds=0.05)
     outgoing_stat = outgoing.stat()
-    (handoff / "openace artifact.handoff.json").write_text(json.dumps({"output_file": {"file_name": outgoing.name, "size": outgoing_stat.st_size, "mtime_ns": outgoing_stat.st_mtime_ns}}), encoding="utf-8")
+    (handoff / "bdf_studio artifact.handoff.json").write_text(json.dumps({"output_file": {"file_name": outgoing.name, "size": outgoing_stat.st_size, "mtime_ns": outgoing_stat.st_mtime_ns}}), encoding="utf-8")
     package_dir = handoff / "project_handoff"
     package_dir.mkdir()
     package_master = write_tone(package_dir / "master.wav", seconds=0.05)
@@ -291,7 +291,7 @@ def test_hotfolder_scan_baselines_existing_files_and_requires_stable_new_audio(t
     assert service.scan_once() == []
     assert outgoing.exists()
 
-    # The marker suppresses only the exact unmodified OpenACE output. If another
+    # The marker suppresses only the exact unmodified BDF Studio output. If another
     # DAW overwrites that file, the changed size/mtime is truthfully surfaced
     # after the same stability confirmation as any other external audio.
     with outgoing.open("ab") as handle:
@@ -329,7 +329,7 @@ def test_render_and_export_mirroring_are_stable_atomic_and_whitelisted(tmp_path)
     exported = service.mirror_export_file(project, export_source, "wav")
     assert exported is not None
     assert Path(exported["primary_path"]).name == "Mirror_Me_master.wav"
-    # Exact unmodified mirrored outputs are recognized as OpenACE-written artifacts,
+    # Exact unmodified mirrored outputs are recognized as BDF Studio-written artifacts,
     # not as newly arriving external audio, even across repeated stability passes.
     assert service.scan_once() == []
     assert service.scan_once() == []
@@ -577,7 +577,7 @@ def test_handoff_mcp_status_configure_and_clip_atoms(tmp_path, monkeypatch):
 def test_handoff_root_policy_allows_windows_c_subfolders_and_blocks_roots_and_system_dirs():
     win_home = PureWindowsPath(r"C:\Users\Alice")
     for allowed in (
-        PureWindowsPath(r"C:\Users\Alice\OpenACE_Handoff"),
+        PureWindowsPath(r"C:\Users\Alice\BDF Studio_Handoff"),
         PureWindowsPath(r"C:\Projects\DAW_Handoff"),
         PureWindowsPath(r"D:\Handoff"),
     ):
@@ -599,14 +599,14 @@ def test_handoff_root_policy_allows_windows_c_subfolders_and_blocks_roots_and_sy
     posix_home = PurePosixPath("/home/alice")
     for blocked in (
         PurePosixPath("/"),
-        PurePosixPath("/etc/openace"),
-        PurePosixPath("/var/log/openace"),
+        PurePosixPath("/etc/bdf_studio"),
+        PurePosixPath("/var/log/bdf_studio"),
     ):
         with pytest.raises(ValueError, match="filesystem root|system-critical"):
             _validate_handoff_root_policy(blocked, posix_home, is_windows=False, is_darwin=True)
 
     for allowed in (
-        PurePosixPath("/private/var/folders/ab/openace-handoff"),
-        PurePosixPath("/var/tmp/openace-handoff"),
+        PurePosixPath("/private/var/folders/ab/bdf_studio-handoff"),
+        PurePosixPath("/var/tmp/bdf_studio-handoff"),
     ):
         _validate_handoff_root_policy(allowed, posix_home, is_windows=False, is_darwin=True)

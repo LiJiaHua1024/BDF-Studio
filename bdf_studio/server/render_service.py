@@ -2416,7 +2416,7 @@ class RenderService:
         """Render one vocal or independently synthesized unison layers, then mix layers.
 
         ACE does not document its internal unison renderer or exact Offset/Spread
-        distributions. OpenACE still performs real independent synthesis per voice and
+        distributions. BDF Studio still performs real independent synthesis per voice and
         uses the explicit bounded mixing approximation documented in core.unison.
         """
         progress_callback = progress or self._progress_callback(job_id)
@@ -3256,7 +3256,7 @@ class RenderService:
             if neural_chans:
                 provenance += f" + neural variance conditioning ({', '.join(neural_chans)})"
             if track.unison_enabled:
-                provenance += f" + vocal Unison: {len(track.unison_voices)} independently rendered voice layer(s), OpenACE bounded offset/spread mixing approximation (ACE internals undocumented)"
+                provenance += f" + vocal Unison: {len(track.unison_voices)} independently rendered voice layer(s), BDF Studio bounded offset/spread mixing approximation (ACE internals undocumented)"
             if clip_specs is not None:
                 provenance += f" + Clip-local vocal rendering: {len(clip_specs)} independent durable clip input(s), {cache_hits} cache reuse(s), assembled at arrangement positions; cross-clip/neural boundary internals remain undocumented"
             else:

@@ -181,7 +181,7 @@ def _bounce_selection(project: Project, track: Track, selected: list[AudioClip],
 def consolidate_project_clips(project: Project, clip_ids: list[str], output_dir: Path, sample_rate: int = 48000) -> list[tuple[Track, AudioClip, Path]]:
     """Atomically consolidate selected clips independently on each owning audio track.
 
-    OpenACE semantics are intentionally not a cross-track merge: simultaneous selected
+    BDF Studio semantics are intentionally not a cross-track merge: simultaneous selected
     clips remain on their original Audio/Accompaniment lanes. Each affected lane gets
     one pre-fader PCM clip replacing exactly the selected clips on that lane, while
     unselected lanes and clips are untouched. All groups are validated and rendered

@@ -213,7 +213,7 @@ def test_runtime_no_native_controls_audit(tmp_path):
                         assert m["w"] > 20 and m["h"] > 16, f"Smart collection button collapsed: {m}"
                         assert m["bg"] not in ("rgb(239, 239, 239)", "rgb(240, 240, 240)"), f"Gray native bg: {m}"
                 if tab_id == "system":
-                    disclosures = page.locator(".oa-disclosure-summary")
+                    disclosures = page.locator(".bdf-disclosure-summary")
                     if disclosures.count() > 0:
                         disclosures.first.click()
                         page.wait_for_timeout(200)

@@ -9,7 +9,6 @@ from pathlib import Path
 from bdf_studio.core.platform_utils import atomic_write_text, env_get
 
 DEFAULT_BDF_STUDIO_PORT = 8787
-DEFAULT_OPENACE_PORT = DEFAULT_BDF_STUDIO_PORT
 
 
 def _valid_port(value: object) -> int | None:
@@ -90,7 +89,7 @@ def clear_loopback_discovery() -> None:
 def loopback_server_base_url() -> str:
     """Return the best loopback base URL for the active locally started server.
 
-    Explicit BDF_STUDIO_PORT (or legacy OPENACE_PORT) wins for backwards compatibility.
+    Explicit BDF_STUDIO_PORT wins when configured.
     When the server was started with a command-line --port instead, sibling CLI/MCP
     processes use the small per-data-dir runtime discovery file written by bdf-server.
     """

@@ -227,7 +227,7 @@ def test_bus_reverb_preserves_tail_beyond_source_export(tmp_path, monkeypatch):
     bus = create_bus(project, "Tail bus")
     update_track(project, track.id, {"output_target": bus.id})
     dry = capture_master(project, tmp_path / "bus-dry.wav", monkeypatch, sr)
-    project.bus(bus.id).effects = [EffectInstance(type="little_reverb", little_reverb=ReverbSettings(wet_percent=100.0))]
+    project.bus(bus.id).effects = [EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(wet_percent=100.0))]
     wet = capture_master(project, tmp_path / "bus-wet.wav", monkeypatch, sr)
     assert len(wet) > len(dry) + sr // 10
     assert float(np.max(np.abs(wet[len(dry) + sr // 100:]))) > 1e-5
@@ -301,18 +301,18 @@ def test_bus_http_api_validation_effects_and_delete_cleanup(tmp_path, monkeypatc
     assert invalid_save.status_code == 422
     assert store.get(project.id).track(track.id).output_target == bus["id"]
 
-    effect = client.post(f"/api/projects/{project.id}/buses/{bus['id']}/effects", json={"type": "little_reverb"})
+    effect = client.post(f"/api/projects/{project.id}/buses/{bus['id']}/effects", json={"type": "studio_reverb"})
     assert effect.status_code == 200, effect.text
     patched_effect = client.patch(
         f"/api/projects/{project.id}/buses/{bus['id']}/effects/{effect.json()['id']}",
         json={"reverb": {"preset": "hall", "wet_percent": 35}},
     )
     assert patched_effect.status_code == 200, patched_effect.text
-    assert patched_effect.json()["little_reverb"]["wet_percent"] == 35
+    assert patched_effect.json()["studio_reverb"]["wet_percent"] == 35
     deleted_effect = client.delete(f"/api/projects/{project.id}/buses/{bus['id']}/effects/{effect.json()['id']}")
     assert deleted_effect.status_code == 200, deleted_effect.text
     assert store.get(project.id).bus(bus["id"]).effects == []
-    readded_effect = client.post(f"/api/projects/{project.id}/buses/{bus['id']}/effects", json={"type": "little_reverb"})
+    readded_effect = client.post(f"/api/projects/{project.id}/buses/{bus['id']}/effects", json={"type": "studio_reverb"})
     assert readded_effect.status_code == 200, readded_effect.text
 
     second = client.post(f"/api/projects/{project.id}/buses", json={"name": "Downstream"})

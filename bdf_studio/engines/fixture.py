@@ -1,7 +1,7 @@
 """Explicit CI-only deterministic synthesis fixtures.
 
 This module is never a production engine. `EngineFactory` refuses to construct it unless
-OPENACE_CI_SYNTH_FIXTURE=1 is present, and every rendered file metadata/diagnostic marks
+BDF_STUDIO_CI_SYNTH_FIXTURE=1 is present, and every rendered file metadata/diagnostic marks
 it as a fixture. It exists only so CPU sandboxes can verify orchestration, invariants,
 API plumbing, and UI behavior without pretending to be SoulX-Singer or ACE-Step.
 """

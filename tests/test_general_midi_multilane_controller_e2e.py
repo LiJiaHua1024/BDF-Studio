@@ -43,7 +43,7 @@ def controller_payload_when_ready(page, timeout=4):
     while time.time() < deadline:
         try:
             text = page.evaluate("() => navigator.clipboard.readText()")
-            if "openace-general-midi-clipboard" in text:
+            if "bdf-studio-general-midi-clipboard" in text:
                 payload = json.loads(text)
                 controller = payload.get("controller")
                 if payload.get("focus") == "controller" and controller:
@@ -85,7 +85,7 @@ def test_general_midi_multilane_controller_marquee_clipboard_move_delete_and_lay
                 {"id": "lane_cc64", "key": "cc64", "height": 78},
             ],
         }
-        project_file = tmp_path / "data" / "projects" / f"{project['id']}.openace.json"
+        project_file = tmp_path / "data" / "projects" / f"{project['id']}.bdfproj"
         stored = json.loads(project_file.read_text())
         stored["metadata"]["gm_controller_lane_layout"] = layout
         project_file.write_text(json.dumps(stored))

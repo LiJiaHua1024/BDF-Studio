@@ -1,7 +1,6 @@
 """Open neural-instrument catalog and validation.
 
-These instruments are the Apache-2.0 MIDI-DDSP/URMP capability set. They are not
-ACE Studio's proprietary AI instruments and must not be presented as such.
+These instruments are provided by the Apache-2.0 MIDI-DDSP/URMP open neural instrument engine.
 """
 from __future__ import annotations
 
@@ -37,7 +36,7 @@ def has_overlapping_ai_instrument_notes(project: Project, track: Track) -> bool:
     """Whether visible AI-instrument MIDI events overlap in project time.
 
     The MIDI-DDSP URMP checkpoint exposed by upstream ``midi_ddsp_synthesize`` is
-    monophonic within one instrument part. OpenACE uses this detection to partition
+    monophonic within one instrument part. BDF Studio uses this detection to partition
     overlaps into independent voice lanes instead of silently reordering or dropping
     notes. General MIDI tracks remain clip-local and polyphonic.
     """
@@ -60,7 +59,7 @@ def has_overlapping_ai_instrument_notes(project: Project, track: Track) -> bool:
 def ai_instrument_note_lanes(project: Project, track: Track) -> list[list[dict]]:
     """Partition visible note events into deterministic monophonic voice lanes.
 
-    MIDI-DDSP/URMP synthesis is monophonic within one instrument part. OpenACE
+    MIDI-DDSP/URMP synthesis is monophonic within one instrument part. BDF Studio
     preserves user polyphony honestly by assigning overlapping events to separate
     lanes that can be rendered as independent parts and mixed. Events touching at
     an exact end/start boundary may share a lane; any positive-time overlap cannot.
@@ -103,12 +102,12 @@ def ai_instrument_performance_segments(project: Project, track: Track, continuou
     """Return clip-local performed note segments for the bounded articulation subset.
 
     MIDI-DDSP accepts only a MIDI performance, not ACE-style neural articulation
-    conditioning. OpenACE therefore implements a documented deterministic subset as
+    conditioning. BDF Studio therefore implements a documented deterministic subset as
     performance transformations: legato connects within a clip, pizzicato shortens
     decay, tremolo re-articulates at 8Hz, mute lowers velocity/shortens slightly,
     and glissando/scoop/arp-fall become bounded chromatic stepped-note
     approximations for portable MIDI. When ``continuous_pitch_effects`` is true,
-    glissando/scoop remain single written notes because OpenACE's custom
+    glissando/scoop remain single written notes because BDF Studio's custom
     MIDI-DDSP driver can apply continuous q_pitch contours; arp-fall remains
     stepped because ACE describes it as a rapid series of notes. Smart/general
     remain the unchanged upstream-neutral performance rather than a fake
@@ -275,7 +274,7 @@ def articulation_is_single_continuous_segment(segment: MidiNote, start: int, end
 def ai_instrument_expression_override_parts(project: Project, track: Track, continuous_pitch_effects: bool = False) -> list[dict]:
     """Build lane-ordered neural expression overrides for the custom MIDI-DDSP driver.
 
-    The upstream stock CLI only reads notes. OpenACE therefore passes this JSON sidecar
+    The upstream stock CLI only reads notes. BDF Studio therefore passes this JSON sidecar
     to its own driver, which replaces the expression generator's per-note vibrato,
     brightness, volume, or attack conditioning only when the clip has the corresponding explicit lane.
     Absent lanes preserve upstream-generated conditioning; explicit zero is a real

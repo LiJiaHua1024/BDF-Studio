@@ -2,7 +2,7 @@
 
 ACE documents vocal Unison as multiple AI voices in one vocal track, with per-voice
 Gain plus global Offset and Spread controls. It does not document numeric ranges,
-defaults, layer timing/pan distribution, or the internal choir renderer. OpenACE
+defaults, layer timing/pan distribution, or the internal choir renderer. BDF Studio
 therefore uses explicit bounded approximations for mixing while each voice layer is
 still synthesized independently by the real vocal engine.
 """
@@ -204,7 +204,7 @@ def apply_unison_preset(project: Project, track_id: str, preset) -> Track:
 
 
 def layer_positions(count: int, amount: float) -> list[float]:
-    """Centered linear distribution used by OpenACE because ACE internals are undocumented."""
+    """Centered linear distribution used by BDF Studio because ACE internals are undocumented."""
     if count <= 1 or amount == 0:
         return [0.0] * max(1, count)
     return [float(x) for x in np.linspace(-amount / 2.0, amount / 2.0, count)]
@@ -238,7 +238,7 @@ def _apply_unison_micro_variation(data: np.ndarray, sample_rate: int, layer_inde
 
 
 def mix_unison_layers(layers: Sequence[np.ndarray], sample_rates: Sequence[int], gains: Sequence[float], offset_ms: float, spread: float) -> tuple[np.ndarray, int]:
-    """Mix independently rendered unison layers with explicit OpenACE approximations.
+    """Mix independently rendered unison layers with explicit BDF Studio approximations.
 
     Offset is distributed symmetrically across the user-ordered voices over ±offset/2;
     Spread is distributed symmetrically over ±spread. Negative offsets trim layer starts

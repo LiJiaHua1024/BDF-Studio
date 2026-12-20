@@ -315,7 +315,7 @@ class VRAMManager:
         cancel_check: Callable[[], bool] | None = None,
         owner_id: str | None = None,
     ) -> Iterator[VRAMReservation]:
-        """Reserve the GPU stage locally and across cooperating OpenACE processes.
+        """Reserve the GPU stage locally and across cooperating BDF Studio processes.
 
         The lock is intentionally held for the whole engine subprocess lifetime. Waiting is
         safer than failing a queued render: two heavy model families must never become

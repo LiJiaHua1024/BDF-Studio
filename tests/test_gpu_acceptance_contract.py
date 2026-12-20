@@ -4,10 +4,10 @@ from pathlib import Path
 import pytest
 
 
-def test_gpu_acceptance_exercises_openace_soulx_adapter_not_upstream_example_only():
+def test_gpu_acceptance_exercises_bdf_studio_soulx_adapter_not_upstream_example_only():
     source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     assert "SoulXSingerEngine(device=\"cuda\").render_score" in source
-    assert "OpenACE local GPU acceptance" in source
+    assert "BDF Studio local GPU acceptance" in source
     assert '(60, "你")' in source
     assert '(62, "好")' in source
     assert '(60, "歌")' in source

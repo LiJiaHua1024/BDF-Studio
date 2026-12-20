@@ -151,7 +151,7 @@ def test_svp_import_normalizes_extreme_preonset_ratios_and_survives_http_edit(
 def test_fx_library_supports_bus_targets(tmp_path: Path):
     project = Project(title="Bus Chain")
     bus = project.add_bus(BusTrack(name="Vocal Bus"))
-    additions = apply_chain_to_project(project, bus.id, "openace_vocal_cleanup", tmp_path)
+    additions = apply_chain_to_project(project, bus.id, "bdf_vocal_cleanup", tmp_path)
     assert len(additions) >= 1
     assert chain_for_target(project, bus.id) == bus.effects
     assert len(chain_for_target(project, bus.id)) == len(additions)

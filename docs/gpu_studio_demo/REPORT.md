@@ -1,9 +1,9 @@
-# OpenACE Studio Demo 真实 GPU 自然演唱验收报告
+# BDF Studio Studio Demo 真实 GPU 自然演唱验收报告
 
 - GPU：`Tesla T4`，总显存 `15360 MiB`，驱动 `580.196.07`
 - 工程时长/主混音时长：`78.098` s
 - 结论：`PASS`
-- 本演示全程未设置 `OPENACE_CI_SYNTH_FIXTURE`；F 大调流行抒情编曲走默认 `--control score` 自然人声路线（关闭 Unison 与房间双混响），搭配 EQ/De-Esser/压缩/Hall 轻混响、24k→48k 多相抗混叠重采样及 clip-local 首字 pre-roll 保护。
+- 本演示全程未设置 `BDF_STUDIO_CI_SYNTH_FIXTURE`；F 大调流行抒情编曲走默认 `--control score` 自然人声路线（关闭 Unison 与房间双混响），搭配 EQ/De-Esser/压缩/Hall 轻混响、24k→48k 多相抗混叠重采样及 clip-local 首字 pre-roll 保护。
 - ACE-Step 伴奏 prompt 显式要求柔和圆润刷鼓攻击，并避免在四小节段落边界产生硬重拍军鼓/镲片瞬态，防止把自然伴奏边界误判为 clip 接缝爆音。
 
 ## 核心客观门禁

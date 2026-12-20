@@ -69,7 +69,7 @@ def test_first_run_template_wizard_browser(tmp_path):
             page.wait_for_timeout(800)
             assert page.locator(".first-run-welcome").count() == 0, "dismissal must be one-time and non-nagging"
 
-            page.evaluate("localStorage.removeItem('openace_first_run_template_welcome_dismissed')")
+            page.evaluate("localStorage.removeItem('bdf_studio_first_run_template_welcome_dismissed')")
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".first-run-welcome", timeout=8000)
             page.get_by_role("button", name="Start blank project").click()
@@ -82,7 +82,7 @@ def test_first_run_template_wizard_browser(tmp_path):
             page.wait_for_timeout(700)
             assert page.locator(".first-run-welcome").count() == 0, "completing the blank action must also suppress the card"
 
-            page.evaluate("localStorage.removeItem('openace_first_run_template_welcome_dismissed')")
+            page.evaluate("localStorage.removeItem('bdf_studio_first_run_template_welcome_dismissed')")
             page.goto(base + "/?qa=first-run-welcome-zh&lang=zh-CN", wait_until="networkidle")
             card = page.locator(".first-run-welcome")
             card.wait_for(timeout=8000)
@@ -102,7 +102,7 @@ def test_first_run_template_wizard_browser(tmp_path):
             created_summary = next(item for item in projects if item["title"] == "流行抒情 4/4")
             created = httpx.get(f"{base}/api/projects/{created_summary['id']}", timeout=3).json()
             assert created["metadata"]["builtin_template_id"] == "pop-ballad-4x4"
-            assert created["metadata"]["template_provenance"] == "openace-builtin-original"
+            assert created["metadata"]["template_provenance"] == "bdf-builtin-original"
             assert created["metadata"]["community_template"] is False
             assert sum(len(track.get("notes", [])) for track in created["tracks"]) == 18
             assert len(created["chord_track"]["clips"]) == 1

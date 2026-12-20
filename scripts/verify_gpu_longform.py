@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Real-GPU 60-120s longform acceptance for OpenACE.
+"""Real-GPU 60-120s longform acceptance for BDF Studio.
 
-The script never enables OPENACE_CI_SYNTH_FIXTURE. It drives the production HTTP
+The script never enables BDF_STUDIO_CI_SYNTH_FIXTURE. It drives the production HTTP
 server and queued worker, renders a multi-section Mandarin song on CUDA, exports
 master/stems/karaoke video, audits GPU memory across repeated SVS+ACE-Step+Demucs
 render loops, and writes a Git-archivable evidence package under
@@ -113,7 +113,7 @@ def wait_health(base: str, timeout_s: int = 90) -> None:
                 return
         except Exception:
             time.sleep(0.5)
-    raise RuntimeError("OpenACE HTTP server did not become healthy")
+    raise RuntimeError("BDF Studio HTTP server did not become healthy")
 
 
 def wait_job(base: str, job_id: str, timeout_s: int = 7200, label: str = "job") -> dict[str, Any]:
@@ -465,7 +465,7 @@ def build_longform_project(project_id: str) -> Project:
         volume=0.92,
         room_x=0.12,
         room_distance=0.22,
-        effects=[EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=18.0))],
+        effects=[EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="hall", wet_percent=18.0))],
     )
     add_longform_vocal(vocal)
     midi = Track(
@@ -678,10 +678,8 @@ def start_server(work: Path, port: int) -> tuple[subprocess.Popen, Path]:
     shutil.rmtree(data_dir, ignore_errors=True)
     data_dir.mkdir(parents=True, exist_ok=True)
     env = utf8_subprocess_env()
-    env.pop("OPENACE_CI_SYNTH_FIXTURE", None)
     env["BDF_STUDIO_DATA_DIR"] = str(data_dir)
-    env["OPENACE_PORT"] = str(port)
-    log_path = work / "openace_server.log"
+    log_path = work / "bdf_studio_server.log"
     log = log_path.open("w", encoding="utf-8")
     command = [sys.executable, "-m", "uvicorn", "bdf_studio.server.app:app", "--host", "127.0.0.1", "--port", str(port)]
     process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -738,7 +736,7 @@ def run_memory_audit(base: str, torch_module) -> dict[str, Any]:
         "rounds": rounds,
         "baseline_to_final_cleanup_growth_mib": growth,
         "growth_threshold_mib": 512,
-        "note": "Memory-audit rounds intentionally use a compact two-bar project so repeated engine lifecycle leakage is measured without tripling the longform runtime; every round still executes the complete HTTP SVS + ACE-Step + Demucs chain. OpenACE engine inference intentionally runs in child processes; torch.cuda counters are therefore host-process counters (usually zero), while nvidia-smi is the authoritative cross-process CUDA memory measurement.",
+        "note": "Memory-audit rounds intentionally use a compact two-bar project so repeated engine lifecycle leakage is measured without tripling the longform runtime; every round still executes the complete HTTP SVS + ACE-Step + Demucs chain. BDF Studio engine inference intentionally runs in child processes; torch.cuda counters are therefore host-process counters (usually zero), while nvidia-smi is the authoritative cross-process CUDA memory measurement.",
     }
 
 
@@ -1010,12 +1008,12 @@ def write_report(report: dict[str, Any]) -> None:
     memory = report.get("memory_audit", {})
     gpu = report.get("gpu", {})
     lines = [
-        "# OpenACE 真实 GPU 长篇歌曲验收报告",
+        "# BDF Studio 真实 GPU 长篇歌曲验收报告",
         "",
         f"- GPU：`{gpu.get('name', 'unknown')}`，总显存 `{gpu.get('memory_total', 'unknown')}`，驱动 `{gpu.get('driver_version', 'unknown')}`",
         f"- 工程时长/主混音时长：`{analysis.get('master', {}).get('duration_s', 'n/a')}` s",
         f"- 结论：`{'PASS' if report.get('ok') else 'FAIL'}`",
-        "- 本验收全程未设置 `OPENACE_CI_SYNTH_FIXTURE`；所有神经渲染均通过真实 HTTP Server + 队列 Worker 执行。",
+        "- 本验收全程未设置 `BDF_STUDIO_CI_SYNTH_FIXTURE`；所有神经渲染均通过真实 HTTP Server + 队列 Worker 执行。",
         "",
         "## 核心客观门禁",
         "",
@@ -1093,8 +1091,7 @@ def main() -> int:
     parser.add_argument("--keep-work", action="store_true")
     args = parser.parse_args()
     os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
-    os.environ.pop("OPENACE_CI_SYNTH_FIXTURE", None)
-    if (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE") or os.environ.get("OPENACE_CI_SYNTH_FIXTURE")) == "1":
+    if (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE")) == "1":
         raise RuntimeError("fixture mode is forbidden for real GPU acceptance")
     WORK_OUT.mkdir(parents=True, exist_ok=True)
     DOCS_OUT.mkdir(parents=True, exist_ok=True)

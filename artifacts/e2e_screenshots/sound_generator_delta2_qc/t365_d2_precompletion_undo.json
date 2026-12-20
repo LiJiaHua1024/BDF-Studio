@@ -1,7 +1,0 @@
-{
-  "job_status_when_clip_visible": "running",
-  "undo_enabled_when_clip_visible": true,
-  "clip_removed_precompletion": true,
-  "clips_after": 0,
-  "bpm_after": 130.0
-}

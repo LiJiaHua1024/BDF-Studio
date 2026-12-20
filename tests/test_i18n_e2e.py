@@ -92,7 +92,7 @@ def test_frontend_en_zh_i18n_switch_persistence_and_layout(tmp_path):
             page.wait_for_selector(".lang-toggle", timeout=15000)
             assert page.evaluate("document.documentElement.lang") == "en"
             assert page.locator('.lang-toggle[data-locale="en"]').count() == 1
-            assert page.evaluate("localStorage.getItem('openace_ui_locale')") is None
+            assert page.evaluate("localStorage.getItem('bdf_studio_ui_locale')") is None
             assert "Import" in page.locator(".transport-bar").inner_text()
             assert "Export" in page.locator(".transport-bar").inner_text()
             assert "Studio" in page.locator(".transport-bar").inner_text()
@@ -100,7 +100,7 @@ def test_frontend_en_zh_i18n_switch_persistence_and_layout(tmp_path):
             # 2. Switch to Simplified Chinese via TransportBar toggle.
             page.click(".lang-toggle")
             page.wait_for_function("document.documentElement.lang === 'zh-CN'", timeout=5000)
-            assert page.evaluate("localStorage.getItem('openace_ui_locale')") == "zh-CN"
+            assert page.evaluate("localStorage.getItem('bdf_studio_ui_locale')") == "zh-CN"
             assert page.locator('.lang-toggle[data-locale="zh-CN"]').count() == 1
 
             transport_text = page.locator(".transport-bar").inner_text()
@@ -167,7 +167,7 @@ def test_frontend_en_zh_i18n_switch_persistence_and_layout(tmp_path):
             # 4. Toggle back to English restores 'en' cleanly.
             page.click(".lang-toggle")
             page.wait_for_function("document.documentElement.lang === 'en'", timeout=5000)
-            assert page.evaluate("localStorage.getItem('openace_ui_locale')") == "en"
+            assert page.evaluate("localStorage.getItem('bdf_studio_ui_locale')") == "en"
             en_transport = page.locator(".transport-bar").inner_text()
             assert "Import" in en_transport
             assert "Export" in en_transport

@@ -4,7 +4,7 @@ import { translateDynamicZh, ZH_CN_MESSAGES } from './zhCN'
 export type UiLocale = 'en' | 'zh-CN'
 export type TranslationVars = Record<string, string | number>
 
-export const UI_LOCALE_STORAGE_KEY = 'openace_ui_locale'
+export const UI_LOCALE_STORAGE_KEY = 'bdf_studio_ui_locale'
 
 export function normalizeLocaleToken(raw: string | null | undefined): UiLocale | null {
   if (!raw) return null

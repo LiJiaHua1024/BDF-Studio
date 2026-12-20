@@ -610,7 +610,7 @@ function limiterLatencySeconds(sampleRate: number): number {
 }
 
 function effectChainLatencySeconds(effects: EffectInstance[] | undefined, sampleRate: number): number {
-  return (effects || []).filter(effect => effect.active && !effect.bypassed && effect.type === 'little_limiter').length * limiterLatencySeconds(sampleRate)
+  return (effects || []).filter(effect => effect.active && !effect.bypassed && effect.type === 'master_limiter').length * limiterLatencySeconds(sampleRate)
 }
 
 function maxTrackEffectLatencySeconds(project: Project | null | undefined, sampleRate: number): number {
@@ -619,9 +619,9 @@ function maxTrackEffectLatencySeconds(project: Project | null | undefined, sampl
 
 function projectUsesLimiter(project?: Project | null): boolean {
   return Boolean(project && (
-    (project.master_effects || []).some(effect => effect.type === 'little_limiter' && effect.active && !effect.bypassed) ||
-    project.tracks.some(track => (track.effects || []).some(effect => effect.type === 'little_limiter' && effect.active && !effect.bypassed)) ||
-    (project.buses || []).some(bus => (bus.effects || []).some(effect => effect.type === 'little_limiter' && effect.active && !effect.bypassed))
+    (project.master_effects || []).some(effect => effect.type === 'master_limiter' && effect.active && !effect.bypassed) ||
+    project.tracks.some(track => (track.effects || []).some(effect => effect.type === 'master_limiter' && effect.active && !effect.bypassed)) ||
+    (project.buses || []).some(bus => (bus.effects || []).some(effect => effect.type === 'master_limiter' && effect.active && !effect.bypassed))
   ))
 }
 
@@ -665,8 +665,8 @@ function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: Effe
       nodes?.push(low, mid, high, inputAnalyser)
       if (meterOwner) registerEqSpectrum(effect.id, meterOwner, inputAnalyser)
       tail = high
-    } else if (effect.type === 'little_compressor' && effect.little_compressor) {
-      const settings = effect.little_compressor
+    } else if (effect.type === 'vocal_compressor' && effect.vocal_compressor) {
+      const settings = effect.vocal_compressor
       const compressor = ctx.createDynamicsCompressor()
       compressor.threshold.value = settings.threshold_db
       compressor.ratio.value = settings.ratio
@@ -683,14 +683,14 @@ function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: Effe
       nodes?.push(compressor, makeup, inputAnalyser)
       if (meterOwner) registerCompressorMeter(effect.id, meterOwner, { input: inputAnalyser, compressor })
       tail = makeup
-    } else if (effect.type === 'little_reverb' && effect.little_reverb) {
-      const wetAmount = Math.max(0, Math.min(1, effect.little_reverb.wet_percent / 100))
+    } else if (effect.type === 'studio_reverb' && effect.studio_reverb) {
+      const wetAmount = Math.max(0, Math.min(1, effect.studio_reverb.wet_percent / 100))
       const dry = ctx.createGain()
       dry.gain.value = 1 - wetAmount
       const wet = ctx.createGain()
       wet.gain.value = wetAmount
       const convolver = ctx.createConvolver()
-      convolver.buffer = reverbImpulse(ctx, effect.little_reverb.preset)
+      convolver.buffer = reverbImpulse(ctx, effect.studio_reverb.preset)
       const merge = ctx.createGain()
       tail.connect(dry)
       tail.connect(convolver)
@@ -710,8 +710,8 @@ function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: Effe
         nodes?.push(filter)
         tail = filter
       }
-    } else if (effect.type === 'little_deesser' && effect.little_deesser) {
-      const settings = effect.little_deesser
+    } else if (effect.type === 'vocal_deesser' && effect.vocal_deesser) {
+      const settings = effect.vocal_deesser
       const low = ctx.createBiquadFilter()
       low.type = 'lowpass'
       low.frequency.value = settings.frequency_hz
@@ -744,9 +744,9 @@ function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: Effe
       nodes?.push(low, high, compressor, inputAnalyser, lowGain, listenGain, compressedGain, merge)
       if (meterOwner) registerCompressorMeter(effect.id, meterOwner, { input: inputAnalyser, compressor })
       tail = merge
-    } else if (effect.type === 'little_limiter' && effect.little_limiter) {
-      const settings = effect.little_limiter
-      const limiter = new AudioWorkletNode(ctx, 'openace-limiter', {
+    } else if (effect.type === 'master_limiter' && effect.master_limiter) {
+      const settings = effect.master_limiter
+      const limiter = new AudioWorkletNode(ctx, 'bdf-studio-limiter', {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         outputChannelCount: [2],
@@ -1175,7 +1175,7 @@ function undoSemanticSignature(project: Project): string {
         // products. The editable semantics are source seconds, durable target ticks,
         // crop geometry, mode, and source snapshot; ignoring render products keeps
         // server-retargeted echoes from being misclassified as foreign edits.
-        ;(clip as any).path = '$openace-warp-proxy'
+        ;(clip as any).path = '$bdf-studio-warp-proxy'
         ;(clip as any).warp_slide_seconds = 0
         ;(clip as any).processing_history = ((clip as any).processing_history || []).filter((item: any) => !['warp', 'warp_slide'].includes(item?.operation))
         ;(clip as any).transcribed_lyrics = []
@@ -1310,7 +1310,7 @@ export default function App() {
   const [clipEditorPinnedCandidates, setClipEditorPinnedCandidates] = useState<{ kind: 'audio' | 'midi' | 'vocal'; trackId: string; clipId: string; anchorTicks: number }[]>([])
   const [playing, setPlaying] = useState(false)
   const [videoMonitorOpen, setVideoMonitorOpen] = useState(false)
-  const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('openace_grid_division') || 4), gridMode: (window.localStorage.getItem('openace_grid_mode') || 'fixed') as TimelineState['gridMode'] })
+  const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('bdf_studio_grid_division') || 4), gridMode: (window.localStorage.getItem('bdf_studio_grid_mode') || 'fixed') as TimelineState['gridMode'] })
   const timelineRef = useRef(timeline)
   const pendingTimelineRef = useRef<TimelineState | null>(null)
   const pendingScrollSourceRef = useRef<string | undefined>(undefined)
@@ -1333,15 +1333,15 @@ export default function App() {
   const [sourceClipId, setSourceClipId] = useState<string | undefined>()
   const [loopRange, setLoopRange] = useState<{ start: number; end: number } | null>(null)
   const [loopEnabled, setLoopEnabled] = useState(false)
-  const [followPlayback, setFollowPlayback] = useState(() => window.localStorage.getItem('openace_follow_playback') !== 'off')
+  const [followPlayback, setFollowPlayback] = useState(() => window.localStorage.getItem('bdf_studio_follow_playback') !== 'off')
   const [followSuspended, setFollowSuspended] = useState(false)
   const followSuspendedRef = useRef(followSuspended)
   followSuspendedRef.current = followSuspended
-  const [globalTracksVisible, setGlobalTracksVisible] = useState(() => window.localStorage.getItem('openace_global_tracks') !== 'off')
-  const [clipEditorVisible, setClipEditorVisible] = useState(() => window.localStorage.getItem('openace_clip_editor') !== 'hidden')
+  const [globalTracksVisible, setGlobalTracksVisible] = useState(() => window.localStorage.getItem('bdf_studio_global_tracks') !== 'off')
+  const [clipEditorVisible, setClipEditorVisible] = useState(() => window.localStorage.getItem('bdf_studio_clip_editor') !== 'hidden')
   const [studioDrawerTab, setStudioDrawerTab] = useState<StudioDrawerTab | null>(null)
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false)
-  const [drawerPinned, setDrawerPinned] = useState(() => window.localStorage.getItem('openace.studioDrawerPinned') === '1')
+  const [drawerPinned, setDrawerPinned] = useState(() => window.localStorage.getItem('bdf_studio.studioDrawerPinned') === '1')
   const [arrangementScoreSelection, setArrangementScoreSelection] = useState<ArrangementScoreSelection | null>(null)
   const [diagnostics, setDiagnostics] = useState<RuntimeDiagnostics | null>(null)
   const [installState, setInstallState] = useState<BootstrapInstallState | null>(null)
@@ -1355,7 +1355,7 @@ export default function App() {
   const syncChannelRef = useRef<StudioSyncChannel | null>(null)
   const lastTransportSyncAtRef = useRef(0)
   const [autoRenderPref, setAutoRenderPref] = useState<'auto' | 'on' | 'off'>(() => {
-    const saved = window.localStorage.getItem('openace.autoRender')
+    const saved = window.localStorage.getItem('bdf_studio.autoRender')
     if (saved === '1') return 'on'
     if (saved === '0') return 'off'
     return 'auto'
@@ -1379,7 +1379,7 @@ export default function App() {
   const toggleDrawerPinned = useCallback(() => {
     setDrawerPinned(current => {
       const next = !current
-      window.localStorage.setItem('openace.studioDrawerPinned', next ? '1' : '0')
+      window.localStorage.setItem('bdf_studio.studioDrawerPinned', next ? '1' : '0')
       return next
     })
   }, [])
@@ -1417,7 +1417,7 @@ export default function App() {
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null
       if (!target) return
-      if (target.closest('.studio-drawer-overlay, .track-list, .transport-bar, .oa-studio-dock-layer, .oa-select-menu, .oa-modal, .oa-modal-backdrop, .oa-render-alert, .oa-setup-nudge')) {
+      if (target.closest('.studio-drawer-overlay, .track-list, .transport-bar, .bdf-studio-dock-layer, .bdf-select-menu, .bdf-modal, .bdf-modal-backdrop, .bdf-render-alert, .bdf-setup-nudge')) {
         return
       }
       if (target.closest('[role="menu"], [role="dialog"], .piano-context-menu, .track-context-menu, .fx-chip-menu, .v2-editor-actions-popover')) {
@@ -1433,10 +1433,10 @@ export default function App() {
   }, [studioDrawerTab, drawerPinned])
 
   const setClipEditorVisibility = useCallback((visible: boolean) => {
-    window.localStorage.setItem('openace_clip_editor', visible ? 'visible' : 'hidden')
+    window.localStorage.setItem('bdf_studio_clip_editor', visible ? 'visible' : 'hidden')
     setClipEditorVisible(visible)
   }, [])
-  const [metronomeEnabled, setMetronomeEnabled] = useState(() => window.localStorage.getItem('openace_metronome') === 'on')
+  const [metronomeEnabled, setMetronomeEnabled] = useState(() => window.localStorage.getItem('bdf_studio_metronome') === 'on')
   const metronomeEnabledRef = useRef(false)
   const metronomeTimer = useRef<number | null>(null)
   const metronomeSessions = useRef<{ id: number; project: Project; startTicks: number; startContextTime: number; endContextTime?: number; scheduled: Set<number> }[]>([])
@@ -1502,18 +1502,18 @@ export default function App() {
   }, [])
   const lastPlayedVocalClipIdRef = useRef<string | undefined>(undefined)
   const [importingAudio, setImportingAudio] = useState(false)
-  const [virtualKeyboardActive, setVirtualKeyboardActive] = useState(() => window.localStorage.getItem('openace_virtual_midi') === 'on')
-  const [virtualKeyboardOctave, setVirtualKeyboardOctave] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_octave') || 0))
-  const [virtualKeyboardVelocity, setVirtualKeyboardVelocity] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_velocity') || 96))
+  const [virtualKeyboardActive, setVirtualKeyboardActive] = useState(() => window.localStorage.getItem('bdf_studio_virtual_midi') === 'on')
+  const [virtualKeyboardOctave, setVirtualKeyboardOctave] = useState(() => Number(window.localStorage.getItem('bdf_studio_virtual_midi_octave') || 0))
+  const [virtualKeyboardVelocity, setVirtualKeyboardVelocity] = useState(() => Number(window.localStorage.getItem('bdf_studio_virtual_midi_velocity') || 96))
   const [midiRecording, setMidiRecording] = useState(false)
   const [midiInputDevices, setMidiInputDevices] = useState<{ id: string; name: string }[]>([])
-  const [midiClockEnabled, setMidiClockEnabled] = useState(() => window.localStorage.getItem('openace_midi_clock_enabled') === 'on')
+  const [midiClockEnabled, setMidiClockEnabled] = useState(() => window.localStorage.getItem('bdf_studio_midi_clock_enabled') === 'on')
   const [midiAccessState, setMidiAccessState] = useState<'idle' | 'connecting' | 'connected' | 'denied'>('idle')
-  const [midiConnectRequested, setMidiConnectRequested] = useState(() => window.localStorage.getItem('openace_midi_clock_enabled') === 'on')
-  const [midiClockInputId, setMidiClockInputId] = useState(() => window.localStorage.getItem('openace_midi_clock_input') || '')
+  const [midiConnectRequested, setMidiConnectRequested] = useState(() => window.localStorage.getItem('bdf_studio_midi_clock_enabled') === 'on')
+  const [midiClockInputId, setMidiClockInputId] = useState(() => window.localStorage.getItem('bdf_studio_midi_clock_input') || '')
   const [midiClockStatus, setMidiClockStatus] = useState<MidiClockStatusSnapshot>(() => midiClockStatusSnapshot(createMidiClockState()))
   const [handoffExternalAudioHint, setHandoffExternalAudioHint] = useState<{ fileName: string; path: string; receivedAt: number } | null>(null)
-  const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('openace_mixer_open') === 'on')
+  const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('bdf_studio_mixer_open') === 'on')
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([])
   const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
   const inputMonitorGraphsRef = useRef<Map<string, { ctx: AudioContext; stream: MediaStream; source: MediaStreamAudioSourceNode; chainInput: AudioNode; inputRoutingNodes: AudioNode[]; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string; meterOwner: object }>>(new Map())
@@ -1594,7 +1594,7 @@ export default function App() {
   }, [project?.id, setAddLayerAudition])
 
   useEffect(() => {
-    ;(window as any).__openaceAddLayerAudition = addLayerAudition ? { ...addLayerAudition } : null
+    ;(window as any).__bdfStudioAddLayerAudition = addLayerAudition ? { ...addLayerAudition } : null
   }, [addLayerAudition])
 
   useEffect(() => {
@@ -1622,7 +1622,7 @@ export default function App() {
       value.render_job_awareness = awareness
     }
     projectRef.current = value
-    if (value?.id) window.localStorage.setItem('openace_current_project_id', value.id)
+    if (value?.id) window.localStorage.setItem('bdf_studio_current_project_id', value.id)
     setProject(value)
   }, [])
 
@@ -1934,10 +1934,8 @@ export default function App() {
       setClosePrompt({ open: true, busy: false, error: '' })
       return true
     }
-    target.__openaceCloseRequested = target.__bdfStudioCloseRequested
     return () => {
       if (target.__bdfStudioCloseRequested) delete target.__bdfStudioCloseRequested
-      if (target.__openaceCloseRequested) delete target.__openaceCloseRequested
     }
   }, [desktopHasUnsavedChanges, finishDesktopClose])
 
@@ -1971,7 +1969,7 @@ export default function App() {
                     ? 'musicxml'
                     : (lower.endsWith('.ustx') || lower.endsWith('.zip'))
                       ? 'ustx'
-                      : (lower.endsWith('.bdfproj') || lower.endsWith('.openace') || lower.endsWith('.openace.json'))
+                      : (lower.endsWith('.bdfproj') || lower.endsWith('.bdf.json'))
                         ? 'bdfproj'
                         : /\.(wav|mp3|flac|ogg|m4a|aac|aiff|aif|ape)$/i.test(lower)
                           ? 'audio'
@@ -1979,7 +1977,7 @@ export default function App() {
             if (kind) {
               try {
                 const imported = await api.importDesktopProject({ kind, path: openFilePath }, desktopToken || desktopSessionToken())
-                if (imported?.id) window.localStorage.setItem('openace_current_project_id', imported.id)
+                if (imported?.id) window.localStorage.setItem('bdf_studio_current_project_id', imported.id)
               } catch {
                 // Fall back to standard workspace boot if CLI file association import fails.
               }
@@ -1991,7 +1989,7 @@ export default function App() {
         const workspaceWasEmpty = list.length === 0
         let current: Project
         let projectSummaries = list
-        const rememberedId = window.localStorage.getItem('openace_current_project_id')
+        const rememberedId = window.localStorage.getItem('bdf_studio_current_project_id')
         const remembered = rememberedId && loadableProjects.some(item => item.id === rememberedId) ? rememberedId : null
         if (loadableProjects.length) current = await api.getProject(remembered || loadableProjects[0].id)
         else {
@@ -2447,7 +2445,7 @@ export default function App() {
   const effectiveAutoRender = autoRenderPref === 'on' || (autoRenderPref === 'auto' && Boolean(diagnostics && !diagnostics.fixture_mode))
 
   const handleAutoRenderChange = useCallback((enabled: boolean) => {
-    window.localStorage.setItem('openace.autoRender', enabled ? '1' : '0')
+    window.localStorage.setItem('bdf_studio.autoRender', enabled ? '1' : '0')
     setAutoRenderPref(enabled ? 'on' : 'off')
   }, [])
 
@@ -3529,7 +3527,7 @@ export default function App() {
     const playbackZero = !session.playbackWasRunning && session.playbackStartMs !== null
       ? session.playbackStartMs
       : session.startMs
-    const latencyCompMs = Math.max(0, Math.min(500, Number(window.localStorage.getItem('openace_record_latency_comp_ms') || 0) || 0))
+    const latencyCompMs = Math.max(0, Math.min(500, Number(window.localStorage.getItem('bdf_studio_record_latency_comp_ms') || 0) || 0))
     const events = session.completed.flatMap(event => {
       const startSeconds = Math.max(0, (event.startMs - playbackZero - latencyCompMs) / 1000)
       const endSeconds = Math.max(startSeconds, (event.endMs - playbackZero - latencyCompMs) / 1000)
@@ -3735,7 +3733,7 @@ export default function App() {
   function toggleVirtualKeyboard() {
     setVirtualKeyboardActive(value => {
       const next = !value
-      window.localStorage.setItem('openace_virtual_midi', next ? 'on' : 'off')
+      window.localStorage.setItem('bdf_studio_virtual_midi', next ? 'on' : 'off')
       if (!next) {
         const held = Array.from(new Set(virtualKeysDownRef.current.values()))
         virtualKeysDownRef.current.clear()
@@ -3748,7 +3746,7 @@ export default function App() {
   const toggleMixer = useCallback(() => {
     setMixerOpen(value => {
       const next = !value
-      window.localStorage.setItem('openace_mixer_open', next ? 'on' : 'off')
+      window.localStorage.setItem('bdf_studio_mixer_open', next ? 'on' : 'off')
       return next
     })
   }, [])
@@ -4128,7 +4126,7 @@ export default function App() {
     const generation = deferred ? playback.current.generation : playback.current.generation + 1
     const isStale = () => playback.current.generation !== generation || (deferred && deferredLoopToken !== undefined && pendingLoopTokenRef.current !== deferredLoopToken)
     if (!deferred) playback.current.generation = generation
-    if (!deferred) (window as any).__openaceVocalGuidePreviewCount = 0
+    if (!deferred) (window as any).__bdfStudioVocalGuidePreviewCount = 0
     const independentMixPaths = await materializeIndependentVocalPlaybackMixes(targetProject)
     if (isStale()) return false
     const renderedTracks = targetProject.tracks
@@ -4179,7 +4177,7 @@ export default function App() {
     const activeAddLayerAudition = addLayerAuditionRef.current
     if (activeAddLayerAudition?.projectId === targetProject.id && activeAddLayerAudition.path && activeAddLayerAudition.durationSeconds > 0) {
       renderedTracks.push({
-        id: 'openace-add-layer-audition',
+        id: 'bdf-studio-add-layer-audition',
         name: activeAddLayerAudition.label || 'Add a Layer audition',
         type: 'audio',
         color: '#63a8ef',
@@ -4215,7 +4213,7 @@ export default function App() {
     const videoClip = videoState?.clip
     if (videoClip?.has_audio && !videoClip.audio_detached) {
       renderedTracks.push({
-        id: 'openace-video-track',
+        id: 'bdf-studio-video-track',
         name: 'Video Track',
         type: 'audio',
         color: '#b48cff',
@@ -4245,7 +4243,7 @@ export default function App() {
     }
     const rendered = renderedTracks.filter(track => !track.mute && (track.playbackSources.length || (track.type === 'midi' && (track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)) || vocalTrackUsesGuidePreview(track, track.playbackSources.length)))
     const anySolo = targetProject.tracks.some(track => track.solo) || Boolean(targetProject.video_track?.solo)
-    const audible = rendered.filter(track => (!anySolo || track.solo) || track.id === 'openace-add-layer-audition')
+    const audible = rendered.filter(track => (!anySolo || track.solo) || track.id === 'bdf-studio-add-layer-audition')
     const ctx = playbackContext()
     if (!(await ensurePlaybackContextRunning(ctx))) {
       setError(tr('Audio output could not start. Check the browser/system audio device, then press Play again.'))
@@ -4293,18 +4291,18 @@ export default function App() {
       setError(tr('Unable to play audio: {reason}', { reason: decodeFailures[0] }))
     }
     const zeroLatencyDirectMasterSourceIds: string[] = []
-    if (audible.some(track => track.id === 'openace-video-track') && decodedTrackIds.has('openace-video-track')) zeroLatencyDirectMasterSourceIds.push('openace-video-track')
-    if (audible.some(track => track.id === 'openace-add-layer-audition') && decodedTrackIds.has('openace-add-layer-audition')) zeroLatencyDirectMasterSourceIds.push('openace-add-layer-audition')
-    if (chordBuffer) zeroLatencyDirectMasterSourceIds.push('openace-chord-track')
-    const decodedAuditionItem = tracksAndBuffers.find(item => item?.track.id === 'openace-add-layer-audition')
-    ;(window as any).__openaceAddLayerPlayback = {
+    if (audible.some(track => track.id === 'bdf-studio-video-track') && decodedTrackIds.has('bdf-studio-video-track')) zeroLatencyDirectMasterSourceIds.push('bdf-studio-video-track')
+    if (audible.some(track => track.id === 'bdf-studio-add-layer-audition') && decodedTrackIds.has('bdf-studio-add-layer-audition')) zeroLatencyDirectMasterSourceIds.push('bdf-studio-add-layer-audition')
+    if (chordBuffer) zeroLatencyDirectMasterSourceIds.push('bdf-studio-chord-track')
+    const decodedAuditionItem = tracksAndBuffers.find(item => item?.track.id === 'bdf-studio-add-layer-audition')
+    ;(window as any).__bdfStudioAddLayerPlayback = {
       active: Boolean(activeAddLayerAudition && activeAddLayerAudition.projectId === targetProject.id),
-      injected: audible.some(track => track.id === 'openace-add-layer-audition') && decodedTrackIds.has('openace-add-layer-audition'),
+      injected: audible.some(track => track.id === 'bdf-studio-add-layer-audition') && decodedTrackIds.has('bdf-studio-add-layer-audition'),
       jobId: activeAddLayerAudition?.jobId || null,
       path: activeAddLayerAudition?.path || null,
       startTicks: activeAddLayerAudition?.startTicks ?? null,
       decodedDurationSeconds: decodedAuditionItem?.buffer.duration ?? null,
-      latencyCompensated: zeroLatencyDirectMasterSourceIds.includes('openace-add-layer-audition'),
+      latencyCompensated: zeroLatencyDirectMasterSourceIds.includes('bdf-studio-add-layer-audition'),
     }
     const audibleSourceTrackIds = audible
       .filter(track => targetProject.tracks.some(sourceTrack => sourceTrack.id === track.id))
@@ -4358,7 +4356,7 @@ export default function App() {
         let loudnessNode = playback.current.loudnessNode
         let loudnessSink = playback.current.loudnessSink
         if (!loudnessNode || !loudnessSink) {
-          loudnessNode = new AudioWorkletNode(ctx, 'openace-loudness', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] })
+          loudnessNode = new AudioWorkletNode(ctx, 'bdf-studio-loudness', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] })
           loudnessSink = ctx.createGain()
           loudnessSink.gain.value = 0
           loudnessNode.connect(loudnessSink)
@@ -4475,8 +4473,8 @@ export default function App() {
       analyser.fftSize = 512
       const roomNodes: AudioNode[] = []
       const roomTail = roomEffectTail(ctx, input, targetProject, track, roomNodes)
-      if (new URLSearchParams(window.location.search).has('openace_playback_diagnostics')) {
-        const diagnostics = ((window as any).__openaceRoomPlaybackDiagnostics ||= {})
+      if (new URLSearchParams(window.location.search).has('bdf_studio_playback_diagnostics')) {
+        const diagnostics = ((window as any).__bdfStudioRoomPlaybackDiagnostics ||= {})
         diagnostics[track.id] = {
           nodeTypes: roomNodes.map(node => node.constructor.name),
           wetDelaySeconds: roomNodes[1] instanceof DelayNode ? roomNodes[1].delayTime.value : 0,
@@ -4592,7 +4590,7 @@ export default function App() {
       const gain = ctx.createGain()
       gain.gain.value = Math.max(0, Math.min(2, chordState.volume ?? 0.8))
       source.connect(transitionGain).connect(gain)
-      connectDirectMasterZeroSource('openace-chord-track', gain)
+      connectDirectMasterZeroSource('bdf-studio-chord-track', gain)
       const localOffset = scheduleOffsetSeconds
       if (localOffset >= 0 && localOffset < chordBuffer.duration) {
         pendingSourceStarts.push({ source, when: baseClock, offset: Math.min(Math.max(0, chordBuffer.duration - 0.03), localOffset), duration: Math.max(0.01, chordBuffer.duration - localOffset) })
@@ -4772,7 +4770,7 @@ export default function App() {
         sink.push(osc, harmonic)
         guideNoteCount += 1
       }
-      ;(window as any).__openaceVocalGuidePreviewCount = guideNoteCount
+      ;(window as any).__bdfStudioVocalGuidePreviewCount = guideNoteCount
     }
     scheduleGuideChunk(baseClock + 1.25, nextSources)
     const startGuidePump = guideCursor < pendingGuideNotes.length ? () => {
@@ -5315,13 +5313,13 @@ export default function App() {
         if (key === 'z' || key === 'x') {
           setVirtualKeyboardOctave(value => {
             const next = Math.max(-3, Math.min(3, value + (key === 'x' ? 1 : -1)))
-            window.localStorage.setItem('openace_virtual_midi_octave', String(next))
+            window.localStorage.setItem('bdf_studio_virtual_midi_octave', String(next))
             return next
           })
         } else {
           setVirtualKeyboardVelocity(value => {
             const next = Math.max(1, Math.min(127, value + (key === 'v' ? 10 : -10)))
-            window.localStorage.setItem('openace_virtual_midi_velocity', String(next))
+            window.localStorage.setItem('bdf_studio_virtual_midi_velocity', String(next))
             return next
           })
         }
@@ -5366,12 +5364,12 @@ export default function App() {
   const publishMidiClockStatus = useCallback(() => {
     const snapshot = midiClockStatusSnapshot(midiClockRef.current)
     setMidiClockStatus(snapshot)
-    ;(window as any).__openaceMidiClockStatus = snapshot
+    ;(window as any).__bdfStudioMidiClockStatus = snapshot
   }, [])
 
   useEffect(() => {
     midiClockEnabledRef.current = midiClockEnabled
-    window.localStorage.setItem('openace_midi_clock_enabled', midiClockEnabled ? 'on' : 'off')
+    window.localStorage.setItem('bdf_studio_midi_clock_enabled', midiClockEnabled ? 'on' : 'off')
     if (!midiClockEnabled) {
       resetMidiClockTransport(midiClockRef.current)
       publishMidiClockStatus()
@@ -5380,7 +5378,7 @@ export default function App() {
 
   useEffect(() => {
     midiClockInputIdRef.current = midiClockInputId
-    window.localStorage.setItem('openace_midi_clock_input', midiClockInputId)
+    window.localStorage.setItem('bdf_studio_midi_clock_input', midiClockInputId)
     resetMidiClockTransport(midiClockRef.current)
     publishMidiClockStatus()
   }, [midiClockInputId, publishMidiClockStatus])
@@ -5428,7 +5426,7 @@ export default function App() {
       if (clock.running && status === 0xfb) return
       // MIDI Start is explicitly song-start unless a Song Position Pointer was
       // just supplied. Continue preserves the external sequence anchor; absent
-      // any external anchor, the first Continue adopts the current OpenACE playhead.
+      // any external anchor, the first Continue adopts the current BDF Studio playhead.
       const anchor = clock.songPositionPending && clock.anchorTicks !== null
         ? clock.anchorTicks
         : status === 0xfa
@@ -5949,13 +5947,13 @@ export default function App() {
           if (followSuspended) {
             setFollowSuspended(false)
             setFollowPlayback(true)
-            window.localStorage.setItem('openace_follow_playback', 'on')
+            window.localStorage.setItem('bdf_studio_follow_playback', 'on')
             return
           }
-          setFollowPlayback(value => { const next = !value; window.localStorage.setItem('openace_follow_playback', next ? 'on' : 'off'); return next })
+          setFollowPlayback(value => { const next = !value; window.localStorage.setItem('bdf_studio_follow_playback', next ? 'on' : 'off'); return next })
         }}
         metronomeEnabled={metronomeEnabled}
-        onMetronomeToggle={() => setMetronomeEnabled(value => { const next = !value; window.localStorage.setItem('openace_metronome', next ? 'on' : 'off'); return next })}
+        onMetronomeToggle={() => setMetronomeEnabled(value => { const next = !value; window.localStorage.setItem('bdf_studio_metronome', next ? 'on' : 'off'); return next })}
         onTitleChange={title => updateProject(next => { next.title = title }, false)}
         onBpmChange={bpm => updateProject(next => {
           const clamped = Math.max(1, Math.min(360, bpm))
@@ -6069,7 +6067,7 @@ export default function App() {
           onResetLoudness={resetLoudness}
           onSoloTrack={soloTrackAce}
           globalTracksVisible={globalTracksVisible}
-          onGlobalTracksToggle={() => setGlobalTracksVisible(value => { const next = !value; window.localStorage.setItem('openace_global_tracks', next ? 'on' : 'off'); return next })}
+          onGlobalTracksToggle={() => setGlobalTracksVisible(value => { const next = !value; window.localStorage.setItem('bdf_studio_global_tracks', next ? 'on' : 'off'); return next })}
           chordTrackVisible={project.chord_track?.visible !== false}
           onChordTrackToggle={() => updateProject(next => { chordTrack(next).visible = !chordTrack(next).visible }, false)}
           videoTrackVisible={project.video_track?.visible === true}
@@ -6533,13 +6531,13 @@ export default function App() {
         />
       </div>
       {diagnostics && !vocalEngineReady && !setupNudgeDismissed && !firstRunWelcomeOpen && studioDrawerTab === null && installState?.status !== 'running' && (
-        <div className={`oa-setup-nudge ${contextualClipEditorVisible || audioEditorOpen ? 'above-editor-bar' : ''}`} role="status" aria-live="polite">
-          <div className="oa-setup-nudge-head">
+        <div className={`bdf-setup-nudge ${contextualClipEditorVisible || audioEditorOpen ? 'above-editor-bar' : ''}`} role="status" aria-live="polite">
+          <div className="bdf-setup-nudge-head">
             <Sparkles size={14} aria-hidden="true" />
             <strong>{t('Live melody preview active · Install AI Vocal to sing')}</strong>
           </div>
           <p>{t('AI vocal engine is not installed yet. Draw notes to hear the live melody preview right away, or install an open DiffSinger voicebank (CPU/GPU) or SoulX-Singer in one click.')}</p>
-          <div className="oa-setup-nudge-actions">
+          <div className="bdf-setup-nudge-actions">
             <button
               type="button"
               className="is-primary"
@@ -6560,12 +6558,12 @@ export default function App() {
         </div>
       )}
       {renderAlert && (
-        <div className="oa-render-alert" role="alert">
+        <div className="bdf-render-alert" role="alert">
           <AlertTriangle size={14} aria-hidden="true" />
-          <span className="oa-render-alert-msg">{renderAlert.message}</span>
+          <span className="bdf-render-alert-msg">{renderAlert.message}</span>
           <button
             type="button"
-            className="oa-render-alert-copy"
+            className="bdf-render-alert-copy"
             title={t('Copy error')}
             aria-label={t('Copy error')}
             onClick={() => {
@@ -6581,7 +6579,7 @@ export default function App() {
           </button>
           <button
             type="button"
-            className="oa-render-alert-action"
+            className="bdf-render-alert-action"
             onClick={() => {
               const kind = renderAlert.actionKind
               setRenderAlert(null)
@@ -6598,7 +6596,7 @@ export default function App() {
           </button>
           <button
             type="button"
-            className="oa-render-alert-close"
+            className="bdf-render-alert-close"
             aria-label={t('Dismiss')}
             onClick={() => setRenderAlert(null)}
           >
@@ -6639,9 +6637,9 @@ export default function App() {
         onClose={cancelDesktopClose}
         footer={(
           <>
-            <button type="button" className="oa-btn primary" disabled={closePrompt.busy} onClick={() => void saveProjectAndExitDesktop()}>{closePrompt.busy ? t('Working…') : t('Save and exit')}</button>
-            <button type="button" className="oa-btn danger" disabled={closePrompt.busy} onClick={exitDesktopWithoutSaving}>{t('Exit without saving')}</button>
-            <button type="button" className="oa-btn" disabled={closePrompt.busy} onClick={cancelDesktopClose}>{t('Cancel')}</button>
+            <button type="button" className="bdf-btn primary" disabled={closePrompt.busy} onClick={() => void saveProjectAndExitDesktop()}>{closePrompt.busy ? t('Working…') : t('Save and exit')}</button>
+            <button type="button" className="bdf-btn danger" disabled={closePrompt.busy} onClick={exitDesktopWithoutSaving}>{t('Exit without saving')}</button>
+            <button type="button" className="bdf-btn" disabled={closePrompt.busy} onClick={cancelDesktopClose}>{t('Cancel')}</button>
           </>
         )}
       >

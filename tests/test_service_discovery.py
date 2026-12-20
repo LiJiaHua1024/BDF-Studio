@@ -8,7 +8,7 @@ from bdf_studio.core.service_discovery import (
 )
 
 
-def test_loopback_server_base_url_honors_openace_port(monkeypatch, tmp_path):
+def test_loopback_server_base_url_honors_bdf_studio_port(monkeypatch, tmp_path):
     monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("BDF_STUDIO_PORT", "8899")
     assert loopback_server_base_url() == "http://127.0.0.1:8899"
@@ -44,7 +44,7 @@ def test_loopback_discovery_ignores_stale_pid(monkeypatch, tmp_path):
     assert loopback_server_base_url() == "http://127.0.0.1:8787"
 
 
-def test_cli_and_mcp_cancel_requests_use_openace_port(monkeypatch, tmp_path):
+def test_cli_and_mcp_cancel_requests_use_bdf_studio_port(monkeypatch, tmp_path):
     monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
     import bdf_studio.cli as cli
     import bdf_studio.mcp_server as mcp

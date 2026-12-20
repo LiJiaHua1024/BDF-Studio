@@ -1,6 +1,0 @@
-{
-  "lane": {"x": 261, "y": 459.453125, "w": 24, "h": 88},
-  "line": {"x": 262, "y": 484.265625, "w": 22, "h": 2},
-  "span": {"x": 286, "y": 472.265625, "w": 18.859375, "h": 10, "text": "-18.0", "visibleIntersectionArea": 0, "overflow": "hidden"},
-  "interpretation": "The numeric threshold label is positioned entirely outside the input meter lane, while the lane has overflow:hidden; zero pixels of the label are visible."
-}

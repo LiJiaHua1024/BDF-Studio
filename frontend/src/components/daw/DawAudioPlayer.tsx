@@ -161,7 +161,7 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
   }
 
   const classes = [
-    'oa-audio-player',
+    'bdf-audio-player',
     props.compact ? 'compact' : '',
     playing ? 'playing' : '',
     disabled ? 'disabled' : '',
@@ -172,22 +172,22 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
 
   return (
     <div className={classes} role="group" aria-label={props.ariaLabel || t('Audio preview')}>
-      <audio ref={audioRef} src={props.src} preload={props.preload ?? 'metadata'} controls={false} className="oa-audio-hidden" />
+      <audio ref={audioRef} src={props.src} preload={props.preload ?? 'metadata'} controls={false} className="bdf-audio-hidden" />
       <button
         type="button"
-        className="oa-audio-btn oa-audio-play"
+        className="bdf-audio-btn bdf-audio-play"
         disabled={disabled}
         aria-label={playing ? t('Pause') : t('Play')}
         onClick={togglePlay}
       >
         {playing ? <Pause size={11} aria-hidden="true" /> : <Play size={11} aria-hidden="true" />}
       </button>
-      <span className="oa-audio-time">
+      <span className="bdf-audio-time">
         {formatTime(currentTime)} / {formatTime(effectiveDuration)}
       </span>
       <div
         ref={trackRef}
-        className="oa-audio-track"
+        className="bdf-audio-track"
         role="slider"
         tabIndex={disabled ? -1 : 0}
         aria-label={t('Seek audio')}
@@ -200,14 +200,14 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
         onPointerCancel={onTrackPointerUp}
         onKeyDown={onTrackKeyDown}
       >
-        <div className="oa-audio-track-bg" aria-hidden="true">
-          <div className="oa-audio-track-fill" style={{ width: `${pct}%` }} />
-          <div className="oa-audio-track-thumb" style={{ left: `${pct}%` }} />
+        <div className="bdf-audio-track-bg" aria-hidden="true">
+          <div className="bdf-audio-track-fill" style={{ width: `${pct}%` }} />
+          <div className="bdf-audio-track-thumb" style={{ left: `${pct}%` }} />
         </div>
       </div>
       <button
         type="button"
-        className={`oa-audio-btn oa-audio-mute ${muted ? 'muted' : ''}`}
+        className={`bdf-audio-btn bdf-audio-mute ${muted ? 'muted' : ''}`}
         disabled={disabled}
         aria-label={muted ? t('Unmute') : t('Mute')}
         onClick={toggleMute}

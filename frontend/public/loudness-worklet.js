@@ -1,7 +1,7 @@
-// BS.1770-style K-weighted loudness measurement for OpenACE's local monitor bus.
+// BS.1770-style K-weighted loudness measurement for BDF Studio's local monitor bus.
 // The shelf coefficients are the published 48 kHz K-weighting constants. The UI
 // labels measurements as approximate whenever the host AudioContext uses another rate.
-class OpenACELoudnessProcessor extends AudioWorkletProcessor {
+class BdfStudioLoudnessProcessor extends AudioWorkletProcessor {
   constructor() {
     super()
     this.exact48k = sampleRate === 48000
@@ -218,4 +218,4 @@ class OpenACELoudnessProcessor extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor('openace-loudness', OpenACELoudnessProcessor)
+registerProcessor('bdf-studio-loudness', BdfStudioLoudnessProcessor)

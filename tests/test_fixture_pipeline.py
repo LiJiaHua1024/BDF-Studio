@@ -95,7 +95,7 @@ def test_explicit_ci_fixture_renders_wav_and_diagnostic(monkeypatch, tmp_path):
 def test_acoustic_metrics_truthfully_marks_same_pitch_contiguous_onset_ambiguous():
     from bdf_studio.core.diagnostics import measure_note_onsets_from_f0
 
-    store = ProjectStore(_tmp_path := Path("/tmp/openace_acoustic_unit"))
+    store = ProjectStore(_tmp_path := Path("/tmp/bdf_studio_acoustic_unit"))
     project = store.create("acoustic-unit")
     track = project.add_track(Track(name="Lead"))
     first = track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))

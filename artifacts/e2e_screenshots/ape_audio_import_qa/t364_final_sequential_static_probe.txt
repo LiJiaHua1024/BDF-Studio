@@ -1,8 +1,0 @@
-Live final sequential verification on port 9105:
-upload 200
-decode 200 / 49054 bytes
-delete 200
-cache WAVs after delete: 0
-lifecycle.lock files: 1
-uploads/decoded_audio tree: absent
-static /uploads/decoded_audio/<sha>.wav status: 404

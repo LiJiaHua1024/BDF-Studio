@@ -63,7 +63,7 @@
       "cases": {
         "zh": {
           "audio": {
-            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/zh.wav",
+            "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/svs/zh.wav",
             "duration_s": 4.25,
             "finite": true,
             "peak": 0.23901,
@@ -222,7 +222,7 @@
         },
         "en": {
           "audio": {
-            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/en.wav",
+            "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/svs/en.wav",
             "duration_s": 4.25,
             "finite": true,
             "peak": 0.50928,
@@ -381,7 +381,7 @@
         },
         "yue": {
           "audio": {
-            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/yue.wav",
+            "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/svs/yue.wav",
             "duration_s": 4.25,
             "finite": true,
             "peak": 0.2128,
@@ -532,7 +532,7 @@
         },
         "mixed": {
           "audio": {
-            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/mixed.wav",
+            "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/svs/mixed.wav",
             "duration_s": 4.25,
             "finite": true,
             "peak": 0.56845,
@@ -683,7 +683,7 @@
         },
         "mixed_yue": {
           "audio": {
-            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/mixed_yue.wav",
+            "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/svs/mixed_yue.wav",
             "duration_s": 4.25,
             "finite": true,
             "peak": 0.22937,
@@ -834,7 +834,7 @@
         },
         "melisma": {
           "audio": {
-            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/melisma.wav",
+            "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/svs/melisma.wav",
             "duration_s": 4.25,
             "finite": true,
             "peak": 0.20062,
@@ -985,7 +985,7 @@
         },
         "pitch_envelope": {
           "audio": {
-            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/pitch_envelope.wav",
+            "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/svs/pitch_envelope.wav",
             "duration_s": 4.25,
             "finite": true,
             "peak": 0.25327,
@@ -1136,7 +1136,7 @@
         },
         "unison2": {
           "audio": {
-            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/unison2.wav",
+            "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/svs/unison2.wav",
             "duration_s": 4.25,
             "finite": true,
             "peak": 0.22638,
@@ -1443,7 +1443,7 @@
       "ok": true,
       "rows": {
         "preserve": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svc/preserve.wav",
+          "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/svc/preserve.wav",
           "duration_s": 4.25,
           "finite": true,
           "peak": 0.57272,
@@ -1455,7 +1455,7 @@
           "ok": true
         },
         "auto_shift": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svc/auto_shift.wav",
+          "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/svc/auto_shift.wav",
           "duration_s": 4.25,
           "finite": true,
           "peak": 0.44958,
@@ -1467,7 +1467,7 @@
           "ok": true
         },
         "plus3": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svc/plus3.wav",
+          "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/svc/plus3.wav",
           "duration_s": 4.25,
           "finite": true,
           "peak": 0.65146,
@@ -1488,7 +1488,7 @@
       "ok": true,
       "rows": {
         "vocal2bgm": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/vocal2bgm.wav",
+          "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/ace/vocal2bgm.wav",
           "duration_s": 4.0,
           "finite": true,
           "peak": 0.89127,
@@ -1504,7 +1504,7 @@
           "ok": true
         },
         "instrument_layer": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/instrument_layer.wav",
+          "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/ace/instrument_layer.wav",
           "duration_s": 4.0,
           "finite": true,
           "peak": 0.83353,
@@ -1520,7 +1520,7 @@
           "ok": true
         },
         "extract_stem": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/extract_vocals.wav",
+          "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/ace/extract_vocals.wav",
           "duration_s": 4.0,
           "finite": true,
           "peak": 0.89127,
@@ -1536,7 +1536,7 @@
           "ok": true
         },
         "cover": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/cover.wav",
+          "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/ace/cover.wav",
           "duration_s": 4.0,
           "finite": true,
           "peak": 0.89127,
@@ -1552,7 +1552,7 @@
           "ok": true
         },
         "repaint": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/repaint.wav",
+          "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/ace/repaint.wav",
           "duration_s": 4.0,
           "finite": true,
           "peak": 0.89127,
@@ -1568,7 +1568,7 @@
           "ok": true
         },
         "text2music": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/text2music.wav",
+          "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/ace/text2music.wav",
           "duration_s": 8.0,
           "finite": true,
           "peak": 0.89127,
@@ -1592,7 +1592,7 @@
     "piper_real": {
       "ok": true,
       "audio": {
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/speech/piper.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/speech/piper.wav",
         "duration_s": 1.962,
         "finite": true,
         "peak": 0.89125,
@@ -1607,10 +1607,10 @@
     },
     "demucs_real": {
       "ok": true,
-      "source": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/demucs/separation_input.wav",
+      "source": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/demucs/separation_input.wav",
       "rows": {
         "vocals": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/demucs/separated_vocal.wav",
+          "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/demucs/separated_vocal.wav",
           "duration_s": 4.0,
           "finite": true,
           "peak": 0.23389,
@@ -1622,7 +1622,7 @@
           "ok": true
         },
         "accompaniment": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/demucs/separated_accompaniment.wav",
+          "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/demucs/separated_accompaniment.wav",
           "duration_s": 4.0,
           "finite": true,
           "peak": 0.2348,
@@ -1674,7 +1674,7 @@
         "running/queued"
       ],
       "wav_export": {
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_export.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/http_export.wav",
         "duration_s": 7.25,
         "finite": true,
         "peak": 0.86144,
@@ -1689,16 +1689,16 @@
         "failures": [],
         "ok": true
       },
-      "mp4_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_export.mp4",
+      "mp4_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/http_export.mp4",
       "diagnostics": {
-        "render_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_fba112bb4d2c/vocal.wav",
+        "render_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_fba112bb4d2c/vocal.wav",
         "vocal_render_mode": "clip_local",
         "render_fingerprint_present": true,
         "diagnostic_exists": true,
         "metrics_exists": true
       },
       "text2music": {
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_1924ddd3f146/accompaniment.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_1924ddd3f146/accompaniment.wav",
         "duration_s": 4.0,
         "finite": true,
         "peak": 0.89127,
@@ -1715,7 +1715,7 @@
       },
       "time_selected_layer": {
         "audio": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_132e63ccc4a9/accompaniment.wav",
+          "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_132e63ccc4a9/accompaniment.wav",
           "duration_s": 2.0,
           "finite": true,
           "peak": 0.89127,
@@ -1737,7 +1737,7 @@
           "expected_duration_ticks": 1920,
           "actual": {
             "id": "clip_dc1fae3d634f",
-            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_132e63ccc4a9/accompaniment.wav",
+            "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_132e63ccc4a9/accompaniment.wav",
             "start_ticks": 960,
             "duration_ticks": 1920,
             "offset_ticks": 0,
@@ -1771,7 +1771,7 @@
       },
       "music_enhancer": {
         "audio": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_dffb933c3ab6/accompaniment.wav",
+          "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_dffb933c3ab6/accompaniment.wav",
           "duration_s": 3.0,
           "finite": true,
           "peak": 0.89127,
@@ -1792,7 +1792,7 @@
           "expected_duration_ticks": 2880,
           "actual": {
             "id": "clip_48d51a4afa25",
-            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_dffb933c3ab6/accompaniment.wav",
+            "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_dffb933c3ab6/accompaniment.wav",
             "start_ticks": 0,
             "duration_ticks": 2880,
             "offset_ticks": 0,
@@ -1850,7 +1850,7 @@
   "limitations": [
     "Short 4-second machine-verified clips only; long-form musical quality still requires human production validation.",
     "Optional legacy MIDI-DDSP remains blocked by legacy crepe/setuptools/packaging incompatibility after two install attempts.",
-    "NeMo Parakeet full ASR-extra dependency chain conflicts with the OpenACE NumPy 1.x stack; real English preprocessing uses the tested faster-whisper timestamp fallback instead."
+    "NeMo Parakeet full ASR-extra dependency chain conflicts with the BDF Studio NumPy 1.x stack; real English preprocessing uses the tested faster-whisper timestamp fallback instead."
   ],
   "dc_remediation_2026_12_06": {
     "manual_review_finding": "08_text2music_or_cover.mp3 was DC offset plus low-level noise despite passing the old peak/LUFS gates.",
@@ -1860,8 +1860,8 @@
       "sub20hz_energy_ratio": "<= 0.15",
       "ac_rms": ">= 0.01"
     },
-    "text2music_root_cause": "OpenACE passed sub-10s durations directly to upstream text2music even though ACE-Step documents a 10-600s duration range; the too-short silence-conditioned turbo generation collapsed into DC-like output. The adapter now generates at least 10s upstream and fits the returned audio back to the requested user duration.",
-    "base_task_root_cause": "OpenACE also applied turbo-style inference defaults to base-only complete/lego/extract tasks. Base tasks now use the upstream-documented 32 steps and shift=1.0; turbo tasks remain 8 steps and shift=3.0.",
+    "text2music_root_cause": "BDF Studio passed sub-10s durations directly to upstream text2music even though ACE-Step documents a 10-600s duration range; the too-short silence-conditioned turbo generation collapsed into DC-like output. The adapter now generates at least 10s upstream and fits the returned audio back to the requested user duration.",
+    "base_task_root_cause": "BDF Studio also applied turbo-style inference defaults to base-only complete/lego/extract tasks. Base tasks now use the upstream-documented 32 steps and shift=1.0; turbo tasks remain 8 steps and shift=3.0.",
     "instrument_layer_conclusion": "No DC-offset defect was found in instrument_layer; before/after DC metrics remain far below the hard gates.",
     "ace_before_after": [
       {

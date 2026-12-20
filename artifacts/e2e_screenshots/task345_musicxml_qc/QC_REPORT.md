@@ -1,3 +1,0 @@
-# Task345 MusicXML drag QC
-
-One low defect: valid MusicXML dropped onto a non-vocal lane is rejected atomically but the error says `vocal MIDI drag import requires...`, mislabeling the format as MIDI. All other tested behavior passed: XML/MXL exact file-zero/tie/durable placement; mixed/instrumental/malformed/score-timewise controlled atomic rejection; fresh undo/redo/reload; MIDI normal/Ctrl regression; narrow layout and clean console/network. Initial undo confusion was harness/state-related; controlled fresh probes proved one-step undo works after both one and two valid imports and after an intervening failed drop.

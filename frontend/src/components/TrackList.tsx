@@ -58,12 +58,12 @@ const HARMONY_MODE_OPTIONS: { value: HarmonyMode; label: string }[] = [
 ]
 
 function storedScaleRoot(): number {
-  const value = Number(window.localStorage.getItem('openace_scale_root') || 0)
+  const value = Number(window.localStorage.getItem('bdf_studio_scale_root') || 0)
   return Number.isFinite(value) ? Math.max(0, Math.min(11, Math.round(value))) : 0
 }
 
 function storedScaleType(): string {
-  return validScaleType(window.localStorage.getItem('openace_scale_type'))
+  return validScaleType(window.localStorage.getItem('bdf_studio_scale_type'))
 }
 
 const TRACK_TYPE_LABEL_KEYS: Record<Track['type'], string> = {
@@ -208,7 +208,7 @@ function TrackList(props: Props) {
     voiceLibraryOpen && !props.voicePlacementVoiceId,
     () => setVoiceLibraryOpen(false),
     voiceLibraryRef,
-    { ignoreSelectors: ['.oa-select-menu', '.oa-modal', '.oa-modal-backdrop', '.voice-library-toggle', '.track-voice-entry'] },
+    { ignoreSelectors: ['.bdf-select-menu', '.bdf-modal', '.bdf-modal-backdrop', '.voice-library-toggle', '.track-voice-entry'] },
   )
 
   const orderedSelection = (ids: string[] = selectedTrackIds) => props.project.tracks.filter(track => ids.includes(track.id)).map(track => track.id)
@@ -303,7 +303,7 @@ function TrackList(props: Props) {
   }, [voiceLibraryOpen])
 
   function voiceDropPayload(event: React.DragEvent): VoiceProfile | null {
-    const raw = event.dataTransfer.getData('application/x-openace-voice')
+    const raw = event.dataTransfer.getData('application/x-bdf-studio-voice')
     if (!raw) return null
     try { return JSON.parse(raw) as VoiceProfile } catch { return null }
   }
@@ -617,7 +617,7 @@ function TrackList(props: Props) {
     const infoOpen = voiceInfoId === voice.id
     return (
       <div key={voice.id} className={`voice-library-card${props.voicePlacementVoiceId === voice.id ? ' armed' : ''}${voice.origin === 'premade-open-demo' ? ' premade' : ''}`} draggable title={`${voice.duration_seconds.toFixed(1)}s · ${voice.sample_rate}Hz${provenance}${voice.quality_warnings.length ? ` · ${voice.quality_warnings.join('; ')}` : ''}`} onDragStart={event => {
-        event.dataTransfer.setData('application/x-openace-voice', JSON.stringify(voice))
+        event.dataTransfer.setData('application/x-bdf-studio-voice', JSON.stringify(voice))
         event.dataTransfer.effectAllowed = 'copy'
       }} onClick={() => props.onVoicePlacementChange?.(props.voicePlacementVoiceId === voice.id ? null : { id: voice.id, name: voice.name, path: voice.path })}>
         <div className="voice-library-card-title">
@@ -830,7 +830,7 @@ function TrackList(props: Props) {
             className={`track-card ${orderedSelection().includes(track.id) ? 'multi-selected' : ''} ${track.id === props.selectedTrackId ? 'selected' : ''}`}
             onClick={event => selectTrack(event, track.id)}
             onContextMenu={event => openMenu(event, track.id)}
-            onDragOver={event => { if (track.type === 'vocal' && !track.frozen && event.dataTransfer.types.includes('application/x-openace-voice')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' } }}
+            onDragOver={event => { if (track.type === 'vocal' && !track.frozen && event.dataTransfer.types.includes('application/x-bdf-studio-voice')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' } }}
             onDrop={event => replaceTrackVoice(event, track)}
           >
             <div className="track-corner-index" style={{ background: track.color }} title={t('Track {index}', { index: trackIndex + 1 })}>

@@ -115,13 +115,13 @@ def _smooth_compressor_reduction(target: np.ndarray, attack_coeff: float, releas
     return smoothed
 
 
-def apply_little_compressor(data: np.ndarray, sample_rate: int, effect: EffectInstance) -> np.ndarray:
+def apply_vocal_compressor(data: np.ndarray, sample_rate: int, effect: EffectInstance) -> np.ndarray:
     if data.ndim == 1:
         data = data[:, None]
     if not len(data):
         return data.astype(np.float32, copy=False)
-    assert effect.little_compressor is not None
-    settings = effect.little_compressor
+    assert effect.vocal_compressor is not None
+    settings = effect.vocal_compressor
     source = data.astype(np.float64, copy=False)
     peak = np.max(np.abs(source), axis=1)
     level_db = 20.0 * np.log10(np.maximum(peak, 1e-7))
@@ -151,13 +151,13 @@ def _limiter_reduction_envelope(required: np.ndarray, attack_coeff: float, relea
     return envelope
 
 
-def apply_little_limiter(data: np.ndarray, sample_rate: int, effect: EffectInstance) -> np.ndarray:
+def apply_master_limiter(data: np.ndarray, sample_rate: int, effect: EffectInstance) -> np.ndarray:
     if data.ndim == 1:
         data = data[:, None]
     if not len(data):
         return data.astype(np.float32, copy=False)
-    assert effect.little_limiter is not None
-    settings = effect.little_limiter
+    assert effect.master_limiter is not None
+    settings = effect.master_limiter
     gained = data.astype(np.float64, copy=False) * (10.0 ** (float(settings.gain_db) / 20.0))
     peak = true_peak_per_sample(gained, oversample=4)
     level_db = 20.0 * np.log10(np.maximum(peak, 1e-7))
@@ -177,7 +177,7 @@ def apply_little_limiter(data: np.ndarray, sample_rate: int, effect: EffectInsta
 
 
 # ACE documents only the intent of these one-click vocal curves, not their
-# coefficients. These are explicit OpenACE approximations made from stable RBJ
+# coefficients. These are explicit BDF Studio approximations made from stable RBJ
 # shelves/bells; they are real processing, not proprietary-curve clones.
 _VOCAL_EQ_PRESETS = {
     "choir": (
@@ -237,13 +237,13 @@ def _rbj_crossover(sample_rate: int, frequency_hz: float, high: bool) -> tuple[n
     return np.array([b0 / a0, b1 / a0, b2 / a0], dtype=np.float64), np.array([1.0, a1 / a0, a2 / a0], dtype=np.float64)
 
 
-def apply_little_deesser(data: np.ndarray, sample_rate: int, effect: EffectInstance) -> np.ndarray:
+def apply_vocal_deesser(data: np.ndarray, sample_rate: int, effect: EffectInstance) -> np.ndarray:
     if data.ndim == 1:
         data = data[:, None]
     if not len(data):
         return data.astype(np.float32, copy=False)
-    assert effect.little_deesser is not None
-    settings = effect.little_deesser
+    assert effect.vocal_deesser is not None
+    settings = effect.vocal_deesser
     source = data.astype(np.float64, copy=False)
     low_b, low_a = _rbj_crossover(sample_rate, settings.frequency_hz, False)
     high_b, high_a = _rbj_crossover(sample_rate, settings.frequency_hz, True)
@@ -257,7 +257,7 @@ def apply_little_deesser(data: np.ndarray, sample_rate: int, effect: EffectInsta
     peak = np.max(np.abs(high), axis=1)
     level_db = 20.0 * np.log10(np.maximum(peak, 1e-7))
     # ACE exposes no ratio/envelope knobs. These fixed values are explicit
-    # OpenACE vocal-de-essing internals, not a claim about proprietary ACE DSP.
+    # BDF Studio vocal-de-essing internals, not a claim about proprietary ACE DSP.
     detector = CompressorSettings(threshold_db=settings.threshold_db, ratio=6.0, attack_ms=2.0, release_ms=80.0, makeup_db=0.0, knee_db=6.0)
     target = _compressor_gain_reduction_db(level_db, detector)
     attack_coeff = math.exp(-1.0 / max(1.0, sample_rate * detector.attack_ms / 1000.0))
@@ -323,19 +323,19 @@ def _reverb_convolution_scale(impulse: np.ndarray) -> float:
     return 0.5 / math.sqrt(mean_channel_energy)
 
 
-def little_reverb_tail_samples(effect: EffectInstance, sample_rate: int) -> int:
-    """Maximum non-zero decay extension added by an active little_reverb instance."""
-    if not effect_is_processing(effect) or effect.type != "little_reverb" or effect.little_reverb is None:
+def studio_reverb_tail_samples(effect: EffectInstance, sample_rate: int) -> int:
+    """Maximum non-zero decay extension added by an active studio_reverb instance."""
+    if not effect_is_processing(effect) or effect.type != "studio_reverb" or effect.studio_reverb is None:
         return 0
-    if float(effect.little_reverb.wet_percent) <= 1e-9:
+    if float(effect.studio_reverb.wet_percent) <= 1e-9:
         return 0
-    duration, _decay, _damping = _REVERB_PRESETS[effect.little_reverb.preset]
+    duration, _decay, _damping = _REVERB_PRESETS[effect.studio_reverb.preset]
     return max(32, int(round(duration * sample_rate))) - 1
 
 
 def effect_chain_tail_samples(effects: Iterable[EffectInstance], sample_rate: int) -> int:
     """Maximum convolution tail extension contributed by active reverb inserts in a chain."""
-    return sum(little_reverb_tail_samples(effect, sample_rate) for effect in effects)
+    return sum(studio_reverb_tail_samples(effect, sample_rate) for effect in effects)
 
 
 def room_effect_tail_samples(room_size: str, room_distance: float, track_type, sample_rate: int) -> int:
@@ -371,7 +371,7 @@ def _finalize_reverb_tail(output: np.ndarray, dry_length: int, sample_rate: int)
     return trimmed
 
 
-def apply_little_reverb(
+def apply_studio_reverb(
     data: np.ndarray,
     sample_rate: int,
     effect: EffectInstance,
@@ -382,8 +382,8 @@ def apply_little_reverb(
         data = data[:, None]
     if not len(data):
         return data.astype(np.float32, copy=False)
-    assert effect.little_reverb is not None
-    settings = effect.little_reverb
+    assert effect.studio_reverb is not None
+    settings = effect.studio_reverb
     wet_amount = float(settings.wet_percent) / 100.0
     if wet_amount <= 1e-9:
         return data.astype(np.float32, copy=False)
@@ -458,7 +458,7 @@ def apply_room_effect(
     *,
     preserve_tail: bool = False,
 ) -> np.ndarray:
-    """Position a vocal in the shared room with explicit OpenACE approximations.
+    """Position a vocal in the shared room with explicit BDF Studio approximations.
 
     ACE documents the marker/room-size interaction but not its proprietary DSP.
     This implementation uses distance-dependent level, wet-only acoustic delay,
@@ -521,16 +521,16 @@ def apply_effect_chain(
             continue
         if effect.type == "eq3":
             processed = apply_eq3(processed, sample_rate, effect)
-        elif effect.type == "little_compressor":
-            processed = apply_little_compressor(processed, sample_rate, effect)
-        elif effect.type == "little_reverb":
-            processed = apply_little_reverb(processed, sample_rate, effect, preserve_tail=preserve_tail)
-        elif effect.type == "little_deesser":
-            processed = apply_little_deesser(processed, sample_rate, effect)
+        elif effect.type == "vocal_compressor":
+            processed = apply_vocal_compressor(processed, sample_rate, effect)
+        elif effect.type == "studio_reverb":
+            processed = apply_studio_reverb(processed, sample_rate, effect, preserve_tail=preserve_tail)
+        elif effect.type == "vocal_deesser":
+            processed = apply_vocal_deesser(processed, sample_rate, effect)
         elif effect.type == "vocal_eq":
             processed = apply_vocal_eq(processed, sample_rate, effect)
-        elif effect.type == "little_limiter":
-            processed = apply_little_limiter(processed, sample_rate, effect)
+        elif effect.type == "master_limiter":
+            processed = apply_master_limiter(processed, sample_rate, effect)
         elif effect.type == "external_plugin":
             processed = plugin_host.process_external_plugin_effect(effect, processed, sample_rate, preserve_tail=preserve_tail)
         else:

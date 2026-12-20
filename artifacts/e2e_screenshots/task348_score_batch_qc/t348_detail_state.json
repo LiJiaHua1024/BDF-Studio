@@ -1,6 +1,0 @@
-{
-  "ufdata_phonemes_preserved": ["hh", "eh", "l"],
-  "ufdata_relative_step_pitch_at_filezero": [[1200, 20.0, "step"], [1440, 40.0, "step"], [1680, -10.0, "step"]],
-  "midi_split_pitchbend_copied_to_clip": [[1200, 100.012, "linear"]],
-  "source": "browser primary project project_1792e2e3eaaa after reload"
-}

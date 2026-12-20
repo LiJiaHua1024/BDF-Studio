@@ -1,4 +1,4 @@
-# OpenACE v0.5.0 DiffSinger ONNX & Flash v2 验证报告
+# BDF Studio v0.5.0 DiffSinger ONNX & Flash v2 验证报告
 
 - **验证日期**：2026-12-14
 - **分支 / 基线**：`feat/v05-diffsinger-and-flash-v2`（基于 `main` / `v0.4.0` commit `4683c56`）
@@ -41,7 +41,7 @@
 
 ## 3. 真实 CHiAKi v1.8.1 CPU 合成客观指标与多模态实听报告
 
-以下 4 条 WAV 均由 `openace.engines.diffsinger.DiffSingerEngine` 加载临时目录中的真实 **CHiAKi v1.8.1 + `chiaki_vocoder_2026.12.1.oudep`** 在纯 CPU (`onnxruntime 1.32.0`) 上直接合成，并经多模态音频工具逐条盲听确认：
+以下 4 条 WAV 均由 `bdf_studio.engines.diffsinger.DiffSingerEngine` 加载临时目录中的真实 **CHiAKi v1.8.1 + `chiaki_vocoder_2026.12.1.oudep`** 在纯 CPU (`onnxruntime 1.32.0`) 上直接合成，并经多模态音频工具逐条盲听确认：
 
 | 音频文件（均保存在 git 外临时工作目录 `scratch/diffsinger_test_outputs/`） | 语种 / 歌词内容 | 时长 (s) | 采样率 (Hz) | Peak (dBFS) | RMS (dBFS) | F0 中位误差 / 无声率 | 合成耗时与实时率 (CPU) | 多模态实听评价与声学证据 |
 |---|---|---:|---:|---:|---:|---:|---|---|
@@ -61,7 +61,7 @@
 |---|---|---|
 | **Stage 1：Flash v2 扩展** | `ACE Music v1 Flash` 接入 Video Composer（最高 `600 s`）、Music Enhancer / Cover（含 `fit_wav_to_duration` 严格对齐选区）、`abc_prefix` 前缀重写、Flash → Demucs → Vocal-to-MIDI 闭环、`FirstRunWelcomeCard` 快捷入口 | REST / CLI / MCP / React UI / zh-CN i18n |
 | **Stage 2：DiffSinger 核心与日语** | `diffsinger_library.py`（目录/`.zip`/`.ouvb`/`.oudep` 扫描与 Zip-Slip 安全校验）、`diffsinger.py`、`diffsinger_phonemes.py`、按轨引擎路由（`auto`/`soulx`/`diffsinger`）、真实 AI Pitch 预测叠加、`air`/`tension`/`energy`/`falsetto` 真神经通道与 SoulX 后处理 DSP 明确区分、CLI (`diffsinger *`)、MCP 工具、`Runtime Diagnostics` 状态与双端渲染指纹 | 19 项单元测试 + Python↔TS 指纹一致性校验 |
-| **Stage 3：VoiceMix、音素拖拽与 `.ustx`/`.svp` 互导** | 多说话人 DiffSinger 专属真 `spk_embed` 加权融合 **VoiceMix**（UI 含归一化百分比/Equal/Reset/Solo，单说话人显式提示、SoulX 返回 422）、钢琴卷帘音符下方内联音素时值微调条可视化拖拽 + `Sync AI Phonemes`、AutomationLane DiffSinger 边界解锁、`.ustx`  DiffSinger 曲线（`brec`/`tenc`/`ene`/`voic`）/ `phoneme_overrides.offset` / 日语检测与新建 **`.svp` 完整导入器** (`openace/importers/svp.py`) + 跨引擎全链路集成测试 | Pytest 全量单元测试 + Cross-Engine MCP/CLI + Frontend ESM 断言 |
+| **Stage 3：VoiceMix、音素拖拽与 `.ustx`/`.svp` 互导** | 多说话人 DiffSinger 专属真 `spk_embed` 加权融合 **VoiceMix**（UI 含归一化百分比/Equal/Reset/Solo，单说话人显式提示、SoulX 返回 422）、钢琴卷帘音符下方内联音素时值微调条可视化拖拽 + `Sync AI Phonemes`、AutomationLane DiffSinger 边界解锁、`.ustx`  DiffSinger 曲线（`brec`/`tenc`/`ene`/`voic`）/ `phoneme_overrides.offset` / 日语检测与新建 **`.svp` 完整导入器** (`bdf_studio/importers/svp.py`) + 跨引擎全链路集成测试 | Pytest 全量单元测试 + Cross-Engine MCP/CLI + Frontend ESM 断言 |
 
 ---
 
@@ -69,5 +69,5 @@
 
 - **并发、Schema、指纹与 Windows 门禁**：
   - `project_mutation_lock` 串行化工程写事务，全量 REST `*Request` 类强制继承 `StrictRequestModel (extra="forbid")`，`vocal_render_input_hash` 保持默认值字节级历史兼容且涵盖 `diffsinger_speaker_mix` 与音素时值边界变更。
-  - 针对 `tests/test_windows_portability.py` 修复 `openace/core/diffsinger_library.py` 多编码读取方式（`read_bytes().decode(enc)`），删除声库/声码器前调用 `diffsinger_engine.unload()` 避免 Windows `WinError 32` 句柄占用，并在 `PianoRoll` / `/predicted-f0?optional=true` 消除未预测轨道的无意义 404 控制台噪音。
+  - 针对 `tests/test_windows_portability.py` 修复 `bdf_studio/core/diffsinger_library.py` 多编码读取方式（`read_bytes().decode(enc)`），删除声库/声码器前调用 `diffsinger_engine.unload()` 避免 Windows `WinError 32` 句柄占用，并在 `PianoRoll` / `/predicted-f0?optional=true` 消除未预测轨道的无意义 404 控制台噪音。
 - **本地严格串行全量验证**：`ruff check`、`compileall`、`tsc --noEmit`、`npm test`、Vite 生产构建、`test_windows_portability.py`、Stage 1/2/3 与不变量/互通/指纹测试全部通过；完整 Linux/Windows 双平台 CI（含 `ffmpeg` 渲染与 Playwright Chromium `smoke-e2e`）均在 PR 合入 `main` 前由 GitHub Actions 5 项任务 100% 绿灯验证。

@@ -57,7 +57,7 @@ def _write_fake_diffsinger_voicebank(
 ) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     (root / "character.yaml").write_text(
-        yaml.safe_dump({"name": name, "author": "OpenACE Test"}, sort_keys=False),
+        yaml.safe_dump({"name": name, "author": "BDF Studio Test"}, sort_keys=False),
         encoding="utf-8",
     )
     phonemes = {

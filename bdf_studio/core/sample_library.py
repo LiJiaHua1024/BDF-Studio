@@ -467,7 +467,7 @@ class LocalSampleLibrary:
         )
         if not candidate_dir.is_dir():
             return
-        for path in sorted(candidate_dir.glob("*.openace.json")):
+        for path in sorted(candidate_dir.glob("*.bdfproj")):
             try:
                 yield Project.load(path)
             except Exception:

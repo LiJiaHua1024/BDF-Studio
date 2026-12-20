@@ -97,7 +97,7 @@ def test_m52_handoff_panel_watcher_clip_context_copy_drag_and_manual_import(tmp_
                 page.goto(f"{base}/?m52-handoff={time.time()}", wait_until="networkidle")
                 page.wait_for_selector(".arrangement-view canvas", timeout=7000)
 
-                page.locator(".oa-dock-pill").click()
+                page.locator(".bdf-dock-pill").click()
                 page.wait_for_selector(".v2-drawer-tabs", timeout=4000)
                 page.locator(".v2-drawer-tabs button", has_text="Export").click()
                 page.wait_for_selector("[data-testid='handoff-panel']", timeout=5000)
@@ -203,7 +203,7 @@ def test_m52_handoff_panel_watcher_clip_context_copy_drag_and_manual_import(tmp_
                 data_out, rate = sf.read(str(context_artifact))
                 assert rate == 48000 and len(data_out) == 24000
 
-                # OpenACE-generated WAV artifacts carry metadata/manifest boundaries and
+                # BDF Studio-generated WAV artifacts carry metadata/manifest boundaries and
                 # must not be re-reported as external incoming audio by the watcher.
                 time.sleep(2.4)
                 status = httpx.get(f"{base}/api/handoff/status", timeout=2).json()
@@ -213,7 +213,7 @@ def test_m52_handoff_panel_watcher_clip_context_copy_drag_and_manual_import(tmp_
                 assert not list(handoff.rglob("*.tmp"))
 
                 if page.locator('[data-testid="handoff-panel"]').count() == 0:
-                    page.locator(".oa-dock-pill").click()
+                    page.locator(".bdf-dock-pill").click()
                     page.locator(".v2-drawer-tabs button", has_text="Export").click()
                     page.wait_for_selector('[data-testid="handoff-panel"]', timeout=4000)
 

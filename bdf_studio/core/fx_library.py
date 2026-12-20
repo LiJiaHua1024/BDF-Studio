@@ -14,14 +14,14 @@ from typing import Any
 from .models import EffectInstance, Project, new_id
 from .platform_utils import atomic_write_text, read_text_shared
 
-EFFECT_TYPES = ("eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter")
+EFFECT_TYPES = ("eq3", "vocal_compressor", "studio_reverb", "vocal_deesser", "vocal_eq", "master_limiter")
 BUILTIN_EFFECTS = [
     {"key": "eq3", "name": "EQ 3", "vendor": "BDF Studio", "category": "EQ"},
-    {"key": "little_compressor", "name": "Vocal Comp", "vendor": "BDF Studio", "category": "Dynamics"},
-    {"key": "little_reverb", "name": "Studio Reverb", "vendor": "BDF Studio", "category": "Reverb"},
-    {"key": "little_deesser", "name": "De-Esser", "vendor": "BDF Studio", "category": "Dynamics"},
+    {"key": "vocal_compressor", "name": "Vocal Comp", "vendor": "BDF Studio", "category": "Dynamics"},
+    {"key": "studio_reverb", "name": "Studio Reverb", "vendor": "BDF Studio", "category": "Reverb"},
+    {"key": "vocal_deesser", "name": "De-Esser", "vendor": "BDF Studio", "category": "Dynamics"},
     {"key": "vocal_eq", "name": "Vocal EQ", "vendor": "BDF Studio", "category": "EQ"},
-    {"key": "little_limiter", "name": "Master Limiter", "vendor": "BDF Studio", "category": "Dynamics"},
+    {"key": "master_limiter", "name": "Master Limiter", "vendor": "BDF Studio", "category": "Dynamics"},
 ]
 
 
@@ -46,60 +46,60 @@ def premade_chain_presets() -> list[dict[str, Any]]:
     """Built-in BDF Studio starting-point insert chains."""
     return [
         {
-            "id": "openace_vocal_cleanup",
+            "id": "bdf_vocal_cleanup",
             "name": "Vocal Cleanup",
             "vendor": "BDF Studio",
-            "source": "openace",
+            "source": "bdf_studio",
             "description": "Balanced starter chain: controlled sibilance into gentle compression and presence EQ.",
             "effects": [
-                _premade_effect("little_deesser", {"little_deesser": {"threshold_db": -32.0, "frequency_hz": 6200.0}}),
-                _premade_effect("little_compressor", {"little_compressor": {"threshold_db": -22.0, "ratio": 2.5, "makeup_db": 1.5}}),
+                _premade_effect("vocal_deesser", {"vocal_deesser": {"threshold_db": -32.0, "frequency_hz": 6200.0}}),
+                _premade_effect("vocal_compressor", {"vocal_compressor": {"threshold_db": -22.0, "ratio": 2.5, "makeup_db": 1.5}}),
                 _premade_effect("eq3", {"eq3": {"high": {"frequency_hz": 7200.0, "gain_db": 1.5, "q": 0.707}}}),
             ],
         },
         {
-            "id": "openace_vocal_space",
+            "id": "bdf_vocal_space",
             "name": "Vocal Space",
             "vendor": "BDF Studio",
-            "source": "openace",
+            "source": "bdf_studio",
             "description": "Balanced starter chain: vocal control before a restrained hall space.",
             "effects": [
-                _premade_effect("little_deesser"),
-                _premade_effect("little_compressor", {"little_compressor": {"threshold_db": -20.0, "ratio": 3.0}}),
-                _premade_effect("little_reverb", {"little_reverb": {"preset": "hall", "wet_percent": 24.0}}),
+                _premade_effect("vocal_deesser"),
+                _premade_effect("vocal_compressor", {"vocal_compressor": {"threshold_db": -20.0, "ratio": 3.0}}),
+                _premade_effect("studio_reverb", {"studio_reverb": {"preset": "hall", "wet_percent": 24.0}}),
             ],
         },
         {
-            "id": "openace_backing_glue",
+            "id": "bdf_backing_glue",
             "name": "Backing Vocal Glue",
             "vendor": "BDF Studio",
-            "source": "openace",
+            "source": "bdf_studio",
             "description": "Balanced starter chain: backing-vocal EQ with glue compression and a small room.",
             "effects": [
                 _premade_effect("vocal_eq", {"vocal_eq": {"preset": "backing"}}),
-                _premade_effect("little_compressor", {"little_compressor": {"threshold_db": -24.0, "ratio": 2.0}}),
-                _premade_effect("little_reverb", {"little_reverb": {"preset": "room", "wet_percent": 16.0}}),
+                _premade_effect("vocal_compressor", {"vocal_compressor": {"threshold_db": -24.0, "ratio": 2.0}}),
+                _premade_effect("studio_reverb", {"studio_reverb": {"preset": "room", "wet_percent": 16.0}}),
             ],
         },
         {
-            "id": "openace_master_safety",
+            "id": "bdf_master_safety",
             "name": "Master Safety",
             "vendor": "BDF Studio",
-            "source": "openace",
+            "source": "bdf_studio",
             "description": "Balanced starter chain: transparent hard-ceiling protection for a master bus.",
-            "effects": [_premade_effect("little_limiter", {"little_limiter": {"gain_db": 0.0, "ceiling_db": -0.3}})],
+            "effects": [_premade_effect("master_limiter", {"master_limiter": {"gain_db": 0.0, "ceiling_db": -0.3}})],
         },
         {
-            "id": "openace_vocal_polish",
+            "id": "bdf_vocal_polish",
             "name": "Vocal Polish",
             "vendor": "BDF Studio",
-            "source": "openace",
+            "source": "bdf_studio",
             "description": "Balanced starter chain: gentle vocal presence, de-essing, compression, and subtle room ambiance.",
             "effects": [
                 _premade_effect("vocal_eq", {"vocal_eq": {"preset": "lead"}}),
-                _premade_effect("little_deesser", {"little_deesser": {"threshold_db": -30.0, "frequency_hz": 6500.0}}),
-                _premade_effect("little_compressor", {"little_compressor": {"threshold_db": -20.0, "ratio": 2.8, "makeup_db": 2.0}}),
-                _premade_effect("little_reverb", {"little_reverb": {"preset": "room", "wet_percent": 14.0}}),
+                _premade_effect("vocal_deesser", {"vocal_deesser": {"threshold_db": -30.0, "frequency_hz": 6500.0}}),
+                _premade_effect("vocal_compressor", {"vocal_compressor": {"threshold_db": -20.0, "ratio": 2.8, "makeup_db": 2.0}}),
+                _premade_effect("studio_reverb", {"studio_reverb": {"preset": "room", "wet_percent": 14.0}}),
             ],
         },
     ]

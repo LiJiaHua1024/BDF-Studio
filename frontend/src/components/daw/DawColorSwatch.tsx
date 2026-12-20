@@ -13,14 +13,14 @@ export function DawColorSwatch(props: DawColorSwatchProps) {
   const safeColor = props.value || '#00c8ff'
   return (
     <span
-      className={['oa-color-swatch', props.disabled ? 'disabled' : '', props.className || ''].filter(Boolean).join(' ')}
+      className={['bdf-color-swatch', props.disabled ? 'disabled' : '', props.className || ''].filter(Boolean).join(' ')}
       title={props.title || safeColor}
     >
-      <span className="oa-color-chip" style={{ background: safeColor }} aria-hidden="true" />
-      {props.showHex && <span className="oa-color-hex">{safeColor.toUpperCase()}</span>}
+      <span className="bdf-color-chip" style={{ background: safeColor }} aria-hidden="true" />
+      {props.showHex && <span className="bdf-color-hex">{safeColor.toUpperCase()}</span>}
       <input
         type="color"
-        className="oa-color-native"
+        className="bdf-color-native"
         aria-label={props.ariaLabel}
         value={safeColor}
         disabled={props.disabled}

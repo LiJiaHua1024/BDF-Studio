@@ -1,7 +1,0 @@
-{
-  "overclaim_count": 0,
-  "overclaims": [],
-  "hit_count": 104,
-  "assessment": "No exact-neural/neural breath synthesis claim found. Wording consistently says real donor-noise overlays/post-render DSP or explicitly absent neural breath synthesis.",
-  "note": "Heuristic hit explicitly disclaims neural conditioning and says true neural breath synthesis remains absent."
-}

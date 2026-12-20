@@ -11,8 +11,8 @@ Style: Brand,Noto Sans CJK SC,23,&H00908EC8,&H00908EC8,&HAA07101E,&H66000000,0,0
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,0:00:00.00,0:01:18.10,Title,,0,0,0,,OpenACE Studio Demo：晚风与星海
-Dialogue: 0,0:00:00.00,0:01:18.10,Brand,,0,0,0,,OPENACE
+Dialogue: 0,0:00:00.00,0:01:18.10,Title,,0,0,0,,BDF Studio Studio Demo：晚风与星海
+Dialogue: 0,0:00:00.00,0:01:18.10,Brand,,0,0,0,,BDF_STUDIO
 Dialogue: 0,0:00:03.08,0:00:07.69,Lyrics,,0,0,0,,{\fad(160,140)}{\kf38}晚{\kf38}风{\kf38}轻{\kf38}轻{\kf77}吹{\kf38}过{\kf38}窗{\kf154}台
 Dialogue: 0,0:00:09.23,0:00:13.85,Lyrics,,0,0,0,,{\fad(160,140)}{\kf38}微{\kf38}光{\kf38}落{\kf38}在{\kf77}沉{\kf38}默{\kf38}人{\kf154}海
 Dialogue: 0,0:00:15.38,0:00:20.00,Lyrics,,0,0,0,,{\fad(160,140)}{\kf38}我{\kf38}把{\kf38}思{\kf38}念{\kf77}唱{\kf38}给{\kf38}晚{\kf154}风

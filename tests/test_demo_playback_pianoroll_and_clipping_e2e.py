@@ -78,7 +78,7 @@ def test_demo_playback_keeps_pianoroll_notes_visible_and_clips_keyboard_canvas(t
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 errors = []
                 page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-                page.add_init_script(f"window.localStorage.setItem('openace_current_project_id', {project_id!r});")
+                page.add_init_script(f"window.localStorage.setItem('bdf_studio_current_project_id', {project_id!r});")
                 page.goto(base, wait_until="networkidle")
                 page.wait_for_selector(".piano-roll-canvas", timeout=8000)
                 page.wait_for_selector(".v2-clip-title-static, .v2-clip-title-btn strong", timeout=5000)
@@ -176,8 +176,8 @@ def test_demo_playback_keeps_pianoroll_notes_visible_and_clips_keyboard_canvas(t
 
                 page.evaluate(
                     """pid => {
-                      window.localStorage.setItem('openace_current_project_id', pid)
-                      window.localStorage.setItem('openace_show_phoneme_strip', 'on')
+                      window.localStorage.setItem('bdf_studio_current_project_id', pid)
+                      window.localStorage.setItem('bdf_studio_show_phoneme_strip', 'on')
                     }""",
                     purple_proj["id"],
                 )
@@ -300,8 +300,8 @@ window.__TAURI_INTERNALS__ = {
                 )
                 # Trigger failing discard resolve
                 page.evaluate("window.__bdfStudioCloseRequested()")
-                page.wait_for_selector(".desktop-close-modal .oa-btn.danger", timeout=3000)
-                page.locator(".desktop-close-modal .oa-btn.danger").click()
+                page.wait_for_selector(".desktop-close-modal .bdf-btn.danger", timeout=3000)
+                page.locator(".desktop-close-modal .bdf-btn.danger").click()
                 page.wait_for_selector('.desktop-close-modal [role="alert"]', timeout=3000)
                 assert "Simulated close failure" in page.locator('.desktop-close-modal [role="alert"]').inner_text()
                 page.close()

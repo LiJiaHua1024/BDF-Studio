@@ -1,8 +1,8 @@
-"""OpenACE MIDI-DDSP renderer with explicit scalar expression conditioning overrides.
+"""BDF Studio MIDI-DDSP renderer with explicit scalar expression conditioning overrides.
 
 This module is executed with the isolated MIDI-DDSP environment Python.  Heavy
 TensorFlow/MIDI-DDSP imports stay inside the runtime function so its pure
-override helper remains testable in the OpenACE development environment.
+override helper remains testable in the BDF Studio development environment.
 """
 from __future__ import annotations
 
@@ -13,9 +13,9 @@ import os
 import sys
 from typing import Any
 
-# The OpenACE engine adapter is also named midi_ddsp.py.  Python initially puts
+# The BDF Studio engine adapter is also named midi_ddsp.py.  Python initially puts
 # this script's directory on sys.path, which would shadow the upstream package;
-# remove it before importing MIDI-DDSP because the driver needs no OpenACE module.
+# remove it before importing MIDI-DDSP because the driver needs no BDF Studio module.
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path[:] = [entry for entry in sys.path if os.path.abspath(entry or os.getcwd()) != _SCRIPT_DIR]
 
@@ -188,7 +188,7 @@ def apply_vibrato_overrides(conditioning_df: Any, note_specs: list[dict[str, Any
 def continuous_pitch_curve(frame_count: int, spec: dict[str, Any], frame_rate: int = FRAME_RATE) -> Any:
     """Return a bounded linear MIDI-pitch contour for one rendered note row.
 
-    The contour is continuous in MIDI pitch space. It is an explicit OpenACE
+    The contour is continuous in MIDI pitch space. It is an explicit BDF Studio
     interpretation of ACE's documented glissando/scoop behavior, not a claim
     about ACE's unpublished neural internals.
     """
@@ -261,7 +261,7 @@ def synthesize_with_expression_overrides(
     synthesis_generator_weight_path: str | None = None,
     expression_generator_weight_path: str | None = None,
 ) -> None:
-    """Synthesize one MIDI file after applying OpenACE scalar expression conditioning."""
+    """Synthesize one MIDI file after applying BDF Studio scalar expression conditioning."""
     import pickle
 
     import numpy as np
@@ -309,7 +309,7 @@ def synthesize_with_expression_overrides(
         if midi_program not in allowed_midi_program:
             instrument_name = MIDI_PROGRAM_TO_INST_NAME_DICT.get(midi_program, str(midi_program))
             raise RuntimeError(
-                f"OpenACE MIDI-DDSP driver does not support program {midi_program} "
+                f"BDF Studio MIDI-DDSP driver does not support program {midi_program} "
                 f"({instrument_name}); export only open-model AI instruments"
             )
         note_sequence = note_list_to_sequence(instrument.notes, fs=FRAME_RATE)
@@ -380,11 +380,11 @@ def synthesize_with_expression_overrides(
             SAMPLE_RATE,
         )
     save_wav(midi_audio_mix, os.path.join(piece_output_dir, "mix.wav"), SAMPLE_RATE)
-    with open(os.path.join(piece_output_dir, "openace_expression_report.json"), "w", encoding="utf-8") as handle:
+    with open(os.path.join(piece_output_dir, "bdf_studio_expression_report.json"), "w", encoding="utf-8") as handle:
         json.dump(override_report, handle, indent=2, sort_keys=True)
     with open(os.path.join(piece_output_dir, "conditioning_dfs.pickle"), "wb") as handle:
         pickle.dump(conditioning_df_all, handle)
-    if _env_flag("BDF_STUDIO_MIDI_DDSP_SAVE_CONTROL_PARAMS", "OPENACE_MIDI_DDSP_SAVE_CONTROL_PARAMS") == "1":
+    if _env_flag("BDF_STUDIO_MIDI_DDSP_SAVE_CONTROL_PARAMS") == "1":
         control_params_serializable = [item.numpy() if hasattr(item, "numpy") else item for item in _midi_control_params]
         with open(os.path.join(piece_output_dir, "midi_control_params.pickle"), "wb") as handle:
             pickle.dump(control_params_serializable, handle)
@@ -392,7 +392,7 @@ def synthesize_with_expression_overrides(
 
 def main() -> None:
     """Parse arguments and run the expression-aware MIDI-DDSP renderer."""
-    parser = argparse.ArgumentParser(description="Synthesize MIDI with OpenACE expression conditioning.")
+    parser = argparse.ArgumentParser(description="Synthesize MIDI with BDF Studio expression conditioning.")
     parser.add_argument("--midi_path", required=True)
     parser.add_argument("--output_dir", required=True)
     parser.add_argument("--expression_overrides", required=True)

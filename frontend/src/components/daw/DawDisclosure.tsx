@@ -29,22 +29,22 @@ export function DawDisclosure(props: DawDisclosureProps) {
 
   return (
     <div
-      className={['oa-disclosure', isOpen ? 'open' : '', props.className || ''].filter(Boolean).join(' ')}
+      className={['bdf-disclosure', isOpen ? 'open' : '', props.className || ''].filter(Boolean).join(' ')}
       data-open={isOpen ? 'true' : 'false'}
     >
       <button
         type="button"
-        className={['oa-disclosure-summary', props.summaryClassName || ''].filter(Boolean).join(' ')}
+        className={['bdf-disclosure-summary', props.summaryClassName || ''].filter(Boolean).join(' ')}
         aria-expanded={isOpen}
         aria-label={props.ariaLabel}
         title={props.title}
         onClick={toggle}
       >
-        {!props.hideChevron && <ChevronRight size={12} className="oa-disclosure-chevron" aria-hidden="true" />}
-        <span className="oa-disclosure-summary-inner">{props.summary}</span>
+        {!props.hideChevron && <ChevronRight size={12} className="bdf-disclosure-chevron" aria-hidden="true" />}
+        <span className="bdf-disclosure-summary-inner">{props.summary}</span>
       </button>
       {isOpen && (
-        <div className={['oa-disclosure-content', props.contentClassName || ''].filter(Boolean).join(' ')}>
+        <div className={['bdf-disclosure-content', props.contentClassName || ''].filter(Boolean).join(' ')}>
           {props.children}
         </div>
       )}

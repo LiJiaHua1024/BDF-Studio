@@ -46,7 +46,7 @@ class ProjectStore:
 
     def path_for(self, project_id: str) -> Path:
         safe = "".join(ch for ch in project_id if ch.isalnum() or ch in {"_", "-"})
-        return self.root / f"{safe}.openace.json"
+        return self.root / f"{safe}.bdfproj"
 
     def create(self, title: str = "Untitled BDF Studio Project") -> Project:
         project = Project(title=title)
@@ -70,7 +70,7 @@ class ProjectStore:
 
     @staticmethod
     def corrupt_project_summary(path: Path) -> dict:
-        project_id = path.name[: -len(".openace.json")] if path.name.endswith(".openace.json") else path.stem
+        project_id = path.name[: -len(".bdfproj")] if path.name.endswith(".bdfproj") else path.stem
         try:
             updated_at = path.stat().st_mtime
         except OSError:
@@ -92,7 +92,7 @@ class ProjectStore:
 
     def list(self) -> builtins.list[dict]:
         projects = []
-        for path in sorted(self.root.glob("*.openace.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        for path in sorted(self.root.glob("*.bdfproj"), key=lambda p: p.stat().st_mtime, reverse=True):
             try:
                 project = Project.load(path)
                 metadata = project.metadata or {}

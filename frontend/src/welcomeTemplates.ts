@@ -1,6 +1,6 @@
 import type { BuiltinProjectTemplate, Project } from './types'
 
-export const FIRST_RUN_WELCOME_DISMISSED_KEY = 'openace_first_run_template_welcome_dismissed'
+export const FIRST_RUN_WELCOME_DISMISSED_KEY = 'bdf_studio_first_run_template_welcome_dismissed'
 
 function arrayHasItems(value: unknown): boolean {
   return Array.isArray(value) && value.length > 0
@@ -11,7 +11,7 @@ function automationHasPoints(automation: unknown): boolean {
   return Object.values(automation as Record<string, unknown>).some(arrayHasItems)
 }
 
-const BLANK_STARTER_TITLES = new Set(['Untitled BDF Studio Project', 'Untitled OpenACE Project'])
+const BLANK_STARTER_TITLES = new Set(['Untitled BDF Studio Project'])
 
 function isDefaultTempoAndMeter(project: Project): boolean {
   if (typeof project.bpm === 'number' && Math.abs(project.bpm - 120) > 1e-6) return false

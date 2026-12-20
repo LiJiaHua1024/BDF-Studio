@@ -89,7 +89,7 @@ def _svp_pitch_curve(project: Project, points, notes) -> dict:
 
 
 def _centered_unit(value: float) -> float:
-    """Map OpenACE normalized 0..1 automation (0.5 neutral) to SVP -1..1."""
+    """Map BDF Studio normalized 0..1 automation (0.5 neutral) to SVP -1..1."""
     return max(-1.0, min(1.0, (max(0.0, min(1.0, value)) - 0.5) * 2.0))
 
 UNITS_PER_TICK_AT_PPQ480 = 1_470_000
@@ -126,7 +126,7 @@ def export_svp(project: Project, output_path: Path) -> Path:
     tracks = []
     for index, track in enumerate(project.tracks):
         is_vocal = track.type == TrackType.VOCAL
-        group_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"openace-svp-group/{project.id}/{track.id}"))
+        group_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"bdf-studio-svp-group/{project.id}/{track.id}"))
         if is_vocal:
             import numpy as np
 

@@ -1,6 +1,0 @@
-{
-  "rendered": true,
-  "has_expression_overrides": false,
-  "invocation": "/tmp/task322-stock-ddsp-2ta6sa4_/midi_ddsp_synthesize\n--midi_path\n/tmp/task322-stock-ddsp-2ta6sa4_/openace-midi-ddsp-mthrl3ru/instrument.mid\n--output_dir\n/tmp/task322-stock-ddsp-2ta6sa4_/openace-midi-ddsp-mthrl3ru/rendered",
-  "uses_custom_driver": false
-}

@@ -126,10 +126,10 @@ test('Editors, lanes, and responsive CSS include shortcut isolation, scroll sync
 
   const v2Css = readFileSync(join(frontendDir, 'src/styles/v2-studio.css'), 'utf-8')
   assert.ok(v2Css.includes('.tracks-lane-clip'))
-  assert.ok(v2Css.includes('.oa-setup-nudge.above-editor-bar'))
+  assert.ok(v2Css.includes('.bdf-setup-nudge.above-editor-bar'))
   assert.ok(v2Css.includes('@media (max-width: 1260px)'))
   assert.ok(v2Css.includes('.workspace-grid.mixer-open .v2-toolbar-right'))
-  assert.ok(v2Css.includes('.oa-studio-dock-right {\n    position: static;'))
+  assert.ok(v2Css.includes('.bdf-studio-dock-right {\n    position: static;'))
 
   const edCss = readFileSync(join(frontendDir, 'src/styles/editors.css'), 'utf-8')
   assert.ok(edCss.includes('max-height: calc(100% - 12px);'))

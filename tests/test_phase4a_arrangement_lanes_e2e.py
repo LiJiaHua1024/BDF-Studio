@@ -47,7 +47,6 @@ def studio_server(tmp_path_factory: pytest.TempPathFactory):
     data_dir = tmp_path_factory.mktemp("phase4a_e2e_data")
     env = {
         "BDF_STUDIO_DATA_DIR": str(data_dir),
-        "OPENACE_DATA_DIR": str(data_dir),
         "BDF_STUDIO_HOST": "127.0.0.1",
         "BDF_STUDIO_PORT": str(port),
         "BDF_STUDIO_NO_BROWSER": "1",
@@ -90,9 +89,9 @@ def studio_server(tmp_path_factory: pytest.TempPathFactory):
 def _open_project(page, base: str, pid: str) -> None:
     page.add_init_script(
         """
-        window.localStorage.setItem('openace_ui_locale', 'en');
-        window.localStorage.setItem('openace_first_run_welcome_dismissed_v1', '1');
-        window.localStorage.setItem('openace_global_tracks', 'on');
+        window.localStorage.setItem('bdf_studio_ui_locale', 'en');
+        window.localStorage.setItem('bdf_studio_first_run_welcome_dismissed_v1', '1');
+        window.localStorage.setItem('bdf_studio_global_tracks', 'on');
         """
     )
     page.goto(f"{base}/?project={pid}", wait_until="domcontentloaded")

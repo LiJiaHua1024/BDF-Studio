@@ -1389,7 +1389,7 @@ def test_fluidsynth_sf2_header_plugin_timeout_import_and_hf_endpoint(tmp_path: P
 
     # ENGINE-LOCAL-09: Broken pedalboard ImportError wraps into PluginHostUnavailableError
     monkeypatch.delenv(plugins_mod.FIXTURE_ENV, raising=False)
-    monkeypatch.delenv("OPENACE_CI_PLUGIN_FIXTURE", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_CI_PLUGIN_FIXTURE", raising=False)
     monkeypatch.setattr(plugins_mod, "_import_host_module", lambda: (_ for _ in ()).throw(ImportError("broken native so")))
     dummy_effect = EffectInstance(
         type="external_plugin",

@@ -1,7 +1,7 @@
 {
   "stage": "cover",
   "ok": true,
-  "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_cover_real.wav",
+  "output": "C:\\Users\\Administrator\\repos\\BDF Studio\\artifacts\\local_gpu\\acestep_cover_real.wav",
   "progress_events": [
     {
       "fraction": 0.16,

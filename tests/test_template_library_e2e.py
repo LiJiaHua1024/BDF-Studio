@@ -90,17 +90,17 @@ def test_local_template_library_browser(tmp_path):
             with page.expect_download(timeout=8000) as download_info:
                 row.locator(".template-export-button").click()
             download = download_info.value
-            assert download.suggested_filename.endswith(".openace-template.zip")
-            package_path = tmp_path / "browser-roundtrip.openace-template.zip"
+            assert download.suggested_filename.endswith(".bdf-template.zip")
+            package_path = tmp_path / "browser-roundtrip.bdf-template.zip"
             download.save_as(package_path)
             assert package_path.is_file()
             import zipfile
             with zipfile.ZipFile(package_path) as archive:
                 names = set(archive.namelist())
-                assert {"openace-template.json", "template.json", "project.openace.json"}.issubset(names)
-                packaged_project = archive.read("project.openace.json").decode("utf-8")
+                assert {"bdf-template.json", "template.json", "project.bdfproj"}.issubset(names)
+                packaged_project = archive.read("project.bdfproj").decode("utf-8")
                 assert str(tmp_path) not in packaged_project
-                assert "openace-template-asset://" in packaged_project
+                assert "bdf-template-asset://" in packaged_project
 
             row.locator(".template-instantiate-button").click()
             page.wait_for_timeout(1000)

@@ -82,7 +82,7 @@ test('ArrangementView, TrackList, TransportBar, and MixerPanel enforce frozen gu
 
   // W19-D3-03: TrackList blocks voice drops on frozen vocal tracks before markVoiceUsed
   assert.match(tracks, /function replaceTrackVoice[\s\S]{0,300}if \(track\.frozen\) \{/)
-  assert.match(tracks, /onDragOver=\{event => \{ if \(track\.type === 'vocal' && !track\.frozen && event\.dataTransfer\.types\.includes\('application\/x-openace-voice'\)\)/)
+  assert.match(tracks, /onDragOver=\{event => \{ if \(track\.type === 'vocal' && !track\.frozen && event\.dataTransfer\.types\.includes\('application\/x-bdf-studio-voice'\)\)/)
 
   // W19-D3-04: TransportBar clears bpmDraft only when pointer drag crosses threshold in onTempoPointerMove
   assert.doesNotMatch(transport, /function onTempoPointerDown\([^)]*\) \{\s*if \(event\.button !== 0\) return\s*setBpmDraft\(null\)/)

@@ -301,7 +301,7 @@ export default function MusicEnhancerPanel(props: Props) {
       </section>
 
       <section className="add-layer-form-section" aria-label={t('Enhancement settings')}>
-        <div className="oa-form-grid enhancer-form-grid">
+        <div className="bdf-form-grid enhancer-form-grid">
           <label htmlFor="enhancer-backend">{t('Enhancement backend')}</label>
           <div>
             <DawSelect

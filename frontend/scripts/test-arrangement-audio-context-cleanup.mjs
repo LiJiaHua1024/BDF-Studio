@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
-const outDir = mkdtempSync(join(tmpdir(), 'openace-audio-context-cleanup-'))
+const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-audio-context-cleanup-'))
 execFileSync(process.execPath, [
   new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
   'src/audioContextCleanup.ts',

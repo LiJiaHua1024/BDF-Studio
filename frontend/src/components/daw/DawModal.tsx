@@ -39,8 +39,8 @@ function getFocusableElements(root: HTMLElement): HTMLElement[] {
 
 function focusInitialDialogElement(modal: HTMLElement) {
   if (typeof document !== 'undefined' && modal.contains(document.activeElement)) return
-  const body = modal.querySelector<HTMLElement>('.oa-modal-body')
-  const footer = modal.querySelector<HTMLElement>('.oa-modal-footer')
+  const body = modal.querySelector<HTMLElement>('.bdf-modal-body')
+  const footer = modal.querySelector<HTMLElement>('.bdf-modal-footer')
   const bodyFocusable = body ? getFocusableElements(body) : []
   const footerFocusable = footer ? getFocusableElements(footer) : []
   const target = bodyFocusable[0] || footerFocusable[0] || getFocusableElements(modal)[0] || modal
@@ -50,7 +50,7 @@ function focusInitialDialogElement(modal: HTMLElement) {
 function handleDialogTabKey(event: KeyboardEvent, modal: HTMLElement | null) {
   if (!modal || event.key !== 'Tab' || event.defaultPrevented) return
   const targetEl = event.target as HTMLElement | null
-  if (targetEl?.closest?.('.oa-select-menu')) return
+  if (targetEl?.closest?.('.bdf-select-menu')) return
   const focusables = getFocusableElements(modal)
   if (!focusables.length) {
     event.preventDefault()
@@ -80,7 +80,7 @@ export function DawModal(props: DawModalProps) {
   if (!modalIdRef.current) modalIdRef.current = Symbol('DawModal')
 
   useDismissibleLayer(props.open, props.onClose, modalRef, {
-    ignoreSelectors: ['.oa-select-menu'],
+    ignoreSelectors: ['.bdf-select-menu'],
     closeOnEscape: props.closeOnEscape !== false,
   })
 
@@ -90,7 +90,7 @@ export function DawModal(props: DawModalProps) {
     activeModalStack.push(modalId)
     previousFocusRef.current = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
     const modal = modalRef.current
-    const body = modal?.querySelector<HTMLElement>('.oa-modal-body') ?? null
+    const body = modal?.querySelector<HTMLElement>('.bdf-modal-body') ?? null
     if (body) body.scrollTop = 0
     if (modal) focusInitialDialogElement(modal)
     const resetFrame = typeof window !== 'undefined' ? window.requestAnimationFrame(() => {
@@ -106,12 +106,12 @@ export function DawModal(props: DawModalProps) {
       if (!currentModal) return
       const targetEl = event.target as HTMLElement | null
       if (event.key === 'Tab') {
-        if (targetEl?.closest?.('.oa-select-menu')) return
+        if (targetEl?.closest?.('.bdf-select-menu')) return
         handleDialogTabKey(event, currentModal)
         event.stopPropagation()
         return
       }
-      if (event.key !== 'Escape' && !targetEl?.closest?.('.oa-select-menu')) {
+      if (event.key !== 'Escape' && !targetEl?.closest?.('.bdf-select-menu')) {
         event.stopPropagation()
       }
     }
@@ -123,7 +123,7 @@ export function DawModal(props: DawModalProps) {
       const target = event.target as HTMLElement | null
       if (!target) return
       if (currentModal.contains(target)) return
-      if (target.closest?.('.oa-select-menu, .oa-modal')) return
+      if (target.closest?.('.bdf-select-menu, .bdf-modal')) return
       focusInitialDialogElement(currentModal)
     }
 
@@ -146,10 +146,10 @@ export function DawModal(props: DawModalProps) {
   if (!props.open) return null
 
   return (
-    <div className="oa-modal-backdrop">
+    <div className="bdf-modal-backdrop">
       <section
         ref={modalRef}
-        className={`oa-modal ${props.className || ''}`}
+        className={`bdf-modal ${props.className || ''}`}
         role="dialog"
         aria-modal="true"
         aria-label={props.ariaLabel || props.title}
@@ -162,14 +162,14 @@ export function DawModal(props: DawModalProps) {
           if (event.key !== 'Escape') event.stopPropagation()
         }}
       >
-        <header className="oa-modal-header">
-          <h3 className="oa-modal-title">{props.title}</h3>
-          <button type="button" className="oa-modal-close" aria-label={t('Close {title}', { title: props.title })} onClick={props.onClose}>
+        <header className="bdf-modal-header">
+          <h3 className="bdf-modal-title">{props.title}</h3>
+          <button type="button" className="bdf-modal-close" aria-label={t('Close {title}', { title: props.title })} onClick={props.onClose}>
             <X size={14} />
           </button>
         </header>
-        <div className="oa-modal-body">{props.children}</div>
-        {props.footer && <footer className="oa-modal-footer">{props.footer}</footer>}
+        <div className="bdf-modal-body">{props.children}</div>
+        {props.footer && <footer className="bdf-modal-footer">{props.footer}</footer>}
       </section>
     </div>
   )

@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
-const outDir = mkdtempSync(join(tmpdir(), 'openace-interaction-layers-'))
+const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-interaction-layers-'))
 symlinkSync(new URL('../node_modules', import.meta.url).pathname, join(outDir, 'node_modules'))
 execFileSync(process.execPath, [
   new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
@@ -112,10 +112,10 @@ test('layer coordinator consumes editable canvas dismissal and closes only the t
 
 test('layer containers and ignore selectors still protect portal/content interaction', () => {
   const inside = { closest: () => null }
-  const portal = { closest: selector => selector === '.oa-select-menu' ? {} : null }
+  const portal = { closest: selector => selector === '.bdf-select-menu' ? {} : null }
   const container = { contains: node => node === inside }
   assert.equal(shouldDismissOnTarget(inside, [container], []), false)
-  assert.equal(shouldDismissOnTarget(portal, [], ['.oa-select-menu']), false)
+  assert.equal(shouldDismissOnTarget(portal, [], ['.bdf-select-menu']), false)
   assert.equal(shouldDismissOnTarget({ closest: () => null }, [container], []), true)
   const event = eventHarness({ closest: () => null })
   consumeDismissalPointerEvent(event)

@@ -509,7 +509,7 @@
 }
 
 .mixer-fader,
-.oa-slider-native.mixer-fader {
+.bdf-slider-native.mixer-fader {
   writing-mode: horizontal-tb;
   direction: ltr;
   width: 100%;
@@ -602,27 +602,27 @@
   gap: 3px;
 }
 
-.mixer-input-row .oa-select {
+.mixer-input-row .bdf-select {
   width: 100%;
   min-width: 0;
   height: 22px;
   font-size: 10px;
 }
 
-.mixer-input-row .oa-select-native {
+.mixer-input-row .bdf-select-native {
   width: 100%;
   height: 100%;
   padding: 0;
   border: 0;
 }
 
-.mixer-input-row .oa-select-face {
+.mixer-input-row .bdf-select-face {
   padding: 0 4px;
   gap: 2px;
   font-size: 9.5px;
 }
 
-.mixer-input-row .oa-select-chevron {
+.mixer-input-row .bdf-select-chevron {
   width: 10px;
   height: 10px;
 }
@@ -774,20 +774,20 @@
   white-space: nowrap;
 }
 
-.room-effect-head .oa-select {
+.room-effect-head .bdf-select {
   width: 100%;
   min-width: 0;
   height: 22px;
 }
 
-.room-effect-head .oa-select-native {
+.room-effect-head .bdf-select-native {
   width: 100%;
   height: 100%;
   padding: 0;
   border: 0;
 }
 
-.room-effect-head .oa-select-face {
+.room-effect-head .bdf-select-face {
   padding: 0 4px;
   font-size: 9.5px;
 }
@@ -1022,15 +1022,15 @@
   color: #fca5a5;
 }
 
-.chord-lane-controls .oa-slider {
+.chord-lane-controls .bdf-slider {
   flex: 1 1 auto;
 }
 
-.chord-lane-controls .oa-slider-track-wrap {
+.chord-lane-controls .bdf-slider-track-wrap {
   height: 14px;
 }
 
-.chord-lane-controls .oa-slider-thumb {
+.chord-lane-controls .bdf-slider-thumb {
   width: 7px;
   height: 10px;
 }
@@ -1058,11 +1058,11 @@
   gap: 3px;
 }
 
-.video-lane-controls .oa-slider {
+.video-lane-controls .bdf-slider {
   grid-column: 1 / 3;
 }
 
-.video-lane-controls .oa-slider-track-wrap {
+.video-lane-controls .bdf-slider-track-wrap {
   height: 14px;
 }
 

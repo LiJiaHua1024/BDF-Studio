@@ -31,7 +31,7 @@ def payload_when_ready(page):
     while time.time() < end:
         try:
             text = page.evaluate('() => navigator.clipboard.readText()')
-            if 'openace-vocal-automation-clipboard' in text:
+            if 'bdf-studio-vocal-automation-clipboard' in text:
                 return json.loads(text), text
         except Exception:
             pass
@@ -93,7 +93,7 @@ def test_vocal_automation_clipboard_system_reload_validation_browser(tmp_path):
             page.wait_for_timeout(250)
             page.keyboard.press('Control+c')
             payload, text = payload_when_ready(page)
-            assert payload['application'] == 'openace' and payload['kind'] == 'openace-vocal-automation-clipboard' and payload['version'] == 1
+            assert payload['application'] == 'bdf-studio' and payload['kind'] == 'bdf-studio-vocal-automation-clipboard' and payload['version'] == 1
             clip = payload['clipboard']
             assert clip['lane'] == 'dynamic' and clip['spanTicks'] == 480
             assert [(p['deltaTicks'], p['value'], p['curve']) for p in clip['points']] == [(0, 0.2, 'linear'), (240, 0.8, 'step'), (480, 0.5, 'linear')]
@@ -138,7 +138,7 @@ def test_vocal_automation_clipboard_system_reload_validation_browser(tmp_path):
             assert [(p['ticks'], p['value']) for p in points[6:]] == [(1920, 0.2), (2160, 0.8), (2400, 0.5)]
             # Malformed marked payloads are loud no-ops.
             before = dynamic()
-            page.evaluate("""() => navigator.clipboard.writeText(JSON.stringify({application:'openace',kind:'openace-vocal-automation-clipboard',version:1,clipboard:{lane:'dynamic',spanTicks:'bad',points:[]}}))""")
+            page.evaluate("""() => navigator.clipboard.writeText(JSON.stringify({application:'bdf-studio',kind:'bdf-studio-vocal-automation-clipboard',version:1,clipboard:{lane:'dynamic',spanTicks:'bad',points:[]}}))""")
             page.locator('button[title*="Paste copied automation"]').click()
             page.wait_for_selector('.automation-clipboard-error', timeout=3000)
             assert 'invalid BDF Studio automation data' in page.locator('.automation-clipboard-error').inner_text()

@@ -68,7 +68,7 @@ def test_freeze_schema_is_additive_and_roundtrips():
 
 def test_freeze_bakes_effects_once_and_mixer_remains_live(tmp_path, monkeypatch):
     project, track = midi_project()
-    track.effects.append(EffectInstance(type="little_reverb"))
+    track.effects.append(EffectInstance(type="studio_reverb"))
     track.volume = 0.5
     bus = BusTrack(name="Frozen Send", volume=0.65)
     project.buses.append(bus)
@@ -139,7 +139,7 @@ def test_freeze_lock_validation_allows_mixer_and_rejects_source_mutation(tmp_pat
     track.midi_clips[0].notes[0].pitch -= 1
     project.save(path)
 
-    track.effects.append(EffectInstance(type="little_reverb"))
+    track.effects.append(EffectInstance(type="studio_reverb"))
     with pytest.raises(ValueError, match="frozen"):
         project.save(path)
 
@@ -306,7 +306,7 @@ def test_bounce_mono_audio_replace_preserves_center_pan_level_in_master_export(t
 
 def test_bounce_replace_leaves_insert_effects_live_without_double_printing(tmp_path, monkeypatch):
     project, track = midi_project()
-    track.effects.append(EffectInstance(type="little_reverb"))
+    track.effects.append(EffectInstance(type="studio_reverb"))
     before = capture_master(project, tmp_path / "fx-before.wav", monkeypatch)
     bounce_track_in_place(project, track.id, tmp_path / "bounce-cache", destination="replace")
     assert len(track.effects) == 1
@@ -319,7 +319,7 @@ def test_bounce_whole_track_to_new_audio_track_copies_live_mix_chain(tmp_path):
     track.volume = 0.35
     track.pan = 0.25
     track.solo = True
-    track.effects.append(EffectInstance(type="little_reverb"))
+    track.effects.append(EffectInstance(type="studio_reverb"))
     source_track, destination_track, clip, output = bounce_track_in_place(project, track.id, tmp_path, destination="new_track")
     assert output.exists()
     assert len(project.tracks) == 2
@@ -350,7 +350,7 @@ def test_bounce_frozen_whole_track_to_new_audio_track_remains_editable(tmp_path)
     assert destination_track.type == TrackType.AUDIO
     assert len(destination_track.clips) == 1
     assert Path(clip.path).exists()
-    project.save(tmp_path / "bounced.openace.json")
+    project.save(tmp_path / "bounced.bdfproj")
 
 
 def test_bounce_selected_clip_rejects_overlap(tmp_path):
@@ -380,9 +380,9 @@ def test_frozen_track_template_assets_reanchor_hash_on_save_and_instantiate(tmp_
     instance_track = instance.track(track.id)
     assert instance_track.frozen is not None
     assert frozen_track_is_fresh(instance, instance_track)
-    instance.save(tmp_path / "instance.openace.json")
+    instance.save(tmp_path / "instance.bdfproj")
 
-    package_path = tmp_path / "frozen-keys.openace-template.zip"
+    package_path = tmp_path / "frozen-keys.bdf-template.zip"
     library.export_template(metadata["id"], package_path)
     imported_library = LocalTemplateLibrary(tmp_path / "imported-templates", tmp_path / "imported-instances")
     imported = imported_library.import_template(package_path)
@@ -436,7 +436,7 @@ def test_freeze_bounce_http_api_and_atomic_validation(tmp_path, monkeypatch):
     mixer_patch = client.patch(f"/api/projects/{project.id}/tracks/{track.id}", json={"volume": 0.3})
     assert mixer_patch.status_code == 200, mixer_patch.text
 
-    locked_effect = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "little_reverb"})
+    locked_effect = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "studio_reverb"})
     assert locked_effect.status_code == 422
     assert "frozen" in locked_effect.text
     assert store.get(project.id).track(track.id).effects == []

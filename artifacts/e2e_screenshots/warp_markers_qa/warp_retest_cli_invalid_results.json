@@ -1,7 +1,0 @@
-{
-  "exit_code": 1,
-  "stderr": "the first warp marker must pin source 0s to target 0s\n",
-  "before_hash": "d0febce11ef0f599e1f2fed47e354eb33ed7330e130b8d0497f53777b6162603",
-  "after_hash": "d0febce11ef0f599e1f2fed47e354eb33ed7330e130b8d0497f53777b6162603",
-  "unchanged": true
-}

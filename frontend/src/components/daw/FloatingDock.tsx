@@ -2,14 +2,14 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 
 export function FloatingDock(props: { children: ReactNode; className?: string; ariaLabel?: string }) {
   return (
-    <div className={`oa-floating-dock ${props.className || ''}`} role="toolbar" aria-label={props.ariaLabel}>
+    <div className={`bdf-floating-dock ${props.className || ''}`} role="toolbar" aria-label={props.ariaLabel}>
       {props.children}
     </div>
   )
 }
 
 export function FloatingDockCapsule(props: { children: ReactNode; className?: string }) {
-  return <div className={`oa-dock-capsule ${props.className || ''}`}>{props.children}</div>
+  return <div className={`bdf-dock-capsule ${props.className || ''}`}>{props.children}</div>
 }
 
 export function FloatingDockButton({
@@ -21,7 +21,7 @@ export function FloatingDockButton({
   return (
     <button
       type="button"
-      className={`oa-dock-btn ${active ? 'active' : ''} ${className || ''}`}
+      className={`bdf-dock-btn ${active ? 'active' : ''} ${className || ''}`}
       {...rest}
     >
       {children}

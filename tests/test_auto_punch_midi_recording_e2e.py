@@ -52,8 +52,8 @@ def test_auto_punch_midi_clips_note_to_loop_range_and_playback_continues(tmp_pat
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
-              window.localStorage.setItem('openace_record_precount_bars','0');
-              window.localStorage.setItem('openace_record_auto_punch','on');
+              window.localStorage.setItem('bdf_studio_record_precount_bars','0');
+              window.localStorage.setItem('bdf_studio_record_auto_punch','on');
             """)
             page.goto(base, wait_until="networkidle")
             page.wait_for_selector(".record-toggle")

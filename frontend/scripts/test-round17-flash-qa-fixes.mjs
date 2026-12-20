@@ -74,7 +74,7 @@ test('SystemDiagnosticsPanel/RenderPanel resume catalog polling, DawSelect clamp
   assert.match(select, /function chooseOption[\s\S]{0,120}selectRef\.current\?\.focus\(\)/)
   assert.match(select, /if \(open && event\.key === 'Tab'\) \{\s*setOpen\(false\)\s*return\s*\}/)
   assert.match(select, /onMouseDown=\{event => event\.preventDefault\(\)\}/)
-  assert.match(primitivesCss, /\.oa-select-menu[\s\S]{0,120}max-width:\s*calc\(100vw - 16px\);/)
+  assert.match(primitivesCss, /\.bdf-select-menu[\s\S]{0,120}max-width:\s*calc\(100vw - 16px\);/)
 
   // W17-D4-03: explicit project_switch overrides desktop stale localStorage restoration
   assert.match(sub, /const preferRemembered = desktopRestoration && !options\?\.preferExplicit/)

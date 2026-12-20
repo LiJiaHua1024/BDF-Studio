@@ -1,6 +1,6 @@
 """Local persistent AI-instrument Unison presets.
 
-ACE documents cloud/account-linked Unison presets. OpenACE intentionally stores
+ACE documents cloud/account-linked Unison presets. BDF Studio intentionally stores
 user presets locally; no ACE cloud sync or proprietary premade preset content is
 claimed.
 """
@@ -34,7 +34,7 @@ class InstrumentUnisonPreset(BaseModel):
     layers: list[InstrumentUnisonPresetLayer]
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
-    storage_scope: str = "local-openace"
+    storage_scope: str = "local-bdf-studio"
 
 
 def validate_instrument_preset_fields(name: str, tags: list[str] | None, offset_ms: float, spread: float, layers: list[dict]) -> dict:

@@ -52,10 +52,10 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
-              window.__openaceStarts = []
+              window.__bdfStudioStarts = []
               const original = AudioBufferSourceNode.prototype.start
               AudioBufferSourceNode.prototype.start = function(when = 0, offset = 0, duration) {
-                window.__openaceStarts.push({ when, offset, duration, now: this.context.currentTime, length: this.buffer?.length || 0 })
+                window.__bdfStudioStarts.push({ when, offset, duration, now: this.context.currentTime, length: this.buffer?.length || 0 })
                 return original.call(this, when, offset, duration)
               }
             """)
@@ -114,7 +114,7 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
 
             page.keyboard.press(" ")
             page.wait_for_timeout(550)
-            starts = page.evaluate("() => window.__openaceStarts")
+            starts = page.evaluate("() => window.__bdfStudioStarts")
             assert any(item["length"] > 100000 for item in starts), starts
             page.keyboard.press(" ")
             page.reload(wait_until="networkidle")

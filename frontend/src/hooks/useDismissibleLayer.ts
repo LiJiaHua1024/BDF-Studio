@@ -2,9 +2,9 @@ import { useEffect, useRef } from 'react'
 import type { RefObject } from 'react'
 
 export const DEFAULT_DISMISS_IGNORE_SELECTORS = [
-  '.oa-select-menu',
-  '.oa-modal',
-  '.oa-modal-backdrop',
+  '.bdf-select-menu',
+  '.bdf-modal',
+  '.bdf-modal-backdrop',
 ]
 
 export type DismissReason = 'pointer' | 'escape'

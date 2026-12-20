@@ -712,7 +712,7 @@ export default function FlashScorePanel(props: Props) {
           </span>
         </div>
 
-        <div className="oa-form-grid enhancer-form-grid">
+        <div className="bdf-form-grid enhancer-form-grid">
           <label htmlFor="flash-caption">{t('Music style & vocals')}</label>
           <div>
             <textarea

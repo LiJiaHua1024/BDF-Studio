@@ -101,7 +101,7 @@ def isolated_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_delete_master_effect_route(isolated_api):
     client = isolated_api["client"]
     pid = client.post("/api/projects", json={"title": "MasterFX Delete"}).json()["id"]
-    added = client.post(f"/api/projects/{pid}/master-effects", json={"type": "little_reverb"})
+    added = client.post(f"/api/projects/{pid}/master-effects", json={"type": "studio_reverb"})
     assert added.status_code == 200, added.text
     eid = added.json()["id"]
 

@@ -149,7 +149,7 @@ def test_ffprobe_fallback_imports_valid_m4a(tmp_path):
 
 
 def test_ape_import_uses_exact_ffmpeg_decode_and_backend_audio_fallback(tmp_path):
-    source = Path(__file__).resolve().parent / "fixtures" / "openace-sine.ape"
+    source = Path(__file__).resolve().parent / "fixtures" / "bdf-studio-sine.ape"
     info = probe_audio_file(source)
     assert info["probe"] == "ffmpeg-decode"
     assert info["sample_rate"] == 44100
@@ -164,7 +164,7 @@ def test_ape_import_uses_exact_ffmpeg_decode_and_backend_audio_fallback(tmp_path
 
     project = Project(title="Monkey audio", ppq=480)
     result = place_imported_audio_file_batch(project, [(source, source.name)], start_ticks=960)
-    assert result["file_results"][0]["name"] == "openace-sine.ape"
+    assert result["file_results"][0]["name"] == "bdf-studio-sine.ape"
     assert result["file_results"][0]["probe"] == "ffmpeg-decode"
     assert project.tracks[0].clips[0].duration_ticks == 355
 
@@ -183,19 +183,19 @@ def test_ape_api_import_and_browser_decode_endpoint(tmp_path, monkeypatch):
     project = Project(title="APE API", ppq=480)
     store.save(project)
     client = TestClient(app_module.app)
-    source = Path(__file__).resolve().parent / "fixtures" / "openace-sine.ape"
+    source = Path(__file__).resolve().parent / "fixtures" / "bdf-studio-sine.ape"
 
     with source.open("rb") as handle:
         response = client.post(
             f"/api/projects/{project.id}/import-audio-files",
-            files=[("files", ("openace-sine.ape", handle, "audio/ape"))],
+            files=[("files", ("bdf-studio-sine.ape", handle, "audio/ape"))],
             data={"start_ticks": "480"},
         )
     assert response.status_code == 200, response.text
     payload = response.json()
     assert payload["file_results"][0]["probe"] == "ffmpeg-decode"
     media_name = Path(payload["clips"][0]["path"]).name
-    assert media_name.endswith("openace-sine.ape")
+    assert media_name.endswith("bdf-studio-sine.ape")
 
     decoded = client.get(f"/api/uploads/{media_name}/decoded-audio")
     assert decoded.status_code == 200, decoded.text
@@ -209,7 +209,7 @@ def test_ape_api_import_and_browser_decode_endpoint(tmp_path, monkeypatch):
 
     listing = client.get("/api/media")
     assert listing.status_code == 200
-    imported = next(item for item in listing.json() if item["name"] == "openace-sine.ape")
+    imported = next(item for item in listing.json() if item["name"] == "bdf-studio-sine.ape")
     assert imported["duration_seconds"] == pytest.approx(0.37)
 
 
@@ -217,7 +217,7 @@ def test_ape_decode_cache_is_pruned_with_source_and_shared_only_for_duplicates(t
     monkeypatch.setattr(app_module, "UPLOADS", tmp_path / "uploads")
     (tmp_path / "uploads").mkdir()
     client = TestClient(app_module.app)
-    source = Path(__file__).resolve().parent / "fixtures" / "openace-sine.ape"
+    source = Path(__file__).resolve().parent / "fixtures" / "bdf-studio-sine.ape"
 
     names = []
     for filename in ["one.ape", "two.ape"]:

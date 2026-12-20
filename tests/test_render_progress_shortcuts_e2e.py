@@ -266,7 +266,7 @@ def test_clip_render_progress_waveform_and_shortcut_center_browser_slice(tmp_pat
             assert custom_badge_count(mixer_row) == 1
             page.locator(".shortcut-reset-all").click()
             assert custom_badge_count(mixer_row) == 0
-            assert page.evaluate("window.localStorage.getItem('openace_shortcut_overrides_v1')") is None
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_shortcut_overrides_v1')") is None
             page.keyboard.press("Escape")
             page.wait_for_selector(".shortcut-help-modal", state="detached", timeout=4000)
 

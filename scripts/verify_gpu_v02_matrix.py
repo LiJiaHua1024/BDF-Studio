@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real-GPU v0.2.0 validation matrix for multilingual score SVS and ACE-Step editing.
 
-The script never enables OPENACE_CI_SYNTH_FIXTURE. It drives the production HTTP
+The script never enables BDF_STUDIO_CI_SYNTH_FIXTURE. It drives the production HTTP
 server on a physical NVIDIA GPU, renders short English/Cantonese/mixed-score vocal
 phrases through the real SoulX chain, exercises ACE-Step repaint/lego/music-enhancer
 through the service API, and writes compact listening/evidence files under
@@ -118,9 +118,8 @@ VOCAL_CASES: dict[str, dict[str, Any]] = {
 
 
 def reject_fixture_mode() -> None:
-    fixture_mode = (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE") or os.environ.get("OPENACE_CI_SYNTH_FIXTURE"))
+    fixture_mode = (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE"))
     os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
-    os.environ.pop("OPENACE_CI_SYNTH_FIXTURE", None)
     if fixture_mode == "1":
         raise RuntimeError("fixture mode is forbidden for real GPU v0.2 validation")
 
@@ -631,11 +630,11 @@ def validate_music_enhance(base: str, source: Path) -> dict[str, Any]:
 def write_report(report: dict[str, Any]) -> None:
     DOCS_OUT.mkdir(parents=True, exist_ok=True)
     lines = [
-        "# OpenACE v0.2.0 真 NVIDIA T4 GPU 验收矩阵报告",
+        "# BDF Studio v0.2.0 真 NVIDIA T4 GPU 验收矩阵报告",
         "",
         f"- GPU：`{report.get('gpu', {}).get('name', 'unknown')}`，显存 `{report.get('gpu', {}).get('memory_total', 'unknown')}`，驱动 `{report.get('gpu', {}).get('driver_version', 'unknown')}`",
         f"- 结论：`{'PASS' if report.get('ok') else 'FAIL'}`",
-        "- 全程未设置 `OPENACE_CI_SYNTH_FIXTURE`；所有音频均由物理 GPU 上的真实 SoulX/ACE-Step 推理产生。",
+        "- 全程未设置 `BDF_STUDIO_CI_SYNTH_FIXTURE`；所有音频均由物理 GPU 上的真实 SoulX/ACE-Step 推理产生。",
         "- 所有 `_192k.mp3` 证据文件在封装后强制 ffprobe 复验为 48 kHz stereo / 192 kbps；客观 DSP/F0 指标仍直接来自原始 WAV。",
         "",
         "## 多语种 `--control score` 干声样本",

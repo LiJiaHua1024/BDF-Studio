@@ -1,7 +1,6 @@
 """Durable local user-defined song-template library.
 
-This is deliberately local-only: it does not emulate ACE's proprietary community
-catalog, collection, download, or cloud-distribution behavior.
+This is a local-only template library stored on disk.
 """
 
 from __future__ import annotations
@@ -30,9 +29,9 @@ from bdf_studio.core.project_store import ProjectStore, normalize_project_tags
 TEMPLATE_SCHEMA_VERSION = 2
 TEMPLATE_READABLE_SCHEMA_VERSIONS = {1, 2}
 TEMPLATE_PACKAGE_SCHEMA_VERSION = 1
-TEMPLATE_PACKAGE_FORMAT = "openace-template"
-TEMPLATE_PACKAGE_SUFFIX = ".openace-template.zip"
-TEMPLATE_ASSET_URI_PREFIX = "openace-template-asset://"
+TEMPLATE_PACKAGE_FORMAT = "bdf-studio-template"
+TEMPLATE_PACKAGE_SUFFIX = ".bdf-template.zip"
+TEMPLATE_ASSET_URI_PREFIX = "bdf-template-asset://"
 MAX_TEMPLATE_PACKAGE_MEMBERS = 520
 MAX_TEMPLATE_PACKAGE_ASSETS = 512
 MAX_TEMPLATE_PACKAGE_UNCOMPRESSED_BYTES = 3 * 1024**3
@@ -444,7 +443,7 @@ class LocalTemplateLibrary:
         return self._template_dir(template_id) / "template.json"
 
     def _project_path(self, template_id: str) -> Path:
-        return self._template_dir(template_id) / "project.openace.json"
+        return self._template_dir(template_id) / "project.bdfproj"
 
     def _metadata(self, template_id: str) -> dict[str, Any]:
         path = self._metadata_path(template_id)
@@ -550,7 +549,7 @@ class LocalTemplateLibrary:
             payload = _redact_project_template_paths(_rewrite_strings(payload, mapping))
             template_project = Project.model_validate(payload)
             _refresh_frozen_track_source_hashes(template_project)
-            template_project.save(temporary / "project.openace.json")
+            template_project.save(temporary / "project.bdfproj")
             now = time.time()
             metadata = {
                 "schema_version": TEMPLATE_SCHEMA_VERSION,
@@ -669,7 +668,7 @@ class LocalTemplateLibrary:
         return normalized_metadata, payload, normalized_assets
 
     def export_template(self, template_id: str, target_path: Path) -> dict[str, Any]:
-        """Write a portable, privacy-safe `.openace-template.zip` package."""
+        """Write a portable, privacy-safe `.bdf-template.zip` package."""
         metadata, payload, assets = self._portable_template_documents(template_id)
         target = Path(target_path)
         _validate_template_package_filename(target)
@@ -693,9 +692,9 @@ class LocalTemplateLibrary:
                 "exported_at": time.time(),
             }
             with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
-                archive.writestr("openace-template.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+                archive.writestr("bdf-template.json", json.dumps(manifest, ensure_ascii=False, indent=2))
                 archive.writestr("template.json", json.dumps(metadata, ensure_ascii=False, indent=2))
-                archive.writestr("project.openace.json", json.dumps(payload, ensure_ascii=False, indent=2))
+                archive.writestr("project.bdfproj", json.dumps(payload, ensure_ascii=False, indent=2))
                 directory = self._template_dir(template_id)
                 for item in assets:
                     asset_name = str(item["asset"])
@@ -712,7 +711,7 @@ class LocalTemplateLibrary:
             raise
 
     def import_template(self, source_path: Path) -> dict[str, Any]:
-        """Validate and atomically install a `.openace-template.zip` package."""
+        """Validate and atomically install a `.bdf-template.zip` package."""
         source = Path(source_path)
         _validate_template_package_filename(source)
         if not source.is_file():
@@ -722,7 +721,7 @@ class LocalTemplateLibrary:
 
         staging = self.root / f".import-{new_id('template')}"
         (staging / "assets").mkdir(parents=True, exist_ok=False)
-        required_names = {"openace-template.json", "template.json", "project.openace.json"}
+        required_names = {"bdf-template.json", "template.json", "project.bdfproj"}
         try:
             try:
                 archive_context = zipfile.ZipFile(source)
@@ -752,11 +751,11 @@ class LocalTemplateLibrary:
                     mode = (member.external_attr >> 16) & 0o170000
                     if mode not in {0, 0o100000}:
                         raise ValueError(f"unsafe template package member type: {member.filename}")
-                    if parts[0] == "openace-template.json" and member.file_size > 1024 * 1024:
+                    if parts[0] == "bdf-template.json" and member.file_size > 1024 * 1024:
                         raise ValueError("template package manifest is too large")
                     if parts[0] == "template.json" and member.file_size > MAX_TEMPLATE_METADATA_BYTES:
                         raise ValueError("template package metadata is too large")
-                    if parts[0] == "project.openace.json" and member.file_size > MAX_TEMPLATE_PROJECT_BYTES:
+                    if parts[0] == "project.bdfproj" and member.file_size > MAX_TEMPLATE_PROJECT_BYTES:
                         raise ValueError("template package project payload is too large")
                     total_uncompressed += int(member.file_size)
                     if total_uncompressed > MAX_TEMPLATE_PACKAGE_UNCOMPRESSED_BYTES:
@@ -778,9 +777,9 @@ class LocalTemplateLibrary:
                     _copy_zip_member(archive, member, target)
 
             try:
-                manifest = json.loads(read_text_shared(staging / "openace-template.json", encoding="utf-8"))
+                manifest = json.loads(read_text_shared(staging / "bdf-template.json", encoding="utf-8"))
                 metadata = json.loads(read_text_shared(staging / "template.json", encoding="utf-8"))
-                payload = json.loads(read_text_shared(staging / "project.openace.json", encoding="utf-8"))
+                payload = json.loads(read_text_shared(staging / "project.bdfproj", encoding="utf-8"))
             except (json.JSONDecodeError, UnicodeDecodeError) as exc:
                 raise ValueError("template package contains invalid JSON") from exc
             if not isinstance(manifest, dict) or manifest.get("format") != TEMPLATE_PACKAGE_FORMAT:
@@ -828,7 +827,7 @@ class LocalTemplateLibrary:
             metadata["imported_from_package"] = True
             metadata["updated_at"] = time.time()
             (staging / "template.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-            (staging / "openace-template.json").unlink(missing_ok=True)
+            (staging / "bdf-template.json").unlink(missing_ok=True)
             final = self.root / template_id
             atomic_replace(staging, final)
             return dict(metadata)
@@ -908,8 +907,8 @@ class LocalTemplateLibrary:
 
         still_referenced: set[Path] = set()
         if candidate_projects_dir is not None and candidate_projects_dir.is_dir():
-            for path in sorted(candidate_projects_dir.glob("*.openace.json")):
-                if path.name == f"{safe}.openace.json":
+            for path in sorted(candidate_projects_dir.glob("*.bdfproj")):
+                if path.name == f"{safe}.bdfproj":
                     continue
                 try:
                     other = Project.load(path)

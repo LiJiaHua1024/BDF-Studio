@@ -77,14 +77,14 @@ def test_restored_mixer_prefers_current_project_over_stale_url_project(tmp_path)
             try:
                 context = browser.new_context(viewport={"width": 980, "height": 580})
                 context.add_init_script(
-                    "window.localStorage.setItem('openace_current_project_id', "
+                    "window.localStorage.setItem('bdf_studio_current_project_id', "
                     + json.dumps(current.id)
                     + ")"
                 )
                 page = context.new_page()
                 page.goto(f"{base}/?desktop=1&window=mixer&project={stale.id}", wait_until="networkidle")
-                page.wait_for_selector(".oa-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
-                mixer_text = page.locator(".oa-subwindow-mixer").inner_text()
+                page.wait_for_selector(".bdf-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
+                mixer_text = page.locator(".bdf-subwindow-mixer").inner_text()
                 assert "BBBB current project" in mixer_text
                 assert "AAAA stale project" not in mixer_text
                 context.close()
@@ -94,22 +94,22 @@ def test_restored_mixer_prefers_current_project_over_stale_url_project(tmp_path)
                 fallback_context = browser.new_context(viewport={"width": 980, "height": 580})
                 fallback = fallback_context.new_page()
                 fallback.goto(f"{base}/?desktop=1&window=mixer&project={stale.id}", wait_until="networkidle")
-                fallback.wait_for_selector(".oa-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
-                assert "AAAA stale project" in fallback.locator(".oa-subwindow-mixer").inner_text()
+                fallback.wait_for_selector(".bdf-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
+                assert "AAAA stale project" in fallback.locator(".bdf-subwindow-mixer").inner_text()
                 fallback_context.close()
 
                 # Browser popups/direct links are not native shell restoration: an
                 # explicit project URL continues to win over the remembered project.
                 popup_context = browser.new_context(viewport={"width": 980, "height": 580})
                 popup_context.add_init_script(
-                    "window.localStorage.setItem('openace_current_project_id', "
+                    "window.localStorage.setItem('bdf_studio_current_project_id', "
                     + json.dumps(current.id)
                     + ")"
                 )
                 popup = popup_context.new_page()
                 popup.goto(f"{base}/?window=mixer&project={stale.id}", wait_until="networkidle")
-                popup.wait_for_selector(".oa-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
-                assert "AAAA stale project" in popup.locator(".oa-subwindow-mixer").inner_text()
+                popup.wait_for_selector(".bdf-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
+                assert "AAAA stale project" in popup.locator(".bdf-subwindow-mixer").inner_text()
                 popup_context.close()
             finally:
                 browser.close()
@@ -223,7 +223,7 @@ def test_mixer_subwindow_reports_followed_project_to_desktop_state(tmp_path):
             try:
                 context = browser.new_context(viewport={"width": 980, "height": 580})
                 context.add_init_script(
-                    "window.localStorage.setItem('openace_current_project_id', "
+                    "window.localStorage.setItem('bdf_studio_current_project_id', "
                     + json.dumps(current.id)
                     + ")"
                 )
@@ -232,8 +232,8 @@ def test_mixer_subwindow_reports_followed_project_to_desktop_state(tmp_path):
                 page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
                 page.on("pageerror", lambda err: errors.append(str(err)))
                 page.goto(f"{base}/?desktop=1&window=mixer&project={stale.id}", wait_until="networkidle")
-                page.wait_for_selector(".oa-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
-                assert "BBBB current restore" in page.locator(".oa-subwindow-mixer").inner_text()
+                page.wait_for_selector(".bdf-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
+                assert "BBBB current restore" in page.locator(".bdf-subwindow-mixer").inner_text()
 
                 deadline = time.time() + 5
                 persisted = {}
@@ -321,8 +321,8 @@ def test_latest_project_switch_wins_over_slower_stale_subwindow_load(tmp_path):
             try:
                 page = browser.new_page(viewport={"width": 980, "height": 580})
                 page.goto(f"{base}/?window=mixer&project={initial.id}", wait_until="networkidle")
-                page.wait_for_selector(".oa-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
-                assert "AAAA race initial" in page.locator(".oa-subwindow-mixer").inner_text()
+                page.wait_for_selector(".bdf-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
+                assert "AAAA race initial" in page.locator(".bdf-subwindow-mixer").inner_text()
 
                 page.evaluate(
                     """([slowProject, latestProject]) => {
@@ -334,11 +334,11 @@ def test_latest_project_switch_wins_over_slower_stale_subwindow_load(tmp_path):
                     [slow.id, latest.id],
                 )
                 page.wait_for_function(
-                    """() => (document.querySelector('.oa-subwindow-mixer')?.textContent || '').includes('CCCC fast latest')""",
+                    """() => (document.querySelector('.bdf-subwindow-mixer')?.textContent || '').includes('CCCC fast latest')""",
                     timeout=5000,
                 )
                 page.wait_for_timeout(1400)
-                mixer_text = page.locator(".oa-subwindow-mixer").inner_text()
+                mixer_text = page.locator(".bdf-subwindow-mixer").inner_text()
                 assert "CCCC fast latest" in mixer_text
                 assert "BBBB slow stale" not in mixer_text
                 page.close()
@@ -473,8 +473,8 @@ def test_latest_project_association_report_wins_over_slower_stale_post(tmp_path)
 
                 page.on("request", capture_project_report)
                 page.goto(f"{base}/?desktop=1&window=mixer&project={initial.id}", wait_until="networkidle")
-                page.wait_for_selector(".oa-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
-                assert "AAAA report initial" in page.locator(".oa-subwindow-mixer").inner_text()
+                page.wait_for_selector(".bdf-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
+                assert "AAAA report initial" in page.locator(".bdf-subwindow-mixer").inner_text()
 
                 def wait_for_report(project_id: str, timeout_seconds: float = 5) -> None:
                     deadline = time.time() + timeout_seconds
@@ -502,7 +502,7 @@ def test_latest_project_association_report_wins_over_slower_stale_post(tmp_path)
                     latest.id,
                 )
                 page.wait_for_function(
-                    """() => (document.querySelector('.oa-subwindow-mixer')?.textContent || '').includes('CCCC report latest')""",
+                    """() => (document.querySelector('.bdf-subwindow-mixer')?.textContent || '').includes('CCCC report latest')""",
                     timeout=5000,
                 )
                 wait_for_report(latest.id)
@@ -510,7 +510,7 @@ def test_latest_project_association_report_wins_over_slower_stale_post(tmp_path)
 
                 persisted = json.loads(state_path.read_text(encoding="utf-8"))
                 assert persisted["subwindows"]["mixer"]["project_id"] == latest.id
-                assert "CCCC report latest" in page.locator(".oa-subwindow-mixer").inner_text()
+                assert "CCCC report latest" in page.locator(".bdf-subwindow-mixer").inner_text()
                 page.close()
             finally:
                 browser.close()

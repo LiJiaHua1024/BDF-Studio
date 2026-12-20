@@ -2,7 +2,7 @@
 
 Production hosting uses the optional ``pedalboard`` dependency. The module is safe to
 import without that dependency; only scanning, inspection, or rendering requires it.
-``OPENACE_CI_PLUGIN_FIXTURE=1`` activates a tiny deterministic fixture host for CI
+``BDF_STUDIO_CI_PLUGIN_FIXTURE=1`` activates a tiny deterministic fixture host for CI
 orchestration tests and is explicitly reported as non-production evidence.
 """
 from __future__ import annotations
@@ -115,16 +115,16 @@ def _fixture_parameters() -> dict[str, _FixtureParameter]:
 class _FixturePlugin:
     def __init__(self, path: str, parameter_values: dict[str, Any] | None = None, plugin_name: str | None = None):
         name = plugin_name or Path(path).name
-        if name in {"OpenACE Test Gain.vst3", "Bundle Gain"}:
-            self.name = "OpenACE Test Gain" if name.endswith(".vst3") else "Bundle Gain"
+        if name in {"BDF Studio Test Gain.vst3", "Bundle Gain"}:
+            self.name = "BDF Studio Test Gain" if name.endswith(".vst3") else "Bundle Gain"
             self.is_effect = True
             self.is_instrument = False
             self.gain = 0.5
             self.mode = "low"
             self.enabled = True
             self.parameters = _fixture_parameters()
-        elif name in {"OpenACE Test Instrument.vst3", "Bundle Instrument"}:
-            self.name = "OpenACE Test Instrument" if name.endswith(".vst3") else "Bundle Instrument"
+        elif name in {"BDF Studio Test Instrument.vst3", "Bundle Instrument"}:
+            self.name = "BDF Studio Test Instrument" if name.endswith(".vst3") else "Bundle Instrument"
             self.is_effect = False
             self.is_instrument = True
             self.gain = 0.5
@@ -132,8 +132,8 @@ class _FixturePlugin:
             self.enabled = True
             self.parameters = _fixture_parameters()
         else:
-            raise ValueError("CI fixture recognizes only the explicitly named OpenACE test plugins")
-        self.manufacturer_name = "OpenACE CI Fixture"
+            raise ValueError("CI fixture recognizes only the explicitly named BDF Studio test plugins")
+        self.manufacturer_name = "BDF Studio CI Fixture"
         self.category = "Fixture"
         self.version = "1.0"
         for key, value in (parameter_values or {}).items():
@@ -157,7 +157,7 @@ class _FixturePlugin:
 class _FixtureVST3Plugin:
     @staticmethod
     def get_plugin_names_for_file(path: str) -> list[str]:
-        if Path(path).name == "OpenACE Test Bundle.vst3":
+        if Path(path).name == "BDF Studio Test Bundle.vst3":
             return ["Bundle Gain", "Bundle Instrument"]
         return []
 
@@ -615,7 +615,7 @@ def inspect_plugins_isolated(path: str | Path, timeout: float = 12.0, plugin_nam
     sandbox because native code inside the child can still perform arbitrary process
     actions; that limitation is surfaced in capabilities and documentation.
     """
-    with tempfile.TemporaryDirectory(prefix="openace-plugin-inspect-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-plugin-inspect-") as temporary:
         output = Path(temporary) / "result.json"
         command = [sys.executable, "-m", "bdf_studio.engines.plugins", "--inspect-plugin-worker", str(path), str(output)]
         if plugin_name:

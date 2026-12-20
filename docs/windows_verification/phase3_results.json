@@ -50,18 +50,18 @@
     "stderr_tail": ""
   },
   "lrc_contains_star": true,
-  "lrc_head": "[ti:星夜测试 'Windows']\n[ar:OpenACE]\n[al:OpenACE Project]\n[by:OpenACE]\n[00:00.00]星\n[00:00.50]夜\n[00:01.00]测\n[00:01.50]试\n[00:02.00]好\n",
+  "lrc_head": "[ti:星夜测试 'Windows']\n[ar:BDF Studio]\n[al:BDF Studio Project]\n[by:BDF Studio]\n[00:00.00]星\n[00:00.50]夜\n[00:01.00]测\n[00:01.50]试\n[00:02.00]好\n",
   "frames": [
     {
       "ts": "0.5",
-      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\openace_win_verify\\extreme OpenACE Test 'O'Connor'\\测试工程\\exports\\frame_0.5.png",
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\bdf_studio_win_verify\\extreme BDF Studio Test 'O'Connor'\\测试工程\\exports\\frame_0.5.png",
       "exists": true,
       "size": 91850,
       "rc": 0
     },
     {
       "ts": "1.5",
-      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\openace_win_verify\\extreme OpenACE Test 'O'Connor'\\测试工程\\exports\\frame_1.5.png",
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\bdf_studio_win_verify\\extreme BDF Studio Test 'O'Connor'\\测试工程\\exports\\frame_1.5.png",
       "exists": true,
       "size": 73462,
       "rc": 0

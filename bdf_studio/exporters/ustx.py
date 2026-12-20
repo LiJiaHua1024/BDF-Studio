@@ -11,7 +11,7 @@ from bdf_studio.core.models import Note, Project, TrackType
 from bdf_studio.core.pitch import pitch_envelope_state
 from bdf_studio.core.timing import stepped_tempo_events
 
-# OpenUtau's UI palette is name-based, not hex-based. Map OpenACE's freely colored
+# OpenUtau's UI palette is name-based, not hex-based. Map BDF Studio's freely colored
 # tracks to the closest real OpenUtau color instead of writing an invalid hex string.
 _OPENUTAU_COLORS = {
     "Pink": "#F06292",
@@ -62,7 +62,7 @@ def _nearest_openutau_color(color: str) -> str:
 
 
 def _track_volume_db(volume: float) -> float:
-    """Convert OpenACE linear track gain to OpenUtau's -24..+12 dB fader scale."""
+    """Convert BDF Studio linear track gain to OpenUtau's -24..+12 dB fader scale."""
     if volume <= 0:
         return -24.0
     return round(max(-24.0, min(12.0, 20.0 * math.log10(volume))), 3)
@@ -199,7 +199,7 @@ def _part_curves(track, tick_scale: float, notes: list[Note] | None = None) -> l
 
 
 def _wave_part(project: Project, clip, track_index: int, tick_scale: float, output_path: Path) -> dict[str, object]:
-    """Map an OpenACE timeline clip to OpenUtau's source-relative UWavePart semantics."""
+    """Map an BDF Studio timeline clip to OpenUtau's source-relative UWavePart semantics."""
     try:
         import soundfile as sf  # type: ignore
     except ImportError as exc:

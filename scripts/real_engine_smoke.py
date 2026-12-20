@@ -9,7 +9,7 @@ is finite, non-silent, below 0 dBFS, and within the expected duration.
 Fixture guard
 -------------
 At startup any fixture-related environment variable (BDF_STUDIO_CI_SYNTH_FIXTURE,
-OPENACE_CI_SYNTH_FIXTURE, and the CI fixture delay/failure knobs) is removed
+BDF_STUDIO_CI_SYNTH_FIXTURE, and the CI fixture delay/failure knobs) is removed
 from the process environment before any BDF Studio engine module is imported.
 If fixture mode was actively enabled (=1), the script prints the cleared state
 and refuses to continue with a non-zero exit code, so a deterministic CI fixture
@@ -54,12 +54,12 @@ EXIT_OK = 0
 EXIT_FAIL = 1
 EXIT_FIXTURE_BLOCKED = 2
 
-FIXTURE_GATE_ENV_VARS = ("BDF_STUDIO_CI_SYNTH_FIXTURE", "OPENACE_CI_SYNTH_FIXTURE")
+FIXTURE_GATE_ENV_VARS = ("BDF_STUDIO_CI_SYNTH_FIXTURE", "BDF_STUDIO_CI_SYNTH_FIXTURE")
 FIXTURE_AUX_ENV_VARS = (
     "BDF_STUDIO_CI_FIXTURE_DELAY_SECONDS",
-    "OPENACE_CI_FIXTURE_DELAY_SECONDS",
+    "BDF_STUDIO_CI_FIXTURE_DELAY_SECONDS",
     "BDF_STUDIO_CI_FIXTURE_FAIL_VOCAL_FILE",
-    "OPENACE_CI_FIXTURE_FAIL_VOCAL_FILE",
+    "BDF_STUDIO_CI_FIXTURE_FAIL_VOCAL_FILE",
 )
 
 # DiffSingerEngine.synthesize allocates ceil((end_s + 0.08) * sample_rate) frames.
@@ -226,15 +226,10 @@ def assert_repo_fixture_disabled(stage: str) -> None:
 def bdf_env_get(name: str) -> str:
     """Mirror bdf_studio.core.platform_utils.env_get without importing the package."""
     suffix = name
-    for prefix in ("BDF_STUDIO_", "OPENACE_"):
-        if suffix.startswith(prefix):
-            suffix = suffix[len(prefix) :]
-            break
+    if suffix.startswith("BDF_STUDIO_"):
+        suffix = suffix[len("BDF_STUDIO_") :]
     primary = os.environ.get(f"BDF_STUDIO_{suffix}")
-    if primary is not None:
-        return primary
-    legacy = os.environ.get(f"OPENACE_{suffix}")
-    return legacy if legacy is not None else ""
+    return primary if primary is not None else ""
 
 
 def resolve_data_dir() -> Path:

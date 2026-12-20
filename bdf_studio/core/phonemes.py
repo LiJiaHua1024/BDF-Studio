@@ -47,7 +47,7 @@ ZH_INITIALS = {
     "z": "ts", "c": "tsʰ", "s": "s",
 }
 
-# Finals are represented in a compact IPA-like inventory understood by OpenACE's
+# Finals are represented in a compact IPA-like inventory understood by BDF Studio's
 # score payload. The engine adapter may translate them to the exact phoneset of a
 # given checkpoint, but unknown input is never replaced with a placeholder vowel.
 ZH_FINALS = {
@@ -642,7 +642,7 @@ def mixed_cantonese_english_tokens(text: str) -> list[PhonemeToken]:
 def phonemes_for_text(text: str, language: str) -> list[PhonemeToken]:
     language = language.lower()
     if not text.strip():
-        raise PhonemeError("lyric is empty; OpenACE never silently substitutes 'la'")
+        raise PhonemeError("lyric is empty; BDF Studio never silently substitutes 'la'")
     if language in {"mixed", "multilingual", "zh-en", "en-zh"}:
         return mixed_mandarin_english_tokens(text)
     if language in {"mixed-yue", "yue-en", "en-yue", "cantonese-english"}:

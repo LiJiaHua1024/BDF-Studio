@@ -32,10 +32,3 @@ This register documents factual capability limits, external runtime dependencies
 
 - **Tauri v2 Desktop vs Browser `--web` Mode**: Standard Windows end-user distribution uses `BDFStudio-Setup-x64.exe` (Tauri v2 + WebView2 + embedded Python 3.12 CPU runtime + portable FFmpeg). Source runs, Linux/macOS, and remote GPU workflows use `bdf-server --open-browser` or `bdf-server --host 0.0.0.0 --port 8787` (legacy `pywebview` shell has been retired). Installing GPU engines (`torch` + CUDA, SoulX, ACE-Step) inside Tauri installs remains a separate optional GPU step via the Studio Setup wizard or `scripts/bootstrap_models.py`.
 - **Browser WebAudio Cold Start & Latency Estimation**: First transport playback after page load may incur ~1–2 s browser audio-device startup delay; a built-in clock watchdog recovers once from host audio stalls and surfaces explicit errors if hardware output remains unavailable. Microphone latency auto-estimation relies on browser-reported device metrics plus an optional local acoustic chirp loopback wizard, not kernel/ASIO driver telemetry.
-
-## 5. Legacy Namespace Compatibility
-
-To avoid breaking existing user projects saved before the `OpenACE -> BDF Studio` package rename, BDF Studio retains backward-compatible read support for:
-- Project files named `*.openace.json`, `"Untitled OpenACE Project"` titles, and `little_*` built-in FX `type` identifiers.
-- Portable template archives named `*.openace-template.zip` and `application: "openace"` clipboard envelopes.
-- Browser `localStorage` keys (`openace_*`), legacy `x-openace-desktop-token` desktop file headers, `%LOCALAPPDATA%/OpenACE/soundfonts`, and `OPENACE_*` environment variable fallbacks when the corresponding `BDF_STUDIO_*` variable is unset.

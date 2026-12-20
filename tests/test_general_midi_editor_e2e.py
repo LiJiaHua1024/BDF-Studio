@@ -45,10 +45,10 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
-              window.__openaceOscillators = 0;
+              window.__bdfStudioOscillators = 0;
               const originalCreate = AudioContext.prototype.createOscillator;
               AudioContext.prototype.createOscillator = function() {
-                window.__openaceOscillators += 1;
+                window.__bdfStudioOscillators += 1;
                 return originalCreate.call(this);
               };
             """)
@@ -88,19 +88,19 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
 
             # Note audition is a real editor preview tone with a truthful persistent toggle;
             # it is a simple reference tone, not a claim of proprietary ACE instrument audio.
-            auditioned = page.evaluate("window.__openaceOscillators")
+            auditioned = page.evaluate("window.__bdfStudioOscillators")
             assert auditioned >= 2
             audition_toggle = page.get_by_role("button", name="Toggle note audition preview", exact=True)
             audition_toggle.click()
             page.wait_for_timeout(120)
             page.mouse.click(nx, ebox["y"] + 92)
             page.wait_for_timeout(250)
-            assert page.evaluate("window.__openaceOscillators") == auditioned
+            assert page.evaluate("window.__bdfStudioOscillators") == auditioned
             audition_toggle.click()
             page.wait_for_timeout(120)
             page.mouse.click(nx, ebox["y"] + 92)
             page.wait_for_timeout(250)
-            assert page.evaluate("window.__openaceOscillators") > auditioned
+            assert page.evaluate("window.__bdfStudioOscillators") > auditioned
 
             # Controller lane: double-click adds a pitch-bend anchor and dragging it edits
             # real clip-local curve data; pencil drawing creates continuous sustain-CC anchors.
@@ -352,10 +352,10 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.wait_for_timeout(650)
 
             # Space playback schedules transparent polyphonic oscillator audition for the two simultaneous notes.
-            before = page.evaluate("window.__openaceOscillators")
+            before = page.evaluate("window.__bdfStudioOscillators")
             page.keyboard.press(" ")
             page.wait_for_timeout(1200)
-            after = page.evaluate("window.__openaceOscillators")
+            after = page.evaluate("window.__bdfStudioOscillators")
             assert after - before >= 4
             page.keyboard.press(" ")
 
@@ -497,7 +497,7 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             page.screenshot(path=str(ARTIFACTS / "04_simultaneous_controller_lanes.png"), full_page=True)
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            persisted_lanes = page.evaluate("() => JSON.parse(window.localStorage.getItem('openace_midi_controller_lanes') || '[]')")
+            persisted_lanes = page.evaluate("() => JSON.parse(window.localStorage.getItem('bdf_studio_midi_controller_lanes') || '[]')")
             assert len(persisted_lanes) == 2
             arrangement = page.locator(".arrangement-content canvas")
             box = arrangement.bounding_box()

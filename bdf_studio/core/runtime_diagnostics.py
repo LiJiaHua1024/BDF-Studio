@@ -497,7 +497,7 @@ def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -
     acestep_status = (
         "ready" if not acestep_missing else ("partial" if acestep_dir.exists() else "missing")
     )
-    # OpenACE launches ACE-Step with the PyTorch LM backend, so nano-vllm,
+    # BDF Studio launches ACE-Step with the PyTorch LM backend, so nano-vllm,
     # FlashAttention and training-only packages are intentionally not readiness
     # requirements here. The modules below are needed by the real inference CLI.
     acestep_dependency_missing = _missing_python_modules([

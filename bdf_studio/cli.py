@@ -3009,7 +3009,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("add-effect")
     p.add_argument("project")
     p.add_argument("target", help="track/bus id or master")
-    p.add_argument("--type", default="eq3", choices=["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"])
+    p.add_argument("--type", default="eq3", choices=["eq3", "vocal_compressor", "studio_reverb", "vocal_deesser", "vocal_eq", "master_limiter"])
     p.set_defaults(func=cmd_add_effect)
 
     p = sub.add_parser("update-effect")
@@ -3029,7 +3029,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_list_fx_library)
 
     p = sub.add_parser("like-fx")
-    p.add_argument("type", choices=["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"])
+    p.add_argument("type", choices=["eq3", "vocal_compressor", "studio_reverb", "vocal_deesser", "vocal_eq", "master_limiter"])
     p.add_argument("--unlike", action="store_true")
     p.set_defaults(func=cmd_like_fx)
 

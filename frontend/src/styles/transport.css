@@ -1153,7 +1153,7 @@
   }
 }
 
-.latency-calibration-modal .oa-modal-body {
+.latency-calibration-modal .bdf-modal-body {
   gap: 14px;
 }
 
@@ -1298,7 +1298,7 @@
 }
 
 @media (max-width: 560px) {
-  .latency-calibration-modal .oa-modal-footer {
+  .latency-calibration-modal .bdf-modal-footer {
     align-items: stretch;
     flex-direction: column;
   }
@@ -1307,8 +1307,8 @@
     justify-content: stretch;
   }
 
-  .latency-calibration-footer-actions .oa-btn,
-  .latency-calibration-modal .oa-modal-footer > .oa-btn {
+  .latency-calibration-footer-actions .bdf-btn,
+  .latency-calibration-modal .bdf-modal-footer > .bdf-btn {
     flex: 1;
   }
 }

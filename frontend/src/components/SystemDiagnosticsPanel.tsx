@@ -74,7 +74,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const mirrorExplicitRef = useRef(false)
   const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => {
     try {
-      const saved = window.localStorage.getItem('openace.chinaMirror')
+      const saved = window.localStorage.getItem('bdf_studio.chinaMirror')
       if (saved === '1') {
         mirrorExplicitRef.current = true
         return true
@@ -399,7 +399,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     mirrorExplicitRef.current = true
     setUseChinaMirror(next)
     try {
-      window.localStorage.setItem('openace.chinaMirror', next ? '1' : '0')
+      window.localStorage.setItem('bdf_studio.chinaMirror', next ? '1' : '0')
     } catch {}
   }, [])
 

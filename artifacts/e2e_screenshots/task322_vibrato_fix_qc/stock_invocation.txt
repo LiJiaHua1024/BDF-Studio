@@ -1,5 +1,0 @@
-/tmp/task322fix-stock-xzbftfrb/midi_ddsp_synthesize
---midi_path
-/tmp/task322fix-stock-xzbftfrb/openace-midi-ddsp-o0jv7zc9/instrument.mid
---output_dir
-/tmp/task322fix-stock-xzbftfrb/openace-midi-ddsp-o0jv7zc9/rendered

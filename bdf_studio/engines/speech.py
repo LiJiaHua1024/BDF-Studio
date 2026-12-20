@@ -41,7 +41,7 @@ class PiperSpeechEngine:
         try:
             import piper_tts  # noqa: F401
         except Exception:
-            return "Piper speech runtime is missing; install OpenACE dependencies including piper-tts"
+            return "Piper speech runtime is missing; install BDF Studio dependencies including piper-tts"
         return None
 
     def _download_voice(self, voice_id: str, cancellation: CancellationToken | None = None) -> None:
@@ -67,7 +67,7 @@ class PiperSpeechEngine:
         try:
             from piper_tts import PiperVoice
         except Exception as exc:
-            raise RuntimeError("Piper speech runtime is missing; install OpenACE dependencies including piper-tts") from exc
+            raise RuntimeError("Piper speech runtime is missing; install BDF Studio dependencies including piper-tts") from exc
         if voice_id in self._voices:
             return self._voices[voice_id]
         model = self.voices_root / f"{voice_id}.onnx"
@@ -97,7 +97,7 @@ class PiperSpeechEngine:
             from piper_tts import SynthesisConfig
         except Exception as exc:
             raise RuntimeError(
-                "Piper speech runtime is missing; install OpenACE dependencies including piper-tts"
+                "Piper speech runtime is missing; install BDF Studio dependencies including piper-tts"
             ) from exc
         segments = parse_speech_script(script, default_voice)
         availability = self.availability_error()
@@ -175,7 +175,7 @@ class PiperSpeechEngine:
             from piper_tts import SynthesisConfig
         except Exception as exc:
             raise RuntimeError(
-                "Piper speech runtime is missing; install OpenACE dependencies including piper-tts"
+                "Piper speech runtime is missing; install BDF Studio dependencies including piper-tts"
             ) from exc
         voice = self._load_voice(row.voice, cancellation)
         config = SynthesisConfig(length_scale=1.0 / float(row.speed), sentence_silence=0.16)

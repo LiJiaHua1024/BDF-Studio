@@ -21,7 +21,7 @@ def place_imported_musicxml_project(
 
     File tick zero maps to ``start_ticks`` and destination tempo remains authoritative.
     Vocal parts use durable vocal clips; instrumental parts use General MIDI clips.
-    Because ACE does not document exact cross-type track ordering, OpenACE uses a
+    Because ACE does not document exact cross-type track ordering, BDF Studio uses a
     deterministic bounded interpretation: vocal targets receive the first vocal part,
     MIDI/AI-instrument targets receive instrumental clips for instrumental-only files,
     and otherwise new tracks are appended with vocal parts before instrumental parts.

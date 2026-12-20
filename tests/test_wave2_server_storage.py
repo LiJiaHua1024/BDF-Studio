@@ -118,7 +118,7 @@ def test_cand_misc_03_bounded_streaming_uploads_and_cleanup(tmp_path: Path, monk
     assert (
         client.post(
             "/api/templates/import",
-            files={"file": ("big.openace-template.zip", oversized, "application/zip")},
+            files={"file": ("big.bdf-template.zip", oversized, "application/zip")},
         ).status_code
         == 413
     )
@@ -321,11 +321,11 @@ def test_cp2_03_and_cp2_04_templates_plugins_nonmedia_strings_and_assets_dir(tmp
     assert ext.parameters["mode"] == "/fast"
     assert inst.metadata["job_provenance"]["secret_path"] == ""
 
-    pkg = tmp_path / "plugin.openace-template.zip"
+    pkg = tmp_path / "plugin.bdf-template.zip"
     lib.export_template(meta["id"], pkg)
 
     # CP2-04: add an explicit assets/ directory entry into the exported zip and import it
-    with_dir_pkg = tmp_path / "with_assets_dir.openace-template.zip"
+    with_dir_pkg = tmp_path / "with_assets_dir.bdf-template.zip"
     with zipfile.ZipFile(pkg) as zin, zipfile.ZipFile(with_dir_pkg, "w") as zout:
         zout.writestr("assets/", b"")
         for info in zin.infolist():
@@ -338,7 +338,7 @@ def test_cp2_03_and_cp2_04_templates_plugins_nonmedia_strings_and_assets_dir(tmp
 
     # Sanity check: portable package still rejects unknown asset URIs
     stored_project = json.loads(
-        (tmp_path / "templates" / meta["id"] / "project.openace.json").read_text(encoding="utf-8")
+        (tmp_path / "templates" / meta["id"] / "project.bdfproj").read_text(encoding="utf-8")
     )
     assert any(TEMPLATE_ASSET_URI_PREFIX in c["path"] for c in stored_project["tracks"][1]["clips"])
 
@@ -800,12 +800,12 @@ def test_infra_desktop_13_to_17_bootstrap_bat_desktop_and_discovery(tmp_path: Pa
     bat_text = (ROOT / "start.bat").read_text(encoding="utf-8")
     assert 'if "!INSTALL_DEV!"=="1"' in bat_text
 
-    # INFRA-DESKTOP-12: SoulX ASR fallback patch supports BDF_STUDIO_WHISPER_* with OPENACE_WHISPER_* fallback
+    # INFRA-DESKTOP-12: SoulX ASR fallback patch supports BDF_STUDIO_WHISPER_* with BDF_STUDIO_WHISPER_* fallback
     patch_text = (ROOT / "scripts" / "patches" / "soulx_english_asr_fallback.patch").read_text(encoding="utf-8")
     assert "BDF_STUDIO_WHISPER_MODEL" in patch_text
     assert "BDF_STUDIO_WHISPER_DEVICE" in patch_text
     assert "BDF_STUDIO_WHISPER_COMPUTE_TYPE" in patch_text
-    assert "OPENACE_WHISPER_MODEL" in patch_text
+    assert "BDF_STUDIO_WHISPER_MODEL" in patch_text
 
     # INFRA-DESKTOP-16: non-dict JSON in runtime/server.json does not crash service_discovery
     data_dir = tmp_path / "sd_data"
@@ -813,7 +813,7 @@ def test_infra_desktop_13_to_17_bootstrap_bat_desktop_and_discovery(tmp_path: Pa
     server_json.parent.mkdir(parents=True)
     monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(data_dir))
     monkeypatch.delenv("BDF_STUDIO_PORT", raising=False)
-    monkeypatch.delenv("OPENACE_PORT", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_PORT", raising=False)
     for bad_json in ("[]", "null", "123", '"string"'):
         server_json.write_text(bad_json, encoding="utf-8")
         assert discovery_mod.loopback_server_base_url() == f"http://127.0.0.1:{discovery_mod.DEFAULT_BDF_STUDIO_PORT}"

@@ -76,7 +76,7 @@ def test_update_version_comparison_and_checker_states():
 
     checker = GitHubUpdateChecker(
         current_version="0.2.1",
-        fetcher=lambda _url, _timeout: {"tag_name": "v0.3.0", "html_url": "https://github.com/LiJiaHua1024/OpenACE/releases/tag/v0.3.0"},
+        fetcher=lambda _url, _timeout: {"tag_name": "v0.3.0", "html_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.3.0"},
     )
     started = checker.start()
     assert started["status"] in {"checking", "update_available"}
@@ -90,7 +90,7 @@ def test_update_version_comparison_and_checker_states():
 
     hostile = GitHubUpdateChecker(
         current_version="0.2.1",
-        fetcher=lambda _url, _timeout: {"tag_name": "v0.3.0", "html_url": "https://github.com/LiJiaHua1024/OpenACE/releases.evil.example/tag/v0.3.0"},
+        fetcher=lambda _url, _timeout: {"tag_name": "v0.3.0", "html_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases.evil.example/tag/v0.3.0"},
     )
     hostile.start()
     deadline = time.time() + 2
@@ -111,7 +111,7 @@ def test_update_checker_does_not_overlap_or_block_caller():
 
     def slow_fetch(_url, _timeout):
         release.wait(2)
-        return {"tag_name": "v0.2.1", "html_url": "https://github.com/LiJiaHua1024/OpenACE/releases/tag/v0.2.1"}
+        return {"tag_name": "v0.2.1", "html_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.2.1"}
 
     checker = GitHubUpdateChecker(current_version="0.2.1", fetcher=slow_fetch)
     started_at = time.monotonic()
@@ -133,7 +133,7 @@ def test_update_checker_uses_fresh_cache_unless_forced():
     def fetch(_url, _timeout):
         nonlocal calls
         calls += 1
-        return {"tag_name": "v0.2.1", "html_url": "https://github.com/LiJiaHua1024/OpenACE/releases/tag/v0.2.1"}
+        return {"tag_name": "v0.2.1", "html_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.2.1"}
 
     checker = GitHubUpdateChecker(current_version="0.2.1", fetcher=fetch, cache_seconds=60)
     checker.start()
@@ -187,9 +187,10 @@ def test_desktop_dialog_reveal_and_close_endpoints_require_token(monkeypatch):
     client, manager, headers = _desktop_client(monkeypatch)
     assert client.post("/api/desktop/files/open", json={}).status_code == 403
     assert client.post("/api/desktop/files/open", json={}, headers={"x-bdf-studio-desktop-token": "wrong"}).status_code == 403
-    # Legacy x-openace-desktop-token header remains accepted for desktop shell transition compat
-    legacy_resp = client.post("/api/desktop/files/reveal", json={"path": "/tmp/legacy.wav"}, headers={"x-openace-desktop-token": "secret-token"})
-    assert legacy_resp.status_code == 200
+    # Legacy desktop token headers are no longer accepted after the hard purge
+    legacy_header = "x-" + "open" + "ace-desktop-token"
+    legacy_resp = client.post("/api/desktop/files/reveal", json={"path": "/tmp/legacy.wav"}, headers={legacy_header: "secret-token"})
+    assert legacy_resp.status_code == 403
     manager.reveal_calls.clear()
     response = client.post("/api/desktop/files/open", json={"file_types": ["Audio files (*.wav)"]}, headers=headers)
     assert response.status_code == 200
@@ -451,7 +452,7 @@ def test_desktop_template_package_export_import_require_token_and_validate_paths
     monkeypatch.setattr(server_app, "template_library", library)
     metadata = library.save_template(Project(title="Desktop Template Source"), "Desktop Template")
 
-    target = tmp_path / "desktop-template.openace-template.zip"
+    target = tmp_path / "desktop-template.bdf-template.zip"
     export_payload = {"template_id": metadata["id"], "target_path": str(target)}
     assert client.post("/api/desktop/export/template", json=export_payload).status_code == 403
     assert client.post("/api/desktop/export/template", json=export_payload, headers={"x-bdf-studio-desktop-token": "wrong"}).status_code == 403

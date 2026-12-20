@@ -149,33 +149,33 @@ def test_add_layer_panel_candidates_audition_commit_undo_browser(tmp_path):
             first_row = page.locator(f'.add-layer-candidate[data-job-id="{first_id}"]')
             second_row = page.locator(f'.add-layer-candidate[data-job-id="{second_id}"]')
             first_row.locator(".add-layer-audition-button").click()
-            page.wait_for_function("id => window.__openaceAddLayerAudition && window.__openaceAddLayerAudition.jobId === id", arg=first_id)
+            page.wait_for_function("id => window.__bdfStudioAddLayerAudition && window.__bdfStudioAddLayerAudition.jobId === id", arg=first_id)
             page.wait_for_selector(".play-button.playing", timeout=5000)
-            page.wait_for_function("id => window.__openaceAddLayerPlayback && window.__openaceAddLayerPlayback.injected === true && window.__openaceAddLayerPlayback.jobId === id", arg=first_id)
-            playback = page.evaluate("window.__openaceAddLayerPlayback")
+            page.wait_for_function("id => window.__bdfStudioAddLayerPlayback && window.__bdfStudioAddLayerPlayback.injected === true && window.__bdfStudioAddLayerPlayback.jobId === id", arg=first_id)
+            playback = page.evaluate("window.__bdfStudioAddLayerPlayback")
             assert playback["startTicks"] == 960
             assert playback["decodedDurationSeconds"] == pytest.approx(1.0, abs=0.01)
             assert playback["latencyCompensated"] is True
 
-            page.locator('.add-layer-modal .oa-modal-close').click()
-            page.wait_for_function("window.__openaceAddLayerAudition === null")
-            page.wait_for_function("window.__openaceAddLayerPlayback && window.__openaceAddLayerPlayback.injected === false")
+            page.locator('.add-layer-modal .bdf-modal-close').click()
+            page.wait_for_function("window.__bdfStudioAddLayerAudition === null")
+            page.wait_for_function("window.__bdfStudioAddLayerPlayback && window.__bdfStudioAddLayerPlayback.injected === false")
             assert not [clip for track in httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id") in job_ids]
             page.locator(".add-layer-dock-button").click()
 
             second_row.locator(".add-layer-audition-button").click()
-            page.wait_for_function("id => window.__openaceAddLayerAudition && window.__openaceAddLayerAudition.jobId === id", arg=second_id)
-            page.wait_for_function("id => window.__openaceAddLayerPlayback && window.__openaceAddLayerPlayback.injected === true && window.__openaceAddLayerPlayback.jobId === id", arg=second_id)
+            page.wait_for_function("id => window.__bdfStudioAddLayerAudition && window.__bdfStudioAddLayerAudition.jobId === id", arg=second_id)
+            page.wait_for_function("id => window.__bdfStudioAddLayerPlayback && window.__bdfStudioAddLayerPlayback.injected === true && window.__bdfStudioAddLayerPlayback.jobId === id", arg=second_id)
             assert page.locator(".play-button.playing").count() == 1
             assert comparable_project(httpx.get(f"{base}/api/projects/{project.id}").json()) == comparable_project(pre_generation_project)
 
             second_row.locator(".add-layer-audition-button").click()
-            page.wait_for_function("window.__openaceAddLayerAudition === null")
-            page.wait_for_function("window.__openaceAddLayerPlayback && window.__openaceAddLayerPlayback.injected === false")
+            page.wait_for_function("window.__bdfStudioAddLayerAudition === null")
+            page.wait_for_function("window.__bdfStudioAddLayerPlayback && window.__bdfStudioAddLayerPlayback.injected === false")
             assert not [clip for track in httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id") in job_ids]
 
             first_row.locator(".add-layer-audition-button").click()
-            page.wait_for_function("id => window.__openaceAddLayerPlayback && window.__openaceAddLayerPlayback.injected === true && window.__openaceAddLayerPlayback.jobId === id", arg=first_id)
+            page.wait_for_function("id => window.__bdfStudioAddLayerPlayback && window.__bdfStudioAddLayerPlayback.injected === true && window.__bdfStudioAddLayerPlayback.jobId === id", arg=first_id)
             first_row.locator(".add-layer-commit-button").click()
 
             def committed_clip():
@@ -187,8 +187,8 @@ def test_add_layer_panel_candidates_audition_commit_undo_browser(tmp_path):
                 return None
 
             committed = wait_for(committed_clip, message="committed Add a Layer clip did not appear")
-            page.wait_for_function("window.__openaceAddLayerAudition === null")
-            page.wait_for_function("window.__openaceAddLayerPlayback && window.__openaceAddLayerPlayback.injected === false")
+            page.wait_for_function("window.__bdfStudioAddLayerAudition === null")
+            page.wait_for_function("window.__bdfStudioAddLayerPlayback && window.__bdfStudioAddLayerPlayback.injected === false")
             track, clip = committed
             assert track["type"] == "accompaniment"
             assert track["name"] == "ACE-Step Backing Vocals"
@@ -196,7 +196,7 @@ def test_add_layer_panel_candidates_audition_commit_undo_browser(tmp_path):
             assert clip["duration_ticks"] == 960
             assert clip["label"] == "Backing Vocals layer"
 
-            page.locator('.add-layer-modal .oa-modal-close').click()
+            page.locator('.add-layer-modal .bdf-modal-close').click()
             assert page.locator('.add-layer-modal').count() == 0
             undo = page.locator('[data-testid="undo-button"]')
             redo = page.locator('button[aria-label="Redo"]')
@@ -215,7 +215,7 @@ def test_add_layer_panel_candidates_audition_commit_undo_browser(tmp_path):
             reopened_first_row.locator(".add-layer-commit-button").click()
             recreated = wait_for(lambda: committed_clip(), message="explicit recommit after undo did not recreate the Add a Layer clip")
             assert recreated[1]["id"] != clip["id"]
-            page.locator('.add-layer-modal .oa-modal-close').click()
+            page.locator('.add-layer-modal .bdf-modal-close').click()
             wait_for(lambda: undo.is_enabled() and int(undo.get_attribute("data-undo-depth") or "0") > 0, message="explicit recommit after undo did not become undoable")
             undo.click()
             wait_for(lambda: not committed_clip(), message="undo did not remove the recommitted Add a Layer clip")
@@ -226,7 +226,7 @@ def test_add_layer_panel_candidates_audition_commit_undo_browser(tmp_path):
 
             # Reload retention and Chinese/narrow layout: durable candidates remain available even
             # though the transient arrangement selection itself is not persisted.
-            page.evaluate("window.localStorage.setItem('openace_ui_locale', 'zh-CN')")
+            page.evaluate("window.localStorage.setItem('bdf_studio_ui_locale', 'zh-CN')")
             page.set_viewport_size({"width": 430, "height": 900})
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)

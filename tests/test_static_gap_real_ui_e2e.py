@@ -76,13 +76,13 @@ def _poll_project(base: str, project_id: str, predicate, *, label: str, timeout_
 
 
 def _open_project(page, base: str, project_id: str) -> None:
-    page.add_init_script("localStorage.setItem('openace.welcomeDismissed', '1'); localStorage.setItem('bdfStudio.welcomeDismissed', '1');")
+    page.add_init_script("localStorage.setItem('bdf_studio.welcomeDismissed', '1'); localStorage.setItem('bdfStudio.welcomeDismissed', '1');")
     page.goto(f"{base}/?project={project_id}", wait_until="domcontentloaded", timeout=20000)
     page.locator(".flash-dock-button").wait_for(state="visible", timeout=15000)
     page.locator(".save-state").wait_for(state="attached", timeout=15000)
     page.wait_for_timeout(300)
     # Dismiss first-run modal if it still appears
-    welcome_close = page.locator(".template-welcome-modal button.oa-modal-close, .oa-modal-close")
+    welcome_close = page.locator(".template-welcome-modal button.bdf-modal-close, .bdf-modal-close")
     if welcome_close.count() > 0 and welcome_close.first.is_visible():
         welcome_close.first.click()
         page.wait_for_timeout(150)

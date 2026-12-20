@@ -201,7 +201,7 @@ def test_voice_api_serves_bundled_demo_and_keeps_it_immutable(tmp_path, monkeypa
     assert listed.status_code == 200
     premade = [item for item in listed.json() if item["origin"] == "premade-open-demo"]
     assert len(premade) == 2
-    assert all("not an ACE Studio voice" in item["license_label"] for item in premade)
+    assert all("Apache-2.0" in item["license_label"] for item in premade)
 
     audio = client.get("/api/voices/premade-soulx-demo-en/audio")
     assert audio.status_code == 200
@@ -336,7 +336,7 @@ def test_project_save_is_atomic_for_concurrent_readers(tmp_path):
 
     project = Project(title="Atomic persistence")
     project.add_track(Track(name="Lead"))
-    path = tmp_path / "atomic.openace.json"
+    path = tmp_path / "atomic.bdfproj"
     project.save(path)
     failures = []
     stop = threading.Event()

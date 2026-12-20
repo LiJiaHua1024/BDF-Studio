@@ -53,8 +53,8 @@ export function DawSlider(props: DawSliderProps) {
     : { left: `${pct}%` }
 
   const classes = [
-    'oa-slider',
-    orientation === 'vertical' ? 'oa-slider-vertical' : '',
+    'bdf-slider',
+    orientation === 'vertical' ? 'bdf-slider-vertical' : '',
     props.disabled ? 'disabled' : '',
     props.className || '',
   ]
@@ -70,17 +70,17 @@ export function DawSlider(props: DawSliderProps) {
 
   return (
     <div className={classes} title={props.title}>
-      {props.label && <span className="oa-slider-label">{props.label}</span>}
-      <div className="oa-slider-track-wrap" onDoubleClick={handleDoubleClick}>
-        <div className="oa-slider-track" aria-hidden="true">
-          <div className="oa-slider-fill" style={fillStyle} />
-          <div className="oa-slider-thumb" style={thumbStyle} />
+      {props.label && <span className="bdf-slider-label">{props.label}</span>}
+      <div className="bdf-slider-track-wrap" onDoubleClick={handleDoubleClick}>
+        <div className="bdf-slider-track" aria-hidden="true">
+          <div className="bdf-slider-fill" style={fillStyle} />
+          <div className="bdf-slider-thumb" style={thumbStyle} />
         </div>
         <input
           id={props.id}
           data-testid={props.testId}
           type="range"
-          className={['oa-slider-native', props.inputClassName || ''].filter(Boolean).join(' ')}
+          className={['bdf-slider-native', props.inputClassName || ''].filter(Boolean).join(' ')}
           aria-label={props.ariaLabel || props.label}
           min={props.min}
           max={props.max}
@@ -93,7 +93,7 @@ export function DawSlider(props: DawSliderProps) {
         />
       </div>
       {props.showValue && (
-        <span className="oa-slider-value">
+        <span className="bdf-slider-value">
           {props.formatValue ? props.formatValue(props.value) : String(props.value)}
         </span>
       )}

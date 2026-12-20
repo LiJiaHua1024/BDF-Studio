@@ -152,6 +152,10 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             assert sorted((item["start_ticks"], item["duration_ticks"]) for item in midi_saved["midi_clips"]) == [(0, 240), (360, 720), (960, 960)]
             moved_midi = next(item for item in midi_saved["midi_clips"] if item["start_ticks"] == 360)
             assert len(moved_midi["notes"]) == 2
+            page.wait_for_function(
+                """() => Number(document.querySelector('[data-testid="undo-button"]')?.getAttribute('data-undo-depth') || 0) >= 1""",
+                timeout=4000,
+            )
             page.keyboard.press("Control+z")
             wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 1)
 
@@ -165,20 +169,20 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             while time.time() < deadline:
                 try:
                     clipboard_text = page.evaluate("() => navigator.clipboard.readText()")
-                    if "openace-arrangement-clipboard" in clipboard_text:
+                    if "bdf-studio-arrangement-clipboard" in clipboard_text:
                         break
                 except Exception:
                     pass
                 time.sleep(0.1)
-            assert "openace-arrangement-clipboard" in clipboard_text
+            assert "bdf-studio-arrangement-clipboard" in clipboard_text
             clipboard_payload = json.loads(clipboard_text)
-            assert clipboard_payload["application"] == "openace" and clipboard_payload["version"] == 1
+            assert clipboard_payload["application"] == "bdf-studio" and clipboard_payload["version"] == 1
             assert len(clipboard_payload["audio"]) == 1 and len(clipboard_payload["midi"]) == 1
 
-            # A corrupted OpenACE payload is a loud no-op rather than a silent fallback or mutation.
+            # A corrupted BDF Studio payload is a loud no-op rather than a silent fallback or mutation.
             page.mouse.click(box["x"] + x_for_tick(2400), box["y"] + 41, button="right")
             page.evaluate("""() => navigator.clipboard.writeText(JSON.stringify({
-              application: 'openace', kind: 'openace-arrangement-clipboard', version: 1,
+              application: 'bdf-studio', kind: 'bdf-studio-arrangement-clipboard', version: 1,
               audio: 'corrupt', midi: [], vocalRange: [], vocalWhole: null
             }))""")
             page.get_by_role("button", name="Paste copied part at cursor").click()
@@ -204,7 +208,7 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             assert sorted((note["start_ticks"], note["duration_ticks"], note["pitch"]) for note in pasted_midi["notes"]) == [(0, 720, 60), (0, 720, 64)]
 
             # Duplicating clones the selected portions immediately after the selected
-            # span as a bounded OpenACE interpretation; undo removes both clones.
+            # span as a bounded BDF Studio interpretation; undo removes both clones.
             page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
             page.get_by_role("button", name="Duplicate selected part").click()
             wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 3)
@@ -268,7 +272,7 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             external_payload = json.loads(clipboard_text)
             external_payload["midi"][0]["clip"]["notes"][0]["pitch"] = 61
             page.evaluate("(text) => navigator.clipboard.writeText(text)", json.dumps(external_payload))
-            page.evaluate("() => localStorage.removeItem('openace-arrangement-clipboard-v1')")
+            page.evaluate("() => localStorage.removeItem('bdf-studio-arrangement-clipboard-v1')")
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(650)
             box = page.locator(".arrangement-view canvas").bounding_box()

@@ -54,14 +54,14 @@ def clipboard_text_when_ready(page, predicate=None, timeout=3):
     while time.time() < deadline:
         try:
             text = page.evaluate("() => navigator.clipboard.readText()")
-            if "openace-arrangement-clipboard" in text:
+            if "bdf-studio-arrangement-clipboard" in text:
                 payload = json.loads(text)
                 if predicate is None or predicate(payload):
                     return text
         except Exception:
             pass
         time.sleep(0.1)
-    raise AssertionError(f"expected OpenACE system clipboard payload not written: {text[:160]}")
+    raise AssertionError(f"expected BDF Studio system clipboard payload not written: {text[:160]}")
 
 
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
@@ -151,7 +151,7 @@ def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
             # Corrupt system payloads remain loud no-ops through the keyboard path.
             page.mouse.click(canvas_x(3360), box["y"] + 10)
             page.evaluate("""() => navigator.clipboard.writeText(JSON.stringify({
-              application: 'openace', kind: 'openace-arrangement-clipboard', version: 1,
+              application: 'bdf-studio', kind: 'bdf-studio-arrangement-clipboard', version: 1,
               audio: [], midi: 'corrupt', vocalRange: [], vocalWhole: null
             }))""")
             page.keyboard.press("Control+v")

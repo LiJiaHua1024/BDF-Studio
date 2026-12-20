@@ -239,12 +239,12 @@ function RenderPanel(props: Props) {
   const [lyricsNotice, setLyricsNotice] = useState('')
   const [lyricScrollTop, setLyricScrollTop] = useState(0)
   const [clockNow, setClockNow] = useState(() => Date.now())
-  const [fallbackAutoRender, setFallbackAutoRender] = useState(() => window.localStorage.getItem('openace.autoRender') === '1')
+  const [fallbackAutoRender, setFallbackAutoRender] = useState(() => window.localStorage.getItem('bdf_studio.autoRender') === '1')
   const autoRender = props.autoRender !== undefined ? props.autoRender : fallbackAutoRender
   const setAutoRender = (enabled: boolean) => {
     if (props.onAutoRenderChange) props.onAutoRenderChange(enabled)
     else {
-      window.localStorage.setItem('openace.autoRender', enabled ? '1' : '0')
+      window.localStorage.setItem('bdf_studio.autoRender', enabled ? '1' : '0')
       setFallbackAutoRender(enabled)
     }
   }
@@ -454,7 +454,7 @@ function RenderPanel(props: Props) {
     setError('')
     try {
       await flushOrSaveProject(targetProject, t('Please save the project before applying effects.'))
-      const result = await api.applyFxChain(targetProjectId, 'openace_vocal_polish', targetTrackId)
+      const result = await api.applyFxChain(targetProjectId, 'bdf_vocal_polish', targetTrackId)
       if (!mountedRef.current) return
       const returnedTrack = result?.project?.tracks?.find(item => item.id === targetTrackId)
       const returnedEffects = returnedTrack?.effects ?? (Array.isArray(result?.effects) ? result.effects : null)
@@ -580,7 +580,7 @@ function RenderPanel(props: Props) {
         voicebank_id: props.track.diffsinger_voicebank_id || '',
         steps: Math.max(1, Math.min(50, Math.round(props.track.diffsinger_steps ?? 12))),
       })
-      window.dispatchEvent(new CustomEvent('openace:predicted-f0-updated', {
+      window.dispatchEvent(new CustomEvent('bdf-studio:predicted-f0-updated', {
         detail: { projectId: props.project.id, trackId: props.track.id, payload },
       }))
       setDsNotice(t('AI pitch predicted ({count} frames)', { count: payload.times.length }))
@@ -907,7 +907,7 @@ function RenderPanel(props: Props) {
           track.unison_voices = [{ id: `uv_${crypto.randomUUID().slice(0, 12)}`, voice_id: track.voice_id || 'zero-shot-reference', reference_voice_path: track.reference_voice_path || null, gain: 1 }]
         }
       } else {
-        // ACE documents that disabling Unison clears its settings.
+        // Disabling Unison clears its per-layer settings.
         track.unison_voices = []
         track.unison_offset_ms = 12
         track.unison_spread = 0.5
@@ -975,7 +975,7 @@ function RenderPanel(props: Props) {
           track.instrument_unison_layers = [{ id: `iul_${crypto.randomUUID().slice(0, 12)}`, instrument_name: track.instrument_name || 'violin', gain: 1 }]
         }
       } else {
-        // ACE documents that disabling Unison clears its settings.
+        // Disabling Unison clears its per-layer settings.
         track.instrument_unison_layers = []
         track.instrument_unison_offset_ms = 12
         track.instrument_unison_spread = 0.5
@@ -2303,7 +2303,7 @@ function RenderPanel(props: Props) {
                       </label>
                       <div className="field-label">
                         <span>{t('Render quality preset')}</span>
-                        <div className="oa-segmented" role="group" aria-label={t('DiffSinger quality preset')}>
+                        <div className="bdf-segmented" role="group" aria-label={t('DiffSinger quality preset')}>
                           {[
                             { id: 'draft', steps: 8, label: t('Draft (8)') },
                             { id: 'balanced', steps: 12, label: t('Balanced (12)') },
@@ -2312,7 +2312,7 @@ function RenderPanel(props: Props) {
                             <button
                               key={preset.id}
                               type="button"
-                              className={`oa-segmented-item ${currentSteps === preset.steps ? 'active' : ''}`}
+                              className={`bdf-segmented-item ${currentSteps === preset.steps ? 'active' : ''}`}
                               onClick={() => props.onPatchTrack(props.track!.id, { diffsinger_steps: preset.steps })}
                             >
                               {preset.label}
@@ -2919,10 +2919,10 @@ function RenderPanel(props: Props) {
               selectClassName="sound-model-select"
               ariaLabel={t('Sound generator model')}
               disabled
-              title={t('Local open ACE-Step audio generation engine')}
-              value="openace-acestep"
+              title={t('Local open-source ACE-Step audio generation engine')}
+              value="bdf-studio-acestep"
               onChange={() => {}}
-              options={[{ value: 'openace-acestep', label: t('BDF Studio ACE-Step') }]}
+              options={[{ value: 'bdf-studio-acestep', label: t('BDF Studio ACE-Step') }]}
             />
           </label>
           <textarea
@@ -3193,7 +3193,7 @@ function RenderPanel(props: Props) {
               data-testid={`sample-row-${sample.id}`}
               data-sample-kind={sample.kind}
               onDragStart={event => {
-                event.dataTransfer.setData('application/x-openace-sample', `${sample.kind}:${sample.id}`)
+                event.dataTransfer.setData('application/x-bdf-studio-sample', `${sample.kind}:${sample.id}`)
                 event.dataTransfer.effectAllowed = 'copy'
               }}
               title={t('drag into the arrangement to insert at exact ticks')}
@@ -3285,7 +3285,7 @@ function RenderPanel(props: Props) {
                 key={item.file_name}
                 draggable={item.valid}
                 onDragStart={event => {
-                  event.dataTransfer.setData('application/x-openace-media', item.file_name)
+                  event.dataTransfer.setData('application/x-bdf-studio-media', item.file_name)
                   event.dataTransfer.effectAllowed = 'copy'
                 }}
               >

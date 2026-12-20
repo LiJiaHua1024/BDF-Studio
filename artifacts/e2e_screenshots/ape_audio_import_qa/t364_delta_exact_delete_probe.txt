@@ -1,8 +1,0 @@
-Live sequential prior-repro verification on port 9104:
-upload 200
-decode 200 49054 bytes
-delete 200
-cache_after_delete: none
-uploads/decoded_audio tree: absent
-static /uploads/decoded_audio/<sha>.wav status: 404
-lock files left: 1

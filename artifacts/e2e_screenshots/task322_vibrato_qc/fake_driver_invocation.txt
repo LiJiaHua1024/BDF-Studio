@@ -1,8 +1,0 @@
-/tmp/task322-fake-ddsp-2xkq_e1v/python
-/home/ubuntu/repos/OpenACE/openace/engines/midi_ddsp_render.py
---midi_path
-/tmp/task322-fake-ddsp-2xkq_e1v/openace-midi-ddsp-ygj3df82/instrument.mid
---output_dir
-/tmp/task322-fake-ddsp-2xkq_e1v/openace-midi-ddsp-ygj3df82/rendered
---expression_overrides
-/tmp/task322-fake-ddsp-2xkq_e1v/openace-midi-ddsp-ygj3df82/expression_overrides.json

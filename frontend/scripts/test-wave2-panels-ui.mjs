@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
-const outDir = mkdtempSync(join(tmpdir(), 'openace-wave2-panels-'))
+const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-wave2-panels-'))
 symlinkSync(new URL('../node_modules', import.meta.url).pathname, join(outDir, 'node_modules'))
 
 execFileSync(process.execPath, [
@@ -1254,7 +1254,7 @@ test('DawSelect commits highlighted item on Enter/Space, survives parent rerende
   const selectEl = mounted.host.querySelector('select')
   act(() => { selectEl.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
   await flushMicrotasks()
-  assert.ok(dom.doc.body.querySelector('.oa-select-menu'), 'menu opened')
+  assert.ok(dom.doc.body.querySelector('.bdf-select-menu'), 'menu opened')
 
   act(() => { selectEl.dispatchEvent(new dom.FakeEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
   await flushMicrotasks()
@@ -1262,23 +1262,23 @@ test('DawSelect commits highlighted item on Enter/Space, survives parent rerende
   // Parent rerenders with fresh options array identity -> highlight must stay at index 1 ('Beta')
   await mounted.rerender(React.createElement(Wrapper, { val: 'a', tick: 1 }))
   await flushMicrotasks()
-  const highlighted = dom.doc.body.querySelectorAll('.oa-select-option')[1]
+  const highlighted = dom.doc.body.querySelectorAll('.bdf-select-option')[1]
   assert.ok(highlighted.classList.contains('highlighted'))
 
   // Enter commits highlighted 'b'
   act(() => { selectEl.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
   await flushMicrotasks()
   assert.deepEqual(changes, ['b'])
-  assert.equal(dom.doc.body.querySelector('.oa-select-menu'), null)
+  assert.equal(dom.doc.body.querySelector('.bdf-select-menu'), null)
 
-  // Open again via Space and dismiss by clicking inside .oa-modal (not closing modal!)
+  // Open again via Space and dismiss by clicking inside .bdf-modal (not closing modal!)
   act(() => { selectEl.dispatchEvent(new dom.FakeEvent('keydown', { key: ' ', bubbles: true, cancelable: true })) })
   await flushMicrotasks()
-  assert.ok(dom.doc.body.querySelector('.oa-select-menu'))
-  const modalHeader = mounted.host.querySelector('.oa-modal-header')
+  assert.ok(dom.doc.body.querySelector('.bdf-select-menu'))
+  const modalHeader = mounted.host.querySelector('.bdf-modal-header')
   act(() => { modalHeader.dispatchEvent(new dom.FakeEvent('pointerdown', { bubbles: true, cancelable: true })) })
   await flushMicrotasks()
-  assert.equal(dom.doc.body.querySelector('.oa-select-menu'), null, 'DawSelect must dismiss on modal click outside select')
+  assert.equal(dom.doc.body.querySelector('.bdf-select-menu'), null, 'DawSelect must dismiss on modal click outside select')
   assert.equal(modalClosed, 0, 'Modal itself stays open')
 
   await mounted.unmount()
@@ -1304,7 +1304,7 @@ test('DawModal moves focus inside dialog, traps Tab, blocks background shortcuts
       ),
     )
     await flushMicrotasks()
-    const modal = mounted.host.querySelector('.oa-modal')
+    const modal = mounted.host.querySelector('.bdf-modal')
     assert.ok(modal.contains(dom.doc.activeElement), 'focus must move inside DawModal on open')
 
     // Background keydown dispatched on document.body must be blocked from reaching window
@@ -1314,7 +1314,7 @@ test('DawModal moves focus inside dialog, traps Tab, blocks background shortcuts
     assert.equal(backgroundKeys, 0)
 
     // Tab wrap inside modal: last element Tab -> wraps to first (closeBtn), first element Shift+Tab -> wraps to last (#modal-btn-2)
-    const closeBtn = modal.querySelector('.oa-modal-close')
+    const closeBtn = modal.querySelector('.bdf-modal-close')
     const lastBtn = modal.querySelector('#modal-btn-2')
     lastBtn.focus()
     const tabFwd = new dom.FakeEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
@@ -1747,7 +1747,7 @@ test('RenderPanel Apply Vocal Polish FX flushes dirty state and applies returned
     const polishBtn = mounted.host.querySelector('.vocal-polish-row button')
     act(() => { polishBtn.click() })
     await flushMicrotasks()
-    assert.deepEqual(callOrder, ['save:p_rp', 'applyFx:p_rp:openace_vocal_polish:vt1'])
+    assert.deepEqual(callOrder, ['save:p_rp', 'applyFx:p_rp:bdf_vocal_polish:vt1'])
     assert.equal(liveProject.tracks[0].effects[0].id, 'fx_polish_1')
 
     // Trigger DiffSinger catalog install and confirm polling waits past voicebank installed until vocoder fails and surfaces error

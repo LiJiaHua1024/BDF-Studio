@@ -7,7 +7,7 @@
     "acestep_bgm": {
       "stage": "acestep_bgm",
       "ok": true,
-      "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_real.wav",
+      "output": "C:\\Users\\Administrator\\repos\\BDF Studio\\artifacts\\local_gpu\\acestep_real.wav",
       "progress_events": [
         {
           "fraction": 0.16,
@@ -27,7 +27,7 @@
     "cover": {
       "stage": "cover",
       "ok": true,
-      "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_cover_real.wav",
+      "output": "C:\\Users\\Administrator\\repos\\BDF Studio\\artifacts\\local_gpu\\acestep_cover_real.wav",
       "progress_events": [
         {
           "fraction": 0.16,
@@ -47,7 +47,7 @@
     "extract": {
       "stage": "extract",
       "ok": true,
-      "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_extracted_vocals_real.wav",
+      "output": "C:\\Users\\Administrator\\repos\\BDF Studio\\artifacts\\local_gpu\\acestep_extracted_vocals_real.wav",
       "progress_events": [
         {
           "fraction": 0.16,
@@ -67,7 +67,7 @@
     "instrument_layer": {
       "stage": "instrument_layer",
       "ok": true,
-      "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_instrument_layer_real.wav",
+      "output": "C:\\Users\\Administrator\\repos\\BDF Studio\\artifacts\\local_gpu\\acestep_instrument_layer_real.wav",
       "progress_events": [
         {
           "fraction": 0.16,
@@ -87,7 +87,7 @@
     "repaint": {
       "stage": "repaint",
       "ok": true,
-      "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_repaint_real.wav",
+      "output": "C:\\Users\\Administrator\\repos\\BDF Studio\\artifacts\\local_gpu\\acestep_repaint_real.wav",
       "progress_events": [
         {
           "fraction": 0.16,
@@ -107,7 +107,7 @@
     "text2music": {
       "stage": "text2music",
       "ok": true,
-      "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_text2music_real.wav",
+      "output": "C:\\Users\\Administrator\\repos\\BDF Studio\\artifacts\\local_gpu\\acestep_text2music_real.wav",
       "progress_events": [
         {
           "fraction": 0.16,

@@ -185,7 +185,7 @@ def test_instrument_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             assert fold.is_visible()
             fold.check()
             page.wait_for_timeout(350)
-            assert page.evaluate("window.localStorage.getItem('openace_scale_fold')") == "on"
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_scale_fold')") == "on"
             page.keyboard.press("Escape")
             page.wait_for_timeout(120)
 
@@ -246,7 +246,7 @@ def test_instrument_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             assert fold.is_checked()
             fold.uncheck()
             page.wait_for_timeout(350)
-            assert page.evaluate("window.localStorage.getItem('openace_scale_fold')") == "off"
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_scale_fold')") == "off"
             assert bluish(pixel(100, 164))
             assert bluish(pixel(100, 176))
             page.screenshot(path=str(ARTIFACTS / "06_instrument_scale_unfolded.png"), full_page=True)
@@ -310,7 +310,7 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             assert fold.is_visible()
             fold.check()
             page.wait_for_timeout(350)
-            assert page.evaluate("window.localStorage.getItem('openace_scale_fold')") == "on"
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_scale_fold')") == "on"
             page.keyboard.press("Escape")
             page.wait_for_timeout(120)
 
@@ -378,7 +378,7 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             assert fold.is_checked()
             fold.uncheck()
             page.wait_for_timeout(400)
-            assert page.evaluate("window.localStorage.getItem('openace_scale_fold')") == "off"
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_scale_fold')") == "off"
             # Unfolded chromatic rows restore C#5 around y128 and B4 around y158.
             assert bright(pixel(80, 128))
             assert bright(pixel(300, 158))
@@ -468,8 +468,8 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
             assert fold.is_enabled()
             fold.check()
             page.wait_for_timeout(400)
-            assert page.evaluate("window.localStorage.getItem('openace_scale_mode')") == "chord"
-            assert page.evaluate("window.localStorage.getItem('openace_scale_fold')") == "on"
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_scale_mode')") == "chord"
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_scale_fold')") == "on"
             page.keyboard.press("Escape")
             page.wait_for_timeout(120)
             page.evaluate("document.activeElement && document.activeElement.blur()")
@@ -569,7 +569,7 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
             assert vocal_fold.is_checked()
             vocal_fold.uncheck()
             page.wait_for_timeout(400)
-            assert page.evaluate("window.localStorage.getItem('openace_scale_fold')") == "off"
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_scale_fold')") == "off"
             assert sorted(note["pitch"] for note in vocal_notes()) == [69, 71]
             page.screenshot(path=str(ARTIFACTS / "11_vocal_chord_unfolded.png"), full_page=True)
             assert not errors, errors[:3]

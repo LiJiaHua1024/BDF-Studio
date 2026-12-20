@@ -65,7 +65,7 @@ def test_add_backing_vocal_layer_with_lyrics_browser_zh(tmp_path):
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
             context = browser.new_context(viewport={"width": 1400, "height": 900})
-            context.add_init_script("localStorage.setItem('openace_ui_locale', 'zh-CN')")
+            context.add_init_script("localStorage.setItem('bdf_studio_ui_locale', 'zh-CN')")
             page = context.new_page()
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)

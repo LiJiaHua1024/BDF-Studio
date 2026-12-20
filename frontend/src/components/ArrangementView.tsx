@@ -179,7 +179,7 @@ function clampClipFades(clip: { duration_ticks?: number | null; fade_in_ticks?: 
 }
 const ACESTEP_STEM_TRACKS = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
 
-const ARRANGEMENT_CLIPBOARD_STORAGE_KEY = 'openace-arrangement-clipboard-v1'
+const ARRANGEMENT_CLIPBOARD_STORAGE_KEY = 'bdf-studio-arrangement-clipboard-v1'
 
 type ArrangementClipboardSnapshot = {
   audio: { trackId: string; clip: AudioClip; relativeStart: number }[]
@@ -335,11 +335,11 @@ function validClipboardWholeVocalPayload(value: unknown) {
   return true
 }
 
-const ARRANGEMENT_SYSTEM_CLIPBOARD_KIND = 'openace-arrangement-clipboard'
+const ARRANGEMENT_SYSTEM_CLIPBOARD_KIND = 'bdf-studio-arrangement-clipboard'
 
 function arrangementClipboardSystemPayload(snapshot: ArrangementClipboardSnapshot) {
   return {
-    application: 'openace',
+    application: 'bdf-studio',
     kind: ARRANGEMENT_SYSTEM_CLIPBOARD_KIND,
     version: 1,
     ...snapshot,
@@ -376,7 +376,7 @@ async function readSystemArrangementClipboard(): Promise<{ snapshot: Arrangement
     } catch {
       return { snapshot: null, error: tr('system clipboard contains malformed BDF Studio arrangement data; paste was not changed') }
     }
-    if (!isClipboardObject(parsed) || parsed.application !== 'openace' || parsed.kind !== ARRANGEMENT_SYSTEM_CLIPBOARD_KIND) return { snapshot: null, error: '' }
+    if (!isClipboardObject(parsed) || parsed.application !== 'bdf-studio' || parsed.kind !== ARRANGEMENT_SYSTEM_CLIPBOARD_KIND) return { snapshot: null, error: '' }
     const snapshot = {
       version: parsed.version,
       audio: parsed.audio,
@@ -1002,7 +1002,7 @@ export default function ArrangementView(props: Props) {
       if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (!arrangementHoverRef.current) return
       const text = event.clipboardData?.getData('text/plain') || ''
-      const markedSystemPayload = text.includes('openace-arrangement-clipboard')
+      const markedSystemPayload = text.includes('bdf-studio-arrangement-clipboard')
       const hasInternalClipboard = Boolean(
         clipClipboardRef.current.length || midiClipClipboardRef.current.length || vocalRangeClipboardRef.current.length || vocalWholeClipClipboardRef.current
       )
@@ -2139,7 +2139,7 @@ export default function ArrangementView(props: Props) {
       return
     }
     const extension = fmt === 'mid' ? '.mid' : '.ufdata'
-    const stem = (props.project.title || 'openace').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'openace'
+    const stem = (props.project.title || 'bdf-studio').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'bdf-studio'
     const dialog = await saveDesktopFileDialog({
       save_filename: `${stem}_selection${extension}`,
       file_types: [`${fmt === 'mid' ? 'MIDI' : 'UFDATA'} file (*${extension})`],
@@ -5514,7 +5514,7 @@ export default function ArrangementView(props: Props) {
 
 
   function voiceDropPayload(event: React.DragEvent): { id: string; name: string; path: string } | null {
-    const raw = event.dataTransfer.getData('application/x-openace-voice')
+    const raw = event.dataTransfer.getData('application/x-bdf-studio-voice')
     if (!raw) return null
     try {
       const parsed = JSON.parse(raw)
@@ -5731,7 +5731,7 @@ export default function ArrangementView(props: Props) {
   }, [])
 
   function onMediaDragOver(event: React.DragEvent) {
-    if (!event.dataTransfer.types.includes('application/x-openace-media') && !event.dataTransfer.types.includes('application/x-openace-voice') && !event.dataTransfer.types.includes('application/x-openace-soundpool') && !event.dataTransfer.types.includes('application/x-openace-sample') && !externalFileDragMayIncludeMidi(event)) return
+    if (!event.dataTransfer.types.includes('application/x-bdf-studio-media') && !event.dataTransfer.types.includes('application/x-bdf-studio-voice') && !event.dataTransfer.types.includes('application/x-bdf-studio-soundpool') && !event.dataTransfer.types.includes('application/x-bdf-studio-sample') && !externalFileDragMayIncludeMidi(event)) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
     const pos = mediaDropPosition(event)
@@ -5759,7 +5759,7 @@ export default function ArrangementView(props: Props) {
       clearMediaDropIndicator()
       return
     }
-    const sampleDrag = event.dataTransfer.getData('application/x-openace-sample')
+    const sampleDrag = event.dataTransfer.getData('application/x-bdf-studio-sample')
     if (sampleDrag) {
       event.preventDefault()
       const pos = mediaDropPosition(event)
@@ -5786,7 +5786,7 @@ export default function ArrangementView(props: Props) {
       }
       return
     }
-    const soundPoolEntryId = event.dataTransfer.getData('application/x-openace-soundpool')
+    const soundPoolEntryId = event.dataTransfer.getData('application/x-bdf-studio-soundpool')
     if (soundPoolEntryId) {
       event.preventDefault()
       const pos = mediaDropPosition(event)
@@ -5808,7 +5808,7 @@ export default function ArrangementView(props: Props) {
       }
       return
     }
-    const mediaName = event.dataTransfer.getData('application/x-openace-media')
+    const mediaName = event.dataTransfer.getData('application/x-bdf-studio-media')
     if (!mediaName) {
       clearMediaDropIndicator()
       return
@@ -6021,12 +6021,12 @@ export default function ArrangementView(props: Props) {
               value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(props.timeline.gridDivision ?? 4) : (props.timeline.gridMode ?? 'fixed')}
               onChange={value => {
                 if (value === 'off' || value.startsWith('auto-')) {
-                  window.localStorage.setItem('openace_grid_mode', value)
+                  window.localStorage.setItem('bdf_studio_grid_mode', value)
                   props.onTimelineChange({ ...props.timeline, gridMode: value as GridSnapMode })
                 } else {
                   const division = Number(value)
-                  window.localStorage.setItem('openace_grid_mode', 'fixed')
-                  window.localStorage.setItem('openace_grid_division', String(division))
+                  window.localStorage.setItem('bdf_studio_grid_mode', 'fixed')
+                  window.localStorage.setItem('bdf_studio_grid_division', String(division))
                   props.onTimelineChange({ ...props.timeline, gridMode: 'fixed', gridDivision: division })
                 }
               }}

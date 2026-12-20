@@ -1,7 +1,0 @@
-{
-  "neural_exactness_claims": "no overstatement found",
-  "core_comment": "seed is symbolic score input, not a claim about undocumented neural cross-clip context",
-  "render_provenance_comment": "cross-clip/neural boundary internals remain undocumented",
-  "metadata_evidence": "seeded clip emits upstream note_type 3 with source lyric/token; unseeded metadata errors loudly",
-  "leading_dash_creation": "direct project PUT/POST of a leading '-' is validation-blocked with 422 before render; disabled-source case still reaches conservative whole-track fallback"
-}

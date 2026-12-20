@@ -389,7 +389,7 @@ export default function VideoLane(props: Props) {
     event.preventDefault()
     const rect = event.currentTarget.getBoundingClientRect()
     // ACE documents dragging video onto the Canvas but not exact placement semantics;
-    // OpenACE uses the musical drop position explicitly.
+    // BDF Studio uses the musical drop position explicitly.
     void importVideo(file, tickForX(event.clientX - rect.left))
   }
 

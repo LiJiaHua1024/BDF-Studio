@@ -240,7 +240,7 @@ if (!/\.media-smart-collections\s+button\b/.test(mainStylesCss)) {
 }
 
 const primitivesCss = fs.readFileSync(path.join(SRC_DIR, 'styles', 'primitives.css'), 'utf8')
-for (const bridgeClass of ['.oa-select-native', '.oa-checkbox-native', '.oa-slider-native', '.oa-color-native', '.oa-audio-hidden']) {
+for (const bridgeClass of ['.bdf-select-native', '.bdf-checkbox-native', '.bdf-slider-native', '.bdf-color-native', '.bdf-audio-hidden']) {
   if (!primitivesCss.includes(bridgeClass)) {
     violations.push(`src/styles/primitives.css [daw-bridge] Missing hidden bridge rule for ${bridgeClass}.`)
   }

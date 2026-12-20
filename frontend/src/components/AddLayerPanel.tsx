@@ -135,7 +135,7 @@ export default function AddLayerPanel(props: Props) {
       </section>
 
       <section className="add-layer-form-section" aria-label={t('Layer generation settings')}>
-        <div className="oa-form-grid add-layer-form-grid">
+        <div className="bdf-form-grid add-layer-form-grid">
           <label htmlFor="add-layer-type">{t('Layer type')}</label>
           <DawSelect
             id="add-layer-type"

@@ -1,16 +1,16 @@
-# OpenACE v0.4 物理 GPU 验证报告
+# BDF Studio v0.4 物理 GPU 验证报告
 
 生成时间：2026-12-14 07:55 UTC  
-仓库/分支：`OpenACE` / `devin/1797218215-v04-gpu-validation`（基线 `edbfb246e4495ca120ab241b8b205d4961847da5`）  
-结论：**PASS**。Track B（SoulX-Singer 热 Worker/规范化/新手体验）与 Track A（ACE Music v1 Flash 本地服务）均在物理 NVIDIA T4 上跑通；真机验证阶段未设置 `OPENACE_CI_SYNTH_FIXTURE`，`/api/health.fixture_mode=false`，未用 mock 冒充真机结果。
+仓库/分支：`BDF Studio` / `devin/1797218215-v04-gpu-validation`（基线 `edbfb246e4495ca120ab241b8b205d4961847da5`）  
+结论：**PASS**。Track B（SoulX-Singer 热 Worker/规范化/新手体验）与 Track A（ACE Music v1 Flash 本地服务）均在物理 NVIDIA T4 上跑通；真机验证阶段未设置 `BDF_STUDIO_CI_SYNTH_FIXTURE`，`/api/health.fixture_mode=false`，未用 mock 冒充真机结果。
 
 ## 1. 环境与版本
 
 | 项 | 实际值 |
 | --- | --- |
 | GPU | Tesla T4，SM75，15360 MiB；driver 580.196.07；driver CUDA 13.0 |
-| OpenACE Python | Python 3.12.16 |
-| OpenACE torch stack | `{'torch': '2.15.0+cu132', 'torchaudio': '2.11.1+cu132', 'torchcodec': '1.0.0+cu132', 'numpy': '2.3.5', 'cuda_available': True, 'capability': (7, 5), 'torch_cuda': '13.2'}` |
+| BDF Studio Python | Python 3.12.16 |
+| BDF Studio torch stack | `{'torch': '2.15.0+cu132', 'torchaudio': '2.11.1+cu132', 'torchcodec': '1.0.0+cu132', 'numpy': '2.3.5', 'cuda_available': True, 'capability': (7, 5), 'torch_cuda': '13.2'}` |
 | ffmpeg | `ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright (c) 2000-2021 the FFmpeg developers`；已确认 filter 中存在 `rubberband`、`ass`、`subtitles` |
 | SoulX-Singer checkout | `81aeb3ae772c70093c3de74dc23c92d983801ae4` |
 | acemusic CLI | `acemusic 0.1.2 (ACE Music V1 Flash)` |
@@ -36,7 +36,7 @@
 
 | 场景 | 端到端秒 | 纯推理秒 | 证据 |
 | --- | ---: | ---: | --- |
-| 冷启动对照（`OPENACE_SOULX_WARM_WORKER=0`） | 59.11 | 30.84 | score；裸参考、无规范化/移调 |
+| 冷启动对照（`BDF_STUDIO_SOULX_WARM_WORKER=0`） | 59.11 | 30.84 | score；裸参考、无规范化/移调 |
 | 热 Worker 第 1 次（模型冷加载） | 63.57 | 30.20 | pid 246285；renders=1 warm_hits=0 |
 | 热 Worker 第 2 次（热命中） | 13.37 | 10.18 | 同 pid 246285；renders=2 warm_hits=1 |
 | 热 Worker 第 3 次（热命中） | 13.35 | 10.18 | 同 pid 246285；renders=3 warm_hits=2 |
@@ -47,12 +47,12 @@
 
 | 阶段 | used MiB | free MiB |
 | --- | ---: | ---: |
-| 空闲基线（OpenACE server 已启动、未加载模型） | 275 | 14637 |
+| 空闲基线（BDF Studio server 已启动、未加载模型） | 275 | 14637 |
 | SVS 热 Worker 常驻 | 3337 | 11576 |
 | SVC 热 Worker 常驻/跨模式切换后 | 3627 | 11286 |
 | 显式 `POST /api/system/soulx-worker/unload` 后 | 275 | 14638 |
 
-补充的短 idle timeout 实机验证（`OPENACE_SOULX_IDLE_TIMEOUT_S=8`）：
+补充的短 idle timeout 实机验证（`BDF_STUDIO_SOULX_IDLE_TIMEOUT_S=8`）：
 
 | 检查 | 结果 |
 | --- | --- |
@@ -61,7 +61,7 @@
 | orphan process | idle 后 `[]`；cancel 后 `[]` |
 | cancellation | inference 已开始后取消，final_status=`canceled`，memory=217/14695 MiB |
 
-显式 unload 后 `worker_pid_exists_after_unload=false`，`worker_processes_after_unload=[]`。最终代码完整验证中 unload 后 275 MiB，相对同轮 baseline 275 MiB 的差值为 +0 MiB。调试初期的 323 MiB vs 212 MiB 曾暴露 API 进程内 CUDA ASR primary-context 常驻问题，已作为真机 bug 修复。最终代码的 SVC+ASR 专项复核：baseline 272/14641 MiB；SVC 常驻后 3627/11286 MiB；显式 unload 后 275/14638 MiB（相对 baseline +3 MiB），`python -m openace.engines.soulx_worker` orphan=[]。CUDA faster-whisper 已在短生命周期子进程中运行，API 进程不再 captive CUDA primary context。
+显式 unload 后 `worker_pid_exists_after_unload=false`，`worker_processes_after_unload=[]`。最终代码完整验证中 unload 后 275 MiB，相对同轮 baseline 275 MiB 的差值为 +0 MiB。调试初期的 323 MiB vs 212 MiB 曾暴露 API 进程内 CUDA ASR primary-context 常驻问题，已作为真机 bug 修复。最终代码的 SVC+ASR 专项复核：baseline 272/14641 MiB；SVC 常驻后 3627/11286 MiB；显式 unload 后 275/14638 MiB（相对 baseline +3 MiB），`python -m bdf_studio.engines.soulx_worker` orphan=[]。CUDA faster-whisper 已在短生命周期子进程中运行，API 进程不再 captive CUDA primary context。
 
 ### 2.4 参考规范化、音域适配与音频指标
 
@@ -80,7 +80,7 @@ auto-shift（SVC）：按上游公式 `round(log2(prompt_f0_median / target_f0_m
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `sample_b1_baseline_raw.wav` | 5.75 | 24000 / 1 | -27.77 | -13.53 | -13.50 | control=`score`；norm bypass；shift=0 |
 | `sample_b2_norm_shift_dry.wav` | 5.75 | 24000 / 1 | -19.00 | -4.37 | -4.20 | control=`score`；norm hit；内部 shift +2 |
-| `sample_b3_norm_shift_polish.wav` | 6.19 | 48000 / 2 | -16.95 | -3.14 | -3.10 | B2 + `openace_vocal_polish` 导出混音 |
+| `sample_b3_norm_shift_polish.wav` | 6.19 | 48000 / 2 | -16.95 | -3.14 | -3.10 | B2 + `bdf_vocal_polish` 导出混音 |
 | `sample_b4_svc.wav` | 6.71 | 24000 / 1 | -17.77 | -4.36 | -4.20 | SVC 热 Worker；auto_shift=true |
 | `sample_a1_flash_score_to_song.wav` | 8.00 | 48000 / 2 | -19.62 | -4.71 | -4.70 | Flash score-to-song 48 kHz stereo |
 | `sample_a1_flash_vocal_stem.wav` | 8.00 | 44100 / 2 | -21.21 | -7.11 | -7.10 | Demucs vocals |
@@ -103,7 +103,7 @@ auto-shift（SVC）：按上游公式 `round(log2(prompt_f0_median / target_f0_m
 - 新建工程/人声轨默认允许空白 lyric；开启 `Auto-fill lyric on new notes` 后中文新音符自动填 `啦`；`Fill lyrics` 可补齐空白 lyric。
 - 内置 `Open Demo Voice · Mandarin` 的舒适音域条可见；RenderPanel 显示 `Comfort pitch range: C4–A4 (median F#4)`。上游分析值为 60.1–68.5 MIDI，68.5 位于 G#4/A4 中间，界面按最近半音显示为 A4。
 - 平音符 auto 模式显示 `Active control: Score (Natural AI)`。
-- `Apply Vocal Polish FX` 成功，实际效果链为 `vocal_eq`, `little_deesser`, `little_compressor`, `little_reverb`。
+- `Apply Vocal Polish FX` 成功，实际效果链为 `vocal_eq`, `vocal_deesser`, `vocal_compressor`, `studio_reverb`。
 - 额外发现并修复了钢琴卷帘 actions popover 中 DawSlider 命中框被 legacy toolbar CSS 压窄的问题；修复后右侧点击 Row slider 可将 row height 从 8 调到 26，命中框实测与可视轨道同宽。
 
 ## 3. Track A — ACE Music v1 Flash 真机联调
@@ -117,13 +117,13 @@ Track A **没有**不可绕过的 T4 硬门槛。真实现象是：
 - `causal_conv1d` 未安装时 transformers 使用 PyTorch reference implementation（更慢但不是错误）；
 - 首次非 staged 服务也能 ready，但手动观测就绪后显存为 13602 MiB used / 1311 MiB free，无法安全叠加 Demucs；因此最终使用官方支持的 `--staged`，串行加载/卸载 LM 与音频模型。
 
-最终启动：`acemusic service start --models ~/.local/share/acemusic/models --out ... --port 23765 --staged --json`，OpenACE 实际连接 `http://127.0.0.1:23765`。`/api/startup` 显示 LM/vLLM、DiT/PyTorch、decoder/PyTorch 均 loaded+warmed；`/api/launch.applied` 为 precision=`int8`, staged=`True`, gpu_memory_utilization=0.5。由于 staged 空闲时 LM 已卸载，空闲 `/api/info` 中 `lm_backend/flash_precision` 为 null 是预期行为。
+最终启动：`acemusic service start --models ~/.local/share/acemusic/models --out ... --port 23765 --staged --json`，BDF Studio 实际连接 `http://127.0.0.1:23765`。`/api/startup` 显示 LM/vLLM、DiT/PyTorch、decoder/PyTorch 均 loaded+warmed；`/api/launch.applied` 为 precision=`int8`, staged=`True`, gpu_memory_utilization=0.5。由于 staged 空闲时 LM 已卸载，空闲 `/api/info` 中 `lm_backend/flash_precision` 为 null 是预期行为。
 
 ACE 显存观测：staged 空闲音频模型 5963/8949 MiB；生成峰值观测 12684/2228 MiB；停止服务后 210/14703 MiB。
 
-Flash wake 跨引擎驱逐专项实测：先完成真实 SVC 并使 SoulX worker 常驻 (pid=250797, memory=3630/11283 MiB)，随后 `POST /api/flash/wake` 返回 HTTP 503（该专项执行时 acemusic 已停止，503 是预期）；关键是即使服务不可用，OpenACE 也已先执行 `vram_manager.evict_all()`，worker alive=False、orphan=[]、memory=275/14638 MiB。
+Flash wake 跨引擎驱逐专项实测：先完成真实 SVC 并使 SoulX worker 常驻 (pid=250797, memory=3630/11283 MiB)，随后 `POST /api/flash/wake` 返回 HTTP 503（该专项执行时 acemusic 已停止，503 是预期）；关键是即使服务不可用，BDF Studio 也已先执行 `vram_manager.evict_all()`，worker alive=False、orphan=[]、memory=275/14638 MiB。
 
-### 3.2 OpenACE ABC 输入
+### 3.2 BDF Studio ABC 输入
 
 `POST /api/projects/{id}/export/abc` 与 Flash session 创建使用完全一致；`endpoint_matches_session_export=true`，note_count=11，chord_count=4，keyscale=C major，duration=8 s。完整 ABC：
 
@@ -146,7 +146,7 @@ V: Vocal
 | `POST /api/sessions` 返回 | 上游 keys=['batch', 'id', 'options', 'song', 'status']；`id` present=true，`session_id` present=false |
 | `/api/info` / identity | identity={'service': 'acemusic', 'version': '0.1.2'}；readiness=ready；audio_backend=pytorch；audio_device=cuda |
 | metadata | required fields present=true；实际 metadata: bpm=120, keyscale=C major, timesignature='4', duration=8, language=zh |
-| ABC events | `abc_final` absent；单个 `abc` event chars=166，与 OpenACE 导出 ABC 内容一致（忽略末尾换行）=True |
+| ABC events | `abc_final` absent；单个 `abc` event chars=166，与 BDF Studio 导出 ABC 内容一致（忽略末尾换行）=True |
 | audio events | [{'start': 0, 'end': 215040, 'sample_rate': 48000}, {'start': 215040, 'end': 384000, 'sample_rate': 48000}]；最终 end=384000 frames 与下载 WAV frames=384000 一致 |
 | PCM | start=0,end=48000 字节 384000 == end*8 384000；dtype=f32le stereo 48k；finite=True；peak=0.009132；clipped=False |
 | pause/resume/stop/retake | paused=paused；resume running=True 且 audio 215040→983040 frames；stopped=stopped；retake fork_seen=True |
@@ -154,7 +154,7 @@ V: Vocal
 
 score-to-song generation：status=`complete`，elapsed=36.13 s，event_count=38。`POST /api/sessions/{id}/score` 返回 keys=['abc', 'seconds', 'source']，source=`song`，seconds=8.0。
 
-上游差异/OpenACE 修复：当调用方提供 `score` 让 Flash 跟谱生成时，真实服务发送 `abc` 事件，不发送 `abc_final`；随后以 `stage_end(stage=abc, reason=given)` 明确这是给定完整乐谱。OpenACE 原来只收集 `abc_final`；已修复为仅在该类完成边界（`given`/`retained`/`transcribed`）存在时把最新 `abc` 作为 supplied/retained-score fallback，且明确不把单个或多个流式部分 `abc` 当作 final，并补了正/反回归测试。
+上游差异/BDF Studio 修复：当调用方提供 `score` 让 Flash 跟谱生成时，真实服务发送 `abc` 事件，不发送 `abc_final`；随后以 `stage_end(stage=abc, reason=given)` 明确这是给定完整乐谱。BDF Studio 原来只收集 `abc_final`；已修复为仅在该类完成边界（`given`/`retained`/`transcribed`）存在时把最新 `abc` 作为 supplied/retained-score fallback，且明确不把单个或多个流式部分 `abc` 当作 final，并补了正/反回归测试。
 
 ## 4. 真机修复清单
 
@@ -178,12 +178,12 @@ score-to-song generation：status=`complete`，elapsed=36.13 s，event_count=38�
 
 ## 5. 最终串行门禁回显
 
-真机验证均在 fixture off 下完成。以下后端回归按项目 CI 约定使用 `OPENACE_CI_SYNTH_FIXTURE=1` 的显式 orchestration fixture；它们只是回归门禁，不作为真机音频证据。
+真机验证均在 fixture off 下完成。以下后端回归按项目 CI 约定使用 `BDF_STUDIO_CI_SYNTH_FIXTURE=1` 的显式 orchestration fixture；它们只是回归门禁，不作为真机音频证据。
 
 ### Ruff
 
 ```text
-$ .venv/bin/ruff check openace scripts tests
+$ .venv/bin/ruff check bdf_studio scripts tests
 All checks passed!
 ```
 
@@ -219,14 +219,14 @@ $ cd frontend && npx tsc --noEmit && npm test && npm run build
 ### Backend core（非 e2e 全量，含本轮指定文件）
 
 ```text
-$ OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/python -m pytest --ignore-glob='tests/*_e2e.py' -o addopts='' -q --timeout=180 --durations=15
+$ BDF_STUDIO_CI_SYNTH_FIXTURE=1 .venv/bin/python -m pytest --ignore-glob='tests/*_e2e.py' -o addopts='' -q --timeout=180 --durations=15
 1107 passed, 2 skipped, 11 warnings in 1014.81s (0:16:54)
 ```
 
 补充 CI smoke e2e（非用户强制门禁，但与 GitHub CI 相同）：
 
 ```text
-$ OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/python -m pytest tests/test_studio_smoke_e2e.py -q -o addopts='' --timeout=90 --tb=short
+$ BDF_STUDIO_CI_SYNTH_FIXTURE=1 .venv/bin/python -m pytest tests/test_studio_smoke_e2e.py -q -o addopts='' --timeout=90 --tb=short
 1 passed in 10.04s
 ```
 

@@ -13,14 +13,14 @@ export function DawProgress(props: DawProgressProps) {
 
   return (
     <div
-      className={['oa-progress', props.className || ''].filter(Boolean).join(' ')}
+      className={['bdf-progress', props.className || ''].filter(Boolean).join(' ')}
       role="progressbar"
       aria-label={props.ariaLabel}
       aria-valuemin={0}
       aria-valuemax={max}
       aria-valuenow={Math.round(pct)}
     >
-      <div className="oa-progress-fill" style={{ width: `${pct}%` }} />
+      <div className="bdf-progress-fill" style={{ width: `${pct}%` }} />
     </div>
   )
 }

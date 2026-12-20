@@ -160,7 +160,7 @@ def test_clip_range_edits_skip_frozen_tracks_and_reject_explicit_frozen_source(t
 
 
 def test_corrupt_deflate_zips_return_422_on_template_mxl_and_ustx(tmp_path, monkeypatch):
-    tpl_zip = _make_corrupt_deflate_zip(tmp_path / "corrupt.openace-template.zip", "template.json", b'{"id":"tpl"}' * 20)
+    tpl_zip = _make_corrupt_deflate_zip(tmp_path / "corrupt.bdf-template.zip", "template.json", b'{"id":"tpl"}' * 20)
     mxl_zip = _make_corrupt_deflate_zip(tmp_path / "corrupt.mxl", "score.musicxml", b"<score-partwise>" * 20)
     ustx_zip = _make_corrupt_deflate_zip(tmp_path / "corrupt.zip", "song.ustx", b"name: test\n" * 20)
 
@@ -172,7 +172,7 @@ def test_corrupt_deflate_zips_return_422_on_template_mxl_and_ustx(tmp_path, monk
         with tpl_zip.open("rb") as fh:
             r_tpl = client.post(
                 "/api/templates/import",
-                files={"file": ("corrupt.openace-template.zip", fh, "application/zip")},
+                files={"file": ("corrupt.bdf-template.zip", fh, "application/zip")},
             )
         assert r_tpl.status_code == 422
 
@@ -238,7 +238,7 @@ def test_round16_browser_shortcuts_and_audio_slip_e2e(tmp_path):
                 page = ctx.new_page()
                 page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
                 page.add_init_script(
-                    f"localStorage.setItem('openace.locale', 'en'); localStorage.setItem('openace_current_project_id', '{project.id}');"
+                    f"localStorage.setItem('bdf_studio.locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{project.id}');"
                 )
                 page.goto(f"{base}/?round16-qa=1", wait_until="networkidle")
                 page.wait_for_selector(".arrangement-view canvas", timeout=8000)

@@ -45,7 +45,7 @@ def test_desktop_splash_and_error_html_css_matches_bdf_splash_container():
     splash_html = (ROOT / "src-tauri" / "splash" / "index.html").read_text(encoding="utf-8")
     assert "BDF Studio" in splash_html
     assert ".splash-card" in splash_html
-    assert ".openace-splash" not in splash_html
+    assert ".bdf_studio-splash" not in splash_html
 
 
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
@@ -112,7 +112,7 @@ def test_round10_desktop_splash_layout_numeric_inputs_and_handoff_blur_race(tmp_
                 # 2. Verify live UI regressions in desktop Chromium (W10-07, W10-09, W10-13)
                 context = browser.new_context(viewport={"width": 1360, "height": 880})
                 page = context.new_page()
-                page.add_init_script("localStorage.setItem('openace.locale', 'en')")
+                page.add_init_script("localStorage.setItem('bdf_studio.locale', 'en')")
                 page.goto(f"{base}/?round10-qa={time.time()}", wait_until="networkidle")
                 page.wait_for_selector(".arrangement-view canvas", timeout=7000)
 
@@ -154,7 +154,7 @@ def test_round10_desktop_splash_layout_numeric_inputs_and_handoff_blur_race(tmp_
                 )
 
                 # W10-13: Editing Handoff folder and immediately clicking Enable toggle preserves both
-                page.locator(".oa-dock-pill").click()
+                page.locator(".bdf-dock-pill").click()
                 page.wait_for_selector(".v2-drawer-tabs", timeout=4000)
                 page.locator(".v2-drawer-tabs button", has_text="Export").click()
                 page.wait_for_selector("[data-testid='handoff-panel']", timeout=5000)

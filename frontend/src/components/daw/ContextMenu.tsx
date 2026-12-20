@@ -27,7 +27,7 @@ export function ContextMenu(props: ContextMenuProps) {
 
   return (
     <div
-      className={`oa-context-menu ${props.className || ''}`}
+      className={`bdf-context-menu ${props.className || ''}`}
       role="menu"
       style={{ left, top }}
       onClick={event => event.stopPropagation()}
@@ -38,7 +38,7 @@ export function ContextMenu(props: ContextMenuProps) {
           type="button"
           role="menuitem"
           disabled={item.disabled}
-          className={`oa-context-item ${item.danger ? 'danger' : ''}`}
+          className={`bdf-context-item ${item.danger ? 'danger' : ''}`}
           onClick={() => {
             item.onSelect()
             props.onClose?.()
@@ -48,7 +48,7 @@ export function ContextMenu(props: ContextMenuProps) {
             {item.icon}
             <span>{item.label}</span>
           </span>
-          {item.shortcut && <span className="oa-context-shortcut">{item.shortcut}</span>}
+          {item.shortcut && <span className="bdf-context-shortcut">{item.shortcut}</span>}
         </button>
       ))}
     </div>

@@ -102,7 +102,7 @@ export function DawKnob(props: DawKnobProps) {
 
   return (
     <div
-      className={`oa-knob ${props.disabled ? 'disabled' : ''} ${props.className || ''}`}
+      className={`bdf-knob ${props.disabled ? 'disabled' : ''} ${props.className || ''}`}
       role="slider"
       tabIndex={props.disabled ? -1 : 0}
       aria-label={props.ariaLabel || props.label}
@@ -127,7 +127,7 @@ export function DawKnob(props: DawKnobProps) {
         }
       }}
     >
-      <svg className="oa-knob-svg" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+      <svg className="bdf-knob-svg" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
         <circle cx={cx} cy={cy} r={r - 3.5} fill="#141518" stroke="#363942" strokeWidth="1" />
         <path d={arcPath(cx, cy, r, startAngle, endAngle)} fill="none" stroke="#30333c" strokeWidth="1.9" strokeLinecap="round" />
         {hasArc && (
@@ -143,8 +143,8 @@ export function DawKnob(props: DawKnobProps) {
           strokeLinecap="round"
         />
       </svg>
-      {props.label && <span className="oa-knob-label">{props.label}</span>}
-      {props.formatValue && <span className="oa-knob-value">{props.formatValue(props.value)}</span>}
+      {props.label && <span className="bdf-knob-label">{props.label}</span>}
+      {props.formatValue && <span className="bdf-knob-value">{props.formatValue(props.value)}</span>}
     </div>
   )
 }

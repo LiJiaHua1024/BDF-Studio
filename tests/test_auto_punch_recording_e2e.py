@@ -50,9 +50,9 @@ def test_auto_punch_crops_loop_range_and_punch_out_leaves_playback_running(tmp_p
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
-              window.localStorage.setItem('openace_record_precount_bars','0');
-              window.localStorage.setItem('openace_record_latency_comp_ms','0');
-              window.localStorage.setItem('openace_record_auto_punch','on');
+              window.localStorage.setItem('bdf_studio_record_precount_bars','0');
+              window.localStorage.setItem('bdf_studio_record_latency_comp_ms','0');
+              window.localStorage.setItem('bdf_studio_record_auto_punch','on');
             """)
             page.goto(base, wait_until="networkidle")
             page.wait_for_selector(".play-button")

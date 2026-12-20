@@ -26,7 +26,7 @@ def test_video_composer_analysis_prompt_range_and_sessions(tmp_path):
     assert clip.start_ticks == 480
 
     analysis = analyze_video_motion(Path(clip.path), 0.0, 2.0)
-    assert analysis["analysis_kind"] == "openace_measurable_video_signals"
+    assert analysis["analysis_kind"] == "bdf_studio_measurable_video_signals"
     assert analysis["frames_analyzed"] >= 2
     assert 0.0 <= analysis["brightness"] <= 1.0
     assert analysis["motion"] >= 0.0

@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
-const outDir = mkdtempSync(join(tmpdir(), 'openace-template-welcome-'))
+const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-template-welcome-'))
 symlinkSync(new URL('../node_modules', import.meta.url).pathname, join(outDir, 'node_modules'))
 execFileSync(process.execPath, [
   new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
@@ -51,7 +51,7 @@ function blankProject() {
 
 test('blank default project detection is strict and content-aware', () => {
   assert.equal(isBlankDefaultProject(blankProject()), true)
-  assert.equal(isBlankDefaultProject({ ...blankProject(), title: 'Untitled OpenACE Project' }), true)
+  assert.equal(isBlankDefaultProject({ ...blankProject(), title: 'Untitled BDF Studio Project' }), true)
   assert.equal(isBlankDefaultProject({ ...blankProject(), title: 'Renamed' }), false)
   const withNote = blankProject()
   withNote.tracks[0].notes.push({ id: 'n' })
@@ -63,7 +63,7 @@ test('blank default project detection is strict and content-aware', () => {
 })
 
 test('first-run visibility requires fresh/blank workspace and is suppressed after dismissal', () => {
-  assert.equal(FIRST_RUN_WELCOME_DISMISSED_KEY, 'openace_first_run_template_welcome_dismissed')
+  assert.equal(FIRST_RUN_WELCOME_DISMISSED_KEY, 'bdf_studio_first_run_template_welcome_dismissed')
   assert.equal(shouldShowFirstRunTemplateWizard({ workspaceWasEmpty: true, projectCount: 0, project: blankProject(), dismissed: false }), true)
   assert.equal(shouldShowFirstRunTemplateWizard({ workspaceWasEmpty: false, projectCount: 1, project: blankProject(), dismissed: false }), true)
   assert.equal(shouldShowFirstRunTemplateWizard({ workspaceWasEmpty: false, projectCount: 1, project: blankProject(), dismissed: false, hasCorruptProjects: true }), false)
@@ -101,7 +101,7 @@ test('template package API and desktop token payloads are wired explicitly', () 
   assert.match(transportSource, /accept="\.zip"/)
   assert.match(transportSource, /exportDesktopTemplatePackage\(item\.id, targetPath, desktopSessionToken\(\)\)/)
   assert.match(transportSource, /importDesktopTemplatePackage\(dialog\.path, desktopSessionToken\(\)\)/)
-  assert.match(transportSource, /\.openace-template\.zip/)
+  assert.match(transportSource, /\.bdf-template\.zip/)
 
   const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
   assert.match(appSource, /shouldShowFirstRunTemplateWizard/)

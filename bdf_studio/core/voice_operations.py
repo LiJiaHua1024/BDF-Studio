@@ -12,7 +12,7 @@ from bdf_studio.core.voice_library import VoiceLibrary, VoiceProfile
 def scan_voice_usage(store: ProjectStore, voice: VoiceProfile) -> list[tuple[Project, object]]:
     """Find project tracks that reference a voice by id or by its audio path."""
     usages: list[tuple[Project, object]] = []
-    for path in sorted(store.root.glob("*.openace.json")):
+    for path in sorted(store.root.glob("*.bdfproj")):
         try:
             project = Project.load(path)
         except Exception:

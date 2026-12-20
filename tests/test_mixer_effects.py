@@ -109,11 +109,11 @@ def test_track_eq3_is_exported_in_stems_and_master_eq_in_master_only(tmp_path, m
     assert float(np.sqrt(np.mean(mastered_cut[steady] ** 2))) == pytest.approx(0.1 / np.sqrt(2), rel=0.08)
 
 
-def test_little_compressor_reduces_sustained_peak_and_honors_bypass():
+def test_vocal_compressor_reduces_sustained_peak_and_honors_bypass():
     sr = 48000
     t = np.arange(sr) / sr
     data = (np.sin(2 * np.pi * 1000 * t) * 0.5).astype(np.float32)[:, None]
-    effect = EffectInstance(type="little_compressor", little_compressor=CompressorSettings(
+    effect = EffectInstance(type="vocal_compressor", vocal_compressor=CompressorSettings(
         threshold_db=-24.0,
         ratio=4.0,
         attack_ms=1.0,
@@ -127,14 +127,14 @@ def test_little_compressor_reduces_sustained_peak_and_honors_bypass():
     reduction_db = 20 * np.log10(steady_in / steady_out)
     assert reduction_db == pytest.approx(13.5, abs=0.8)
 
-    effect.little_compressor.makeup_db = 6.0
+    effect.vocal_compressor.makeup_db = 6.0
     louder = apply_effect_chain(data, sr, [effect])
     assert np.max(np.abs(louder[-4800:])) > steady_out * 1.8
     effect.bypassed = True
     assert np.allclose(apply_effect_chain(data, sr, [effect]), data, atol=1e-6)
 
 
-def test_little_compressor_validation_and_edit_patch():
+def test_vocal_compressor_validation_and_edit_patch():
     with pytest.raises(ValueError, match="threshold"):
         CompressorSettings(threshold_db=-61)
     with pytest.raises(ValueError, match="ratio"):
@@ -149,24 +149,24 @@ def test_little_compressor_validation_and_edit_patch():
     from bdf_studio.core.editing import add_effect, update_effect
     project = Project(title="Comp")
     track = project.add_track(Track(name="Comp", type=TrackType.VOCAL))
-    effect = add_effect(project, "little_compressor", track.id)
+    effect = add_effect(project, "vocal_compressor", track.id)
     updated = update_effect(project, effect.id, {"compressor": {"threshold_db": -30, "ratio": 6, "attack_ms": 4, "release_ms": 90, "makeup_db": 3}}, track.id)
-    assert updated.little_compressor.threshold_db == -30
-    assert updated.little_compressor.ratio == 6
+    assert updated.vocal_compressor.threshold_db == -30
+    assert updated.vocal_compressor.ratio == 6
     with pytest.raises(ValueError, match="unsupported compressor"):
         update_effect(project, effect.id, {"compressor": {"sidechain": "bad"}}, track.id)
     with pytest.raises(ValueError, match="unsupported compressor"):
         update_effect(project, effect.id, {"compressor": {"knee_db": 3}}, track.id)
 
 
-def test_little_compressor_is_exported_in_stems_and_master_insert_chain(tmp_path, monkeypatch):
+def test_vocal_compressor_is_exported_in_stems_and_master_insert_chain(tmp_path, monkeypatch):
     sr = 48000
     source = tmp_path / "loud-tone.wav"
     sine(source, 1000, sr, seconds=1.0, amplitude=0.5)
     project = Project(title="Comp export", bpm=120)
     track = project.add_track(Track(name="Comp", type=TrackType.VOCAL, volume=1.0))
     track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=960))
-    track.effects.append(EffectInstance(type="little_compressor", little_compressor=CompressorSettings(
+    track.effects.append(EffectInstance(type="vocal_compressor", vocal_compressor=CompressorSettings(
         threshold_db=-24.0, ratio=4.0, attack_ms=1.0, release_ms=100.0, makeup_db=0.0, knee_db=0.0
     )))
 
@@ -190,20 +190,20 @@ def test_little_compressor_is_exported_in_stems_and_master_insert_chain(tmp_path
     assert mastered_peak < steady_in * 0.35
 
 
-def test_little_reverb_convolution_tail_wet_mix_and_validation():
+def test_studio_reverb_convolution_tail_wet_mix_and_validation():
     sr = 48000
     impulse = np.zeros((sr // 10, 2), dtype=np.float32)
     impulse[0] = 1.0
-    effect = EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=100.0))
+    effect = EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="hall", wet_percent=100.0))
     wet = apply_effect_chain(impulse, sr, [effect])
     assert wet.shape == impulse.shape
     assert np.max(np.abs(wet[100:])) > 0.01
     assert not np.allclose(wet, impulse)
 
-    effect.little_reverb.wet_percent = 0.0
+    effect.studio_reverb.wet_percent = 0.0
     assert np.allclose(apply_effect_chain(impulse, sr, [effect]), impulse, atol=1e-6)
     effect.bypassed = True
-    effect.little_reverb.wet_percent = 100.0
+    effect.studio_reverb.wet_percent = 100.0
     assert np.allclose(apply_effect_chain(impulse, sr, [effect]), impulse, atol=1e-6)
 
     with pytest.raises(ValueError, match="0–100"):
@@ -214,15 +214,15 @@ def test_little_reverb_convolution_tail_wet_mix_and_validation():
     from bdf_studio.core.editing import add_effect, update_effect
     project = Project(title="Reverb")
     track = project.add_track(Track(name="Space", type=TrackType.VOCAL))
-    created = add_effect(project, "little_reverb", track.id)
+    created = add_effect(project, "studio_reverb", track.id)
     updated = update_effect(project, created.id, {"reverb": {"preset": "cinematic", "wet_percent": 35}}, track.id)
-    assert updated.little_reverb.preset == "cinematic"
-    assert updated.little_reverb.wet_percent == 35
+    assert updated.studio_reverb.preset == "cinematic"
+    assert updated.studio_reverb.wet_percent == 35
     with pytest.raises(ValueError, match="unsupported reverb"):
         update_effect(project, created.id, {"reverb": {"size": 2}}, track.id)
 
 
-def test_little_reverb_is_exported_in_stem(tmp_path):
+def test_studio_reverb_is_exported_in_stem(tmp_path):
     sr = 48000
     source = tmp_path / "click.wav"
     data = np.zeros((sr // 5, 2), dtype=np.float32)
@@ -231,7 +231,7 @@ def test_little_reverb_is_exported_in_stem(tmp_path):
     project = Project(title="Reverb export", bpm=120)
     track = project.add_track(Track(name="Space", type=TrackType.VOCAL, volume=1.0))
     track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=960))
-    track.effects.append(EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="church", wet_percent=70)))
+    track.effects.append(EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="church", wet_percent=70)))
     output = tmp_path / "reverb-stems.zip"
     export_stems_zip(project, output, sample_rate=sr)
     extract = tmp_path / "reverb-extract"
@@ -250,32 +250,32 @@ def _tone_amplitude(data: np.ndarray, frequency: float, sr: int) -> float:
     return float(2 * np.hypot(np.dot(segment, sine), np.dot(segment, cosine)) / max(1, len(segment)))
 
 
-def test_little_deesser_compresses_only_sibilant_band_and_listen_solos_detector():
+def test_vocal_deesser_compresses_only_sibilant_band_and_listen_solos_detector():
     sr = 48000
     t = np.arange(sr) / sr
     low_tone = 0.25 * np.sin(2 * np.pi * 500 * t)
     high_tone = 0.25 * np.sin(2 * np.pi * 7000 * t)
     data = (low_tone + high_tone).astype(np.float32)[:, None]
-    effect = EffectInstance(type="little_deesser", little_deesser=DeEsserSettings(threshold_db=-48, frequency_hz=5000, listen=False))
+    effect = EffectInstance(type="vocal_deesser", vocal_deesser=DeEsserSettings(threshold_db=-48, frequency_hz=5000, listen=False))
     processed = apply_effect_chain(data, sr, [effect])
     low_ratio = _tone_amplitude(processed, 500, sr) / 0.25
     high_ratio = _tone_amplitude(processed, 7000, sr) / 0.25
     assert low_ratio > 0.72
     assert high_ratio < 0.42
 
-    effect.little_deesser.listen = True
+    effect.vocal_deesser.listen = True
     listened = apply_effect_chain(data, sr, [effect])
     listen_low_ratio = _tone_amplitude(listened, 500, sr) / 0.25
     listen_high_ratio = _tone_amplitude(listened, 7000, sr) / 0.25
     assert listen_low_ratio < 0.25
     assert listen_high_ratio > 0.65
 
-    effect.little_deesser.listen = False
+    effect.vocal_deesser.listen = False
     effect.bypassed = True
     assert np.allclose(apply_effect_chain(data, sr, [effect]), data, atol=1e-6)
 
 
-def test_little_deesser_validation_edit_and_export(tmp_path):
+def test_vocal_deesser_validation_edit_and_export(tmp_path):
     with pytest.raises(ValueError, match="threshold"):
         DeEsserSettings(threshold_db=-61)
     with pytest.raises(ValueError, match="crossover"):
@@ -284,11 +284,11 @@ def test_little_deesser_validation_edit_and_export(tmp_path):
     from bdf_studio.core.editing import add_effect, update_effect
     project = Project(title="Deess")
     track = project.add_track(Track(name="Vocal", type=TrackType.VOCAL))
-    effect = add_effect(project, "little_deesser", track.id)
+    effect = add_effect(project, "vocal_deesser", track.id)
     updated = update_effect(project, effect.id, {"deesser": {"threshold_db": -40, "frequency_hz": 7500, "listen": True}}, track.id)
-    assert updated.little_deesser.threshold_db == -40
-    assert updated.little_deesser.frequency_hz == 7500
-    assert updated.little_deesser.listen is True
+    assert updated.vocal_deesser.threshold_db == -40
+    assert updated.vocal_deesser.frequency_hz == 7500
+    assert updated.vocal_deesser.listen is True
     with pytest.raises(ValueError, match="unsupported deesser"):
         update_effect(project, effect.id, {"deesser": {"ratio": 9}}, track.id)
 
@@ -299,7 +299,7 @@ def test_little_deesser_validation_edit_and_export(tmp_path):
     export_project = Project(title="Deess export", bpm=120)
     export_track = export_project.add_track(Track(name="Deess", type=TrackType.VOCAL, volume=1.0))
     export_track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=960))
-    export_track.effects.append(EffectInstance(type="little_deesser", little_deesser=DeEsserSettings(threshold_db=-48, frequency_hz=5000)))
+    export_track.effects.append(EffectInstance(type="vocal_deesser", vocal_deesser=DeEsserSettings(threshold_db=-48, frequency_hz=5000)))
     output = tmp_path / "deess-stems.zip"
     export_stems_zip(export_project, output, sample_rate=sr)
     extract = tmp_path / "deess-extract"
@@ -360,12 +360,12 @@ def test_vocal_eq_presets_have_real_frequency_dependent_shapes_and_export(tmp_pa
     assert np.sqrt(np.mean(stem[len(stem)//2:] ** 2)) > np.sqrt(np.mean(high_tone[len(high_tone)//2:] ** 2)) * 1.2
 
 
-def test_little_limiter_hard_ceiling_lookahead_release_and_bypass():
+def test_master_limiter_hard_ceiling_lookahead_release_and_bypass():
     sr = 48000
     t = np.arange(sr // 4) / sr
     data = (np.sin(2 * np.pi * 440 * t) * 0.08).astype(np.float32)[:, None]
     data[2200] = 0.7
-    effect = EffectInstance(type="little_limiter", little_limiter=LimiterSettings(
+    effect = EffectInstance(type="master_limiter", master_limiter=LimiterSettings(
         gain_db=12.0,
         ceiling_db=-6.0,
         attack_ms=5.0,
@@ -389,7 +389,7 @@ def test_little_limiter_hard_ceiling_lookahead_release_and_bypass():
     assert np.allclose(apply_effect_chain(data, sr, [effect]), data, atol=1e-6)
 
 
-def test_little_limiter_validation_edit_and_export(tmp_path, monkeypatch):
+def test_master_limiter_validation_edit_and_export(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="0–24"):
         LimiterSettings(gain_db=25)
     with pytest.raises(ValueError, match="-12–0"):
@@ -402,10 +402,10 @@ def test_little_limiter_validation_edit_and_export(tmp_path, monkeypatch):
     project = Project(title="Limiter")
     track = project.add_track(Track(name="Limiter track", type=TrackType.AUDIO))
     from bdf_studio.core.editing import add_effect, update_effect
-    created = add_effect(project, "little_limiter", track.id)
+    created = add_effect(project, "master_limiter", track.id)
     updated = update_effect(project, created.id, {"limiter": {"gain_db": 6, "ceiling_db": -3, "attack_ms": 2, "release_ms": 160}}, track.id)
-    assert updated.little_limiter.ceiling_db == -3
-    assert updated.little_limiter.release_ms == 160
+    assert updated.master_limiter.ceiling_db == -3
+    assert updated.master_limiter.release_ms == 160
     with pytest.raises(ValueError, match="unsupported limiter fields"):
         update_effect(project, created.id, {"limiter": {"lookahead_ms": 10}}, track.id)
 
@@ -415,7 +415,7 @@ def test_little_limiter_validation_edit_and_export(tmp_path, monkeypatch):
     export_project = Project(title="Limiter export", bpm=120)
     export_track = export_project.add_track(Track(name="Hot", type=TrackType.AUDIO, volume=1.0))
     export_track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=480))
-    export_track.effects.append(EffectInstance(type="little_limiter", little_limiter=LimiterSettings(gain_db=12, ceiling_db=-6, attack_ms=1, release_ms=50)))
+    export_track.effects.append(EffectInstance(type="master_limiter", master_limiter=LimiterSettings(gain_db=12, ceiling_db=-6, attack_ms=1, release_ms=50)))
     output = tmp_path / "limited-stems.zip"
     export_stems_zip(export_project, output, sample_rate=sr)
     extract = tmp_path / "limited-extract"
@@ -451,36 +451,36 @@ def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     project = store.create("FX HTTP")
     track = project.tracks[0]
     client = TestClient(app_module.app)
-    response = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "little_compressor"})
+    response = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "vocal_compressor"})
     assert response.status_code == 200, response.text
     effect = response.json()
     patch = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/effects/{effect['id']}", json={"compressor": {"threshold_db": -30, "ratio": 5, "attack_ms": 5, "release_ms": 100, "makeup_db": 2}, "bypassed": True})
     assert patch.status_code == 200, patch.text
-    assert patch.json()["little_compressor"]["threshold_db"] == -30
+    assert patch.json()["vocal_compressor"]["threshold_db"] == -30
     assert patch.json()["bypassed"] is True
     invalid = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/effects/{effect['id']}", json={"mid": {"gain_db": 99}})
     assert invalid.status_code == 422
     deleted = client.delete(f"/api/projects/{project.id}/tracks/{track.id}/effects/{effect['id']}")
     assert deleted.status_code == 200
 
-    master = client.post(f"/api/projects/{project.id}/master-effects", json={"type": "little_reverb"})
+    master = client.post(f"/api/projects/{project.id}/master-effects", json={"type": "studio_reverb"})
     assert master.status_code == 200, master.text
-    assert store.get(project.id).master_effects[0].type == "little_reverb"
-    deesser = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "little_deesser"})
+    assert store.get(project.id).master_effects[0].type == "studio_reverb"
+    deesser = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "vocal_deesser"})
     assert deesser.status_code == 200, deesser.text
     deesser_patch = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/effects/{deesser.json()['id']}", json={"deesser": {"threshold_db": -36, "frequency_hz": 6800, "listen": True}})
     assert deesser_patch.status_code == 200, deesser_patch.text
-    assert deesser_patch.json()["little_deesser"]["frequency_hz"] == 6800
+    assert deesser_patch.json()["vocal_deesser"]["frequency_hz"] == 6800
     vocal_eq = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "vocal_eq"})
     assert vocal_eq.status_code == 200, vocal_eq.text
     vocal_patch = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/effects/{vocal_eq.json()['id']}", json={"vocal_eq": {"preset": "choir"}})
     assert vocal_patch.status_code == 200, vocal_patch.text
     assert vocal_patch.json()["vocal_eq"]["preset"] == "choir"
-    limiter = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "little_limiter"})
+    limiter = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "master_limiter"})
     assert limiter.status_code == 200, limiter.text
     limiter_patch = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/effects/{limiter.json()['id']}", json={"limiter": {"gain_db": 6, "ceiling_db": -3, "attack_ms": 2, "release_ms": 150}})
     assert limiter_patch.status_code == 200, limiter_patch.text
-    assert limiter_patch.json()["little_limiter"]["ceiling_db"] == -3
+    assert limiter_patch.json()["master_limiter"]["ceiling_db"] == -3
 
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "cli-data")
@@ -491,23 +491,23 @@ def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
         return json.loads(result.stdout)
     cli_project = cli("create-project", "--title", "FX CLI")
     cli_track = cli("add-track", cli_project["id"], "--name", "FX track")
-    cli_effect = cli("add-effect", cli_project["id"], cli_track["id"], "--type", "little_compressor")
+    cli_effect = cli("add-effect", cli_project["id"], cli_track["id"], "--type", "vocal_compressor")
     updated = cli("update-effect", cli_project["id"], cli_track["id"], cli_effect["id"], '{"compressor":{"threshold_db":-28},"active":true}')
-    assert updated["little_compressor"]["threshold_db"] == -28
+    assert updated["vocal_compressor"]["threshold_db"] == -28
     removed = cli("delete-effect", cli_project["id"], cli_track["id"], cli_effect["id"])
     assert removed["deleted"] is True
-    cli_limiter = cli("add-effect", cli_project["id"], cli_track["id"], "--type", "little_limiter")
+    cli_limiter = cli("add-effect", cli_project["id"], cli_track["id"], "--type", "master_limiter")
     cli_limiter_updated = cli("update-effect", cli_project["id"], cli_track["id"], cli_limiter["id"], '{"limiter":{"ceiling_db":-4,"release_ms":180}}')
-    assert cli_limiter_updated["little_limiter"]["ceiling_db"] == -4
+    assert cli_limiter_updated["master_limiter"]["ceiling_db"] == -4
 
     mcp_store = ProjectStore(tmp_path / "mcp-projects")
     monkeypatch.setattr(mcp_server, "store", mcp_store)
     monkeypatch.setattr(mcp_server, "DATA", tmp_path / "mcp-data")
     mcp_project = mcp_store.create("FX MCP")
-    added = json.loads(mcp_server.add_effect(mcp_project.id, "master", "little_reverb"))
+    added = json.loads(mcp_server.add_effect(mcp_project.id, "master", "studio_reverb"))
     patched = json.loads(mcp_server.update_effect(mcp_project.id, "master", added["id"], {"reverb": {"preset": "hall", "wet_percent": 30}}))
-    assert patched["little_reverb"]["preset"] == "hall"
+    assert patched["studio_reverb"]["preset"] == "hall"
     assert json.loads(mcp_server.delete_effect(mcp_project.id, "master", added["id"]))["deleted"] is True
-    limiter_added = json.loads(mcp_server.add_effect(mcp_project.id, "master", "little_limiter"))
+    limiter_added = json.loads(mcp_server.add_effect(mcp_project.id, "master", "master_limiter"))
     limiter_patched = json.loads(mcp_server.update_effect(mcp_project.id, "master", limiter_added["id"], {"limiter": {"gain_db": 3, "ceiling_db": -2}}))
-    assert limiter_patched["little_limiter"]["gain_db"] == 3
+    assert limiter_patched["master_limiter"]["gain_db"] == 3

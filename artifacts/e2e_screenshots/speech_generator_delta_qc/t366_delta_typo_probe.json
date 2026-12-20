@@ -1,7 +1,0 @@
-{
-  "status": 200,
-  "accepted": true,
-  "speech_pitch": 0.0,
-  "engine": "explicit CI speech fixture",
-  "note": "extra misspelled speech_pitchh was not rejected"
-}

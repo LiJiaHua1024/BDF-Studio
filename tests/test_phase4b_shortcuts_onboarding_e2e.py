@@ -1,5 +1,5 @@
 """Phase 4B: Real Chromium Playwright E2E tests for ShortcutHelp, Focus/Input Guard,
-First-Run Welcome Onboarding, and .openace-template.zip Export/Import.
+First-Run Welcome Onboarding, and .bdf-template.zip Export/Import.
 
 Replaces static-regex coverage for Top 5 (Shortcut Center, conflict detection, Escape-in-recording,
 input focus guard) and Top 10 (First-run welcome wizard, dismiss persistence, template zip download/upload).
@@ -51,7 +51,6 @@ def studio_server(tmp_path_factory: pytest.TempPathFactory):
     full_env = {
         **os.environ,
         "BDF_STUDIO_DATA_DIR": str(data_dir),
-        "OPENACE_DATA_DIR": str(data_dir),
         "BDF_STUDIO_HOST": "127.0.0.1",
         "BDF_STUDIO_PORT": str(port),
         "BDF_STUDIO_NO_BROWSER": "1",
@@ -106,8 +105,8 @@ def test_shortcut_help_real_browser_recording_conflict_escape_and_input_guard(st
         page = context.new_page()
         page.add_init_script(
             """
-            window.localStorage.setItem('openace_ui_locale', 'en');
-            window.localStorage.setItem('openace_first_run_welcome_dismissed_v1', '1');
+            window.localStorage.setItem('bdf_studio_ui_locale', 'en');
+            window.localStorage.setItem('bdf_studio_first_run_welcome_dismissed_v1', '1');
             """
         )
         page.goto(f"{base}/?project={pid}", wait_until="domcontentloaded")
@@ -172,7 +171,6 @@ def test_first_run_welcome_and_template_package_zip_real_browser_e2e(
     full_env = {
         **os.environ,
         "BDF_STUDIO_DATA_DIR": str(data_dir),
-        "OPENACE_DATA_DIR": str(data_dir),
         "BDF_STUDIO_HOST": "127.0.0.1",
         "BDF_STUDIO_PORT": str(port),
         "BDF_STUDIO_NO_BROWSER": "1",
@@ -212,7 +210,7 @@ def test_first_run_welcome_and_template_package_zip_real_browser_e2e(
             )
             page = context.new_page()
             # Only set locale; leave welcome dismissed key unset
-            page.add_init_script("window.localStorage.setItem('openace_ui_locale', 'en');")
+            page.add_init_script("window.localStorage.setItem('bdf_studio_ui_locale', 'en');")
             page.goto(base, wait_until="domcontentloaded")
             page.locator(".transport-bar").wait_for(state="visible", timeout=20000)
 
@@ -229,7 +227,7 @@ def test_first_run_welcome_and_template_package_zip_real_browser_e2e(
             page.wait_for_timeout(450)
             assert not welcome.is_visible(), "Dismissed welcome card must stay hidden after reload"
 
-            # 3. Open Project Manager, save local template, export real .openace-template.zip
+            # 3. Open Project Manager, save local template, export real .bdf-template.zip
             page.locator('button.project-action').click()
             popover = page.locator(".project-manager-popover")
             popover.wait_for(state="visible", timeout=5000)
@@ -259,12 +257,12 @@ def test_first_run_welcome_and_template_package_zip_real_browser_e2e(
                 raise AssertionError(
                     f"Download failed ({exc}); export_responses={export_responses}; template_message={msg_text!r}"
                 ) from exc
-            assert exported_zip.name.endswith(".openace-template.zip")
+            assert exported_zip.name.endswith(".bdf-template.zip")
             with zipfile.ZipFile(exported_zip, "r") as zf:
                 assert len(zf.namelist()) >= 1
 
-            # 4. Upload a corrupt .openace-template.zip -> must show error message
-            corrupt_zip = tmp_path / "corrupt.openace-template.zip"
+            # 4. Upload a corrupt .bdf-template.zip -> must show error message
+            corrupt_zip = tmp_path / "corrupt.bdf-template.zip"
             corrupt_zip.write_bytes(b"not-a-valid-zip-payload")
             with page.expect_file_chooser(timeout=5000) as fc_info:
                 popover.locator(".template-import-button").click()
@@ -273,7 +271,7 @@ def test_first_run_welcome_and_template_package_zip_real_browser_e2e(
             msg.wait_for(state="visible", timeout=8000)
             assert len(msg.inner_text().strip()) > 0
 
-            # 5. Upload the valid exported .openace-template.zip -> count increases from 1 to 2
+            # 5. Upload the valid exported .bdf-template.zip -> count increases from 1 to 2
             with page.expect_file_chooser(timeout=5000) as fc_info2:
                 popover.locator(".template-import-button").click()
             fc_info2.value.set_files(str(exported_zip))

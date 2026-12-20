@@ -8,12 +8,12 @@ import soundfile as sf
 from bdf_studio.core.effects import (
     _REVERB_PRESETS,
     apply_effect_chain,
-    apply_little_reverb,
     apply_room_effect,
+    apply_studio_reverb,
     effect_chain_tail_samples,
-    little_reverb_tail_samples,
     reverb_impulse_response,
     room_effect_tail_samples,
+    studio_reverb_tail_samples,
 )
 from bdf_studio.core.models import (
     AudioClip,
@@ -76,28 +76,28 @@ def test_reverb_impulse_response_vectorized_matches_reference_loop_and_is_copy_s
 def test_tail_length_helpers_account_for_active_wet_and_room_distance():
     sr = 24000
     eq = EffectInstance(type="eq3", eq3=EQ3Settings(mid=EQ3Band(frequency_hz=1000, gain_db=3.0)))
-    hall = EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=35.0))
-    room_dry = EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="room", wet_percent=0.0))
+    hall = EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="hall", wet_percent=35.0))
+    room_dry = EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="room", wet_percent=0.0))
     bypassed = EffectInstance(
-        type="little_reverb",
+        type="studio_reverb",
         bypassed=True,
-        little_reverb=ReverbSettings(preset="church", wet_percent=80.0),
+        studio_reverb=ReverbSettings(preset="church", wet_percent=80.0),
     )
     inactive = EffectInstance(
-        type="little_reverb",
+        type="studio_reverb",
         active=False,
-        little_reverb=ReverbSettings(preset="cinematic", wet_percent=80.0),
+        studio_reverb=ReverbSettings(preset="cinematic", wet_percent=80.0),
     )
 
-    assert little_reverb_tail_samples(eq, sr) == 0
-    assert little_reverb_tail_samples(room_dry, sr) == 0
-    assert little_reverb_tail_samples(bypassed, sr) == 0
-    assert little_reverb_tail_samples(inactive, sr) == 0
+    assert studio_reverb_tail_samples(eq, sr) == 0
+    assert studio_reverb_tail_samples(room_dry, sr) == 0
+    assert studio_reverb_tail_samples(bypassed, sr) == 0
+    assert studio_reverb_tail_samples(inactive, sr) == 0
     expected_hall = int(round(1.6 * sr)) - 1
-    assert little_reverb_tail_samples(hall, sr) == expected_hall
+    assert studio_reverb_tail_samples(hall, sr) == expected_hall
     assert effect_chain_tail_samples([eq, hall, room_dry, bypassed], sr) == expected_hall
 
-    second = EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="room", wet_percent=20.0))
+    second = EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="room", wet_percent=20.0))
     assert effect_chain_tail_samples([hall, second], sr) == expected_hall + int(round(0.45 * sr)) - 1
 
     assert room_effect_tail_samples("church_30", 0.0, "vocal", sr) == 0
@@ -107,15 +107,15 @@ def test_tail_length_helpers_account_for_active_wet_and_room_distance():
     assert church_tail > studio_tail > int(round(0.45 * sr))
 
 
-def test_apply_little_reverb_preserve_tail_and_post_reverb_limiter():
+def test_apply_studio_reverb_preserve_tail_and_post_reverb_limiter():
     sr = 24000
     dry_len = sr // 10
     data = np.zeros((dry_len, 2), dtype=np.float32)
     data[0] = 0.8
 
-    reverb = EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=60.0))
-    truncated = apply_little_reverb(data, sr, reverb, preserve_tail=False)
-    tailed = apply_little_reverb(data, sr, reverb, preserve_tail=True)
+    reverb = EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="hall", wet_percent=60.0))
+    truncated = apply_studio_reverb(data, sr, reverb, preserve_tail=False)
+    tailed = apply_studio_reverb(data, sr, reverb, preserve_tail=True)
 
     assert len(truncated) == dry_len
     assert len(tailed) > dry_len + sr // 2
@@ -124,12 +124,12 @@ def test_apply_little_reverb_preserve_tail_and_post_reverb_limiter():
     assert float(np.max(np.abs(tailed[-1]))) < 1e-4
 
     silence = np.zeros((dry_len, 2), dtype=np.float32)
-    silent_tailed = apply_little_reverb(silence, sr, reverb, preserve_tail=True)
+    silent_tailed = apply_studio_reverb(silence, sr, reverb, preserve_tail=True)
     assert len(silent_tailed) == dry_len
 
     limiter = EffectInstance(
-        type="little_limiter",
-        little_limiter=LimiterSettings(gain_db=12.0, ceiling_db=-6.0, attack_ms=1.0, release_ms=80.0),
+        type="master_limiter",
+        master_limiter=LimiterSettings(gain_db=12.0, ceiling_db=-6.0, attack_ms=1.0, release_ms=80.0),
     )
     limited = apply_effect_chain(data, sr, [reverb, limiter], preserve_tail=True)
     assert len(limited) == len(tailed)
@@ -172,7 +172,7 @@ def test_export_preserves_inter_clip_reverb_carryover_and_end_tail(tmp_path, mon
             AudioClip(path=str(clip2_path), start_ticks=960, duration_ticks=480),
         ]
         track.effects.append(
-            EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=wet_percent))
+            EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="hall", wet_percent=wet_percent))
         )
         return project
 
@@ -258,7 +258,7 @@ def test_export_room_midi_and_master_reverb_tails(tmp_path, monkeypatch):
         MidiClip(start_ticks=0, duration_ticks=480, notes=[MidiNote(pitch=60, start_ticks=0, duration_ticks=240, velocity=100)])
     )
     midi_track.effects.append(
-        EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=55.0))
+        EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="hall", wet_percent=55.0))
     )
     midi_zip = tmp_path / "midi-stems.zip"
     export_stems_zip(midi_project, midi_zip, sample_rate=sr)
@@ -273,7 +273,7 @@ def test_export_room_midi_and_master_reverb_tails(tmp_path, monkeypatch):
     bgm = master_project.add_track(Track(name="BGM", type=TrackType.AUDIO, volume=1.0))
     bgm.clips.append(AudioClip(path=str(clip_path), start_ticks=0, duration_ticks=480))
     master_project.master_effects.append(
-        EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="church", wet_percent=50.0))
+        EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="church", wet_percent=50.0))
     )
     master_stems = tmp_path / "master-stems.zip"
     export_stems_zip(master_project, master_stems, sample_rate=sr)
@@ -294,10 +294,10 @@ def test_dry_and_bypassed_exports_keep_exact_duration(tmp_path, monkeypatch):
     track = project.add_track(Track(name="Dry", type=TrackType.VOCAL, volume=1.0, room_distance=0.0))
     track.clips.append(AudioClip(path=str(clip_path), start_ticks=0, duration_ticks=480))
     track.effects.append(
-        EffectInstance(type="little_reverb", bypassed=True, little_reverb=ReverbSettings(preset="cinematic", wet_percent=80.0))
+        EffectInstance(type="studio_reverb", bypassed=True, studio_reverb=ReverbSettings(preset="cinematic", wet_percent=80.0))
     )
     track.effects.append(
-        EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="church", wet_percent=0.0))
+        EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="church", wet_percent=0.0))
     )
 
     captured: dict[str, np.ndarray] = {}
@@ -328,7 +328,7 @@ def test_range_export_captures_incoming_reverb_bleed_with_exact_bounds(tmp_path,
     track = project.add_track(Track(name="Lead", type=TrackType.VOCAL, volume=1.0))
     track.clips.append(AudioClip(path=str(clip_path), start_ticks=0, duration_ticks=480))
     track.effects.append(
-        EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=80.0))
+        EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="hall", wet_percent=80.0))
     )
 
     captured: dict[str, np.ndarray] = {}
@@ -367,7 +367,7 @@ def test_real_ffmpeg_loudnorm_master_export_with_reverb_and_room_tail(tmp_path):
     )
     vocal.clips.append(AudioClip(path=str(clip_path), start_ticks=0, duration_ticks=1440))
     vocal.effects.append(
-        EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=35.0))
+        EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="hall", wet_percent=35.0))
     )
 
     output = tmp_path / "master-loudnorm-tail.wav"
@@ -404,8 +404,8 @@ def test_reverb_and_room_preserve_unity_mix_balance(tmp_path, monkeypatch):
     in_rms = _rms(stereo)
 
     for preset in ("room", "hall", "church", "cinematic"):
-        effect = EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset=preset, wet_percent=100.0))
-        wet = apply_little_reverb(stereo, sr, effect, preserve_tail=True)
+        effect = EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset=preset, wet_percent=100.0))
+        wet = apply_studio_reverb(stereo, sr, effect, preserve_tail=True)
         wet_rms = _rms(wet[:sr])
         ratio = wet_rms / in_rms
         assert 0.5 <= ratio <= 2.0, f"{preset} wet gain out of bounds: {ratio:.3f}x"
@@ -426,7 +426,7 @@ def test_reverb_and_room_preserve_unity_mix_balance(tmp_path, monkeypatch):
     )
     vocal.clips.append(AudioClip(path=str(vocal_path), start_ticks=0, duration_ticks=960))
     vocal.effects.append(
-        EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=23.0))
+        EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="hall", wet_percent=23.0))
     )
     bgm = project.add_track(Track(name="BGM", type=TrackType.ACCOMPANIMENT, volume=0.8))
     bgm.clips.append(AudioClip(path=str(bgm_path), start_ticks=0, duration_ticks=960))

@@ -166,7 +166,7 @@ def analyze_video_motion(
     scene_indexes = np.where(deltas > 0.16)[0] if len(deltas) else np.array([], dtype=int)
     scene_times = [round(float(index + 1), 3) for index in scene_indexes[:24]]
     return {
-        "analysis_kind": "openace_measurable_video_signals",
+        "analysis_kind": "bdf_studio_measurable_video_signals",
         "sample_fps": 1.0,
         "frames_analyzed": int(len(frames)),
         "source_start_seconds": round(start, 3),

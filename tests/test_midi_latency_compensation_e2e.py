@@ -56,13 +56,13 @@ def test_midi_latency_compensation_shifts_note_earlier_without_changing_duration
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
                 page.add_init_script("""
-                  window.localStorage.setItem('openace_record_precount_bars','0');
-                  window.localStorage.setItem('openace_record_auto_punch','off');
+                  window.localStorage.setItem('bdf_studio_record_precount_bars','0');
+                  window.localStorage.setItem('bdf_studio_record_auto_punch','off');
                 """)
                 page.goto(base + "/?qa=midi-latency", wait_until="networkidle")
                 # The app opens the newest project; verify the intended project is active before recording.
                 page.wait_for_selector(".record-toggle")
-                page.evaluate("value => window.localStorage.setItem('openace_record_latency_comp_ms', String(value))", comp_ms)
+                page.evaluate("value => window.localStorage.setItem('bdf_studio_record_latency_comp_ms', String(value))", comp_ms)
                 page.keyboard.press("/")
                 page.wait_for_timeout(100)
                 page.keyboard.press("r")
@@ -130,9 +130,9 @@ def test_fast_manual_midi_stop_cannot_leave_pending_playback_running(tmp_path):
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
-              window.localStorage.setItem('openace_record_precount_bars','0');
-              window.localStorage.setItem('openace_record_auto_punch','off');
-              window.localStorage.setItem('openace_record_latency_comp_ms','0');
+              window.localStorage.setItem('bdf_studio_record_precount_bars','0');
+              window.localStorage.setItem('bdf_studio_record_auto_punch','off');
+              window.localStorage.setItem('bdf_studio_record_latency_comp_ms','0');
             """)
             page.goto(base + "/?qa=midi-stop-race", wait_until="networkidle")
             page.wait_for_selector(".record-toggle")

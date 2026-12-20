@@ -1,7 +1,7 @@
 """Optional Apache-2.0 MIDI-DDSP neural instrument renderer.
 
 The engine is intentionally optional because TensorFlow/MIDI-DDSP is heavyweight and
-uses legacy dependency pins. OpenACE never substitutes a fake instrument when it is
+uses legacy dependency pins. BDF Studio never substitutes a fake instrument when it is
 missing; rendering fails with explicit setup guidance instead.
 """
 from __future__ import annotations
@@ -82,7 +82,7 @@ class MidiDDSPEngine:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         if progress:
             progress(0.12, "writing instrument MIDI performance")
-        with tempfile.TemporaryDirectory(prefix="openace-midi-ddsp-", dir=output_path.parent) as temporary:
+        with tempfile.TemporaryDirectory(prefix="bdf-studio-midi-ddsp-", dir=output_path.parent) as temporary:
             work = Path(temporary)
             midi_path = work / "instrument.mid"
             overrides_path = work / "expression_overrides.json"
@@ -150,10 +150,10 @@ class MidiDDSPEngine:
                 ]
             elif requires_expression_driver:
                 raise EngineUnavailable(
-                    "AI-instrument expression/continuous pitch input requires OpenACE's custom MIDI-DDSP driver; "
+                    "AI-instrument expression/continuous pitch input requires BDF Studio's custom MIDI-DDSP driver; "
                     "install with scripts/setup_midi_ddsp.sh or use a midi_ddsp_synthesize launcher "
                     "with the MIDI-DDSP environment python beside it. The upstream stock CLI ignores "
-                    "pitchbend/CC/expression data, so OpenACE will not silently render this control away."
+                    "pitchbend/CC/expression data, so BDF Studio will not silently render this control away."
                 )
             else:
                 command = [

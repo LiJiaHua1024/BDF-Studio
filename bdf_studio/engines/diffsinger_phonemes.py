@@ -1,4 +1,4 @@
-"""OpenUtau DiffSinger phoneme/G2P/language-id resolver for OpenACE vocal scores."""
+"""OpenUtau DiffSinger phoneme/G2P/language-id resolver for BDF Studio vocal scores."""
 from __future__ import annotations
 
 import json
@@ -820,7 +820,7 @@ def resolve_note_diffsinger_phonemes(
     pinyin_override: str | None = None,
     jyutping_override: str | None = None,
 ) -> tuple[list[str], bool]:
-    """Resolve one OpenACE Note's lyrics/manual phonemes into voicebank DiffSinger tokens."""
+    """Resolve one BDF Studio Note's lyrics/manual phonemes into voicebank DiffSinger tokens."""
     has_phrase_override = bool(pinyin_override or jyutping_override)
     has_locked = any(bool(getattr(ph, "locked", False)) for ph in note.phonemes) if note.phonemes else False
     if note.phonemes and not (has_phrase_override and not has_locked):
@@ -916,7 +916,7 @@ def build_diffsinger_note_sequence(
     diffsinger_language: str = "",
     continuation_seed: dict | None = None,
 ) -> list[ResolvedNotePhonemes]:
-    """Resolve an ordered list of OpenACE Notes including '-'/'+' melisma continuations and manual timings."""
+    """Resolve an ordered list of BDF Studio Notes including '-'/'+' melisma continuations and manual timings."""
     ordered = sorted(notes, key=lambda n: (n.start_ticks, n.pitch, n.id))
     result: list[ResolvedNotePhonemes] = []
     last_vowel: str | None = None

@@ -29,7 +29,6 @@ if not exist ".venv\Scripts\python.exe" (
 ".venv\Scripts\python.exe" -c "import fastapi, uvicorn, bdf_studio.server.app" >nul 2>&1
 if errorlevel 1 (
   set "INSTALL_DEV=%BDF_STUDIO_INSTALL_DEV%"
-  if not defined INSTALL_DEV set "INSTALL_DEV=%OPENACE_INSTALL_DEV%"
   if "!INSTALL_DEV!"=="1" (
     ".venv\Scripts\python.exe" -m pip install -e ".[dev]"
   ) else (
@@ -79,7 +78,6 @@ if errorlevel 1 (
 set "BDF_STUDIO_HEADLESS_WEB=0"
 set "BDF_STUDIO_OPEN_BROWSER=1"
 if "%BDF_STUDIO_WEB%"=="1" set "BDF_STUDIO_HEADLESS_WEB=1"
-if "%OPENACE_WEB%"=="1" set "BDF_STUDIO_HEADLESS_WEB=1"
 for %%A in (%*) do (
   if /I "%%~A"=="--web" set "BDF_STUDIO_HEADLESS_WEB=1"
   if /I "%%~A"=="--open-browser" set "BDF_STUDIO_OPEN_BROWSER=1"

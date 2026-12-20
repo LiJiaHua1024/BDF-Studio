@@ -48,7 +48,7 @@
   - Clip-local vocal rendering (`vocal_rendering.py`) with per-clip content fingerprints (`render_fingerprint.py`, matched verbatim by `frontend/src/renderFingerprint.ts`) and whole-track conservative fallback when cross-clip boundaries require it.
 - **Audio Editing, Warp & Mastering (`audio.py`, `audio_editing.py`, `effects.py`, `crossfade.py`, `consolidation.py`, `freeze.py`)**:
   - Real decoded waveform peaks, clip trims/gains/fades, automatic equal-power crossfades, FFmpeg/Rubber Band piecewise warp markers, reverse-with-warp mirroring, `-3 dBFS` normalization, and monophonic pYIN + `faster-whisper` Audio-to-MIDI extraction.
-  - Per-track inserts (`Vocal EQ`, `EQ 3`, `Vocal Comp` / `little_compressor`, `Studio Reverb` / `little_reverb`, `De-Esser` / `little_deesser`, `Master Limiter` / `little_limiter`), `Room Effect` spatial filtering, and pre-master/master timeline export (`exporters/master.py`).
+  - Per-track inserts (`Vocal EQ`, `EQ 3`, `Vocal Comp` / `vocal_compressor`, `Studio Reverb` / `studio_reverb`, `De-Esser` / `vocal_deesser`, `Master Limiter` / `master_limiter`), `Room Effect` spatial filtering, and pre-master/master timeline export (`exporters/master.py`).
 - **Curated Asset Catalog (`open_catalog.py`, `diffsinger_library.py`, `voice_library.py`)**: Installs third-party open voicebanks (`CHiAKi v1.8.1`), vocoders (`nsf_hifigan`), and free GM SoundFonts (`GeneralUser GS`, `FluidR3 GM`) solely into the user's runtime `BDF_STUDIO_DATA_DIR` with HTTPS enforcement, SHA-256 verification, and `.sf2` RIFF/sfbk container checks. No weights or proprietary voice catalogs are bundled in git.
 
 ### 2.2 Synthesis & Separation Engines (`bdf_studio/engines/`)
@@ -88,10 +88,10 @@ BDF Studio treats the following engineering rules as non-negotiable invariants e
 ## 4. Desktop Shell & Frontend (`src-tauri/`, `frontend/`)
 
 - **Tauri v2 Native Desktop (`src-tauri/src/lib.rs`)**:
-  - Launches headless Python backend (`python -m bdf_studio.server.app`) using `CREATE_NO_WINDOW` on Windows, displays an immediate `#070b12` native Splash (`src-tauri/splash/index.html`) with expandable `desktop_sidecar.log` diagnostics, registers `.ustx`/`.svp`/`.bdfproj`/`.openace` file associations, and routes native file dialogs and window controls via Tauri IPC commands.
+  - Launches headless Python backend (`python -m bdf_studio.server.app`) using `CREATE_NO_WINDOW` on Windows, displays an immediate `#070b12` native Splash (`src-tauri/splash/index.html`) with expandable `desktop_sidecar.log` diagnostics, registers `.ustx`/`.svp`/`.bdfproj`/`.bdf_studio` file associations, and routes native file dialogs and window controls via Tauri IPC commands.
   - Packaged on CI (`build-tauri-windows`) into `BDFStudio-Setup-x64.exe` (NSIS) using `scripts/stage_tauri_windows_runtime.py` with standalone Python 3.12, pure-CPU core dependencies, and portable FFmpeg (`librubberband` + `libass`).
 - **Browser `--web` Mode (`frontend/src/desktopBridge.ts`)**:
-  - `desktopBridge.ts` abstracts Tauri v2 `invoke` IPC and standard browser web mode transparently. Desktop file/dialog/export endpoints authenticate using `x-bdf-studio-desktop-token` (accepting legacy `x-openace-desktop-token`).
+  - `desktopBridge.ts` abstracts Tauri v2 `invoke` IPC and standard browser web mode transparently. Desktop file/dialog/export endpoints authenticate using `x-bdf-studio-desktop-token` (accepting legacy `x-bdf-desktop-token`).
   - Running `bdf-server` or `--web` exposes the full React DAW over HTTP/SSE for Linux/macOS or remote GPU workstations without desktop dependencies (non-loopback `--host 0.0.0.0` bindings automatically require a bearer/session API token generated at startup or supplied via `--api-token` / `BDF_STUDIO_API_TOKEN`).
 - **Design System (`frontend/src/styles/`)**:
   - Built on custom `Daw*` UI controls (`frontend/src/components/daw/`), midnight-navy to ice-cyan token variables (`--bdf-*` in `tokens.css`), canvas-accelerated piano roll/arrangement/waveform rendering, and complete English/Simplified Chinese (`frontend/src/i18n/zhCN/`) localization.
@@ -111,7 +111,7 @@ BDF Studio treats the following engineering rules as non-negotiable invariants e
 
 ### Primary Environment Variables (`BDF_STUDIO_*`)
 
-All variables resolve `BDF_STUDIO_<KEY>` first and fall back to historical `OPENACE_<KEY>` aliases via `bdf_studio.core.platform_utils.env_get`:
+All variables resolve `BDF_STUDIO_<KEY>` first and fall back to historical `BDF_STUDIO_<KEY>` aliases via `bdf_studio.core.platform_utils.env_get`:
 
 - `BDF_STUDIO_HOST`, `BDF_STUDIO_PORT`, `BDF_STUDIO_DATA_DIR`, `BDF_STUDIO_FRONTEND_DIST`, `BDF_STUDIO_WEB`
 - `BDF_STUDIO_DESKTOP_SHELL`, `BDF_STUDIO_NATIVE_FRAME`, `BDF_STUDIO_RESTORE_SUBWINDOWS`
@@ -127,7 +127,7 @@ All variables resolve `BDF_STUDIO_<KEY>` first and fall back to historical `OPEN
 ## 6. Project, Interchange & Repository Layout
 
 - **Supported Import / Export Formats**:
-  - Projects: BDF Studio / legacy OpenACE JSON (`.bdfproj`, `.openace.json`) and portable template packages (`.openace-template.zip`).
+  - Projects: BDF Studio / legacy BDF Studio JSON (`.bdfproj`, `.bdfproj`) and portable template packages (`.bdf-template.zip`).
   - Scores & Multi-Track Projects: UtaFormatix `.ufdata`, OpenUtau `.ustx`, Synthesizer V `.svp`, VOCALOID `.vpr`, Standard MIDI `.mid` + `.lrc`, MusicXML `.musicxml`/`.xml`/`.mxl`.
   - Audio & Video: WAV, FLAC, MP3, OGG, APE (via FFmpeg), karaoke `.mp4` MV export (`libass` `\kf`), scoring video `.mp4`.
 

@@ -84,7 +84,7 @@ test('DiffSinger Draft/Balanced/HQ presets alter render fingerprint and UI expos
   assert.notEqual(hDraft, hHq)
 
   const renderPanel = read('../src/components/RenderPanel.tsx')
-  assert.match(renderPanel, /className="oa-segmented" role="group" aria-label=\{t\('DiffSinger quality preset'\)\}/)
+  assert.match(renderPanel, /className="bdf-segmented" role="group" aria-label=\{t\('DiffSinger quality preset'\)\}/)
   assert.match(renderPanel, /id: 'draft', steps: 8, label: t\('Draft \(8\)'\)/)
   assert.match(renderPanel, /id: 'balanced', steps: 12, label: t\('Balanced \(12\)'\)/)
   assert.match(renderPanel, /id: 'hq', steps: 20, label: t\('HQ \(20\)'\)/)

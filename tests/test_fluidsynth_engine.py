@@ -120,7 +120,7 @@ def test_master_midi_export_uses_fluidsynth_when_available():
 def test_fluidsynth_render_feeds_insert_effects_and_reverb_export_tail():
     project, track, _clip = _project_with_note(duration=480)
     dry, sample_rate = _midi_track_buffer(project, track, 48000, apply_track_mixdown=False)
-    track.effects.append(EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=80.0)))
+    track.effects.append(EffectInstance(type="studio_reverb", studio_reverb=ReverbSettings(preset="hall", wet_percent=80.0)))
     wet, wet_sample_rate = _midi_track_buffer(project, track, 48000, apply_track_mixdown=False)
     assert sample_rate == wet_sample_rate == 48000
     # FluidSynth's own 1.8s release is nearly silent before the convolution tail starts;
@@ -192,13 +192,13 @@ def test_windows_soundfont_candidates_include_appdata_and_default_paths(monkeypa
     candidates = fs_mod._soundfont_candidates()
     assert candidates[0] == custom
     bdf_gs = local_app / "BDFStudio" / "soundfonts" / "GeneralUser_GS.sf2"
-    openace_r3 = local_app / "OpenACE" / "soundfonts" / "FluidR3_GM.sf2"
-    prog_r3 = prog_data / "OpenACE" / "soundfonts" / "FluidR3_GM.sf2"
+    bdf_r3 = local_app / "BDFStudio" / "soundfonts" / "FluidR3_GM.sf2"
+    prog_r3 = prog_data / "BDFStudio" / "soundfonts" / "FluidR3_GM.sf2"
     c_fallback = Path("C:/soundfonts/FluidR3_GM.sf2")
     assert bdf_gs in candidates
-    assert openace_r3 in candidates
+    assert bdf_r3 in candidates
     assert prog_r3 in candidates
     assert c_fallback in candidates
     assert candidates.index(bdf_gs) < candidates.index(c_fallback)
-    assert candidates.index(openace_r3) < candidates.index(c_fallback)
+    assert candidates.index(bdf_r3) < candidates.index(c_fallback)
     assert candidates.index(prog_r3) < candidates.index(c_fallback)

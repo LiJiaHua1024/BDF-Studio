@@ -213,6 +213,6 @@ def test_importers_clamp_wide_pitch_cents_for_post_import_editing(tmp_path: Path
     p_mid = import_midi(mid_file)
     vals_mid = [pt.value for pt in p_mid.tracks[0].automation.pitch_cents]
     assert vals_mid == [600.0, -600.0]
-    p_mid.save(tmp_path / "mid_saved.openace.json")
-    loaded = Project.load(tmp_path / "mid_saved.openace.json")
+    p_mid.save(tmp_path / "mid_saved.bdfproj")
+    loaded = Project.load(tmp_path / "mid_saved.bdfproj")
     validate_project(loaded)

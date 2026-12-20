@@ -47,11 +47,11 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
-              window.__openaceStarts = []
-              window.__openaceOriginalStart ||= AudioBufferSourceNode.prototype.start
-              const original = window.__openaceOriginalStart
+              window.__bdfStudioStarts = []
+              window.__bdfStudioOriginalStart ||= AudioBufferSourceNode.prototype.start
+              const original = window.__bdfStudioOriginalStart
               AudioBufferSourceNode.prototype.start = function(when = 0, offset = 0, duration) {
-                window.__openaceStarts.push({ when, offset, duration, now: this.context.currentTime, length: this.buffer?.length || 0 })
+                window.__bdfStudioStarts.push({ when, offset, duration, now: this.context.currentTime, length: this.buffer?.length || 0 })
                 return original.call(this, when, offset, duration)
               }
             """)
@@ -133,14 +133,14 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
             page.keyboard.press(" ")
             page.wait_for_selector(".play-button.playing", timeout=3000)
             page.wait_for_timeout(200)
-            muted_starts = page.evaluate("() => window.__openaceStarts.length")
+            muted_starts = page.evaluate("() => window.__bdfStudioStarts.length")
             page.keyboard.press(" ")
             page.wait_for_function("() => !document.querySelector('.play-button.playing')", timeout=3000)
             page.locator(".chord-lane-controls button").click()
             page.wait_for_timeout(200)
             page.keyboard.press(" ")
-            page.wait_for_function("expected => window.__openaceStarts.length > expected", arg=muted_starts, timeout=5000)
-            starts = page.evaluate("() => window.__openaceStarts")
+            page.wait_for_function("expected => window.__bdfStudioStarts.length > expected", arg=muted_starts, timeout=5000)
+            starts = page.evaluate("() => window.__bdfStudioStarts")
             assert len(starts) > muted_starts
             long_sources = [item for item in starts if item["length"] > 100000]
             assert long_sources, starts

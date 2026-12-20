@@ -43,7 +43,7 @@ def test_corrupt_project_file_is_visible_but_not_openable(tmp_path):
     data = tmp_path / "data"
     projects = data / "projects"
     projects.mkdir(parents=True)
-    corrupt_name = "project_corruptseed.openace.json"
+    corrupt_name = "project_corruptseed.bdfproj"
     (projects / corrupt_name).write_text("{ definitely not valid project json", encoding="utf-8")
 
     port = unused_port()

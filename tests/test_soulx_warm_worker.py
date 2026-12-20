@@ -296,13 +296,13 @@ def test_voice_profile_pitch_range_backfill_fx_preset_and_fingerprint_parity(tmp
 
     # Vocal Polish preset exists in library chains and Track update_track validates bounds
     fx_data = library_payload(tmp_path / "fx_lib")
-    polish = next((c for c in fx_data["chains"] if c["id"] == "openace_vocal_polish"), None)
+    polish = next((c for c in fx_data["chains"] if c["id"] == "bdf_vocal_polish"), None)
     assert polish is not None
     assert [ef["type"] for ef in polish["effects"]] == [
         "vocal_eq",
-        "little_deesser",
-        "little_compressor",
-        "little_reverb",
+        "vocal_deesser",
+        "vocal_compressor",
+        "studio_reverb",
     ]
 
     proj, track = _sample_vocal_track_project(wav_a4)

@@ -71,10 +71,10 @@ function defaultEq3(): EffectInstance {
 function defaultCompressor(): EffectInstance {
   return {
     id: `fx_${crypto.randomUUID().slice(0, 12)}`,
-    type: 'little_compressor',
+    type: 'vocal_compressor',
     active: true,
     bypassed: false,
-    little_compressor: { threshold_db: -18, ratio: 3, attack_ms: 12, release_ms: 180, makeup_db: 0, knee_db: 12 },
+    vocal_compressor: { threshold_db: -18, ratio: 3, attack_ms: 12, release_ms: 180, makeup_db: 0, knee_db: 12 },
   }
 }
 
@@ -82,10 +82,10 @@ function defaultCompressor(): EffectInstance {
 function defaultReverb(): EffectInstance {
   return {
     id: `fx_${crypto.randomUUID().slice(0, 12)}`,
-    type: 'little_reverb',
+    type: 'studio_reverb',
     active: true,
     bypassed: false,
-    little_reverb: { preset: 'room', wet_percent: 20 },
+    studio_reverb: { preset: 'room', wet_percent: 20 },
   }
 }
 
@@ -93,10 +93,10 @@ function defaultReverb(): EffectInstance {
 function defaultDeEsser(): EffectInstance {
   return {
     id: `fx_${crypto.randomUUID().slice(0, 12)}`,
-    type: 'little_deesser',
+    type: 'vocal_deesser',
     active: true,
     bypassed: false,
-    little_deesser: { threshold_db: -30, frequency_hz: 6000, listen: false },
+    vocal_deesser: { threshold_db: -30, frequency_hz: 6000, listen: false },
   }
 }
 
@@ -114,20 +114,20 @@ function defaultVocalEq(): EffectInstance {
 function defaultLimiter(): EffectInstance {
   return {
     id: `fx_${crypto.randomUUID().slice(0, 12)}`,
-    type: 'little_limiter',
+    type: 'master_limiter',
     active: true,
     bypassed: false,
-    little_limiter: { gain_db: 0, ceiling_db: -0.3, attack_ms: 1, release_ms: 100 },
+    master_limiter: { gain_db: 0, ceiling_db: -0.3, attack_ms: 1, release_ms: 100 },
   }
 }
 
 const effectFactories: Record<BuiltInEffectType, () => EffectInstance> = {
   eq3: defaultEq3,
-  little_compressor: defaultCompressor,
-  little_reverb: defaultReverb,
-  little_deesser: defaultDeEsser,
+  vocal_compressor: defaultCompressor,
+  studio_reverb: defaultReverb,
+  vocal_deesser: defaultDeEsser,
   vocal_eq: defaultVocalEq,
-  little_limiter: defaultLimiter,
+  master_limiter: defaultLimiter,
 }
 
 const vocalEqPresets = ['choir', 'backing', 'lead', 'bright'] as const
@@ -421,7 +421,7 @@ function LimiterMonitor(props: {
         ctx.fillStyle = 'rgba(255,190,73,.36)'
         ctx.fillRect(x, height - reductionHeight, Math.max(1, step - 0.5), reductionHeight)
       }
-      const ceiling = propsRef.current.effect.little_limiter?.ceiling_db ?? -0.3
+      const ceiling = propsRef.current.effect.master_limiter?.ceiling_db ?? -0.3
       const ceilingY = yForDb(ceiling)
       ctx.strokeStyle = '#ff6f8e'
       ctx.lineWidth = 1.4
@@ -470,9 +470,9 @@ function CompressorMonitor(props: {
     return () => cancelAnimationFrame(raf)
   }, [props.effect.id])
 
-  const threshold = props.effect.type === 'little_deesser'
-    ? props.effect.little_deesser?.threshold_db ?? -30
-    : props.effect.little_compressor?.threshold_db ?? -18
+  const threshold = props.effect.type === 'vocal_deesser'
+    ? props.effect.vocal_deesser?.threshold_db ?? -30
+    : props.effect.vocal_compressor?.threshold_db ?? -18
   const thresholdRatio = Math.max(0, Math.min(1, (threshold + 60) / 60))
   const updateFromPointer = (event: React.PointerEvent<HTMLDivElement>) => {
     const lane = event.currentTarget.getBoundingClientRect()
@@ -974,24 +974,24 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
     patchEffect(effect.id, { eq3: { ...effect.eq3, [band]: { ...effect.eq3[band], ...values } } })
   }
   const patchCompressor = (effect: EffectInstance, key: 'threshold_db' | 'ratio' | 'attack_ms' | 'release_ms' | 'makeup_db', value: number) => {
-    if (!effect.little_compressor) return
-    patchEffect(effect.id, { little_compressor: { ...effect.little_compressor, [key]: value } })
+    if (!effect.vocal_compressor) return
+    patchEffect(effect.id, { vocal_compressor: { ...effect.vocal_compressor, [key]: value } })
   }
   const patchReverb = (effect: EffectInstance, key: 'preset' | 'wet_percent', value: string | number) => {
-    if (!effect.little_reverb) return
-    patchEffect(effect.id, { little_reverb: { ...effect.little_reverb, [key]: value } })
+    if (!effect.studio_reverb) return
+    patchEffect(effect.id, { studio_reverb: { ...effect.studio_reverb, [key]: value } })
   }
   const patchDeEsser = (effect: EffectInstance, key: 'threshold_db' | 'frequency_hz' | 'listen', value: number | boolean) => {
-    if (!effect.little_deesser) return
-    patchEffect(effect.id, { little_deesser: { ...effect.little_deesser, [key]: value } })
+    if (!effect.vocal_deesser) return
+    patchEffect(effect.id, { vocal_deesser: { ...effect.vocal_deesser, [key]: value } })
   }
   const patchVocalEq = (effect: EffectInstance, preset: 'choir' | 'backing' | 'lead' | 'bright') => {
     if (!effect.vocal_eq) return
     patchEffect(effect.id, { vocal_eq: { preset } })
   }
   const patchLimiter = (effect: EffectInstance, key: 'gain_db' | 'ceiling_db' | 'attack_ms' | 'release_ms', value: number) => {
-    if (!effect.little_limiter) return
-    patchEffect(effect.id, { little_limiter: { ...effect.little_limiter, [key]: value } })
+    if (!effect.master_limiter) return
+    patchEffect(effect.id, { master_limiter: { ...effect.master_limiter, [key]: value } })
   }
   const patchPluginParameter = (effect: EffectInstance, name: string, value: number | boolean | string) => {
     if (!effect.external_plugin) return
@@ -1074,7 +1074,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
     commitEffects(next)
   }
   const eqEffect = props.effects.find(item => item.type === 'eq3' && item.eq3)
-  const verbEffect = props.effects.find(item => item.type === 'little_reverb' && item.little_reverb)
+  const verbEffect = props.effects.find(item => item.type === 'studio_reverb' && item.studio_reverb)
   const upsertEqGain = (band: EqBandKey, value: number) => {
     if (props.locked) return
     if (eqEffect && eqEffect.eq3) {
@@ -1087,13 +1087,13 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
   }
   const upsertReverb = (key: 'preset' | 'wet_percent', value: string | number) => {
     if (props.locked) return
-    if (verbEffect && verbEffect.little_reverb) {
+    if (verbEffect && verbEffect.studio_reverb) {
       patchReverb(verbEffect, key, value)
       return
     }
     const created = defaultReverb()
-    if (key === 'preset') created.little_reverb!.preset = value as EffectInstance['little_reverb'] extends infer R ? R extends { preset: infer P } ? P : never : never
-    else created.little_reverb!.wet_percent = Number(value)
+    if (key === 'preset') created.studio_reverb!.preset = value as EffectInstance['studio_reverb'] extends infer R ? R extends { preset: infer P } ? P : never : never
+    else created.studio_reverb!.wet_percent = Number(value)
     commitEffects([...props.effects, created])
   }
   const basicEffectsActive = Boolean(
@@ -1125,7 +1125,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
             disabled={Boolean(props.locked)}
             onClick={() => {
               const nextActive = !basicEffectsActive
-              commitEffects(props.effects.map(item => (item.type === 'eq3' || item.type === 'little_reverb') ? { ...item, active: nextActive } : item))
+              commitEffects(props.effects.map(item => (item.type === 'eq3' || item.type === 'studio_reverb') ? { ...item, active: nextActive } : item))
             }}
           >
             <Power size={12} aria-hidden="true" />
@@ -1183,20 +1183,20 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
               aria-label={t('previous basic reverb preset')}
               disabled={Boolean(props.locked)}
               onClick={() => {
-                const current = verbEffect?.little_reverb?.preset || 'room'
+                const current = verbEffect?.studio_reverb?.preset || 'room'
                 const idx = reverbPresets.indexOf(current)
                 upsertReverb('preset', reverbPresets[(idx + reverbPresets.length - 1) % reverbPresets.length])
               }}
             >
               <ChevronLeft size={12} aria-hidden="true" />
             </button>
-            <span>{t((verbEffect?.little_reverb?.preset || 'room')[0].toUpperCase() + (verbEffect?.little_reverb?.preset || 'room').slice(1))}</span>
+            <span>{t((verbEffect?.studio_reverb?.preset || 'room')[0].toUpperCase() + (verbEffect?.studio_reverb?.preset || 'room').slice(1))}</span>
             <button
               type="button"
               aria-label={t('next basic reverb preset')}
               disabled={Boolean(props.locked)}
               onClick={() => {
-                const current = verbEffect?.little_reverb?.preset || 'room'
+                const current = verbEffect?.studio_reverb?.preset || 'room'
                 const idx = reverbPresets.indexOf(current)
                 upsertReverb('preset', reverbPresets[(idx + 1) % reverbPresets.length])
               }}
@@ -1212,7 +1212,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
             defaultValue={20}
             label={t('Dry/wet')}
             ariaLabel={t('Basic reverb dry wet')}
-            value={verbEffect?.little_reverb?.wet_percent ?? 20}
+            value={verbEffect?.studio_reverb?.wet_percent ?? 20}
             onChange={val => upsertReverb('wet_percent', numberValue(String(val), 0, 100, 20))}
             formatValue={v => `${Math.round(v)}%`}
           />
@@ -1222,15 +1222,15 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
             <span className="fx-tile-code">VEQ</span>
             <span className="fx-tile-plus">+</span>
           </button>
-          <button type="button" className="fx-quick-tile" disabled={Boolean(props.locked)} title={t('Insert Vocal Comp')} onClick={() => commitEffects([...props.effects, effectFactories.little_compressor()])}>
+          <button type="button" className="fx-quick-tile" disabled={Boolean(props.locked)} title={t('Insert Vocal Comp')} onClick={() => commitEffects([...props.effects, effectFactories.vocal_compressor()])}>
             <span className="fx-tile-code">COMP</span>
             <span className="fx-tile-plus">+</span>
           </button>
-          <button type="button" className="fx-quick-tile" disabled={Boolean(props.locked)} title={t('Insert De-Esser')} onClick={() => commitEffects([...props.effects, effectFactories.little_deesser()])}>
+          <button type="button" className="fx-quick-tile" disabled={Boolean(props.locked)} title={t('Insert De-Esser')} onClick={() => commitEffects([...props.effects, effectFactories.vocal_deesser()])}>
             <span className="fx-tile-code">DEES</span>
             <span className="fx-tile-plus">+</span>
           </button>
-          <button type="button" className="fx-quick-tile" disabled={Boolean(props.locked)} title={t('Insert Limiter')} onClick={() => commitEffects([...props.effects, effectFactories.little_limiter()])}>
+          <button type="button" className="fx-quick-tile" disabled={Boolean(props.locked)} title={t('Insert Limiter')} onClick={() => commitEffects([...props.effects, effectFactories.master_limiter()])}>
             <span className="fx-tile-code">LIM</span>
             <span className="fx-tile-plus">+</span>
           </button>
@@ -1316,7 +1316,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
               >
                 {collapsedFx[effect.id] ? <ChevronRight size={11} aria-hidden="true" /> : <ChevronDown size={11} aria-hidden="true" />}
               </button>
-              <span className="fx-name">{effect.type === 'external_plugin' ? (effect.external_plugin?.name || t('Native Plugin')) : t(effect.type === 'little_compressor' ? 'Vocal Comp' : effect.type === 'little_reverb' ? 'Studio Reverb' : effect.type === 'little_deesser' ? 'De-Esser' : effect.type === 'vocal_eq' ? 'Vocal EQ' : effect.type === 'little_limiter' ? 'Master Limiter' : 'EQ 3')}</span>
+              <span className="fx-name">{effect.type === 'external_plugin' ? (effect.external_plugin?.name || t('Native Plugin')) : t(effect.type === 'vocal_compressor' ? 'Vocal Comp' : effect.type === 'studio_reverb' ? 'Studio Reverb' : effect.type === 'vocal_deesser' ? 'De-Esser' : effect.type === 'vocal_eq' ? 'Vocal EQ' : effect.type === 'master_limiter' ? 'Master Limiter' : 'EQ 3')}</span>
               <button type="button" className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} disabled={Boolean(props.locked)} title={t('Bypass — keep settings but skip processing')} onClick={event => { event.stopPropagation(); patchEffect(effect.id, { bypassed: !effect.bypassed }) }}>{t('Byp')}</button>
               <button type="button" className="fx-mini" disabled={Boolean(props.locked) || index === 0} title={t('Move earlier in series')} onClick={event => { event.stopPropagation(); move(index, -1) }}>
                 <ArrowUp size={10} aria-hidden="true" />
@@ -1383,7 +1383,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
                 </>
               )
             })()}
-            {!collapsedFx[effect.id] && effect.type === 'little_compressor' && effect.little_compressor && (
+            {!collapsedFx[effect.id] && effect.type === 'vocal_compressor' && effect.vocal_compressor && (
               <div className="fx-band compressor-band">
                 <span className="fx-band-name">{t('Dynamics')}</span>
                 <CompressorMonitor
@@ -1405,27 +1405,27 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
                       min={min}
                       max={max}
                       step={step}
-                      value={effect.little_compressor![key]}
-                      onChange={val => patchCompressor(effect, key, numberValue(String(val), min, max, effect.little_compressor![key]))}
+                      value={effect.vocal_compressor![key]}
+                      onChange={val => patchCompressor(effect, key, numberValue(String(val), min, max, effect.vocal_compressor![key]))}
                     />
-                    <em>{effect.little_compressor![key].toFixed(key === 'release_ms' ? 0 : 1)}{unit}</em>
+                    <em>{effect.vocal_compressor![key].toFixed(key === 'release_ms' ? 0 : 1)}{unit}</em>
                   </label>
                 ))}
               </div>
             )}
-            {!collapsedFx[effect.id] && effect.type === 'little_reverb' && effect.little_reverb && (
+            {!collapsedFx[effect.id] && effect.type === 'studio_reverb' && effect.studio_reverb && (
               <div className="fx-band reverb-band">
                 <span className="fx-band-name">{t('Space')}</span>
                 <div className="reverb-preset-row">
                   <button type="button" aria-label={t('previous reverb preset')} className="fx-mini" onClick={() => {
-                    const index = reverbPresets.indexOf(effect.little_reverb!.preset)
+                    const index = reverbPresets.indexOf(effect.studio_reverb!.preset)
                     patchReverb(effect, 'preset', reverbPresets[(index + reverbPresets.length - 1) % reverbPresets.length])
                   }}>
                     <ChevronLeft size={11} aria-hidden="true" />
                   </button>
-                  <strong>{t(effect.little_reverb.preset[0].toUpperCase() + effect.little_reverb.preset.slice(1))}</strong>
+                  <strong>{t(effect.studio_reverb.preset[0].toUpperCase() + effect.studio_reverb.preset.slice(1))}</strong>
                   <button type="button" aria-label={t('next reverb preset')} className="fx-mini" onClick={() => {
-                    const index = reverbPresets.indexOf(effect.little_reverb!.preset)
+                    const index = reverbPresets.indexOf(effect.studio_reverb!.preset)
                     patchReverb(effect, 'preset', reverbPresets[(index + 1) % reverbPresets.length])
                   }}>
                     <ChevronRight size={11} aria-hidden="true" />
@@ -1433,12 +1433,12 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
                 </div>
                 <label className="fx-gain-row">
                   <span>{t('Dry/wet')}</span>
-                  <DawSlider ariaLabel={t('reverb dry wet')} min={0} max={100} step={1} defaultValue={20} value={effect.little_reverb.wet_percent} onChange={val => patchReverb(effect, 'wet_percent', numberValue(String(val), 0, 100, 20))} />
-                  <em>{effect.little_reverb.wet_percent.toFixed(0)}%</em>
+                  <DawSlider ariaLabel={t('reverb dry wet')} min={0} max={100} step={1} defaultValue={20} value={effect.studio_reverb.wet_percent} onChange={val => patchReverb(effect, 'wet_percent', numberValue(String(val), 0, 100, 20))} />
+                  <em>{effect.studio_reverb.wet_percent.toFixed(0)}%</em>
                 </label>
               </div>
             )}
-            {!collapsedFx[effect.id] && effect.type === 'little_deesser' && effect.little_deesser && (
+            {!collapsedFx[effect.id] && effect.type === 'vocal_deesser' && effect.vocal_deesser && (
               <div className="fx-band deesser-band">
                 <span className="fx-band-name">{t('Sibilance')}</span>
                 <CompressorMonitor
@@ -1448,13 +1448,13 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
                 />
                 <label className="fx-gain-row">
                   <span>{t('Freq')}</span>
-                  <DawSlider ariaLabel={t('deesser frequency')} min={2000} max={12000} step={10} defaultValue={6000} value={effect.little_deesser.frequency_hz} onChange={val => patchDeEsser(effect, 'frequency_hz', numberValue(String(val), 2000, 12000, 6000))} />
-                  <em>{(effect.little_deesser.frequency_hz / 1000).toFixed(1)}k</em>
+                  <DawSlider ariaLabel={t('deesser frequency')} min={2000} max={12000} step={10} defaultValue={6000} value={effect.vocal_deesser.frequency_hz} onChange={val => patchDeEsser(effect, 'frequency_hz', numberValue(String(val), 2000, 12000, 6000))} />
+                  <em>{(effect.vocal_deesser.frequency_hz / 1000).toFixed(1)}k</em>
                 </label>
-                <button className={effect.little_deesser.listen ? 'fx-mini active deesser-listen' : 'fx-mini deesser-listen'} title={t('Listen — solo the sibilance after the crossover')} onClick={() => patchDeEsser(effect, 'listen', !effect.little_deesser!.listen)}>{t('Listen')}</button>
+                <button className={effect.vocal_deesser.listen ? 'fx-mini active deesser-listen' : 'fx-mini deesser-listen'} title={t('Listen — solo the sibilance after the crossover')} onClick={() => patchDeEsser(effect, 'listen', !effect.vocal_deesser!.listen)}>{t('Listen')}</button>
               </div>
             )}
-            {!collapsedFx[effect.id] && effect.type === 'little_limiter' && effect.little_limiter && (
+            {!collapsedFx[effect.id] && effect.type === 'master_limiter' && effect.master_limiter && (
               <div className="fx-band limiter-band">
                 <span className="fx-band-name">{t('Peak ceiling')}</span>
                 <LimiterMonitor effect={effect} getMeter={props.getLimiterMeter} />
@@ -1471,10 +1471,10 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
                       min={min}
                       max={max}
                       step={step}
-                      value={effect.little_limiter![key]}
-                      onChange={val => patchLimiter(effect, key, numberValue(String(val), min, max, effect.little_limiter![key]))}
+                      value={effect.master_limiter![key]}
+                      onChange={val => patchLimiter(effect, key, numberValue(String(val), min, max, effect.master_limiter![key]))}
                     />
-                    <em>{effect.little_limiter![key].toFixed(key === 'release_ms' ? 0 : 1)}{unit}</em>
+                    <em>{effect.master_limiter![key].toFixed(key === 'release_ms' ? 0 : 1)}{unit}</em>
                   </label>
                 ))}
               </div>

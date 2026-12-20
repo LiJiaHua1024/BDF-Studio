@@ -258,7 +258,7 @@ def test_onboarding_guide_preview_and_click_outside_e2e(tmp_path: Path):
             diag = httpx.get(f"{base}/api/system/diagnostics").json()
             soulx_ready = any(m["id"] == "soulx_singer" and m["status"] == "ready" for m in diag["models"])
             if not soulx_ready:
-                page.wait_for_selector(".oa-setup-nudge", timeout=5000)
+                page.wait_for_selector(".bdf-setup-nudge", timeout=5000)
 
             # Click-outside closes Voice Library popover cleanly.
             page.locator(".voice-library-toggle").first.click()
@@ -278,7 +278,7 @@ def test_onboarding_guide_preview_and_click_outside_e2e(tmp_path: Path):
             # Press Play and confirm unrendered vocal guide preview triggers instead of silent noop.
             page.locator("button.play-button").first.click()
             page.wait_for_timeout(350)
-            preview_count = page.evaluate("window.__openaceVocalGuidePreviewCount || 0")
+            preview_count = page.evaluate("window.__bdfStudioVocalGuidePreviewCount || 0")
             assert preview_count > 0, f"expected live vocal guide preview oscillators, got {preview_count}"
 
             # Stop playback cleanly.
@@ -290,7 +290,7 @@ def test_onboarding_guide_preview_and_click_outside_e2e(tmp_path: Path):
                 page.locator(".studio-drawer-toggle").click()
                 page.wait_for_selector(".render-button", timeout=5000)
                 page.locator(".render-button").click()
-                page.wait_for_selector(".oa-render-alert", timeout=4000)
+                page.wait_for_selector(".bdf-render-alert", timeout=4000)
                 assert page.locator("#inspector-system").count() == 1
 
             assert not errors, json.dumps(errors)

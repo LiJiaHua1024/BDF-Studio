@@ -2,7 +2,7 @@
 
 The renderer uses the system FluidSynth shared library through ctypes so the Python
 package remains optional and portable. When the library or a General MIDI SF2 is
-unavailable, callers can fall back to OpenACE's documented deterministic preview
+unavailable, callers can fall back to BDF Studio's documented deterministic preview
 synthesis instead of failing CPU-only authoring or CI.
 """
 from __future__ import annotations
@@ -93,10 +93,8 @@ def _soundfont_candidates() -> list[Path]:
         program_data = os.environ.get("PROGRAMDATA", "").strip()
         if local_app_data:
             search_roots.append(Path(local_app_data) / "BDFStudio" / "soundfonts")
-            search_roots.append(Path(local_app_data) / "OpenACE" / "soundfonts")
         if program_data:
             search_roots.append(Path(program_data) / "BDFStudio" / "soundfonts")
-            search_roots.append(Path(program_data) / "OpenACE" / "soundfonts")
     for root in search_roots:
         for preferred in ("GeneralUser_GS.sf2", "FluidR3_GM.sf2"):
             candidates.append(root / preferred)

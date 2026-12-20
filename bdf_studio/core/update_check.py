@@ -114,10 +114,9 @@ class GitHubUpdateChecker:
                 parsed_url.scheme == "https"
                 and parsed_url.netloc.lower() == "github.com"
                 and (
-                    parsed_url.path in {"/LiJiaHua1024/BDF-Studio/releases", "/LiJiaHua1024/OpenACE/releases"}
+                    parsed_url.path == "/LiJiaHua1024/BDF-Studio/releases"
                     or parsed_url.path.startswith("/LiJiaHua1024/BDF-Studio/releases/")
-                    or parsed_url.path.startswith("/LiJiaHua1024/OpenACE/releases/")
-                )
+                                    )
             ):
                 html_url = GITHUB_RELEASES_PAGE
             latest_text = ".".join(str(part) for part in latest_version)

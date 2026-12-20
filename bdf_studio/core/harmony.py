@@ -1,6 +1,6 @@
 """Deterministic editable vocal harmony generation.
 
-This is an OpenACE writing aid, not a reproduction of undocumented proprietary ACE
+This is an BDF Studio writing aid, not a reproduction of undocumented proprietary ACE
 smart-harmony logic. It uses chord-scale context when a chord track event is active
 and an explicit scale fallback otherwise, then writes ordinary editable vocal notes.
 """

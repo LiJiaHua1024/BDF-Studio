@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""One-command real-GPU acceptance check for OpenACE.
+"""One-command real-GPU acceptance check for BDF Studio.
 
-This script never uses OPENACE_CI_SYNTH_FIXTURE. It verifies CUDA, pulls the public
+This script never uses BDF_STUDIO_CI_SYNTH_FIXTURE. It verifies CUDA, pulls the public
 open-source SoulX-Singer and ACE-Step 1.5 sources/weights, renders a short real SVS
-example, uses that vocal in OpenACE's production ACE-Step Vocal2BGM/`complete`
+example, uses that vocal in BDF Studio's production ACE-Step Vocal2BGM/`complete`
 adapter, validates loudness/true peak, and writes an inspection report under
 artifacts/local_gpu/.
 """
@@ -94,7 +94,6 @@ def main() -> int:
     args = parser.parse_args()
 
     os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
-    os.environ.pop("OPENACE_CI_SYNTH_FIXTURE", None)
     report = {"started_at": time.time(), "steps": []}
     artifacts = ROOT / "artifacts" / "local_gpu"
     artifacts.mkdir(parents=True, exist_ok=True)
@@ -227,14 +226,14 @@ def main() -> int:
     reference_copy = artifacts / "soulx_reference.mp3"
     shutil.copyfile(demo, reference_copy)
 
-    # Exercise OpenACE's production adapter rather than only upstream's bundled example.
+    # Exercise BDF Studio's production adapter rather than only upstream's bundled example.
     # This validates note/phoneme/F0 metadata construction, reference preprocessing,
     # melody-control CLI construction, persistent preprocessing cache integration, VRAM
     # scheduling, and output placement exactly as workstation renders use them.
     from bdf_studio.core.models import Note, Project, Track
     from bdf_studio.engines.soulx import SoulXSingerEngine
 
-    project = Project(title="OpenACE local GPU acceptance", bpm=120)
+    project = Project(title="BDF Studio local GPU acceptance", bpm=120)
     track = Track(name="GPU acceptance vocal", language="zh")
     track.reference_voice_path = str(reference_copy)
     for index, (pitch, lyric) in enumerate([(60, "你"), (62, "好"), (64, "世"), (65, "界"), (67, "唱"), (65, "一"), (62, "首"), (60, "歌")]):
@@ -259,7 +258,7 @@ def main() -> int:
     finally:
         svs_memory = svs_telemetry.stop()
     if not vocal_out.exists() or vocal_out.stat().st_size == 0:
-        raise RuntimeError("OpenACE SoulX adapter did not produce a nonempty vocal wav")
+        raise RuntimeError("BDF Studio SoulX adapter did not produce a nonempty vocal wav")
     from bdf_studio.core.diagnostics import vocal_alignment_measurements
 
     alignment = vocal_alignment_measurements(vocal_out, project, track.sorted_notes())
@@ -293,7 +292,7 @@ def main() -> int:
     finally:
         svc_memory = svc_telemetry.stop()
     if not svc_out.exists() or svc_out.stat().st_size == 0:
-        raise RuntimeError("OpenACE SoulX SVC adapter did not produce a nonempty converted wav")
+        raise RuntimeError("BDF Studio SoulX SVC adapter did not produce a nonempty converted wav")
     report["steps"].append({
         "soulx_svc_real_render": str(svc_out),
         "adapter": "SoulXSingerEngine.convert_voice",
@@ -330,7 +329,7 @@ def main() -> int:
     finally:
         ace_memory = ace_telemetry.stop()
     if not bgm_out.exists() or bgm_out.stat().st_size == 0:
-        raise RuntimeError("OpenACE ACE-Step adapter did not produce a nonempty accompaniment wav")
+        raise RuntimeError("BDF Studio ACE-Step adapter did not produce a nonempty accompaniment wav")
     report["steps"].append({
         "acestep_real_render": str(bgm_out),
         "adapter": "ACEStepEngine.vocal_to_bgm",
@@ -362,7 +361,7 @@ def main() -> int:
     finally:
         layer_memory = layer_telemetry.stop()
     if not layer_out.exists() or layer_out.stat().st_size == 0:
-        raise RuntimeError("OpenACE ACE-Step instrument-layer adapter did not produce a nonempty wav")
+        raise RuntimeError("BDF Studio ACE-Step instrument-layer adapter did not produce a nonempty wav")
     report["steps"].append({
         "acestep_instrument_layer_real_render": str(layer_out),
         "adapter": "ACEStepEngine.instrument_layer",
@@ -392,7 +391,7 @@ def main() -> int:
     finally:
         extract_memory = extract_telemetry.stop()
     if not extract_out.exists() or extract_out.stat().st_size == 0:
-        raise RuntimeError("OpenACE ACE-Step extract adapter did not produce a nonempty wav")
+        raise RuntimeError("BDF Studio ACE-Step extract adapter did not produce a nonempty wav")
     report["steps"].append({
         "acestep_extract_real_render": str(extract_out),
         "adapter": "ACEStepEngine.extract_stem",
@@ -423,7 +422,7 @@ def main() -> int:
     finally:
         cover_memory = cover_telemetry.stop()
     if not cover_out.exists() or cover_out.stat().st_size == 0:
-        raise RuntimeError("OpenACE ACE-Step cover adapter did not produce a nonempty wav")
+        raise RuntimeError("BDF Studio ACE-Step cover adapter did not produce a nonempty wav")
     report["steps"].append({
         "acestep_cover_real_render": str(cover_out),
         "adapter": "ACEStepEngine.cover_generate",
@@ -461,7 +460,7 @@ def main() -> int:
     finally:
         repaint_memory = repaint_telemetry.stop()
     if not repaint_out.exists() or repaint_out.stat().st_size == 0:
-        raise RuntimeError("OpenACE ACE-Step repaint adapter did not produce a nonempty wav")
+        raise RuntimeError("BDF Studio ACE-Step repaint adapter did not produce a nonempty wav")
     report["steps"].append({
         "acestep_repaint_real_render": str(repaint_out),
         "adapter": "ACEStepEngine.repaint",
@@ -472,7 +471,7 @@ def main() -> int:
 
     # Exercise standalone production text2music as well. Vocal2BGM/repaint prove
     # source-conditioned tasks, but this catches regressions in the no-source task
-    # configuration used by OpenACE's Generate instrumental workflow.
+    # configuration used by BDF Studio's Generate instrumental workflow.
     text2music_progress_events = []
 
     def text2music_progress(fraction, message):
@@ -492,7 +491,7 @@ def main() -> int:
     finally:
         text2music_memory = text2music_telemetry.stop()
     if not text2music_out.exists() or text2music_out.stat().st_size == 0:
-        raise RuntimeError("OpenACE ACE-Step text2music adapter did not produce a nonempty wav")
+        raise RuntimeError("BDF Studio ACE-Step text2music adapter did not produce a nonempty wav")
     report["steps"].append({
         "acestep_text2music_real_render": str(text2music_out),
         "adapter": "ACEStepEngine.text_to_music",

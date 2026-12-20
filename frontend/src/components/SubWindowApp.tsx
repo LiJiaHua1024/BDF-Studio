@@ -420,7 +420,7 @@ export default function SubWindowApp(props: Props) {
     const isCurrentLoad = () => generation === projectLoadGenerationRef.current
     const list = await api.listProjects()
     if (!isCurrentLoad()) return
-    const remembered = window.localStorage.getItem('openace_current_project_id')
+    const remembered = window.localStorage.getItem('bdf_studio_current_project_id')
     const openableProjects = list.filter(item => !item.corrupt && item.openable !== false)
     const rememberedValid = remembered && openableProjects.some(item => item.id === remembered) ? remembered : null
     const preferredValid = preferredId && openableProjects.some(item => item.id === preferredId) ? preferredId : null
@@ -1039,9 +1039,9 @@ export default function SubWindowApp(props: Props) {
   }
 
   return (
-    <div className={`oa-subwindow-shell oa-subwindow-${props.kind} ${framelessDesktopChrome ? 'is-frameless-desktop' : ''}`.trim()}>
+    <div className={`bdf-subwindow-shell bdf-subwindow-${props.kind} ${framelessDesktopChrome ? 'is-frameless-desktop' : ''}`.trim()}>
       {framelessDesktopChrome && (
-        <div className="oa-desktop-subwindow-chrome">
+        <div className="bdf-desktop-subwindow-chrome">
           <DesktopWindowBrand title={t(WINDOW_TITLE_KEYS[props.kind])} compact />
           <DesktopWindowControls />
         </div>
@@ -1105,9 +1105,9 @@ export default function SubWindowApp(props: Props) {
       )}
 
       {props.kind === 'setup' && (
-        <div className="oa-subwindow-scroll">
+        <div className="bdf-subwindow-scroll">
           {!framelessDesktopChrome && (
-            <div className="oa-subwindow-topbar">
+            <div className="bdf-subwindow-topbar">
               <strong>{t(WINDOW_TITLE_KEYS.setup)}</strong>
               <button type="button" className="studio-drawer-close" aria-label={t('Close')} onClick={closeCurrentWindow}>
                 <X size={14} aria-hidden="true" />
@@ -1125,9 +1125,9 @@ export default function SubWindowApp(props: Props) {
       )}
 
       {props.kind === 'jobs' && (
-        <div className="oa-subwindow-scroll">
+        <div className="bdf-subwindow-scroll">
           {!framelessDesktopChrome && (
-            <div className="oa-subwindow-topbar">
+            <div className="bdf-subwindow-topbar">
               <strong>{t(WINDOW_TITLE_KEYS.jobs)}</strong>
               <button type="button" className="studio-drawer-close" aria-label={t('Close')} onClick={closeCurrentWindow}>
                 <X size={14} aria-hidden="true" />
@@ -1173,7 +1173,7 @@ export default function SubWindowApp(props: Props) {
       )}
 
       {props.kind === 'mixer' && project && (
-        <div className="oa-subwindow-mixer-wrap">
+        <div className="bdf-subwindow-mixer-wrap">
           <MixerPanel
             isSubWindow
             project={project}
@@ -1217,9 +1217,9 @@ export default function SubWindowApp(props: Props) {
             hideCloseButton={framelessDesktopChrome}
           />
         ) : (
-          <div className="oa-subwindow-empty">
+          <div className="bdf-subwindow-empty">
             {!framelessDesktopChrome && (
-              <div className="oa-subwindow-topbar">
+              <div className="bdf-subwindow-topbar">
                 <strong>{t(WINDOW_TITLE_KEYS.video)}</strong>
                 <button type="button" className="studio-drawer-close" aria-label={t('Close')} onClick={closeCurrentWindow}>
                   <X size={14} aria-hidden="true" />
@@ -1234,7 +1234,7 @@ export default function SubWindowApp(props: Props) {
       )}
 
       {(props.kind === 'mixer' || props.kind === 'video') && !project && (
-        <div className="oa-subwindow-empty">
+        <div className="bdf-subwindow-empty">
           <div className="empty-state">{t('Loading BDF Studio…')}</div>
         </div>
       )}

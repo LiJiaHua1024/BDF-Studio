@@ -238,7 +238,7 @@ def test_round14_vocal_clip_drag_moves_breaths_and_cross_lane_scroll_e2e(tmp_pat
                 page = ctx.new_page()
                 page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
                 page.add_init_script(
-                    f"localStorage.setItem('openace.locale', 'en'); localStorage.setItem('openace_current_project_id', '{project.id}');"
+                    f"localStorage.setItem('bdf_studio.locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{project.id}');"
                 )
                 page.goto(f"{base}/?round14-qa=1", wait_until="networkidle")
                 page.wait_for_selector(".arrangement-view canvas", timeout=8000)

@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
-const outDir = mkdtempSync(join(tmpdir(), 'openace-onboarding-ux-'))
+const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-onboarding-ux-'))
 symlinkSync(new URL('../node_modules', import.meta.url).pathname, join(outDir, 'node_modules'))
 execFileSync(process.execPath, [
   new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
@@ -137,8 +137,8 @@ test('classifyRenderFailure distinguishes missing engines, ffmpeg, and generic e
 
 test('shouldDismissOnTarget respects container boundaries and DawSelect/modal portals', () => {
   const insideNode = { closest: () => null }
-  const portalOption = { closest: selector => (selector === '.oa-select-menu' ? {} : null) }
-  const modalNode = { closest: selector => (selector === '.oa-modal' ? {} : null) }
+  const portalOption = { closest: selector => (selector === '.bdf-select-menu' ? {} : null) }
+  const modalNode = { closest: selector => (selector === '.bdf-modal' ? {} : null) }
   const outsideCanvas = { closest: () => null }
 
   const container = {

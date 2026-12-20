@@ -29,7 +29,7 @@ def make_project(tmp_path):
     render = write_wav(tmp_path / "render.wav", 660.0)
     reference = write_wav(tmp_path / "reference.wav", 330.0)
     video = tmp_path / "video.mp4"
-    video.write_bytes(b"openace-test-video")
+    video.write_bytes(b"bdf_studio-test-video")
     project = Project(title="Template Source")
     track = Track(name="Audio", type=TrackType.AUDIO, reference_voice_path=str(reference), render_path=str(render))
     track.unison_voices.append(UnisonVoice(reference_voice_path=str(reference)))
@@ -140,9 +140,9 @@ def test_template_api_cli_and_mcp(tmp_path, monkeypatch):
     (tmp_path / "api-template-exports").mkdir()
     download = client.get(f"/api/templates/{metadata['id']}/export")
     assert download.status_code == 200, download.text
-    assert "openace-template.zip" in download.headers.get("content-disposition", "")
+    assert "bdf-template.zip" in download.headers.get("content-disposition", "")
     package_bytes = download.content
-    upload = client.post("/api/templates/import", files={"file": ("browser.openace-template.zip", package_bytes, "application/zip")})
+    upload = client.post("/api/templates/import", files={"file": ("browser.bdf-template.zip", package_bytes, "application/zip")})
     assert upload.status_code == 200, upload.text
     assert upload.json()["imported_from_package"] is True
     wrong_name = client.post("/api/templates/import", files={"file": ("browser.zip", package_bytes, "application/zip")})
@@ -165,7 +165,7 @@ def test_template_api_cli_and_mcp(tmp_path, monkeypatch):
     assert instantiated.returncode == 0, instantiated.stderr
     cli_instance = json.loads(instantiated.stdout)
     assert cli_instance["title"] == "CLI Instance"
-    package_target = tmp_path / "cli-package.openace-template.zip"
+    package_target = tmp_path / "cli-package.bdf-template.zip"
     exported = subprocess.run([sys.executable, "-m", "bdf_studio.cli", "export-template", cli_metadata["id"], str(package_target)], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert exported.returncode == 0, exported.stderr
     assert json.loads(exported.stdout)["file_name"] == package_target.name
@@ -214,7 +214,7 @@ async def test_template_mcp_tool(tmp_path):
             assert instance["id"] != project["id"]
             listed = await session.call_tool("list_project_templates", {"query": "mcp"})
             assert json.loads(listed.content[0].text)[0]["id"] == metadata["id"]
-            package_path = tmp_path / "mcp.openace-template.zip"
+            package_path = tmp_path / "mcp.bdf-template.zip"
             exported = await session.call_tool("export_project_template", {"template_id": metadata["id"], "target_path": str(package_path)})
             assert json.loads(exported.content[0].text)["file_name"] == package_path.name
             imported = await session.call_tool("import_project_template", {"package_path": str(package_path)})
@@ -265,7 +265,7 @@ def test_template_package_roundtrip_is_portable_and_voice_manifest_safe(tmp_path
     assert "reference_voice_path" not in voices[0]
     assert {use["role"] for use in voices[0]["uses"]} == {"track", "unison"}
 
-    stored_text = (tmp_path / "roundtrip-templates" / metadata["id"] / "project.openace.json").read_text(encoding="utf-8")
+    stored_text = (tmp_path / "roundtrip-templates" / metadata["id"] / "project.bdfproj").read_text(encoding="utf-8")
     assert TEMPLATE_ASSET_URI_PREFIX in stored_text
     assert str(source) not in stored_text
     assert str(reference) not in stored_text
@@ -275,14 +275,14 @@ def test_template_package_roundtrip_is_portable_and_voice_manifest_safe(tmp_path
     assert stored_payload["metadata"]["job_provenance"]["existing_unrelated_path"] == ""
     assert stored_payload["metadata"]["job_provenance"]["missing_unrelated_path"] == ""
 
-    package = tmp_path / "portable.openace-template.zip"
+    package = tmp_path / "portable.bdf-template.zip"
     result = library.export_template(metadata["id"], package)
     assert result["file_name"] == package.name
     assert result["bytes"] == package.stat().st_size
     with zipfile.ZipFile(package) as archive:
         names = set(archive.namelist())
-        assert {"openace-template.json", "template.json", "project.openace.json"}.issubset(names)
-        exported_project = archive.read("project.openace.json").decode("utf-8")
+        assert {"bdf-template.json", "template.json", "project.bdfproj"}.issubset(names)
+        exported_project = archive.read("project.bdfproj").decode("utf-8")
         exported_metadata = archive.read("template.json").decode("utf-8")
     assert str(tmp_path) not in exported_project
     assert str(tmp_path) not in exported_metadata
@@ -304,7 +304,7 @@ def test_template_package_roundtrip_is_portable_and_voice_manifest_safe(tmp_path
     assert Path(instance.tracks[0].clips[0].path).is_file()
     assert instance.tracks[0].clips[0].warp_source["path"] == instance.tracks[0].clips[0].path
 
-    with pytest.raises(ValueError, match=r"\.openace-template\.zip"):
+    with pytest.raises(ValueError, match=r"\.bdf-template\.zip"):
         library.export_template(metadata["id"], tmp_path / "wrong.zip")
 
 
@@ -320,7 +320,7 @@ def test_legacy_v1_template_instantiates_and_exports_as_portable_package(tmp_pat
     library = LocalTemplateLibrary(tmp_path / "legacy-templates", tmp_path / "legacy-instances")
     metadata = library.save_template(project, "Legacy Converted")
     template_dir = tmp_path / "legacy-templates" / metadata["id"]
-    project_path = template_dir / "project.openace.json"
+    project_path = template_dir / "project.bdfproj"
     payload = json.loads(project_path.read_text(encoding="utf-8"))
     assets = metadata["assets"]
 
@@ -346,7 +346,7 @@ def test_legacy_v1_template_instantiates_and_exports_as_portable_package(tmp_pat
     assert Path(instance.tracks[0].clips[0].path).is_file()
     source.unlink()
 
-    package = tmp_path / "legacy.openace-template.zip"
+    package = tmp_path / "legacy.bdf-template.zip"
     library.export_template(metadata["id"], package)
     imported_library = LocalTemplateLibrary(tmp_path / "legacy-imported-templates", tmp_path / "legacy-imported-instances")
     imported = imported_library.import_template(package)
@@ -370,18 +370,18 @@ def test_template_package_rejects_malicious_or_corrupt_members_without_partial_i
     project, _source, _reference = make_project(tmp_path / "security")
     library = LocalTemplateLibrary(tmp_path / "security-templates", tmp_path / "security-instances")
     metadata = library.save_template(project, "Package Security")
-    valid = tmp_path / "valid.openace-template.zip"
+    valid = tmp_path / "valid.bdf-template.zip"
     library.export_template(metadata["id"], valid)
     import_root = tmp_path / "import-security-templates"
 
-    traversal = tmp_path / "traversal.openace-template.zip"
+    traversal = tmp_path / "traversal.bdf-template.zip"
     with zipfile.ZipFile(traversal, "w") as archive:
         archive.writestr("../evil", "bad")
     importer = LocalTemplateLibrary(import_root, tmp_path / "import-security-instances")
     with pytest.raises(ValueError, match="unsafe|unexpected"):
         importer.import_template(traversal)
 
-    symlink = tmp_path / "symlink.openace-template.zip"
+    symlink = tmp_path / "symlink.bdf-template.zip"
     with zipfile.ZipFile(symlink, "w") as archive:
         info = zipfile.ZipInfo("assets/evil.wav")
         info.external_attr = 0o120777 << 16
@@ -389,14 +389,14 @@ def test_template_package_rejects_malicious_or_corrupt_members_without_partial_i
     with pytest.raises(ValueError, match="member type|unexpected"):
         importer.import_template(symlink)
 
-    duplicate = tmp_path / "duplicate.openace-template.zip"
+    duplicate = tmp_path / "duplicate.bdf-template.zip"
     with zipfile.ZipFile(duplicate, "w") as archive:
         archive.writestr("template.json", b"{}")
         archive.writestr("template.json", b"{}")
     with pytest.raises(ValueError, match="duplicate"):
         importer.import_template(duplicate)
 
-    corrupt = tmp_path / "corrupt.openace-template.zip"
+    corrupt = tmp_path / "corrupt.bdf-template.zip"
     first_asset = metadata["assets"][0]["asset"]
     _rewrite_package_member(valid, corrupt, f"assets/{first_asset}", b"corrupted")
     with pytest.raises(ValueError, match="integrity"):
@@ -404,17 +404,17 @@ def test_template_package_rejects_malicious_or_corrupt_members_without_partial_i
 
     with zipfile.ZipFile(valid) as archive:
         valid_metadata = json.loads(archive.read("template.json").decode("utf-8"))
-        valid_manifest = json.loads(archive.read("openace-template.json").decode("utf-8"))
+        valid_manifest = json.loads(archive.read("bdf-template.json").decode("utf-8"))
     bad_voice_metadata = dict(valid_metadata)
     bad_voice_metadata["voice_references"] = [dict(valid_metadata["voice_references"][0], license_label="x" * 241)]
-    bad_voice = tmp_path / "bad-voice.openace-template.zip"
+    bad_voice = tmp_path / "bad-voice.bdf-template.zip"
     _rewrite_package_member(valid, bad_voice, "template.json", json.dumps(bad_voice_metadata).encode("utf-8"))
     with pytest.raises(ValueError, match="voice license"):
         importer.import_template(bad_voice)
 
     bad_identity_manifest = dict(valid_manifest, name="Wrong Identity")
-    bad_identity = tmp_path / "bad-identity.openace-template.zip"
-    _rewrite_package_member(valid, bad_identity, "openace-template.json", json.dumps(bad_identity_manifest).encode("utf-8"))
+    bad_identity = tmp_path / "bad-identity.bdf-template.zip"
+    _rewrite_package_member(valid, bad_identity, "bdf-template.json", json.dumps(bad_identity_manifest).encode("utf-8"))
     with pytest.raises(ValueError, match="manifest identity"):
         importer.import_template(bad_identity)
 
@@ -441,7 +441,7 @@ def test_builtin_project_template_api_catalog_and_creation(tmp_path, monkeypatch
     items = catalog.json()
     assert len(items) == 4
     assert {item["id"] for item in items} == {"pop-ballad-4x4", "guofeng-pentatonic", "electronic-four-floor", "satb-a-cappella"}
-    assert all(item["license_label"] and item["provenance"] == "openace-builtin-original" for item in items)
+    assert all(item["license_label"] and item["provenance"] == "bdf-builtin-original" for item in items)
     assert all(item["name_zh"] and item["description_zh"] for item in items)
 
     for item in items:

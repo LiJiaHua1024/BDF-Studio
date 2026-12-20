@@ -2,7 +2,7 @@
 
 ACE documents that dragging a selection over part of clips lets users copy/clone,
 delete, split, deactivate, and move that covered part, but it does not document
-edge inclusivity or fade ownership. OpenACE uses explicit half-open tick ranges
+edge inclusivity or fade ownership. BDF Studio uses explicit half-open tick ranges
 [start, end), clips note/audio content at range boundaries, and gives newly cut
 interior boundaries no artificial fade.
 """
@@ -197,7 +197,7 @@ def _vocal_track(project: Project, track_id: str):
 def _vocal_clip_group_plan_for_clips(clips: list[VocalClip], notes: list[Note], operation: str) -> tuple[str, int | str, int | None]:
     """Plan durable clip membership for one atomically placed note group.
 
-    OpenACE explicitly bounds undocumented partial-clip semantics: a pasted/moved
+    BDF Studio explicitly bounds undocumented partial-clip semantics: a pasted/moved
     group either fits completely inside one existing durable clip, or it must clear
     every clip boundary so a new exact clip shell can own it. Boundary-crossing
     placements are rejected instead of silently overlapping durable clip shells.
@@ -254,7 +254,7 @@ def _apply_vocal_clip_group_plan(track, notes: list[Note], plan: tuple[str, int 
 def _split_vocal_clip_objects_at_range(track, start: int, end: int) -> list[VocalClip]:
     """Split durable vocal clip shells at one half-open arrangement range.
 
-    Vocal clips store no hidden local note data in OpenACE, so this is an explicit
+    Vocal clips store no hidden local note data in BDF Studio, so this is an explicit
     shell-only split; lyric-bearing note content is split separately with the real
     phoneme continuation rules. The chronologically first piece preserves the source
     clip identity, matching MIDI clip range editing, and clip-owned Vocal Control
@@ -616,7 +616,7 @@ def move_vocal_note_ranges_vertical(project: Project, track_ids: list[str], star
 
     Vocal lanes are indexed among vocal tracks only, matching whole-clip lane dragging.
     Durable clip shells covered by the range are split at the same boundaries as their
-    notes, then the covered shell pieces move with the notes. OpenACE explicitly uses
+    notes, then the covered shell pieces move with the notes. BDF Studio explicitly uses
     shell-only splitting here because vocal clips do not store hidden local note data.
     """
     start, end = _validate_range(start_ticks, end_ticks)
@@ -766,7 +766,7 @@ def copy_vocal_clip(project: Project, track_id: str, clip_id: str) -> dict:
     The payload intentionally includes audible Vocal Control from both clip-owned
     storage and legacy/orphan track storage inside the shell; paste re-homes those
     performance points into the new clip. Volume/Pan are track mix automation and
-    are not copied. Breath events are still track-level in OpenACE, so starts inside
+    are not copied. Breath events are still track-level in BDF Studio, so starts inside
     the shell are copied explicitly as zero-based payload items.
     """
     track = _vocal_track(project, track_id)
@@ -830,7 +830,7 @@ def paste_vocal_clip(project: Project, track_id: str, payload: dict, start_ticks
     The pasted shell receives a fresh ID, notes/breaths receive fresh IDs, and
     performance automation becomes clip-owned at absolute arrangement ticks. Any
     overlap with an existing durable shell or note on the target vocal track is
-    rejected before mutation because OpenACE does not define hidden overlap winners.
+    rejected before mutation because BDF Studio does not define hidden overlap winners.
     """
     _vocal_track(project, track_id)
     working = project.model_copy(deep=True)
@@ -944,7 +944,7 @@ def delete_vocal_clip(project: Project, track_id: str, clip_id: str) -> dict:
     breaths_before = len(track.breaths)
     track.notes = [note for note in track.notes if note.clip_id != clip_id]
     track.vocal_clips = [item for item in track.vocal_clips or [] if item.id != clip_id]
-    # Breaths are still track-level in OpenACE. Because deactivate uses shell-start
+    # Breaths are still track-level in BDF Studio. Because deactivate uses shell-start
     # gating, deletion uses the same explicit boundary rather than leaving audible
     # disembodied breath events behind.
     track.breaths = [breath for breath in track.breaths if not (clip_start <= int(breath.start_ticks) < clip_end)]
@@ -1034,7 +1034,7 @@ def _filter_vocal_clip_automation_to_shell(clip: VocalClip) -> None:
 def resize_vocal_clip(project: Project, track_id: str, clip_id: str, start_ticks: int, end_ticks: int) -> dict:
     """Resize one durable vocal clip with explicit destructive edge trimming.
 
-    ACE does not document hidden-note trim semantics and OpenACE vocal clips do not
+    ACE does not document hidden-note trim semantics and BDF Studio vocal clips do not
     store hidden local note data. Shrinking into member notes therefore cuts/removes
     the covered edge truthfully with the shared note splitter; expansion only changes
     shell bounds and is rejected when it would overlap another durable shell.
@@ -1091,7 +1091,7 @@ def split_vocal_clip_at(project: Project, track_id: str, clip_id: str, split_tic
     """Split one durable vocal clip and its note content at one absolute tick.
 
     This is shell-only clip splitting plus the real lyric/phoneme note splitter;
-    OpenACE does not invent hidden-note trim state that ACE leaves undocumented.
+    BDF Studio does not invent hidden-note trim state that ACE leaves undocumented.
     """
     track = _vocal_track(project, track_id)
     clip = next((item for item in track.vocal_clips or [] if item.id == clip_id), None)
@@ -1383,7 +1383,7 @@ def move_arrangement_time_range(project: Project, media_track_ids: list[str], vo
 
     The whole edit is performed on a deep project copy and copied back only after
     validation succeeds, so a vocal collision cannot leave audio/MIDI clips moved.
-    OpenACE uses one group-wide zero clamp across every selected lane because ACE
+    BDF Studio uses one group-wide zero clamp across every selected lane because ACE
     does not document proprietary mixed-selection clamp internals.
     """
     if int(track_delta):
@@ -1737,7 +1737,7 @@ def paste_arrangement_time_range(
     """Atomically paste one copied arrangement part across media and vocal lanes.
 
     Item positions are relative to the copied range/clipboard origin. The earliest copied
-    item lands at the cursor and later items preserve their relative offsets. Media overlap is allowed because OpenACE supports
+    item lands at the cursor and later items preserve their relative offsets. Media overlap is allowed because BDF Studio supports
     real crossfades; vocal overlap remains invalid and is rejected. All lanes mutate on
     a deep project copy first, so a vocal collision or invalid payload cannot leave
     only audio/MIDI clips pasted.

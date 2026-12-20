@@ -97,7 +97,7 @@ def _fit_length(data: np.ndarray, expected_len: int) -> np.ndarray:
 def _rubberband(segment: np.ndarray, sample_rate: int, *, tempo: float = 1.0, pitch: float = 1.0, transients: str = "crisp") -> np.ndarray:
     """Process audio with ffmpeg's Rubber Band filter while preserving formants for pitch shifts."""
     expected_len = max(1, int(round(len(segment) / tempo)))
-    with tempfile.TemporaryDirectory(prefix="openace-rubberband-") as raw:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-rubberband-") as raw:
         tmp = Path(raw)
         source = tmp / "input.wav"
         output = tmp / "output.wav"
@@ -194,7 +194,7 @@ def _natural_warp_end_target(markers: list[WarpMarker], input_seconds: float) ->
 def _warp_end_is_implicit(markers: list[WarpMarker], input_seconds: float, *, include_initial_scaffold: bool = False) -> bool:
     """Whether the stored end scaffold still represents ACE's translating tail.
 
-    OpenACE persists an end scaffold for crop/boundary editing, but ACE's documented
+    BDF Studio persists an end scaffold for crop/boundary editing, but ACE's documented
     behavior is that audio after the last user marker moves with it without
     stretching. While the scaffold equals that natural translation it is implicit:
     interior edits move it. Once the user drags the end away from the natural value
@@ -1220,7 +1220,7 @@ def vocal_midi_track_from_clip(project: Project, clip: AudioClip) -> tuple[Track
         transcribe_lyric_words,
     )
 
-    with tempfile.TemporaryDirectory(prefix="openace-vocal-midi-") as raw:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-vocal-midi-") as raw:
         excerpt = Path(raw) / "visible-vocal.wav"
         _write_pcm24(excerpt, segment, sample_rate)
         raw_notes = audio_to_midi_notes(excerpt, project)

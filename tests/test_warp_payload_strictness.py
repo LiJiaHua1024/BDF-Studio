@@ -29,7 +29,7 @@ def run_cli_raw(data, *args):
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(data)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
-    env["PATH"] = "/tmp/openace-ffmpeg-tool/static6:" + env.get("PATH", "")
+    env["PATH"] = "/tmp/bdf-studio-ffmpeg-tool/static6:" + env.get("PATH", "")
     return subprocess.run(
         [sys.executable, "-m", "bdf_studio.cli", *args],
         cwd=os.getcwd(),
@@ -117,7 +117,7 @@ async def test_mcp_warp_markers_reject_unknown_key_without_mutation(tmp_path):
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(data)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
-    env["PATH"] = "/tmp/openace-ffmpeg-tool/static6:" + env.get("PATH", "")
+    env["PATH"] = "/tmp/bdf-studio-ffmpeg-tool/static6:" + env.get("PATH", "")
     params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
