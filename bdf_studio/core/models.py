@@ -1599,12 +1599,12 @@ class Project(BaseModel):
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = self.dump_json() + "\n"
         temporary_name = None
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=path.name + ".", suffix=".tmp", delete=False) as handle:
-            temporary_name = handle.name
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
         try:
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=path.name + ".", suffix=".tmp", delete=False) as handle:
+                temporary_name = handle.name
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
             from bdf_studio.core.platform_utils import atomic_replace
 
             atomic_replace(Path(temporary_name), path)

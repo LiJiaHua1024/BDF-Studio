@@ -3,6 +3,7 @@ export const STUDIO_INSPECTOR_ZH_CN: Record<string, string> = {
   'Studio Inspector': '工作室检查器',
   'Close studio drawer': '关闭检查器抽屉',
   'Close (Esc)': '关闭 (Esc)',
+  'Dismiss error': '关闭错误提示',
   'Inspector sections': '检查器分页',
   'Voice': '音色',
   'Lyrics': '歌词',

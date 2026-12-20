@@ -2264,7 +2264,7 @@ export default function PianoRoll(props: Props) {
     if (!props.track || y >= laneTop()) return null
     for (let index = editorNotes.length - 1; index >= 0; index--) {
       const note = editorNotes[index]
-      if (!note.vibrato) continue
+      if (!note.vibrato || noteRect(note).w <= 34) continue
       const positions = vibratoHandlePositions(note)
       const tests: { mode: 'depth' | 'phase' | 'frequency' | 'attack' | 'release'; x: number; y: number }[] = [
         { mode: 'depth', ...positions.amplitude },

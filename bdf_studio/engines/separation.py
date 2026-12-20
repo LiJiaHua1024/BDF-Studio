@@ -99,7 +99,7 @@ class DemucsStemSeparator:
         if progress:
             progress(0.78, "collecting Demucs stems")
         if result.returncode != 0:
-            raise RuntimeError("Demucs separation failed:\n" + result.stdout[-3000:])
+            raise RuntimeError("Demucs separation failed:\n" + (result.stdout or "")[-3000:])
         stem_dir = output_dir / self.model / Path(source_audio).stem
         vocals = stem_dir / "vocals.wav"
         accompaniment = stem_dir / "no_vocals.wav"

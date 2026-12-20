@@ -1107,12 +1107,17 @@ class SoulXSingerEngine:
         audio = _clean_path(audio)
         work_dir = _clean_path(work_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
+        cache_path = _cached_artifact(audio, "f0", "Mandarin", self.repo, self.device, ".npy")
+        if _cache_hit(cache_path, _valid_f0_cache):
+            return cache_path
+        staged_audio = work_dir / f"f0_input{audio.suffix or '.wav'}"
+        shutil.copyfile(audio, staged_audio)
         cmd = [
             _clean_python_executable(),
             "-m",
             "preprocess.pipeline",
             "--audio_path",
-            str(audio),
+            str(staged_audio),
             "--save_dir",
             str(work_dir),
             "--language",
@@ -1124,9 +1129,6 @@ class SoulXSingerEngine:
             "--midi_transcribe",
             "False",
         ]
-        cache_path = _cached_artifact(audio, "f0", "Mandarin", self.repo, self.device, ".npy")
-        if _cache_hit(cache_path, _valid_f0_cache):
-            return cache_path
         env = utf8_subprocess_env()
         existing_pp = env.get("PYTHONPATH", "")
         env["PYTHONPATH"] = str(self.repo) + (os.pathsep + existing_pp if existing_pp else "")

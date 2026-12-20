@@ -141,8 +141,8 @@ def _import_note(
     raw_pitch = {} if raw_pitch is None else _mapping(raw_pitch, "note pitch")
     snap_first = bool(raw_pitch.get("snap_first", True))
     points = _pitch_curve(raw_pitch.get("data"))
-    start_ticks = part_position + _integer(raw.get("position", 0), "note position")
-    pitch = _integer(raw.get("tone", 60), "note tone")
+    start_ticks = max(0, part_position + _integer(raw.get("position", 0), "note position"))
+    pitch = max(0, min(127, _integer(raw.get("tone", 60), "note tone")))
     if snap_first and points:
         # Only drop the first point when it matches OpenUtau's generated
         # default snap anchor; preserve user-authored first pitch points.
@@ -245,7 +245,7 @@ def _import_curves(raw_curves, part_position: int) -> dict[str, list[EnvelopePoi
         xs = _array(curve.get("xs"), "curve xs")
         ys = _array(curve.get("ys"), "curve ys")
         for x, y in zip(xs, ys, strict=False):
-            ticks = part_position + _integer(x, "curve x")
+            ticks = max(0, part_position + _integer(x, "curve x"))
             val_y = _floating(y, "curve y")
             if abbr == "dyn":
                 dynamic.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + val_y / 120.0, 0.0, 1.0)))
@@ -326,12 +326,12 @@ def import_ustx(
         for item in tempos:
             item = _mapping(item, "tempo")
             ticks = max(0, _integer(item.get("position", 0), "tempo position"))
-            bpm = _floating(item.get("bpm", 120.0), "tempo bpm")
+            bpm = _clamp(_floating(item.get("bpm", 120.0), "tempo bpm"), 1.0, 360.0)
             tempos_by_tick[ticks] = bpm
         if tempos_by_tick:
             ordered_tempos = sorted(tempos_by_tick.items())
             if ordered_tempos[0][0] != 0:
-                fallback_bpm = _floating(raw.get("bpm", 120.0), "bpm") if raw.get("bpm") is not None else 120.0
+                fallback_bpm = _clamp(_floating(raw.get("bpm", 120.0), "bpm"), 1.0, 360.0) if raw.get("bpm") is not None else 120.0
                 ordered_tempos.insert(0, (0, fallback_bpm))
             project.tempo_map = [TempoPoint(ticks=tick, bpm=bpm, curve="step") for tick, bpm in ordered_tempos]
             project.bpm = project.tempo_map[0].bpm

@@ -17,7 +17,7 @@ import {
 import { tr, tStatus, useI18n } from '../i18n'
 import { frozenTrackLockViolation } from '../freeze'
 import { canonicalJson } from '../renderFingerprint'
-import { isCopyableContextMenuTarget } from '../clipboard'
+import { hasActiveTextSelection, isCopyableContextMenuTarget } from '../clipboard'
 import type {
   BootstrapInstallState,
   BusTrack,
@@ -1046,61 +1046,65 @@ export default function SubWindowApp(props: Props) {
           <DesktopWindowControls />
         </div>
       )}
-      {crossWindowConflict && (
-        <div className="error-banner global" role="alert">
-          <span>{crossWindowConflict.message}</span>
-          <button
-            type="button"
-            className="mini-btn"
-            style={{ marginLeft: 8 }}
-            onClick={() => {
-              const incoming = clone(crossWindowConflict.remote)
-              if (saveTimerRef.current) {
-                window.clearTimeout(saveTimerRef.current)
-                saveTimerRef.current = null
-              }
-              saveVersionRef.current += 1
-              markCleanServerSnapshot(incoming)
-              setProjectRef(incoming)
-            }}
-          >
-            {t('Load newer version')}
-          </button>
-          <button
-            type="button"
-            className="mini-btn"
-            style={{ marginLeft: 6 }}
-            onClick={() => {
-              const remoteSnapshot = crossWindowConflict.remote
-              const current = projectRef.current
-              const base = serverBaseProjectRef.current
-              recordServerSnapshot(remoteSnapshot)
-              setPastMutations([])
-              setFutureMutations([])
-              updateCrossWindowConflict(null)
-              if (current) {
-                const nextProject = base && base.id === current.id
-                  ? mergeCrossWindowProjects(base, current, remoteSnapshot).merged
-                  : clone(current)
-                nextProject.updated_at = Math.max(
-                  Number(current.updated_at || 0),
-                  Number(remoteSnapshot.updated_at || 0),
-                  Date.now() / 1000,
-                )
-                setProjectRef(nextProject)
-                localDirtySeqRef.current += 1
-                persistProject(nextProject)
-              }
-            }}
-          >
-            {t('Keep my edits & save')}
-          </button>
-        </div>
-      )}
+      {(crossWindowConflict || error) && (
+        <div className="subwindow-banner-stack">
+          {crossWindowConflict && (
+            <div className="error-banner global" role="alert">
+              <span>{crossWindowConflict.message}</span>
+              <button
+                type="button"
+                className="mini-btn"
+                style={{ marginLeft: 8 }}
+                onClick={() => {
+                  const incoming = clone(crossWindowConflict.remote)
+                  if (saveTimerRef.current) {
+                    window.clearTimeout(saveTimerRef.current)
+                    saveTimerRef.current = null
+                  }
+                  saveVersionRef.current += 1
+                  markCleanServerSnapshot(incoming)
+                  setProjectRef(incoming)
+                }}
+              >
+                {t('Load newer version')}
+              </button>
+              <button
+                type="button"
+                className="mini-btn"
+                style={{ marginLeft: 6 }}
+                onClick={() => {
+                  const remoteSnapshot = crossWindowConflict.remote
+                  const current = projectRef.current
+                  const base = serverBaseProjectRef.current
+                  recordServerSnapshot(remoteSnapshot)
+                  setPastMutations([])
+                  setFutureMutations([])
+                  updateCrossWindowConflict(null)
+                  if (current) {
+                    const nextProject = base && base.id === current.id
+                      ? mergeCrossWindowProjects(base, current, remoteSnapshot).merged
+                      : clone(current)
+                    nextProject.updated_at = Math.max(
+                      Number(current.updated_at || 0),
+                      Number(remoteSnapshot.updated_at || 0),
+                      Date.now() / 1000,
+                    )
+                    setProjectRef(nextProject)
+                    localDirtySeqRef.current += 1
+                    persistProject(nextProject)
+                  }
+                }}
+              >
+                {t('Keep my edits & save')}
+              </button>
+            </div>
+          )}
 
-      {error && (
-        <div className="error-banner global" onClick={() => setError('')}>
-          {error}
+          {error && (
+            <div className="error-banner global" onClick={() => { if (!hasActiveTextSelection()) setError('') }}>
+              {error}
+            </div>
+          )}
         </div>
       )}
 

@@ -24,7 +24,7 @@ test('App fixes solo gating, async project-switch guards, virtual MIDI keyup gua
 
   // W15-D2-01: updateProject and beginTransaction flush open transactions rather than overwriting or inverting
   assert.match(app, /const updateProject = useCallback\(\([\s\S]{0,120}if \(!transient && transactionBase\.current !== null\) \{\s*endTransactionRef\.current\(\)\s*\}/)
-  assert.match(app, /const beginTransaction = useCallback\(\(\) => \{\s*if \(transactionBase\.current !== null\) \{\s*endTransactionRef\.current\(\)\s*\}/)
+  assert.match(app, /const beginTransaction = useCallback\(\(explicitBase\?: Project\) => \{\s*if \(transactionBase\.current !== null\) \{\s*endTransactionRef\.current\(\)\s*\}/)
 })
 
 test('PianoRoll flushes open anchor session on external pointerdown and toolbar/menu actions (W15-D2-01)', () => {

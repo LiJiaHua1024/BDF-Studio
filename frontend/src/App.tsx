@@ -1599,6 +1599,7 @@ export default function App() {
     setAddLayerAudition(null)
     setAddLayerPanelOpen(false)
     setEnhancerPanelOpen(false)
+    setRepaintRange({ start: 0, end: 0 })
   }, [project?.id, setAddLayerAudition])
 
   useEffect(() => {
@@ -2633,11 +2634,13 @@ export default function App() {
     }, true)
   }, [updateProject])
 
-  const beginTransaction = useCallback(() => {
+  const beginTransaction = useCallback((explicitBase?: Project) => {
     if (transactionBase.current !== null) {
       endTransactionRef.current()
     }
-    transactionBase.current = projectRef.current ? clone(projectRef.current) : null
+    transactionBase.current = explicitBase
+      ? clone(explicitBase)
+      : (projectRef.current ? clone(projectRef.current) : null)
     transactionLocalMutationRef.current = false
   }, [])
 

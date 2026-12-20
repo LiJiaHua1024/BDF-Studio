@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import tempfile
 import zipfile
 from pathlib import Path
 
 from bdf_studio.core.models import Project, TrackType
+from bdf_studio.core.platform_utils import atomic_replace
 from bdf_studio.core.timing import stepped_tempo_events
 
 TICKS_PER_QUARTER_VPR = 480
@@ -129,6 +132,14 @@ def export_vpr(project: Project, output_path: Path) -> Path:
         "version": {"major": 5, "minor": 0, "revision": 0},
         "voices": [{"compID": FALLBACK_COMP_ID, "name": FALLBACK_COMP_ID}],
     }
-    with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_STORED) as archive:
-        archive.writestr("Project/sequence.json", json.dumps(sequence, ensure_ascii=False, separators=(",", ":")))
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(dir=output_path.parent, prefix=output_path.name + ".", suffix=".tmp")
+    os.close(fd)
+    temp_path = Path(temp_name)
+    try:
+        with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr("Project/sequence.json", json.dumps(sequence, ensure_ascii=False, separators=(",", ":")))
+        atomic_replace(temp_path, output_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
     return output_path

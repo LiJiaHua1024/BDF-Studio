@@ -523,10 +523,17 @@
   cursor: progress;
 }
 
+.record-error {
+  max-width: min(360px, 45vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .import-menu-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 84;
+  z-index: 200;
   background: transparent;
 }
 
@@ -534,7 +541,7 @@
   position: fixed;
   right: 10px;
   top: 46px;
-  z-index: 86;
+  z-index: 202;
   width: 244px;
   display: grid;
   gap: 3px;
@@ -648,7 +655,7 @@
 .project-manager-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 84;
+  z-index: 200;
   background: rgba(4, 5, 8, 0.35);
 }
 
@@ -656,7 +663,7 @@
   position: fixed;
   top: 48px;
   left: 12px;
-  z-index: 86;
+  z-index: 202;
   width: 440px;
   max-width: calc(100vw - 24px);
   max-height: calc(100vh - 64px);
@@ -866,7 +873,7 @@
 .recording-prefs-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 84;
+  z-index: 200;
   background: rgba(4, 5, 8, 0.35);
 }
 
@@ -875,7 +882,7 @@
   top: 48px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 86;
+  z-index: 202;
   width: 296px;
   max-width: calc(100vw - 24px);
   max-height: calc(100vh - 64px);

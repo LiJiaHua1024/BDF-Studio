@@ -648,6 +648,7 @@ def test_karaoke_export_bounds_gradient_duration_and_decouples_visualizer_input(
 
     def fake_run(cmd, **kwargs):
         captured.append(list(cmd))
+        Path(cmd[-1]).write_bytes(b"mp4")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)

@@ -17,7 +17,7 @@ export function DawProgress(props: DawProgressProps) {
       role="progressbar"
       aria-label={props.ariaLabel}
       aria-valuemin={0}
-      aria-valuemax={max}
+      aria-valuemax={100}
       aria-valuenow={Math.round(pct)}
     >
       <div className="bdf-progress-fill" style={{ width: `${pct}%` }} />

@@ -6,6 +6,7 @@ import re
 import subprocess
 import tempfile
 import unicodedata
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -1870,6 +1871,7 @@ def _render_lyrics_composition(
             "-t", duration_arg,
             "-filter_complex", ";".join(filter_chains),
         ])
+        staged = output_path.parent / f".{output_path.stem}.{uuid.uuid4().hex[:8]}{output_path.suffix}"
         if png_frame:
             frame_time = min(0.22, max(0.0, duration * 0.45))
             cmd.extend([
@@ -1877,23 +1879,27 @@ def _render_lyrics_composition(
                 "-map", "[vout]",
                 "-frames:v", "1",
                 "-q:v", "2",
-                str(output_path),
+                str(staged),
             ])
         else:
             cmd.extend([
                 "-map", "[vout]", "-map", "1:a",
                 "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
                 "-metadata", f"title={project.title}",
-                str(output_path),
+                str(staged),
             ])
         try:
-            subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
-        except (subprocess.CalledProcessError, FileNotFoundError) as exc:
-            detail = ""
-            if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
-                detail = " ffmpeg stderr tail:\n" + str(exc.stderr)[-2000:]
-            kind = "cover-frame render" if png_frame else "MP4 export"
-            raise RuntimeError(f"ffmpeg lyric-video {kind} failed; {ffmpeg_install_hint('libx264/libass')}{detail}") from exc
+            try:
+                subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
+            except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+                detail = ""
+                if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+                    detail = " ffmpeg stderr tail:\n" + str(exc.stderr)[-2000:]
+                kind = "cover-frame render" if png_frame else "MP4 export"
+                raise RuntimeError(f"ffmpeg lyric-video {kind} failed; {ffmpeg_install_hint('libx264/libass')}{detail}") from exc
+            atomic_replace(staged, output_path)
+        finally:
+            staged.unlink(missing_ok=True)
     return output_path
 
 

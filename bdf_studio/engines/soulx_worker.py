@@ -557,6 +557,38 @@ def _run_real_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
         with infer_ctx:
             target_mod.process(args, target_cfg, target_model)
 
+    def _should_fallback_to_fp32(exc: BaseException) -> bool:
+        if isinstance(
+            exc,
+            (FileNotFoundError, PermissionError, IsADirectoryError, OSError, ValueError, KeyError, TypeError, MemoryError),
+        ):
+            return False
+        if type(exc).__name__ == "OutOfMemoryError":
+            return False
+        msg = str(exc).lower()
+        if "out of memory" in msg or "cudaerrormemoryallocation" in msg:
+            return False
+        return any(
+            token in msg
+            for token in (
+                "non-finite",
+                "silent",
+                "nan",
+                "inf",
+                "overflow",
+                "underflow",
+                "instability",
+                "fp16",
+                "bf16",
+                "bfloat16",
+                "float16",
+                "half",
+                "dtype",
+                "autocast",
+                "expected scalar type",
+            )
+        )
+
     infer_t0 = time.perf_counter()
     precision_fallback = ""
     generated = save_dir / "generated.wav"
@@ -564,8 +596,8 @@ def _run_real_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
         _invoke(mod, config, model, precision, use_fp16)
         if not generated.exists() or not _generated_wav_is_usable(generated):
             raise RuntimeError(f"{precision} produced missing, non-finite, or silent vocal output")
-    except Exception:
-        if precision == "fp32":
+    except Exception as exc:
+        if precision == "fp32" or not _should_fallback_to_fp32(exc):
             raise
         mode_key = "svs" if op == "render_score" else "svc"
         cache.setdefault("fallback_fp32_keys", set()).add(

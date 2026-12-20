@@ -2751,7 +2751,7 @@ function RenderPanel(props: Props) {
               <div className="clip-lyrics-list">
                 {clip.transcribed_lyrics!.map((word, index) => (
                   <div className="clip-lyric-row" key={`${clip.id}:${index}:${word.text}:${word.start}:${word.end}`}>
-                    <input className="clip-lyric-text" defaultValue={word.text} onBlur={event => updateClipLyric(clip.id, index, { text: event.target.value.trim() })} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') (event.target as HTMLInputElement).blur() }} />
+                    <input className="clip-lyric-text" defaultValue={word.text} onBlur={event => { const trimmed = event.target.value.trim(); if (!trimmed) event.currentTarget.value = word.text; updateClipLyric(clip.id, index, { text: trimmed }) }} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') (event.target as HTMLInputElement).blur() }} />
                     <DraftNumberInput className="clip-lyric-time" min={0} max={86400} value={word.start} format={val => String(Number(val.toFixed(2)))} onCommit={val => updateClipLyric(clip.id, index, { start: val })} />
                     <DraftNumberInput className="clip-lyric-time" min={0} max={86400} value={word.end} format={val => String(Number(val.toFixed(2)))} onCommit={val => updateClipLyric(clip.id, index, { end: val })} />
                     <button type="button" title={t('Add word after')} onClick={() => void addClipLyric(clip.id, index)}><Plus size={11} aria-hidden="true" /></button>
@@ -3678,7 +3678,7 @@ function RenderPanel(props: Props) {
           onUiZoomChange={props.onUiZoomChange}
         />
       )}
-      {error && <div className="error-banner">{error}</div>}
+      {error && <div className="error-banner" role="alert"><span>{error}</span><button type="button" className="mini-btn" aria-label={t('Dismiss error')} onClick={() => setError('')}>×</button></div>}
       </div>
     </aside>
   )

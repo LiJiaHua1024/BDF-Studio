@@ -175,16 +175,21 @@ def probe_audio_file(path: Path, decode_exact: bool = True) -> dict[str, Any]:
         raise ValueError(f"invalid audio clip: {exc}") from exc
 
 
-def decoded_audio_cache(path: Path, cache_root: Path) -> Path:
-    """Return an atomic PCM WAV cache for browser playback of ffmpeg-only audio files."""
-    if path.suffix.lower() != ".ape":
-        raise ValueError("decoded audio cache is currently bounded to Monkey's Audio .ape files")
+def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
+    return digest.hexdigest()
+
+
+def decoded_audio_cache(path: Path, cache_root: Path) -> Path:
+    """Return an atomic PCM WAV cache for browser playback of ffmpeg-only audio files."""
+    if path.suffix.lower() != ".ape":
+        raise ValueError("decoded audio cache is currently bounded to Monkey's Audio .ape files")
+    digest_hex = _sha256_file(path)
     cache_root.mkdir(parents=True, exist_ok=True)
-    output = cache_root / f"{digest.hexdigest()}.wav"
+    output = cache_root / f"{digest_hex}.wav"
     lock_path = cache_root / "lifecycle.lock"
     with exclusive_file_lock(lock_path):
         if output.exists() and output.stat().st_size > 44:
@@ -220,7 +225,7 @@ def delete_audio_source_and_orphaned_decode_cache(path: Path, media_root: Path, 
     if path.suffix.lower() != ".ape":
         path.unlink()
         return
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = _sha256_file(path)
     cache_root.mkdir(parents=True, exist_ok=True)
     lock_path = cache_root / "lifecycle.lock"
     with exclusive_file_lock(lock_path):
@@ -228,7 +233,7 @@ def delete_audio_source_and_orphaned_decode_cache(path: Path, media_root: Path, 
         for candidate in media_root.iterdir() if media_root.exists() else []:
             if candidate == path or not candidate.is_file() or candidate.suffix.lower() != ".ape":
                 continue
-            if hashlib.sha256(candidate.read_bytes()).hexdigest() == digest:
+            if _sha256_file(candidate) == digest:
                 duplicate_remains = True
                 break
         path.unlink()

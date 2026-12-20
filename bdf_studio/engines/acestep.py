@@ -699,12 +699,12 @@ class ACEStepEngine:
                     errors="replace",
                 )
             if proc.returncode != 0:
-                raise EngineUnavailable("ACE-Step generation failed:\n" + proc.stdout[-6000:])
+                raise EngineUnavailable("ACE-Step generation failed:\n" + (proc.stdout or "")[-6000:])
             candidates = sorted(save_dir.glob("*.wav"), key=lambda p: p.stat().st_mtime, reverse=True)
             if progress:
                 progress(0.78, "collecting ACE-Step output")
             if not candidates:
-                raise EngineUnavailable("ACE-Step completed without a wav output; CLI output tail:\n" + proc.stdout[-6000:])
+                raise EngineUnavailable("ACE-Step completed without a wav output; CLI output tail:\n" + (proc.stdout or "")[-6000:])
             _validate_acestep_wav(candidates[0], check_silence=(run_cancellable is _DEFAULT_RUN_CANCELLABLE))
             shutil.copyfile(candidates[0], output_path)
             if fit_output_duration:

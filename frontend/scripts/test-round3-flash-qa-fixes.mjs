@@ -147,8 +147,8 @@ test('Panels, Portals, VideoMonitor scroll, and Grid StudioDock fixes (H4-1..H4-
   assert.ok(tb.includes('createPortal('))
 
   const trCss = readFileSync(join(frontendDir, 'src/styles/transport.css'), 'utf-8')
-  assert.ok(trCss.includes('z-index: 84;'))
-  assert.ok(trCss.includes('z-index: 86;'))
+  assert.ok(trCss.includes('z-index: 200;'))
+  assert.ok(trCss.includes('z-index: 202;'))
 
   const stCss = readFileSync(join(frontendDir, 'src/styles.css'), 'utf-8')
   assert.ok(stCss.includes('max-height: calc(100vh - 92px);'))

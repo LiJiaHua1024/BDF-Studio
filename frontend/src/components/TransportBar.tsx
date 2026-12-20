@@ -885,6 +885,7 @@ export default function TransportBar(props: Props) {
       setManagerOpen(false)
       setImportMenuOpen(false)
       setRecordPrefsOpen(false)
+      setMidiClockOpen(false)
       setRecordChoiceOpen(true)
       return
     }
@@ -1243,6 +1244,7 @@ export default function TransportBar(props: Props) {
             setImportMenuOpen(false)
             setRecordPrefsOpen(false)
             setRecordChoiceOpen(false)
+            setMidiClockOpen(false)
             setManagerOpen(open => !open)
           }}
           title={t('Project manager')}
@@ -1580,10 +1582,10 @@ export default function TransportBar(props: Props) {
                     <X size={13} aria-hidden="true" />
                   </button>
                 </div>
-                <label className="prefs-row midi-clock-enable-row">
+                <div className="prefs-row midi-clock-enable-row">
                   <span>{t('External clock')}</span>
                   <DawCheckbox testId="midi-clock-enabled-toggle" ariaLabel={t('Enable MIDI Clock sync')} checked={midiClockEnabled} onChange={next => props.onMidiClockEnabledChange?.(next)} />
-                </label>
+                </div>
                 <label className="prefs-row midi-clock-input-row">
                   <span>{t('Input')}</span>
                   <DawSelect
@@ -1729,7 +1731,7 @@ export default function TransportBar(props: Props) {
 
       <div className="transport-group transport-right" data-tauri-drag-region={dragRegionAttr}>
         {recordError && typeof document !== 'undefined' && createPortal(
-          <button type="button" className="record-error" title={recordError} onClick={() => setRecordError('')}>{t('Record failed')}</button>,
+          <button type="button" role="alert" className="record-error" aria-label={`${t('Record failed')}: ${recordError}`} title={recordError} onClick={() => setRecordError('')}>{`${t('Record failed')}: ${recordError}`}</button>,
           document.body,
         )}
         <button type="button" data-testid="undo-button" data-undo-depth={props.undoDepth} className="icon-button transport-icon" title={`${t('Undo')} — ${bindingHint('edit.undo')}`} aria-label={t('Undo')} disabled={!props.canUndo} onClick={props.onUndo}>
@@ -1748,6 +1750,7 @@ export default function TransportBar(props: Props) {
             setManagerOpen(false)
             setImportMenuOpen(false)
             setRecordChoiceOpen(false)
+            setMidiClockOpen(false)
             setRecordPrefsOpen(open => !open)
           }}
         >
@@ -1802,6 +1805,7 @@ export default function TransportBar(props: Props) {
               setManagerOpen(false)
               setRecordPrefsOpen(false)
               setRecordChoiceOpen(false)
+              setMidiClockOpen(false)
               setImportMenuOpen(open => !open)
             }}
           >

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from bdf_studio.core.models import Project, Track, TrackType
+from bdf_studio.core.platform_utils import atomic_write_text
 from bdf_studio.core.timing import stepped_tempo_events
 
 UF_TICKS_PER_QUARTER = 480
@@ -85,5 +86,5 @@ def export_ufdata(project: Project, output_path: Path, include_lyrics: bool = Tr
             "measurePrefix": int(project.metadata.get("ufdata_import", {}).get("measurePrefix", 0) or 0),
         },
     }
-    output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(output_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return output_path
