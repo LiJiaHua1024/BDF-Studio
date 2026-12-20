@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-import subprocess
+import re
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -158,8 +158,7 @@ def test_repaint_rounding_vram_coercion_and_release_tag_regex(tmp_path: Path):
         assert isinstance(res.estimated_gb, float)
 
     wf = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-    assert "^[A-Za-z0-9][A-Za-z0-9._-]*$" in wf
-    res_bad = subprocess.run(["bash", "-c", 'TAG="--draft"; [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]'], check=False)
-    assert res_bad.returncode != 0
-    res_ok = subprocess.run(["bash", "-c", 'TAG="v0.5.0"; [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]'], check=False)
-    assert res_ok.returncode == 0
+    pattern = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    assert pattern in wf
+    assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", "--draft") is None
+    assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", "v0.5.0") is not None
