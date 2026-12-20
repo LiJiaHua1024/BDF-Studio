@@ -116,11 +116,12 @@ def test_w29_d5_07_cli_video_compose_cancels_orphan_job():
 
 
 def test_w29_d5_08_vibrato_frequency_validation():
-    for bad in (0.0, -5.0, 51.0, float("nan"), float("inf")):
+    for bad in (0.0, -5.0, 201.0, float("nan"), float("inf")):
         with pytest.raises(ValidationError):
             Vibrato(frequency_hz=bad)
     v = Vibrato(frequency_hz=6.0)
     assert v.frequency_hz == 6.0
+    assert Vibrato(frequency_hz=100.0).frequency_hz == 100.0
     ustx_src = (REPO_ROOT / "bdf_studio" / "exporters" / "ustx.py").read_text(encoding="utf-8")
     assert "max(0.1, float(note.vibrato.frequency_hz))" in ustx_src
 

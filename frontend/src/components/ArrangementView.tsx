@@ -711,6 +711,7 @@ export default function ArrangementView(props: Props) {
   const activeEditorGain = activeEditorClip?.gain_db || 0
 
   useEffect(() => {
+    gainInputFocusedRef.current = false
     setPitchShiftDraft(0)
     setFormantShiftDraft(0)
     if (pitchShiftInputRef.current) pitchShiftInputRef.current.value = '0'
@@ -727,10 +728,15 @@ export default function ArrangementView(props: Props) {
   }, [clipEditorTarget?.trackId, clipEditorTarget?.clipId])
   const stretchInputRef = useRef<HTMLInputElement | null>(null)
   const bpmInputRef = useRef<HTMLInputElement | null>(null)
+  const bounceSeqRef = useRef(0)
+  const midiImportTargetRef = useRef<{ projectId: string; trackId: string; ticks: number } | null>(null)
   const prevProjectIdRef = useRef(props.project.id)
   useEffect(() => {
     if (prevProjectIdRef.current === props.project.id) return
     prevProjectIdRef.current = props.project.id
+    bounceSeqRef.current += 1
+    gainInputFocusedRef.current = false
+    midiImportTargetRef.current = null
     setRangeSelection(null)
     setSelectedClips([])
     setClipEditorTarget(null)
@@ -768,7 +774,6 @@ export default function ArrangementView(props: Props) {
   const vocalWholeClipClipboardRef = useRef(initialArrangementClipboard.vocalWhole)
   const midiClipClipboardRef = useRef(initialArrangementClipboard.midi)
   const midiImportInputRef = useRef<HTMLInputElement | null>(null)
-  const midiImportTargetRef = useRef<{ trackId: string; ticks: number } | null>(null)
   const [, setClipClipboardVersion] = useState(0)
 
   function persistArrangementClipboard() {
@@ -3540,7 +3545,7 @@ export default function ArrangementView(props: Props) {
       setMenu(null)
       return
     }
-    const target = { trackId: menuItem.trackId, ticks: snapMusicalTicks(menuItem.ticks) }
+    const target = { projectId: targetProjectId, trackId: menuItem.trackId, ticks: snapMusicalTicks(menuItem.ticks) }
     midiImportTargetRef.current = target
     setMenu(null)
     if (!isDesktopWebView()) {
@@ -3563,8 +3568,9 @@ export default function ArrangementView(props: Props) {
   async function onMidiClipImportFile(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     const target = midiImportTargetRef.current
+    midiImportTargetRef.current = null
     event.target.value = ''
-    if (!file || !target) return
+    if (!file || !target || target.projectId !== projectIdRef.current) return
     await runMidiClipImport(file, '', target)
   }
 
@@ -4651,12 +4657,32 @@ export default function ArrangementView(props: Props) {
             if (note.start_ticks >= interval.end) return [{ ...note, start_ticks: Math.max(0, note.start_ticks - ripple) }]
             if (note.start_ticks >= interval.start && nEnd <= interval.end) return []
             if (note.start_ticks < interval.start && nEnd > interval.end) {
-              return [{ ...note, duration_ticks: Math.max(1, nEnd - note.start_ticks - ripple) }]
+              return [{
+                ...note,
+                duration_ticks: Math.max(1, nEnd - note.start_ticks - ripple),
+                phonemes: [],
+                pitch_curve: [],
+              }]
             }
             if (note.start_ticks < interval.start) {
-              return [{ ...note, duration_ticks: Math.max(1, interval.start - note.start_ticks) }]
+              const newDurTicks = Math.max(1, interval.start - note.start_ticks)
+              const newDurMs = Math.max(0, (ticksToSeconds(project, interval.start) - ticksToSeconds(project, note.start_ticks)) * 1000)
+              return [{
+                ...note,
+                duration_ticks: newDurTicks,
+                phonemes: [],
+                pitch_curve: Array.isArray(note.pitch_curve)
+                  ? note.pitch_curve.filter(pt => pt.offset_ms <= newDurMs)
+                  : note.pitch_curve,
+              }]
             }
-            return [{ ...note, start_ticks: interval.start, duration_ticks: Math.max(1, nEnd - interval.end) }]
+            return [{
+              ...note,
+              start_ticks: interval.start,
+              duration_ticks: Math.max(1, nEnd - interval.end),
+              phonemes: [],
+              pitch_curve: [],
+            }]
           })
           if (track.vocal_clips) {
             track.vocal_clips = track.vocal_clips.flatMap(vocalClip => {
@@ -4727,6 +4753,9 @@ export default function ArrangementView(props: Props) {
       commitAsyncServerMutation(targetProjectId, undoBase, project => {
         project.tracks = updated.tracks
         project.tempo_map = updated.tempo_map
+        project.chord_track = updated.chord_track
+        project.video_track = updated.video_track
+        project.signature_map = updated.signature_map
       })
     } catch (error: any) {
       if (projectIdRef.current === targetProjectId) setClipToolError(arrangementErrorDetail(error))
@@ -4767,21 +4796,22 @@ export default function ArrangementView(props: Props) {
     const clipId = menuItem.clipId || menuItem.vocalClipId || menuItem.midiClipId || null
     if (!clipId || !props.onBounceInPlace) return
     const targetProjectId = props.project.id
+    const seq = ++bounceSeqRef.current
     setClipToolError('')
     setClipToolNotice('')
     setClipProcessing(`bounce-${destination}`)
     try {
       await props.onBounceInPlace(menuItem.trackId, clipId, destination)
-      if (projectIdRef.current !== targetProjectId) return
+      if (projectIdRef.current !== targetProjectId || bounceSeqRef.current !== seq) return
       setClipToolNotice(destination === 'replace' ? t('Bounced clip in place to editable PCM audio') : t('Bounced clip to a new audio track'))
       setMenu(null)
     } catch (error: any) {
-      if (projectIdRef.current === targetProjectId) {
+      if (projectIdRef.current === targetProjectId && bounceSeqRef.current === seq) {
         const raw = error?.message || String(error)
         setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
       }
     } finally {
-      if (projectIdRef.current === targetProjectId) setClipProcessing('')
+      if (projectIdRef.current === targetProjectId && bounceSeqRef.current === seq) setClipProcessing('')
     }
   }
 

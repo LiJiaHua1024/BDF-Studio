@@ -190,7 +190,11 @@ function TrackList(props: Props) {
   const [voiceInfoId, setVoiceInfoId] = useState<string | null>(null)
   const projectIdRef = useRef(props.project.id)
   projectIdRef.current = props.project.id
+  const doublesSeqRef = useRef(0)
+  const harmonySeqRef = useRef(0)
   useEffect(() => {
+    doublesSeqRef.current += 1
+    harmonySeqRef.current += 1
     setDoublesTrackId(null)
     setDoublesBusy(false)
     setHarmonyTrackId(null)
@@ -552,6 +556,7 @@ function TrackList(props: Props) {
   async function submitDoubles() {
     if (!doublesTrackId || !props.onCreateVocalDoubles || doublesBusy) return
     const targetProjectId = props.project.id
+    const seq = ++doublesSeqRef.current
     setDoublesBusy(true)
     setDoublesError('')
     try {
@@ -560,11 +565,11 @@ function TrackList(props: Props) {
         similarity: doublesSimilarity,
         randomize_user_pitch: doublesRandomPitch,
       })
-      if (projectIdRef.current === targetProjectId) setDoublesTrackId(null)
+      if (projectIdRef.current === targetProjectId && doublesSeqRef.current === seq) setDoublesTrackId(null)
     } catch (error: any) {
-      if (projectIdRef.current === targetProjectId) setDoublesError(error?.message || String(error))
+      if (projectIdRef.current === targetProjectId && doublesSeqRef.current === seq) setDoublesError(error?.message || String(error))
     } finally {
-      if (projectIdRef.current === targetProjectId) setDoublesBusy(false)
+      if (projectIdRef.current === targetProjectId && doublesSeqRef.current === seq) setDoublesBusy(false)
     }
   }
 
@@ -583,6 +588,7 @@ function TrackList(props: Props) {
   async function submitHarmony() {
     if (!harmonyTrackId || !props.onCreateHarmony || harmonyBusy) return
     const targetProjectId = props.project.id
+    const seq = ++harmonySeqRef.current
     setHarmonyBusy(true)
     setHarmonyError('')
     try {
@@ -593,11 +599,11 @@ function TrackList(props: Props) {
         scale_root: harmonyScaleRoot,
         scale_type: harmonyScaleType,
       })
-      if (projectIdRef.current === targetProjectId) setHarmonyTrackId(null)
+      if (projectIdRef.current === targetProjectId && harmonySeqRef.current === seq) setHarmonyTrackId(null)
     } catch (error: any) {
-      if (projectIdRef.current === targetProjectId) setHarmonyError(error?.message || String(error))
+      if (projectIdRef.current === targetProjectId && harmonySeqRef.current === seq) setHarmonyError(error?.message || String(error))
     } finally {
-      if (projectIdRef.current === targetProjectId) setHarmonyBusy(false)
+      if (projectIdRef.current === targetProjectId && harmonySeqRef.current === seq) setHarmonyBusy(false)
     }
   }
 

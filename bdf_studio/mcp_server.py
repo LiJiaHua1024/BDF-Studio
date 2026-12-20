@@ -1617,11 +1617,22 @@ def transpose_track(project_id: str, track_id: str, semitones: int) -> str:
     return dumps({"updated": len(mapping), "intervals": "preserved"})
 
 
+async def _notify_web_async(project: Any) -> None:
+    if project is None:
+        return
+    await asyncio.to_thread(notify_web, project)
+
+
+async def _notify_project_id_async(project_id: str) -> None:
+    latest = await asyncio.to_thread(_store().get, project_id)
+    await asyncio.to_thread(notify_web, latest)
+
+
 async def render_vocal(project_id: str, track_id: str) -> str:
     service = _render_service()
     job = await asyncio.to_thread(service.create_job, project_id, RenderMode.SVS_SCORE, track_id)
     result = await _await_mcp_render(service.run_vocal_render(job.id), job)
-    notify_web(_store().get(project_id))
+    await _notify_project_id_async(project_id)
     return dumps(await render_job_payload(result))
 
 
@@ -1636,7 +1647,7 @@ async def vocal2bgm(project_id: str, source_audio: str = "", caption: str = "pro
     service = _render_service()
     job = await asyncio.to_thread(service.create_job, project_id, RenderMode.VOCAL2BGM, track_id or None, source_audio=source_audio or None, caption=caption, clip_id=clip_id or None, music_track_classes=music_track_classes)
     result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, caption), job)
-    notify_web(_store().get(project_id))
+    await _notify_project_id_async(project_id)
     return dumps(result.model_dump(mode="json"))
 
 
@@ -1645,7 +1656,7 @@ async def instrument_layer(project_id: str, music_track: str, source_audio: str 
     service = _render_service()
     job = await asyncio.to_thread(service.create_job, project_id, RenderMode.INSTRUMENT_LAYER, track_id or None, source_audio=source_audio or None, caption=caption, lyrics=lyrics, start_s=start_s, end_s=end_s, clip_id=clip_id or None, music_track=music_track)
     result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, caption), job)
-    notify_web(_store().get(project_id))
+    await _notify_project_id_async(project_id)
     return dumps(result.model_dump(mode="json"))
 
 
@@ -1672,14 +1683,14 @@ async def add_layer_candidates(project_id: str, layer_type: str, caption: str, s
         return batch_results
 
     results = await _await_mcp_render(_run_batch(), *jobs)
-    notify_web(_store().get(project_id))
+    await _notify_project_id_async(project_id)
     return dumps({"candidate_group_id": jobs[0].candidate_group_id if jobs else "", "jobs": results})
 
 
 async def commit_add_layer_candidate(job_id: str) -> str:
     """Explicitly place one completed uncommitted Add a Layer candidate on a new accompaniment track."""
     result = await asyncio.to_thread(_render_service().commit_add_layer_candidate, job_id)
-    notify_web(result["project"])
+    await _notify_web_async(result["project"])
     return dumps({
         "job": result["job"].model_dump(mode="json"),
         "track": result["track"].model_dump(mode="json"),
@@ -1693,7 +1704,7 @@ async def extract_stem(project_id: str, music_track: str, source_audio: str = ""
     service = _render_service()
     job = await asyncio.to_thread(service.create_job, project_id, RenderMode.EXTRACT_STEM, track_id or None, source_audio=source_audio or None, caption="", clip_id=clip_id or None, music_track=music_track)
     result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, ""), job)
-    notify_web(_store().get(project_id))
+    await _notify_project_id_async(project_id)
     return dumps(await render_job_payload(result))
 
 
@@ -1702,7 +1713,7 @@ async def cover_generate(project_id: str, source_audio: str = "", caption: str =
     service = _render_service()
     job = await asyncio.to_thread(service.create_job, project_id, RenderMode.COVER, track_id or None, source_audio=source_audio or None, caption=caption, lyrics=lyrics, clip_id=clip_id or None, cover_strength=cover_strength)
     result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, caption), job)
-    notify_web(_store().get(project_id))
+    await _notify_project_id_async(project_id)
     return dumps(result.model_dump(mode="json"))
 
 
@@ -1711,7 +1722,7 @@ async def text2music(project_id: str, caption: str, duration_seconds: float, arr
     service = _render_service()
     job = await asyncio.to_thread(service.create_job, project_id, RenderMode.TEXT2MUSIC, caption=caption, lyrics=lyrics, duration_seconds=duration_seconds, arrangement_start_ticks=arrangement_start_ticks)
     result = await _await_mcp_render(service.run_music_generation(job.id, None, caption), job)
-    notify_web(_store().get(project_id))
+    await _notify_project_id_async(project_id)
     return dumps(result.model_dump(mode="json"))
 
 
@@ -1781,9 +1792,9 @@ async def sound_generate(project_id: str, start_s: float, end_s: float, prompt: 
         sound_loop_crossfade_ms=loop_crossfade_ms,
     )
     result = await _await_mcp_render(service.run_music_generation(job.id, job.source_audio, prompt, start_s, end_s), job)
-    notify_web(_store().get(project_id))
+    await _notify_project_id_async(project_id)
     if result.status.value == "completed":
-        notify_generated_sound_pool_entry(project_id, job.id)
+        await asyncio.to_thread(notify_generated_sound_pool_entry, project_id, job.id)
     return dumps(result.model_dump(mode="json"))
 
 
@@ -1809,7 +1820,7 @@ def set_speech_storyboard(project_id: str, rows: list[dict]) -> str:
 
 async def preview_speech_line(project_id: str, text: str, output_path: str, voice: str = "en_US-lessac-medium", speed: float = 1.0, pitch: float = 0.0) -> str:
     """Render one validated Speech Storyboard row independently to an explicit local WAV path without creating a job or arrangement clip."""
-    _store().get(project_id)
+    await asyncio.to_thread(_store().get, project_id)
     payload = await asyncio.to_thread(synthesize_speech_line_preview, _render_service().speech_engine, output_path, voice, text, speed, pitch)
     return dumps(payload)
 
@@ -1834,7 +1845,7 @@ async def speech_generate(project_id: str, arrangement_start_ticks: int, script:
         speech_loudness=loudness,
     )
     result = await _await_mcp_render(service.run_music_generation(job.id, None, script), job)
-    notify_web(_store().get(project_id))
+    await _notify_project_id_async(project_id)
     return dumps(result.model_dump(mode="json"))
 
 
@@ -1902,16 +1913,23 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
             store_obj.save(fresh)
             return fresh, rec
 
-    fresh, session = await asyncio.to_thread(_commit_video_session)
+    try:
+        fresh, session = await asyncio.to_thread(_commit_video_session)
+    except Exception:
+        try:
+            await asyncio.to_thread(service.cancel_job, job.id)
+        except Exception:
+            pass
+        raise
     if fresh is None:
         try:
             await asyncio.to_thread(service.cancel_job, job.id)
         except Exception:
             pass
         raise KeyError("video composer session not found")
-    notify_web(fresh)
+    await _notify_web_async(fresh)
     result = await _await_mcp_render(service.run_music_generation(job.id, None, prepared["caption"]), job)
-    notify_web(await asyncio.to_thread(store_obj.get, project_id))
+    await _notify_project_id_async(project_id)
     return dumps({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})
 
 
@@ -1925,14 +1943,14 @@ async def music_enhance(project_id: str, start_s: float, end_s: float, caption: 
     service = _render_service()
     job = await service.create_music_enhancement_job_async(project_id, start_s, end_s, caption, lyrics, consistency, key_override, music_backend=music_backend)
     result = await _await_mcp_render(service.run_music_generation(job.id, job.source_audio, caption, start_s, end_s), job)
-    notify_web(_store().get(project_id))
+    await _notify_project_id_async(project_id)
     return dumps(result.model_dump(mode="json"))
 
 
 async def commit_enhancement(job_id: str, placement: str = "new_track") -> str:
     """Explicitly place one completed uncommitted enhancement as a new comparison track or as an atomic replacement of the original selection content."""
     result = await asyncio.to_thread(_render_service().commit_enhancement, job_id, placement)
-    notify_web(result["project"])
+    await _notify_web_async(result["project"])
     payload = {
         "job": result["job"].model_dump(mode="json"),
         "track": result["track"].model_dump(mode="json"),
@@ -1949,7 +1967,7 @@ async def repaint(project_id: str, source_audio: str, start_s: float, end_s: flo
     service = _render_service()
     job = await asyncio.to_thread(service.create_job, project_id, RenderMode.REPAINT, source_audio=source_audio, caption=caption, lyrics=lyrics, start_s=start_s, end_s=end_s, clip_id=clip_id or None, repaint_strength=repaint_strength)
     result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, caption, start_s, end_s), job)
-    notify_web(_store().get(project_id))
+    await _notify_project_id_async(project_id)
     return dumps(result.model_dump(mode="json"))
 
 
@@ -1957,7 +1975,7 @@ async def separate_stems(project_id: str, source_audio: str = "", clip_id: str =
     service = _render_service()
     job = await asyncio.to_thread(service.create_job, project_id, RenderMode.SEPARATE, source_audio=source_audio or None, clip_id=clip_id or None)
     result = await _await_mcp_render(service.run_separation(job.id, source_audio), job)
-    notify_web(_store().get(project_id))
+    await _notify_project_id_async(project_id)
     return dumps(await render_job_payload(result))
 
 
@@ -1966,7 +1984,7 @@ async def svc_convert(project_id: str, source_audio: str, reference_voice: str, 
     service = _render_service()
     job = await asyncio.to_thread(service.create_job, project_id, RenderMode.SVC, source_audio=source_audio, reference_voice=reference_voice, clip_id=clip_id or None, pitch_shift=pitch_shift, auto_shift=auto_shift)
     result = await _await_mcp_render(service.run_svc(job.id, source_audio, reference_voice), job)
-    notify_web(_store().get(project_id))
+    await _notify_project_id_async(project_id)
     return dumps(await render_job_payload(result))
 
 
@@ -2846,8 +2864,8 @@ async def import_audio_project(path: str, title: str | None = None) -> str:
     if not source.exists():
         raise ValueError(f"audio file does not exist: {source}")
     project = await asyncio.to_thread(project_from_audio, source, title)
-    _store().save(project)
-    notify_web(project)
+    await asyncio.to_thread(_store().save, project)
+    await _notify_web_async(project)
     return dumps(project.model_dump(mode="json"))
 
 

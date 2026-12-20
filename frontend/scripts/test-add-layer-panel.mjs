@@ -117,7 +117,7 @@ test('independent panel form conditional fields actions API and bilingual copy a
   assert.ok(panel.includes('job.custom_instrument'), 'custom candidates must expose their truthful instrument metadata')
   assert.ok(panel.includes('props.onAudition(job)'))
   assert.ok(panel.includes('props.onStopAudition()'))
-  assert.ok(panel.includes('api.commitAddLayerCandidate(props.project.id, job.id)'))
+  assert.ok(panel.includes('api.commitAddLayerCandidate(targetProjectId, job.id)'))
   assert.ok(panel.includes('api.cancelJob(job.id)'))
   assert.ok(panel.includes('add-layer-isolated-audio'))
   assert.ok(panel.includes('add-layer-audition-button'))

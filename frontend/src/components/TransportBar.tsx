@@ -365,6 +365,7 @@ export default function TransportBar(props: Props) {
   const countInCancelRef = useRef<(() => void) | null>(null)
   const recordingStartedPlaybackRef = useRef(false)
   const recordingDiscardedRef = useRef(false)
+  const recordingSessionSeqRef = useRef(0)
   const punchTailTimerRef = useRef<number | null>(null)
   const prevProjectIdRef = useRef(props.project.id)
   const latencyCompMsRef = useRef(latencyCompMs)
@@ -563,6 +564,7 @@ export default function TransportBar(props: Props) {
       return
     }
     const captureProjectId = propsRef.current.project.id
+    const sessionSeq = ++recordingSessionSeqRef.current
     recordingDiscardedRef.current = false
     setRecordBusy(true)
     try {
@@ -572,10 +574,10 @@ export default function TransportBar(props: Props) {
         : { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
       if (props.recordingInputDeviceId) audioConstraints.deviceId = { exact: props.recordingInputDeviceId }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
-      if (recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) {
+      if (recordingSessionSeqRef.current !== sessionSeq || recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) {
         stream.getTracks().forEach(track => track.stop())
         if (recordStreamRef.current === stream) recordStreamRef.current = null
-        setRecordBusy(false)
+        if (recordingSessionSeqRef.current === sessionSeq) setRecordBusy(false)
         return
       }
       props.onAudioInputRefresh?.()
@@ -594,28 +596,31 @@ export default function TransportBar(props: Props) {
       let capturePunch: { offsetSeconds: number; durationSeconds: number } | undefined
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
       recorder.onstop = () => {
-        const discarded = recordingDiscardedRef.current
-        recordingDiscardedRef.current = false
+        const isCurrent = recordingSessionSeqRef.current === sessionSeq
+        const discarded = !isCurrent || recordingDiscardedRef.current
+        if (isCurrent) recordingDiscardedRef.current = false
         stream.getTracks().forEach(track => track.stop())
         if (recordStreamRef.current === stream) recordStreamRef.current = null
         if (recorderRef.current === recorder) recorderRef.current = null
-        punchSessionRef.current = null
+        if (isCurrent) punchSessionRef.current = null
         if (discarded || propsRef.current.project.id !== captureProjectId) {
-          setRecordBusy(false)
+          if (isCurrent) setRecordBusy(false)
           return
         }
         void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), captureStartTicks, targetTrackId, requestedChannel, capturePunch, captureProjectId)
       }
       recorderRef.current = recorder
       const beginCapture = () => {
-        if (recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) {
+        if (recordingSessionSeqRef.current !== sessionSeq || recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) {
           stream.getTracks().forEach(track => track.stop())
           if (recordStreamRef.current === stream) recordStreamRef.current = null
           if (recorderRef.current === recorder) recorderRef.current = null
-          setPreCounting(false)
-          setCountInBeat('')
-          setRecording(false)
-          setRecordBusy(false)
+          if (recordingSessionSeqRef.current === sessionSeq) {
+            setPreCounting(false)
+            setCountInBeat('')
+            setRecording(false)
+            setRecordBusy(false)
+          }
           return
         }
         // Recompute live start position and punch offsets after count-in / device acquisition
@@ -744,6 +749,7 @@ export default function TransportBar(props: Props) {
     countInCancelRef.current?.()
     clearPunchStopTimer()
     punchSessionRef.current = null
+    recordingSessionSeqRef.current += 1
     recordingDiscardedRef.current = true
     const recorder = recorderRef.current
     recorderRef.current = null

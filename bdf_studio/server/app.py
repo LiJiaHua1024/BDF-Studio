@@ -3652,8 +3652,20 @@ async def generate_video_composer_music(project_id: str, session_id: str, reques
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    record_video_composer_generation(project, session_id, request.prompt, prepared, job.id)
-    await asyncio.to_thread(store.save, project)
+    try:
+        project = await asyncio.to_thread(get_project, project_id)
+        record_video_composer_generation(project, session_id, request.prompt, prepared, job.id)
+        await asyncio.to_thread(store.save, project)
+    except Exception as exc:
+        try:
+            await asyncio.to_thread(render_service.cancel_job, job.id)
+        except Exception:
+            pass
+        if isinstance(exc, KeyError):
+            raise HTTPException(404, str(exc)) from exc
+        if isinstance(exc, ValueError):
+            raise HTTPException(422, str(exc)) from exc
+        raise
     publish_project(project)
     render_service.enqueue_job(job.id)
     return {

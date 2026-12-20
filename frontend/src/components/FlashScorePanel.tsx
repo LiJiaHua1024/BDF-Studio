@@ -107,6 +107,9 @@ export default function FlashScorePanel(props: Props) {
   const openRef = useRef(props.open)
   openRef.current = props.open
   const sessionEpochRef = useRef(0)
+  const submittingSeqRef = useRef(0)
+  const retakingSeqRef = useRef(0)
+  const importingSeqRef = useRef(0)
   const prevProjectIdRef = useRef(props.project.id)
   const abcDirtyRef = useRef(abcDirty)
   abcDirtyRef.current = abcDirty
@@ -284,6 +287,10 @@ export default function FlashScorePanel(props: Props) {
     setTotalSeconds(0)
     setSessionError('')
     setImportedSummary('')
+    sessionEpochRef.current += 1
+    submittingSeqRef.current += 1
+    retakingSeqRef.current += 1
+    importingSeqRef.current += 1
     setSubmitting(false)
     setRetaking(false)
     setImporting(false)
@@ -441,6 +448,7 @@ export default function FlashScorePanel(props: Props) {
       return
     }
     const epoch = ++sessionEpochRef.current
+    const submitSeq = ++submittingSeqRef.current
     pollInFlightRef.current = false
     stopAudioStream()
     setSubmitting(true)
@@ -493,7 +501,7 @@ export default function FlashScorePanel(props: Props) {
         }
       }
     } finally {
-      if (sessionEpochRef.current === epoch) setSubmitting(false)
+      if (submittingSeqRef.current === submitSeq) setSubmitting(false)
     }
   }
 
@@ -507,6 +515,10 @@ export default function FlashScorePanel(props: Props) {
       pausedRef.current = true
       pauseAudioStream()
     } else if (action === 'stop') {
+      submittingSeqRef.current += 1
+      retakingSeqRef.current += 1
+      setSubmitting(false)
+      setRetaking(false)
       pollInFlightRef.current = false
       stopAudioStream()
     }
@@ -547,6 +559,7 @@ export default function FlashScorePanel(props: Props) {
       return
     }
     const epoch = ++sessionEpochRef.current
+    const retakeSeq = ++retakingSeqRef.current
     pollInFlightRef.current = false
     setRetaking(true)
     stopAudioStream()
@@ -579,7 +592,7 @@ export default function FlashScorePanel(props: Props) {
         setSessionPollNonce(count => count + 1)
       }
     } finally {
-      if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === epoch) {
+      if (retakingSeqRef.current === retakeSeq) {
         setRetaking(false)
       }
     }
@@ -589,6 +602,7 @@ export default function FlashScorePanel(props: Props) {
     if (!sessionId) return
     const targetProjectId = props.project.id
     const epoch = sessionEpochRef.current
+    const importSeq = ++importingSeqRef.current
     setImporting(true)
     setSessionError('')
     try {
@@ -622,7 +636,7 @@ export default function FlashScorePanel(props: Props) {
         setSessionError(responseErrorMessage(error))
       }
     } finally {
-      if (sessionEpochRef.current === epoch) setImporting(false)
+      if (importingSeqRef.current === importSeq) setImporting(false)
     }
   }
 

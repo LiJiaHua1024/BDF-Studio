@@ -81,16 +81,18 @@ class PitchPoint(BaseModel):
 class Vibrato(BaseModel):
     start_ratio: float = 0.55
     depth_cents: float = 35.0
-    frequency_hz: float = Field(default=5.4, gt=0.0, le=50.0)
+    frequency_hz: float = Field(default=5.4, gt=0.0, le=200.0)
     phase: float = 0.0
     attack_ratio: float = 0.0
     release_ratio: float = 0.0
 
-    @field_validator("frequency_hz")
+    @field_validator("start_ratio", "depth_cents", "frequency_hz", "phase", "attack_ratio", "release_ratio")
     @classmethod
-    def vibrato_frequency_finite(cls, value: float) -> float:
+    def vibrato_fields_finite(cls, value: float, info) -> float:
         out = float(value)
-        if not math.isfinite(out) or out <= 0.0:
+        if not math.isfinite(out):
+            raise ValueError(f"vibrato {info.field_name} must be finite")
+        if info.field_name == "frequency_hz" and out <= 0.0:
             raise ValueError("vibrato frequency_hz must be finite and positive")
         return out
 
