@@ -90,11 +90,13 @@ function HandoffPanel(props: Props) {
   const [clipChoice, setClipChoice] = useState('')
 
   const refresh = useCallback(async () => {
+    if (settingsPendingRef.current > 0) return
     const targetProjectId = activeProjectIdRef.current
     const statusSeq = ++statusSeqRef.current
     try {
       const next = await api.handoffStatus()
       if (mountedRef.current && statusSeqRef.current === statusSeq) {
+        if (settingsPendingRef.current > 0) return
         statusDirectoryRef.current = next.settings.directory || ''
         setStatus(next)
       }
@@ -168,9 +170,10 @@ function HandoffPanel(props: Props) {
       .catch(() => {})
       .then(async () => {
         try {
-          const statusSeq = ++statusSeqRef.current
+          statusSeqRef.current += 1
           const result = await api.updateHandoffSettings(patch)
-          if (mountedRef.current && statusSeqRef.current === statusSeq) {
+          if (mountedRef.current) {
+            statusSeqRef.current += 1
             statusDirectoryRef.current = result.status.settings.directory || ''
             setStatus(result.status)
           }
@@ -304,9 +307,10 @@ function HandoffPanel(props: Props) {
     setError('')
     setNotice('')
     try {
-      const statusSeq = ++statusSeqRef.current
+      statusSeqRef.current += 1
       const result = await api.scanHandoffHotfolder()
-      if (mountedRef.current && statusSeqRef.current === statusSeq) {
+      if (mountedRef.current && actionSeqRef.current === seq && settingsPendingRef.current === 0) {
+        statusSeqRef.current += 1
         statusDirectoryRef.current = result.status.settings.directory || ''
         setStatus(result.status)
       }

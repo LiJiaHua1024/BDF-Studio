@@ -109,7 +109,7 @@ def test_m52_handoff_panel_watcher_clip_context_copy_drag_and_manual_import(tmp_
                 panel.locator("[data-testid='handoff-enabled-toggle']").check()
                 wait_for(lambda: httpx.get(f"{base}/api/handoff/status", timeout=1).json()["settings"]["enabled"], timeout=4, message="handoff was not enabled")
                 scan_button = panel.locator("[data-testid='handoff-scan-button']")
-                assert scan_button.is_enabled()
+                wait_for(lambda: scan_button.is_enabled(), timeout=4, message="handoff scan button did not become enabled")
                 scan_button.click()
                 wait_for(lambda: "no new stable external audio" in panel.inner_text().lower(), timeout=4, message="manual hotfolder scan did not complete before background watching was enabled")
                 panel.locator("[data-testid='handoff-watch-toggle']").check()
