@@ -494,9 +494,9 @@ export default function SubWindowApp(props: Props) {
     syncChannelRef.current = channel
     const unsubscribe = channel.subscribe(message => {
       if (message.type === 'project_switch') {
+        const switchSeq = ++projectSwitchSeqRef.current
         if (projectRef.current?.id !== message.projectId) {
           const targetProjectId = message.projectId
-          const switchSeq = ++projectSwitchSeqRef.current
           syncedMixerLevelsRef.current = null
           syncedLoudnessRef.current = null
           loudnessResetPendingRef.current = false

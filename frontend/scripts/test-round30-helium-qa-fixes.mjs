@@ -43,12 +43,12 @@ test('W30-D3-01..07: AddLayerPanel project/seq guards, ArrangementView focus/MID
 
 test('W30-D4-01..05: RenderPanel busy reset & live addClipLyric, HandoffPanel busy reset/seq, FlashScore per-action seqs, TransportBar recordingSessionSeqRef', () => {
   const render = read('components/RenderPanel.tsx')
-  assert.match(render, /desktopExportSeqRef\.current \+= 1\s*\n\s*actionSeqRef\.current \+= 1\s*\n\s*dsSeqRef\.current \+= 1\s*\n\s*setBusy\(null\)\s*\n\s*setDsBusy\(null\)\s*\n\s*setPolishNotice\(''\)\s*\n\s*setDsNotice\(''\)\s*\n\s*setDesktopExportBusy\(''\)\s*\n\s*setDesktopExportResult\(null\)/)
+  assert.match(render, /desktopExportSeqRef\.current \+= 1\s*\n\s*actionSeqRef\.current \+= 1\s*\n\s*dsSeqRef\.current \+= 1\s*\n\s*projectEpochRef\.current \+= 1\s*\n\s*txSeqRef\.current \+= 1\s*\n\s*setBusy\(null\)\s*\n\s*setDsBusy\(null\)\s*\n\s*setPolishNotice\(''\)\s*\n\s*setDsNotice\(''\)\s*\n\s*setDesktopExportBusy\(''\)\s*\n\s*setDesktopExportResult\(null\)/)
   assert.match(render, /if \(!mountedRef\.current \|\| activeProjectIdRef\.current !== targetProjectId \|\| activeTrackIdRef\.current !== targetTrackId\) return/)
   assert.match(render, /const liveTrack = activeProjectRef\.current\.tracks\.find\(item => item\.id === targetTrackId\)/)
 
   const handoff = read('components/HandoffPanel.tsx')
-  assert.match(handoff, /actionSeqRef\.current \+= 1\s*\n\s*setBusy\(''\)\s*\n\s*setError\(''\)\s*\n\s*setNotice\(''\)\s*\n\s*setArtifact\(null\)/)
+  assert.match(handoff, /actionSeqRef\.current \+= 1\s*\n\s*settingsSeqRef\.current \+= 1\s*\n\s*setBusy\(''\)\s*\n\s*setError\(''\)\s*\n\s*setNotice\(''\)\s*\n\s*setArtifact\(null\)/)
   assert.match(handoff, /if \(activeProjectIdRef\.current === targetProjectId && actionSeqRef\.current === seq\) setBusy\(''\)/)
 
   const flash = read('components/FlashScorePanel.tsx')

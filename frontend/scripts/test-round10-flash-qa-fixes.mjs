@@ -126,6 +126,6 @@ test('FlashScorePanel suspends WebAudio on pause instead of dropping chunks and 
 
   const handoff = readFileSync(join(frontendDir, 'src/components/HandoffPanel.tsx'), 'utf-8')
   assert.match(handoff, /void applyDirectory\(directoryDraft, \{ lockControls: false \}\)/)
-  assert.match(handoff, /setBusy\(lockControls \? 'settings' : 'directory'\)/)
+  assert.match(handoff, /setBusy\(current => \(!current \|\| current === 'settings' \|\| current === 'directory' \? \(lockControls \? 'settings' : 'directory'\) : current\)\)/)
   assert.match(handoff, /const queued = settingsQueueRef\.current/)
 })

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import logging
+import math
 import os
 import shutil
 import subprocess
@@ -152,7 +153,10 @@ class VRAMManager:
     """
 
     def __init__(self, budget_gb: float = 12.0):
-        self.budget_gb = float(env_get("BDF_STUDIO_VRAM_BUDGET_GB", budget_gb))
+        parsed_budget = float(env_get("BDF_STUDIO_VRAM_BUDGET_GB", budget_gb))
+        if not math.isfinite(parsed_budget) or parsed_budget <= 0.0:
+            raise ValueError("budget_gb must be a finite positive number")
+        self.budget_gb = parsed_budget
         self._lock = threading.Lock()
         self._active: VRAMReservation | None = None
         self._last_engine: str | None = None
@@ -321,19 +325,27 @@ class VRAMManager:
         safer than failing a queued render: two heavy model families must never become
         co-resident on a 12GB card.
         """
-        if estimated_gb > self.budget_gb:
+        est = float(estimated_gb)
+        if not math.isfinite(est) or est < 0.0:
+            raise ValueError("estimated_gb must be a finite non-negative number")
+        if est > self.budget_gb:
             raise RuntimeError(
-                f"{engine} requires {estimated_gb:.1f}GB, above configured {self.budget_gb:.1f}GB budget"
+                f"{engine} requires {est:.1f}GB, above configured {self.budget_gb:.1f}GB budget"
             )
         if cancel_check is not None and cancel_check():
             raise JobCancelled(f"VRAM reservation cancelled for {engine}")
-        resident = max(0.0, float(already_resident_gb or 0.0))
-        effective_need_gb = max(0.0, float(estimated_gb) - resident)
-        capped_preferred = (
-            min(float(preferred_gb), self.budget_gb)
-            if preferred_gb is not None
-            else float(estimated_gb)
-        )
+        raw_resident = float(already_resident_gb or 0.0)
+        if not math.isfinite(raw_resident) or raw_resident < 0.0:
+            raise ValueError("already_resident_gb must be a finite non-negative number")
+        resident = max(0.0, raw_resident)
+        effective_need_gb = max(0.0, est - resident)
+        if preferred_gb is not None:
+            raw_preferred = float(preferred_gb)
+            if not math.isfinite(raw_preferred) or raw_preferred < 0.0:
+                raise ValueError("preferred_gb must be a finite non-negative number")
+            capped_preferred = min(raw_preferred, self.budget_gb)
+        else:
+            capped_preferred = est
         effective_preferred_gb = max(effective_need_gb, max(0.0, capped_preferred - resident))
         while True:
             if cancel_check is not None and cancel_check():

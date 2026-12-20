@@ -38,7 +38,17 @@ def probe_video(path: Path) -> dict:
     video_stream = next((item for item in streams if item.get("codec_type") == "video"), None)
     if video_stream is None:
         raise ValueError("file contains no video stream")
-    duration = float(payload.get("format", {}).get("duration") or video_stream.get("duration") or 0)
+    duration = 0.0
+    for candidate in (payload.get("format", {}).get("duration"), video_stream.get("duration")):
+        if candidate is None or str(candidate).strip().upper() == "N/A":
+            continue
+        try:
+            parsed = float(candidate)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(parsed) and parsed > 0:
+            duration = parsed
+            break
     if not duration > 0:
         raise ValueError("video duration is empty or unavailable")
     if duration > MAX_VIDEO_SECONDS + 0.5:

@@ -188,6 +188,14 @@ export default function VideoLane(props: Props) {
     return x >= cx && x <= cx + cw
   }
 
+  const endTransactionRef = useRef(props.endTransaction)
+  endTransactionRef.current = props.endTransaction
+  useEffect(() => () => {
+    if (dragRef.current) {
+      dragRef.current = null
+      endTransactionRef.current()
+    }
+  }, [])
   function onPointerDown(event: React.PointerEvent) {
     if (event.button !== 0) return
     const rect = event.currentTarget.getBoundingClientRect()

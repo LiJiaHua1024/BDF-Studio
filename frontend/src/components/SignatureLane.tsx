@@ -377,6 +377,7 @@ export default function SignatureLane(props: Props) {
     const rect = canvasRef.current!.getBoundingClientRect()
     const pos = { x: event.clientX - rect.left, y: event.clientY - rect.top }
     if (pos.x < LABEL_WIDTH) return
+    if (editing && !commitEditing()) return
     const hit = markerHit(pos.x, pos.y)
     if (!hit) return
     signatureScopeActiveRef.current = true

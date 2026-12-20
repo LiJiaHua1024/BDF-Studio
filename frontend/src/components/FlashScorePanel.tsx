@@ -103,6 +103,7 @@ export default function FlashScorePanel(props: Props) {
   const pollSeqRef = useRef(0)
   const activePollTokenRef = useRef(0)
   const abcDownloadSeqRef = useRef(0)
+  const statusSeqRef = useRef(0)
   const livePreviewRef = useRef(livePreviewAudio)
   livePreviewRef.current = livePreviewAudio
   const activeProjectIdRef = useRef(props.project.id)
@@ -208,16 +209,17 @@ export default function FlashScorePanel(props: Props) {
   const refreshStatus = useCallback(async () => {
     const targetProjectId = activeProjectIdRef.current
     const targetEpoch = sessionEpochRef.current
+    const statusSeq = ++statusSeqRef.current
     setStatusLoading(true)
     try {
       const next = await api.flashStatus()
-      setStatus(next)
+      if (statusSeqRef.current === statusSeq) setStatus(next)
     } catch (error) {
       if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === targetEpoch) {
         setSessionError(responseErrorMessage(error))
       }
     } finally {
-      setStatusLoading(false)
+      if (statusSeqRef.current === statusSeq) setStatusLoading(false)
     }
   }, [])
 
@@ -421,11 +423,12 @@ export default function FlashScorePanel(props: Props) {
   const handleWake = async () => {
     const targetProjectId = props.project.id
     const targetEpoch = sessionEpochRef.current
+    const statusSeq = ++statusSeqRef.current
     setWaking(true)
     setSessionError('')
     try {
       const next = await api.flashWake()
-      setStatus(next)
+      if (statusSeqRef.current === statusSeq) setStatus(next)
     } catch (error) {
       if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === targetEpoch) {
         setSessionError(responseErrorMessage(error))
@@ -438,11 +441,12 @@ export default function FlashScorePanel(props: Props) {
   const handleReleaseVram = async () => {
     const targetProjectId = props.project.id
     const targetEpoch = sessionEpochRef.current
+    const statusSeq = ++statusSeqRef.current
     setReleasingVram(true)
     setSessionError('')
     try {
       const res = await api.flashShutdown()
-      if (res.status) setStatus(res.status)
+      if (res.status && statusSeqRef.current === statusSeq) setStatus(res.status)
       if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== targetEpoch) return
       if (res.released) {
         setImportedSummary(t('Released ACE Music Flash GPU memory so ACE-Step / SoulX can run cleanly.'))
@@ -891,7 +895,7 @@ export default function FlashScorePanel(props: Props) {
           <button
             type="button"
             className="add-layer-commit-button"
-            disabled={submitting || retaking || sessionStatus === 'queued' || sessionStatus === 'running'}
+            disabled={submitting || retaking || importing || sessionStatus === 'queued' || sessionStatus === 'running'}
             onClick={() => void startGeneration()}
           >
             <Sparkles size={13} aria-hidden="true" />

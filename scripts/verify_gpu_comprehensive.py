@@ -666,7 +666,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", choices=["svs", "svc", "ace", "speech", "demucs", "midi-ddsp", "http"], nargs="*")
     args = parser.parse_args()
-    os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
+    if (os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None) or "").strip() == "1":
+        raise RuntimeError("fixture mode is forbidden for real GPU verification")
     for child in ("svs", "svc", "ace", "speech", "demucs"):
         (OUT / child).mkdir(parents=True, exist_ok=True)
     runner = Runner(OUT)

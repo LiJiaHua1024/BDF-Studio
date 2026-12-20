@@ -6,6 +6,7 @@ ACE-Step text2music backend; it deliberately does not claim semantic frame under
 """
 from __future__ import annotations
 
+import math
 import subprocess
 import time
 from pathlib import Path
@@ -196,8 +197,17 @@ def video_composer_range(
         raise ValueError("Video Composer requires an imported video")
     if use_loop:
         raw = (project.metadata or {}).get("playback_loop") or {}
-        start_ticks = int(round(float(raw.get("start", -1))))
-        end_ticks = int(round(float(raw.get("end", -1))))
+        if not isinstance(raw, dict):
+            raise ValueError("invalid playback_loop range")
+        try:
+            raw_start = float(raw.get("start", -1))
+            raw_end = float(raw.get("end", -1))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("invalid playback_loop range") from exc
+        if not math.isfinite(raw_start) or not math.isfinite(raw_end):
+            raise ValueError("invalid playback_loop range")
+        start_ticks = int(round(raw_start))
+        end_ticks = int(round(raw_end))
         if end_ticks <= start_ticks:
             raise ValueError("draw a loop/time range before generating for a selected range")
         range_label = "loop range"
@@ -221,7 +231,11 @@ def video_composer_range(
         raise ValueError("video scoring range exceeds the local ACE-Step 180-second text2music limit; score a shorter cue instead of silently truncating")
     analysis_start_ticks = max(start_ticks, clip.start_ticks)
     analysis_end_ticks = min(end_ticks, clip_end)
-    source_offset_seconds = project.ticks_to_seconds(clip.offset_ticks) if clip.offset_ticks else 0.0
+    source_offset_seconds = (
+        project.seconds_between_ticks(clip.start_ticks - int(clip.offset_ticks), clip.start_ticks)
+        if clip.offset_ticks
+        else 0.0
+    )
     timeline_offset = project.seconds_between_ticks(clip.start_ticks, analysis_start_ticks)
     analysis_duration = project.tick_duration_seconds(analysis_start_ticks, analysis_end_ticks - analysis_start_ticks)
     analysis_duration = min(analysis_duration, max(0.0, clip.duration_seconds - source_offset_seconds - timeline_offset))

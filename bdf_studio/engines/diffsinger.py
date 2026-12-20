@@ -2274,6 +2274,8 @@ class DiffSingerEngine:
         speaker_mix = validate_speaker_mix(vb, raw_mix) if raw_mix else {}
         req_steps = int(steps if steps is not None else getattr(track, "diffsinger_steps", 20) or 20)
         req_depth = float(depth if depth is not None else getattr(track, "diffsinger_depth", 1.0) if getattr(track, "diffsinger_depth", None) is not None else 1.0)
+        if not math.isfinite(req_depth) or req_depth <= 0.0:
+            raise ValueError("diffsinger_depth must be finite and positive")
         if vb.variance_capabilities.get("use_variable_depth"):
             max_d = float(vb.variance_capabilities.get("max_depth", 1.0) or 1.0)
             req_depth = min(max(0.01, req_depth), max(0.01, max_d))

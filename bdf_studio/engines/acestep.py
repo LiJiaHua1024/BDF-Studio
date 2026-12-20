@@ -277,10 +277,13 @@ def _target_duration_seconds(config: dict[str, Any]) -> float | None:
 
 def fit_audio_duration(path: Path, target_seconds: float | None) -> None:
     """Trim or zero-pad generated audio to the requested production duration."""
-    if target_seconds is None or target_seconds <= 0:
+    if target_seconds is None:
+        return
+    target_val = float(target_seconds)
+    if not math.isfinite(target_val) or target_val <= 0:
         return
     audio, sample_rate = sf.read(str(path), always_2d=True)
-    target_frames = int(round(target_seconds * sample_rate))
+    target_frames = int(round(target_val * sample_rate))
     if target_frames <= 0 or audio.shape[0] == target_frames:
         return
     if audio.shape[0] > target_frames:
@@ -719,7 +722,7 @@ class ACEStepEngine:
         bpm_value = float(bpm)
         if not math.isfinite(dur_value) or dur_value <= 0.0:
             raise ValueError("duration must be a finite positive number")
-        if not math.isfinite(bpm_value) or bpm_value <= 0.0:
+        if not math.isfinite(bpm_value) or bpm_value <= 0.0 or round(bpm_value) < 1:
             raise ValueError("bpm must be a finite positive number")
         tracks = normalize_complete_track_classes(track_classes)
         track_instruction = "Complete the input track with " + " | ".join(name.upper() for name in tracks) + ":"
@@ -760,7 +763,7 @@ class ACEStepEngine:
         bpm_value = float(bpm)
         if not math.isfinite(dur_value) or dur_value <= 0.0:
             raise ValueError("duration must be a finite positive number")
-        if not math.isfinite(bpm_value) or bpm_value <= 0.0:
+        if not math.isfinite(bpm_value) or bpm_value <= 0.0 or round(bpm_value) < 1:
             raise ValueError("bpm must be a finite positive number")
         repaint_start = 0.0 if repaint_start_s is None else float(repaint_start_s)
         repaint_end = -1.0 if repaint_end_s is None else float(repaint_end_s)
@@ -768,6 +771,8 @@ class ACEStepEngine:
             raise ValueError("repaint_start_s must be finite and >= 0 (or -1)")
         if not math.isfinite(repaint_end) or (repaint_end != -1.0 and repaint_end <= repaint_start):
             raise ValueError("repaint_end_s must be finite and > repaint_start_s (or -1)")
+        if repaint_start == -1.0 and repaint_end != -1.0:
+            raise ValueError("repaint_start_s cannot be -1 when repaint_end_s is explicit")
         return self._run_generation(
             {
                 # ACE-Step lego emits only the requested new track, not a full mix.
@@ -824,6 +829,12 @@ class ACEStepEngine:
         noise_strength = float(cover_noise_strength)
         if not 0.0 <= noise_strength <= 1.0:
             raise ValueError("ACE-Step cover noise strength must be between 0.0 and 1.0")
+        bpm_int: int | None = None
+        if bpm is not None:
+            bpm_value = float(bpm)
+            if not math.isfinite(bpm_value) or bpm_value <= 0.0 or round(bpm_value) < 1:
+                raise ValueError("bpm must be a finite positive number")
+            bpm_int = round(bpm_value)
         lyric_text = (lyrics or "").strip()
         return self._run_generation(
             {
@@ -841,7 +852,7 @@ class ACEStepEngine:
                 # Project-derived tempo/key conditioning. Empty keyscale means the
                 # detector found no confident tonal centre; upstream treats empty as
                 # unspecified rather than as a fabricated key.
-                **({"bpm": int(bpm)} if bpm else {}),
+                **({"bpm": bpm_int} if bpm_int is not None else {}),
                 **({"keyscale": str(keyscale)} if str(keyscale or "").strip() else {}),
             },
             output_path,
@@ -852,12 +863,16 @@ class ACEStepEngine:
     def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, lyrics: str = "", repaint_strength: float = 0.5, cancellation: CancellationToken | None = None, progress=None) -> Path:
         if not source_audio.exists():
             raise FileNotFoundError(source_audio)
+        start_s = float(start_s)
+        end_s = float(end_s)
         if not math.isfinite(start_s) or not math.isfinite(end_s):
             raise ValueError("repaint start and end must be finite numbers")
         if start_s < 0 and start_s != -1:
             raise ValueError("repaint start must be non-negative")
         if end_s != -1 and end_s <= start_s:
             raise ValueError("repaint end must be greater than start")
+        if start_s == -1.0 and end_s != -1.0:
+            raise ValueError("repaint start cannot be -1 when end is explicit")
         strength = float(repaint_strength)
         if not 0.0 <= strength <= 1.0:
             raise ValueError("repaint strength must be between 0.0 and 1.0")
@@ -885,6 +900,9 @@ class ACEStepEngine:
 
     def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]", cancellation: CancellationToken | None = None, progress=None) -> Path:
         requested_duration = float(duration)
+        bpm_value = float(bpm)
+        if not math.isfinite(bpm_value) or bpm_value <= 0.0 or round(bpm_value) < 1:
+            raise ValueError("bpm must be a finite positive number")
         generation_duration = safe_text2music_generation_duration(requested_duration)
         return self._run_generation(
             {
@@ -895,7 +913,7 @@ class ACEStepEngine:
                 # Generate at the documented upstream minimum, then fit below.
                 # Direct sub-10s text2music calls can collapse into DC/noise.
                 "duration": round(generation_duration, 2),
-                "bpm": round(bpm),
+                "bpm": round(bpm_value),
             },
             output_path,
             cancellation,

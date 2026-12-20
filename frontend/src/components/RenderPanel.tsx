@@ -277,10 +277,14 @@ function RenderPanel(props: Props) {
   const desktopExportSeqRef = useRef(0)
   const actionSeqRef = useRef(0)
   const dsSeqRef = useRef(0)
+  const projectEpochRef = useRef(0)
+  const txSeqRef = useRef(0)
   useEffect(() => {
     desktopExportSeqRef.current += 1
     actionSeqRef.current += 1
     dsSeqRef.current += 1
+    projectEpochRef.current += 1
+    txSeqRef.current += 1
     setBusy(null)
     setDsBusy(null)
     setPolishNotice('')
@@ -534,10 +538,11 @@ function RenderPanel(props: Props) {
     if (!props.onFlushSave || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
     event.preventDefault()
     const targetProjectId = props.project.id
+    const seq = ++desktopExportSeqRef.current
     void (async () => {
       try {
         const ok = await props.onFlushSave?.()
-        if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId) return
+        if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || desktopExportSeqRef.current !== seq) return
         if (!ok) {
           setError(t('Please save the project before exporting.'))
           return
@@ -550,7 +555,7 @@ function RenderPanel(props: Props) {
         anchor.click()
         anchor.remove()
       } catch (e: any) {
-        if (mountedRef.current && activeProjectIdRef.current === targetProjectId) setError(readableError(e))
+        if (mountedRef.current && activeProjectIdRef.current === targetProjectId && desktopExportSeqRef.current === seq) setError(readableError(e))
       }
     })()
   }
@@ -565,13 +570,20 @@ function RenderPanel(props: Props) {
 
   async function uploadReference(file: File) {
     if (!props.track) return
+    const targetProjectId = props.project.id
+    const targetTrackId = props.track.id
+    const epoch = projectEpochRef.current
     setError('')
     try {
       const voice = await uploadVoice(file)
+      if (!mountedRef.current) return
       setVoices(current => [voice, ...current])
       api.recordVoiceUse(voice.id).catch(() => {})
-      props.onPatchTrack(props.track.id, { reference_voice_path: voice.path, voice_id: voice.id })
-    } catch (e: any) { setError(readableError(e)) }
+      if (activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch || activeTrackIdRef.current !== targetTrackId) return
+      props.onPatchTrack(targetTrackId, { reference_voice_path: voice.path, voice_id: voice.id })
+    } catch (e: any) {
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch) setError(readableError(e))
+    }
   }
 
   async function importDiffSingerPackage(file: File) {
@@ -832,27 +844,35 @@ function RenderPanel(props: Props) {
     if (!props.track) return
     const targetProjectId = props.project.id
     const targetTrackId = props.track.id
+    const epoch = projectEpochRef.current
+    const txSeq = ++txSeqRef.current
+    const isCurrentTx = () => mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch && txSeqRef.current === txSeq
     setPresetError('')
     setPresetMessage('')
     try {
       await flushOrSaveProject(props.project, t('Please save the project before syncing presets.'))
     } catch (error: any) {
-      if (mountedRef.current) setPresetError(readableError(error))
+      if (isCurrentTx()) setPresetError(readableError(error))
       return
     }
+    if (!isCurrentTx()) return
     props.beginTransaction?.()
+    let txActive = true
     try {
       const result = await api.applyUnisonPreset(targetProjectId, targetTrackId, presetId)
+      if (!isCurrentTx()) return
       props.updateProject(project => {
         if (project.id !== targetProjectId) return
         const index = project.tracks.findIndex(item => item.id === result.track.id)
         if (index >= 0) project.tracks[index] = result.track
       }, true)
-      if (mountedRef.current) setPresetMessage(t('Applied local Unison preset “{name}”.', { name: result.preset.name }))
-    } catch (error: any) {
-      if (mountedRef.current) setPresetError(readableError(error))
-    } finally {
+      txActive = false
       props.endTransaction?.()
+      setPresetMessage(t('Applied local Unison preset “{name}”.', { name: result.preset.name }))
+    } catch (error: any) {
+      if (isCurrentTx()) setPresetError(readableError(error))
+    } finally {
+      if (txActive && projectEpochRef.current === epoch && txSeqRef.current === txSeq) props.endTransaction?.()
     }
   }
 
@@ -900,23 +920,35 @@ function RenderPanel(props: Props) {
     if (!props.track) return
     const targetProjectId = props.project.id
     const targetTrackId = props.track.id
+    const epoch = projectEpochRef.current
+    const txSeq = ++txSeqRef.current
+    const isCurrentTx = () => mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch && txSeqRef.current === txSeq
     setPresetError(''); setPresetMessage('')
     try {
       await flushOrSaveProject(props.project, t('Please save the project before syncing presets.'))
     } catch (error: any) {
-      if (mountedRef.current) setPresetError(readableError(error))
+      if (isCurrentTx()) setPresetError(readableError(error))
       return
     }
+    if (!isCurrentTx()) return
     props.beginTransaction?.()
+    let txActive = true
     try {
       const result = await api.applyInstrumentUnisonPreset(targetProjectId, targetTrackId, presetId)
+      if (!isCurrentTx()) return
       props.updateProject(project => {
         if (project.id !== targetProjectId) return
         const index = project.tracks.findIndex(item => item.id === result.track.id)
         if (index >= 0) project.tracks[index] = result.track
       }, true)
-      if (mountedRef.current) setPresetMessage(t('Applied local instrument Unison preset “{name}”.', { name: result.preset.name }))
-    } catch (error: any) { if (mountedRef.current) setPresetError(readableError(error)) } finally { props.endTransaction?.() }
+      txActive = false
+      props.endTransaction?.()
+      setPresetMessage(t('Applied local instrument Unison preset “{name}”.', { name: result.preset.name }))
+    } catch (error: any) {
+      if (isCurrentTx()) setPresetError(readableError(error))
+    } finally {
+      if (txActive && projectEpochRef.current === epoch && txSeqRef.current === txSeq) props.endTransaction?.()
+    }
   }
 
   async function renameSavedInstrumentUnisonPreset(preset: InstrumentUnisonPreset) {
@@ -1087,12 +1119,19 @@ function RenderPanel(props: Props) {
   async function trimSelectedVoice() {
     const voice = selectedVoice
     if (!voice || !props.track) return
+    const targetProjectId = props.project.id
+    const targetTrackId = props.track.id
+    const epoch = projectEpochRef.current
     setError('')
     try {
       const trimmed = await api.trimVoice(voice.id, trimStart, trimEnd)
+      if (!mountedRef.current) return
       setVoices(current => [trimmed, ...current.filter(item => item.id !== trimmed.id)])
-      props.onPatchTrack(props.track.id, { reference_voice_path: trimmed.path, voice_id: trimmed.id })
-    } catch (e: any) { setError(readableError(e)) }
+      if (activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch || activeTrackIdRef.current !== targetTrackId) return
+      props.onPatchTrack(targetTrackId, { reference_voice_path: trimmed.path, voice_id: trimmed.id })
+    } catch (e: any) {
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch) setError(readableError(e))
+    }
   }
 
   async function deleteSelectedVoice() {
@@ -1106,11 +1145,16 @@ function RenderPanel(props: Props) {
   }
 
   async function uploadSource(file: File) {
+    const targetProjectId = props.project.id
+    const epoch = projectEpochRef.current
     setError('')
     try {
       const result = await uploadFile(file)
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
       props.onSourceAudioChange(result.path)
-    } catch (e: any) { setError(readableError(e)) }
+    } catch (e: any) {
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch) setError(readableError(e))
+    }
   }
 
 
@@ -1234,23 +1278,25 @@ function RenderPanel(props: Props) {
   async function insertMediaSampleAtPlayhead(sample: any) {
     const targetProject = props.project
     const targetProjectId = targetProject.id
-    const seq = ++actionSeqRef.current
+    const epoch = projectEpochRef.current
+    const txSeq = ++txSeqRef.current
+    const isCurrentTx = () => mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch && txSeqRef.current === txSeq
     try {
       await flushOrSaveProject(targetProject, t('Please save the project before saving or inserting samples.'))
     } catch (insertError: any) {
-      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+      if (isCurrentTx()) {
         setSampleMessage(insertError?.message || String(insertError))
       }
       return
     }
-    if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
+    if (!isCurrentTx()) return
     props.beginTransaction?.()
     let txActive = true
     try {
       const result = sample.kind === 'video'
         ? await api.insertVideoSample(targetProjectId, sample.id, Math.max(0, Math.round(props.playheadTicks)))
         : await api.insertAudioSample(targetProjectId, sample.id, Math.max(0, Math.round(props.playheadTicks)))
-      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
+      if (!isCurrentTx()) return
       props.updateProject(project => {
         if (project.id !== targetProjectId) return
         for (const key of Object.keys(project)) delete (project as any)[key]
@@ -1260,15 +1306,11 @@ function RenderPanel(props: Props) {
       props.endTransaction?.()
       setSampleMessage(sample.kind === 'video' ? t('Inserted video sample into the lane at the playhead') : t('Inserted audio sample on a fresh track at the playhead'))
     } catch (insertError: any) {
-      if (txActive && activeProjectIdRef.current === targetProjectId) {
-        txActive = false
-        props.endTransaction?.()
-      }
-      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+      if (isCurrentTx()) {
         setSampleMessage(insertError?.message || String(insertError))
       }
     } finally {
-      if (txActive && activeProjectIdRef.current === targetProjectId) props.endTransaction?.()
+      if (txActive && projectEpochRef.current === epoch && txSeqRef.current === txSeq) props.endTransaction?.()
     }
   }
 
@@ -1289,20 +1331,23 @@ function RenderPanel(props: Props) {
     }
     const targetProject = props.project
     const targetProjectId = targetProject.id
-    const seq = ++actionSeqRef.current
+    const epoch = projectEpochRef.current
+    const txSeq = ++txSeqRef.current
+    const isCurrentTx = () => mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch && txSeqRef.current === txSeq
     try {
       await flushOrSaveProject(targetProject, t('Please save the project before saving or inserting samples.'))
     } catch (sampleError: any) {
-      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+      if (isCurrentTx()) {
         setSampleMessage(sampleError?.message || String(sampleError))
       }
       return
     }
-    if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
+    if (!isCurrentTx()) return
     props.beginTransaction?.()
+    let txActive = true
     try {
       const result = await api.insertSample(targetProjectId, sample.id, { target_track_id: activeSampleTarget.id, start_ticks: Math.max(0, Math.round(props.playheadTicks)) })
-      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
+      if (!isCurrentTx()) return
       // The server may publish this mutation over SSE before the POST continuation
       // resumes. Adopt the exact server project transiently, then close the
       // transaction so the undo snapshot is the pre-insertion project rather than
@@ -1312,13 +1357,15 @@ function RenderPanel(props: Props) {
         for (const key of Object.keys(project)) delete (project as any)[key]
         Object.assign(project, result.project)
       }, true)
+      txActive = false
+      props.endTransaction?.()
       setSampleMessage(t('Inserted “{name}” at the playhead', { name: sample.name }))
     } catch (sampleError: any) {
-      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+      if (isCurrentTx()) {
         setSampleMessage(sampleError?.message || String(sampleError))
       }
     } finally {
-      if (activeProjectIdRef.current === targetProjectId) props.endTransaction?.()
+      if (txActive && projectEpochRef.current === epoch && txSeqRef.current === txSeq) props.endTransaction?.()
     }
   }
 
@@ -1622,8 +1669,11 @@ function RenderPanel(props: Props) {
     const targetProject = props.project
     const targetProjectId = targetProject.id
     const targetTrackId = props.track.id
+    const epoch = projectEpochRef.current
     const seq = ++actionSeqRef.current
-    const isCurrent = () => mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq
+    const txSeq = ++txSeqRef.current
+    const isCurrent = () => mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch && actionSeqRef.current === seq
+    const isCurrentTx = () => isCurrent() && txSeqRef.current === txSeq
     setBusy('corrected-vocal-midi')
     setLyricsError('')
     setLyricsNotice('')
@@ -1636,11 +1686,12 @@ function RenderPanel(props: Props) {
       }
       return
     }
-    if (!isCurrent()) return
+    if (!isCurrentTx()) return
     props.beginTransaction?.()
+    let txActive = true
     try {
       const result = await api.clipVocalToMidi(targetProjectId, targetTrackId, clipId)
-      if (!isCurrent()) return
+      if (!isCurrentTx()) return
       props.updateProject(project => {
         if (project.id !== targetProjectId) return
         project.metadata = result.project.metadata
@@ -1648,6 +1699,8 @@ function RenderPanel(props: Props) {
         if (index >= 0) project.tracks[index] = result.track
         else project.tracks.push(result.track)
       }, true)
+      txActive = false
+      props.endTransaction?.()
       const noteCount = Number(result.provenance.note_count || result.track.notes.length)
       const assigned = Number(result.provenance.assigned_word_count || 0)
       const source = String(result.provenance.lyric_source || '')
@@ -1659,7 +1712,7 @@ function RenderPanel(props: Props) {
     } catch (error: any) {
       if (isCurrent()) setLyricsError(error?.message || String(error))
     } finally {
-      if (activeProjectIdRef.current === targetProjectId) props.endTransaction?.()
+      if (txActive && projectEpochRef.current === epoch && txSeqRef.current === txSeq) props.endTransaction?.()
       if (isCurrent()) setBusy(null)
     }
   }
@@ -1690,15 +1743,22 @@ function RenderPanel(props: Props) {
   }
 
   async function importClipFile(file: File | DesktopLocalFile) {
+    const targetProject = props.project
+    const targetProjectId = targetProject.id
+    const epoch = projectEpochRef.current
     setError('')
     try {
-      await flushOrSaveProject(props.project, t('Please save the project before importing.'))
+      await flushOrSaveProject(targetProject, t('Please save the project before importing.'))
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
       const targetTrackId = isAudioTargetTrack(props.track) ? props.track?.id : undefined
       const imported = isDesktopLocalImport(file)
-        ? await api.importDesktopAudioClip({ project_id: props.project.id, path: file.path, start_ticks: props.playheadTicks, track_id: targetTrackId }, desktopSessionToken())
-        : await importAudioClip(props.project.id, file, props.playheadTicks, targetTrackId)
+        ? await api.importDesktopAudioClip({ project_id: targetProjectId, path: file.path, start_ticks: props.playheadTicks, track_id: targetTrackId }, desktopSessionToken())
+        : await importAudioClip(targetProjectId, file, props.playheadTicks, targetTrackId)
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
       props.onSourceAudioChange(imported.clip.path, imported.clip.id)
-    } catch (e: any) { setError(readableError(e)) }
+    } catch (e: any) {
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch) setError(readableError(e))
+    }
   }
 
   async function chooseClipImportFile() {

@@ -1859,6 +1859,7 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
             elif clip_start < start_ticks and clip_end <= end_ticks:
                 clip.duration_ticks = start_ticks - clip_start
                 clip.fade_out_ticks = 0
+                clip.fade_in_ticks = min(clip.fade_in_ticks, max(0, clip.duration_ticks))
                 if clip.duration_ticks > 0:
                     new_clips.append(clip)
                     removed["clips"] += 1
@@ -1868,6 +1869,7 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                 clip.duration_ticks = clip_end - end_ticks
                 clip.start_ticks = start_ticks
                 clip.fade_in_ticks = 0
+                clip.fade_out_ticks = min(clip.fade_out_ticks, max(0, clip.duration_ticks))
                 new_clips.append(clip)
                 removed["clips"] += 1
             else:  # crosses the whole deletion range
@@ -1877,8 +1879,10 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                 right.duration_ticks = clip_end - end_ticks
                 right.offset_ticks += end_ticks - clip_start
                 right.fade_in_ticks = 0
+                right.fade_out_ticks = min(right.fade_out_ticks, max(0, right.duration_ticks))
                 clip.duration_ticks = start_ticks - clip_start
                 clip.fade_out_ticks = 0
+                clip.fade_in_ticks = min(clip.fade_in_ticks, max(0, clip.duration_ticks))
                 if clip.duration_ticks > 0:
                     new_clips.append(clip)
                 if right.duration_ticks > 0:

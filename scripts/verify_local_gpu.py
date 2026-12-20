@@ -93,7 +93,8 @@ def main() -> int:
     parser.add_argument("--hf-endpoint", default=os.environ.get("HF_ENDPOINT", ""))
     args = parser.parse_args()
 
-    os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
+    if (os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None) or "").strip() == "1":
+        raise RuntimeError("fixture mode is forbidden for real GPU verification")
     report = {"started_at": time.time(), "steps": []}
     artifacts = ROOT / "artifacts" / "local_gpu"
     artifacts.mkdir(parents=True, exist_ok=True)

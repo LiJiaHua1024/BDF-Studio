@@ -60,6 +60,9 @@ export function vocalAutomationPointsForLane(track: Track, clipId: string | unde
 }
 
 export function writeVocalAutomationLanePoints(track: Track, clipId: string | undefined, lane: keyof VocalAutomation, points: EnvelopePoint[]): void {
+  if (clipId && lane !== 'volume' && lane !== 'pan' && !(track.vocal_clips || []).some(item => item.id === clipId)) {
+    return
+  }
   const bounds = vocalClipAutomationBounds(track, clipId, lane)
   const boundedPoints = bounds
     ? points.filter(pt => pt.ticks >= bounds.start && pt.ticks <= bounds.end)

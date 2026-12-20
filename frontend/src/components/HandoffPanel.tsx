@@ -74,8 +74,10 @@ function HandoffPanel(props: Props) {
   const activeProjectIdRef = useRef(props.project.id)
   activeProjectIdRef.current = props.project.id
   const actionSeqRef = useRef(0)
+  const settingsSeqRef = useRef(0)
   useEffect(() => {
     actionSeqRef.current += 1
+    settingsSeqRef.current += 1
     setBusy('')
     setError('')
     setNotice('')
@@ -149,9 +151,9 @@ function HandoffPanel(props: Props) {
   function updateSettings(patch: Partial<HandoffSettings>, successMessage = '', options?: { lockControls?: boolean }) {
     const lockControls = options?.lockControls ?? true
     const targetProjectId = props.project.id
-    const seq = ++actionSeqRef.current
+    const seq = ++settingsSeqRef.current
     settingsPendingRef.current += 1
-    setBusy(lockControls ? 'settings' : 'directory')
+    setBusy(current => (!current || current === 'settings' || current === 'directory' ? (lockControls ? 'settings' : 'directory') : current))
     setError('')
     setNotice('')
     setOptimisticSettings(current => ({ ...(current || {}), ...patch }))
@@ -162,11 +164,11 @@ function HandoffPanel(props: Props) {
           const result = await api.updateHandoffSettings(patch)
           statusDirectoryRef.current = result.status.settings.directory || ''
           setStatus(result.status)
-          if (successMessage && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+          if (successMessage && activeProjectIdRef.current === targetProjectId && settingsSeqRef.current === seq) {
             setNotice(successMessage)
           }
         } catch (err) {
-          if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+          if (activeProjectIdRef.current === targetProjectId && settingsSeqRef.current === seq) {
             setError(errorText(err))
           }
         } finally {
@@ -174,7 +176,7 @@ function HandoffPanel(props: Props) {
           if (settingsPendingRef.current === 0) {
             setOptimisticSettings(null)
             if (activeProjectIdRef.current === targetProjectId) {
-              setBusy(current => (actionSeqRef.current === seq || current === 'settings' || current === 'directory' ? '' : current))
+              setBusy(current => (current === 'settings' || current === 'directory' ? '' : current))
             }
           }
         }
@@ -352,7 +354,7 @@ function HandoffPanel(props: Props) {
         className="handoff-toggle-row"
         testId="handoff-enabled-toggle"
         checked={Boolean(settings?.enabled)}
-        disabled={busy === 'settings'}
+        disabled={Boolean(busy) && busy !== 'directory'}
         onChange={checked => void toggleEnabled(checked)}
         label={t('Enable handoff directory')}
       />
@@ -363,16 +365,16 @@ function HandoffPanel(props: Props) {
       </label>
       <div className="handoff-button-row">
         <button type="button" data-testid="handoff-browse-button" disabled={!desktopNative || Boolean(busy)} title={desktopNative ? t('Choose the handoff folder with the native folder dialog') : t('Native folder browsing requires desktop mode; enter the absolute path manually in a browser')} onClick={() => void browseForDirectory()}>{busy === 'browse' ? t('Choosing…') : t('Browse…')}</button>
-        <button type="button" disabled={busy === 'settings' || busy === 'directory' || !directoryDraft.trim()} onClick={() => void applyDirectory()}>{t('Use folder')}</button>
+        <button type="button" disabled={Boolean(busy) || !directoryDraft.trim()} onClick={() => void applyDirectory()}>{t('Use folder')}</button>
         {settings?.directory && desktopNative && <button type="button" title={settings.directory} onClick={() => void revealPathTruthfully(settings.directory)}><FolderOpen size={12} aria-hidden="true" /> {t('Reveal')}</button>}
       </div>
       {status?.directory_error && <div className="handoff-error" role="alert">{status.directory_error}</div>}
       {settings?.settings_error && <div className="handoff-error" role="alert">{settings.settings_error}</div>}
 
       <div className="handoff-options-grid">
-        <DawCheckbox testId="handoff-auto-render-toggle" checked={Boolean(settings?.auto_mirror_renders)} disabled={!settings || busy === 'settings'} onChange={checked => void updateSettings(patchWithPendingDirectory({ auto_mirror_renders: checked }))} label={t('Mirror completed vocal renders')} />
-        <DawCheckbox testId="handoff-auto-export-toggle" checked={Boolean(settings?.auto_mirror_exports)} disabled={!settings || busy === 'settings'} onChange={checked => void updateSettings(patchWithPendingDirectory({ auto_mirror_exports: checked }))} label={t('Mirror WAV/stem exports')} />
-        <DawCheckbox testId="handoff-watch-toggle" checked={Boolean(settings?.watch_enabled)} disabled={!settings?.enabled || busy === 'settings'} onChange={checked => void updateSettings(patchWithPendingDirectory({ watch_enabled: checked }))} label={t('Watch hotfolder (notification only)')} />
+        <DawCheckbox testId="handoff-auto-render-toggle" checked={Boolean(settings?.auto_mirror_renders)} disabled={!settings || (Boolean(busy) && busy !== 'directory')} onChange={checked => void updateSettings(patchWithPendingDirectory({ auto_mirror_renders: checked }))} label={t('Mirror completed vocal renders')} />
+        <DawCheckbox testId="handoff-auto-export-toggle" checked={Boolean(settings?.auto_mirror_exports)} disabled={!settings || (Boolean(busy) && busy !== 'directory')} onChange={checked => void updateSettings(patchWithPendingDirectory({ auto_mirror_exports: checked }))} label={t('Mirror WAV/stem exports')} />
+        <DawCheckbox testId="handoff-watch-toggle" checked={Boolean(settings?.watch_enabled)} disabled={!settings?.enabled || (Boolean(busy) && busy !== 'directory')} onChange={checked => void updateSettings(patchWithPendingDirectory({ watch_enabled: checked }))} label={t('Watch hotfolder (notification only)')} />
       </div>
 
       <div className="handoff-actions">

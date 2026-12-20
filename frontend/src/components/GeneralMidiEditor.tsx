@@ -369,6 +369,7 @@ export default function GeneralMidiEditor(props: Props) {
   const laneKey = laneKind(activeControlKey)
   const otherController = laneKey === 'other' ? Math.max(0, Math.min(127, Number(activeControlKey.slice(2)) || 0)) : 64
   const [otherCcInput, setOtherCcInput] = useState(() => String(otherController))
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const otherCcInputRef = useRef<HTMLInputElement | null>(null)
   useEffect(() => {
     if (laneKey === 'other') setOtherCcInput(String(otherController))
@@ -1484,9 +1485,14 @@ export default function GeneralMidiEditor(props: Props) {
         return
       }
       if (event.button !== 0) return
+      if (dragRef.current || controlDragRef.current) return
       canvasRef.current?.setPointerCapture(event.pointerId)
       if (otherCcInputRef.current && document.activeElement === otherCcInputRef.current) {
+        const parsedCc = Number(otherCcInput.trim())
+        const nextCc = Number.isFinite(parsedCc) && otherCcInput.trim() ? Math.max(0, Math.min(127, Math.round(parsedCc))) : otherController
+        const keyChanged = `cc${nextCc}` !== lane.key
         otherCcInputRef.current.blur()
+        if (keyChanged) return
       }
       setActiveControlLaneId(lane.id)
       if (lane.key === 'velocity') {
@@ -1551,6 +1557,7 @@ export default function GeneralMidiEditor(props: Props) {
       return
     }
     if (event.button !== 0) return
+    if (dragRef.current || controlDragRef.current) return
     canvasRef.current?.setPointerCapture(event.pointerId)
     if (pos.y < RULER_HEIGHT) {
       props.onSeek(Math.max(0, Math.round(clip.start_ticks + localTickForX(pos.x))))
@@ -1820,7 +1827,7 @@ export default function GeneralMidiEditor(props: Props) {
         controlDragRef.current = null
         props.endTransaction()
       }
-      if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 4) {
+      if (!dragRef.current && !controlDragRef.current && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 4) {
         const width = 184
         const height = 138
         setContextMenu({
@@ -1989,6 +1996,13 @@ export default function GeneralMidiEditor(props: Props) {
       if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
+      const focusedInside = Boolean(document.activeElement && rootRef.current?.contains(document.activeElement))
+      const hoveringOtherPanel = Boolean(
+        document.querySelector(
+          '.arrangement-view:hover, .mixer-panel:hover, .track-list:hover, .tempo-lane:hover, .signature-lane:hover, .chord-lane:hover, .video-lane:hover, .piano-roll-shell:hover, .automation-panel:hover',
+        ),
+      )
+      if (hoveringOtherPanel && !focusedInside && !editorHoverRef.current) return
       const mod = event.ctrlKey || event.metaKey
       const key = event.key.toLowerCase()
       if (matchesShortcut(event, 'piano.tool-select')) {
@@ -2032,13 +2046,13 @@ export default function GeneralMidiEditor(props: Props) {
         }
         return
       }
-      if (matchesShortcut(event, 'piano.delete') && activeSelectedNoteIds.length && (editorHoverRef.current || !event.defaultPrevented)) {
+      if (matchesShortcut(event, 'piano.delete') && activeSelectedNoteIds.length) {
         event.preventDefault()
         event.stopImmediatePropagation()
         deleteSelectedNotes()
         return
       }
-      if (matchesShortcut(event, 'piano.delete') && selectedControlIds.length && (editorHoverRef.current || !event.defaultPrevented)) {
+      if (matchesShortcut(event, 'piano.delete') && selectedControlIds.length) {
         event.preventDefault()
         event.stopImmediatePropagation()
         deleteSelectedControlPoints()
@@ -2153,6 +2167,13 @@ export default function GeneralMidiEditor(props: Props) {
       if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || !clip) return
+      const focusedInside = Boolean(document.activeElement && rootRef.current?.contains(document.activeElement))
+      const hoveringOtherPanel = Boolean(
+        document.querySelector(
+          '.arrangement-view:hover, .mixer-panel:hover, .track-list:hover, .tempo-lane:hover, .signature-lane:hover, .chord-lane:hover, .video-lane:hover, .piano-roll-shell:hover, .automation-panel:hover',
+        ),
+      )
+      if (hoveringOtherPanel && !focusedInside && !editorHoverRef.current) return
       if (matchesShortcut(event, 'midi.split-clip')) {
         event.preventDefault()
         event.stopImmediatePropagation()
@@ -2174,7 +2195,7 @@ export default function GeneralMidiEditor(props: Props) {
   const playheadOverlayX = absoluteX(props.playheadTicks)
 
   return (
-    <div className="general-midi-editor" onPointerEnter={() => { editorHoverRef.current = true }} onPointerLeave={() => { editorHoverRef.current = false }}>
+    <div ref={rootRef} className="general-midi-editor" onPointerEnter={() => { editorHoverRef.current = true }} onPointerLeave={() => { editorHoverRef.current = false }}>
       <div className="piano-toolbar general-midi-toolbar">
         {props.headerPrefix && (
           <div className="v2-toolbar-prefix">

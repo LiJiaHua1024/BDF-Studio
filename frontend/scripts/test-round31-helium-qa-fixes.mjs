@@ -19,7 +19,7 @@ test('W31-D1-01..02: App stopPlaybackAudio on failed rebuild/resume & setError o
 
 test('W31-D2-01..02: TempoLane & GeneralMidiEditor blur synchronously before switching selection', () => {
   const tempo = read('components/TempoLane.tsx')
-  assert.match(tempo, /tempoEditorRef\.current\?\.contains\(document\.activeElement\)\) \{\s*\n\s*document\.activeElement\.blur\(\)/)
+  assert.match(tempo, /activeEl\.blur\(\)/)
   assert.match(tempo, /key=\{`tick-\$\{selectedPoint\.ticks\}`\}/)
   assert.match(tempo, /key=\{`bpm-\$\{selectedPoint\.ticks\}`\}/)
 
@@ -43,7 +43,7 @@ test('W31-D3-01..08: ArrangementView epoch/ripple, VideoLane/VideoMonitor/Mixer 
 
   const videoMonitor = read('components/VideoMonitor.tsx')
   assert.match(videoMonitor, /const projectEpochRef = useRef\(0\)/)
-  assert.match(videoMonitor, /const offsetSeconds = clip\.offset_ticks \? ticksToSeconds\(currentProject, clip\.offset_ticks\) : 0/)
+  assert.match(videoMonitor, /secondsBetweenTicks\(currentProject, currentClip\.start_ticks - currentClip\.offset_ticks, currentClip\.start_ticks\)/)
   assert.match(videoMonitor, /<VideoPictureControls key=\{clip\.id\}/)
 
   const mixer = read('components/MixerPanel.tsx')

@@ -2233,10 +2233,14 @@ export default function ArrangementView(props: Props) {
     }
   }
 
-  async function flushBeforeServerOp(): Promise<boolean> {
+  async function flushBeforeServerOp(targetProjectId?: string, expectedEpoch?: number): Promise<boolean> {
+    const resolvedProjectId = targetProjectId ?? props.project.id
+    const resolvedEpoch = expectedEpoch ?? projectEpochRef.current
     if (props.onFlushSave) {
       const ok = await props.onFlushSave()
-      if (!ok) setClipToolError(t('Save failed; could not sync latest arrangement edits before server operation'))
+      if (!ok && projectIdRef.current === resolvedProjectId && projectEpochRef.current === resolvedEpoch) {
+        setClipToolError(t('Save failed; could not sync latest arrangement edits before server operation'))
+      }
       return ok
     }
     await api.saveProject(props.project)
@@ -4805,7 +4809,7 @@ export default function ArrangementView(props: Props) {
             }]
           })
           if (track.vocal_clips) {
-            const sampleEnvelopePoint = <T extends { ticks: number; value: number; curve?: string; absolute_pitch?: number | null }>(lane: T[], ticks: number): T | null => {
+            const sampleEnvelopePoint = <T extends { ticks: number; value: number; curve?: string; absolute_pitch?: number | null; voiced?: boolean | null }>(lane: T[], ticks: number): T | null => {
               if (!lane.length) return null
               const ordered = [...lane].sort((a, b) => a.ticks - b.ticks)
               if (ticks < ordered[0].ticks) return { ...ordered[0], ticks, absolute_pitch: null }
@@ -4823,8 +4827,11 @@ export default function ArrangementView(props: Props) {
                   const value = left.value + (right.value - left.value) * ratio
                   const absPitch = left.absolute_pitch != null && right.absolute_pitch != null
                     ? left.absolute_pitch + (right.absolute_pitch - left.absolute_pitch) * ratio
-                    : null
-                  return { ...left, ticks, value, absolute_pitch: absPitch }
+                    : (left.absolute_pitch ?? right.absolute_pitch ?? null)
+                  const voiced = left.voiced === right.voiced
+                    ? left.voiced
+                    : (left.voiced != null ? left.voiced : right.voiced)
+                  return { ...left, ticks, value, absolute_pitch: absPitch, voiced }
                 }
               }
               return null
