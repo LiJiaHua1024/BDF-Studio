@@ -300,7 +300,9 @@ function HandoffPanel(props: Props) {
     } catch (err) {
       if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setError(errorText(err))
     } finally {
-      if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setBusy('')
+      if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+        setBusy(settingsPendingRef.current > 0 ? 'settings' : '')
+      }
     }
   }
 
@@ -403,7 +405,7 @@ function HandoffPanel(props: Props) {
       </div>
 
       <div className="handoff-button-row">
-        <button type="button" data-testid="handoff-scan-button" disabled={!handoffReady || Boolean(busy)} onClick={() => void scanNow()}><RefreshCw size={12} aria-hidden="true" /> {busy === 'scan' ? t('Scanning…') : t('Scan hotfolder now')}</button>
+        <button type="button" data-testid="handoff-scan-button" disabled={!handoffReady || (Boolean(busy) && busy !== 'settings' && busy !== 'directory')} onClick={() => void scanNow()}><RefreshCw size={12} aria-hidden="true" /> {busy === 'scan' ? t('Scanning…') : t('Scan hotfolder now')}</button>
       </div>
 
       <div className="handoff-status" data-testid="handoff-status" aria-live="polite">

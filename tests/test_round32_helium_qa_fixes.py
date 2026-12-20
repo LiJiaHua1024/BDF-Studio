@@ -255,16 +255,15 @@ def test_speech_temp_wavs_use_uuid():
     assert 'row{index}-{time.time_ns()}-{uuid.uuid4().hex[:8]}.wav' in src
 
 
-def test_gpu_scripts_refuse_fixture_mode_before_pop(monkeypatch: pytest.MonkeyPatch):
+def test_gpu_scripts_refuse_fixture_mode_with_whitespace_and_clear(monkeypatch: pytest.MonkeyPatch):
+    import os
+
     for rel in ("scripts/verify_gpu_v02_matrix.py", "scripts/render_gpu_studio_demo.py"):
         mod = _load_script(rel)
         monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", " 1 ")
         with pytest.raises(RuntimeError, match="fixture mode"):
             mod.reject_fixture_mode()
-        assert monkeypatch.setenv is not None
-        import os
-
-        assert os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE") == " 1 "
+        assert "BDF_STUDIO_CI_SYNTH_FIXTURE" not in os.environ
 
 
 def test_release_workflow_avoids_inline_tag_interpolation():

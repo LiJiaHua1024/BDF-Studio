@@ -58,7 +58,7 @@ test('W32-D3: ArrangementView required expectedEpoch & guards & vocal clip split
 test('W32-D4: HandoffPanel, RenderPanel, FlashScorePanel, SpeechStoryboard, MusicEnhancerPanel, SoundPool, SubWindowApp guards', () => {
   const handoff = read('components/HandoffPanel.tsx')
   assert.match(handoff, /data-testid="handoff-browse-button" disabled=\{!desktopNative \|\| Boolean\(busy\)\}/)
-  assert.match(handoff, /data-testid="handoff-scan-button" disabled=\{!handoffReady \|\| Boolean\(busy\)\}/)
+  assert.match(handoff, /data-testid="handoff-scan-button" disabled=\{!handoffReady \|\| \(Boolean\(busy\) && busy !== 'settings' && busy !== 'directory'\)\}/)
   assert.match(handoff, /const parsed = JSON\.parse\(raw\.slice\(jsonStart\)\)/)
 
   const render = read('components/RenderPanel.tsx')
