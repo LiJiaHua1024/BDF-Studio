@@ -3740,6 +3740,8 @@ export default function PianoRoll(props: Props) {
       notifyFrozenTrack()
       return
     }
+    const effectiveLang = language || props.track.language
+    const defaultPlaceholders = new Set(['啦', 'la', 'ら'])
     flushPersistentTransactions()
     props.beginTransaction()
     mutateTrack(track => {
@@ -3747,6 +3749,10 @@ export default function PianoRoll(props: Props) {
         if (props.clipId && note.clip_id !== props.clipId) continue
         if (!selectedSet.has(note.id)) continue
         note.language = language || null
+        const trimmed = (note.lyric || '').trim()
+        if (trimmed && (defaultPlaceholders.has(trimmed.toLowerCase()) || lyricLanguageProblem(trimmed, effectiveLang))) {
+          note.lyric = defaultBeginnerLyric(effectiveLang)
+        }
         note.phonemes = []
       }
     }, true)

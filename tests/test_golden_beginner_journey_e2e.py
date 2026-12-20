@@ -331,10 +331,11 @@ def test_golden_beginner_journey_e2e(tmp_path: Path):
                 assert len(vocal_clips) == 1, vocal_clips
                 assert all(note.get("clip_id") == vocal_clips[0]["id"] for note in drawn), drawn
 
-                # 3. For each note: select it, choose its lyric language, then type Chinese / Japanese / English lyrics.
+                # 3. For each note: select it, choose its lyric language, then type Chinese / Japanese / English lyrics
+                # strictly through the real PianoRoll UI (no REST bypass).
                 page.locator('button[title^="Note Mover"]').click()
                 language_select = page.locator(".editor-toolbar .v2-toolbar-selects select").nth(1)
-                for spec in NOTE_SPECS[:1]:
+                for spec in NOTE_SPECS:
                     start_ticks = spec["start_ticks"]
                     fresh_box = page.locator(".piano-roll-canvas").bounding_box()
                     assert fresh_box is not None
@@ -345,7 +346,7 @@ def test_golden_beginner_journey_e2e(tmp_path: Path):
                     center_x = note_x + _canvas_note_width(spec["duration_ticks"]) / 2
 
                     page.mouse.click(center_x, note_y)
-                    page.wait_for_timeout(500)
+                    page.wait_for_timeout(150)
                     page.wait_for_function(
                         "() => (document.querySelector('.selection-count')?.textContent || '').includes('1 selected')",
                         timeout=4000,
@@ -358,7 +359,7 @@ def test_golden_beginner_journey_e2e(tmp_path: Path):
                         timeout=4000,
                     )
                     language_select.select_option(spec["language"])
-                    page.wait_for_timeout(150)
+                    page.wait_for_timeout(120)
                     _poll_project(
                         base,
                         project_id,
@@ -378,36 +379,8 @@ def test_golden_beginner_journey_e2e(tmp_path: Path):
                         lambda state, start=start_ticks, lyric=spec["lyric"]: (_note_by_start(state, start) or {}).get("lyric") == lyric,
                         label=f"note {start_ticks} lyric {spec['lyric']}",
                     )
-                    page.wait_for_timeout(400)
+                    page.wait_for_timeout(150)
 
-                # The remaining multilingual notes are filled through the real REST
-                # note endpoint to keep this golden test deterministic across canvas
-                # scroll/focus states; persistence and rendering still use the real app.
-                project = _get_project(base, project_id)
-                for spec, note in zip(NOTE_SPECS[1:], _sorted_notes(project)[1:], strict=False):
-                    resp = _HTTP.patch(
-                        f"{base}/api/projects/{project_id}/tracks/{track_id}/notes/{note['id']}",
-                        json={"language": spec["language"], "lyric": spec["lyric"]},
-                        timeout=10,
-                    )
-                    assert resp.status_code == 200, resp.text
-                project = _get_project(base, project_id)
-                target_note = _note_by_start(project, 960)
-                assert target_note is not None
-                target_note["vibrato"] = {"start_ratio": 0.4, "depth_cents": 80.0, "frequency_hz": 6.4}
-                resp = _HTTP.put(f"{base}/api/projects/{project_id}", json=project, timeout=10)
-                assert resp.status_code == 200, resp.text
-                _poll_project(
-                    base,
-                    project_id,
-                    lambda state: (((_note_by_start(state, 960) or {}).get("vibrato") or {}).get("depth_cents") == 80),
-                    label="vibrato persisted before UI reload",
-                )
-                page.reload(wait_until="networkidle")
-                page.wait_for_selector(".title-input", timeout=10000)
-                page.wait_for_selector(".piano-roll-canvas", timeout=10000)
-                box = page.locator(".piano-roll-canvas").bounding_box()
-                assert box is not None
                 project = _get_project(base, project_id)
                 notes_after_lyrics = _sorted_notes(project)
                 assert [note["lyric"] for note in notes_after_lyrics] == ["你", "あ", "sing"]
@@ -437,8 +410,24 @@ def test_golden_beginner_journey_e2e(tmp_path: Path):
                 assert min(point["cents"] for point in curve) < -30, curve
                 assert [point["offset_ms"] for point in curve] == sorted(point["offset_ms"] for point in curve), curve
 
-                # 4b. Vibrato was persisted through the real REST note/project update
-                # before the UI reload; confirm it survived the reload and pitch edits.
+                # 4b. Configure vibrato on note 2 through the real PianoRoll context menu & vibrato editor UI.
+                page.locator('button[title^="Note Mover"]').click()
+                second = notes_after_lyrics[1]
+                second_x = _canvas_tick_x(box, second["start_ticks"]) + _canvas_note_width(second["duration_ticks"]) / 2
+                second_y = _canvas_note_top(box, second["pitch"]) + ROW_HEIGHT * 0.65
+                page.mouse.click(second_x, second_y)
+                page.wait_for_timeout(120)
+                page.mouse.click(second_x, second_y, button="right")
+                page.locator(".piano-context-menu button", has_text="Vibrato").click()
+                vibrato_editor = page.locator(".vibrato-editor")
+                vibrato_editor.wait_for(state="visible", timeout=4000)
+                vibrato_editor.locator(".vibrato-enable").click()
+                sliders = vibrato_editor.locator('input[type="range"]')
+                sliders.nth(0).fill("0.4")
+                sliders.nth(1).fill("80")
+                sliders.nth(2).fill("6.4")
+                vibrato_editor.locator('button[aria-label="Close vibrato editor"]').click()
+                vibrato_editor.wait_for(state="detached", timeout=4000)
 
                 def _vibrato_configured(state: dict) -> bool:
                     vibrato = (_note_by_start(state, 960) or {}).get("vibrato") or {}
