@@ -277,6 +277,7 @@ function RenderPanel(props: Props) {
   const desktopExportSeqRef = useRef(0)
   const actionSeqRef = useRef(0)
   const dsSeqRef = useRef(0)
+  const dsCatalogRefreshSeqRef = useRef(0)
   const projectEpochRef = useRef(0)
   const txSeqRef = useRef(0)
   const soundRefUploadSeqRef = useRef(0)
@@ -348,8 +349,9 @@ function RenderPanel(props: Props) {
       api.listVoices().then(setVoices).catch(() => {})
       api.listDiffSingerVoicebanks?.().then(setDsVoicebanks).catch(() => {})
       api.listDiffSingerVocoders?.().then(setDsVocoders).catch(() => {})
+      const catalogSeq = ++dsCatalogRefreshSeqRef.current
       api.listDiffSingerCatalog?.().then(res => {
-        if (disposed || !mountedRef.current) return
+        if (disposed || !mountedRef.current || dsCatalogRefreshSeqRef.current !== catalogSeq) return
         const items = res.items || []
         setDsCatalog(items)
         const isActive = (state?: string) => state === 'downloading' || state === 'verifying' || state === 'installing' || state === 'queued'
@@ -706,8 +708,9 @@ function RenderPanel(props: Props) {
       }
       if (pollInFlight) return
       pollInFlight = true
+      const pollSeq = ++dsCatalogRefreshSeqRef.current
       api.listDiffSingerCatalog().then(res => {
-        if (!mountedRef.current || dsPollGenRef.current !== mountGen) return
+        if (!mountedRef.current || dsPollGenRef.current !== mountGen || dsCatalogRefreshSeqRef.current !== pollSeq) return
         const items = res.items || []
         setDsCatalog(items)
         const completedIds: string[] = []
@@ -793,6 +796,7 @@ function RenderPanel(props: Props) {
 
   async function installDiffSingerCatalogPackage(itemId: string) {
     const mountGen = dsPollGenRef.current
+    dsCatalogRefreshSeqRef.current += 1
     setError('')
     setDsNotice('')
     setDsCatalogBusyIds(ids => (ids.includes(itemId) ? ids : [...ids, itemId]))
@@ -834,20 +838,27 @@ function RenderPanel(props: Props) {
       setPresetError(t('Enter a preset name before saving.'))
       return
     }
+    const targetProjectId = props.project.id
+    const targetTrackId = props.track.id
+    const targetLanguage = presetLanguage || props.track.language || 'zh'
+    const epoch = projectEpochRef.current
+    const isCurrentProject = () => mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch
     setPresetError('')
     setPresetMessage('')
     try {
       await flushOrSaveProject(props.project, t('Please save the project before syncing presets.'))
-      const preset = await api.saveUnisonPreset(props.project.id, props.track.id, {
+      if (!isCurrentProject()) return
+      const preset = await api.saveUnisonPreset(targetProjectId, targetTrackId, {
         name: presetName.trim(),
         tags: parsePresetTags(presetTags),
-        language: presetLanguage || props.track.language || 'zh',
+        language: targetLanguage,
       })
-      setUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)])
+      if (mountedRef.current) setUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)])
+      if (!isCurrentProject()) return
       setPresetName('')
       setPresetMessage(t('Saved local Unison preset “{name}”.', { name: preset.name }))
     } catch (error: any) {
-      setPresetError(readableError(error))
+      if (isCurrentProject()) setPresetError(readableError(error))
     }
   }
 
@@ -917,14 +928,22 @@ function RenderPanel(props: Props) {
       setPresetError(t('Enter a preset name before saving.'))
       return
     }
+    const targetProjectId = props.project.id
+    const targetTrackId = props.track.id
+    const epoch = projectEpochRef.current
+    const isCurrentProject = () => mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch
     setPresetError(''); setPresetMessage('')
     try {
       await flushOrSaveProject(props.project, t('Please save the project before syncing presets.'))
-      const preset = await api.saveInstrumentUnisonPreset(props.project.id, props.track.id, { name: presetName.trim(), tags: parsePresetTags(presetTags) })
-      setInstrumentUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)])
+      if (!isCurrentProject()) return
+      const preset = await api.saveInstrumentUnisonPreset(targetProjectId, targetTrackId, { name: presetName.trim(), tags: parsePresetTags(presetTags) })
+      if (mountedRef.current) setInstrumentUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)])
+      if (!isCurrentProject()) return
       setPresetName('')
       setPresetMessage(t('Saved local instrument Unison preset “{name}”.', { name: preset.name }))
-    } catch (error: any) { setPresetError(readableError(error)) }
+    } catch (error: any) {
+      if (isCurrentProject()) setPresetError(readableError(error))
+    }
   }
 
   async function applySavedInstrumentUnisonPreset(presetId: string) {
@@ -1194,25 +1213,33 @@ function RenderPanel(props: Props) {
       setSampleMessage(t('Select a vocal, MIDI/AI-instrument, audio, or video-lane source clip'))
       return
     }
-    const name = sampleName.trim() || activeSampleSource.label.replace(/ · .*/, '')
+    const targetProjectId = props.project.id
+    const targetTrackId = props.track?.id
+    const targetSource = activeSampleSource
+    const epoch = projectEpochRef.current
+    const isCurrentProject = () => mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch
+    const name = sampleName.trim() || targetSource.label.replace(/ · .*/, '')
     try {
       await flushOrSaveProject(props.project, t('Please save the project before saving or inserting samples.'))
+      if (!isCurrentProject()) return
       const common = { name, description: sampleDescription, tags: sampleTags.split(',').map(tag => tag.trim()).filter(Boolean) }
-      const clipId = activeSampleSource.id.slice(activeSampleSource.id.indexOf(':') + 1)
+      const clipId = targetSource.id.slice(targetSource.id.indexOf(':') + 1)
       const selection = layerTimeSelection
       const selectionTicks = selection ? { start_ticks: Math.max(0, Math.round(secondsToTicks(props.project, selection.startS))), end_ticks: Math.max(0, Math.round(secondsToTicks(props.project, selection.endS))) } : {}
-      const saved = activeSampleSource.kind === 'vocal'
-        ? await api.saveVocalSample(props.project.id, { ...common, track_id: props.track!.id, clip_id: clipId })
-        : activeSampleSource.kind === 'audio'
-          ? await api.saveAudioSample(props.project.id, { ...common, clip_id: clipId, ...selectionTicks })
-          : activeSampleSource.kind === 'video'
-            ? await api.saveVideoSample(props.project.id, { ...common })
-            : await api.saveMidiSample(props.project.id, { ...common, clip_id: clipId })
-      setSamples(await api.listSamples())
+      const saved = targetSource.kind === 'vocal'
+        ? await api.saveVocalSample(targetProjectId, { ...common, track_id: targetTrackId!, clip_id: clipId })
+        : targetSource.kind === 'audio'
+          ? await api.saveAudioSample(targetProjectId, { ...common, clip_id: clipId, ...selectionTicks })
+          : targetSource.kind === 'video'
+            ? await api.saveVideoSample(targetProjectId, { ...common })
+            : await api.saveMidiSample(targetProjectId, { ...common, clip_id: clipId })
+      const nextSamples = await api.listSamples()
+      if (mountedRef.current) setSamples(nextSamples)
+      if (!isCurrentProject()) return
       setSampleName(''); setSampleDescription(''); setSampleTags('')
       setSampleMessage(t('Saved local sample “{name}”', { name: saved.name }))
     } catch (sampleError: any) {
-      setSampleMessage(sampleError?.message || String(sampleError))
+      if (isCurrentProject()) setSampleMessage(sampleError?.message || String(sampleError))
     }
   }
 
@@ -1236,9 +1263,13 @@ function RenderPanel(props: Props) {
       setSampleMessage(t('Arrangement range samples support only vocal or MIDI/AI-instrument score tracks; audio/video content is unsupported'))
       return
     }
+    const targetProjectId = props.project.id
+    const epoch = projectEpochRef.current
+    const isCurrentProject = () => mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch
     try {
       await flushOrSaveProject(props.project, t('Please save the project before saving or inserting samples.'))
-      const saved = await api.saveArrangementSample(props.project.id, {
+      if (!isCurrentProject()) return
+      const saved = await api.saveArrangementSample(targetProjectId, {
         track_id: track.id,
         start_ticks: selection.startTicks,
         end_ticks: selection.endTicks,
@@ -1246,11 +1277,13 @@ function RenderPanel(props: Props) {
         description: sampleDescription,
         tags: sampleTags.split(',').map(tag => tag.trim()).filter(Boolean),
       })
-      setSamples(await api.listSamples())
+      const nextSamples = await api.listSamples()
+      if (mountedRef.current) setSamples(nextSamples)
+      if (!isCurrentProject()) return
       setSampleName(''); setSampleDescription(''); setSampleTags('')
       setSampleMessage(t('Saved arrangement range sample “{name}”', { name: saved.name }))
     } catch (sampleError: any) {
-      setSampleMessage(sampleError?.message || String(sampleError))
+      if (isCurrentProject()) setSampleMessage(sampleError?.message || String(sampleError))
     }
   }
 
@@ -1527,11 +1560,19 @@ function RenderPanel(props: Props) {
   }
 
   async function placeMedia(item: MediaFile) {
+    const targetProjectId = props.project.id
+    const targetTrackId = isAudioTargetTrack(props.track) ? props.track?.id : undefined
+    const targetPlayheadTicks = props.playheadTicks
+    const epoch = projectEpochRef.current
+    const isCurrentProject = () => mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch
     setError('')
     try {
       await flushOrSaveProject(props.project, t('Please save the project before saving or inserting samples.'))
-      await api.placeMediaClip(props.project.id, item.file_name, props.playheadTicks, isAudioTargetTrack(props.track) ? props.track?.id : undefined)
-    } catch (e: any) { setError(readableError(e)) }
+      if (!isCurrentProject()) return
+      await api.placeMediaClip(targetProjectId, item.file_name, targetPlayheadTicks, targetTrackId)
+    } catch (e: any) {
+      if (isCurrentProject()) setError(readableError(e))
+    }
   }
 
   async function cancelRenderJob(job: RenderJob) {

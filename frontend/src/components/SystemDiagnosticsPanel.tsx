@@ -212,9 +212,9 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       }
       if (pollInFlight) return
       pollInFlight = true
+      const pollSeq = ++sfRefreshSeqRef.current
       api.listSystemSoundFonts().then(info => {
-        if (!mountedRef.current || sfPollGenRef.current !== mountGen) return
-        sfRefreshSeqRef.current += 1
+        if (!mountedRef.current || sfPollGenRef.current !== mountGen || sfRefreshSeqRef.current !== pollSeq) return
         setSoundfontsInfo(info)
         const completedIds: string[] = []
         for (const [trackedId, meta] of [...sfTrackedRef.current.entries()]) {
@@ -285,9 +285,9 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       }
       if (pollInFlight) return
       pollInFlight = true
+      const pollSeq = ++dsRefreshSeqRef.current
       api.listDiffSingerCatalog().then(res => {
-        if (!mountedRef.current || dsPollGenRef.current !== mountGen) return
-        dsRefreshSeqRef.current += 1
+        if (!mountedRef.current || dsPollGenRef.current !== mountGen || dsRefreshSeqRef.current !== pollSeq) return
         const items = res.items || []
         setDsCatalog(items)
         const completedIds: string[] = []

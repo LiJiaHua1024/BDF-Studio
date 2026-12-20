@@ -3056,7 +3056,9 @@ export default function PianoRoll(props: Props) {
           if (!left || !right) return
           if (!isDiffSingerTrack && right.is_vowel && Math.abs(right.start_ms) < 0.75) return
           const rightEnd = right.start_ms + right.duration_ms
-          const boundary = Math.max(left.start_ms + minimum, Math.min(rightEnd - minimum, pianoPhonemeDrag.originalBoundary + deltaMs))
+          const pairSpan = Math.max(0, rightEnd - left.start_ms)
+          const effectiveMin = Math.min(minimum, pairSpan / 2)
+          const boundary = Math.max(left.start_ms + effectiveMin, Math.min(rightEnd - effectiveMin, pianoPhonemeDrag.originalBoundary + deltaMs))
           left.duration_ms = boundary - left.start_ms
           right.start_ms = boundary
           right.duration_ms = rightEnd - boundary
@@ -3067,15 +3069,19 @@ export default function PianoRoll(props: Props) {
           if (!isDiffSingerTrack && first.is_vowel && Math.abs(first.start_ms) < 0.75) return
           const fixedEnd = first.start_ms + first.duration_ms
           const lower = !isDiffSingerTrack ? (first.is_vowel ? 0 : -90) : -120
-          const upper = !isDiffSingerTrack ? (first.is_vowel ? 0 : Math.max(-90, Math.min(-40, fixedEnd - minimum))) : fixedEnd - minimum
-          const start = Math.max(lower, Math.min(upper, pianoPhonemeDrag.originalBoundary + deltaMs))
+          const rawUpper = !isDiffSingerTrack ? (first.is_vowel ? 0 : Math.max(-90, Math.min(-40, fixedEnd - minimum))) : fixedEnd - minimum
+          const effectiveUpper = Math.min(fixedEnd, Math.max(lower, rawUpper))
+          const effectiveLower = Math.min(lower, effectiveUpper)
+          const start = Math.max(effectiveLower, Math.min(effectiveUpper, pianoPhonemeDrag.originalBoundary + deltaMs))
           first.start_ms = start
           first.duration_ms = fixedEnd - start
           setPitchReadout(t('{symbol} start · {ms} ms (locked)', { symbol: first.symbol, ms: Math.round(start) }))
         } else {
           const last = phonemes[pianoPhonemeDrag.index]
           if (!last) return
-          const end = Math.max(last.start_ms + minimum, Math.min(pianoPhonemeDrag.durationMs + 80, pianoPhonemeDrag.originalBoundary + deltaMs))
+          const maxEnd = Math.max(last.start_ms, pianoPhonemeDrag.durationMs + 80)
+          const minEnd = Math.min(maxEnd, last.start_ms + minimum)
+          const end = Math.max(minEnd, Math.min(maxEnd, pianoPhonemeDrag.originalBoundary + deltaMs))
           last.duration_ms = end - last.start_ms
           setPitchReadout(t('{symbol} end · {ms} ms (locked)', { symbol: last.symbol, ms: Math.round(end) }))
         }
@@ -4496,6 +4502,12 @@ export default function PianoRoll(props: Props) {
     if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
     const text = event.clipboardData?.getData('text/plain') || ''
     const marked = text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND)
+    const hoveringOtherPastePanel = Boolean(
+      document.querySelector(
+        '.arrangement-view:hover, .tempo-lane:hover, .signature-lane:hover, .chord-lane:hover, .general-midi-editor:hover, .automation-panel:hover',
+      ),
+    )
+    if (hoveringOtherPastePanel && !pianoHoverRef.current) return
     if (!pianoHoverRef.current && !marked) return
     if (!marked && !clipboardRef.current.length) return
     event.preventDefault()

@@ -89,7 +89,7 @@ test('Panels flush pending saves before mutating or committing server-side actio
   assert.match(soundPool, /const place = useCallback[\s\S]{0,350}await props\.onFlushSave\(\)/)
 
   const renderPanel = readFileSync(join(frontendDir, 'src/components/RenderPanel.tsx'), 'utf-8')
-  assert.match(renderPanel, /async function placeMedia\(item: MediaFile\)[\s\S]{0,160}await flushOrSaveProject\(props\.project/)
+  assert.match(renderPanel, /async function placeMedia\(item: MediaFile\)[\s\S]{0,450}await flushOrSaveProject\(props\.project/)
   assert.match(renderPanel, /async function importClipFile\([\s\S]{0,280}await flushOrSaveProject\(targetProject/)
   assert.match(renderPanel, /<SoundPool[\s\S]{0,600}onFlushSave=\{props\.onFlushSave\}/)
 

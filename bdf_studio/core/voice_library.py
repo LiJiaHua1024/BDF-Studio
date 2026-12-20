@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import builtins
 import json
+import math
 import threading
 import time
 from collections.abc import Iterator
@@ -474,6 +475,10 @@ class VoiceLibrary:
 
 
     def create_trimmed_copy(self, voice_id: str, start_seconds: float, end_seconds: float) -> VoiceProfile:
+        start_seconds = float(start_seconds)
+        end_seconds = float(end_seconds)
+        if not math.isfinite(start_seconds) or not math.isfinite(end_seconds):
+            raise ValueError("trim requires finite start and end times")
         source_voice = self.get(voice_id)
         if start_seconds < 0 or end_seconds <= start_seconds:
             raise ValueError("trim requires 0 <= start < end")

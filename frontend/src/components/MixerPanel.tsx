@@ -342,6 +342,7 @@ function EqGraph(props: {
       className="eq-graph"
       aria-label={t('interactive EQ spectrum graph')}
       onPointerDown={event => {
+        if (event.button !== 0) return
         const rect = event.currentTarget.getBoundingClientRect()
         const band = hitBand(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height)
         if (!band) return
@@ -356,7 +357,17 @@ function EqGraph(props: {
       onPointerMove={event => {
         if (event.buttons & 1) patchFromPointer(event)
       }}
-      onPointerUp={() => { dragBand.current = null }}
+      onPointerUp={event => {
+        if (event.button !== 0) return
+        dragBand.current = null
+        try {
+          if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId)
+          }
+        } catch {
+          // Ignore already-released pointer captures.
+        }
+      }}
       onPointerCancel={event => {
         dragBand.current = null
         try {
@@ -500,11 +511,31 @@ function CompressorMonitor(props: {
         className="comp-meter-lane input"
         title={t('Drag vertically to set compressor threshold')}
         onPointerDown={event => {
+          if (event.button !== 0) return
           event.currentTarget.setPointerCapture(event.pointerId)
           updateFromPointer(event)
         }}
         onPointerMove={event => {
           if (event.buttons & 1) updateFromPointer(event)
+        }}
+        onPointerUp={event => {
+          if (event.button !== 0) return
+          try {
+            if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId)
+            }
+          } catch {
+            // Ignore already-released pointer captures.
+          }
+        }}
+        onPointerCancel={event => {
+          try {
+            if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId)
+            }
+          } catch {
+            // Ignore already-released pointer captures on cancel.
+          }
         }}
       >
         <div ref={inputFill} className="comp-meter-fill input" />
@@ -1907,7 +1938,7 @@ function RoomEffectPanel(props: {
         ref={spaceRef}
         className="room-space"
         onPointerMove={event => { if (draggingId) updateFromPointer(draggingId, event.clientX, event.clientY) }}
-        onPointerUp={() => setDraggingId(null)}
+        onPointerUp={event => { if (event.button !== 0) return; setDraggingId(null) }}
         onPointerCancel={() => setDraggingId(null)}
       >
         <svg className="room-stage-svg" viewBox="0 0 240 120" preserveAspectRatio="none" aria-hidden="true">
@@ -1946,7 +1977,7 @@ function RoomEffectPanel(props: {
                 ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: track.name })
                 : t('{name}: x {x}, distance {distance}', { name: track.name, x: x.toFixed(2), distance: distance.toFixed(2) })}
               onPointerDown={event => {
-                if (locked) return
+                if (event.button !== 0 || locked) return
                 event.preventDefault()
                 event.stopPropagation()
                 setDraggingId(track.id)
@@ -1954,7 +1985,23 @@ function RoomEffectPanel(props: {
                 updateFromPointer(track.id, event.clientX, event.clientY)
               }}
               onPointerMove={event => { if (!locked && draggingId === track.id) updateFromPointer(track.id, event.clientX, event.clientY) }}
-              onPointerUp={() => setDraggingId(null)}
+              onPointerUp={event => {
+                if (event.button !== 0) return
+                setDraggingId(null)
+                try {
+                  if ((event.currentTarget as HTMLElement).hasPointerCapture?.(event.pointerId)) {
+                    (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId)
+                  }
+                } catch {}
+              }}
+              onPointerCancel={event => {
+                setDraggingId(null)
+                try {
+                  if ((event.currentTarget as HTMLElement).hasPointerCapture?.(event.pointerId)) {
+                    (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId)
+                  }
+                } catch {}
+              }}
               onKeyDown={event => {
                 if (locked) return
                 const step = event.shiftKey ? 0.1 : 0.03

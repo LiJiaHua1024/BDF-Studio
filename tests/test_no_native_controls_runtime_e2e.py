@@ -7,7 +7,7 @@ DawDialogHost confirmation modal, capturing screenshots and verifying via live
 `getComputedStyle()` that:
   1. Zero visible native `<audio>`, `<progress>`, `<meter>`, `<details>`, `<summary>`,
      `<dialog>`, `<input type="number|range|checkbox|radio|color|file">`, or `<select>`
-     escape outside `.oa-*` DAW primitive wrappers.
+     escape outside `.bdf-*` DAW primitive wrappers.
   2. Zero visible `<button>` elements fall back to browser-native default styling
      (`appearance !== 'none'` or browser gray buttonface `rgb(239, 239, 239)`).
   3. Zero native `window.confirm/alert/prompt` dialogs fire on destructive actions;

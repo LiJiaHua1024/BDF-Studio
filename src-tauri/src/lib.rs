@@ -808,7 +808,9 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
         #[cfg(not(target_os = "windows"))]
         cmd.process_group(0);
 
-        if shared.generation.lock().map(|g| *g != generation).unwrap_or(true) {
+        if shared.allow_main_close.load(Ordering::SeqCst)
+            || shared.generation.lock().map(|g| *g != generation).unwrap_or(true)
+        {
             return;
         }
 
@@ -854,7 +856,7 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
         }
 
         let (superseded, replaced_child) = match shared.generation.lock() {
-            Ok(g) if *g == generation => {
+            Ok(g) if *g == generation && !shared.allow_main_close.load(Ordering::SeqCst) => {
                 let prev = shared.child.lock().ok().and_then(|mut guard| guard.replace(child));
                 (false, prev)
             }
@@ -872,6 +874,10 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
         let mut became_ready = false;
         let mut splash_url: Option<tauri::Url> = None;
         while start.elapsed() < timeout {
+            if shared.allow_main_close.load(Ordering::SeqCst) {
+                kill_child_process(&shared);
+                return;
+            }
             if shared.generation.lock().map(|g| *g != generation).unwrap_or(true) {
                 return;
             }
@@ -891,6 +897,10 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                 }
             }
             if probe_health_with_nonce(port, Some(&health_nonce)) {
+                if shared.allow_main_close.load(Ordering::SeqCst) {
+                    kill_child_process(&shared);
+                    return;
+                }
                 if shared.generation.lock().map(|g| *g != generation).unwrap_or(true) {
                     return;
                 }
@@ -926,6 +936,7 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
         loop {
             thread::sleep(Duration::from_secs(2));
             if shared.allow_main_close.load(Ordering::SeqCst) {
+                kill_child_process(&shared);
                 return;
             }
             if shared.generation.lock().map(|g| *g != generation).unwrap_or(true) {
@@ -1530,6 +1541,10 @@ pub fn run() {
     let exit_shared = Arc::clone(&shared);
     app.run(move |_app_handle, event| {
         if let RunEvent::Exit = event {
+            exit_shared.allow_main_close.store(true, Ordering::SeqCst);
+            if let Ok(mut gen_guard) = exit_shared.generation.lock() {
+                *gen_guard = gen_guard.wrapping_add(1);
+            }
             kill_child_process(&exit_shared);
             if let Ok(mut lock_guard) = exit_shared.instance_lock.lock() {
                 *lock_guard = None;

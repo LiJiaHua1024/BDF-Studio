@@ -108,13 +108,17 @@ export function DawSelect(props: DawSelectProps) {
     })
   }, [open, props.options.length])
 
+  useEffect(() => {
+    if (props.disabled && open) setOpen(false)
+  }, [props.disabled, open])
+
   useDismissibleLayer(open, reason => {
     setOpen(false)
     if (reason === 'escape') selectRef.current?.focus()
   }, [wrapRef, menuRef], { ignoreSelectors: [] })
 
   function chooseOption(option: DawSelectOption) {
-    if (option.disabled) return
+    if (props.disabled || option.disabled) return
     setOpen(false)
     selectRef.current?.focus()
     if (option.value !== props.value) props.onChange(option.value)

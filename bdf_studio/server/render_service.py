@@ -572,6 +572,8 @@ def resolve_repaint_target(project: Project, source_audio: str | None, clip_id: 
     shifted by the clip's source offset. Times remain seconds because clips are not
     time-stretched; piecewise tempo conversion only determines the timeline endpoints.
     """
+    if not math.isfinite(float(start_s)) or not math.isfinite(float(end_s)):
+        raise ValueError("repaint start_s and end_s must be finite")
     if end_s != -1 and end_s <= start_s:
         raise ValueError("repaint end must be greater than start")
     candidates: list[tuple[Track, AudioClip]] = []
@@ -1016,10 +1018,19 @@ class RenderService:
                             chosen = disk_job
                             _sync_job_fields(mem_job, disk_job)
                     merged[jid] = chosen
-                self._dirty_job_ids.difference_update(self.jobs.keys())
+                persisted_dirty_keys = {
+                    jid: _job_monotonic_key(self.jobs[jid])
+                    for jid in list(self._dirty_job_ids)
+                    if jid in self.jobs
+                }
                 jobs = sorted(merged.values(), key=lambda item: (float(item.created_at or 0.0), item.id))
             payload = json.dumps([job.model_dump(mode="json") for job in jobs], ensure_ascii=False, indent=2, allow_nan=False)
             atomic_write_text(self.jobs_path, payload)
+            with self._state_lock:
+                for jid, snap_key in persisted_dirty_keys.items():
+                    current = self.jobs.get(jid)
+                    if current is None or _job_monotonic_key(current) == snap_key:
+                        self._dirty_job_ids.discard(jid)
 
     def _publish_job(self, job: RenderJob) -> None:
         with self._state_lock:
@@ -1592,6 +1603,9 @@ class RenderService:
             raise ValueError("auto_extract_vocal_midi applies only to stem-separation jobs")
         source_start_s = None
         source_end_s = None
+        for timing_value in (start_s, end_s, duration_seconds):
+            if timing_value is not None and not math.isfinite(float(timing_value)):
+                raise ValueError("render timing parameters must be finite")
         requested_arrangement_start_ticks = arrangement_start_ticks
         arrangement_start_ticks = None
         pitch_shift = int(pitch_shift)
@@ -1764,6 +1778,8 @@ class RenderService:
             if selection_requested:
                 if start_s is None:
                     raise ValueError("instrument-layer time selection requires both start_s and end_s")
+                if not math.isfinite(float(start_s)) or not math.isfinite(float(end_s)):
+                    raise ValueError("instrument-layer selection start_s and end_s must be finite")
                 if float(end_s) <= float(start_s):
                     raise ValueError("instrument-layer selection end must be greater than start")
                 if not clip_id:
@@ -1801,7 +1817,9 @@ class RenderService:
             project = self.store.get(project_id)
             if not source_audio:
                 raise ValueError("music enhancement requires a prepared selection mixture")
-            if start_s is None or end_s is None or float(end_s) <= float(start_s):
+            if start_s is None or end_s is None or not math.isfinite(float(start_s)) or not math.isfinite(float(end_s)):
+                raise ValueError("music enhancement requires finite start_s and end_s")
+            if float(end_s) <= float(start_s):
                 raise ValueError("music enhancement requires an arrangement selection with end greater than start")
             arrangement_start_ticks = max(0, int(requested_arrangement_start_ticks if requested_arrangement_start_ticks is not None else project.seconds_to_ticks(float(start_s))))
             source_start_s = 0.0
@@ -1981,7 +1999,13 @@ class RenderService:
         with self._state_lock:
             self.jobs[job.id] = job
             self._dirty_job_ids.add(job.id)
-        self._publish_job(job)
+        try:
+            self._publish_job(job)
+        except BaseException:
+            with self._state_lock:
+                self.jobs.pop(job.id, None)
+                self._dirty_job_ids.discard(job.id)
+            raise
         return job
 
     def _vocal_engine_supports_preroll(self) -> bool:

@@ -1829,6 +1829,44 @@ class RenderJob(BaseModel):
             raise ValueError("sound_loop_crossfade_ms must be finite and non-negative")
         return crossfade
 
+    @field_validator(
+        "progress",
+        "created_at",
+        "finished_at",
+        "start_s",
+        "end_s",
+        "source_start_s",
+        "source_end_s",
+        "duration_seconds",
+        "cover_strength",
+        "repaint_strength",
+        "sound_pitch_shift",
+        "sound_loudness",
+        "speech_speed",
+        "speech_pitch",
+        "speech_loudness",
+        "enhance_key_confidence",
+    )
+    @classmethod
+    def valid_finite_job_floats(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        num = float(value)
+        if not math.isfinite(num):
+            raise ValueError("render job numeric fields must be finite")
+        return num
+
+    @field_validator("clip_progress", "stage_timings_ms")
+    @classmethod
+    def valid_finite_job_float_maps(cls, value: dict[str, float]) -> dict[str, float]:
+        cleaned: dict[str, float] = {}
+        for key, item in (value or {}).items():
+            num = float(item)
+            if not math.isfinite(num):
+                raise ValueError("render job numeric fields must be finite")
+            cleaned[str(key)] = num
+        return cleaned
+
 
 def project_master_volume(project: Project) -> float:
     raw = (project.metadata or {}).get("master_volume", 1.0)

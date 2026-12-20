@@ -901,7 +901,9 @@ function AutomationLane(props: Props) {
           const right = phonemes[phonemeDrag.index + 1]
           if (!left || !right) return
           const rightEnd = right.start_ms + right.duration_ms
-          const boundary = Math.max(left.start_ms + minimum, Math.min(rightEnd - minimum, phonemeDrag.originalBoundary + deltaMs))
+          const pairSpan = Math.max(0, rightEnd - left.start_ms)
+          const effectiveMin = Math.min(minimum, pairSpan / 2)
+          const boundary = Math.max(left.start_ms + effectiveMin, Math.min(rightEnd - effectiveMin, phonemeDrag.originalBoundary + deltaMs))
           left.duration_ms = boundary - left.start_ms
           right.start_ms = boundary
           right.duration_ms = rightEnd - boundary
@@ -911,15 +913,19 @@ function AutomationLane(props: Props) {
           if (!first) return
           const fixedEnd = first.start_ms + first.duration_ms
           const lower = first.is_vowel && !isDiffSingerTrack ? 0 : !isDiffSingerTrack ? -90 : -120
-          const upper = isDiffSingerTrack ? fixedEnd - minimum : first.is_vowel ? 0 : Math.max(-90, Math.min(-40, fixedEnd - minimum))
-          const start = Math.max(lower, Math.min(upper, phonemeDrag.originalBoundary + deltaMs))
+          const rawUpper = isDiffSingerTrack ? fixedEnd - minimum : first.is_vowel ? 0 : Math.max(-90, Math.min(-40, fixedEnd - minimum))
+          const effectiveUpper = Math.min(fixedEnd, Math.max(lower, rawUpper))
+          const effectiveLower = Math.min(lower, effectiveUpper)
+          const start = Math.max(effectiveLower, Math.min(effectiveUpper, phonemeDrag.originalBoundary + deltaMs))
           first.start_ms = start
           first.duration_ms = fixedEnd - start
           setPhonemeReadout(t('{symbol} onset · {ms} ms', { symbol: first.symbol, ms: Math.round(start) }))
         } else {
           const last = phonemes[phonemeDrag.index]
           if (!last) return
-          const end = Math.max(last.start_ms + minimum, Math.min(phonemeDrag.durationMs, phonemeDrag.originalBoundary + deltaMs))
+          const maxEnd = Math.max(last.start_ms, phonemeDrag.durationMs)
+          const minEnd = Math.min(maxEnd, last.start_ms + minimum)
+          const end = Math.max(minEnd, Math.min(maxEnd, phonemeDrag.originalBoundary + deltaMs))
           last.duration_ms = end - last.start_ms
           setPhonemeReadout(t('{symbol} end · {ms} ms', { symbol: last.symbol, ms: Math.round(end) }))
         }

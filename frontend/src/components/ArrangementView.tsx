@@ -5463,7 +5463,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function beginWarpMarkerDrag(event: React.PointerEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, marker: WarpMarker, visibleSeconds: number, totalSeconds = visibleSeconds) {
-    if (!clip.warp_active || isTrackFrozen(targetItem.trackId)) return
+    if (event.button !== 0 || !clip.warp_active || isTrackFrozen(targetItem.trackId)) return
     const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
     const inputSeconds = warpInputSeconds(clip, visibleSeconds)
     const endIsImplicit = isImplicitWarpEnd(markers, inputSeconds)

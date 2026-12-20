@@ -927,6 +927,8 @@ export default function TransportBar(props: Props) {
     bpmEditBaselineRef.current = null
     setSignatureEdit(null)
     setSignatureEditError('')
+    tempoDragRef.current = null
+    suppressTempoClickRef.current = false
   }, [props.project.id])
 
   useEffect(() => {

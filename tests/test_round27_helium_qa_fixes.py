@@ -123,7 +123,7 @@ def test_w27_d6_01_and_02_tauri_lib_rs_guards():
     assert "for _ in 0..6" in src
 
     idx_probe = src.index("if probe_health_with_nonce(port, Some(&health_nonce)) {")
-    snippet = src[idx_probe:idx_probe + 260]
+    snippet = src[idx_probe:idx_probe + 420]
     assert "shared.generation.lock()" in snippet
     assert snippet.index("shared.generation.lock()") < snippet.index("set_status(")
 
