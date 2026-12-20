@@ -187,6 +187,12 @@ def run_cancellable(command, token: CancellationToken | None = None, **kwargs) -
     if token and token.cancelled:
         raise JobCancelled("render job cancelled")
     timeout = kwargs.pop("timeout", None)
+    if timeout is not None:
+        timeout_val = float(timeout)
+        if not math.isfinite(timeout_val) or timeout_val <= 0.0:
+            raise ValueError("timeout must be a finite positive number")
+    else:
+        timeout_val = None
     input_data = kwargs.pop("input", None)
     process = subprocess.Popen(command, **kwargs, **popen_kwargs())
     if token:
@@ -208,14 +214,7 @@ def run_cancellable(command, token: CancellationToken | None = None, **kwargs) -
     comm_thread.start()
 
     try:
-        if timeout is not None:
-            timeout_val = float(timeout)
-            if not math.isfinite(timeout_val) or timeout_val <= 0.0:
-                raise ValueError("timeout must be a finite positive number")
-            deadline: float | None = time.monotonic() + timeout_val
-        else:
-            timeout_val = None
-            deadline = None
+        deadline: float | None = (time.monotonic() + timeout_val) if timeout_val is not None else None
         exited_at: float | None = None
         while not done_event.is_set():
             if token and token.cancelled:

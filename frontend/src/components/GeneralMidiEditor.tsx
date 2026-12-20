@@ -1468,7 +1468,7 @@ export default function GeneralMidiEditor(props: Props) {
       const lane = controlLanes[controlLaneIndex]
       if (!lane) return
       if (event.button === 2 && lane.key !== 'velocity') {
-        if (dragRef.current || controlDragRef.current) return
+        if (dragRef.current || controlDragRef.current || controlMarqueeRef.current || noteMarqueeRef.current) return
         if (isTrackFrozen) {
           setClipboardError(frozenMessage())
           return
@@ -1492,7 +1492,7 @@ export default function GeneralMidiEditor(props: Props) {
         return
       }
       if (event.button !== 0) return
-      if (dragRef.current || controlDragRef.current) return
+      if (dragRef.current || controlDragRef.current || controlMarqueeRef.current || noteMarqueeRef.current) return
       canvasRef.current?.setPointerCapture(event.pointerId)
       if (otherCcInputRef.current && document.activeElement === otherCcInputRef.current) {
         const parsedCc = Number(otherCcInput.trim())
@@ -1564,7 +1564,7 @@ export default function GeneralMidiEditor(props: Props) {
       return
     }
     if (event.button !== 0) return
-    if (dragRef.current || controlDragRef.current) return
+    if (dragRef.current || controlDragRef.current || controlMarqueeRef.current || noteMarqueeRef.current) return
     canvasRef.current?.setPointerCapture(event.pointerId)
     if (pos.y < RULER_HEIGHT) {
       props.onSeek(Math.max(0, Math.round(clip.start_ticks + localTickForX(pos.x))))

@@ -64,6 +64,14 @@ class Phoneme(BaseModel):
     is_vowel: bool = False
     locked: bool = False
 
+    @field_validator("start_ms", "duration_ms")
+    @classmethod
+    def phoneme_times_finite(cls, value: float, info) -> float:
+        out = float(value)
+        if not math.isfinite(out):
+            raise ValueError(f"phoneme {info.field_name} must be finite")
+        return out
+
 
 class PitchPoint(BaseModel):
     offset_ms: float
@@ -117,6 +125,14 @@ class Note(BaseModel):
     # Durable vocal-clip membership. Null exists only for legacy/in-flight projects;
     # save/load integrity migration assigns a real clip deterministically.
     clip_id: str | None = None
+
+    @field_validator("pitch_modulation")
+    @classmethod
+    def pitch_modulation_finite(cls, value: float) -> float:
+        out = float(value)
+        if not math.isfinite(out):
+            raise ValueError("note pitch_modulation must be finite")
+        return out
 
     @field_validator("duration_ticks")
     @classmethod
@@ -621,6 +637,14 @@ class TimedLyric(BaseModel):
     text: str
     start: float = Field(ge=0)
     end: float = Field(gt=0)
+
+    @field_validator("start", "end")
+    @classmethod
+    def timed_lyric_times_finite(cls, value: float, info) -> float:
+        out = float(value)
+        if not math.isfinite(out):
+            raise ValueError(f"timed lyric {info.field_name} must be finite")
+        return out
 
 
 class WarpMarker(BaseModel):

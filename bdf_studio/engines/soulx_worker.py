@@ -828,6 +828,9 @@ class SoulXWorkerManager:
         cancellation: CancellationToken | None = None,
         timeout_s: float = DEFAULT_SOULX_REQUEST_TIMEOUT_S,
     ) -> dict[str, Any]:
+        timeout_val = float(timeout_s)
+        if not math.isfinite(timeout_val) or timeout_val <= 0.0:
+            raise ValueError("timeout_s must be a finite positive number")
         if cancellation is not None and cancellation.cancelled:
             raise JobCancelled("SoulX worker render cancelled")
 
@@ -864,7 +867,7 @@ class SoulXWorkerManager:
                 reader = threading.Thread(target=_read_reply, daemon=True)
                 reader.start()
 
-                deadline = time.monotonic() + float(timeout_s)
+                deadline = time.monotonic() + timeout_val
                 raw_reply: str | None = None
                 while True:
                     if cancellation is not None and cancellation.cancelled:
@@ -873,7 +876,7 @@ class SoulXWorkerManager:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         self._kill_for_cancellation(proc)
-                        raise SoulXWorkerProtocolError(f"SoulX worker timed out after {timeout_s:.0f}s")
+                        raise SoulXWorkerProtocolError(f"SoulX worker timed out after {timeout_val:.0f}s")
                     try:
                         reply_line, read_exc = result_queue.get(timeout=min(0.05, remaining))
                         if read_exc is not None:

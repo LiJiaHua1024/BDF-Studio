@@ -279,12 +279,16 @@ function RenderPanel(props: Props) {
   const dsSeqRef = useRef(0)
   const projectEpochRef = useRef(0)
   const txSeqRef = useRef(0)
+  const soundRefUploadSeqRef = useRef(0)
   useEffect(() => {
     desktopExportSeqRef.current += 1
     actionSeqRef.current += 1
     dsSeqRef.current += 1
     projectEpochRef.current += 1
     txSeqRef.current += 1
+    soundRefUploadSeqRef.current += 1
+    setSoundReferenceAudio('')
+    setSoundReferenceName('')
     setBusy(null)
     setDsBusy(null)
     setPolishNotice('')
@@ -3111,14 +3115,21 @@ function RenderPanel(props: Props) {
               label={t('Choose audio file')}
               fileName={soundReferenceName}
               onFile={file => {
+                const targetProjectId = props.project.id
+                const epoch = projectEpochRef.current
+                const uploadSeq = ++soundRefUploadSeqRef.current
                 void uploadFile(file).then(uploaded => {
+                  if (!mountedRef.current || soundRefUploadSeqRef.current !== uploadSeq || activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
                   setSoundReferenceAudio(uploaded.path)
                   setSoundReferenceName(file.name)
-                }).catch(exc => setError(t('Reference upload failed: {error}', { error: exc instanceof Error ? exc.message : String(exc) })))
+                }).catch(exc => {
+                  if (!mountedRef.current || soundRefUploadSeqRef.current !== uploadSeq || activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
+                  setError(t('Reference upload failed: {error}', { error: exc instanceof Error ? exc.message : String(exc) }))
+                })
               }}
             />
           </div>
-          {soundReferenceAudio && <div className="hint sound-reference-chip">{t('reference:')} {soundReferenceName || soundReferenceAudio.split('/').pop()} <button type="button" className="sound-reference-clear" onClick={() => { setSoundReferenceAudio(''); setSoundReferenceName('') }}>{t('Remove')}</button></div>}
+          {soundReferenceAudio && <div className="hint sound-reference-chip">{t('reference:')} {soundReferenceName || soundReferenceAudio.split('/').pop()} <button type="button" className="sound-reference-clear" onClick={() => { soundRefUploadSeqRef.current += 1; setSoundReferenceAudio(''); setSoundReferenceName('') }}>{t('Remove')}</button></div>}
           <div className="repaint-grid sound-settings-grid">
             <label>{t('Pitch')} <span className="hint-inline">{Number(soundPitch) || 0}st</span>
               <DawSlider

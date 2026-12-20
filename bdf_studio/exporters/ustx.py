@@ -84,15 +84,7 @@ def _part_duration(project: Project, max_end_tick: int, tick_scale: float) -> in
 def _ms_offset_to_ustx_ticks(project: Project, start_ticks: int, offset_ms: float, tick_scale: float) -> int:
     if abs(offset_ms) <= 1e-6:
         return 0
-    offset_s = float(offset_ms) / 1000.0
-    if offset_s >= 0.0:
-        delta_ticks = project.seconds_to_ticks_from(start_ticks, offset_s)
-    else:
-        start_s = project.ticks_to_seconds(start_ticks)
-        if start_s + offset_s >= 0.0:
-            delta_ticks = int(round(project.seconds_to_ticks_float(start_s + offset_s) - start_ticks))
-        else:
-            delta_ticks = -project.seconds_to_ticks_from(start_ticks, abs(offset_s))
+    delta_ticks = project.seconds_to_ticks_from(start_ticks, float(offset_ms) / 1000.0)
     return int(round(delta_ticks * tick_scale))
 
 

@@ -26,6 +26,7 @@ from bdf_studio.core.platform_utils import (
     configure_torch_compile_cache,
     env_get,
     sanitize_windows_verbatim_runtime_paths,
+    strip_windows_verbatim_prefix,
     utf8_subprocess_env,
 )
 
@@ -610,16 +611,17 @@ class AceStepWorkerManager:
     def _spawn_locked(self) -> subprocess.Popen:
         if self._on_start is not None:
             self._on_start()
-        app_root = str(Path(__file__).resolve().parents[2])
+        app_root = strip_windows_verbatim_prefix(str(Path(__file__).resolve().parents[2]))
+        clean_repo = strip_windows_verbatim_prefix(str(self.repo.resolve()))
         env = utf8_subprocess_env()
-        extra_paths = [str(self.repo), app_root]
+        extra_paths = [clean_repo, app_root]
         existing = env.get("PYTHONPATH", "")
         if existing:
-            extra_paths.append(existing)
+            extra_paths.extend(strip_windows_verbatim_prefix(part) for part in existing.split(os.pathsep) if part)
         env["PYTHONPATH"] = os.pathsep.join(extra_paths)
 
-        cmd = [sys.executable, "-m", "bdf_studio.engines.acestep_worker"]
-        cwd = str(self.repo) if self.repo.is_dir() else None
+        cmd = [strip_windows_verbatim_prefix(sys.executable), "-m", "bdf_studio.engines.acestep_worker"]
+        cwd = clean_repo if self.repo.is_dir() else None
         proc = subprocess.Popen(
             cmd,
             cwd=cwd,
@@ -671,6 +673,9 @@ class AceStepWorkerManager:
         cancellation: CancellationToken | None = None,
         timeout_s: float = DEFAULT_ACESTEP_REQUEST_TIMEOUT_S,
     ) -> dict[str, Any]:
+        timeout_val = float(timeout_s)
+        if not math.isfinite(timeout_val) or timeout_val <= 0.0:
+            raise ValueError("timeout_s must be a finite positive number")
         if cancellation is not None and cancellation.cancelled:
             raise JobCancelled("ACE-Step worker render cancelled")
 
@@ -704,7 +709,7 @@ class AceStepWorkerManager:
                 reader = threading.Thread(target=_read_reply, daemon=True)
                 reader.start()
 
-                deadline = time.monotonic() + float(timeout_s)
+                deadline = time.monotonic() + timeout_val
                 raw_reply: str | None = None
                 while True:
                     if cancellation is not None and cancellation.cancelled:
@@ -713,7 +718,7 @@ class AceStepWorkerManager:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         self._kill_for_cancellation(proc)
-                        raise AceStepWorkerProtocolError(f"ACE-Step worker timed out after {timeout_s:.0f}s")
+                        raise AceStepWorkerProtocolError(f"ACE-Step worker timed out after {timeout_val:.0f}s")
                     try:
                         reply_line, read_exc = result_queue.get(timeout=min(0.05, remaining))
                         if read_exc is not None:

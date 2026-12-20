@@ -1535,7 +1535,7 @@ export default function App() {
   const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('bdf_studio_mixer_open') === 'on')
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([])
   const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
-  const inputMonitorGraphsRef = useRef<Map<string, { ctx: AudioContext; stream: MediaStream; source: MediaStreamAudioSourceNode; chainInput: AudioNode; inputRoutingNodes: AudioNode[]; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string; meterOwner: object }>>(new Map())
+  const inputMonitorGraphsRef = useRef<Map<string, { ctx: AudioContext; stream: MediaStream; source: MediaStreamAudioSourceNode; chainInput: AudioNode; inputRoutingNodes: AudioNode[]; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string; failedEffectSignature?: string; meterOwner: object }>>(new Map())
   const inputMonitorRequestsRef = useRef<Map<string, number>>(new Map())
   const inputMonitorEffectSeqRef = useRef<Map<string, number>>(new Map())
   const midiMonitorNotesRef = useRef<Map<string, { trackId: string; pitch: number; velocity: number; sourceInputId: string | null; oscillators: OscillatorNode[]; envelope: GainNode; audibility: GainNode; filter: BiquadFilterNode; panner: StereoPannerNode; startedAt: number }>>(new Map())
@@ -3287,7 +3287,7 @@ export default function App() {
       if (!track) continue
       if (ctx) {
         const signature = JSON.stringify(current.tracks.map(item => item.effects || []))
-        if (signature !== graph.effectSignature) {
+        if (signature !== graph.effectSignature && signature !== graph.failedEffectSignature) {
           const effectSeq = (inputMonitorEffectSeqRef.current.get(trackId) || 0) + 1
           inputMonitorEffectSeqRef.current.set(trackId, effectSeq)
           const rebuildMonitorEffects = (targetProject: Project, targetTrack: Track) => {
@@ -3297,9 +3297,24 @@ export default function App() {
             try { graph.chainInput.disconnect() } catch {}
             graph.effectNodes.forEach(node => { try { node.disconnect() } catch {} })
             const effectNodes: AudioNode[] = []
-            effectChainTail(ctx, graph.chainInput, targetTrack.effects, effectNodes, graph.meterOwner, Math.max(0, maxTrackEffectLatencySeconds(targetProject, ctx.sampleRate) - effectChainLatencySeconds(targetTrack.effects, ctx.sampleRate))).connect(graph.gain)
-            graph.effectNodes = effectNodes
-            graph.effectSignature = nextSignature
+            try {
+              effectChainTail(ctx, graph.chainInput, targetTrack.effects, effectNodes, graph.meterOwner, Math.max(0, maxTrackEffectLatencySeconds(targetProject, ctx.sampleRate) - effectChainLatencySeconds(targetTrack.effects, ctx.sampleRate))).connect(graph.gain)
+              graph.effectNodes = effectNodes
+              graph.effectSignature = nextSignature
+              graph.failedEffectSignature = undefined
+            } catch (error: any) {
+              try { unregisterCompressorMeters(graph.meterOwner) } catch {}
+              effectNodes.forEach(node => { try { node.disconnect() } catch {} })
+              graph.effectNodes = []
+              graph.failedEffectSignature = nextSignature
+              const active = inputMonitorGraphsRef.current.has(trackId)
+              const nextError = error?.message || String(error)
+              setInputMonitorStates(prev => (
+                prev[trackId]?.active === active && prev[trackId]?.error === nextError
+                  ? prev
+                  : { ...prev, [trackId]: { active, error: nextError } }
+              ))
+            }
           }
           const needsLimiterWorklet = (track.effects || []).some(effect => effect.type === 'master_limiter' && effect.active && !effect.bypassed)
           if (needsLimiterWorklet) {
@@ -3311,7 +3326,14 @@ export default function App() {
               rebuildMonitorEffects(latestProject, latestTrack)
             }).catch((error: any) => {
               if (inputMonitorEffectSeqRef.current.get(trackId) !== effectSeq) return
-              setInputMonitorStates(prev => ({ ...prev, [trackId]: { active: inputMonitorGraphsRef.current.has(trackId), error: error?.message || String(error) } }))
+              graph.failedEffectSignature = signature
+              const active = inputMonitorGraphsRef.current.has(trackId)
+              const nextError = error?.message || String(error)
+              setInputMonitorStates(prev => (
+                prev[trackId]?.active === active && prev[trackId]?.error === nextError
+                  ? prev
+                  : { ...prev, [trackId]: { active, error: nextError } }
+              ))
             })
           } else {
             rebuildMonitorEffects(current, track)
@@ -4760,17 +4782,26 @@ export default function App() {
       source.connect(transitionGain).connect(gain)
       connectDirectMasterZeroSource('bdf-studio-chord-track', gain)
       const localOffset = scheduleOffsetSeconds
+      let chordScheduled = false
       if (localOffset >= 0 && localOffset < chordBuffer.duration) {
-        pendingSourceStarts.push({ source, when: baseClock, offset: Math.min(Math.max(0, chordBuffer.duration - 0.03), localOffset), duration: Math.max(0.01, chordBuffer.duration - localOffset) })
+        pendingSourceStarts.push({ source, when: baseClock, offset: localOffset, duration: Math.max(0.01, chordBuffer.duration - localOffset) })
+        chordScheduled = true
       } else if (localOffset < 0) {
         pendingSourceStarts.push({ source, when: baseClock - localOffset, offset: 0, duration: Math.max(0.01, chordBuffer.duration) })
+        chordScheduled = true
       }
-      nextSources.push(source)
-      nextTransitionGains.push(transitionGain)
-      if (transitionFadeInSeconds > 0.001) {
-        const curve = new Float32Array(17)
-        for (let step = 0; step < curve.length; step++) curve[step] = Math.max(0.0001, Math.sin((step / (curve.length - 1)) * Math.PI / 2))
-        transitionGain.gain.setValueCurveAtTime(curve, baseClock, transitionFadeInSeconds)
+      if (chordScheduled) {
+        nextSources.push(source)
+        nextTransitionGains.push(transitionGain)
+        if (transitionFadeInSeconds > 0.001) {
+          const curve = new Float32Array(17)
+          for (let step = 0; step < curve.length; step++) curve[step] = Math.max(0.0001, Math.sin((step / (curve.length - 1)) * Math.PI / 2))
+          transitionGain.gain.setValueCurveAtTime(curve, baseClock, transitionFadeInSeconds)
+        }
+      } else {
+        try { source.disconnect() } catch {}
+        try { transitionGain.disconnect() } catch {}
+        try { gain.disconnect() } catch {}
       }
     }
     for (const track of audible) {

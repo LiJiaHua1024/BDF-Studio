@@ -9,7 +9,7 @@ test('AutomationLane cleans up breath intensity transactions via window release/
   const lane = readFileSync(join(frontendDir, 'src/components/AutomationLane.tsx'), 'utf-8')
   assert.match(lane, /if \(pos\.x < KEY_WIDTH\) return/)
   assert.match(lane, /const finishBreathPointerTx = useCallback\(\(\) => \{[\s\S]{0,260}endTransactionRef\.current\(\)/)
-  assert.match(lane, /const startBreathPointerTx = useCallback\(\(\) => \{[\s\S]{0,420}window\.addEventListener\('pointerup', onRelease\)[\s\S]{0,100}window\.addEventListener\('pointercancel', onRelease\)[\s\S]{0,100}window\.addEventListener\('blur', onRelease\)/)
+  assert.match(lane, /const startBreathPointerTx = useCallback\(\(event: React\.PointerEvent\) => \{[\s\S]{0,480}window\.addEventListener\('pointerup', onRelease\)[\s\S]{0,100}window\.addEventListener\('pointercancel', onRelease\)[\s\S]{0,100}window\.addEventListener\('blur', onRelease\)/)
   assert.match(lane, /useEffect\(\(\) => \(\) => finishBreathPointerTx\(\), \[finishBreathPointerTx\]\)/)
   assert.match(lane, /onPointerDown=\{startBreathPointerTx\}/)
 })

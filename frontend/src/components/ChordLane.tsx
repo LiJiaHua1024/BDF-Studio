@@ -375,6 +375,7 @@ export default function ChordLane(props: Props) {
   }
 
   function onPointerDown(event: React.PointerEvent) {
+    if (dragRef.current) return
     setMenu(null)
     const pos = pointer(event)
     if (pos.x < LABEL_WIDTH || event.button !== 0) return
@@ -531,6 +532,10 @@ export default function ChordLane(props: Props) {
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    if (event.button !== 0) {
+      releasePointerCaptureSafe(event.pointerId)
+      return
+    }
     if (dragRef.current) {
       dragRef.current = null
       props.endTransaction()

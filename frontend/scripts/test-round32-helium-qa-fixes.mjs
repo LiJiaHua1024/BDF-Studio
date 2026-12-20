@@ -29,7 +29,7 @@ test('W32-D2: TempoLane blurs before beginTransaction/hits, GeneralMidiEditor IM
   assert.ok(blurIdx > 0 && hitIdx > blurIdx && beginIdx > hitIdx, 'TempoLane must blur active input before hit testing and beginTransaction')
 
   const gm = read('components/GeneralMidiEditor.tsx')
-  assert.match(gm, /if \(event\.button === 2 && lane\.key !== 'velocity'\) \{\s*\n\s*if \(dragRef\.current \|\| controlDragRef\.current\) return/)
+  assert.match(gm, /if \(event\.button === 2 && lane\.key !== 'velocity'\) \{\s*\n\s*if \(dragRef\.current \|\| controlDragRef\.current \|\| controlMarqueeRef\.current \|\| noteMarqueeRef\.current\) return/)
   assert.match(gm, /if \(controlDragRef\.current\?\.mode === 'erase'\) \{/)
   assert.match(gm, /if \(!isImeComposing\(event\) && event\.key === 'Enter'\) event\.currentTarget\.blur\(\)/)
 
