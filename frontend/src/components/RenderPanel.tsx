@@ -280,6 +280,8 @@ function RenderPanel(props: Props) {
   const projectEpochRef = useRef(0)
   const txSeqRef = useRef(0)
   const soundRefUploadSeqRef = useRef(0)
+  const sourceUploadSeqRef = useRef(0)
+  const referenceUploadSeqRef = useRef(0)
   useEffect(() => {
     desktopExportSeqRef.current += 1
     actionSeqRef.current += 1
@@ -287,8 +289,12 @@ function RenderPanel(props: Props) {
     projectEpochRef.current += 1
     txSeqRef.current += 1
     soundRefUploadSeqRef.current += 1
+    sourceUploadSeqRef.current += 1
+    referenceUploadSeqRef.current += 1
     setSoundReferenceAudio('')
     setSoundReferenceName('')
+    setCoverPreviewUrl('')
+    setCoverPreviewError('')
     setBusy(null)
     setDsBusy(null)
     setPolishNotice('')
@@ -577,16 +583,17 @@ function RenderPanel(props: Props) {
     const targetProjectId = props.project.id
     const targetTrackId = props.track.id
     const epoch = projectEpochRef.current
+    const uploadSeq = ++referenceUploadSeqRef.current
     setError('')
     try {
       const voice = await uploadVoice(file)
       if (!mountedRef.current) return
       setVoices(current => [voice, ...current])
       api.recordVoiceUse(voice.id).catch(() => {})
-      if (activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch || activeTrackIdRef.current !== targetTrackId) return
+      if (referenceUploadSeqRef.current !== uploadSeq || activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch || activeTrackIdRef.current !== targetTrackId) return
       props.onPatchTrack(targetTrackId, { reference_voice_path: voice.path, voice_id: voice.id })
     } catch (e: any) {
-      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch) setError(readableError(e))
+      if (mountedRef.current && referenceUploadSeqRef.current === uploadSeq && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch) setError(readableError(e))
     }
   }
 
@@ -1151,13 +1158,14 @@ function RenderPanel(props: Props) {
   async function uploadSource(file: File) {
     const targetProjectId = props.project.id
     const epoch = projectEpochRef.current
+    const uploadSeq = ++sourceUploadSeqRef.current
     setError('')
     try {
       const result = await uploadFile(file)
-      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
+      if (!mountedRef.current || sourceUploadSeqRef.current !== uploadSeq || activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
       props.onSourceAudioChange(result.path)
     } catch (e: any) {
-      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch) setError(readableError(e))
+      if (mountedRef.current && sourceUploadSeqRef.current === uploadSeq && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch) setError(readableError(e))
     }
   }
 
@@ -2011,6 +2019,7 @@ function RenderPanel(props: Props) {
         })
         .catch(previewError => {
           if (coverPreviewRequestRef.current !== requestId) return
+          setCoverPreviewUrl('')
           setCoverPreviewError(readableError(previewError))
         })
         .finally(() => {

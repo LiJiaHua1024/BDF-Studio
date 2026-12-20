@@ -533,9 +533,17 @@ export default function ChordLane(props: Props) {
 
   function onPointerUp(event: React.PointerEvent) {
     if (event.button !== 0) {
-      releasePointerCaptureSafe(event.pointerId)
+      if (!dragRef.current && event.buttons === 0) releasePointerCaptureSafe(event.pointerId)
       return
     }
+    if (dragRef.current) {
+      dragRef.current = null
+      props.endTransaction()
+    }
+    releasePointerCaptureSafe(event.pointerId)
+  }
+
+  function onPointerCancel(event: React.PointerEvent) {
     if (dragRef.current) {
       dragRef.current = null
       props.endTransaction()
@@ -628,7 +636,7 @@ export default function ChordLane(props: Props) {
 
   return (
     <div className="chord-lane" ref={laneRef}>
-      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
+      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
       {(() => {
         const px = Math.floor(xForTick(props.playheadTicks))
         return <div ref={playheadOverlayRef} className="global-lane-playhead" style={{ transform: `translateX(${px}px)`, display: px >= LABEL_WIDTH ? undefined : 'none' }} aria-hidden="true" />

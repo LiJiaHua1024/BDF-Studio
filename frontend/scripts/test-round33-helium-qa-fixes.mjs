@@ -29,7 +29,7 @@ test('W33-D2: GeneralMidiEditor & PianoRoll scope guards, TempoLane dirty blur e
   assert.match(gm, /if \(hoveringOtherPanel && !focusedInside && !editorHoverRef\.current\) return/)
   assert.match(gm, /if \(hoveringNonTimelinePanel && !focusedInside && !editorHoverRef\.current\) return/)
   assert.doesNotMatch(gm, /\(editorHoverRef\.current \|\| !event\.defaultPrevented\)/)
-  assert.match(gm, /if \(!dragRef\.current && !controlDragRef\.current && start &&/)
+  assert.match(gm, /if \(!dragRef\.current && !controlDragRef\.current && !controlMarqueeRef\.current && !noteMarqueeRef\.current && start &&/)
 
   const pr = read('components/PianoRoll.tsx')
   assert.match(pr, /const shellRef = useRef<HTMLDivElement \| null>\(null\)/)

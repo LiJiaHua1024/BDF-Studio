@@ -101,7 +101,7 @@ function HandoffPanel(props: Props) {
         setStatus(next)
       }
     } catch (err) {
-      if (mountedRef.current && activeProjectIdRef.current === targetProjectId) setError(errorText(err))
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && statusSeqRef.current === statusSeq) setError(errorText(err))
     }
   }, [])
 

@@ -20,7 +20,7 @@ test('W34-D1: App updateProjectOrganization merges only patched keys, toggleInpu
 test('W34-D2: GeneralMidiEditor blur deferral uses activeControlKey & button scoping, AutomationLane drag guard ordering, PianoRoll clamp-first & left-button guard', () => {
   const gm = read('components/GeneralMidiEditor.tsx')
   assert.equal((gm.match(/const keyChanged = `cc\$\{nextCc\}` !== activeControlKey/g) || []).length, 2)
-  assert.match(gm, /if \(event\.button !== 0\) \{\s*\n\s*releasePointerCaptureSafe\(event\.pointerId\)\s*\n\s*return\s*\n\s*\}/)
+  assert.match(gm, /if \(event\.button !== 0\) \{\s*\n\s*if \(!dragRef\.current && !controlDragRef\.current && !controlMarqueeRef\.current && !noteMarqueeRef\.current && event\.buttons === 0\) \{\s*\n\s*releasePointerCaptureSafe\(event\.pointerId\)\s*\n\s*\}\s*\n\s*return\s*\n\s*\}/)
   assert.match(gm, /if \(controlDragRef\.current && controlDragRef\.current\.mode !== 'erase'\)/)
 
   const auto = read('components/AutomationLane.tsx')
@@ -29,7 +29,8 @@ test('W34-D2: GeneralMidiEditor blur deferral uses activeControlKey & button sco
 
   const pr = read('components/PianoRoll.tsx')
   assert.match(pr, /const ticks = clipBounds \? Math\.max\(clipBounds\.start, Math\.min\(clipBounds\.end, rawTicks\)\) : rawTicks\s*\n\s*const occupyingNote = editorNotes\.find\(item => ticks >= item\.start_ticks/)
-  assert.match(pr, /if \(event\.button !== 0\) return\s*\n\s*if \(pitchStrokeRef\.current \|\| pitchEraseRef\.current \|\| fixedStrokeRef\.current/)
+  assert.match(pr, /if \(event\.button !== 0\) return\s*\n\s*if \(hasActivePianoDrag\(\)\) return/)
+  assert.match(pr, /function hasActivePianoDrag\(\) \{[\s\S]{0,200}pitchStrokeRef\.current[\s\S]{0,200}pitchEraseRef\.current[\s\S]{0,200}fixedStrokeRef\.current/)
 })
 
 test('W34-D3: ArrangementView re-sorts dragged vocal notes and clamps fade ratio before zoom multiply', () => {

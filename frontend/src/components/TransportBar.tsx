@@ -923,6 +923,10 @@ export default function TransportBar(props: Props) {
     if (prevProjectIdRef.current === props.project.id) return
     prevProjectIdRef.current = props.project.id
     cancelActiveRecordingRef.current()
+    setBpmDraft(null)
+    bpmEditBaselineRef.current = null
+    setSignatureEdit(null)
+    setSignatureEditError('')
   }, [props.project.id])
 
   useEffect(() => {

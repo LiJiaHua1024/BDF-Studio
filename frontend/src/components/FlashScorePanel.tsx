@@ -1005,7 +1005,7 @@ export default function FlashScorePanel(props: Props) {
                   }}
                   label={t('Extract Vocal → MIDI Track')}
                 />
-                <button type="button" className="add-layer-commit-button" disabled={importing} onClick={() => void handleImport()}>
+                <button type="button" className="add-layer-commit-button" disabled={importing || retaking || submitting} onClick={() => void handleImport()}>
                   <Scissors size={12} aria-hidden="true" />
                   {importing ? t('Importing…') : t('Import to Arrangement')}
                 </button>

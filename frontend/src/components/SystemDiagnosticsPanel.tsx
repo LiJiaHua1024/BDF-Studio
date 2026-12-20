@@ -104,6 +104,8 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const flashStatusSeqRef = useRef(0)
   const soulxWorkerSeqRef = useRef(0)
   const refreshSeqRef = useRef(0)
+  const sfRefreshSeqRef = useRef(0)
+  const dsRefreshSeqRef = useRef(0)
 
   const effectiveInstall = props.installState !== undefined ? props.installState : localInstall
 
@@ -124,8 +126,9 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       void api.soulxWorkerStatus().then(status => {
         if (mountedRef.current && soulxWorkerSeqRef.current === workerSeq) setSoulxWorker(status)
       }).catch(() => {})
+      const sfSeq = ++sfRefreshSeqRef.current
       void api.listSystemSoundFonts().then(info => {
-        if (!mountedRef.current) return
+        if (!mountedRef.current || sfRefreshSeqRef.current !== sfSeq) return
         setSoundfontsInfo(info)
         const activeSfIds = (info.catalog || [])
           .filter(item => isActiveCatalogJobState(item.job?.state))
@@ -138,8 +141,9 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           ensureSfPollingRef.current(sfPollGenRef.current)
         }
       }).catch(() => {})
+      const dsSeq = ++dsRefreshSeqRef.current
       void api.listDiffSingerCatalog?.().then(res => {
-        if (!mountedRef.current) return
+        if (!mountedRef.current || dsRefreshSeqRef.current !== dsSeq) return
         const items = res.items || []
         setDsCatalog(items)
         const activeDsIds = items
@@ -210,6 +214,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       pollInFlight = true
       api.listSystemSoundFonts().then(info => {
         if (!mountedRef.current || sfPollGenRef.current !== mountGen) return
+        sfRefreshSeqRef.current += 1
         setSoundfontsInfo(info)
         const completedIds: string[] = []
         for (const [trackedId, meta] of [...sfTrackedRef.current.entries()]) {
@@ -245,6 +250,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
 
   const handleInstallSoundFont = async (itemId: string) => {
     const mountGen = sfPollGenRef.current
+    sfRefreshSeqRef.current += 1
     setSfBusyIds(ids => (ids.includes(itemId) ? ids : [...ids, itemId]))
     setSfError('')
     try {
@@ -281,6 +287,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       pollInFlight = true
       api.listDiffSingerCatalog().then(res => {
         if (!mountedRef.current || dsPollGenRef.current !== mountGen) return
+        dsRefreshSeqRef.current += 1
         const items = res.items || []
         setDsCatalog(items)
         const completedIds: string[] = []
@@ -355,6 +362,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
 
   const handleInstallDiffSinger = async (itemId: string) => {
     const mountGen = dsPollGenRef.current
+    dsRefreshSeqRef.current += 1
     setDsBusyIds(ids => (ids.includes(itemId) ? ids : [...ids, itemId]))
     setDsError('')
     try {
@@ -735,6 +743,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
             <button
               type="button"
               className="sys-install-retry-btn"
+              disabled={installRunning || startingProfile !== null}
               onClick={() => void startInstall(effectiveInstall.profile || 'vocal')}
             >
               {t('Retry Install')}

@@ -17,7 +17,11 @@ import numpy as np
 import soundfile as sf
 
 from bdf_studio.core.audio import read_audio, resample_audio
-from bdf_studio.core.platform_utils import env_get, utf8_subprocess_env
+from bdf_studio.core.platform_utils import (
+    env_get,
+    strip_windows_verbatim_prefix,
+    utf8_subprocess_env,
+)
 
 from .acestep_worker import (
     ACESTEP_WORKER_BACKEND_ENV,
@@ -445,7 +449,7 @@ class ACEStepEngine:
         idle_timeout_s: float | None = None,
         warm_worker: bool | None = None,
     ):
-        self.repo = (repo_path or acestep_repo_path()).resolve()
+        self.repo = Path(strip_windows_verbatim_prefix((repo_path or acestep_repo_path()).resolve()))
         self.device = device
         self.vram = vram or vram_manager
         self._vram_owner_id = f"acestep:{uuid.uuid4().hex}"
@@ -579,14 +583,17 @@ class ACEStepEngine:
             save_dir = tmpdir / "out"
             save_dir.mkdir()
             task_type = str(config.get("task_type") or "text2music")
+            clean_repo = strip_windows_verbatim_prefix(self.repo)
+            clean_checkpoints = strip_windows_verbatim_prefix(self.repo / "checkpoints")
+            clean_save_dir = strip_windows_verbatim_prefix(save_dir)
             merged = {
-                "project_root": str(self.repo),
-                "checkpoint_dir": str(self.repo / "checkpoints"),
+                "project_root": clean_repo,
+                "checkpoint_dir": clean_checkpoints,
                 "device": self.device,
                 "backend": "pt",
                 "offload_to_cpu": True,
                 "offload_dit_to_cpu": True,
-                "save_dir": str(save_dir),
+                "save_dir": clean_save_dir,
                 "audio_format": "wav",
                 "batch_size": 1,
                 "inference_steps": default_inference_steps_for_task(task_type),
@@ -675,15 +682,19 @@ class ACEStepEngine:
                     logger.warning("ACE-Step warm worker fallback to subprocess (%s)", exc)
                     self._worker.unload()
             env = utf8_subprocess_env()
-            repo_root = Path(__file__).resolve().parents[2]
+            clean_repo = strip_windows_verbatim_prefix(self.repo)
+            clean_checkpoints = strip_windows_verbatim_prefix(self.repo / "checkpoints")
+            clean_repo_root = strip_windows_verbatim_prefix(Path(__file__).resolve().parents[2])
+            clean_python = strip_windows_verbatim_prefix(sys.executable)
+            clean_config_path = strip_windows_verbatim_prefix(config_path)
             env["PYTHONPATH"] = os.pathsep.join(
-                part for part in (str(self.repo), str(repo_root), env.get("PYTHONPATH", "")) if part
+                part for part in (clean_repo, clean_repo_root, env.get("PYTHONPATH", "")) if part
             )
-            env.setdefault("ACESTEP_CHECKPOINTS_DIR", str(self.repo / "checkpoints"))
+            env.setdefault("ACESTEP_CHECKPOINTS_DIR", clean_checkpoints)
             forced_dtype, _prec_label = resolve_acestep_precision(self.device, config.get("precision"))
             if forced_dtype:
                 env.setdefault("ACESTEP_DTYPE", forced_dtype)
-            cmd = [sys.executable, "-m", "bdf_studio.engines._acestep_runner", "--config", str(config_path)]
+            cmd = [clean_python, "-m", "bdf_studio.engines._acestep_runner", "--config", clean_config_path]
             if progress:
                 progress(0.16, "waiting for ACE-Step VRAM slot")
             with self._acquire_vram(min_estimated_gb, task_type, preferred_gb=preferred_gb, cancellation=cancellation):
@@ -694,7 +705,7 @@ class ACEStepEngine:
                 proc = run_cancellable(
                     cmd,
                     cancellation,
-                    cwd=self.repo,
+                    cwd=clean_repo,
                     env=env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,

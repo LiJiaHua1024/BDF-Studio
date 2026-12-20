@@ -203,8 +203,10 @@ export default function VideoMonitor(props: Props) {
   }, [props.playing, clip?.id, src])
 
   async function createSession() {
+    if (busy) return
     const projectId = props.project.id
     const epoch = projectEpochRef.current
+    setBusy(true)
     setComposerError('')
     try {
       if (props.onFlushSave) {
@@ -222,6 +224,8 @@ export default function VideoMonitor(props: Props) {
     } catch (error: any) {
       if (activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch) return
       setComposerError(error?.message || String(error))
+    } finally {
+      if (activeProjectIdRef.current === projectId && projectEpochRef.current === epoch) setBusy(false)
     }
   }
 
@@ -348,7 +352,7 @@ export default function VideoMonitor(props: Props) {
           summary={<><span>{t('Video Composer')}</span><em>{t('local music scoring')}</em></>}
         >
           <div className="video-composer-toolbar">
-            <button type="button" className="video-composer-new" title={t('Start a new scoring session')} onClick={() => void createSession()}><Plus size={12} aria-hidden="true" /></button>
+            <button type="button" className="video-composer-new" disabled={busy} title={t('Start a new scoring session')} onClick={() => void createSession()}><Plus size={12} aria-hidden="true" /></button>
             <button type="button" className={showHistory ? 'video-composer-history-toggle active' : 'video-composer-history-toggle'} title={t('Reopen an earlier scoring session')} onClick={() => setShowHistory(current => !current)}><Clock size={12} aria-hidden="true" /></button>
             <strong>{activeSession?.title || t('New session')}</strong>
             <DawSelect

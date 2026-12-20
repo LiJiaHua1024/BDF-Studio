@@ -70,6 +70,7 @@ export function DawDialogHost() {
   const [queue, setQueue] = useState<DialogRequest[]>([])
   const [inputValue, setInputValue] = useState('')
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const settledRef = useRef<WeakSet<DialogRequest>>(new WeakSet())
 
   useEffect(() => {
     const onRequest: DialogListener = req => {
@@ -100,15 +101,17 @@ export function DawDialogHost() {
   if (!current) return null
 
   function finishConfirm(result: boolean) {
-    if (!current || current.kind !== 'confirm') return
+    if (!current || current.kind !== 'confirm' || settledRef.current.has(current)) return
+    settledRef.current.add(current)
     current.resolve(result)
-    setQueue(prev => prev.slice(1))
+    setQueue(prev => (prev[0] === current ? prev.slice(1) : prev))
   }
 
   function finishPrompt(result: string | null) {
-    if (!current || current.kind !== 'prompt') return
+    if (!current || current.kind !== 'prompt' || settledRef.current.has(current)) return
+    settledRef.current.add(current)
     current.resolve(result)
-    setQueue(prev => prev.slice(1))
+    setQueue(prev => (prev[0] === current ? prev.slice(1) : prev))
   }
 
   const title =

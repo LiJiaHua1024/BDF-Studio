@@ -47,7 +47,7 @@ test('W24-D3: ArrangementView FX badge reserve, rippleDelete selection; MixerPan
   assert.match(mixer, /verbEffect\?\.active && !verbEffect\.bypassed \? 'active' : ''/)
 
   const video = read('components/VideoLane.tsx')
-  assert.match(video, /function onPointerDown[\s\S]{0,200}if \(x < LABEL_WIDTH\) return/)
+  assert.match(video, /function onPointerDown[\s\S]{0,260}if \(x < LABEL_WIDTH\) return/)
   assert.match(video, /const labelX = Math\.max\(LABEL_WIDTH \+ 8, x \+ 8\)/)
   assert.match(video, /if \(!clip\) \{\s*ctx\.fillStyle = '#9da3b0'/)
   assert.match(video, /title=\{t\('Video volume'\)\}[\s\S]{0,120}defaultValue=\{0\.8\}/)

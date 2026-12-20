@@ -437,9 +437,17 @@ export default function SignatureLane(props: Props) {
 
   function onPointerUp(event: React.PointerEvent) {
     if (event.button !== 0) {
-      releasePointerCaptureSafe(event.pointerId)
+      if (!dragRef.current && event.buttons === 0) releasePointerCaptureSafe(event.pointerId)
       return
     }
+    if (dragRef.current) {
+      dragRef.current = null
+      props.endTransaction()
+    }
+    releasePointerCaptureSafe(event.pointerId)
+  }
+
+  function onPointerCancel(event: React.PointerEvent) {
     if (dragRef.current) {
       dragRef.current = null
       props.endTransaction()
@@ -482,7 +490,7 @@ export default function SignatureLane(props: Props) {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onDoubleClick={onDoubleClick}
       />
       {(() => {

@@ -494,7 +494,7 @@ interface DragState {
   originalMidiSourceType?: Track['type']
   noteOriginals?: Record<string, number>
   breathOriginals?: Record<string, number>
-  automationOriginals?: Record<string, number[]>
+  automationOriginals?: Record<string, { ticks: number; [key: string]: any }[]>
   clipOriginals?: { trackId: string; trackIndex: number; clipId: string; startTicks: number; durationTicks: number }[]
   clipAssignments?: Record<string, string>
   rangeStartTicks?: number
@@ -938,6 +938,7 @@ export default function ArrangementView(props: Props) {
     onMove: (native: PointerEvent) => void,
     onCommit: (native: PointerEvent) => void,
     onCancel?: () => void,
+    button: number = 0,
   ) {
     let settled = false
     const cleanup = () => {
@@ -948,6 +949,7 @@ export default function ArrangementView(props: Props) {
       activeWindowDragCleanupsRef.current.delete(forceCancel)
     }
     const onUp = (native: PointerEvent) => {
+      if (native.button !== button) return
       if (settled) return
       settled = true
       cleanup()
@@ -2602,9 +2604,9 @@ export default function ArrangementView(props: Props) {
             breathOriginals[breath.id] = breath.start_ticks
           }
         }
-        const automationOriginals: Record<string, number[]> = {}
+        const automationOriginals: Record<string, { ticks: number; [key: string]: any }[]> = {}
         for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender']) {
-          automationOriginals[lane] = (((vocalClip.automation as any)?.[lane] || []) as { ticks: number }[]).map(point => point.ticks)
+          automationOriginals[lane] = (((vocalClip.automation as any)?.[lane] || []) as { ticks: number; [key: string]: any }[]).map(point => ({ ...point }))
         }
         dragRef.current = {
           kind: 'vocal-clip',
@@ -3031,12 +3033,12 @@ export default function ArrangementView(props: Props) {
         }
         clip.start_ticks = Math.max(0, drag.originalStart + allowedDelta)
         for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender']) {
-          const points = ((clip.automation as any)?.[lane] || []) as { ticks: number }[]
-          const originals = drag.automationOriginals?.[lane] || []
-          points.forEach((point, index) => {
-            if (originals[index] !== undefined) point.ticks = Math.max(0, originals[index] + allowedDelta)
-          })
-          points.sort((a, b) => a.ticks - b.ticks)
+          const originals = drag.automationOriginals?.[lane]
+          if (originals && clip.automation) {
+            ;(clip.automation as any)[lane] = originals
+              .map(point => ({ ...point, ticks: Math.max(0, point.ticks + allowedDelta) }))
+              .sort((a, b) => a.ticks - b.ticks)
+          }
         }
         for (const note of destination.notes) {
           if (memberIds.has(note.id)) note.start_ticks = Math.max(0, (drag.noteOriginals?.[note.id] ?? note.start_ticks) + allowedDelta)
@@ -3182,6 +3184,12 @@ export default function ArrangementView(props: Props) {
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    if (event.button !== 0) {
+      if (!loopDragRef.current && !marquee && !repaintDragRef.current && !dragRef.current && event.buttons === 0) {
+        releasePointerCaptureSafe(event.pointerId)
+      }
+      return
+    }
     setSnapGuideTicks(null)
     edgePointerRef.current = null
     const pos = pointer(event)
@@ -5207,7 +5215,7 @@ export default function ArrangementView(props: Props) {
     const initial = clipEditorBounds(clip, totalSeconds)
     const initialX = event.clientX
     const move = (native: PointerEvent) => updateClipEditorView(clip, totalSeconds, initial.start - ((native.clientX - initialX) / Math.max(1, element.clientWidth)) * initial.span, initial.zoom)
-    registerWindowPointerDrag(move, () => {})
+    registerWindowPointerDrag(move, () => {}, undefined, 1)
   }
 
   function outputCropOffsetTicks(clip: AudioClip): number {

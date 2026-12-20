@@ -1018,7 +1018,7 @@ class RenderService:
                     merged[jid] = chosen
                 self._dirty_job_ids.difference_update(self.jobs.keys())
                 jobs = sorted(merged.values(), key=lambda item: (float(item.created_at or 0.0), item.id))
-            payload = json.dumps([job.model_dump(mode="json") for job in jobs], ensure_ascii=False, indent=2)
+            payload = json.dumps([job.model_dump(mode="json") for job in jobs], ensure_ascii=False, indent=2, allow_nan=False)
             atomic_write_text(self.jobs_path, payload)
 
     def _publish_job(self, job: RenderJob) -> None:
@@ -1825,6 +1825,10 @@ class RenderService:
             duration_seconds = selection_seconds
             lyrics = ""
             clip_id = None
+            crossfade_raw = float(sound_loop_crossfade_ms)
+            if not math.isfinite(crossfade_raw) or crossfade_raw < 0.0:
+                raise ValueError("sound_loop_crossfade_ms must be finite and non-negative")
+            sound_loop_crossfade_ms = crossfade_raw
             if sound_loop_ready:
                 crossfade = validate_loop_crossfade_ms(sound_loop_crossfade_ms or 250.0)
                 quantized, sound_loop_beats = beat_quantized_duration_seconds(selection_seconds, float(project.bpm_at(arrangement_start_ticks)))

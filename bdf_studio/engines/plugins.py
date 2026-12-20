@@ -446,8 +446,16 @@ def _validated_existing_plugin_path(path: str | Path) -> tuple[Path, str]:
     return plugin_path, plugin_format
 
 
+def _validate_positive_timeout(value: float, name: str = "timeout") -> float:
+    timeout_val = float(value)
+    if not math.isfinite(timeout_val) or timeout_val <= 0.0:
+        raise ValueError(f"{name} must be finite and positive")
+    return timeout_val
+
+
 def _load_plugin_instance(host: Any, plugin_path: Path, timeout: float, plugin_name: str | None = None) -> Any:
-    kwargs: dict[str, Any] = {"initialization_timeout": max(0.1, float(timeout))}
+    timeout_val = _validate_positive_timeout(timeout, "timeout")
+    kwargs: dict[str, Any] = {"initialization_timeout": max(0.1, timeout_val)}
     if plugin_name:
         kwargs["plugin_name"] = plugin_name
     try:
@@ -575,6 +583,7 @@ def _sanitized_scan_descriptor(raw: Any, expected_path: str | Path) -> dict[str,
 def _run_inspection_worker(command: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
     from bdf_studio.engines.processes import popen_kwargs, terminate_process_tree
 
+    timeout_val = _validate_positive_timeout(timeout, "timeout")
     process = subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
@@ -585,8 +594,8 @@ def _run_inspection_worker(command: list[str], timeout: float) -> subprocess.Com
         **popen_kwargs(),
     )
     try:
-        stdout, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+        stdout, stderr = process.communicate(timeout=timeout_val)
+    except BaseException:
         terminate_process_tree(process)
         try:
             process.communicate(timeout=0.5)
@@ -615,15 +624,16 @@ def inspect_plugins_isolated(path: str | Path, timeout: float = 12.0, plugin_nam
     sandbox because native code inside the child can still perform arbitrary process
     actions; that limitation is surfaced in capabilities and documentation.
     """
+    timeout_val = _validate_positive_timeout(timeout, "timeout")
     with tempfile.TemporaryDirectory(prefix="bdf-studio-plugin-inspect-") as temporary:
         output = Path(temporary) / "result.json"
         command = [sys.executable, "-m", "bdf_studio.engines.plugins", "--inspect-plugin-worker", str(path), str(output)]
         if plugin_name:
             command.append(str(plugin_name))
         try:
-            completed = _run_inspection_worker(command, max(1.0, float(timeout)))
+            completed = _run_inspection_worker(command, max(1.0, timeout_val))
         except subprocess.TimeoutExpired as exc:
-            raise PluginHostError(f"external plugin inspection timed out after {timeout:.1f}s: {path}") from exc
+            raise PluginHostError(f"external plugin inspection timed out after {timeout_val:.1f}s: {path}") from exc
         if not output.exists():
             detail = (completed.stderr or completed.stdout or "no worker result")[-600:]
             raise PluginHostError(f"external plugin inspection failed for {path}: {detail}")
@@ -682,6 +692,8 @@ def configured_scan_directories() -> tuple[list[Path], list[dict[str, str]]]:
 
 def _scan_plugin_directories_impl(paths: list[str | Path] | None = None, *, timeout_per_plugin: float = 10.0, max_plugins: int = MAX_SCAN_PLUGINS, max_total_seconds: float = 60.0) -> dict[str, Any]:
     """Scan bounded directories and inspect candidates with isolated hard timeouts."""
+    max_total_val = _validate_positive_timeout(max_total_seconds, "max_total_seconds")
+    timeout_per_val = _validate_positive_timeout(timeout_per_plugin, "timeout_per_plugin")
     started = time.time()
     validation_errors: list[dict[str, str]] = []
     if paths is not None and len(paths) == 0:
@@ -726,17 +738,17 @@ def _scan_plugin_directories_impl(paths: list[str | Path] | None = None, *, time
         timed_out = False
         for candidate in candidates:
             elapsed = time.time() - started
-            remaining = float(max_total_seconds) - elapsed
+            remaining = max_total_val - elapsed
             if remaining <= 0:
                 timed_out = True
-                errors.append({"path": str(candidate), "error": f"scan stopped after the {max_total_seconds:.1f}s total safety budget; narrow the folder and scan again"})
+                errors.append({"path": str(candidate), "error": f"scan stopped after the {max_total_val:.1f}s total safety budget; narrow the folder and scan again"})
                 continue
             if len(plugins) >= max_plugins:
                 truncated = True
                 errors.append({"path": str(candidate), "error": f"scan stopped at the {max_plugins}-plugin result safety limit; narrow the folder and scan again"})
                 continue
             try:
-                found, item_errors = inspect_plugins_isolated(candidate, timeout=min(timeout_per_plugin, max(1.0, remaining)))
+                found, item_errors = inspect_plugins_isolated(candidate, timeout=min(timeout_per_val, max(1.0, remaining)))
                 remaining_slots = max(0, max_plugins - len(plugins))
                 if len(found) > remaining_slots:
                     truncated = True
