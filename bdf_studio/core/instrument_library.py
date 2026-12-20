@@ -73,14 +73,20 @@ _ROOT_LOCKS: dict[Path, threading.RLock] = {}
 _THREAD_LOCK_STATE = threading.local()
 
 
-@contextmanager
-def _lock_for_root(root: Path) -> Iterator[None]:
+def _thread_lock_for_root(root: Path) -> threading.RLock:
     resolved = Path(root).resolve(strict=False)
     with _ROOT_LOCK_GUARD:
         lock = _ROOT_LOCKS.get(resolved)
         if lock is None:
             lock = threading.RLock()
             _ROOT_LOCKS[resolved] = lock
+        return lock
+
+
+@contextmanager
+def _lock_for_root(root: Path) -> Iterator[None]:
+    resolved = Path(root).resolve(strict=False)
+    lock = _thread_lock_for_root(resolved)
     depths: dict[Path, int] | None = getattr(_THREAD_LOCK_STATE, "depths", None)
     if depths is None:
         depths = {}
@@ -108,6 +114,7 @@ class InstrumentLibrary:
         self.root.mkdir(parents=True, exist_ok=True)
         self.presets_path = self.root / "instrument_unison_presets.json"
         self._lock_root = self.root
+        self._lock = _thread_lock_for_root(self.root)
 
     def _load(self) -> list[InstrumentUnisonPreset]:
         with _lock_for_root(self._lock_root):

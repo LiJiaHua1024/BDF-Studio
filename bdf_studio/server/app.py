@@ -2497,8 +2497,8 @@ def update_handoff_settings(payload: HandoffSettingsRequest) -> dict[str, Any]:
 
 @app.post("/api/handoff/scan")
 def scan_handoff_hotfolder() -> dict[str, Any]:
-    _require_handoff_root_allowed(handoff_service.configured_directory())
     try:
+        _require_handoff_root_allowed(handoff_service.configured_directory())
         detected = handoff_service.scan_once(strict=True)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -2555,8 +2555,8 @@ def create_handoff_clip(payload: HandoffClipRequest) -> dict[str, Any]:
 
 @app.get("/api/handoff/file")
 def download_handoff_file(path: str):
-    _require_handoff_root_allowed(handoff_service.configured_directory())
     try:
+        _require_handoff_root_allowed(handoff_service.configured_directory())
         source = handoff_service.validate_file_in_directory(path)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
