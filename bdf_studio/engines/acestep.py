@@ -900,8 +900,8 @@ class ACEStepEngine:
 
     def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]", cancellation: CancellationToken | None = None, progress=None) -> Path:
         requested_duration = float(duration)
-        bpm_value = float(bpm)
-        if not math.isfinite(bpm_value) or bpm_value <= 0.0 or round(bpm_value) < 1:
+        bpm = float(bpm)
+        if not math.isfinite(bpm) or bpm <= 0.0 or round(bpm) < 1:
             raise ValueError("bpm must be a finite positive number")
         generation_duration = safe_text2music_generation_duration(requested_duration)
         return self._run_generation(
@@ -913,7 +913,7 @@ class ACEStepEngine:
                 # Generate at the documented upstream minimum, then fit below.
                 # Direct sub-10s text2music calls can collapse into DC/noise.
                 "duration": round(generation_duration, 2),
-                "bpm": round(bpm_value),
+                "bpm": round(bpm),
             },
             output_path,
             cancellation,

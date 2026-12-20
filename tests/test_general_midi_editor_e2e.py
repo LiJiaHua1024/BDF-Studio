@@ -24,6 +24,20 @@ def wait_health(base: str):
     raise RuntimeError("server did not start")
 
 
+def wait_for_midi_track(page, base: str, project_id: str, predicate, timeout_ms: int = 3500):
+    deadline = time.monotonic() + (timeout_ms / 1000.0)
+    state = None
+    midi_track = None
+    while True:
+        state = httpx.get(f"{base}/api/projects/{project_id}").json()
+        midi_track = next((track for track in state["tracks"] if track["type"] == "midi"), None)
+        if midi_track is not None and predicate(midi_track):
+            return state, midi_track
+        if time.monotonic() >= deadline:
+            return state, midi_track
+        page.wait_for_timeout(100)
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_general_midi_clip_editor_browser_slice(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -62,9 +76,8 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             x = box["x"] + 190
             y = box["y"] + 110
             page.mouse.dblclick(x, y)
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            midi_track = next(track for track in state["tracks"] if track["type"] == "midi")
+            state, midi_track = wait_for_midi_track(page, base, project["id"], lambda track: len(track["midi_clips"]) == 1)
+            assert midi_track is not None
             assert len(midi_track["midi_clips"]) == 1
             page.wait_for_selector(".general-midi-editor")
             assert "BDF Studio piano preview" in page.locator(".midi-editor-truth").inner_text()
@@ -76,11 +89,10 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.get_by_role("button", name="Brush", exact=True).click()
             nx = ebox["x"] + 150
             page.mouse.click(nx, ebox["y"] + 92)
-            page.wait_for_timeout(450)
+            wait_for_midi_track(page, base, project["id"], lambda track: len(track["midi_clips"][0]["notes"]) == 1)
             page.mouse.click(nx, ebox["y"] + 140)
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            midi_track = next(track for track in state["tracks"] if track["type"] == "midi")
+            state, midi_track = wait_for_midi_track(page, base, project["id"], lambda track: len(track["midi_clips"][0]["notes"]) == 2)
+            assert midi_track is not None
             clip = midi_track["midi_clips"][0]
             assert len(clip["notes"]) == 2
             assert len({note["start_ticks"] for note in clip["notes"]}) == 1
@@ -112,18 +124,22 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             assert ebox
             lane_y = ebox["y"] + ebox["height"] - 32
             page.mouse.dblclick(ebox["x"] + 220, lane_y)
-            page.wait_for_timeout(550)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            state, midi_track = wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: len((track["midi_clips"][0].get("controller_curves") or {}).get("pitch_bend", [])) == 1,
+            )
+            clip = midi_track["midi_clips"][0]
             assert len(clip["controller_curves"]["pitch_bend"]) == 1
             original_bend = clip["controller_curves"]["pitch_bend"][0]["value"]
             page.mouse.move(ebox["x"] + 220, lane_y)
             page.mouse.down()
             page.mouse.move(ebox["x"] + 260, lane_y - 18, steps=4)
             page.mouse.up()
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            state, midi_track = wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: (track["midi_clips"][0].get("controller_curves") or {}).get("pitch_bend", [{}])[0].get("value", original_bend) > original_bend,
+            )
+            clip = midi_track["midi_clips"][0]
             moved_bend = clip["controller_curves"]["pitch_bend"][0]
             assert moved_bend["value"] > original_bend
             assert moved_bend["tick"] > 0
@@ -140,9 +156,11 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.mouse.down()
             page.mouse.move(ebox["x"] + 330, lane_y - 22, steps=8)
             page.mouse.up()
-            page.wait_for_timeout(700)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            state, midi_track = wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: len((track["midi_clips"][0].get("controller_curves") or {}).get("cc64", [])) >= 2,
+            )
+            clip = midi_track["midi_clips"][0]
             assert len(clip["controller_curves"]["cc64"]) >= 2
             assert max(point["value"] for point in clip["controller_curves"]["cc64"]) > min(point["value"] for point in clip["controller_curves"]["cc64"])
 
@@ -273,9 +291,11 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             paste_button = open_midi_clip_actions(page).get_by_role("button", name="Paste anchors")
             assert paste_button.is_enabled(), paste_button.get_attribute("title")
             paste_button.click()
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            state, midi_track = wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: len((track["midi_clips"][0].get("controller_curves") or {}).get("cc64", [])) == initial_count + 3,
+            )
+            clip = midi_track["midi_clips"][0]
             pasted_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
             assert len(pasted_cc) == initial_count + 3
             assert len({point["id"] for point in pasted_cc}) == len(pasted_cc)
@@ -292,32 +312,43 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.screenshot(path=str(ARTIFACTS / "02_controller_anchor_paste.png"), full_page=True)
 
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            state, midi_track = wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: len((track["midi_clips"][0].get("controller_curves") or {}).get("cc64", [])) == initial_count,
+            )
+            clip = midi_track["midi_clips"][0]
             assert len(clip["controller_curves"]["cc64"]) == initial_count
             page.keyboard.press("Control+y")
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            state, midi_track = wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: len((track["midi_clips"][0].get("controller_curves") or {}).get("cc64", [])) == initial_count + 3,
+            )
+            clip = midi_track["midi_clips"][0]
             assert len(clip["controller_curves"]["cc64"]) == initial_count + 3
 
             open_midi_clip_actions(page).get_by_role("button", name="Paste anchors").click()
             page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            state, midi_track = wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: len((track["midi_clips"][0].get("controller_curves") or {}).get("cc64", [])) == initial_count + 3,
+            )
+            clip = midi_track["midi_clips"][0]
             assert len(clip["controller_curves"]["cc64"]) == initial_count + 3
 
             # The pasted anchors remain selected; Delete removes them as one undoable edit.
             page.keyboard.press("Delete")
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            state, midi_track = wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: len((track["midi_clips"][0].get("controller_curves") or {}).get("cc64", [])) == initial_count,
+            )
+            clip = midi_track["midi_clips"][0]
             assert len(clip["controller_curves"]["cc64"]) == initial_count
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            state, midi_track = wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: len((track["midi_clips"][0].get("controller_curves") or {}).get("cc64", [])) == initial_count + 3,
+            )
+            clip = midi_track["midi_clips"][0]
             assert len(clip["controller_curves"]["cc64"]) == initial_count + 3
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(900)
@@ -343,13 +374,18 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             # Rename/disable controls are real project edits rather than dead UI.
             page.locator('input[aria-label="MIDI clip name"]').fill("QA Riff")
             open_midi_clip_actions(page).get_by_text("Disable", exact=True).click()
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            state, midi_track = wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: track["midi_clips"][0].get("name") == "QA Riff" and track["midi_clips"][0].get("disabled") is True,
+            )
+            clip = midi_track["midi_clips"][0]
             assert clip["name"] == "QA Riff"
             assert clip["disabled"] is True
             open_midi_clip_actions(page).get_by_text("Enable", exact=True).click()
-            page.wait_for_timeout(650)
+            wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: track["midi_clips"][0].get("disabled") is False,
+            )
 
             # Space playback schedules transparent polyphonic oscillator audition for the two simultaneous notes.
             before = page.evaluate("window.__bdfStudioOscillators")
@@ -366,9 +402,8 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.mouse.click(box["x"] + 290, box["y"] + 10)
             page.wait_for_timeout(180)
             page.keyboard.press("Control+e")
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clips = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"]
+            state, midi_track = wait_for_midi_track(page, base, project["id"], lambda track: len(track["midi_clips"]) == 2)
+            clips = midi_track["midi_clips"]
             assert len(clips) == 2
             ordered = sorted(clips, key=lambda item: item["start_ticks"])
             assert ordered[0]["start_ticks"] == initial_start
@@ -439,7 +474,10 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             top_y = ebox["y"] + ebox["height"] - 117
             assert page.locator('select[aria-label="MIDI controller lane"]').input_value() == "pitch_bend"
             page.mouse.dblclick(ebox["x"] + 240, bottom_y)
-            page.wait_for_timeout(550)
+            wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: len((track["midi_clips"][0].get("controller_curves") or {}).get("pitch_bend", [])) == 1,
+            )
 
             page.mouse.click(ebox["x"] + 340, top_y)
             page.wait_for_timeout(180)
@@ -447,9 +485,12 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             page.locator('select[aria-label="MIDI controller lane"]').select_option("other")
             assert page.locator('input[aria-label="Other MIDI CC"]').input_value() == "64"
             page.mouse.dblclick(ebox["x"] + 300, top_y)
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            state, midi_track = wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: len((track["midi_clips"][0].get("controller_curves") or {}).get("pitch_bend", [])) == 1
+                and len((track["midi_clips"][0].get("controller_curves") or {}).get("cc64", [])) == 1,
+            )
+            clip = midi_track["midi_clips"][0]
             assert len((clip.get("controller_curves") or {}).get("pitch_bend", [])) == 1
             assert len((clip.get("controller_curves") or {}).get("cc64", [])) == 1
             bend_before = clip["controller_curves"]["pitch_bend"][0]
@@ -463,9 +504,11 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             page.mouse.down()
             page.mouse.move(ebox["x"] + 275, bottom_y - 8, steps=4)
             page.mouse.up()
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            state, midi_track = wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: (track["midi_clips"][0].get("controller_curves") or {}).get("pitch_bend", [{}])[0].get("tick", bend_before["tick"]) > bend_before["tick"],
+            )
+            clip = midi_track["midi_clips"][0]
             bend_after = clip["controller_curves"]["pitch_bend"][0]
             cc_after = clip["controller_curves"]["cc64"][0]
             assert bend_after["tick"] > bend_before["tick"]
@@ -479,9 +522,11 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             page.mouse.down()
             page.mouse.move(ebox["x"] + 278, top_y + 7, steps=4)
             page.mouse.up()
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
-            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            state, midi_track = wait_for_midi_track(
+                page, base, project["id"],
+                lambda track: (track["midi_clips"][0].get("controller_curves") or {}).get("cc64", [{}])[0].get("tick", cc_before["tick"]) < cc_before["tick"],
+            )
+            clip = midi_track["midi_clips"][0]
             bend_after2 = clip["controller_curves"]["pitch_bend"][0]
             cc_after2 = clip["controller_curves"]["cc64"][0]
             assert cc_after2["tick"] < cc_before["tick"]

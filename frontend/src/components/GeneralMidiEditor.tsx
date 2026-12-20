@@ -2173,12 +2173,18 @@ export default function GeneralMidiEditor(props: Props) {
           '.arrangement-view:hover, .mixer-panel:hover, .track-list:hover, .tempo-lane:hover, .signature-lane:hover, .chord-lane:hover, .video-lane:hover, .piano-roll-shell:hover, .automation-panel:hover',
         ),
       )
-      if (hoveringOtherPanel && !focusedInside && !editorHoverRef.current) return
       if (matchesShortcut(event, 'midi.split-clip')) {
+        // Intentional: Mod+E splits the active MIDI clip at the global playhead, including
+        // right after clicking the Arrangement or global timeline ruler to position the playhead.
+        const hoveringNonTimelinePanel = Boolean(
+          document.querySelector('.mixer-panel:hover, .track-list:hover, .piano-roll-shell:hover, .automation-panel:hover'),
+        )
+        if (hoveringNonTimelinePanel && !focusedInside && !editorHoverRef.current) return
         event.preventDefault()
         event.stopImmediatePropagation()
         splitClipAtPlayhead()
       } else if (matchesShortcut(event, 'midi.toggle-clip-disabled')) {
+        if (hoveringOtherPanel && !focusedInside && !editorHoverRef.current) return
         event.preventDefault()
         event.stopImmediatePropagation()
         if (isTrackFrozen) {
