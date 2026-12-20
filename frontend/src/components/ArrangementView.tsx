@@ -1561,19 +1561,29 @@ export default function ArrangementView(props: Props) {
             ctx.fillStyle = clip.disabled ? '#d0d5df' : clipTextColor(clipColor)
             ctx.font = '600 10.5px Inter, system-ui, sans-serif'
             const labelX = Math.max(LABEL_WIDTH + 6, x + 6)
-            const rightReserve = clip.analyzed_bpm && w > 110 ? 56 : 6
+            const bpmText = clip.analyzed_bpm && w > 110 ? `${clip.analyzed_bpm.toFixed(1)} BPM` : ''
+            let bpmReserve = 6
+            if (bpmText) {
+              ctx.save()
+              ctx.font = '600 8px Inter, system-ui, sans-serif'
+              bpmReserve = Math.ceil(ctx.measureText(bpmText).width) + 12
+              ctx.restore()
+            }
+            const hasFx = Boolean((clip.processing_history || []).length && w > 120)
+            const fxReserve = hasFx ? 18 : 0
+            const rightReserve = bpmReserve + fxReserve
             const label = fittedCanvasText(ctx, clip.label || t('Audio'), Math.max(0, x + w - labelX - rightReserve))
             if (label) ctx.fillText(label, labelX, clipTop + 13)
-          }
-          if ((clip.processing_history || []).length && w > 120) {
-            ctx.fillStyle = 'rgba(16, 18, 22, 0.72)'; ctx.font = '700 8px Inter, system-ui, sans-serif'
-            ctx.fillText('FX', x + w - (clip.analyzed_bpm ? 58 : 20), clipTop + 13)
-          }
-          if (clip.analyzed_bpm && w > 110) {
-            ctx.fillStyle = 'rgba(16, 18, 22, 0.72)'; ctx.font = '600 8px Inter, system-ui, sans-serif'
-            ctx.textAlign = 'right'
-            ctx.fillText(`${clip.analyzed_bpm.toFixed(1)} BPM`, x + w - 6, clipTop + 13)
-            ctx.textAlign = 'left'
+            if (hasFx) {
+              ctx.fillStyle = 'rgba(16, 18, 22, 0.72)'; ctx.font = '700 8px Inter, system-ui, sans-serif'
+              ctx.fillText('FX', x + w - bpmReserve - fxReserve + 2, clipTop + 13)
+            }
+            if (bpmText) {
+              ctx.fillStyle = 'rgba(16, 18, 22, 0.72)'; ctx.font = '600 8px Inter, system-ui, sans-serif'
+              ctx.textAlign = 'right'
+              ctx.fillText(bpmText, x + w - 6, clipTop + 13)
+              ctx.textAlign = 'left'
+            }
           }
           const waveform = waveforms[clip.path]
           if (waveform) {
@@ -4381,12 +4391,8 @@ export default function ArrangementView(props: Props) {
     if (!items.length) return
     const editable = items.filter(item => !trackById(item.trackId)?.frozen)
     if (!editable.length) {
-      props.updateProject(project => {
-        for (const item of items) {
-          const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
-          if (track) track.clips = track.clips.filter(clipItem => clipItem.id !== item.clipId)
-        }
-      }, false)
+      const owner = trackById(items[0].trackId)
+      if (owner) setClipToolError(frozenTrackMessage(owner))
       setMenu(null)
       return
     }
@@ -4443,7 +4449,7 @@ export default function ArrangementView(props: Props) {
         track.clips.sort((a, b) => a.start_ticks - b.start_ticks)
       }
     }, false)
-    setSelectedClips(current => current.filter(item => Boolean(trackById(item.trackId)?.frozen)))
+    setSelectedClips(current => current.filter(sel => !editable.some(item => item.trackId === sel.trackId && item.clipId === sel.clipId)))
     setMenu(null)
   }
 

@@ -913,6 +913,10 @@
   overflow: visible;
 }
 
+.tempo-lane:has(.tempo-range-popover) {
+  z-index: 40;
+}
+
 .tempo-lane canvas {
   height: 42px;
 }

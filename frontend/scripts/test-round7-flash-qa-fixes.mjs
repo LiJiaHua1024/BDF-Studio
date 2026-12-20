@@ -78,7 +78,7 @@ test('TransportBar, App, and SubWindowApp fix project-switch recording leak, sto
 
   assert.match(app, /if \(projectRef\.current\?\.id === deletedId && locallyDeletingProjectId\.current !== deletedId\) \{\s*stopPlaybackForProjectSwitch\(\)/)
   assert.match(app, /transportRecordingControllerRef\.current\?\.cancelActiveRecording\(\)/)
-  assert.match(app, /transportRecordingControllerRef\.current\?\.onLoopBoundary\(pendingLoopRestart\.current\.endTicks\)/)
+  assert.match(app, /const boundaryEndTicks = pendingLoopRestart\.current\.endTicks[\s\S]{0,300}transportRecordingControllerRef\.current\?\.onLoopBoundary\(boundaryEndTicks\)/)
   assert.match(app, /transportRecordingControllerRef\.current\?\.onLoopBoundary\(activeLoop\.end\)/)
   assert.match(app, /playback\.current\.pendingSeekTicks = restartTicks\s*playback\.current\.startTicks = restartTicks\s*playback\.current\.startMs = performance\.now\(\)/)
   assert.match(app, /if \(message\.type === 'sync_request'\) \{[\s\S]{0,600}postCurrentMixerLevels\(\)/)

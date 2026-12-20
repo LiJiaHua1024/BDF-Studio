@@ -1159,16 +1159,21 @@ export default function SubWindowApp(props: Props) {
               </div>
             ))}
           </section>
-          {projectJobs.find(job => job.diagnostic_path)?.diagnostic_path && (
-            <section className="side-section">
-              <div className="panel-title">{t('Acoustic X-ray')}</div>
-              <img
-                className="diagnostic-image"
-                src={renderFileUrl(projectJobs.find(job => job.diagnostic_path)!.diagnostic_path)!}
-                alt={t('diagnostic')}
-              />
-            </section>
-          )}
+          {(() => {
+            const diagnosticPath = projectJobs.find(job => job.diagnostic_path)?.diagnostic_path
+            const diagnosticUrl = diagnosticPath ? renderFileUrl(diagnosticPath) : null
+            if (!diagnosticUrl) return null
+            return (
+              <section className="side-section">
+                <div className="panel-title">{t('Acoustic X-ray')}</div>
+                <img
+                  className="diagnostic-image"
+                  src={diagnosticUrl}
+                  alt={t('diagnostic')}
+                />
+              </section>
+            )
+          })()}
         </div>
       )}
 

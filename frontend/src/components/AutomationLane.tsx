@@ -151,6 +151,7 @@ function AutomationLane(props: Props) {
   const globalPointerCleanupRef = useRef<(() => void) | null>(null)
   const breathPointerTxRef = useRef(false)
   const breathPointerCleanupRef = useRef<(() => void) | null>(null)
+  const canvasPointerTxRef = useRef(false)
   const beginTransactionRef = useRef(props.beginTransaction)
   beginTransactionRef.current = props.beginTransaction
   const endTransactionRef = useRef(props.endTransaction)
@@ -207,14 +208,37 @@ function AutomationLane(props: Props) {
     }
   }, [finishBreathPointerTx, laneLockedByFreeze])
 
+  const cancelActiveCanvasDrag = useCallback(() => {
+    selectionDragRef.current = null
+    const hadTransaction = canvasPointerTxRef.current || Boolean(
+      phonemeDragRef.current
+      || breathDragRef.current
+      || automationPointDragRef.current
+      || dragRef.current.drawing,
+    )
+    canvasPointerTxRef.current = false
+    phonemeDragRef.current = null
+    breathDragRef.current = null
+    automationPointDragRef.current = null
+    dragRef.current.drawing = false
+    dragRef.current.lineStart = undefined
+    dragRef.current.lineEnd = undefined
+    if (hadTransaction) endTransactionRef.current()
+    if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair'
+    drawRef.current()
+  }, [])
+
   useEffect(() => () => finishGlobalPointerTx(), [finishGlobalPointerTx])
 
   useEffect(() => () => finishBreathPointerTx(), [finishBreathPointerTx])
 
+  useEffect(() => () => cancelActiveCanvasDrag(), [cancelActiveCanvasDrag])
+
   useEffect(() => {
     finishGlobalPointerTx()
     finishBreathPointerTx()
-  }, [props.project.id, props.track?.id, props.clipId, tab, lane, finishGlobalPointerTx, finishBreathPointerTx])
+    cancelActiveCanvasDrag()
+  }, [props.project.id, props.track?.id, props.clipId, tab, lane, finishGlobalPointerTx, finishBreathPointerTx, cancelActiveCanvasDrag])
 
   useEffect(() => {
     setGlobalOffsetPct(0)
@@ -736,6 +760,7 @@ function AutomationLane(props: Props) {
       setAutomationClipboardError(frozenLaneMessage())
       return
     }
+    canvasPointerTxRef.current = true
     props.beginTransaction()
     if (tab === 'breath') {
       const boundaryHit = event.button === 0 ? phonemeBoundaryHit(pos.x, pos.y) : null
@@ -761,6 +786,7 @@ function AutomationLane(props: Props) {
           if (track) track.breaths = track.breaths.filter(item => item.id !== hit.breath.id)
         }, true)
         if (selectedBreathId === hit.breath.id) setSelectedBreathId(null)
+        canvasPointerTxRef.current = false
         props.endTransaction()
         return
       }
@@ -784,6 +810,7 @@ function AutomationLane(props: Props) {
         }, true)
         setSelectedBreathId(id)
       }
+      canvasPointerTxRef.current = false
       props.endTransaction()
       return
     }
@@ -795,6 +822,7 @@ function AutomationLane(props: Props) {
         if (!track) return
         writeVocalAutomationLanePoints(track, props.clipId, lane, clonePoints(pointsFor(track, lane)).filter(point => !(point.ticks === target.ticks && point.value === target.value)))
       }, true)
+      canvasPointerTxRef.current = false
       props.endTransaction()
       return
     }
@@ -811,6 +839,7 @@ function AutomationLane(props: Props) {
       return
     }
     if (event.button !== 0) {
+      canvasPointerTxRef.current = false
       props.endTransaction()
       return
     }
@@ -950,15 +979,18 @@ function AutomationLane(props: Props) {
     }
     if (phonemeDragRef.current) {
       phonemeDragRef.current = null
+      canvasPointerTxRef.current = false
       props.endTransaction()
       window.setTimeout(() => setPhonemeReadout(''), 1600)
     }
     if (breathDragRef.current) {
       breathDragRef.current = null
+      canvasPointerTxRef.current = false
       props.endTransaction()
     }
     if (automationPointDragRef.current) {
       automationPointDragRef.current = null
+      canvasPointerTxRef.current = false
       props.endTransaction()
       if (canvasRef.current) canvasRef.current.style.cursor = 'grab'
       releasePointerCaptureSafe(event.pointerId)
@@ -972,7 +1004,10 @@ function AutomationLane(props: Props) {
       dragRef.current.lineStart = undefined
       dragRef.current.lineEnd = undefined
     }
-    if (dragRef.current.drawing) props.endTransaction()
+    if (dragRef.current.drawing) {
+      canvasPointerTxRef.current = false
+      props.endTransaction()
+    }
     dragRef.current.drawing = false
     drawRef.current()
     releasePointerCaptureSafe(event.pointerId)
@@ -989,24 +1024,7 @@ function AutomationLane(props: Props) {
   }
 
   function onPointerCancel(event: React.PointerEvent) {
-    if (selectionDragRef.current) {
-      selectionDragRef.current = null
-    }
-    const hadTransaction = Boolean(
-      phonemeDragRef.current
-      || breathDragRef.current
-      || automationPointDragRef.current
-      || dragRef.current.drawing,
-    )
-    phonemeDragRef.current = null
-    breathDragRef.current = null
-    automationPointDragRef.current = null
-    dragRef.current.drawing = false
-    dragRef.current.lineStart = undefined
-    dragRef.current.lineEnd = undefined
-    if (hadTransaction) props.endTransaction()
-    if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair'
-    drawRef.current()
+    cancelActiveCanvasDrag()
     releasePointerCaptureSafe(event.pointerId)
   }
 
@@ -1306,11 +1324,23 @@ function AutomationLane(props: Props) {
           { ticks: Math.max(startTick + ppq, endTick), value: base, curve: 'linear' },
         ]
       }
-      points = points.map(point => ({
-        ...point,
-        value: Math.max(minVal, Math.min(maxVal, point.value + deltaVal)),
-        ...(lane === 'pitch_cents' && point.absolute_pitch != null ? { absolute_pitch: point.absolute_pitch + deltaVal / 100 } : {}),
-      }))
+      points = points.map(point => {
+        const nextValue = Math.max(minVal, Math.min(maxVal, point.value + deltaVal))
+        const appliedDelta = nextValue - point.value
+        if (lane === 'pitch_cents' && point.absolute_pitch != null) {
+          const nextAbs = Math.max(0, Math.min(127, point.absolute_pitch + appliedDelta / 100))
+          const effectiveDelta = (nextAbs - point.absolute_pitch) * 100
+          return {
+            ...point,
+            value: Math.max(minVal, Math.min(maxVal, point.value + effectiveDelta)),
+            absolute_pitch: nextAbs,
+          }
+        }
+        return {
+          ...point,
+          value: nextValue,
+        }
+      })
       writeVocalAutomationLanePoints(track, props.clipId, lane, points)
     }, globalPointerTxRef.current)
   }

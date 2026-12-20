@@ -193,7 +193,7 @@ function HandoffPanel(props: Props) {
     setError('')
     try {
       const result = await revealDesktopPath(path)
-      if (!result?.ok) throw new Error(result?.error || 'native Reveal is unavailable in this browser/host')
+      if (!result?.ok) throw new Error(result?.error || t('native Reveal is unavailable in this browser/host'))
     } catch (err) {
       setError(`${t('Reveal in folder failed; copy the visible real path instead.')}: ${errorText(err)}`)
     }
@@ -409,7 +409,7 @@ function HandoffPanel(props: Props) {
       {recentEvents.length > 0 && (
         <div className="handoff-recent handoff-event-log">
           <div className="panel-subtitle">{t('Recent handoff activity')}</div>
-          {recentEvents.map((event, index) => <div key={`${event.time}:${index}`} className="handoff-recent-row"><span>{event.type}</span><em>{String(event.payload?.file_name || event.payload?.operation || '')}</em></div>)}
+          {recentEvents.map((event, index) => <div key={`${event.time}:${index}`} className="handoff-recent-row"><span>{t(event.type)}</span><em>{String(event.payload?.file_name || event.payload?.operation || '')}</em></div>)}
         </div>
       )}
       {status?.truth_boundary && (

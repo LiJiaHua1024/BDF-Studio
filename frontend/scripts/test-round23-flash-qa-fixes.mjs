@@ -23,7 +23,7 @@ test('W23-D2: AutomationLane pitch absolute_pitch, PianoRoll ja Kanji/phoneme cl
   const auto = read('src/components/AutomationLane.tsx')
   assert.match(auto, /if \(lane === 'pitch_cents'\) \{\s*if \(merged\.absolute_pitch === undefined\) merged\.absolute_pitch = null/)
   assert.match(auto, /\.\.\.\(lane === 'pitch_cents' \? \{ absolute_pitch: null \} : \{\}\)/)
-  assert.match(auto, /point\.absolute_pitch \+ deltaVal \/ 100/)
+  assert.match(auto, /point\.absolute_pitch \+ appliedDelta \/ 100/)
 
   const pr = read('src/components/PianoRoll.tsx')
   assert.match(pr, /if \(\['ja', 'jp', 'japanese'\]\.includes\(mode\)\) return false/)

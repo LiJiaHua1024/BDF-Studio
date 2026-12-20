@@ -111,7 +111,7 @@ def apply_midi_controller_overrides(
         points = by_cc.get(cc_num)
         if not points:
             return None
-        value = points[0][1]
+        value: float | None = None
         for t, v in points:
             if t <= time_s + 1e-6:
                 value = v

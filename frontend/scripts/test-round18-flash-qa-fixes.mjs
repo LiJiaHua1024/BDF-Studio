@@ -66,9 +66,10 @@ test('Lanes and ArrangementView guard pointer capture release, clamp tempo menu,
   assert.match(tempo, /left: Math\.max\(8, Math\.min\(menu\.x, Math\.max\(8, window\.innerWidth - 180\)\)\)/)
   assert.match(tempo, /top: Math\.max\(8, Math\.min\(menu\.y, Math\.max\(8, window\.innerHeight - 120\)\)\)/)
 
-  // W18-D2-04: AutomationLane onPointerCancel clears lineEnd preview and redraws
+  // W18-D2-04: AutomationLane onPointerCancel clears lineEnd preview and redraws (via cancelActiveCanvasDrag)
   const automation = readFileSync(join(frontendDir, 'src/components/AutomationLane.tsx'), 'utf-8')
-  assert.match(automation, /function onPointerCancel[\s\S]{0,700}dragRef\.current\.lineStart = undefined\s*dragRef\.current\.lineEnd = undefined[\s\S]{0,200}drawRef\.current\(\)\s*releasePointerCaptureSafe\(event\.pointerId\)/)
+  assert.match(automation, /const cancelActiveCanvasDrag = useCallback\([\s\S]{0,700}dragRef\.current\.lineStart = undefined\s*dragRef\.current\.lineEnd = undefined[\s\S]{0,200}drawRef\.current\(\)/)
+  assert.match(automation, /function onPointerCancel\(event: React\.PointerEvent\) \{\s*cancelActiveCanvasDrag\(\)\s*releasePointerCaptureSafe\(event\.pointerId\)\s*\}/)
 
   // Sibling passive:false native wheel hardening in SignatureLane and VideoLane
   for (const relPath of ['src/components/SignatureLane.tsx', 'src/components/VideoLane.tsx']) {

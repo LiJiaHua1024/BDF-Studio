@@ -466,60 +466,67 @@ fn bundled_runtime_is_valid(bundled_python: &Path, bundled_app: &Path) -> bool {
         && bundled_app.join("frontend").join("dist").join("index.html").is_file()
 }
 
-fn kill_child_process(shared: &SharedState) {
-    let mut guard = match shared.child.lock() {
-        Ok(g) => g,
-        Err(_) => return,
-    };
-    if let Some(mut child) = guard.take() {
-        let pid = child.id();
-        #[cfg(target_os = "windows")]
-        {
-            let mut tk = Command::new("taskkill");
-            tk.args(["/PID", &pid.to_string(), "/T", "/F"])
+fn terminate_child_process(mut child: Child) {
+    let pid = child.id();
+    #[cfg(target_os = "windows")]
+    {
+        let mut tk = Command::new("taskkill");
+        tk.args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        let _ = tk.status();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let pgid_target = format!("-{pid}");
+        let _ = Command::new("kill")
+            .args(["-TERM", &pgid_target])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        let mut exited = false;
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = child.try_wait() {
+                exited = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        if !exited {
+            let _ = Command::new("kill")
+                .args(["-KILL", &pgid_target])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW);
-            let _ = tk.status();
+                .status();
             let _ = child.kill();
             let _ = child.wait();
         }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let pgid_target = format!("-{pid}");
-            let _ = Command::new("kill")
-                .args(["-TERM", &pgid_target])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            let _ = Command::new("kill")
-                .args(["-TERM", &pid.to_string()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            let deadline = Instant::now() + Duration::from_millis(1500);
-            let mut exited = false;
-            while Instant::now() < deadline {
-                if let Ok(Some(_)) = child.try_wait() {
-                    exited = true;
-                    break;
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
-            if !exited {
-                let _ = Command::new("kill")
-                    .args(["-KILL", &pgid_target])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
+    }
+}
+
+fn kill_child_process(shared: &SharedState) {
+    let child = {
+        let mut guard = match shared.child.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        guard.take()
+    };
+    if let Some(child) = child {
+        terminate_child_process(child);
     }
 }
 
@@ -777,6 +784,10 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
         #[cfg(not(target_os = "windows"))]
         cmd.process_group(0);
 
+        if shared.generation.lock().map(|g| *g != generation).unwrap_or(true) {
+            return;
+        }
+
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(err) => {
@@ -818,8 +829,18 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
             });
         }
 
-        if let Ok(mut guard) = shared.child.lock() {
-            *guard = Some(child);
+        let (superseded, replaced_child) = match shared.generation.lock() {
+            Ok(g) if *g == generation => {
+                let prev = shared.child.lock().ok().and_then(|mut guard| guard.replace(child));
+                (false, prev)
+            }
+            _ => (true, Some(child)),
+        };
+        if let Some(stale) = replaced_child {
+            terminate_child_process(stale);
+        }
+        if superseded {
+            return;
         }
 
         let start = Instant::now();
@@ -1149,7 +1170,11 @@ async fn desktop_open_subwindow(
     kind: String,
     project_id: Option<String>,
 ) -> Result<bool, String> {
-    let label = format!("sub_{}", kind.trim().to_ascii_lowercase());
+    let normalized_kind = kind.trim().to_ascii_lowercase();
+    if !matches!(normalized_kind.as_str(), "mixer" | "video" | "setup" | "jobs") {
+        return Err(format!("Unsupported subwindow kind: {kind}"));
+    }
+    let label = format!("sub_{normalized_kind}");
     if let Some(existing) = app.get_webview_window(&label) {
         let _ = existing.unminimize();
         let _ = existing.set_focus();
@@ -1159,12 +1184,18 @@ async fn desktop_open_subwindow(
     if port == 0 {
         return Err("Backend port is not ready yet".to_string());
     }
-    let (title, width, height) = subwindow_spec(&kind);
-    let mut url_str = format!("http://127.0.0.1:{port}/?desktop=1&shell=tauri&chrome=frameless&window={kind}");
-    if let Some(pid) = project_id.filter(|p| !p.trim().is_empty()) {
-        url_str.push_str(&format!("&project={pid}"));
+    let (title, width, height) = subwindow_spec(&normalized_kind);
+    let mut url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/")).map_err(|e| e.to_string())?;
+    {
+        let mut qp = url.query_pairs_mut();
+        qp.append_pair("desktop", "1");
+        qp.append_pair("shell", "tauri");
+        qp.append_pair("chrome", "frameless");
+        qp.append_pair("window", &normalized_kind);
+        if let Some(pid) = project_id.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+            qp.append_pair("project", pid);
+        }
     }
-    let url = tauri::Url::parse(&url_str).map_err(|e| e.to_string())?;
     let builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
         .title(title)
         .inner_size(width, height)

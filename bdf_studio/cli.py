@@ -1828,7 +1828,6 @@ def cmd_filter_media_smart_collection(args) -> None:
 
 def cmd_import_audio_files(args) -> None:
     store, _ = services()
-    project = store.get(args.project)
     sources = []
     for raw in args.paths:
         path = Path(raw)
@@ -1837,13 +1836,15 @@ def cmd_import_audio_files(args) -> None:
         sources.append((path, path.name))
     copied = []
     try:
-        copied = copy_audio_imports_to_uploads(sources, DATA / "uploads")
-        result = place_imported_audio_file_batch(project, copied, args.track_id or None, args.start_ticks)
+        with project_mutation_lock(store, args.project):
+            project = store.get(args.project)
+            copied = copy_audio_imports_to_uploads(sources, DATA / "uploads")
+            result = place_imported_audio_file_batch(project, copied, args.track_id or None, args.start_ticks)
+            store.save(project)
     except Exception:
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
         raise
-    store.save(project)
     notify_web(project)
     for destination, _ in copied:
         notify_media(core_media_entry(destination), "created")
@@ -1857,7 +1858,6 @@ def cmd_import_audio_files(args) -> None:
 
 def cmd_import_arrangement_files(args) -> None:
     store, _ = services()
-    project = store.get(args.project)
     score_suffixes = {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}
     audio_suffixes = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
     paths = [Path(raw) for raw in args.paths]
@@ -1879,15 +1879,17 @@ def cmd_import_arrangement_files(args) -> None:
             items.append(None)
     copied = []
     try:
-        copied = copy_audio_imports_to_uploads(audio_sources, DATA / "uploads")
-        for position, audio_item in zip(audio_positions, copied, strict=False):
-            items[position] = ("audio", audio_item, audio_item[1])
-        result = place_imported_mixed_file_batch(project, [item for item in items if item is not None], args.start_ticks)
+        with project_mutation_lock(store, args.project):
+            project = store.get(args.project)
+            copied = copy_audio_imports_to_uploads(audio_sources, DATA / "uploads")
+            for position, audio_item in zip(audio_positions, copied, strict=False):
+                items[position] = ("audio", audio_item, audio_item[1])
+            result = place_imported_mixed_file_batch(project, [item for item in items if item is not None], args.start_ticks)
+            store.save(project)
     except Exception:
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
         raise
-    store.save(project)
     notify_web(project)
     for destination, _ in copied:
         notify_media(core_media_entry(destination), "created")

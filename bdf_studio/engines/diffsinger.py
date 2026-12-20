@@ -371,6 +371,7 @@ class DiffSingerEngine:
         self._last_fallback_reason = ""
         self._failed_gpu_provider = ""
         self._cpu_fallback_models: set[str] = set()
+        self._fp32_fallback_models: set[str] = set()
         self._active_providers: tuple[str, ...] = ()
         self._probed_providers: tuple[str, ...] | None = None
         self.vram.register_eviction_hook("diffsinger", self.unload)
@@ -666,8 +667,9 @@ class DiffSingerEngine:
         stat = resolved.stat()
         resolved_str = str(resolved)
         use_cpu_only = force_cpu_override or resolved_str in self._cpu_fallback_models
+        force_fp32 = use_cpu_only or resolved_str in self._fp32_fallback_models
         providers = ("CPUExecutionProvider",) if use_cpu_only else self._providers()
-        requested_prec = "fp32" if use_cpu_only else (precision_override or self._resolve_precision())
+        requested_prec = "fp32" if force_fp32 else (precision_override or self._resolve_precision())
         want_trt = self._trt_enabled_for(providers)
         cache_key = f"{resolved}::{requested_prec}::{'cpu' if use_cpu_only else 'auto'}::{'trt' if want_trt else 'std'}"
         with self._lock:
@@ -771,6 +773,7 @@ class DiffSingerEngine:
             self._phrase_cache.clear()
             self._failed_gpu_provider = ""
             self._cpu_fallback_models.clear()
+            self._fp32_fallback_models.clear()
             self._active_providers = ()
             self._probed_providers = None
         if count:
@@ -2099,6 +2102,15 @@ class DiffSingerEngine:
             if prec != "fp32" and not np.isfinite(mel).all():
                 logger.warning("DiffSinger %s acoustic output contained non-finite values; retrying FP32", prec)
                 self._last_precision_fallback = "fp32"
+                resolved_ac = str(Path(vb.acoustic_path).expanduser().resolve())
+                with self._lock:
+                    self._fp32_fallback_models.add(resolved_ac)
+                    stale_keys = [
+                        k for k in self._sessions
+                        if k.startswith(f"{resolved_ac}::") and "::fp32::" not in k
+                    ]
+                    for k in stale_keys:
+                        self._sessions.pop(k, None)
                 fp32_sess = self._get_session(vb.acoustic_path, precision_override="fp32")
                 mel = np.asarray(
                     self._run_ort_session(fp32_sess, acoustic_inputs, model_path=vb.acoustic_path)[0],

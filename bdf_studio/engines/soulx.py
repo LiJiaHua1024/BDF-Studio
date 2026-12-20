@@ -332,15 +332,16 @@ def _metadata_language_for_track(track: Track) -> str:
     lowered = track.language.lower()
     import re
 
+    active_notes = track.active_vocal_notes()
     if lowered in {"mixed-yue", "yue-en", "en-yue", "cantonese-english"}:
-        cjk_units = sum(len(re.findall(r"[\u3400-\u9fff\uf900-\ufaff]", note.lyric)) for note in track.notes)
-        english_units = sum(len(re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?", note.lyric)) for note in track.notes)
+        cjk_units = sum(len(re.findall(r"[\u3400-\u9fff\uf900-\ufaff]", note.lyric)) for note in active_notes)
+        english_units = sum(len(re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?", note.lyric)) for note in active_notes)
         return "English" if english_units > cjk_units else "Cantonese"
     if lowered not in {"mixed", "multilingual", "zh-en", "en-zh"}:
         return _canonical_language(track.language)
     cjk_units = 0
     english_units = 0
-    for note in track.notes:
+    for note in active_notes:
         cjk_units += len(re.findall(r"[\u3400-\u9fff\uf900-\ufaff]", note.lyric))
         english_units += len(re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?", note.lyric))
     return "English" if english_units > cjk_units else "Mandarin"

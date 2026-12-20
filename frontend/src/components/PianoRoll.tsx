@@ -540,6 +540,9 @@ export default function PianoRoll(props: Props) {
       anchorProjectIdRef.current = null
     }
     setVibratoEditor(null)
+    setBatchLyricEditor(null)
+    setPhonemeEditor(null)
+    setEditing(null)
   }, [props.project.id, props.track?.id, props.clipId])
 
   useEffect(() => () => {
@@ -1853,7 +1856,14 @@ export default function PianoRoll(props: Props) {
       last.absolute_pitch = point.absolute_pitch
       last.drawn_pitch = point.drawn_pitch
     }
-    else if (!last || Math.abs(ticks - last.ticks) >= 6 || Math.abs(drawnPitch - (last.drawn_pitch ?? drawnPitch)) * 100 >= 3 || last.voiced !== voiced) stroke.points.push(point)
+    else if (!last || Math.abs(ticks - last.ticks) >= 6 || Math.abs(drawnPitch - (last.drawn_pitch ?? drawnPitch)) * 100 >= 3 || last.voiced !== voiced) {
+      if (last && last.ticks !== ticks) {
+        const lo = Math.min(last.ticks, ticks)
+        const hi = Math.max(last.ticks, ticks)
+        stroke.points = stroke.points.filter(existing => existing === last || existing.ticks < lo || existing.ticks > hi)
+      }
+      stroke.points.push(point)
+    }
     else return
     mutateTrack(track => {
       const existing = vocalAutomationPointsForLane(track, props.clipId, 'pitch_cents')
@@ -1882,7 +1892,16 @@ export default function PianoRoll(props: Props) {
           track,
           props.clipId,
           'pitch_cents',
-          [...existing, { ticks: boundaryTick, value: rightmost.value, curve: 'linear', voiced: true }].sort((a, b) => a.ticks - b.ticks),
+          [
+            ...existing,
+            {
+              ticks: boundaryTick,
+              value: rightmost.value,
+              curve: 'linear',
+              voiced: true,
+              ...(rightmost.absolute_pitch != null ? { absolute_pitch: rightmost.absolute_pitch } : {}),
+            },
+          ].sort((a, b) => a.ticks - b.ticks),
         )
       }
     }, true)
@@ -3330,7 +3349,7 @@ export default function PianoRoll(props: Props) {
 
   useEffect(() => {
     if (editing && props.track && !editorNotes.some(note => note.id === editing.note.id)) setEditing(null)
-  }, [editing, props.track])
+  }, [editing, props.track, editorNotes])
 
   function commitLyric(advance: -1 | 0 | 1 = 0, fromBlur = false) {
     if (!editing) return
