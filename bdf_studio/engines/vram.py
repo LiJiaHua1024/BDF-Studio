@@ -156,6 +156,8 @@ class VRAMManager:
         self._lock = threading.Lock()
         self._active: VRAMReservation | None = None
         self._last_engine: str | None = None
+        self._cached_available_gb: float | None = None
+        self._cached_available_at: float = 0.0
         self._eviction_hooks: dict[
             str,
             list[tuple[str | None, Callable[[], None], weakref.ReferenceType[Any] | None]],
@@ -277,20 +279,30 @@ class VRAMManager:
         return self.evict_other_engines(keep_family=None)
 
     def available_gb(self) -> float:
+        value = self.budget_gb
         gpu = query_cuda_visible_nvidia_gpu()
         if gpu is not None:
-            return min(self.budget_gb, float(gpu["free_gb"]))
-        if os.environ.get("CUDA_VISIBLE_DEVICES") == "":
-            return self.budget_gb
-        try:
-            import torch  # type: ignore
+            value = min(self.budget_gb, float(gpu["free_gb"]))
+        elif os.environ.get("CUDA_VISIBLE_DEVICES") != "":
+            try:
+                import torch  # type: ignore
 
-            if torch.cuda.is_available():
-                free, total = torch.cuda.mem_get_info()
-                return min(self.budget_gb, free / 1024**3)
-        except Exception:
-            pass
-        return self.budget_gb
+                if torch.cuda.is_available():
+                    free, total = torch.cuda.mem_get_info()
+                    value = min(self.budget_gb, free / 1024**3)
+            except Exception:
+                pass
+        with self._lock:
+            self._cached_available_gb = value
+            self._cached_available_at = time.monotonic()
+        return value
+
+    def cached_available_gb(self, max_age_seconds: float = 5.0) -> float:
+        now = time.monotonic()
+        with self._lock:
+            if self._cached_available_gb is not None and (now - self._cached_available_at) <= max(0.0, float(max_age_seconds)):
+                return self._cached_available_gb
+        return self.available_gb()
 
     @contextmanager
     def acquire(
@@ -429,14 +441,15 @@ class VRAMManager:
         except Exception:
             pass
 
-    def status(self) -> dict[str, object]:
+    def status(self, *, allow_cached: bool = False, cache_ttl_seconds: float = 5.0) -> dict[str, object]:
         with self._lock:
             hooks = sorted(self._eviction_hooks.keys())
             active_engine = self._active.engine if self._active is not None else None
             last_engine = self._last_engine
+        avail = self.cached_available_gb(cache_ttl_seconds) if allow_cached else self.available_gb()
         return {
             "budget_gb": self.budget_gb,
-            "available_gb": self.available_gb(),
+            "available_gb": avail,
             "active": active_engine,
             "last_engine": last_engine,
             "resident_hooks": hooks,

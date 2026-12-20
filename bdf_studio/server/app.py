@@ -783,8 +783,13 @@ async def flash_request_error_response(_request: Request, exc: FlashRequestError
     return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 
+_RUNTIME_BIND_TARGET: tuple[str, int] | None = None
+
+
 @app.on_event("startup")
 async def recover_interrupted_render_jobs():
+    if _RUNTIME_BIND_TARGET is not None:
+        write_loopback_discovery(_RUNTIME_BIND_TARGET[0], _RUNTIME_BIND_TARGET[1])
     handoff_service.sync_watcher_state()
     for recovered_job in render_service.recover_interrupted_jobs():
         render_service.enqueue_job(recovered_job.id)
@@ -800,6 +805,8 @@ async def shutdown_render_queue():
             handoff_mirror_executor = None
     await render_service.shutdown()
     await asyncio.to_thread(bootstrap_manager.cancel)
+    if _RUNTIME_BIND_TARGET is not None:
+        clear_loopback_discovery()
 
 
 class StrictRequestModel(BaseModel):
@@ -1706,11 +1713,16 @@ def internal_project_deleted(payload: dict[str, Any]):
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    return {
+    payload: dict[str, Any] = {
         "ok": True,
+        "service": "bdf-studio",
         "fixture_mode": env_get("BDF_STUDIO_CI_SYNTH_FIXTURE") == "1",
-        "vram": vram_manager.status(),
+        "vram": vram_manager.status(allow_cached=True),
     }
+    health_nonce = str(env_get("BDF_STUDIO_HEALTH_NONCE", "") or "").strip()
+    if health_nonce:
+        payload["health_nonce"] = health_nonce
+    return payload
 
 
 @app.get("/api/system/diagnostics")
@@ -6925,10 +6937,12 @@ def run(argv: list[str] | None = None) -> None:
         timer = threading.Timer(1.2, webbrowser.open, args=[f"http://{browser_host}:{args.port}/{query}"])
         timer.daemon = True
         timer.start()
-    write_loopback_discovery(args.host, args.port)
+    global _RUNTIME_BIND_TARGET
+    _RUNTIME_BIND_TARGET = (args.host, args.port)
     try:
         uvicorn.run("bdf_studio.server.app:app", host=args.host, port=args.port, reload=False, timeout_keep_alive=30)
     finally:
+        _RUNTIME_BIND_TARGET = None
         clear_loopback_discovery()
 
 

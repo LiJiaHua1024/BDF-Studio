@@ -222,3 +222,35 @@ def test_shortcut_wrapper_cli_dry_run_outputs_json():
     assert payload["dry_run"] is True
     assert [item["location"] for item in payload["shortcuts"]] == ["desktop"]
     assert payload["icon_exists"] is True
+
+
+def test_health_endpoint_reports_service_nonce_and_uses_vram_cache(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from bdf_studio.engines.vram import vram_manager
+    from bdf_studio.server import app as server_app
+
+    calls = {"count": 0}
+
+    def fake_available_gb():
+        calls["count"] += 1
+        with vram_manager._lock:
+            vram_manager._cached_available_gb = 8.5
+            vram_manager._cached_available_at = __import__("time").monotonic()
+        return 8.5
+
+    monkeypatch.setenv("BDF_STUDIO_HEALTH_NONCE", "nonce-xyz-123")
+    monkeypatch.setattr(vram_manager, "_cached_available_gb", None)
+    monkeypatch.setattr(vram_manager, "_cached_available_at", 0.0)
+    monkeypatch.setattr(vram_manager, "available_gb", fake_available_gb)
+
+    client = TestClient(server_app.app)
+    r1 = client.get("/api/health")
+    r2 = client.get("/api/health")
+    assert r1.status_code == 200 and r2.status_code == 200
+    body = r1.json()
+    assert body["ok"] is True
+    assert body["service"] == "bdf-studio"
+    assert body["health_nonce"] == "nonce-xyz-123"
+    assert body["vram"]["available_gb"] == 8.5
+    assert calls["count"] == 1, "second /api/health probe within TTL must reuse cached VRAM value"

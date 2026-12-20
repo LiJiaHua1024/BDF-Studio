@@ -205,12 +205,97 @@ impl Drop for SidecarJobObject {
     }
 }
 
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut exit_code: u32 = 0;
+            let ok = GetExitCodeProcess(handle, &mut exit_code);
+            let _ = CloseHandle(handle);
+            ok != 0 && exit_code == STILL_ACTIVE as u32
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+}
+
+struct InstanceLockGuard {
+    path: PathBuf,
+}
+
+impl InstanceLockGuard {
+    fn acquire(lock_path: PathBuf) -> Result<Self, String> {
+        if let Some(parent) = lock_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        for attempt in 0..2 {
+            match OpenOptions::new().write(true).create_new(true).open(&lock_path) {
+                Ok(mut f) => {
+                    let _ = writeln!(f, "{}", std::process::id());
+                    return Ok(Self { path: lock_path });
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && attempt == 0 => {
+                    let existing_pid = fs::read_to_string(&lock_path)
+                        .ok()
+                        .and_then(|raw| raw.trim().parse::<u32>().ok())
+                        .unwrap_or(0);
+                    if existing_pid == std::process::id() {
+                        return Ok(Self { path: lock_path });
+                    }
+                    if existing_pid > 0 && is_pid_alive(existing_pid) {
+                        return Err(format!(
+                            "Another BDF Studio instance is already running (PID {existing_pid})."
+                        ));
+                    }
+                    let _ = fs::remove_file(&lock_path);
+                }
+                Err(err) => {
+                    return Err(format!("Failed to acquire single-instance lock: {err}"));
+                }
+            }
+        }
+        Err("Another BDF Studio instance is already running.".to_string())
+    }
+}
+
+impl Drop for InstanceLockGuard {
+    fn drop(&mut self) {
+        let owner_pid = fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|raw| raw.trim().parse::<u32>().ok());
+        if owner_pid == Some(std::process::id()) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 struct SharedState {
     status: Mutex<BackendStatusPayload>,
     logs: Mutex<VecDeque<String>>,
     child: Mutex<Option<Child>>,
     #[cfg(target_os = "windows")]
     sidecar_job: Mutex<Option<SidecarJobObject>>,
+    instance_lock: Mutex<Option<InstanceLockGuard>>,
     data_dir: Mutex<Option<PathBuf>>,
     log_dir: Mutex<Option<PathBuf>>,
     generation: Mutex<u64>,
@@ -237,6 +322,7 @@ impl Default for SharedState {
             child: Mutex::new(None),
             #[cfg(target_os = "windows")]
             sidecar_job: Mutex::new(SidecarJobObject::new().ok()),
+            instance_lock: Mutex::new(None),
             data_dir: Mutex::new(None),
             log_dir: Mutex::new(None),
             generation: Mutex::new(0),
@@ -496,7 +582,9 @@ fn trigger_main_close_flow(app: AppHandle, shared: Arc<SharedState>) {
                 let _ = main_win.eval(CLOSE_REQUEST_HOOK_JS);
             }
         });
-        for _ in 0..25 {
+        let dirty = shared.has_unsaved_changes.load(Ordering::SeqCst);
+        let wait_ticks = if dirty { 60 } else { 25 };
+        for _ in 0..wait_ticks {
             if shared.allow_main_close.load(Ordering::SeqCst)
                 || shared.close_prompt_acked.load(Ordering::SeqCst)
             {
@@ -506,37 +594,72 @@ fn trigger_main_close_flow(app: AppHandle, shared: Arc<SharedState>) {
         }
         if !shared.allow_main_close.load(Ordering::SeqCst)
             && !shared.close_prompt_acked.load(Ordering::SeqCst)
+            && should_force_exit_after_close_timeout(shared.has_unsaved_changes.load(Ordering::SeqCst))
         {
             force_exit_app(&app, &shared);
         }
     });
 }
 
-fn probe_health(port: u16) -> bool {
+fn should_force_exit_after_close_timeout(has_unsaved_changes: bool) -> bool {
+    !has_unsaved_changes
+}
+
+fn validate_health_response(raw: &str, expected_nonce: Option<&str>) -> bool {
+    if !(raw.starts_with("HTTP/1.1 200") || raw.starts_with("HTTP/1.0 200")) {
+        return false;
+    }
+    let Some(nonce) = expected_nonce.filter(|n| !n.trim().is_empty()) else {
+        return true;
+    };
+    let body = raw
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b)
+        .or_else(|| raw.split_once("\n\n").map(|(_, b)| b))
+        .unwrap_or("");
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+        return false;
+    };
+    parsed.get("ok").and_then(|v| v.as_bool()) == Some(true)
+        && parsed.get("service").and_then(|v| v.as_str()) == Some("bdf-studio")
+        && parsed.get("health_nonce").and_then(|v| v.as_str()) == Some(nonce)
+}
+
+fn probe_health_with_nonce(port: u16, expected_nonce: Option<&str>) -> bool {
     let addr = format!("127.0.0.1:{port}");
     let Ok(mut stream) = TcpStream::connect_timeout(
         &match addr.parse() {
             Ok(a) => a,
             Err(_) => return false,
         },
-        Duration::from_millis(250),
+        Duration::from_millis(400),
     ) else {
         return false;
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(2000)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
     let req = format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     if stream.write_all(req.as_bytes()).is_err() {
         return false;
     }
-    let mut buf = [0u8; 512];
-    match stream.read(&mut buf) {
-        Ok(n) if n > 0 => {
-            let head = String::from_utf8_lossy(&buf[..n]);
-            head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
+    let mut response = Vec::with_capacity(512);
+    let mut buf = [0u8; 1024];
+    while response.len() < 4096 {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => response.extend_from_slice(&buf[..n]),
+            Err(_) => break,
         }
-        _ => false,
     }
+    if response.is_empty() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&response);
+    validate_health_response(&text, expected_nonce)
+}
+
+fn probe_health(port: u16) -> bool {
+    probe_health_with_nonce(port, None)
 }
 
 fn set_status(shared: &SharedState, ready: bool, progress: f32, message: &str, error: &str, port: u16) {
@@ -583,6 +706,27 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
         }
 
         let log_file = paths.log_dir.join("desktop_sidecar.log");
+        if let Ok(mut lock_guard) = shared.instance_lock.lock() {
+            if lock_guard.is_none() {
+                let lock_path = paths.data_dir.join("runtime").join("tauri_instance.lock");
+                match InstanceLockGuard::acquire(lock_path) {
+                    Ok(guard) => *lock_guard = Some(guard),
+                    Err(err) => {
+                        push_log(&shared, &err, Some(&log_file));
+                        set_status(
+                            &shared,
+                            false,
+                            0.12,
+                            "已有另一个 BDF Studio 窗口正在运行 / Another BDF Studio instance is running",
+                            &err,
+                            0,
+                        );
+                        return;
+                    }
+                }
+            }
+        }
+
         push_log(
             &shared,
             format!(
@@ -595,6 +739,7 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
         );
 
         let port = pick_free_port();
+        let health_nonce = generate_desktop_token();
         set_status(&shared, false, 0.35, "正在静默拉起本地音频引擎… / Starting local audio engine…", "", port);
 
         let mut cmd = Command::new(&paths.python_exe);
@@ -609,6 +754,7 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
             .env("BDF_STUDIO_FRONTEND_DIST", paths.app_root.join("frontend").join("dist"))
             .env("BDF_STUDIO_DESKTOP_SHELL", "tauri")
             .env("BDF_STUDIO_DESKTOP_TOKEN", &shared.desktop_token)
+            .env("BDF_STUDIO_HEALTH_NONCE", &health_nonce)
             .env("PYTHONUTF8", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .env("PYTHONUNBUFFERED", "1")
@@ -679,6 +825,7 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
 
         let start = Instant::now();
         let timeout = Duration::from_secs(60);
+        let mut became_ready = false;
         while start.elapsed() < timeout {
             if shared.generation.lock().map(|g| *g != generation).unwrap_or(true) {
                 return;
@@ -698,7 +845,7 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                     }
                 }
             }
-            if probe_health(port) {
+            if probe_health_with_nonce(port, Some(&health_nonce)) {
                 set_status(&shared, true, 1.0, "工作站已就绪，正在进入 BDF Studio… / Ready!", "", port);
                 let target_str = format!("http://127.0.0.1:{port}/?desktop=1&shell=tauri&chrome=frameless");
                 if let Ok(url) = tauri::Url::parse(&target_str) {
@@ -706,17 +853,56 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                         let _ = main_win.navigate(url);
                     }
                 }
-                return;
+                became_ready = true;
+                break;
             }
             let frac = 0.42 + 0.50 * (start.elapsed().as_secs_f32() / 15.0).min(1.0);
             set_status(&shared, false, frac, "正在加载工作站模块… / Loading workstation modules…", "", port);
             thread::sleep(Duration::from_millis(250));
         }
 
-        let timeout_msg = "Timed out waiting 60s for local BDF Studio engine health check.";
-        kill_child_process(&shared);
-        push_log(&shared, timeout_msg, Some(&log_file));
-        set_status(&shared, false, 0.9, "启动超时，可展开技术日志排查 / Startup timed out", timeout_msg, port);
+        if !became_ready {
+            let timeout_msg = "Timed out waiting 60s for local BDF Studio engine health check.";
+            kill_child_process(&shared);
+            push_log(&shared, timeout_msg, Some(&log_file));
+            set_status(&shared, false, 0.9, "启动超时，可展开技术日志排查 / Startup timed out", timeout_msg, port);
+            return;
+        }
+
+        // Post-ready liveness watch: detect unexpected sidecar crashes instead of leaving a dead UI.
+        loop {
+            thread::sleep(Duration::from_secs(2));
+            if shared.allow_main_close.load(Ordering::SeqCst) {
+                return;
+            }
+            if shared.generation.lock().map(|g| *g != generation).unwrap_or(true) {
+                return;
+            }
+            if let Ok(mut guard) = shared.child.lock() {
+                if let Some(c) = guard.as_mut() {
+                    if let Ok(Some(exit_status)) = c.try_wait() {
+                        let tail = shared
+                            .logs
+                            .lock()
+                            .map(|q| q.iter().rev().take(6).cloned().collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | "))
+                            .unwrap_or_default();
+                        let err = format!("Sidecar exited unexpectedly after startup ({exit_status}). {tail}");
+                        push_log(&shared, &err, Some(&log_file));
+                        set_status(
+                            &shared,
+                            false,
+                            0.0,
+                            "本地引擎意外退出，请重试启动 / Local engine exited unexpectedly",
+                            &err,
+                            port,
+                        );
+                        return;
+                    }
+                } else {
+                    return;
+                }
+            }
+        }
     });
 }
 
@@ -1237,6 +1423,9 @@ pub fn run() {
     app.run(move |_app_handle, event| {
         if let RunEvent::Exit = event {
             kill_child_process(&exit_shared);
+            if let Ok(mut lock_guard) = exit_shared.instance_lock.lock() {
+                *lock_guard = None;
+            }
         }
     });
 }
@@ -1893,5 +2082,62 @@ mod tests {
             !super::bundled_runtime_is_valid(&python, &app),
             "bundle missing python executable must be rejected"
         );
+    }
+
+    #[test]
+    fn validate_health_response_enforces_status_service_and_nonce() {
+        let valid = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"service\":\"bdf-studio\",\"health_nonce\":\"abc123\"}";
+        assert!(super::validate_health_response(valid, Some("abc123")));
+        assert!(super::validate_health_response(valid, None));
+        assert!(
+            !super::validate_health_response(valid, Some("wrong-nonce")),
+            "mismatched nonce must be rejected"
+        );
+
+        let foreign = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"service\":\"other-app\",\"health_nonce\":\"abc123\"}";
+        assert!(
+            !super::validate_health_response(foreign, Some("abc123")),
+            "foreign service identity must be rejected"
+        );
+
+        let not_ok = "HTTP/1.1 503 Service Unavailable\r\n\r\n{\"ok\":true,\"service\":\"bdf-studio\",\"health_nonce\":\"abc123\"}";
+        assert!(!super::validate_health_response(not_ok, Some("abc123")));
+    }
+
+    #[test]
+    fn instance_lock_guard_blocks_live_pid_recovers_stale_lock_and_cleans_up_on_drop() {
+        let temp = TempDir::new("instance_lock");
+        let lock_path = temp.path().join("runtime").join("tauri_instance.lock");
+
+        // Stale dead PID must be cleaned up and acquired cleanly.
+        std::fs::create_dir_all(lock_path.parent().unwrap()).expect("create runtime dir");
+        std::fs::write(&lock_path, "99999999\n").expect("write stale pid");
+        {
+            let _guard = super::InstanceLockGuard::acquire(lock_path.clone())
+                .expect("stale lock must be recovered");
+            assert!(lock_path.exists());
+        }
+        assert!(
+            !lock_path.exists(),
+            "lock file owned by current pid must be removed on drop"
+        );
+
+        // Live child PID must block a second instance.
+        let mut child = spawn_sleeping_child();
+        let child_pid = child.id();
+        std::fs::write(&lock_path, format!("{child_pid}\n")).expect("write live child pid");
+        let blocked = super::InstanceLockGuard::acquire(lock_path.clone());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            blocked.is_err(),
+            "active child pid must block duplicate instance acquisition"
+        );
+    }
+
+    #[test]
+    fn dirty_close_timeout_never_forces_exit_while_unsaved_changes_exist() {
+        assert!(!super::should_force_exit_after_close_timeout(true));
+        assert!(super::should_force_exit_after_close_timeout(false));
     }
 }
