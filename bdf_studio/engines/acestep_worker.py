@@ -543,9 +543,19 @@ class AceStepWorkerManager:
         self._on_start = on_start
         if idle_timeout_s is None:
             raw_idle = env_get("BDF_STUDIO_ACESTEP_IDLE_TIMEOUT_S")
-            self.idle_timeout_s = float(raw_idle) if raw_idle is not None else DEFAULT_ACESTEP_IDLE_TIMEOUT_S
+            if raw_idle is not None and raw_idle.strip():
+                try:
+                    parsed = float(raw_idle.strip())
+                    self.idle_timeout_s = parsed if math.isfinite(parsed) else DEFAULT_ACESTEP_IDLE_TIMEOUT_S
+                except ValueError:
+                    self.idle_timeout_s = DEFAULT_ACESTEP_IDLE_TIMEOUT_S
+            else:
+                self.idle_timeout_s = DEFAULT_ACESTEP_IDLE_TIMEOUT_S
         else:
-            self.idle_timeout_s = float(idle_timeout_s)
+            parsed = float(idle_timeout_s)
+            if not math.isfinite(parsed):
+                raise ValueError("idle_timeout_s must be finite")
+            self.idle_timeout_s = parsed
         self._state_lock = threading.RLock()
         self._request_lock = threading.RLock()
         self._proc: subprocess.Popen | None = None

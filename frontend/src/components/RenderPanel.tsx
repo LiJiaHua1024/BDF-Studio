@@ -1686,7 +1686,10 @@ function RenderPanel(props: Props) {
       }
       return
     }
-    if (!isCurrentTx()) return
+    if (!isCurrentTx()) {
+      if (isCurrent()) setBusy(null)
+      return
+    }
     props.beginTransaction?.()
     let txActive = true
     try {

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import inspect
+import math
 import shutil
 import subprocess
 import sys
@@ -31,9 +32,19 @@ class DemucsStemSeparator:
         self.vram = vram or vram_manager
         if timeout_s is None:
             raw_timeout = env_get("BDF_STUDIO_DEMUCS_TIMEOUT_S")
-            self.timeout_s = float(raw_timeout) if raw_timeout is not None else DEFAULT_DEMUCS_TIMEOUT_S
+            if raw_timeout is not None and raw_timeout.strip():
+                try:
+                    parsed = float(raw_timeout.strip())
+                    self.timeout_s = parsed if math.isfinite(parsed) and parsed > 0.0 else DEFAULT_DEMUCS_TIMEOUT_S
+                except ValueError:
+                    self.timeout_s = DEFAULT_DEMUCS_TIMEOUT_S
+            else:
+                self.timeout_s = DEFAULT_DEMUCS_TIMEOUT_S
         else:
-            self.timeout_s = float(timeout_s)
+            parsed = float(timeout_s)
+            if not math.isfinite(parsed) or parsed <= 0.0:
+                raise ValueError("timeout_s must be a finite positive number")
+            self.timeout_s = parsed
 
     def _acquire_vram(self, cancellation: CancellationToken | None):
         kwargs: dict[str, object] = {"estimated_gb": 2.0}
@@ -77,6 +88,8 @@ class DemucsStemSeparator:
             str(source_audio),
         ]
         effective_timeout = float(self.timeout_s if timeout_s is None else timeout_s)
+        if not math.isfinite(effective_timeout) or effective_timeout <= 0.0:
+            raise ValueError("timeout_s must be a finite positive number")
         if progress:
             progress(0.16, "waiting for Demucs VRAM slot")
         with self._acquire_vram(cancellation):

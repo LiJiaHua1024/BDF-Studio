@@ -757,6 +757,7 @@ function AutomationLane(props: Props) {
     if (!props.track) return
     const pos = pointer(event)
     if (pos.x < KEY_WIDTH) return
+    if (canvasPointerTxRef.current || selectionDragRef.current || phonemeDragRef.current || breathDragRef.current || automationPointDragRef.current || dragRef.current.drawing) return
     const tick = tickForX(pos.x)
     if (tab !== 'breath' && event.button === 0 && event.shiftKey) {
       selectionDragRef.current = { anchorTicks: tick, startX: pos.x, moved: false }
@@ -774,7 +775,6 @@ function AutomationLane(props: Props) {
       setAutomationClipboardError(frozenLaneMessage())
       return
     }
-    if (canvasPointerTxRef.current || selectionDragRef.current || phonemeDragRef.current || breathDragRef.current || automationPointDragRef.current || dragRef.current.drawing) return
     canvasPointerTxRef.current = true
     props.beginTransaction()
     if (tab === 'breath') {
@@ -1248,7 +1248,7 @@ function AutomationLane(props: Props) {
       if (!track) return
       track.breaths = []
       let previousEnd = 0
-      for (const note of track.notes) {
+      for (const note of [...track.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)) {
         if (note.start_ticks - previousEnd >= ppq) {
           track.breaths.push({ id: `br_${crypto.randomUUID().slice(0, 8)}`, start_ticks: previousEnd + Math.floor((note.start_ticks - previousEnd) / 2), duration_ticks: ppq / 4, intensity: 1, timbre: 'natural' })
         }

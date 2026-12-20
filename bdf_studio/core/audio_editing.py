@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import math
 import subprocess
 import tempfile
@@ -977,38 +978,53 @@ def reverse_warped_clip(project: Project, clip: AudioClip, uploads_dir: Path) ->
         }))
     reversed_markers.sort(key=lambda item: item.source_seconds)
 
-    clip.warp_source = {
-        **snapshot,
-        "path": str(reversed_source),
-        "offset_ticks": 0,
-        "duration_ticks": project.seconds_to_ticks_from(clip.start_ticks, input_seconds),
-        "source_offset_seconds": 0.0,
-        "visible_seconds": round(input_seconds, 6),
-        "fade_in_ticks": int(snapshot.get("fade_out_ticks") or 0),
-        "fade_out_ticks": int(snapshot.get("fade_in_ticks") or 0),
-        "beat_times": reversed_times(list(snapshot.get("beat_times") or [])),
-        "downbeat_times": reversed_times(list(snapshot.get("downbeat_times") or [])),
-        "transcribed_lyrics": [item.model_dump(mode="json") for item in reversed_words],
+    original_state = {
+        "warp_source": copy.deepcopy(clip.warp_source),
+        "warp_slide_seconds": clip.warp_slide_seconds,
+        "warp_slide_ticks": clip.warp_slide_ticks,
+        "fade_in_ticks": clip.fade_in_ticks,
+        "fade_out_ticks": clip.fade_out_ticks,
+        "offset_ticks": clip.offset_ticks,
+        "duration_ticks": clip.duration_ticks,
     }
-    clip.warp_slide_seconds = 0.0
-    clip.warp_slide_ticks = None
-    clip.fade_in_ticks, clip.fade_out_ticks = int(clip.fade_out_ticks or 0), int(clip.fade_in_ticks or 0)
+    try:
+        clip.warp_source = {
+            **snapshot,
+            "path": str(reversed_source),
+            "offset_ticks": 0,
+            "duration_ticks": project.seconds_to_ticks_from(clip.start_ticks, input_seconds),
+            "source_offset_seconds": 0.0,
+            "visible_seconds": round(input_seconds, 6),
+            "fade_in_ticks": int(snapshot.get("fade_out_ticks") or 0),
+            "fade_out_ticks": int(snapshot.get("fade_in_ticks") or 0),
+            "beat_times": reversed_times(list(snapshot.get("beat_times") or [])),
+            "downbeat_times": reversed_times(list(snapshot.get("downbeat_times") or [])),
+            "transcribed_lyrics": [item.model_dump(mode="json") for item in reversed_words],
+        }
+        clip.warp_slide_seconds = 0.0
+        clip.warp_slide_ticks = None
+        clip.fade_in_ticks, clip.fade_out_ticks = int(clip.fade_out_ticks or 0), int(clip.fade_in_ticks or 0)
 
-    # A crop [start,end] in the old output graph becomes [T-end,T-start] after
-    # reversal. Keeping the same arrangement start/duration therefore makes the
-    # previously visible material occupy exactly the same timeline range.
-    new_crop_start = max(0.0, output_end - crop_end_seconds)
-    clip.offset_ticks = project.seconds_to_ticks_from(graph_origin_ticks, new_crop_start)
-    clip.duration_ticks = original_duration_ticks
+        # A crop [start,end] in the old output graph becomes [T-end,T-start] after
+        # reversal. Keeping the same arrangement start/duration therefore makes the
+        # previously visible material occupy exactly the same timeline range.
+        new_crop_start = max(0.0, output_end - crop_end_seconds)
+        clip.offset_ticks = project.seconds_to_ticks_from(graph_origin_ticks, new_crop_start)
+        clip.duration_ticks = original_duration_ticks
 
-    updated, output = update_clip_warp_markers(
-        project,
-        clip,
-        reversed_markers,
-        uploads_dir,
-        previous_markers=ordered_before,
-        retarget_implicit_end=False,
-    )
+        updated, output = update_clip_warp_markers(
+            project,
+            clip,
+            reversed_markers,
+            uploads_dir,
+            previous_markers=ordered_before,
+            retarget_implicit_end=False,
+        )
+    except Exception:
+        for field_name, field_value in original_state.items():
+            setattr(clip, field_name, field_value)
+        reversed_source.unlink(missing_ok=True)
+        raise
     history = list(updated.processing_history or [])
     history.append({
         "operation": "reverse",

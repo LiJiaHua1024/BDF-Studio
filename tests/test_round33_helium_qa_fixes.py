@@ -197,5 +197,5 @@ def test_domain6_wave33_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     # release.yml validates TAG
     yml = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-    assert "^[A-Za-z0-9._-]+$" in yml
+    assert "^[A-Za-z0-9][A-Za-z0-9._-]*$" in yml
     assert monkeypatch is not None

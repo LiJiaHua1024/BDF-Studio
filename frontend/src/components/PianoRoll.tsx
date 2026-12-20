@@ -1843,15 +1843,15 @@ export default function PianoRoll(props: Props) {
     const stroke = pitchStrokeRef.current
     if (!stroke || !props.track) return
     const rawTick = tickForX(x)
-    const occupyingNote = editorNotes.find(item => rawTick >= item.start_ticks && rawTick < item.start_ticks + item.duration_ticks)
+    const rawTicks = Math.max(0, Math.round(rawTick))
+    const clipBounds = vocalClipAutomationBounds(props.track, props.clipId, 'pitch_cents')
+    const ticks = clipBounds ? Math.max(clipBounds.start, Math.min(clipBounds.end, rawTicks)) : rawTicks
+    const occupyingNote = editorNotes.find(item => ticks >= item.start_ticks && ticks < item.start_ticks + item.duration_ticks)
     if (occupyingNote && !pitchVisibleWhenFolded(occupyingNote.pitch)) {
       stroke.spanOpen = false
       return
     }
     const note = occupyingNote
-    const rawTicks = Math.max(0, Math.round(rawTick))
-    const clipBounds = vocalClipAutomationBounds(props.track, props.clipId, 'pitch_cents')
-    const ticks = clipBounds ? Math.max(clipBounds.start, Math.min(clipBounds.end, rawTicks)) : rawTicks
     const drawnPitch = Math.max(0, Math.min(127, continuousPitchForY(y - view.rowHeight / 2)))
     const cents = note ? Math.max(-600, Math.min(600, Math.round((drawnPitch - note.pitch) * 100))) : 0
     stroke.minTick = Math.min(stroke.minTick, ticks)
@@ -2520,6 +2520,7 @@ export default function PianoRoll(props: Props) {
       return
     }
     if (event.button !== 0) return
+    if (pitchStrokeRef.current || pitchEraseRef.current || fixedStrokeRef.current || dragRef.current || pitchDragRef.current || modulationDragRef.current || vibratoGestureRef.current || pianoPhonemeDragRef.current || melismaGestureRef.current || vibratoMarqueeRef.current || anchorMarqueeRef.current) return
     setMenu(null)
     const { x, y } = pointerPos(event)
     const previousEmptyGridClick = emptyGridClickRef.current

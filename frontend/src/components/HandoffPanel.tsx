@@ -75,6 +75,9 @@ function HandoffPanel(props: Props) {
   activeProjectIdRef.current = props.project.id
   const actionSeqRef = useRef(0)
   const settingsSeqRef = useRef(0)
+  const statusSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+  useEffect(() => () => { mountedRef.current = false }, [])
   useEffect(() => {
     actionSeqRef.current += 1
     settingsSeqRef.current += 1
@@ -87,12 +90,18 @@ function HandoffPanel(props: Props) {
   const [clipChoice, setClipChoice] = useState('')
 
   const refresh = useCallback(async () => {
+    if (settingsPendingRef.current > 0) return
     const targetProjectId = activeProjectIdRef.current
+    const statusSeq = ++statusSeqRef.current
     try {
       const next = await api.handoffStatus()
-      setStatus(next)
+      if (mountedRef.current && statusSeqRef.current === statusSeq) {
+        if (settingsPendingRef.current > 0) return
+        statusDirectoryRef.current = next.settings.directory || ''
+        setStatus(next)
+      }
     } catch (err) {
-      if (activeProjectIdRef.current === targetProjectId) setError(errorText(err))
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId) setError(errorText(err))
     }
   }, [])
 
@@ -161,9 +170,13 @@ function HandoffPanel(props: Props) {
       .catch(() => {})
       .then(async () => {
         try {
+          statusSeqRef.current += 1
           const result = await api.updateHandoffSettings(patch)
-          statusDirectoryRef.current = result.status.settings.directory || ''
-          setStatus(result.status)
+          if (mountedRef.current) {
+            statusSeqRef.current += 1
+            statusDirectoryRef.current = result.status.settings.directory || ''
+            setStatus(result.status)
+          }
           if (successMessage && activeProjectIdRef.current === targetProjectId && settingsSeqRef.current === seq) {
             setNotice(successMessage)
           }
@@ -294,8 +307,13 @@ function HandoffPanel(props: Props) {
     setError('')
     setNotice('')
     try {
+      statusSeqRef.current += 1
       const result = await api.scanHandoffHotfolder()
-      setStatus(result.status)
+      if (mountedRef.current && actionSeqRef.current === seq && settingsPendingRef.current === 0) {
+        statusSeqRef.current += 1
+        statusDirectoryRef.current = result.status.settings.directory || ''
+        setStatus(result.status)
+      }
       if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
         setNotice(result.detected.length ? t('Detected {count} stable external audio file(s); import remains manual.', { count: result.detected.length }) : t('Hotfolder scan completed; no new stable external audio.'))
       }

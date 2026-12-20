@@ -3071,7 +3071,16 @@ export default function App() {
       const updated = await api.updateProjectOrganization(projectId, patch)
       setProjectList(await api.listProjects())
       const current = projectRef.current
-      if (current?.id === projectId) setProjectRef({ ...current, metadata: updated.metadata || {} })
+      if (current?.id === projectId) {
+        const nextMetadata = { ...(current.metadata || {}) }
+        for (const key of ['pinned', 'tags', 'folders'] as const) {
+          if (key in patch) {
+            if (updated.metadata && key in updated.metadata) nextMetadata[key] = updated.metadata[key]
+            else delete nextMetadata[key]
+          }
+        }
+        setProjectRef({ ...current, metadata: nextMetadata })
+      }
     } catch (e: any) { setError(e.message || String(e)) }
   }, [setProjectRef])
 
@@ -3175,6 +3184,12 @@ export default function App() {
     void (async () => {
       let stream: MediaStream | null = null
       let source: MediaStreamAudioSourceNode | null = null
+      const inputRoutingNodes: AudioNode[] = []
+      const effectNodes: AudioNode[] = []
+      let meterOwner: object | null = null
+      let gain: GainNode | null = null
+      let panner: StereoPannerNode | null = null
+      let analyser: AnalyserNode | null = null
       try {
         const constraints: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
         const requestedChannel = audioInputChannelForTrack(trackId)
@@ -3213,7 +3228,6 @@ export default function App() {
         }
         source = ctx.createMediaStreamSource(stream)
         let chainInput: AudioNode = source
-        const inputRoutingNodes: AudioNode[] = []
         if (requestedChannel) {
           const settingsChannels = Number(stream.getAudioTracks()[0]?.getSettings?.().channelCount || 0)
           const availableChannels = settingsChannels > 0 ? settingsChannels : source.channelCount
@@ -3227,18 +3241,17 @@ export default function App() {
           inputRoutingNodes.push(splitter, merger)
           chainInput = merger
         }
-        const gain = ctx.createGain()
+        gain = ctx.createGain()
         gain.gain.value = 1
-        const analyser = ctx.createAnalyser()
+        analyser = ctx.createAnalyser()
         analyser.fftSize = 512
-        const panner = ctx.createStereoPanner()
+        panner = ctx.createStereoPanner()
         panner.pan.value = latestTrack.pan
         const currentProject = latestProject
         const soloed = Boolean(currentProject?.tracks.some(item => item.solo) || currentProject?.video_track?.solo)
         const audible = !latestTrack.mute && (!soloed || latestTrack.solo)
         gain.gain.value = audible && currentProject ? latestTrack.volume * projectMasterVolume(currentProject) : 0
-        const effectNodes: AudioNode[] = []
-        const meterOwner = {}
+        meterOwner = {}
         effectChainTail(ctx, chainInput, latestTrack.effects, effectNodes, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(currentProject, ctx.sampleRate) - effectChainLatencySeconds(latestTrack.effects, ctx.sampleRate))).connect(gain)
         gain.connect(panner).connect(analyser)
         analyser.connect(ctx.destination)
@@ -3246,7 +3259,12 @@ export default function App() {
         stream.getAudioTracks().forEach(item => item.addEventListener('ended', () => stopInputMonitor(trackId)))
         setInputMonitorStates(current => ({ ...current, [trackId]: { active: true, error: '' } }))
       } catch (error: any) {
-        try { source?.disconnect() } catch {}
+        if (meterOwner) {
+          try { unregisterCompressorMeters(meterOwner) } catch {}
+        }
+        for (const node of [source, ...inputRoutingNodes, ...effectNodes, gain, panner, analyser]) {
+          try { node?.disconnect() } catch {}
+        }
         stream?.getTracks().forEach(item => item.stop())
         if (inputMonitorRequestsRef.current.get(trackId) === requestId) {
           setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: error?.message || String(error) } }))
@@ -4709,12 +4727,18 @@ export default function App() {
         gain.gain.linearRampToValueAtTime(Math.max(0.0001, baseGain * fadeGainAt(position)), clock)
         lastClock = clock
       }
+      let scheduled = false
       if (localOffset >= 0 && localOffset < clipDurationSeconds) {
         const audioOffset = sourceOffsetSeconds + localOffset
-        const remaining = Math.max(0.01, clipDurationSeconds - localOffset)
-        pendingSourceStarts.push({ source, when: baseClock, offset: Math.min(Math.max(0, item.buffer.duration - 0.03), audioOffset), duration: remaining })
-      } else if (localOffset < 0) {
-        pendingSourceStarts.push({ source, when: baseClock - localOffset, offset: sourceOffsetSeconds, duration: Math.max(0.01, clipDurationSeconds) })
+        if (audioOffset >= 0 && audioOffset < item.buffer.duration) {
+          const remaining = Math.max(0.01, Math.min(clipDurationSeconds - localOffset, item.buffer.duration - audioOffset))
+          pendingSourceStarts.push({ source, when: baseClock, offset: audioOffset, duration: remaining })
+          scheduled = true
+        }
+      } else if (localOffset < 0 && sourceOffsetSeconds < item.buffer.duration) {
+        const safeOffset = Math.max(0, sourceOffsetSeconds)
+        pendingSourceStarts.push({ source, when: baseClock - localOffset, offset: safeOffset, duration: Math.max(0.01, Math.min(clipDurationSeconds, item.buffer.duration - safeOffset)) })
+        scheduled = true
       }
       if (transitionFadeInSeconds > 0.001) {
         const now = baseClock
@@ -4722,7 +4746,8 @@ export default function App() {
         for (let step = 0; step < curve.length; step++) curve[step] = Math.max(0.0001, Math.sin((step / (curve.length - 1)) * Math.PI / 2))
         transitionGain.gain.setValueCurveAtTime(curve, now, transitionFadeInSeconds)
       }
-      nextSources.push(source)
+      if (scheduled) nextSources.push(source)
+      else { try { source.disconnect() } catch {} }
       nextTransitionGains.push(transitionGain)
     }
     if (chordBuffer && chordState) {
