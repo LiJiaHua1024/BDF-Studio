@@ -264,6 +264,7 @@ jobs:
         run: >
           python -m pytest
           tests/test_uncovered_routes_contract.py
+          tests/test_remaining_uncovered_routes_contract.py
           tests/test_desktop_runtime.py
           tests/test_service_discovery.py
           tests/test_golden_interop_roundtrip.py
