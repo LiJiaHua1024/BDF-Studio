@@ -63,7 +63,12 @@ function HandoffPanel(props: Props) {
   const [artifact, setArtifact] = useState<HandoffArtifact | null>(null)
   const activeProjectIdRef = useRef(props.project.id)
   activeProjectIdRef.current = props.project.id
+  const actionSeqRef = useRef(0)
   useEffect(() => {
+    actionSeqRef.current += 1
+    setBusy('')
+    setError('')
+    setNotice('')
     setArtifact(null)
   }, [props.project.id])
   const [vocalTrackId, setVocalTrackId] = useState('')
@@ -225,6 +230,7 @@ function HandoffPanel(props: Props) {
 
   async function importIncomingAudio(item: HandoffStatus['recent_hotfolder'][number]) {
     const targetProjectId = props.project.id
+    const seq = ++actionSeqRef.current
     setBusy(`import:${item.path}`)
     setError('')
     setNotice('')
@@ -232,7 +238,7 @@ function HandoffPanel(props: Props) {
       if (props.onFlushSave && !(await props.onFlushSave())) {
         throw new Error(t('Please save the project before importing.'))
       }
-      if (activeProjectIdRef.current !== targetProjectId) return
+      if (activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
       if (isDesktopWebView()) {
         // Desktop uses the existing validated local-file import atom rather than
         // round-tripping bytes through a browser File object.
@@ -241,17 +247,17 @@ function HandoffPanel(props: Props) {
         const response = await authedFetch(api.handoffFileUrl(item.path))
         if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`)
         const blob = await response.blob()
-        if (activeProjectIdRef.current !== targetProjectId) return
+        if (activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
         const file = new File([blob], item.file_name, { type: audioMimeForName(item.file_name) })
         await importAudioClip(targetProjectId, file, props.playheadTicks)
       }
-      if (activeProjectIdRef.current === targetProjectId) {
+      if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
         setNotice(t('Imported {name} at the playhead; hotfolder watching itself remains manual and non-mutating.', { name: item.file_name }))
       }
     } catch (err) {
-      if (activeProjectIdRef.current === targetProjectId) setError(errorText(err))
+      if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setError(errorText(err))
     } finally {
-      if (activeProjectIdRef.current === targetProjectId) setBusy('')
+      if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setBusy('')
     }
   }
 
@@ -272,6 +278,7 @@ function HandoffPanel(props: Props) {
 
   async function runArtifact(kind: 'package' | 'stems' | 'vocal' | 'clip') {
     const targetProjectId = props.project.id
+    const seq = ++actionSeqRef.current
     setBusy(kind)
     setError('')
     setNotice('')
@@ -279,7 +286,7 @@ function HandoffPanel(props: Props) {
       if (props.onFlushSave && !(await props.onFlushSave())) {
         throw new Error(t('Please save the project before creating handoff artifacts.'))
       }
-      if (activeProjectIdRef.current !== targetProjectId) return
+      if (activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
       let next: HandoffArtifact
       if (kind === 'package') next = await api.createHandoffPackage(targetProjectId)
       else if (kind === 'stems') next = await api.createHandoffStems(targetProjectId)
@@ -289,14 +296,14 @@ function HandoffPanel(props: Props) {
         if (!option) throw new Error(t('Choose a clip first'))
         next = await api.prepareHandoffClip(targetProjectId, option.trackId, option.kind, option.clipId)
       }
-      if (activeProjectIdRef.current !== targetProjectId) return
+      if (activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
       setArtifact(next)
       setNotice(t('Handoff artifact written atomically: {name}', { name: fileStem(next.primary_path) }))
       await refresh()
     } catch (err) {
-      if (activeProjectIdRef.current === targetProjectId) setError(errorText(err))
+      if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setError(errorText(err))
     } finally {
-      if (activeProjectIdRef.current === targetProjectId) setBusy('')
+      if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setBusy('')
     }
   }
 

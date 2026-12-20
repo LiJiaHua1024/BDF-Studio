@@ -51,8 +51,8 @@ test('W29-D3-01..05: ArrangementView MIDI/bounce guards & vocal ripple render in
 
   const tracks = read('components/TrackList.tsx')
   assert.match(tracks, /const projectIdRef = useRef\(props\.project\.id\)/)
-  assert.match(tracks, /if \(projectIdRef\.current === targetProjectId\) setDoublesBusy\(false\)/)
-  assert.match(tracks, /if \(projectIdRef\.current === targetProjectId\) setHarmonyBusy\(false\)/)
+  assert.match(tracks, /if \(projectIdRef\.current === targetProjectId && doublesSeqRef\.current === seq\) setDoublesBusy\(false\)/)
+  assert.match(tracks, /if \(projectIdRef\.current === targetProjectId && harmonySeqRef\.current === seq\) setHarmonyBusy\(false\)/)
 
   const video = read('components/VideoLane.tsx')
   assert.match(video, /dragRef\.current = null\s*\n\s*gainFocusedRef\.current = false\s*\n\s*setGainDraft\(clip \? String\(clip\.gain_db \|\| 0\) : '0'\)/)

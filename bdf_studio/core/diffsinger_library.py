@@ -917,7 +917,10 @@ class DiffSingerLibrary:
         kind_hint: str = "auto",
         name_hint: str | None = None,
     ) -> dict[str, Any]:
-        src = Path(source_path).expanduser().resolve()
+        raw_src = Path(source_path).expanduser()
+        if raw_src.is_symlink():
+            raise ValueError("Refusing DiffSinger import: source path cannot be a symlink")
+        src = raw_src.resolve()
         if not src.exists():
             raise FileNotFoundError(f"DiffSinger import path not found: {source_path}")
         if src.is_dir():

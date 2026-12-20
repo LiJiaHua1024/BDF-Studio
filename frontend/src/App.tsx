@@ -5579,6 +5579,7 @@ export default function App() {
       clock.songPositionPending = true
       clock.pulses = 0
       if (clock.running && clock.anchorTicks !== null) {
+        clock.songPositionPending = false
         seekTransportRef.current?.(clock.anchorTicks)
         clock.lastDriftSeconds = 0
       }

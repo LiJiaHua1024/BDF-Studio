@@ -270,7 +270,14 @@ function RenderPanel(props: Props) {
   const [desktopExportResult, setDesktopExportResult] = useState<DesktopExportResult | null>(null)
   const activeProjectIdRef = useRef(props.project.id)
   activeProjectIdRef.current = props.project.id
+  const activeProjectRef = useRef(props.project)
+  activeProjectRef.current = props.project
+  const activeTrackIdRef = useRef(props.track?.id)
+  activeTrackIdRef.current = props.track?.id
+  const desktopExportSeqRef = useRef(0)
   useEffect(() => {
+    desktopExportSeqRef.current += 1
+    setDesktopExportBusy('')
     setDesktopExportResult(null)
   }, [props.project.id])
   const [svcTransposeMode, setSvcTransposeMode] = useState<'preserve' | 'auto' | 'manual'>('preserve')
@@ -1590,10 +1597,15 @@ function RenderPanel(props: Props) {
 
   async function addClipLyric(clipId: string, index: number) {
     if (!props.track) return
+    const targetProjectId = props.project.id
+    const targetTrackId = props.track.id
     const text = (await dawPrompt(t('New lyric word')))?.trim()
     if (!text) return
-    props.onPatchTrack(props.track.id, {
-      clips: props.track.clips.map(clip => {
+    if (activeProjectIdRef.current !== targetProjectId || activeTrackIdRef.current !== targetTrackId) return
+    const liveTrack = activeProjectRef.current.tracks.find(item => item.id === targetTrackId)
+    if (!liveTrack) return
+    props.onPatchTrack(liveTrack.id, {
+      clips: liveTrack.clips.map(clip => {
         if (clip.id !== clipId) return clip
         const words = [...(clip.transcribed_lyrics || [])]
         const anchor = words[index]
@@ -1793,17 +1805,18 @@ function RenderPanel(props: Props) {
       return
     }
     const targetProjectId = props.project.id
+    const seq = ++desktopExportSeqRef.current
     const extension = desktopExportExtension(fmt)
     setDesktopExportBusy(fmt)
     setDesktopExportResult(null)
     try {
       await flushOrSaveProject(props.project, t('Please save the project before exporting.'))
-      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId) return
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || desktopExportSeqRef.current !== seq) return
       const dialog = await saveDesktopFileDialog({
         save_filename: desktopExportFilename(fmt),
         file_types: desktopExportFileTypes(fmt),
       })
-      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId) return
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || desktopExportSeqRef.current !== seq) return
       if (!dialog) {
         window.location.href = browserUrl
         return
@@ -1821,15 +1834,15 @@ function RenderPanel(props: Props) {
         target_path: targetPath,
         ...(isVideo ? videoExportParams() : exportParamsForFormat(fmt)),
       }, desktopSessionToken())
-      if (mountedRef.current && activeProjectIdRef.current === targetProjectId) {
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && desktopExportSeqRef.current === seq) {
         setDesktopExportResult(result)
       }
     } catch (exportError: any) {
-      if (mountedRef.current && activeProjectIdRef.current === targetProjectId) {
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && desktopExportSeqRef.current === seq) {
         setError(readableError(exportError))
       }
     } finally {
-      if (mountedRef.current && activeProjectIdRef.current === targetProjectId) {
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && desktopExportSeqRef.current === seq) {
         setDesktopExportBusy('')
       }
     }

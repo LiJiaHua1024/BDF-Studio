@@ -75,7 +75,7 @@ test('FlashScorePanel isolates paused/retaking session state until new session r
   assert.match(src, /disabled=\{submitting \|\| retaking \|\| sessionStatus === 'queued' \|\| sessionStatus === 'running'\}/)
   assert.match(
     src,
-    /const startGeneration = async \(\) => \{[\s\S]{0,550}const epoch = \+\+sessionEpochRef\.current\s*pollInFlightRef\.current = false\s*stopAudioStream\(\)/,
+    /const startGeneration = async \(\) => \{[\s\S]{0,550}const epoch = \+\+sessionEpochRef\.current\s*const submitSeq = \+\+submittingSeqRef\.current\s*pollInFlightRef\.current = false\s*stopAudioStream\(\)/,
   )
   assert.match(
     src,

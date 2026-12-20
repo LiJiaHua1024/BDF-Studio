@@ -1599,9 +1599,11 @@ def cmd_svc(args) -> None:
 
 def server_cancel_job(job_id: str) -> dict | None:
     try:
+        import urllib.parse
         import urllib.request
 
-        request = urllib.request.Request(f"{loopback_server_base_url()}/api/jobs/{job_id}/cancel", data=b"{}", headers=loopback_request_headers(), method="POST")
+        encoded_job_id = urllib.parse.quote(str(job_id), safe="")
+        request = urllib.request.Request(f"{loopback_server_base_url()}/api/jobs/{encoded_job_id}/cancel", data=b"{}", headers=loopback_request_headers(), method="POST")
         with urllib.request.urlopen(request, timeout=1.0) as response:
             return json.loads(response.read().decode("utf-8"))
     except Exception as exc:

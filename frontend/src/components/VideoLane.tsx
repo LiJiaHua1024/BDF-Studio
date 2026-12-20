@@ -66,6 +66,10 @@ export default function VideoLane(props: Props) {
   const gainFocusedRef = useRef(false)
 
   useEffect(() => {
+    gainFocusedRef.current = false
+  }, [clip?.id])
+
+  useEffect(() => {
     if (!gainFocusedRef.current) {
       setGainDraft(clip ? String(clip.gain_db || 0) : '0')
     }

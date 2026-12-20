@@ -56,8 +56,9 @@ function scheduleReconnect() {
   reconnectTimer = window.setTimeout(() => {
     reconnectTimer = null
     if (refCount <= 0) return
+    const gen = activeGeneration
     void refreshAuthSession().finally(() => {
-      if (refCount > 0) ensureSharedSource()
+      if (gen === activeGeneration && refCount > 0) ensureSharedSource()
     })
   }, delay)
 }

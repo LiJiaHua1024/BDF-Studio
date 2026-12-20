@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Music4, Play, Square } from 'lucide-react'
 import { api, renderFileUrl } from '../api'
 import { tStatus, useI18n } from '../i18n'
@@ -43,6 +43,21 @@ export default function AddLayerPanel(props: Props) {
   const [committingJobId, setCommittingJobId] = useState('')
   const [cancelingJobId, setCancelingJobId] = useState('')
   const [formError, setFormError] = useState('')
+  const projectIdRef = useRef(props.project.id)
+  projectIdRef.current = props.project.id
+  const genSeqRef = useRef(0)
+  const commitSeqRef = useRef(0)
+  const cancelSeqRef = useRef(0)
+
+  useEffect(() => {
+    genSeqRef.current += 1
+    commitSeqRef.current += 1
+    cancelSeqRef.current += 1
+    setFormError('')
+    setGenerating(false)
+    setCommittingJobId('')
+    setCancelingJobId('')
+  }, [props.project.id])
 
   const selectionStart = Number(props.selection.start)
   const selectionEnd = Number(props.selection.end)
@@ -61,17 +76,20 @@ export default function AddLayerPanel(props: Props) {
       setFormError(validation)
       return
     }
+    const targetProjectId = props.project.id
+    const seq = ++genSeqRef.current
     setGenerating(true)
     setFormError('')
     try {
       if (props.onFlushSave) {
         const ok = await props.onFlushSave()
+        if (projectIdRef.current !== targetProjectId || genSeqRef.current !== seq) return
         if (!ok) {
           setFormError(t('Please save the project before generating.'))
           return
         }
       }
-      const response = await api.createAddLayerCandidates(props.project.id, {
+      const response = await api.createAddLayerCandidates(targetProjectId, {
         layer_type: layerType,
         caption: caption.trim(),
         start_s: selectionStart,
@@ -81,41 +99,61 @@ export default function AddLayerPanel(props: Props) {
         lyrics: layerType === 'backing_vocals' ? lyrics : '',
         custom_instrument: layerType === 'custom' ? customInstrument.trim() : '',
       })
+      if (projectIdRef.current !== targetProjectId || genSeqRef.current !== seq) return
       response.jobs.forEach(job => props.onJobCreated(job))
     } catch (error) {
-      setFormError(responseErrorMessage(error))
+      if (projectIdRef.current === targetProjectId && genSeqRef.current === seq) {
+        setFormError(responseErrorMessage(error))
+      }
     } finally {
-      setGenerating(false)
+      if (projectIdRef.current === targetProjectId && genSeqRef.current === seq) {
+        setGenerating(false)
+      }
     }
   }
 
   const commit = async (job: RenderJob) => {
     if (committingJobId) return
+    const targetProjectId = props.project.id
+    const seq = ++commitSeqRef.current
     setCommittingJobId(job.id)
     setFormError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) {
-        setFormError(t('Please save the project before committing changes.'))
+        if (projectIdRef.current === targetProjectId && commitSeqRef.current === seq) {
+          setFormError(t('Please save the project before committing changes.'))
+        }
         return
       }
-      await api.commitAddLayerCandidate(props.project.id, job.id)
+      if (projectIdRef.current !== targetProjectId || commitSeqRef.current !== seq) return
+      await api.commitAddLayerCandidate(targetProjectId, job.id)
     } catch (error) {
-      setFormError(responseErrorMessage(error))
+      if (projectIdRef.current === targetProjectId && commitSeqRef.current === seq) {
+        setFormError(responseErrorMessage(error))
+      }
     } finally {
-      setCommittingJobId('')
+      if (projectIdRef.current === targetProjectId && commitSeqRef.current === seq) {
+        setCommittingJobId('')
+      }
     }
   }
 
   const cancel = async (job: RenderJob) => {
     if (cancelingJobId) return
+    const targetProjectId = props.project.id
+    const seq = ++cancelSeqRef.current
     setCancelingJobId(job.id)
     setFormError('')
     try {
       await api.cancelJob(job.id)
     } catch (error) {
-      setFormError(responseErrorMessage(error))
+      if (projectIdRef.current === targetProjectId && cancelSeqRef.current === seq) {
+        setFormError(responseErrorMessage(error))
+      }
     } finally {
-      setCancelingJobId('')
+      if (projectIdRef.current === targetProjectId && cancelSeqRef.current === seq) {
+        setCancelingJobId('')
+      }
     }
   }
 

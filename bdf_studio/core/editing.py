@@ -26,6 +26,8 @@ from bdf_studio.core.models import (
     AudioClip,
     Breath,
     BusTrack,
+    ChordClip,
+    ChordEvent,
     EffectInstance,
     EnvelopePoint,
     MidiClip,
@@ -2029,7 +2031,131 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
             deduped.append(point)
         candidate.tempo_map = deduped
 
+    if candidate.chord_track and candidate.chord_track.clips:
+        kept_chord_clips: list[ChordClip] = []
+        for original in candidate.chord_track.clips:
+            loops = max(0, int(original.loop_count or 0)) + 1
+            total_dur = original.duration_ticks * loops
+            c_start = original.start_ticks
+            c_end = c_start + total_dur
+            if c_end <= start_ticks:
+                kept_chord_clips.append(original)
+            elif c_start >= end_ticks:
+                shifted = original.model_copy(deep=True)
+                shifted.start_ticks = max(0, c_start - ripple)
+                kept_chord_clips.append(shifted)
+            elif c_start >= start_ticks and c_end <= end_ticks:
+                removed["clips"] += 1
+            else:
+                next_chords: list[ChordEvent] = []
+                for loop_idx in range(loops):
+                    loop_base = c_start + loop_idx * original.duration_ticks
+                    for ch in original.chords:
+                        ch_abs_start = loop_base + ch.start_ticks
+                        ch_abs_end = ch_abs_start + ch.duration_ticks
+                        if ch_abs_end <= start_ticks:
+                            next_chords.append(ch.model_copy(update={"start_ticks": ch_abs_start}))
+                        elif ch_abs_start >= end_ticks:
+                            next_chords.append(ch.model_copy(update={"start_ticks": max(0, ch_abs_start - ripple)}))
+                        elif ch_abs_start < start_ticks and ch_abs_end > end_ticks:
+                            next_chords.append(
+                                ch.model_copy(
+                                    update={
+                                        "start_ticks": ch_abs_start,
+                                        "duration_ticks": max(1, ch_abs_end - ch_abs_start - ripple),
+                                    }
+                                )
+                            )
+                        elif ch_abs_start < start_ticks:
+                            next_chords.append(
+                                ch.model_copy(
+                                    update={
+                                        "start_ticks": ch_abs_start,
+                                        "duration_ticks": max(1, start_ticks - ch_abs_start),
+                                    }
+                                )
+                            )
+                        elif ch_abs_end > end_ticks:
+                            next_chords.append(
+                                ch.model_copy(
+                                    update={
+                                        "start_ticks": start_ticks,
+                                        "duration_ticks": max(1, ch_abs_end - end_ticks),
+                                    }
+                                )
+                            )
+                if next_chords:
+                    min_start = min(ch.start_ticks for ch in next_chords)
+                    rel_chords = [ch.model_copy(update={"start_ticks": ch.start_ticks - min_start}) for ch in next_chords]
+                    max_rel_end = max(ch.start_ticks + ch.duration_ticks for ch in rel_chords)
+                    kept_chord_clips.append(
+                        ChordClip(
+                            id=original.id,
+                            start_ticks=min_start,
+                            duration_ticks=max(1, max_rel_end),
+                            loop_count=0,
+                            chords=sorted(rel_chords, key=lambda ch: ch.start_ticks),
+                        )
+                    )
+                removed["clips"] += 1
+        candidate.chord_track.clips = sorted(kept_chord_clips, key=lambda item: (item.start_ticks, item.id))
+
+    if candidate.video_track and candidate.video_track.clip is not None:
+        v_clip = candidate.video_track.clip.model_copy(deep=True)
+        v_start = v_clip.start_ticks
+        v_end = v_start + v_clip.duration_ticks
+        if v_end <= start_ticks:
+            pass
+        elif v_start >= end_ticks:
+            v_clip.start_ticks = max(0, v_start - ripple)
+            candidate.video_track.clip = v_clip
+        elif v_start >= start_ticks and v_end <= end_ticks:
+            candidate.video_track.clip = None
+            removed["clips"] += 1
+        elif v_start < start_ticks and v_end > end_ticks:
+            v_clip.duration_ticks = max(1, v_end - v_start - ripple)
+            v_clip.fade_in_ticks = min(v_clip.fade_in_ticks, v_clip.duration_ticks)
+            v_clip.fade_out_ticks = min(v_clip.fade_out_ticks, max(0, v_clip.duration_ticks - v_clip.fade_in_ticks))
+            candidate.video_track.clip = v_clip
+            removed["clips"] += 1
+        elif v_start < start_ticks:
+            v_clip.duration_ticks = max(1, start_ticks - v_start)
+            v_clip.fade_out_ticks = 0
+            v_clip.fade_in_ticks = min(v_clip.fade_in_ticks, v_clip.duration_ticks)
+            candidate.video_track.clip = v_clip
+            removed["clips"] += 1
+        else:
+            v_clip.start_ticks = start_ticks
+            v_clip.duration_ticks = max(1, v_end - end_ticks)
+            v_clip.fade_in_ticks = 0
+            v_clip.fade_out_ticks = min(v_clip.fade_out_ticks, v_clip.duration_ticks)
+            candidate.video_track.clip = v_clip
+            removed["clips"] += 1
+
+    if candidate.signature_map:
+        sig_with_ticks = [
+            (candidate.ticks_for_bar(pt.bar), pt)
+            for pt in candidate.normalized_signature_map()[1:]
+        ]
+        rebuilt_sig: dict[int, TimeSignaturePoint] = {}
+        for orig_tick, pt in sorted(sig_with_ticks, key=lambda item: item[0]):
+            if orig_tick < start_ticks:
+                rebuilt_sig[pt.bar] = pt.model_copy(deep=True)
+            elif orig_tick >= end_ticks:
+                new_tick = max(0, orig_tick - ripple)
+                temp_proj = candidate.model_copy(update={"signature_map": [rebuilt_sig[b] for b in sorted(rebuilt_sig)]})
+                new_bar = max(1, temp_proj.bar_at_tick(new_tick))
+                rebuilt_sig[new_bar] = TimeSignaturePoint(
+                    bar=new_bar,
+                    numerator=pt.numerator,
+                    denominator=pt.denominator,
+                )
+        candidate.signature_map = [rebuilt_sig[b] for b in sorted(rebuilt_sig)]
+
     validate_project(candidate)
     project.tracks = candidate.tracks
     project.tempo_map = candidate.tempo_map
+    project.chord_track = candidate.chord_track
+    project.video_track = candidate.video_track
+    project.signature_map = candidate.signature_map
     return {"start_ticks": start_ticks, "end_ticks": end_ticks, "ripple_ticks": ripple, "removed": removed}
