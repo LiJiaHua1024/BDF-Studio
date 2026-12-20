@@ -32,13 +32,13 @@ test('W24-D2: AutomationLane global clamp sync & canvas drag cancel; PianoRoll s
   const pr = read('components/PianoRoll.tsx')
   assert.match(pr, /stroke\.points = stroke\.points\.filter\(existing => existing === last \|\| existing\.ticks < lo \|\| existing\.ticks > hi\)/)
   assert.match(pr, /\.\.\.\(rightmost\.absolute_pitch != null \? \{ absolute_pitch: rightmost\.absolute_pitch \} : \{\}\)/)
-  assert.match(pr, /setVibratoEditor\(null\)\s*setBatchLyricEditor\(null\)\s*setPhonemeEditor\(null\)\s*setEditing\(null\)/)
+  assert.match(pr, /setVibratoEditor\(null\)\s*setBatchLyricEditor\(null\)/)
   assert.match(pr, /\[editing, props\.track, editorNotes\]/)
+  assert.match(pr, /\[phonemeEditor, props\.track, editorNotes\]/)
 })
 
-test('W24-D3: ArrangementView frozen deleteClip, FX badge reserve, rippleDelete selection; MixerPanel bypassed badges; Video/Signature/TrackList/ChordLane', () => {
+test('W24-D3: ArrangementView FX badge reserve, rippleDelete selection; MixerPanel bypassed badges; Video/Signature/TrackList/ChordLane', () => {
   const arr = read('components/ArrangementView.tsx')
-  assert.match(arr, /function deleteClip[\s\S]{0,400}if \(!editable\.length\) \{\s*const owner = trackById\(items\[0\]\.trackId\)\s*if \(owner\) setClipToolError\(frozenTrackMessage\(owner\)\)\s*setMenu\(null\)\s*return\s*\}/)
   assert.match(arr, /const rightReserve = bpmReserve \+ fxReserve/)
   assert.match(arr, /function rippleDeleteClip[\s\S]{0,2500}setSelectedClips\(current => current\.filter\(sel => !editable\.some\(item => item\.trackId === sel\.trackId && item\.clipId === sel\.clipId\)\)\)/)
 

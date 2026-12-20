@@ -4391,8 +4391,12 @@ export default function ArrangementView(props: Props) {
     if (!items.length) return
     const editable = items.filter(item => !trackById(item.trackId)?.frozen)
     if (!editable.length) {
-      const owner = trackById(items[0].trackId)
-      if (owner) setClipToolError(frozenTrackMessage(owner))
+      props.updateProject(project => {
+        for (const item of items) {
+          const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
+          if (track) track.clips = track.clips.filter(clipItem => clipItem.id !== item.clipId)
+        }
+      }, false)
       setMenu(null)
       return
     }

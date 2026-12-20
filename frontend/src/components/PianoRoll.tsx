@@ -522,6 +522,7 @@ export default function PianoRoll(props: Props) {
       if (openProjectId === props.project.id) props.endTransaction()
     }
     setPhonemeEditor(null)
+    setBatchLyricEditor(null)
     setEditing(null)
     setSyncingPhonemes(false)
     setBakingAiPitch(false)
@@ -541,8 +542,6 @@ export default function PianoRoll(props: Props) {
     }
     setVibratoEditor(null)
     setBatchLyricEditor(null)
-    setPhonemeEditor(null)
-    setEditing(null)
   }, [props.project.id, props.track?.id, props.clipId])
 
   useEffect(() => () => {
@@ -3350,6 +3349,10 @@ export default function PianoRoll(props: Props) {
   useEffect(() => {
     if (editing && props.track && !editorNotes.some(note => note.id === editing.note.id)) setEditing(null)
   }, [editing, props.track, editorNotes])
+
+  useEffect(() => {
+    if (phonemeEditor && props.track && !editorNotes.some(note => note.id === phonemeEditor.noteId)) setPhonemeEditor(null)
+  }, [phonemeEditor, props.track, editorNotes])
 
   function commitLyric(advance: -1 | 0 | 1 = 0, fromBlur = false) {
     if (!editing) return
