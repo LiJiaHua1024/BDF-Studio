@@ -76,57 +76,23 @@ if errorlevel 1 (
   if errorlevel 1 goto :fail
 )
 
-set "BDF_STUDIO_WEB_MODE=0"
-set "BDF_STUDIO_CONSOLE_MODE=0"
-if "%BDF_STUDIO_WEB%"=="1" set "BDF_STUDIO_WEB_MODE=1"
-if "%OPENACE_WEB%"=="1" set "BDF_STUDIO_WEB_MODE=1"
+set "BDF_STUDIO_HEADLESS_WEB=0"
+set "BDF_STUDIO_OPEN_BROWSER=1"
+if "%BDF_STUDIO_WEB%"=="1" set "BDF_STUDIO_HEADLESS_WEB=1"
+if "%OPENACE_WEB%"=="1" set "BDF_STUDIO_HEADLESS_WEB=1"
 for %%A in (%*) do (
-  if /I "%%~A"=="--web" set "BDF_STUDIO_WEB_MODE=1"
-  if /I "%%~A"=="--open-browser" set "BDF_STUDIO_WEB_MODE=1"
-  if /I "%%~A"=="--console" set "BDF_STUDIO_CONSOLE_MODE=1"
-  if /I "%%~A"=="/console" set "BDF_STUDIO_CONSOLE_MODE=1"
+  if /I "%%~A"=="--web" set "BDF_STUDIO_HEADLESS_WEB=1"
+  if /I "%%~A"=="--open-browser" set "BDF_STUDIO_OPEN_BROWSER=1"
 )
 
-if "%BDF_STUDIO_WEB_MODE%"=="1" (
+if "%BDF_STUDIO_HEADLESS_WEB%"=="1" (
   ".venv\Scripts\python.exe" -m bdf_studio.server.app %*
   if errorlevel 1 goto :fail
   exit /b 0
 )
 
-".venv\Scripts\python.exe" -c "import webview" >nul 2>&1
-if errorlevel 1 (
-  echo [BDF Studio] Installing desktop WebView shell ^(pywebview^)...
-  ".venv\Scripts\python.exe" -m pip install -e ".[desktop]"
-  ".venv\Scripts\python.exe" -c "import webview" >nul 2>&1
-  if errorlevel 1 (
-    echo [BDF Studio] Warning: pywebview is unavailable; falling back to browser mode ^(--open-browser^).
-    ".venv\Scripts\python.exe" -m bdf_studio.server.app --open-browser %*
-    if errorlevel 1 goto :fail
-    exit /b 0
-  )
-)
-
-if "%BDF_STUDIO_CONSOLE_MODE%"=="1" (
-  ".venv\Scripts\python.exe" -m bdf_studio.desktop --console %*
-  if errorlevel 1 goto :fail
-  exit /b 0
-)
-
-if exist ".venv\Scripts\pythonw.exe" (
-  echo [BDF Studio] Starting desktop silently with pythonw.exe...
-  set "BDF_LOG_DATA=%BDF_STUDIO_DATA_DIR%"
-  if not defined BDF_LOG_DATA set "BDF_LOG_DATA=%OPENACE_DATA_DIR%"
-  if defined BDF_LOG_DATA (
-    echo [BDF Studio] Runtime log: !BDF_LOG_DATA!\logs\bdf-studio.log
-  ) else (
-    echo [BDF Studio] Runtime log: %CD%\data\logs\bdf-studio.log
-  )
-  start "BDF Studio" /D "%CD%" ".venv\Scripts\pythonw.exe" -m bdf_studio.desktop %*
-  exit /b 0
-)
-
-echo [BDF Studio] Warning: pythonw.exe was not found in .venv; using the console Python launcher.
-".venv\Scripts\python.exe" -m bdf_studio.desktop --console %*
+echo [BDF Studio] Starting local server in browser mode ^(for the native Tauri v2 desktop app, use BDFStudio-Setup-x64.exe^)...
+".venv\Scripts\python.exe" -m bdf_studio.server.app --open-browser %*
 if errorlevel 1 goto :fail
 exit /b 0
 

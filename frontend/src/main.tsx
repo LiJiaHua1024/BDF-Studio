@@ -2,6 +2,7 @@ import ReactDOM from 'react-dom/client'
 import App from './App'
 import SubWindowApp from './components/SubWindowApp'
 import { DawDialogHost } from './components/daw'
+import { isCopyableContextMenuTarget } from './clipboard'
 import { isDesktopWebView, parseSubWindowParams } from './desktopBridge'
 import { I18nProvider } from './i18n'
 import './styles/tokens.css'
@@ -17,8 +18,8 @@ import './styles/v2-studio.css'
 if (typeof document !== 'undefined' && isDesktopWebView()) {
   document.addEventListener('contextmenu', event => {
     if (event.defaultPrevented) return
-    const target = event.target as HTMLElement | null
-    if (target && (target.closest('input, textarea, [contenteditable="true"]'))) return
+    const target = event.target as Element | null
+    if (isCopyableContextMenuTarget(target)) return
     event.preventDefault()
   })
 }

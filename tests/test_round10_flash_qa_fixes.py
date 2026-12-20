@@ -11,7 +11,6 @@ import httpx
 import pytest
 
 from bdf_studio.core.project_store import ProjectStore
-from bdf_studio.desktop import desktop_error_html, desktop_splash_html
 from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,13 +42,10 @@ def _wait_for(predicate, timeout: float = 8.0, interval: float = 0.12, message: 
 
 
 def test_desktop_splash_and_error_html_css_matches_bdf_splash_container():
-    for page_html in (
-        desktop_splash_html(),
-        desktop_error_html("backend failed", "data/logs/bdf-studio.log"),
-    ):
-        assert '<main class="bdf-splash">' in page_html
-        assert ".bdf-splash {" in page_html
-        assert ".openace-splash" not in page_html
+    splash_html = (ROOT / "src-tauri" / "splash" / "index.html").read_text(encoding="utf-8")
+    assert "BDF Studio" in splash_html
+    assert ".splash-card" in splash_html
+    assert ".openace-splash" not in splash_html
 
 
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
@@ -89,29 +85,28 @@ def test_round10_desktop_splash_layout_numeric_inputs_and_handoff_blur_race(tmp_
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
             try:
-                # 1. Verify pywebview splash layout is flex-centered and padded (W10-05)
+                # 1. Verify Tauri splash layout is flex-centered (W10-05)
+                splash_html = (ROOT / "src-tauri" / "splash" / "index.html").read_text(encoding="utf-8")
                 splash_page = browser.new_page(viewport={"width": 720, "height": 520})
-                splash_page.set_content(desktop_splash_html())
+                splash_page.set_content(splash_html)
                 splash_layout = splash_page.evaluate("""(() => {
-                    const main = document.querySelector('main.bdf-splash')
-                    const heading = document.querySelector('.bdf-splash h1')
-                    if (!main || !heading) return null
-                    const style = getComputedStyle(main)
-                    const box = heading.getBoundingClientRect()
+                    const body = document.body
+                    const card = document.querySelector('.splash-card')
+                    if (!body || !card) return null
+                    const style = getComputedStyle(body)
+                    const box = card.getBoundingClientRect()
                     return {
                         display: style.display,
                         alignItems: style.alignItems,
                         justifyContent: style.justifyContent,
-                        paddingTop: style.paddingTop,
-                        headingCenterX: box.left + box.width / 2,
+                        cardCenterX: box.left + box.width / 2,
                     }
                 })()""")
                 assert splash_layout is not None
                 assert splash_layout["display"] == "flex"
                 assert splash_layout["alignItems"] == "center"
                 assert splash_layout["justifyContent"] == "center"
-                assert splash_layout["paddingTop"] == "42px"
-                assert abs(splash_layout["headingCenterX"] - 360) < 40, splash_layout
+                assert abs(splash_layout["cardCenterX"] - 360) < 40, splash_layout
                 splash_page.close()
 
                 # 2. Verify live UI regressions in desktop Chromium (W10-07, W10-09, W10-13)

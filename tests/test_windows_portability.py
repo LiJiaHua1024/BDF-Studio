@@ -458,13 +458,12 @@ def test_start_bat_and_start_ps1_contracts():
         "if errorlevel 1",
         "Gyan.FFmpeg",
         "-m bdf_studio.server.app",
-        "BDF_STUDIO_CONSOLE_MODE",
-        "pythonw.exe",
-        "--console",
-        'start "BDF Studio"',
-        "-m bdf_studio.desktop %*",
+        "BDF_STUDIO_HEADLESS_WEB",
+        "--open-browser",
     ):
         assert token in bat, f"Missing expected token in start.bat: {token}"
+    assert "bdf_studio.desktop" not in bat
+    assert "pywebview" not in bat
 
     ps1 = (ROOT / "start.ps1").read_text(encoding="utf-8")
     for token in (
@@ -478,18 +477,15 @@ def test_start_bat_and_start_ps1_contracts():
         "bootstrap_models.py",
         "bdf_studio.server.app",
         "function Test-PythonCommand",
-        "[switch]$NativeFrame",
-        "--native-frame",
-        "[switch]$NoRestoreSubwindows",
-        "--no-restore-subwindows",
-        "[switch]$Console",
+        "[switch]$OpenBrowser",
+        "[switch]$Web",
         "[switch]$InstallShortcut",
         "install_desktop_shortcut.py",
-        "pythonw.exe",
-        "Start-Process",
-        "--console",
+        "--open-browser",
     ):
         assert token in ps1, f"Missing expected token in start.ps1: {token}"
+    assert "bdf_studio.desktop" not in ps1
+    assert "pywebview" not in ps1
     assert 'import fastapi, huggingface_hub" *> $null' not in ps1
     assert 'import demucs, faster_whisper, librosa" *> $null' not in ps1
     assert 'import librosa, faster_whisper" *> $null' not in ps1

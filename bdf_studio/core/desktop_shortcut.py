@@ -30,8 +30,8 @@ def preferred_windows_pythonw(executable: str | Path | None = None) -> Path:
 
 
 def shortcut_target_arguments(host: str = "127.0.0.1", port: int = 8787) -> str:
-    """Return Windows command-line arguments for the silent desktop entry point."""
-    return subprocess.list2cmdline(["-m", "bdf_studio.desktop", "--host", host, "--port", str(port)])
+    """Return Windows command-line arguments for launching the local BDF Studio server in browser mode."""
+    return subprocess.list2cmdline(["-m", "bdf_studio.server.app", "--host", host, "--port", str(port), "--open-browser"])
 
 
 def build_shortcut_plan(

@@ -4,19 +4,20 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
 const outDir = mkdtempSync(join(tmpdir(), 'openace-desktop-bridge-'))
 execFileSync(process.execPath, [
-  new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
+  fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url)),
   'src/desktopBridge.ts',
   '--outDir', outDir,
   '--module', 'commonjs',
   '--target', 'es2020',
   '--skipLibCheck',
   '--ignoreConfig',
-], { cwd: new URL('..', import.meta.url).pathname, stdio: 'inherit' })
+], { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: 'inherit' })
 
 const {
   parseSubWindowParams,
@@ -74,120 +75,6 @@ test('parseDesktopChromeMode distinguishes explicit frameless and native shell c
 })
 
 
-test('current-window control helpers invoke the exact pywebview bridge methods', async () => {
-  const calls = []
-  const state = { minimized: false, maximized: false }
-  const snapshot = extra => ({ ok: true, ...state, frameless: true, ...(extra || {}) })
-  global.window = {
-    location: { search: '?desktop=1&chrome=frameless' },
-    pywebview: {
-      api: {
-        current_window_state: async () => {
-          calls.push('state')
-          return snapshot()
-        },
-        minimize_current_window: async () => {
-          calls.push('minimize')
-          state.minimized = true
-          return snapshot()
-        },
-        toggle_maximize_current_window: async () => {
-          calls.push('toggle')
-          state.maximized = !state.maximized
-          state.minimized = false
-          return snapshot()
-        },
-        close_current_window: async () => {
-          calls.push('close')
-          return snapshot({ closed: true })
-        },
-      },
-    },
-    close: () => calls.push('window.close'),
-  }
-  try {
-    assert.equal((await getCurrentDesktopWindowState()).maximized, false)
-    assert.equal((await minimizeCurrentDesktopWindow()).minimized, true)
-    assert.equal((await toggleMaximizeCurrentDesktopWindow()).maximized, true)
-    assert.equal((await closeCurrentDesktopWindow()).closed, true)
-    assert.deepEqual(calls, ['state', 'minimize', 'toggle', 'close'])
-  } finally {
-    delete global.window
-  }
-})
-
-test('current-window helpers wait for delayed pywebview api method injection', async () => {
-  const calls = []
-  global.window = {
-    location: { search: '?desktop=1&chrome=frameless' },
-    pywebview: { api: {} },
-    setInterval,
-    clearInterval,
-    setTimeout,
-    clearTimeout,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    close: () => calls.push('window.close'),
-  }
-  try {
-    setTimeout(() => {
-      window.pywebview.api.current_window_state = async () => ({ ok: true, minimized: false, maximized: false, frameless: true })
-      window.pywebview.api.toggle_maximize_current_window = async () => {
-        calls.push('toggle')
-        return { ok: true, minimized: false, maximized: true, frameless: true }
-      }
-    }, 80)
-    const result = await toggleMaximizeCurrentDesktopWindow()
-    assert.equal(result.maximized, true)
-    assert.deepEqual(calls, ['toggle'])
-  } finally {
-    delete global.window
-  }
-})
-
-
-test('native file dialog, reveal, and close-resolution helpers invoke exact pywebview bridge methods', async () => {
-  const calls = []
-  global.window = {
-    location: { search: '?desktop=1&chrome=frameless' },
-    pywebview: {
-      token: 'session-secret',
-      api: {
-        current_window_state: async () => ({ ok: true, minimized: false, maximized: false, frameless: true }),
-        open_file_dialog: async payload => {
-          calls.push(['open', payload])
-          return { ok: true, canceled: false, paths: ['/music/in.mid'], path: '/music/in.mid' }
-        },
-        save_file_dialog: async payload => {
-          calls.push(['save', payload])
-          return { ok: true, canceled: false, paths: ['/music/out.wav'], path: '/music/out.wav' }
-        },
-        reveal_path: async path => {
-          calls.push(['reveal', path])
-          return { ok: true, path, mode: 'select' }
-        },
-        resolve_close_request: async action => {
-          calls.push(['close', action])
-          return { ok: true }
-        },
-      },
-    },
-  }
-  try {
-    const openResult = await openDesktopFileDialog({ file_types: ['MIDI files (*.mid;*.midi)'] })
-    assert.equal(openResult.path, '/music/in.mid')
-    const saveResult = await saveDesktopFileDialog({ save_filename: 'song.wav' })
-    assert.equal(saveResult.path, '/music/out.wav')
-    assert.equal((await revealDesktopPath('/music/out.wav')).mode, 'select')
-    assert.equal((await resolveDesktopClose('cancel')).ok, true)
-    assert.equal(desktopSessionToken(), 'session-secret')
-    assert.deepEqual(calls.map(call => call[0]), ['open', 'save', 'reveal', 'close'])
-    assert.deepEqual(calls[0][1], { file_types: ['MIDI files (*.mid;*.midi)'] })
-    assert.deepEqual(calls[1][1], { save_filename: 'song.wav' })
-  } finally {
-    delete global.window
-  }
-})
 
 test('subWindowUrl encodes standalone subwindow URLs cleanly', () => {
   assert.equal(subWindowUrl('mixer', 'p 1', true), '/?desktop=1&window=mixer&project=p+1')

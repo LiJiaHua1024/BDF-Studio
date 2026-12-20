@@ -149,7 +149,7 @@ function DesktopWindowBrandInner(props: BrandProps) {
   return (
     <>
       <div
-        className={`desktop-window-brand pywebview-drag-region ${props.compact ? 'is-compact' : ''} ${props.className || ''}`.trim()}
+        className={`desktop-window-brand ${props.compact ? 'is-compact' : ''} ${props.className || ''}`.trim()}
         data-tauri-drag-region
         onMouseDown={tauriDesktop ? undefined : onDragMouseDown}
         onDoubleClick={tauriDesktop ? undefined : toggleMaximize}
@@ -158,7 +158,7 @@ function DesktopWindowBrandInner(props: BrandProps) {
         <span className="desktop-window-title">{props.title}</span>
       </div>
       <div
-        className="desktop-window-drag-fill pywebview-drag-region"
+        className="desktop-window-drag-fill"
         aria-hidden="true"
         data-tauri-drag-region
         onMouseDown={tauriDesktop ? undefined : onDragMouseDown}

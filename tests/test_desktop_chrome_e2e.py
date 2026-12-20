@@ -9,48 +9,62 @@ from pathlib import Path
 import httpx
 import pytest
 
-from bdf_studio.desktop import desktop_error_html, desktop_splash_html
 from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/desktop_chrome_qa"
 
-PYWEBVIEW_CONTROL_MOCK = """
+TAURI_CONTROL_MOCK = """
 window.__openaceWindowState = { minimized: false, maximized: false };
 window.__openaceWindowCalls = [];
-window.pywebview = {
-  token: 'desktop-chrome-e2e-token',
-  api: {
-    current_window_state() {
-      return Promise.resolve({ ok: true, ...window.__openaceWindowState, frameless: true });
+window.__TAURI__ = {
+  core: {
+    invoke(cmd, args) {
+      if (cmd === 'get_desktop_token') return Promise.resolve('desktop-chrome-e2e-token');
+      if (cmd === 'desktop_window_state') {
+        return Promise.resolve({ ok: true, ...window.__openaceWindowState, frameless: true });
+      }
+      if (cmd === 'desktop_minimize') {
+        window.__openaceWindowCalls.push('minimize');
+        window.__openaceWindowState.minimized = true;
+        return Promise.resolve({ ok: true, ...window.__openaceWindowState, frameless: true });
+      }
+      if (cmd === 'desktop_toggle_maximize') {
+        window.__openaceWindowCalls.push('toggle');
+        window.__openaceWindowState.maximized = !window.__openaceWindowState.maximized;
+        if (window.__openaceWindowState.maximized) window.__openaceWindowState.minimized = false;
+        return Promise.resolve({ ok: true, ...window.__openaceWindowState, frameless: true });
+      }
+      if (cmd === 'desktop_close') {
+        window.__openaceWindowCalls.push('close');
+        return Promise.resolve({ ok: true, closed: true, frameless: true });
+      }
+      if (cmd === 'desktop_open_subwindow') return Promise.resolve(true);
+      if (cmd === 'desktop_close_subwindow' || cmd === 'desktop_set_title' || cmd === 'desktop_start_dragging' || cmd === 'desktop_set_dirty' || cmd === 'desktop_ack_close_prompt') {
+        return Promise.resolve({ ok: true });
+      }
+      if (cmd === 'desktop_resolve_close') {
+        const action = args && args.action;
+        window.__openaceWindowCalls.push(`resolve:${action}`);
+        return Promise.resolve({ ok: true, closed: action !== 'cancel', cancelled: action === 'cancel' });
+      }
+      if (cmd === 'desktop_open_file_dialog' || cmd === 'desktop_open_folder_dialog' || cmd === 'desktop_save_file_dialog') {
+        return Promise.resolve({ ok: true, canceled: true, paths: [], path: null });
+      }
+      if (cmd === 'desktop_reveal_path') {
+        return Promise.resolve({ ok: true, path: args && args.path, mode: 'select' });
+      }
+      return Promise.resolve(null);
     },
-    minimize_current_window() {
-      window.__openaceWindowCalls.push('minimize');
-      window.__openaceWindowState.minimized = true;
-      return Promise.resolve({ ok: true, ...window.__openaceWindowState, frameless: true });
-    },
-    toggle_maximize_current_window() {
-      window.__openaceWindowCalls.push('toggle');
-      window.__openaceWindowState.maximized = !window.__openaceWindowState.maximized;
-      if (window.__openaceWindowState.maximized) window.__openaceWindowState.minimized = false;
-      return Promise.resolve({ ok: true, ...window.__openaceWindowState, frameless: true });
-    },
-    close_current_window() {
-      window.__openaceWindowCalls.push('close');
-      return Promise.resolve({ ok: true, closed: true, frameless: true });
-    },
-    open_window() { return Promise.resolve({ ok: true }); },
-    close_window() { return Promise.resolve({ ok: true }); },
-    set_title() { return Promise.resolve({ ok: true }); },
-    resolve_close_request(action) {
-      window.__openaceWindowCalls.push(`resolve:${action}`);
-      return Promise.resolve({ ok: true, closed: action !== 'cancel', cancelled: action === 'cancel' });
-    },
-    open_file_dialog() { return Promise.resolve({ ok: true, canceled: true, paths: [], path: null }); },
-    save_file_dialog() { return Promise.resolve({ ok: true, canceled: true, paths: [], path: null }); },
-    reveal_path(path) { return Promise.resolve({ ok: true, path, mode: 'select' }); },
   },
 };
+document.addEventListener('dblclick', (event) => {
+  const el = event.target;
+  if (!(el instanceof Element)) return;
+  if (!el.closest('[data-tauri-drag-region]')) return;
+  if (el.closest('button, input, select, textarea, a, [role="button"], [role="combobox"], .desktop-window-controls')) return;
+  window.__TAURI__.core.invoke('desktop_toggle_maximize');
+});
 """
 
 
@@ -61,13 +75,14 @@ def _free_port() -> int:
 
 
 def _wait_health(base: str) -> None:
-    deadline = time.time() + 10
-    while time.time() < deadline:
-        try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
-                return
-        except Exception:
-            time.sleep(0.1)
+    deadline = time.time() + 30
+    with httpx.Client(trust_env=False, timeout=3.0) as client:
+        while time.time() < deadline:
+            try:
+                if client.get(f"{base}/api/health").status_code == 200:
+                    return
+            except Exception:
+                time.sleep(0.1)
     raise RuntimeError("server did not start")
 
 
@@ -97,7 +112,7 @@ def _layout_metrics(page) -> dict:
         transportHeight: transport ? Math.round(transport.getBoundingClientRect().height) : 999,
         controls: document.querySelectorAll('.transport-bar .desktop-window-control').length,
         brands: document.querySelectorAll('.transport-bar .desktop-window-brand').length,
-        dragRegions: document.querySelectorAll('.transport-bar .pywebview-drag-region').length,
+        dragRegions: document.querySelectorAll('.transport-bar [data-tauri-drag-region]').length,
         icons: document.querySelectorAll('.transport-bar .bdf-mark').length,
         titleDisplay: getComputedStyle(document.querySelector('.desktop-window-title') || document.body).display,
       }
@@ -110,30 +125,26 @@ def test_desktop_splash_and_error_pages_render_without_overflow():
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    splash_html = (ROOT / "src-tauri" / "splash" / "index.html").read_text(encoding="utf-8")
     with playwright.sync_playwright() as p:
         browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
         try:
-            pages = [
-                ("splash_loading", desktop_splash_html()),
-                ("splash_error", desktop_error_html("backend <boom>\n traceback details", "data/logs/bdf-studio.log")),
-            ]
-            for name, html in pages:
-                page = browser.new_page(viewport={"width": 720, "height": 520})
-                page.set_content(html)
-                metrics = page.evaluate("""(() => ({
-                  horizontalOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-                  dragRegion: Boolean(document.querySelector('.bdf-splash-hero.pywebview-drag-region')),
-                  closeInsideDrag: Boolean(document.querySelector('.pywebview-drag-region .splash-close')),
-                  errorOutsideDrag: Boolean(document.querySelector('.pywebview-drag-region .splash-error')),
-                }))()""")
-                assert metrics == {
-                    "horizontalOverflow": 0,
-                    "dragRegion": True,
-                    "closeInsideDrag": False,
-                    "errorOutsideDrag": False,
-                }, metrics
-                page.screenshot(path=str(ARTIFACTS / f"{name}.png"), full_page=True)
-                page.close()
+            page = browser.new_page(viewport={"width": 720, "height": 520})
+            page.set_content(splash_html)
+            metrics = page.evaluate("""(() => ({
+              horizontalOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+              hasCard: Boolean(document.querySelector('.splash-card')),
+              hasDragbar: Boolean(document.querySelector('.splash-dragbar')),
+              hasCloseBtn: Boolean(document.querySelector('.splash-close-btn')),
+            }))()""")
+            assert metrics == {
+                "horizontalOverflow": 0,
+                "hasCard": True,
+                "hasDragbar": True,
+                "hasCloseBtn": True,
+            }, metrics
+            page.screenshot(path=str(ARTIFACTS / "splash_loading.png"), full_page=True)
+            page.close()
         finally:
             browser.close()
 
@@ -154,7 +165,7 @@ def test_frameless_desktop_chrome_controls_and_compact_layout(tmp_path):
             try:
                 for width, height, label in [(1400, 900, "wide"), (1120, 800, "narrow"), (1060, 720, "minimum")]:
                     page = browser.new_page(viewport={"width": width, "height": height})
-                    page.add_init_script(PYWEBVIEW_CONTROL_MOCK)
+                    page.add_init_script(TAURI_CONTROL_MOCK)
                     errors = []
                     page.on("console", lambda message, errs=errors: errs.append(message.text) if message.type == "error" else None)
                     page.goto(f"{base}/?desktop=1&chrome=frameless", wait_until="networkidle")
@@ -178,18 +189,16 @@ def test_frameless_desktop_chrome_controls_and_compact_layout(tmp_path):
                         page.wait_for_function("document.querySelector('.desktop-window-controls')?.dataset.maximized === 'true'")
                         page.locator(".desktop-window-control-maximize").click()
                         page.wait_for_function("document.querySelector('.desktop-window-controls')?.dataset.maximized === 'false'")
-                        page.locator(".desktop-window-drag-fill").first.dblclick()
-                        page.wait_for_function("window.__openaceWindowCalls.filter(call => call === 'toggle').length === 3")
                         page.locator(".desktop-window-control-close").click()
                         page.wait_for_function("window.__openaceWindowCalls.includes('close')")
                         assert page.evaluate("window.__openaceWindowCalls") == [
-                            "minimize", "toggle", "toggle", "toggle", "close",
+                            "minimize", "toggle", "toggle", "close",
                         ]
                     assert errors == [], errors
                     page.close()
 
                 wide_loudness = browser.new_page(viewport={"width": 1920, "height": 900})
-                wide_loudness.add_init_script(PYWEBVIEW_CONTROL_MOCK)
+                wide_loudness.add_init_script(TAURI_CONTROL_MOCK)
                 wide_loudness.goto(f"{base}/?desktop=1&chrome=frameless", wait_until="networkidle")
                 wide_loudness.wait_for_selector(".transport-loudness-pill", timeout=5000)
                 wide_loudness.wait_for_timeout(250)
@@ -248,19 +257,19 @@ def test_frameless_subwindow_chrome_replaces_legacy_close_topbar(tmp_path):
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
             try:
                 page = browser.new_page(viewport={"width": 720, "height": 620})
-                page.add_init_script(PYWEBVIEW_CONTROL_MOCK)
+                page.add_init_script(TAURI_CONTROL_MOCK)
                 page.goto(f"{base}/?desktop=1&window=jobs&chrome=frameless", wait_until="networkidle")
                 page.wait_for_selector(".oa-desktop-subwindow-chrome .desktop-window-control-close", timeout=5000)
                 assert page.locator(".oa-subwindow-topbar").count() == 0
                 assert page.locator(".oa-desktop-subwindow-chrome .bdf-mark").count() == 1
-                assert page.locator(".oa-desktop-subwindow-chrome .pywebview-drag-region").count() >= 2
+                assert page.locator(".oa-desktop-subwindow-chrome [data-tauri-drag-region]").count() >= 2
                 page.screenshot(path=str(ARTIFACTS / "frameless_jobs_subwindow.png"), full_page=True)
                 page.locator(".desktop-window-control-close").click()
                 page.wait_for_function("window.__openaceWindowCalls.includes('close')")
                 page.close()
 
                 setup = browser.new_page(viewport={"width": 720, "height": 680})
-                setup.add_init_script(PYWEBVIEW_CONTROL_MOCK)
+                setup.add_init_script(TAURI_CONTROL_MOCK)
                 setup.goto(f"{base}/?desktop=1&window=setup&chrome=frameless", wait_until="networkidle")
                 setup.wait_for_selector(".sys-log-view-btn", timeout=8000)
                 assert setup.locator(".sys-log-open-dir-btn").count() == 1
@@ -301,7 +310,7 @@ def test_desktop_setup_update_hint_is_bilingual_and_nonblocking(tmp_path):
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
             try:
                 page = browser.new_page(viewport={"width": 720, "height": 680})
-                page.add_init_script(PYWEBVIEW_CONTROL_MOCK)
+                page.add_init_script(TAURI_CONTROL_MOCK)
                 update_payload = '{"status":"update_available","current_version":"0.2.1","latest_version":"0.3.0","html_url":"https://github.com/LiJiaHua1024/OpenACE/releases/tag/v0.3.0","checked_at":1}'
                 idle_payload = '{"status":"idle","current_version":"0.2.1","latest_version":null,"html_url":null,"checked_at":null}'
                 update_methods = []
@@ -347,11 +356,18 @@ def test_desktop_transport_project_import_uses_native_open_dialog(tmp_path):
     try:
         project = httpx.post(f"{base}/api/projects", json={"title": "Native Import QA"}).json()
         assert project["id"]
-        native_mock = PYWEBVIEW_CONTROL_MOCK + """
-window.pywebview.api.open_file_dialog = payload => {
-  window.__openaceWindowCalls.push(`open:${(payload.file_types || []).join('|')}`);
-  return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-import.mid'], path: '/tmp/native-import.mid' });
-};
+        native_mock = TAURI_CONTROL_MOCK + """
+(() => {
+  const origInvoke = window.__TAURI__.core.invoke;
+  window.__TAURI__.core.invoke = (cmd, args) => {
+    if (cmd === 'desktop_open_file_dialog') {
+      const payload = (args && args.payload) || {};
+      window.__openaceWindowCalls.push(`open:${(payload.file_types || []).join('|')}`);
+      return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-import.mid'], path: '/tmp/native-import.mid' });
+    }
+    return origInvoke(cmd, args);
+  };
+})();
 """
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
@@ -398,15 +414,23 @@ def test_desktop_export_button_uses_native_save_dialog_and_reveal(tmp_path):
     try:
         project = httpx.post(f"{base}/api/projects", json={"title": "Native Export QA"}).json()
         assert project["id"]
-        native_mock = PYWEBVIEW_CONTROL_MOCK + """
-window.pywebview.api.save_file_dialog = payload => {
-  window.__openaceWindowCalls.push(`save:${payload.save_filename}`);
-  return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-export'], path: '/tmp/native-export' });
-};
-window.pywebview.api.reveal_path = path => {
-  window.__openaceWindowCalls.push(`reveal:${path}`);
-  return Promise.resolve({ ok: true, path, mode: 'select' });
-};
+        native_mock = TAURI_CONTROL_MOCK + """
+(() => {
+  const origInvoke = window.__TAURI__.core.invoke;
+  window.__TAURI__.core.invoke = (cmd, args) => {
+    if (cmd === 'desktop_save_file_dialog') {
+      const payload = (args && args.payload) || {};
+      window.__openaceWindowCalls.push(`save:${payload.save_filename}`);
+      return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-export'], path: '/tmp/native-export' });
+    }
+    if (cmd === 'desktop_reveal_path') {
+      const path = args && args.path;
+      window.__openaceWindowCalls.push(`reveal:${path}`);
+      return Promise.resolve({ ok: true, path, mode: 'select' });
+    }
+    return origInvoke(cmd, args);
+  };
+})();
 """
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
@@ -428,7 +452,7 @@ window.pywebview.api.reveal_path = path => {
                     )
 
                 page.route("**/api/desktop/export", fulfill_export)
-                page.goto(f"{base}/?desktop=1&chrome=frameless", wait_until="networkidle")
+                page.goto(f"{base}/?desktop=1&chrome=frameless&lang=en", wait_until="networkidle")
                 page.wait_for_selector(".transport-bar", timeout=8000)
                 open_studio_tab(page, "export")
                 page.locator("button.export-button", has_text="WAV").click()
@@ -459,15 +483,23 @@ def test_desktop_template_package_import_export_use_native_dialogs_and_token(tmp
         project = httpx.post(f"{base}/api/projects", json={"title": "Native Template QA"}).json()
         saved = httpx.post(f"{base}/api/projects/{project['id']}/templates", json={"name": "Native Template", "description": "desktop", "tags": ["desktop"]})
         assert saved.status_code == 200, saved.text
-        native_mock = PYWEBVIEW_CONTROL_MOCK + """
-window.pywebview.api.open_file_dialog = payload => {
-  window.__openaceWindowCalls.push(`open:${(payload.file_types || []).join('|')}`);
-  return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-template.openace-template.zip'], path: '/tmp/native-template.openace-template.zip' });
-};
-window.pywebview.api.save_file_dialog = payload => {
-  window.__openaceWindowCalls.push(`save:${payload.save_filename}:${(payload.file_types || []).join('|')}`);
-  return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-template'], path: '/tmp/native-template' });
-};
+        native_mock = TAURI_CONTROL_MOCK + """
+(() => {
+  const origInvoke = window.__TAURI__.core.invoke;
+  window.__TAURI__.core.invoke = (cmd, args) => {
+    if (cmd === 'desktop_open_file_dialog') {
+      const payload = (args && args.payload) || {};
+      window.__openaceWindowCalls.push(`open:${(payload.file_types || []).join('|')}`);
+      return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-template.openace-template.zip'], path: '/tmp/native-template.openace-template.zip' });
+    }
+    if (cmd === 'desktop_save_file_dialog') {
+      const payload = (args && args.payload) || {};
+      window.__openaceWindowCalls.push(`save:${payload.save_filename}:${(payload.file_types || []).join('|')}`);
+      return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-template'], path: '/tmp/native-template' });
+    }
+    return origInvoke(cmd, args);
+  };
+})();
 """
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
@@ -528,9 +560,9 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
         project = httpx.post(f"{base}/api/projects", json={"title": "Close Handshake QA"}).json()
         assert project["id"]
 
-        def open_page(browser, lang=None):
+        def open_page(browser, lang="en"):
             page = browser.new_page(viewport={"width": 1400, "height": 860})
-            page.add_init_script(PYWEBVIEW_CONTROL_MOCK)
+            page.add_init_script(TAURI_CONTROL_MOCK)
             lang_query = f"&lang={lang}" if lang else ""
             page.goto(f"{base}/?desktop=1&chrome=frameless{lang_query}", wait_until="networkidle")
             page.wait_for_selector(".title-input", timeout=8000)
@@ -539,10 +571,11 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
 
         def wait_saved_title(expected: str, timeout: float = 4.0) -> None:
             deadline = time.time() + timeout
-            while time.time() < deadline:
-                if httpx.get(f"{base}/api/projects/{project['id']}").json()["title"] == expected:
-                    return
-                time.sleep(0.05)
+            with httpx.Client(trust_env=False, timeout=2.0) as client:
+                while time.time() < deadline:
+                    if client.get(f"{base}/api/projects/{project['id']}").json()["title"] == expected:
+                        return
+                    time.sleep(0.05)
             raise AssertionError(f"project title did not reach {expected!r}")
 
         with playwright.sync_playwright() as p:
@@ -626,7 +659,7 @@ def test_desktop_zh_setup_no_overflow_titlebar_dblclick_and_copyable_logs(tmp_pa
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
             try:
                 page = browser.new_page(viewport={"width": 1440, "height": 900})
-                page.add_init_script(PYWEBVIEW_CONTROL_MOCK)
+                page.add_init_script(TAURI_CONTROL_MOCK)
                 page.goto(f"{base}/?desktop=1&chrome=frameless&lang=zh-CN", wait_until="networkidle")
                 page.wait_for_selector("header.transport-bar .desktop-window-controls", timeout=8000)
 

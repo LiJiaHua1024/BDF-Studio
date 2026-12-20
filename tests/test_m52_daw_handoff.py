@@ -496,24 +496,6 @@ def test_handoff_api_settings_package_clip_and_file_containment(tmp_path, monkey
     assert "does not exist" in missing_scan.text
 
 
-def test_desktop_folder_dialog_uses_pywebview_folder_mode(monkeypatch):
-    from bdf_studio.desktop import DesktopWindowManager
-
-    manager = DesktopWindowManager.__new__(DesktopWindowManager)
-    calls = []
-
-    class Window:
-        def create_file_dialog(self, dialog_type, **kwargs):
-            calls.append((dialog_type, kwargs))
-            return ["/tmp/handoff"]
-
-    with monkeypatch.context() as patch:
-        patch.setattr("bdf_studio.desktop._invoke_file_dialog_on_gui_thread", lambda *args, **kwargs: (False, None))
-        result = DesktopWindowManager.open_folder_dialog(manager, {}, window=Window())
-    assert result["ok"] is True and result["path"] == "/tmp/handoff"
-    assert calls and calls[0][0] == 20
-
-
 def test_handoff_cli_configure_status_scan_and_clip_atom(tmp_path):
     data = tmp_path / "cli-data"
     handoff = tmp_path / "cli handoff"

@@ -96,8 +96,7 @@ export function isTauriDesktop(): boolean {
 export function isDesktopWebView(): boolean {
   if (typeof window === 'undefined') return false
   if (isTauriDesktop()) return true
-  if (parseSubWindowParams(window.location.search).isDesktop) return true
-  return Boolean((window as any).pywebview?.api)
+  return parseSubWindowParams(window.location.search).isDesktop
 }
 
 export async function takeInitialDesktopOpenFile(): Promise<string | null> {
@@ -130,15 +129,6 @@ export async function openSubWindow(
       console.error('[BDF Studio Tauri IPC] desktop_open_subwindow', err)
     }
   }
-  const pywebviewApi = (window as any).pywebview?.api
-  if (pywebviewApi && typeof pywebviewApi.open_window === 'function') {
-    try {
-      await pywebviewApi.open_window(kind, projectId || null)
-      return true
-    } catch {
-      // Fall through to HTTP desktop API or browser popup fallback cleanly.
-    }
-  }
   if (capabilities?.supports_subwindows && capabilities.backend !== 'tauri') {
     try {
       await api.openDesktopWindow(kind, projectId)
@@ -161,15 +151,6 @@ export async function closeSubWindow(kind: SubWindowKind): Promise<void> {
       return
     } catch (err) {
       console.error('[BDF Studio Tauri IPC] desktop_close_subwindow', err)
-    }
-  }
-  const pywebviewApi = (window as any).pywebview?.api
-  if (pywebviewApi && typeof pywebviewApi.close_window === 'function') {
-    try {
-      await pywebviewApi.close_window(kind)
-      return
-    } catch {
-      // Fall through to HTTP desktop API or window.close().
     }
   }
   if (isDesktopWebView()) {
@@ -202,15 +183,6 @@ export function updateNativeTitle(
       console.error('[BDF Studio Tauri IPC] desktop_set_title', err)
     }
   }
-  const pywebviewApi = (window as any).pywebview?.api
-  if (pywebviewApi && typeof pywebviewApi.set_title === 'function') {
-    try {
-      void Promise.resolve(pywebviewApi.set_title(title)).catch(() => {})
-      return
-    } catch {
-      // Ignore bridge errors cleanly.
-    }
-  }
   if (capabilities?.desktop_mode && capabilities.backend !== 'tauri') {
     api.setDesktopTitle(title).catch(() => {})
   }
@@ -226,69 +198,6 @@ export interface DesktopWindowControlResult {
   closed?: boolean
 }
 
-type PyWebViewApi = Record<string, unknown> & {
-  current_window_state?: () => Promise<DesktopWindowControlResult>
-  minimize_current_window?: () => Promise<DesktopWindowControlResult>
-  toggle_maximize_current_window?: () => Promise<DesktopWindowControlResult>
-  close_current_window?: () => Promise<DesktopWindowControlResult>
-  open_file_dialog?: (payload: DesktopFileDialogPayload) => Promise<DesktopFileDialogResult>
-  open_folder_dialog?: (payload: DesktopFileDialogPayload) => Promise<DesktopFileDialogResult>
-  save_file_dialog?: (payload: DesktopFileDialogPayload) => Promise<DesktopFileDialogResult>
-  reveal_path?: (path: string) => Promise<{ ok: boolean; path?: string; mode?: string; error?: string }>
-  resolve_close_request?: (action: 'close' | 'exit' | 'cancel') => Promise<{ ok: boolean; error?: string }>
-}
-
-function readPyWebViewApi(): PyWebViewApi | null {
-  if (typeof window === 'undefined') return null
-  return ((window as any).pywebview?.api || null) as PyWebViewApi | null
-}
-
-function hasCurrentWindowControls(api: PyWebViewApi | null): api is PyWebViewApi {
-  return Boolean(api && typeof api.current_window_state === 'function')
-}
-
-async function waitForPyWebViewApi(timeoutMs = 700): Promise<PyWebViewApi | null> {
-  const existing = readPyWebViewApi()
-  if (hasCurrentWindowControls(existing)) return existing
-  if (typeof window === 'undefined') return null
-  return new Promise(resolve => {
-    let settled = false
-    let poll = 0
-    let timeout = 0
-    const finish = (value: PyWebViewApi | null) => {
-      if (settled) return
-      settled = true
-      window.clearInterval(poll)
-      window.clearTimeout(timeout)
-      window.removeEventListener('pywebviewready', onReady)
-      resolve(value)
-    }
-    const read = () => readPyWebViewApi()
-    const readReady = () => {
-      const api = read()
-      return hasCurrentWindowControls(api) ? api : null
-    }
-    const onReady = () => finish(readReady() || read())
-    poll = window.setInterval(() => {
-      const api = readReady()
-      if (api) finish(api)
-    }, 50)
-    timeout = window.setTimeout(() => finish(read()), timeoutMs)
-    window.addEventListener('pywebviewready', onReady)
-  })
-}
-
-async function invokePyWebViewMethod<T>(method: string, ...args: unknown[]): Promise<T | null> {
-  const api = await waitForPyWebViewApi()
-  const fn = api?.[method]
-  if (typeof fn !== 'function') return null
-  try {
-    return await (fn as (...values: unknown[]) => Promise<T>).apply(api, args)
-  } catch {
-    return null
-  }
-}
-
 async function invokeCurrentWindowControl(
   method: 'current_window_state' | 'minimize_current_window' | 'toggle_maximize_current_window' | 'close_current_window',
 ): Promise<DesktopWindowControlResult | null> {
@@ -300,16 +209,14 @@ async function invokeCurrentWindowControl(
         : method === 'toggle_maximize_current_window'
           ? 'desktop_toggle_maximize'
           : 'desktop_close'
-  const tauriRes = await invokeTauriCommand<DesktopWindowControlResult>(tauriCmd)
-  if (tauriRes) return tauriRes
-  return invokePyWebViewMethod<DesktopWindowControlResult>(method)
+  return invokeTauriCommand<DesktopWindowControlResult>(tauriCmd)
 }
 
 let cachedTauriDesktopToken = ''
 
 export async function initDesktopSessionToken(): Promise<string> {
   if (typeof window === 'undefined') return ''
-  const existing = String((window as any).pywebview?.token || cachedTauriDesktopToken || '').trim()
+  const existing = cachedTauriDesktopToken.trim()
   if (existing) return existing
   const token = await invokeTauriCommand<string>('get_desktop_token')
   if (typeof token === 'string' && token.trim()) {
@@ -325,7 +232,7 @@ export function resetDesktopSessionTokenCacheForTests(): void {
 
 export function desktopSessionToken(): string {
   if (typeof window === 'undefined') return ''
-  return String((window as any).pywebview?.token || cachedTauriDesktopToken || '')
+  return cachedTauriDesktopToken
 }
 
 export function getCurrentDesktopWindowState(): Promise<DesktopWindowControlResult | null> {
@@ -396,9 +303,6 @@ async function desktopFileDialog(kind: 'open' | 'folder' | 'save', payload: Desk
         : 'desktop_save_file_dialog'
   const tauriRes = await invokeTauriCommand<DesktopFileDialogResult>(tauriCmd, { payload })
   if (tauriRes) return tauriRes
-  const directMethod = kind === 'open' ? 'open_file_dialog' : kind === 'folder' ? 'open_folder_dialog' : 'save_file_dialog'
-  const direct = await invokePyWebViewMethod<DesktopFileDialogResult>(directMethod, payload)
-  if (direct) return direct
   if (!isDesktopWebView()) return null
   try {
     return kind === 'open'
@@ -426,8 +330,6 @@ export function saveDesktopFileDialog(payload: DesktopFileDialogPayload): Promis
 export async function revealDesktopPath(path: string): Promise<{ ok: boolean; path?: string; mode?: string; error?: string } | null> {
   const tauriRes = await invokeTauriCommand<{ ok: boolean; path?: string; mode?: string; error?: string }>('desktop_reveal_path', { path })
   if (tauriRes) return tauriRes
-  const direct = await invokePyWebViewMethod<{ ok: boolean; path?: string; mode?: string; error?: string }>('reveal_path', path)
-  if (direct) return direct
   if (!isDesktopWebView()) return null
   try {
     return await api.revealDesktopPath(path, desktopSessionToken())
@@ -439,8 +341,6 @@ export async function revealDesktopPath(path: string): Promise<{ ok: boolean; pa
 export async function resolveDesktopClose(action: 'close' | 'exit' | 'cancel'): Promise<{ ok: boolean; error?: string } | null> {
   const tauriRes = await invokeTauriCommand<{ ok: boolean; error?: string }>('desktop_resolve_close', { action })
   if (tauriRes) return tauriRes
-  const direct = await invokePyWebViewMethod<{ ok: boolean; error?: string }>('resolve_close_request', action)
-  if (direct) return direct
   if (!isDesktopWebView()) return null
   try {
     return await api.resolveDesktopClose(action, desktopSessionToken())

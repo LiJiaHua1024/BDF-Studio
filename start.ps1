@@ -4,9 +4,6 @@ param(
     [int]$Port = $(if ($env:BDF_STUDIO_PORT) { [int]$env:BDF_STUDIO_PORT } elseif ($env:OPENACE_PORT) { [int]$env:OPENACE_PORT } else { 8787 }),
     [switch]$OpenBrowser,
     [switch]$Web,
-    [switch]$NativeFrame,
-    [switch]$NoRestoreSubwindows,
-    [switch]$Console,
     [switch]$InstallShortcut,
     [switch]$WithAudio,
     [switch]$WithGpu,
@@ -166,66 +163,11 @@ if ($InstallShortcut) {
     if ($LASTEXITCODE -ne 0) { throw "install_desktop_shortcut.py failed" }
 }
 
-$UseWebMode = $Web -or $OpenBrowser -or ($env:BDF_STUDIO_WEB -eq "1") -or ($env:OPENACE_WEB -eq "1")
-if ($UseWebMode) {
-    $ServerArgs = @("-m", "bdf_studio.server.app", "--host", $BindHost, "--port", "$Port")
-    if ($OpenBrowser) {
-        $ServerArgs += "--open-browser"
-    }
-    & $VenvPython @ServerArgs
-    exit $LASTEXITCODE
+$HeadlessWebOnly = $Web -and (-not $OpenBrowser)
+$ServerArgs = @("-m", "bdf_studio.server.app", "--host", $BindHost, "--port", "$Port")
+if (-not $HeadlessWebOnly) {
+    $ServerArgs += "--open-browser"
 }
-
-if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import webview")) {
-    Write-Host "[BDF Studio] Installing desktop WebView shell (pywebview)..."
-    $previousPreference = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        & $VenvPython -m pip install -e ".[desktop]"
-        $pipExit = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $previousPreference
-    }
-    if ($pipExit -ne 0 -or -not (Test-PythonCommand -PythonExe $VenvPython -Code "import webview")) {
-        Write-Warning "[BDF Studio] pywebview install failed (exit $pipExit) or WebView2 is unavailable. Falling back to browser mode (--open-browser) / 桌面壳不可用，已自动回退浏览器模式。"
-        & $VenvPython -m bdf_studio.server.app --host $BindHost --port "$Port" --open-browser
-        exit $LASTEXITCODE
-    }
-}
-
-$DesktopArgs = @("-m", "bdf_studio.desktop", "--host", $BindHost, "--port", "$Port")
-if ($NativeFrame) {
-    $DesktopArgs += "--native-frame"
-}
-if ($NoRestoreSubwindows) {
-    $DesktopArgs += "--no-restore-subwindows"
-}
-if ($Console) {
-    $DesktopArgs += "--console"
-}
-
-if ($Console) {
-    & $VenvPython @DesktopArgs
-    exit $LASTEXITCODE
-}
-
-$VenvPythonW = Join-Path $Root ".venv\Scripts\pythonw.exe"
-$LogDataDir = if ($env:BDF_STUDIO_DATA_DIR) { $env:BDF_STUDIO_DATA_DIR } elseif ($env:OPENACE_DATA_DIR) { $env:OPENACE_DATA_DIR } else { Join-Path $Root "data" }
-$RuntimeLogPath = Join-Path $LogDataDir "logs\bdf-studio.log"
-if (Test-Path $VenvPythonW) {
-    Write-Host "[BDF Studio] Starting desktop silently with pythonw.exe..."
-    $process = Start-Process -FilePath $VenvPythonW -ArgumentList $DesktopArgs -WorkingDirectory $Root -PassThru
-    Start-Sleep -Milliseconds 800
-    if ($process.HasExited) {
-        throw "BDF Studio exited during startup (code $($process.ExitCode)). Inspect $RuntimeLogPath or rerun with -Console."
-    }
-    Write-Host "[BDF Studio] Desktop is running in the background. Runtime log: $RuntimeLogPath"
-    exit 0
-}
-
-Write-Warning "pythonw.exe was not found in .venv; falling back to the console Python launcher."
-if (-not ($DesktopArgs -contains "--console")) {
-    $DesktopArgs += "--console"
-}
-& $VenvPython @DesktopArgs
+Write-Host "[BDF Studio] Starting local server on http://${BindHost}:${Port} (use BDFStudio-Setup-x64.exe for the Tauri v2 desktop app)..."
+& $VenvPython @ServerArgs
 exit $LASTEXITCODE

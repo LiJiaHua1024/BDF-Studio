@@ -18,13 +18,4 @@ if [ ! -f frontend/dist/index.html ]; then
   fi
   (cd frontend && npm run build)
 fi
-if [ "${1:-}" = "--desktop" ] || [ "${BDF_STUDIO_DESKTOP:-${OPENACE_DESKTOP:-0}}" = "1" ]; then
-  if [ "${1:-}" = "--desktop" ]; then
-    shift
-  fi
-  if ! .venv/bin/python -c 'import webview' 2>/dev/null; then
-    .venv/bin/pip install -e '.[desktop]' || true
-  fi
-  exec .venv/bin/python -m bdf_studio.desktop "$@"
-fi
 exec .venv/bin/bdf-server "$@"

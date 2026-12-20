@@ -1,6 +1,6 @@
 # BDF Studio Architecture & Engineering Guide
 
-**BDF Studio** (`bdf_studio`, package `bdf-studio`, `v0.5.0`) is a local-first, open-source AI singing synthesis and multi-track music production workstation. It combines a high-frame-rate browser DAW canvas (`frontend/`), an atomic local FastAPI backend (`bdf_studio/server/`), isolated GPU/CPU neural synthesis adapters (`bdf_studio/engines/`), and a zero-console native Windows desktop shell (`src-tauri/` + Tauri v2, with pywebview and `--web` browser fallbacks).
+**BDF Studio** (`bdf_studio`, package `bdf-studio`, `v0.5.0`) is a local-first, open-source AI singing synthesis and multi-track music production workstation. It combines a high-frame-rate browser DAW canvas (`frontend/`), an atomic local FastAPI backend (`bdf_studio/server/`), isolated GPU/CPU neural synthesis adapters (`bdf_studio/engines/`), and a zero-console native Windows desktop shell (`src-tauri/` + Tauri v2) alongside browser `--web` mode.
 
 ---
 
@@ -10,7 +10,7 @@
 +-----------------------------------------------------------------------+
 |  Desktop / Browser UI (frontend/: React 19, TypeScript, HTML5 Canvas) |
 |  Transport · Arrangement · Piano Roll · Audio Warp · Mixer · Inspector|
-|  desktopBridge.ts (Tauri v2 IPC | pywebview API | Web fallback)       |
+|  desktopBridge.ts (Tauri v2 IPC | Browser Web fallback)               |
 +---------------------------+---------------------------+---------------+
                             | REST + SSE + Range Media  | CLI / MCP
                             v                           v
@@ -85,13 +85,13 @@ BDF Studio treats the following engineering rules as non-negotiable invariants e
 
 ---
 
-## 4. Desktop Shell & Frontend (`src-tauri/`, `bdf_studio/desktop.py`, `frontend/`)
+## 4. Desktop Shell & Frontend (`src-tauri/`, `frontend/`)
 
 - **Tauri v2 Native Desktop (`src-tauri/src/lib.rs`)**:
   - Launches headless Python backend (`python -m bdf_studio.server.app`) using `CREATE_NO_WINDOW` on Windows, displays an immediate `#070b12` native Splash (`src-tauri/splash/index.html`) with expandable `desktop_sidecar.log` diagnostics, registers `.ustx`/`.svp`/`.bdfproj`/`.openace` file associations, and routes native file dialogs and window controls via Tauri IPC commands.
   - Packaged on CI (`build-tauri-windows`) into `BDFStudio-Setup-x64.exe` (NSIS) using `scripts/stage_tauri_windows_runtime.py` with standalone Python 3.12, pure-CPU core dependencies, and portable FFmpeg (`librubberband` + `libass`).
-- **Pywebview & Browser `--web` Modes (`bdf_studio/desktop.py`, `frontend/src/desktopBridge.ts`)**:
-  - `desktopBridge.ts` abstracts Tauri `invoke`, `pywebview` Python bridge calls, and standard browser web mode transparently. Desktop file/dialog/export endpoints authenticate using `x-bdf-studio-desktop-token` (accepting legacy `x-openace-desktop-token`).
+- **Browser `--web` Mode (`frontend/src/desktopBridge.ts`)**:
+  - `desktopBridge.ts` abstracts Tauri v2 `invoke` IPC and standard browser web mode transparently. Desktop file/dialog/export endpoints authenticate using `x-bdf-studio-desktop-token` (accepting legacy `x-openace-desktop-token`).
   - Running `bdf-server` or `--web` exposes the full React DAW over HTTP/SSE for Linux/macOS or remote GPU workstations without desktop dependencies (non-loopback `--host 0.0.0.0` bindings automatically require a bearer/session API token generated at startup or supplied via `--api-token` / `BDF_STUDIO_API_TOKEN`).
 - **Design System (`frontend/src/styles/`)**:
   - Built on custom `Daw*` UI controls (`frontend/src/components/daw/`), midnight-navy to ice-cyan token variables (`--bdf-*` in `tokens.css`), canvas-accelerated piano roll/arrangement/waveform rendering, and complete English/Simplified Chinese (`frontend/src/i18n/zhCN/`) localization.
@@ -104,7 +104,6 @@ BDF Studio treats the following engineering rules as non-negotiable invariants e
 
 | Command | Target | Purpose |
 |---|---|---|
-| `bdf-desktop` | `bdf_studio.desktop:main` | Desktop launcher with splash, multi-window management, and `--web` fallback |
 | `bdf-server` | `bdf_studio.server.app:run` | Headless HTTP + SSE workstation server (`http://127.0.0.1:8787`) |
 | `bdf-tool` | `bdf_studio.cli:main` | Atomic CLI for project creation, editing, rendering, interop, and diagnostics |
 | `bdf-mcp` | `bdf_studio.mcp_server:main` | MCP server (`stdio` / `streamable-http`) exposing validated DAW operations |

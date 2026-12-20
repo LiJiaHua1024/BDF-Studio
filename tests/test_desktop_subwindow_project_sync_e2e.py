@@ -23,13 +23,14 @@ def _free_port() -> int:
 
 
 def _wait_health(base: str) -> None:
-    deadline = time.time() + 12
-    while time.time() < deadline:
-        try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
-                return
-        except Exception:
-            time.sleep(0.1)
+    deadline = time.time() + 30
+    with httpx.Client(trust_env=False, timeout=3.0) as client:
+        while time.time() < deadline:
+            try:
+                if client.get(f"{base}/api/health").status_code == 200:
+                    return
+            except Exception:
+                time.sleep(0.1)
     raise RuntimeError("server did not start")
 
 
@@ -124,66 +125,51 @@ def test_restored_mixer_prefers_current_project_over_stale_url_project(tmp_path)
 
 
 FAKE_DESKTOP_SERVER = r"""
-from types import SimpleNamespace
 import sys
 
 from bdf_studio.core.desktop_state import DesktopStateStore
-from bdf_studio.desktop import DesktopWindowManager
 from bdf_studio.server import app as server_app
 
 
-class EventSlot:
-    def __init__(self):
-        self.handlers = []
+class FakeDesktopManager:
+    def __init__(self, state_store: DesktopStateStore):
+        self._state = state_store
+        self._open_kinds: set[str] = set()
 
-    def __iadd__(self, handler):
-        self.handlers.append(handler)
-        return self
+    def capabilities(self):
+        return {
+            "desktop_mode": True,
+            "backend": "tauri",
+            "supports_subwindows": True,
+            "frameless": True,
+            "window_chrome": "frameless",
+            "open_windows": sorted(self._open_kinds),
+            "available_kinds": ["mixer", "video", "setup", "jobs"],
+        }
 
+    def open_window(self, kind: str, project_id: str | None = None):
+        self._open_kinds.add(kind)
+        self._state.record_subwindow_open(kind, open=True, project_id=project_id)
+        self._state.flush()
+        return {"ok": True, "kind": kind, "project_id": project_id}
 
-class FakeWindow:
-    def __init__(self, **kwargs):
-        self.kwargs = kwargs
-        self.url = kwargs.get("url", "")
-        self.x = kwargs.get("x")
-        self.y = kwargs.get("y")
-        self.width = kwargs.get("width")
-        self.height = kwargs.get("height")
-        self.maximized = bool(kwargs.get("maximized", False))
-        self.minimized = False
-        self.native = None
-        self.events = SimpleNamespace(
-            closing=EventSlot(),
-            closed=EventSlot(),
-            shown=EventSlot(),
-            moved=EventSlot(),
-            resized=EventSlot(),
-            maximized=EventSlot(),
-            restored=EventSlot(),
-            minimized=EventSlot(),
-        )
-        self.loaded_urls = []
+    def close_window(self, kind: str):
+        self._open_kinds.discard(kind)
+        self._state.record_subwindow_open(kind, open=False)
+        self._state.flush()
+        return {"ok": True, "kind": kind}
 
-    def load_url(self, url):
-        self.url = url
-        self.loaded_urls.append(url)
+    def record_window_project(self, kind: str, project_id: str | None):
+        self._state.record_subwindow_open(kind, open=kind in self._open_kinds, project_id=project_id)
+        self._state.flush()
+        return {"ok": True, "kind": kind, "project_id": project_id}
 
-    def destroy(self):
-        pass
-
-
-class FakeWebView:
-    def create_window(self, **kwargs):
-        return FakeWindow(**kwargs)
+    def set_title(self, title: str):
+        return {"ok": True, "title": title}
 
 
 base_url, state_path, project_id, port = sys.argv[1:5]
-manager = DesktopWindowManager(
-    base_url,
-    server_app.event_bus,
-    webview_module=FakeWebView(),
-    state_store=DesktopStateStore(state_path, debounce_seconds=0),
-)
+manager = FakeDesktopManager(DesktopStateStore(state_path, debounce_seconds=0))
 manager.open_window("mixer", project_id=project_id)
 server_app.set_desktop_window_manager(manager)
 server_app.run(["--host", "127.0.0.1", "--port", port])
@@ -370,75 +356,56 @@ def test_latest_project_switch_wins_over_slower_stale_subwindow_load(tmp_path):
 
 
 ORDERED_REPORT_SERVER = r"""
-from types import SimpleNamespace
 import sys
 import time
 
 from bdf_studio.core.desktop_state import DesktopStateStore
-from bdf_studio.desktop import DesktopWindowManager
 from bdf_studio.server import app as server_app
 
 
-class EventSlot:
-    def __init__(self):
-        self.handlers = []
-
-    def __iadd__(self, handler):
-        self.handlers.append(handler)
-        return self
-
-
-class FakeWindow:
-    def __init__(self, **kwargs):
-        self.kwargs = kwargs
-        self.url = kwargs.get("url", "")
-        self.x = kwargs.get("x")
-        self.y = kwargs.get("y")
-        self.width = kwargs.get("width")
-        self.height = kwargs.get("height")
-        self.maximized = bool(kwargs.get("maximized", False))
-        self.minimized = False
-        self.native = None
-        self.events = SimpleNamespace(
-            closing=EventSlot(),
-            closed=EventSlot(),
-            shown=EventSlot(),
-            moved=EventSlot(),
-            resized=EventSlot(),
-            maximized=EventSlot(),
-            restored=EventSlot(),
-            minimized=EventSlot(),
-        )
-
-    def load_url(self, url):
-        self.url = url
-
-    def destroy(self):
-        pass
-
-
-class FakeWebView:
-    def create_window(self, **kwargs):
-        return FakeWindow(**kwargs)
-
-
-class DelayedProjectSyncManager(DesktopWindowManager):
-    def __init__(self, *args, slow_project_id="", **kwargs):
-        super().__init__(*args, **kwargs)
+class DelayedProjectSyncManager:
+    def __init__(self, state_store: DesktopStateStore, slow_project_id: str = ""):
+        self._state = state_store
+        self._open_kinds: set[str] = set()
         self.slow_project_id = slow_project_id
 
-    def record_window_project(self, kind, project_id):
+    def capabilities(self):
+        return {
+            "desktop_mode": True,
+            "backend": "tauri",
+            "supports_subwindows": True,
+            "frameless": True,
+            "window_chrome": "frameless",
+            "open_windows": sorted(self._open_kinds),
+            "available_kinds": ["mixer", "video", "setup", "jobs"],
+        }
+
+    def open_window(self, kind: str, project_id: str | None = None):
+        self._open_kinds.add(kind)
+        self._state.record_subwindow_open(kind, open=True, project_id=project_id)
+        self._state.flush()
+        return {"ok": True, "kind": kind, "project_id": project_id}
+
+    def close_window(self, kind: str):
+        self._open_kinds.discard(kind)
+        self._state.record_subwindow_open(kind, open=False)
+        self._state.flush()
+        return {"ok": True, "kind": kind}
+
+    def record_window_project(self, kind: str, project_id: str | None):
         if project_id == self.slow_project_id:
             time.sleep(0.8)
-        return super().record_window_project(kind, project_id)
+        self._state.record_subwindow_open(kind, open=kind in self._open_kinds, project_id=project_id)
+        self._state.flush()
+        return {"ok": True, "kind": kind, "project_id": project_id}
+
+    def set_title(self, title: str):
+        return {"ok": True, "title": title}
 
 
 base_url, state_path, project_id, port, slow_project_id = sys.argv[1:6]
 manager = DelayedProjectSyncManager(
-    base_url,
-    server_app.event_bus,
-    webview_module=FakeWebView(),
-    state_store=DesktopStateStore(state_path, debounce_seconds=0),
+    DesktopStateStore(state_path, debounce_seconds=0),
     slow_project_id=slow_project_id,
 )
 manager.open_window("mixer", project_id=project_id)

@@ -96,9 +96,9 @@ python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 cd frontend && npm ci && npm run build && cd ..
 
-# 2. 启动桌面壳，或以无头 Web 服务挂载远程 GPU 工作站
-.venv/bin/bdf-desktop            # 本地桌面端
-.venv/bin/bdf-server --host 0.0.0.0 --port 8787   # 浏览器 / 远程 GPU --web 模式
+# 2. 启动本地浏览器模式，或以无头 Web 服务挂载远程 GPU 工作站
+.venv/bin/bdf-server --open-browser              # 本地浏览器模式
+.venv/bin/bdf-server --host 0.0.0.0 --port 8787  # 远程 GPU --web 模式（自动生成 API Token）
 ```
 
 **可选安装 CUDA GPU 引擎栈与自动化 CLI / MCP：**

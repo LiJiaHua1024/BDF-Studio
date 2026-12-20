@@ -128,7 +128,7 @@ def test_shortcut_plan_prefers_pythonw_and_dry_run(tmp_path: Path):
     assert result["dry_run"] is True
     assert result["uses_pythonw"] is True
     assert result["target"] == str(pythonw)
-    assert result["arguments"] == "-m bdf_studio.desktop --host 127.0.0.1 --port 8899"
+    assert result["arguments"] == "-m bdf_studio.server.app --host 127.0.0.1 --port 8899 --open-browser"
     assert result["icon_exists"] is True
     assert {item["location"] for item in result["shortcuts"]} == {"desktop", "start_menu"}
     assert all(item["created"] is False for item in result["shortcuts"])
@@ -147,7 +147,7 @@ def test_shortcut_powershell_encoded_contract(tmp_path: Path):
     assert "$shortcut.IconLocation" in script
     assert "GetFolderPath('Desktop')" in script
     assert "GetFolderPath('Programs')" in script
-    assert "-m bdf_studio.desktop --host 127.0.0.1 --port 8787" in script
+    assert "-m bdf_studio.server.app --host 127.0.0.1 --port 8787 --open-browser" in script
     encoded = encode_powershell_command(script)
     assert base64.b64decode(encoded).decode("utf-16le") == script
 

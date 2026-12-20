@@ -96,9 +96,9 @@ python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 cd frontend && npm ci && npm run build && cd ..
 
-# 2. Launch native desktop shell (or headless web server for remote GPUs)
-.venv/bin/bdf-desktop            # Local desktop shell
-.venv/bin/bdf-server --host 0.0.0.0 --port 8787   # Browser / remote GPU --web mode (auto-generates API token)
+# 2. Launch local server in browser mode (or headless web server for remote GPUs)
+.venv/bin/bdf-server --open-browser              # Local browser mode
+.venv/bin/bdf-server --host 0.0.0.0 --port 8787  # Remote GPU --web mode (auto-generates API token)
 ```
 
 **Optional GPU / Audio stack & automation CLIs:**

@@ -102,7 +102,7 @@ def load_desktop_state(path: str | Path) -> dict[str, Any]:
 
 
 def normalize_screens(screens: Iterable[Any] | None) -> list[dict[str, int]]:
-    """Convert pywebview Screen objects or plain mappings into logical rectangles."""
+    """Convert desktop Screen objects or plain mappings into logical rectangles."""
     rectangles: list[dict[str, int]] = []
     for screen in screens or []:
         if isinstance(screen, dict):
