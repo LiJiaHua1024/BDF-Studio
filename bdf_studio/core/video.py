@@ -58,6 +58,8 @@ def validate_video_track(project: Project) -> None:
         return
     if not clip.path:
         raise ValueError("video clip path must not be empty")
+    if clip.offset_ticks < 0:
+        raise ValueError("video offset_ticks must be non-negative")
     if clip.fade_in_ticks < 0 or clip.fade_out_ticks < 0 or clip.fade_in_ticks + clip.fade_out_ticks > clip.duration_ticks:
         raise ValueError("video fades must fit inside the clip duration")
     if not 0.25 <= float(clip.scale) <= 4.0:

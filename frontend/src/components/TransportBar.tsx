@@ -434,8 +434,9 @@ export default function TransportBar(props: Props) {
   }
 
   const allFolders = Array.from(new Set(props.projects.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
-  async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string, inputChannel = 0, punch?: { offsetSeconds: number; durationSeconds: number }, targetProjectId?: string) {
+  async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string, inputChannel = 0, punch?: { offsetSeconds: number; durationSeconds: number }, targetProjectId?: string, sessionSeq?: number) {
     const projectId = targetProjectId || propsRef.current.project.id
+    const isCurrentSession = () => sessionSeq === undefined || recordingSessionSeqRef.current === sessionSeq
     setRecordBusy(true)
     setRecordError('')
     try {
@@ -463,15 +464,19 @@ export default function TransportBar(props: Props) {
         const wav = encodeWav(output)
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const file = new File([wav], `recording-${stamp}.wav`, { type: 'audio/wav' })
-        if (propsRef.current.project.id !== projectId) return
+        if (!isCurrentSession() || propsRef.current.project.id !== projectId) return
         await withTimeout(importAudioClip(projectId, file, startTicks, targetTrackId), 30000, t('Recording import'))
       } finally {
         void decoder.close().catch(() => {})
       }
     } catch (error: any) {
-      setRecordError(error?.message || String(error))
+      if (isCurrentSession() && propsRef.current.project.id === projectId) {
+        setRecordError(error?.message || String(error))
+      }
     } finally {
-      setRecordBusy(false)
+      if (isCurrentSession() && propsRef.current.project.id === projectId) {
+        setRecordBusy(false)
+      }
     }
   }
 
@@ -607,7 +612,7 @@ export default function TransportBar(props: Props) {
           if (isCurrent) setRecordBusy(false)
           return
         }
-        void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), captureStartTicks, targetTrackId, requestedChannel, capturePunch, captureProjectId)
+        void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), captureStartTicks, targetTrackId, requestedChannel, capturePunch, captureProjectId, sessionSeq)
       }
       recorderRef.current = recorder
       const beginCapture = () => {
@@ -683,7 +688,7 @@ export default function TransportBar(props: Props) {
         }
         const completed = await countIn.promise
         countInCancelRef.current = null
-        if (!completed || discarded || recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) {
+        if (!completed || discarded || recordingSessionSeqRef.current !== sessionSeq || recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) {
           stream.getTracks().forEach(track => track.stop())
           if (recordStreamRef.current === stream) recordStreamRef.current = null
           if (recorderRef.current === recorder) recorderRef.current = null
@@ -692,6 +697,7 @@ export default function TransportBar(props: Props) {
       }
       beginCapture()
     } catch (error: any) {
+      if (recordingSessionSeqRef.current !== sessionSeq) return
       recordStreamRef.current?.getTracks().forEach(track => track.stop())
       recordStreamRef.current = null
       recorderRef.current = null

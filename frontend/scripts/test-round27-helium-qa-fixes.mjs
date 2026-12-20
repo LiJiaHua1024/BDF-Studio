@@ -91,7 +91,7 @@ test('W27-D3-01..04: ArrangementView ripple delete, async project guards, sticky
 
   const video = read('components/VideoLane.tsx')
   assert.match(video, /useEffect\(\(\) => \{\s*setActionError\(''\)\s*setBusy\(false\)[\s\S]{0,200}\}, \[props\.project\.id\]\)/)
-  assert.match(video, /if \(projectRef\.current\.id === targetProjectId\) setBusy\(false\)/)
+  assert.match(video, /if \(projectRef\.current\.id === targetProjectId && projectEpochRef\.current === epoch\) setBusy\(false\)/)
 })
 
 test('W27-D4-01..06: shared eventStream singleton, TransportBar latency ref, FlashScore reset, DawSelect, ContextMenu, DraftNumberInput', () => {

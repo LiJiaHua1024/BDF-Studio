@@ -43,6 +43,8 @@ export default function VideoLane(props: Props) {
   const ppq = props.project.ppq
   const projectRef = useRef(props.project)
   projectRef.current = props.project
+  const projectEpochRef = useRef(0)
+  const prevProjectIdRef = useRef(props.project.id)
   const scrollTicksRef = useRef(props.timeline.scrollTicks)
   const prevPropScrollRef = useRef(props.timeline.scrollTicks)
   if (prevPropScrollRef.current !== props.timeline.scrollTicks) {
@@ -256,6 +258,13 @@ export default function VideoLane(props: Props) {
   }
 
   useEffect(() => {
+    if (prevProjectIdRef.current !== props.project.id) {
+      prevProjectIdRef.current = props.project.id
+      projectEpochRef.current += 1
+    }
+  }, [props.project.id])
+
+  useEffect(() => {
     setActionError('')
     setBusy(false)
     dragRef.current = null
@@ -269,38 +278,45 @@ export default function VideoLane(props: Props) {
 
   async function importVideo(file: File | DesktopLocalFile, startTicks = props.playheadTicks) {
     const targetProjectId = props.project.id
+    const epoch = projectEpochRef.current
     setBusy(true); setActionError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) return
       if (projectRef.current.id !== targetProjectId) return
+      if (projectEpochRef.current !== epoch) return
       const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
       const result = isDesktopLocalImport(file)
         ? await api.importDesktopVideo({ project_id: targetProjectId, path: file.path, start_ticks: startTicks }, desktopSessionToken())
         : await api.importVideoTrack(targetProjectId, file, startTicks)
       if (projectRef.current.id !== targetProjectId) return
+      if (projectEpochRef.current !== epoch) return
       if (props.onProjectAdopted(result.project, undoBase) !== false) props.onOpenMonitor()
-    } catch (error: any) { if (projectRef.current.id === targetProjectId) setActionError(readableError(error)) }
-    finally { if (projectRef.current.id === targetProjectId) setBusy(false) }
+    } catch (error: any) { if (projectRef.current.id === targetProjectId && projectEpochRef.current === epoch) setActionError(readableError(error)) }
+    finally { if (projectRef.current.id === targetProjectId && projectEpochRef.current === epoch) setBusy(false) }
   }
 
   async function replaceVideo(file: File | DesktopLocalFile) {
     const targetProjectId = props.project.id
+    const epoch = projectEpochRef.current
     setBusy(true); setActionError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) return
       if (projectRef.current.id !== targetProjectId) return
+      if (projectEpochRef.current !== epoch) return
       const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
       const result = isDesktopLocalImport(file)
         ? await api.importDesktopVideo({ project_id: targetProjectId, path: file.path, replace: true }, desktopSessionToken())
         : await api.replaceVideoTrack(targetProjectId, file)
       if (projectRef.current.id !== targetProjectId) return
+      if (projectEpochRef.current !== epoch) return
       props.onProjectAdopted(result.project, undoBase)
-    } catch (error: any) { if (projectRef.current.id === targetProjectId) setActionError(readableError(error)) }
-    finally { if (projectRef.current.id === targetProjectId) setBusy(false) }
+    } catch (error: any) { if (projectRef.current.id === targetProjectId && projectEpochRef.current === epoch) setActionError(readableError(error)) }
+    finally { if (projectRef.current.id === targetProjectId && projectEpochRef.current === epoch) setBusy(false) }
   }
 
   async function chooseVideoFile(replace: boolean) {
     const targetProjectId = props.project.id
+    const epoch = projectEpochRef.current
     const input = replace ? replaceInput.current : importInput.current
     if (!isDesktopWebView()) {
       input?.click()
@@ -311,6 +327,7 @@ export default function VideoLane(props: Props) {
       allow_multiple: false,
     })
     if (projectRef.current.id !== targetProjectId) return
+    if (projectEpochRef.current !== epoch) return
     const selected = dialog?.ok && !dialog.canceled ? dialog.path : ''
     if (!selected) {
       if (!dialog) input?.click()
@@ -327,31 +344,37 @@ export default function VideoLane(props: Props) {
 
   async function detachAudio() {
     const targetProjectId = props.project.id
+    const epoch = projectEpochRef.current
     setBusy(true); setActionError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) return
       if (projectRef.current.id !== targetProjectId) return
+      if (projectEpochRef.current !== epoch) return
       const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
       const result = await api.detachVideoAudio(targetProjectId)
       if (projectRef.current.id !== targetProjectId) return
+      if (projectEpochRef.current !== epoch) return
       props.onProjectAdopted(result.project, undoBase)
-    } catch (error: any) { if (projectRef.current.id === targetProjectId) setActionError(readableError(error)) }
-    finally { if (projectRef.current.id === targetProjectId) setBusy(false) }
+    } catch (error: any) { if (projectRef.current.id === targetProjectId && projectEpochRef.current === epoch) setActionError(readableError(error)) }
+    finally { if (projectRef.current.id === targetProjectId && projectEpochRef.current === epoch) setBusy(false) }
   }
 
 
   async function reattachAudio() {
     const targetProjectId = props.project.id
+    const epoch = projectEpochRef.current
     setBusy(true); setActionError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) return
       if (projectRef.current.id !== targetProjectId) return
+      if (projectEpochRef.current !== epoch) return
       const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
       const result = await api.reattachVideoAudio(targetProjectId)
       if (projectRef.current.id !== targetProjectId) return
+      if (projectEpochRef.current !== epoch) return
       props.onProjectAdopted(result.project, undoBase)
-    } catch (error: any) { if (projectRef.current.id === targetProjectId) setActionError(readableError(error)) }
-    finally { if (projectRef.current.id === targetProjectId) setBusy(false) }
+    } catch (error: any) { if (projectRef.current.id === targetProjectId && projectEpochRef.current === epoch) setActionError(readableError(error)) }
+    finally { if (projectRef.current.id === targetProjectId && projectEpochRef.current === epoch) setBusy(false) }
   }
 
   function patchClip(patch: Record<string, number | string>) {
@@ -454,7 +477,7 @@ export default function VideoLane(props: Props) {
           >
             <div className="video-picture-popover">
               <div className="video-picture-popover-title"><span>{t('Picture transform')}</span><em>{t('non-destructive')}</em></div>
-              <VideoPictureControls project={props.project} clip={clip} onPatch={patchClip} />
+              <VideoPictureControls key={clip.id} project={props.project} clip={clip} onPatch={patchClip} />
             </div>
           </DawDisclosure>
         )}

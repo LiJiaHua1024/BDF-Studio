@@ -1090,9 +1090,9 @@ def main() -> int:
     parser.add_argument("--skip-memory-audit", action="store_true")
     parser.add_argument("--keep-work", action="store_true")
     args = parser.parse_args()
-    os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
-    if (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE")) == "1":
+    if (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE") or "").strip() == "1":
         raise RuntimeError("fixture mode is forbidden for real GPU acceptance")
+    os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
     WORK_OUT.mkdir(parents=True, exist_ok=True)
     DOCS_OUT.mkdir(parents=True, exist_ok=True)
     torch_module = None

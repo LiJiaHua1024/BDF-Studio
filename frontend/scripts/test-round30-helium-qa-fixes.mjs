@@ -28,7 +28,7 @@ test('W30-D3-01..07: AddLayerPanel project/seq guards, ArrangementView focus/MID
   assert.match(arr, /const bounceSeqRef = useRef\(0\)/)
   assert.match(arr, /midiImportTargetRef = useRef<\{ projectId: string; trackId: string; ticks: number \} \| null>\(null\)/)
   assert.match(arr, /if \(!file \|\| !target \|\| target\.projectId !== projectIdRef\.current\) return/)
-  assert.match(arr, /project\.chord_track = updated\.chord_track\s*\n\s*project\.video_track = updated\.video_track\s*\n\s*project\.signature_map = updated\.signature_map/)
+  assert.match(arr, /project\.chord_track = updated\.chord_track\s*\n\s*project\.video_track = updated\.video_track\s*\n\s*project\.time_signature = updated\.time_signature\s*\n\s*project\.signature_map = updated\.signature_map/)
   assert.match(arr, /phonemes: \[\],\s*\n\s*pitch_curve: Array\.isArray\(note\.pitch_curve\)/)
   assert.match(arr, /if \(projectIdRef\.current !== targetProjectId \|\| bounceSeqRef\.current !== seq\) return/)
 
@@ -43,8 +43,8 @@ test('W30-D3-01..07: AddLayerPanel project/seq guards, ArrangementView focus/MID
 
 test('W30-D4-01..05: RenderPanel busy reset & live addClipLyric, HandoffPanel busy reset/seq, FlashScore per-action seqs, TransportBar recordingSessionSeqRef', () => {
   const render = read('components/RenderPanel.tsx')
-  assert.match(render, /desktopExportSeqRef\.current \+= 1\s*\n\s*setDesktopExportBusy\(''\)\s*\n\s*setDesktopExportResult\(null\)/)
-  assert.match(render, /if \(activeProjectIdRef\.current !== targetProjectId \|\| activeTrackIdRef\.current !== targetTrackId\) return/)
+  assert.match(render, /desktopExportSeqRef\.current \+= 1\s*\n\s*actionSeqRef\.current \+= 1\s*\n\s*dsSeqRef\.current \+= 1\s*\n\s*setBusy\(null\)\s*\n\s*setDsBusy\(null\)\s*\n\s*setPolishNotice\(''\)\s*\n\s*setDsNotice\(''\)\s*\n\s*setDesktopExportBusy\(''\)\s*\n\s*setDesktopExportResult\(null\)/)
+  assert.match(render, /if \(!mountedRef\.current \|\| activeProjectIdRef\.current !== targetProjectId \|\| activeTrackIdRef\.current !== targetTrackId\) return/)
   assert.match(render, /const liveTrack = activeProjectRef\.current\.tracks\.find\(item => item\.id === targetTrackId\)/)
 
   const handoff = read('components/HandoffPanel.tsx')

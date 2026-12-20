@@ -438,6 +438,7 @@ export default function SubWindowApp(props: Props) {
         saveTimerRef.current = null
       }
       saveVersionRef.current += 1
+      loudnessResetPendingRef.current = false
       markCleanServerSnapshot(loaded)
       setProjectRef(loaded)
       reportDesktopProject(loaded.id)
@@ -495,6 +496,7 @@ export default function SubWindowApp(props: Props) {
           const targetProjectId = message.projectId
           syncedMixerLevelsRef.current = null
           syncedLoudnessRef.current = null
+          loudnessResetPendingRef.current = false
           void (async () => {
             if (saveTimerRef.current || hasLocalDirtyChanges() || inFlightSaveRef.current) {
               await flushPendingSaveRef.current().catch(() => false)

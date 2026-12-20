@@ -5175,6 +5175,10 @@ def update_note_phoneme_timings_endpoint(
 
 async def _create_and_enqueue_job(project_id: str, mode: RenderMode, *args, **kwargs) -> dict[str, Any]:
     """Run synchronous job creation & disk persistence off the FastAPI event loop."""
+    try:
+        project_id = safe_project_id(project_id)
+    except ValueError as exc:
+        raise HTTPException(400, "Invalid project id") from exc
     async with async_project_mutation_lock(store, project_id):
         await asyncio.to_thread(get_project, project_id)
         try:

@@ -369,6 +369,7 @@ export default function GeneralMidiEditor(props: Props) {
   const laneKey = laneKind(activeControlKey)
   const otherController = laneKey === 'other' ? Math.max(0, Math.min(127, Number(activeControlKey.slice(2)) || 0)) : 64
   const [otherCcInput, setOtherCcInput] = useState(() => String(otherController))
+  const otherCcInputRef = useRef<HTMLInputElement | null>(null)
   useEffect(() => {
     if (laneKey === 'other') setOtherCcInput(String(otherController))
   }, [laneKey, otherController, activeControlLaneId])
@@ -1472,6 +1473,9 @@ export default function GeneralMidiEditor(props: Props) {
         }
         const key = lane.key
         const tick = Math.max(0, Math.min(clip.duration_ticks, Math.round(localTickForX(pos.x))))
+        if (otherCcInputRef.current && document.activeElement === otherCcInputRef.current) {
+          otherCcInputRef.current.blur()
+        }
         setActiveControlLaneId(lane.id)
         canvasRef.current?.setPointerCapture(event.pointerId)
         props.beginTransaction()
@@ -1480,6 +1484,9 @@ export default function GeneralMidiEditor(props: Props) {
       }
       if (event.button !== 0) return
       canvasRef.current?.setPointerCapture(event.pointerId)
+      if (otherCcInputRef.current && document.activeElement === otherCcInputRef.current) {
+        otherCcInputRef.current.blur()
+      }
       setActiveControlLaneId(lane.id)
       if (lane.key === 'velocity') {
         const note = hitVelocityNote(pos.x)
@@ -2208,7 +2215,7 @@ export default function GeneralMidiEditor(props: Props) {
             { value: 'other', label: t('Other CC') },
           ]}
         />
-        {laneKey === 'other' && <input aria-label={t('Other MIDI CC')} type="text" inputMode="numeric" value={otherCcInput} onChange={event => {
+        {laneKey === 'other' && <input key={`other-cc-${activeLane?.id || 'default'}`} ref={otherCcInputRef} aria-label={t('Other MIDI CC')} type="text" inputMode="numeric" value={otherCcInput} onChange={event => {
           const raw = event.target.value
           setOtherCcInput(raw)
           const trimmed = raw.trim()

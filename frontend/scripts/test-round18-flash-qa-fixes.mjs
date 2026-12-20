@@ -95,7 +95,7 @@ test('ArrangementView guards frozen tracks across paste, vocal split/color, MIDI
   assert.match(arr, /async function splitVocalClipAtCursor[\s\S]{0,240}if \(item\.track\.frozen\) \{\s*setClipToolError\(frozenTrackMessage\(item\.track\)\)\s*setMenu\(null\)\s*return\s*\}/)
 
   // W18-D3-03 + sibling drop hardening: openMidiClipImport, runMidiClipImport, context menu button, handleExternalFileDrop, onMediaDrop check frozen before dialogs/flush
-  assert.match(arr, /async function runMidiClipImport[\s\S]{0,220}if \(targetTrack\?\.frozen\) \{\s*setClipToolError\(frozenTrackMessage\(targetTrack\)\)\s*return\s*\}/)
+  assert.match(arr, /async function runMidiClipImport[\s\S]{0,280}if \(targetTrack\?\.frozen\) \{\s*setClipToolError\(frozenTrackMessage\(targetTrack\)\)\s*return\s*\}/)
   assert.match(arr, /async function openMidiClipImport[\s\S]{0,260}if \(targetTrack\?\.frozen\) \{\s*setClipToolError\(frozenTrackMessage\(targetTrack\)\)\s*setMenu\(null\)\s*return\s*\}/)
   assert.match(arr, /disabled=\{clipProcessing === 'midi-import' \|\| Boolean\(menuTrack\?\.frozen\)\}/)
   assert.match(arr, /async function handleExternalFileDrop[\s\S]{0,1400}if \(!mixedFiles && files\.length === 1 && pos\.track\?\.frozen\) \{\s*setClipToolError\(frozenTrackMessage\(pos\.track\)\)\s*return true\s*\}/)

@@ -54,7 +54,7 @@ test('W25-D3: distinct undo coalescing keys, VideoLane scroll filter, MixerPanel
   assert.match(mixer, /vendor === 'all' && tab !== 'chains' \? 'active' : ''/)
   assert.match(mixer, /tab === 'chains' \? 'active' : ''/)
   assert.match(mixer, /\}, \[props\.ownerKind, props\.ownerId\]\)/)
-  assert.match(mixer, /if \(projectIdRef\.current !== targetProjectId\) return/)
+  assert.match(mixer, /if \(projectIdRef\.current !== targetProjectId \|\| projectEpochRef\.current !== epoch\) return/)
   assert.match(mixer, /window\.innerWidth - 176/)
 
   const arr = read('components/ArrangementView.tsx')

@@ -275,8 +275,16 @@ function RenderPanel(props: Props) {
   const activeTrackIdRef = useRef(props.track?.id)
   activeTrackIdRef.current = props.track?.id
   const desktopExportSeqRef = useRef(0)
+  const actionSeqRef = useRef(0)
+  const dsSeqRef = useRef(0)
   useEffect(() => {
     desktopExportSeqRef.current += 1
+    actionSeqRef.current += 1
+    dsSeqRef.current += 1
+    setBusy(null)
+    setDsBusy(null)
+    setPolishNotice('')
+    setDsNotice('')
     setDesktopExportBusy('')
     setDesktopExportResult(null)
   }, [props.project.id])
@@ -459,13 +467,15 @@ function RenderPanel(props: Props) {
     const targetProject = props.project
     const targetProjectId = targetProject.id
     const targetTrackId = props.track.id
+    const seq = ++actionSeqRef.current
     setBusy('polish')
     setPolishNotice('')
     setError('')
     try {
       await flushOrSaveProject(targetProject, t('Please save the project before applying effects.'))
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
       const result = await api.applyFxChain(targetProjectId, 'bdf_vocal_polish', targetTrackId)
-      if (!mountedRef.current) return
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
       const returnedTrack = result?.project?.tracks?.find(item => item.id === targetTrackId)
       const returnedEffects = returnedTrack?.effects ?? (Array.isArray(result?.effects) ? result.effects : null)
       if (returnedEffects) {
@@ -484,9 +494,9 @@ function RenderPanel(props: Props) {
       }
       setPolishNotice(t('Applied BDF Studio Vocal Polish FX chain'))
     } catch (e: any) {
-      if (mountedRef.current) setError(readableError(e))
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setError(readableError(e))
     } finally {
-      if (mountedRef.current) setBusy(null)
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setBusy(null)
     }
   }
 
@@ -498,14 +508,19 @@ function RenderPanel(props: Props) {
   }
 
   async function run(name: string, fn: () => Promise<RenderJob>) {
+    const targetProjectId = props.project.id
+    const seq = ++actionSeqRef.current
     setBusy(name); setError('')
     try {
       await flushOrSaveProject(props.project, t('Please save the project before rendering.'))
-      props.onJobCreated(await fn())
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
+      const created = await fn()
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
+      props.onJobCreated(created)
     } catch (e: any) {
-      setError(readableError(e))
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setError(readableError(e))
     } finally {
-      setBusy(null)
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setBusy(null)
     }
   }
 
@@ -581,23 +596,28 @@ function RenderPanel(props: Props) {
 
   async function predictDiffSingerAiPitch() {
     if (!props.track) return
+    const targetProjectId = props.project.id
+    const targetTrackId = props.track.id
+    const seq = ++dsSeqRef.current
     setError('')
     setDsNotice('')
     setDsBusy('predict')
     try {
       await flushOrSaveProject(props.project, t('Please save the project before predicting pitch.'))
-      const payload = await api.predictDiffSingerPitch(props.project.id, props.track.id, {
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || dsSeqRef.current !== seq) return
+      const payload = await api.predictDiffSingerPitch(targetProjectId, targetTrackId, {
         voicebank_id: props.track.diffsinger_voicebank_id || '',
         steps: Math.max(1, Math.min(50, Math.round(props.track.diffsinger_steps ?? 12))),
       })
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || dsSeqRef.current !== seq) return
       window.dispatchEvent(new CustomEvent('bdf-studio:predicted-f0-updated', {
-        detail: { projectId: props.project.id, trackId: props.track.id, payload },
+        detail: { projectId: targetProjectId, trackId: targetTrackId, payload },
       }))
       setDsNotice(t('AI pitch predicted ({count} frames)', { count: payload.times.length }))
     } catch (e: any) {
-      setError(readableError(e))
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && dsSeqRef.current === seq) setError(readableError(e))
     } finally {
-      setDsBusy(null)
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && dsSeqRef.current === seq) setDsBusy(null)
     }
   }
 
@@ -606,26 +626,29 @@ function RenderPanel(props: Props) {
     const targetProject = props.project
     const targetProjectId = targetProject.id
     const targetTrackId = props.track.id
+    const seq = ++dsSeqRef.current
     setError('')
     setDsNotice('')
     setDsBusy('bake')
     try {
       await flushOrSaveProject(targetProject, t('Please save the project before baking pitch.'))
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || dsSeqRef.current !== seq) return
       const result = await api.bakeDiffSingerPitch(targetProjectId, targetTrackId, {
         voicebank_id: props.track.diffsinger_voicebank_id || '',
         steps: Math.max(1, Math.min(50, Math.round(props.track.diffsinger_steps ?? 12))),
         recalculate: false,
       })
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || dsSeqRef.current !== seq) return
       props.updateProject(project => {
         if (project.id !== targetProjectId) return
         const index = project.tracks.findIndex(item => item.id === result.track.id)
         if (index >= 0) project.tracks[index] = result.track
       }, false)
-      if (mountedRef.current) setDsNotice(t('Baked {count} editable AI pitch points', { count: result.baked_points }))
+      setDsNotice(t('Baked {count} editable AI pitch points', { count: result.baked_points }))
     } catch (e: any) {
-      if (mountedRef.current) setError(readableError(e))
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && dsSeqRef.current === seq) setError(readableError(e))
     } finally {
-      if (mountedRef.current) setDsBusy(null)
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && dsSeqRef.current === seq) setDsBusy(null)
     }
   }
 
@@ -1397,7 +1420,18 @@ function RenderPanel(props: Props) {
 
   function readableError(error: unknown): string {
     const raw = error instanceof Error ? error.message : String(error)
-    return raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
+    const jsonStart = raw.indexOf('{')
+    if (jsonStart >= 0) {
+      try {
+        const parsed = JSON.parse(raw.slice(jsonStart))
+        if (parsed && typeof parsed.detail === 'string' && parsed.detail) return parsed.detail
+      } catch {}
+    }
+    const match = raw.match(/"detail":"((?:\\.|[^"])*)"/)
+    if (match?.[1]) {
+      try { return JSON.parse(`"${match[1]}"`) } catch { return match[1] }
+    }
+    return raw.replace(/^\d+: /, '')
   }
 
   async function placeMedia(item: MediaFile) {
@@ -1601,7 +1635,7 @@ function RenderPanel(props: Props) {
     const targetTrackId = props.track.id
     const text = (await dawPrompt(t('New lyric word')))?.trim()
     if (!text) return
-    if (activeProjectIdRef.current !== targetProjectId || activeTrackIdRef.current !== targetTrackId) return
+    if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || activeTrackIdRef.current !== targetTrackId) return
     const liveTrack = activeProjectRef.current.tracks.find(item => item.id === targetTrackId)
     if (!liveTrack) return
     props.onPatchTrack(liveTrack.id, {
@@ -1790,22 +1824,27 @@ function RenderPanel(props: Props) {
 
   async function runDesktopExport(fmt: string) {
     const isVideo = fmt === 'video'
-    const browserUrl = isVideo ? exportVideoHref() : api.exportUrl(props.project.id, fmt, rangeForExportFormat(fmt), exportParamsForFormat(fmt))
+    const targetProjectId = props.project.id
+    const seq = ++desktopExportSeqRef.current
+    const browserUrl = isVideo ? exportVideoHref() : api.exportUrl(targetProjectId, fmt, rangeForExportFormat(fmt), exportParamsForFormat(fmt))
     setError('')
     if (!isDesktopWebView()) {
       setDesktopExportBusy(fmt)
       try {
         await flushOrSaveProject(props.project, t('Please save the project before exporting.'))
+        if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || desktopExportSeqRef.current !== seq) return
         window.location.href = browserUrl
       } catch (exportError: any) {
-        setError(readableError(exportError))
+        if (mountedRef.current && activeProjectIdRef.current === targetProjectId && desktopExportSeqRef.current === seq) {
+          setError(readableError(exportError))
+        }
       } finally {
-        setDesktopExportBusy('')
+        if (mountedRef.current && activeProjectIdRef.current === targetProjectId && desktopExportSeqRef.current === seq) {
+          setDesktopExportBusy('')
+        }
       }
       return
     }
-    const targetProjectId = props.project.id
-    const seq = ++desktopExportSeqRef.current
     const extension = desktopExportExtension(fmt)
     setDesktopExportBusy(fmt)
     setDesktopExportResult(null)

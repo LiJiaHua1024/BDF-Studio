@@ -529,6 +529,10 @@ export default function TempoLane(props: Props) {
     }
 
     props.beginTransaction()
+    if (document.activeElement instanceof HTMLInputElement && tempoEditorRef.current?.contains(document.activeElement)) {
+      document.activeElement.blur()
+      selectedBpmFocusedRef.current = false
+    }
     if (hit) {
       const ordered = sortedPositivePoints(props.project)
       const index = ordered.findIndex(point => point.ticks === hit.ticks)
@@ -932,7 +936,7 @@ export default function TempoLane(props: Props) {
       )}
       {selectedPoint && (
         <div ref={tempoEditorRef} className={`tempo-editor ${editorOnLeft ? 'left' : ''}`}>
-          <label>{t('Tick')}<input type="text" inputMode="numeric" value={selectedPoint.ticks === 0 ? 0 : tickDraft} disabled={selectedPoint.ticks === 0} onChange={event => { setTickDraft(event.target.value); setTempoNotice('') }} onBlur={() => {
+          <label>{t('Tick')}<input key={`tick-${selectedPoint.ticks}`} type="text" inputMode="numeric" value={selectedPoint.ticks === 0 ? 0 : tickDraft} disabled={selectedPoint.ticks === 0} onChange={event => { setTickDraft(event.target.value); setTempoNotice('') }} onBlur={() => {
             if (!selectedPoint || selectedPoint.ticks === 0) return
             const parsed = Number(tickDraft.trim())
             if (!tickDraft.trim() || !Number.isFinite(parsed)) {
@@ -944,6 +948,7 @@ export default function TempoLane(props: Props) {
             if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
           }} /></label>
           <label>BPM<input
+            key={`bpm-${selectedPoint.ticks}`}
             type="text"
             inputMode="decimal"
             value={selectedBpmDraft}

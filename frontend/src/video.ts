@@ -48,8 +48,10 @@ export function videoVisualAlphaAt(project: Project, timelineSeconds: number): n
   const timing = videoClipTiming(project)
   if (!timing) return 0
   const local = timelineSeconds - timing.startSeconds
-  const sourceDuration = timing.clip.duration_seconds || timing.durationSeconds
-  const visibleDuration = Math.min(timing.durationSeconds, sourceDuration)
+  const offsetSeconds = timing.clip.offset_ticks ? ticksToSeconds(project, timing.clip.offset_ticks) : 0
+  const sourceDuration = timing.clip.duration_seconds || (offsetSeconds + timing.durationSeconds)
+  const sourceRemaining = Math.max(0, sourceDuration - offsetSeconds)
+  const visibleDuration = Math.min(timing.durationSeconds, sourceRemaining)
   if (local < 0 || local >= visibleDuration) return 0
   let alpha = 1
   const fadeInSeconds = Math.max(0, (timing.clip.fade_in_ms || 0) / 1000)

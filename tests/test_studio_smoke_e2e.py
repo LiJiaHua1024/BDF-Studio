@@ -27,6 +27,17 @@ def wait_health(base: str):
     raise RuntimeError("server did not start")
 
 
+def wait_for_project(base: str, project_id: str, predicate, timeout: float = 4.0) -> dict:
+    deadline = time.time() + timeout
+    saved = {}
+    while time.time() < deadline:
+        saved = httpx.get(f"{base}/api/projects/{project_id}", timeout=2.0).json()
+        if predicate(saved):
+            return saved
+        time.sleep(0.1)
+    return saved
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_studio_startup_inspector_arrangement_mixer_and_reload_smoke(tmp_path):
     """Fast production-bundle smoke path used by CI before the exhaustive serial sweep."""
@@ -82,8 +93,7 @@ def test_studio_startup_inspector_arrangement_mixer_and_reload_smoke(tmp_path):
             box = page.locator(".arrangement-view canvas").bounding_box()
             assert box
             page.mouse.dblclick(box["x"] + 300, box["y"] + 41)
-            page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = wait_for_project(base, project.id, lambda doc: len(doc["tracks"][0].get("vocal_clips") or []) == 1)
             assert len(saved["tracks"][0].get("vocal_clips") or []) == 1
 
             # Note editing: create one note inside the opened clip editor and verify backend state.
@@ -95,8 +105,7 @@ def test_studio_startup_inspector_arrangement_mixer_and_reload_smoke(tmp_path):
             page.mouse.up()
             page.mouse.down()
             page.mouse.up()
-            page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = wait_for_project(base, project.id, lambda doc: len(doc["tracks"][0]["notes"]) == 1)
             assert len(saved["tracks"][0]["notes"]) == 1
             page.keyboard.press("Escape")
             page.wait_for_timeout(180)
@@ -108,8 +117,11 @@ def test_studio_startup_inspector_arrangement_mixer_and_reload_smoke(tmp_path):
             page.locator(".mixer-strip .fx-btn").first.click()
             page.wait_for_selector(".mixer-fx-drawer", timeout=3000)
             page.get_by_title("Insert Vocal EQ").click()
-            page.wait_for_timeout(600)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = wait_for_project(
+                base,
+                project.id,
+                lambda doc: bool(doc["tracks"][0]["effects"] and doc["tracks"][0]["effects"][0]["type"] == "vocal_eq"),
+            )
             assert saved["tracks"][0]["effects"] and saved["tracks"][0]["effects"][0]["type"] == "vocal_eq"
 
             # Save/load loop: autosave is asynchronous; reload the production bundle and verify persistence.
