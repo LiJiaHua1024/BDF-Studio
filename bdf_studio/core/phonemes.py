@@ -898,6 +898,11 @@ def validate_phoneme_timing(phonemes, *, require_beat_anchor: bool = True) -> No
             if float(right.start_ms) < float(left.start_ms) - 1.0:
                 raise PhonemeError("phoneme start times must be monotonically non-decreasing")
         return
+    for p in phonemes:
+        if not math.isfinite(float(p.start_ms)):
+            raise PhonemeError("phoneme start times must be finite")
+        if not math.isfinite(float(p.duration_ms)) or float(p.duration_ms) <= 0.0:
+            raise PhonemeError("phoneme durations must be finite and positive")
     first_vowel = next((p for p in phonemes if p.is_vowel), None)
     if first_vowel is None:
         raise PhonemeError("phoneme inventory has no vowel phoneme")

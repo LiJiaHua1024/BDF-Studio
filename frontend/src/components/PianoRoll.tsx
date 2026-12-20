@@ -640,7 +640,7 @@ export default function PianoRoll(props: Props) {
   }, [props.track?.id])
 
   const pitchStrokeRef = useRef<{ points: { ticks: number; value: number; curve: string; voiced?: boolean; absolute_pitch?: number | null; drawn_pitch?: number }[]; minTick: number; maxTick: number; spans: { minTick: number; maxTick: number }[]; spanOpen: boolean } | null>(null)
-  const pitchEraseRef = useRef<{ minTick: number; maxTick: number } | null>(null)
+  const pitchEraseRef = useRef<{ minTick: number; maxTick: number; button: 0 | 2 } | null>(null)
   const fixedStrokeRef = useRef<{ points: { ticks: number; value: number; curve: string }[]; minTick: number; maxTick: number; spans: { minTick: number; maxTick: number }[]; spanOpen: boolean } | null>(null)
   const fixedSourceF0Ref = useRef<RenderedF0Curve | null>(null)
   const vibratoGestureRef = useRef<{ mode: 'create' | 'depth' | 'phase' | 'frequency' | 'attack' | 'release'; noteId: string; startX: number; startY: number; original: NonNullable<Note['vibrato']> | null; moved: boolean } | null>(null)
@@ -2513,7 +2513,7 @@ export default function PianoRoll(props: Props) {
         if (y >= RULER_HEIGHT && x >= KEY_WIDTH && y < laneTop()) {
           canvasRef.current?.setPointerCapture(event.pointerId)
           props.beginTransaction()
-          pitchEraseRef.current = { minTick: Number.POSITIVE_INFINITY, maxTick: Number.NEGATIVE_INFINITY }
+          pitchEraseRef.current = { minTick: Number.POSITIVE_INFINITY, maxTick: Number.NEGATIVE_INFINITY, button: 2 }
           erasePitchAutomationAt(x)
         }
       }
@@ -2611,7 +2611,7 @@ export default function PianoRoll(props: Props) {
         return
       }
       props.beginTransaction()
-      pitchEraseRef.current = { minTick: Number.POSITIVE_INFINITY, maxTick: Number.NEGATIVE_INFINITY }
+      pitchEraseRef.current = { minTick: Number.POSITIVE_INFINITY, maxTick: Number.NEGATIVE_INFINITY, button: 0 }
       erasePitchAutomationAt(x)
       return
     }
@@ -3188,11 +3188,20 @@ export default function PianoRoll(props: Props) {
 
   function onPointerUp(event: React.PointerEvent) {
     if (event.button === 2) {
-      if (pitchEraseRef.current) {
+      if (pitchEraseRef.current?.button === 2) {
         props.endTransaction()
         pitchEraseRef.current = null
         window.setTimeout(() => setPitchReadout(null), 1600)
       }
+      try {
+        if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) canvasRef.current.releasePointerCapture(event.pointerId)
+      } catch {}
+      return
+    }
+    if (event.button !== 0) {
+      try {
+        if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) canvasRef.current.releasePointerCapture(event.pointerId)
+      } catch {}
       return
     }
     if (pianoPhonemeDragRef.current) {
@@ -3218,7 +3227,7 @@ export default function PianoRoll(props: Props) {
       fixedSourceF0Ref.current = null
       window.setTimeout(() => setPitchReadout(null), 1600)
     }
-    if (pitchEraseRef.current) {
+    if (pitchEraseRef.current?.button === 0) {
       props.endTransaction()
       pitchEraseRef.current = null
       window.setTimeout(() => setPitchReadout(null), 1600)

@@ -344,6 +344,7 @@ export default function SignatureLane(props: Props) {
   function onPointerDown(event: React.PointerEvent) {
     const pos = pointer(event)
     if (pos.x < LABEL_WIDTH) return
+    if (dragRef.current) return
     if (editing && !commitEditing()) return
     if (event.button !== 0) return
     const hit = markerHit(pos.x, pos.y)
@@ -435,6 +436,10 @@ export default function SignatureLane(props: Props) {
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    if (event.button !== 0) {
+      releasePointerCaptureSafe(event.pointerId)
+      return
+    }
     if (dragRef.current) {
       dragRef.current = null
       props.endTransaction()

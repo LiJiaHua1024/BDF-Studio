@@ -192,7 +192,8 @@ function AutomationLane(props: Props) {
     }
   }, [])
 
-  const startBreathPointerTx = useCallback(() => {
+  const startBreathPointerTx = useCallback((event: React.PointerEvent) => {
+    if (event.button !== 0) return
     if (laneLockedByFreeze) return
     finishBreathPointerTx()
     breathPointerTxRef.current = true
@@ -988,6 +989,10 @@ function AutomationLane(props: Props) {
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    if (event.button !== 0) {
+      releasePointerCaptureSafe(event.pointerId)
+      return
+    }
     if (selectionDragRef.current) {
       if (!selectionDragRef.current.moved) setSelection(null)
       selectionDragRef.current = null

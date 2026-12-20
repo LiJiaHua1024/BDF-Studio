@@ -24,6 +24,7 @@ from typing import Annotated, Any, Literal
 
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -763,6 +764,23 @@ async def create_auth_session(request: Request) -> Response:
             path="/",
         )
     return response
+
+
+def _sanitize_validation_error_value(value: Any) -> Any:
+    if isinstance(value, bool) or value is None or isinstance(value, (int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, dict):
+        return {str(k): _sanitize_validation_error_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_validation_error_value(item) for item in value]
+    return str(value)
+
+
+@app.exception_handler(RequestValidationError)
+async def _handle_request_validation_error(_request: Request, exc: RequestValidationError):
+    return JSONResponse(status_code=422, content={"detail": _sanitize_validation_error_value(exc.errors())})
 
 
 @app.exception_handler(CorruptProjectError)

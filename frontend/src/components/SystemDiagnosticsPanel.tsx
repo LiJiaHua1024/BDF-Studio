@@ -103,14 +103,17 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const updatePollTimerRef = useRef<number | null>(null)
   const flashStatusSeqRef = useRef(0)
   const soulxWorkerSeqRef = useRef(0)
+  const refreshSeqRef = useRef(0)
 
   const effectiveInstall = props.installState !== undefined ? props.installState : localInstall
 
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeqRef.current
     setLoading(true)
     setError('')
     try {
       const next = await api.systemDiagnostics()
+      if (!mountedRef.current || refreshSeqRef.current !== seq) return
       setData(next)
       props.onDiagnosticsUpdated?.(next)
       const flashSeq = ++flashStatusSeqRef.current
@@ -159,9 +162,11 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
         }
       }).catch(() => {})
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mountedRef.current && refreshSeqRef.current === seq) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
     } finally {
-      setLoading(false)
+      if (mountedRef.current && refreshSeqRef.current === seq) setLoading(false)
     }
   }, [props.onDiagnosticsUpdated])
 

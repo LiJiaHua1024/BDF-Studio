@@ -307,9 +307,9 @@ function HandoffPanel(props: Props) {
     setError('')
     setNotice('')
     try {
-      statusSeqRef.current += 1
+      const scanStatusSeq = ++statusSeqRef.current
       const result = await api.scanHandoffHotfolder()
-      if (mountedRef.current && actionSeqRef.current === seq && settingsPendingRef.current === 0) {
+      if (mountedRef.current && actionSeqRef.current === seq && settingsPendingRef.current === 0 && statusSeqRef.current === scanStatusSeq) {
         statusSeqRef.current += 1
         statusDirectoryRef.current = result.status.settings.directory || ''
         setStatus(result.status)

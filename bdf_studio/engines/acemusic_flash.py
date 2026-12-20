@@ -536,7 +536,13 @@ class AceMusicFlashClient:
         progress=None,
     ) -> dict[str, Any]:
         sid = _validate_session_id(session_id)
-        deadline = time.monotonic() + float(timeout_s)
+        timeout_val = float(timeout_s)
+        poll_val = float(poll_interval_s)
+        if not math.isfinite(timeout_val) or timeout_val <= 0.0:
+            raise FlashRequestError("timeout_s must be a finite positive number")
+        if not math.isfinite(poll_val) or poll_val < 0.0:
+            raise FlashRequestError("poll_interval_s must be a finite non-negative number")
+        deadline = time.monotonic() + timeout_val
         seen_seq = 0
         metadata: dict[str, Any] = {}
         abc_final: str = ""
@@ -602,9 +608,9 @@ class AceMusicFlashClient:
                 if final_status == "failed":
                     finished_cleanly = True
                     raise FlashUnavailableError("ACE Music Flash session failed")
-                time.sleep(poll_interval_s)
+                time.sleep(poll_val)
 
-            raise FlashUnavailableError(f"ACE Music Flash timed out after {timeout_s:.0f}s waiting for {sid}")
+            raise FlashUnavailableError(f"ACE Music Flash timed out after {timeout_val:.0f}s waiting for {sid}")
         finally:
             if not finished_cleanly:
                 try:

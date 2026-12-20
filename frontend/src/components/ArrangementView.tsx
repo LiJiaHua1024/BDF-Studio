@@ -760,6 +760,7 @@ export default function ArrangementView(props: Props) {
     dragRef.current = null
     loopDragRef.current = null
     repaintDragRef.current = null
+    for (const cleanup of Array.from(activeWindowDragCleanupsRef.current)) cleanup()
   }, [props.project.id])
 
   function retryWaveform(cacheKey: string) {
@@ -3099,7 +3100,7 @@ export default function ArrangementView(props: Props) {
               const pairedMax = Math.max(0, Math.floor(paired.duration_ticks / 2))
               // Explicit bounded interpretation for coincident overlap handles: one drag
               // edits the complementary pair together instead of making the lower clip unreachable.
-              paired.fade_out_ticks = Math.max(0, Math.min(pairedMax, drag.pairedOriginalFade - deltaTicks))
+              paired.fade_out_ticks = Math.max(0, Math.min(pairedMax, Math.max(0, paired.duration_ticks - (paired.fade_in_ticks || 0)), drag.pairedOriginalFade - deltaTicks))
             }
           }
         }
@@ -3114,8 +3115,9 @@ export default function ArrangementView(props: Props) {
         const maxFade = Math.max(0, Math.floor(drag.originalDuration / 2))
         const signedDelta = drag.kind === 'fade-in' ? deltaTicks : -deltaTicks
         const fade = Math.max(0, Math.min(maxFade, drag.originalFade + signedDelta))
-        if (drag.kind === 'fade-in') clip.fade_in_ticks = fade
-        else clip.fade_out_ticks = fade
+        const dur = Math.max(0, clip.duration_ticks ?? drag.originalDuration)
+        if (drag.kind === 'fade-in') clip.fade_in_ticks = Math.min(fade, Math.max(0, dur - (clip.fade_out_ticks || 0)))
+        else clip.fade_out_ticks = Math.min(fade, Math.max(0, dur - (clip.fade_in_ticks || 0)))
       } else if (drag.kind === 'slip') {
         const clip = track.clips.find(item => item.id === drag.clipId)
         if (!clip || drag.originalDuration === undefined || drag.originalOffset === undefined) return
@@ -5473,8 +5475,11 @@ export default function ArrangementView(props: Props) {
     let latest = singleMarkerSlide ? (clip.warp_slide_seconds || 0) : marker.target_seconds
     let latestTargets: Record<string, number> | undefined
     let dragging = false
+    const targetProjectId = props.project.id
+    const targetEpoch = projectEpochRef.current
     const initialClientX = event.clientX
     const update = (clientX: number, nativeEvent?: PointerEvent) => {
+      if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== targetEpoch) return
       if (!dragging && Math.abs(clientX - initialClientX) < 3) return
       dragging = true
       const editorBounds = clipEditorBounds(clip, totalSeconds)
@@ -5517,6 +5522,10 @@ export default function ArrangementView(props: Props) {
     }
     const move = (native: PointerEvent) => update(native.clientX, native)
     const commit = () => {
+      if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== targetEpoch) {
+        setWarpDragPreview(null)
+        return
+      }
       const initialTarget = singleMarkerSlide ? (clip.warp_slide_seconds || 0) : marker.target_seconds
       if (!dragging || Math.abs(latest - initialTarget) < 0.001) {
         setWarpDragPreview(null)
@@ -5574,9 +5583,12 @@ export default function ArrangementView(props: Props) {
     const endTrimLimitSeconds = usesUnwarpedWarpSource
       ? Math.max(0.02, unwarpedWarpOutputGraphEndSeconds(clip, originalVisibleSeconds))
       : (waveform ? waveform.durationSeconds : fallbackEndSeconds)
+    const targetProjectId = props.project.id
+    const targetEpoch = projectEpochRef.current
     const initialClientX = event.clientX
     props.beginTransaction()
     const applyAt = (clientX: number) => {
+      if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== targetEpoch) return
       const deltaSeconds = ((clientX - initialClientX) / Math.max(1, ruler.clientWidth)) * bounds.span
       const editorTime = initialEdgeSeconds + deltaSeconds
       props.updateProject(project => {
@@ -5611,10 +5623,12 @@ export default function ArrangementView(props: Props) {
     registerWindowPointerDrag(
       move,
       native => {
+        if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== targetEpoch) return
         if (dragging) applyAt(native.clientX)
         props.endTransaction()
       },
       () => {
+        if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== targetEpoch) return
         props.endTransaction()
       },
     )

@@ -68,6 +68,7 @@ export default function VideoMonitor(props: Props) {
   playheadTicksRef.current = props.playheadTicks
   const blockedRef = useRef(false)
   const playPendingRef = useRef(false)
+  const playAttemptSeqRef = useRef(0)
   if (!prevPlayingRef.current && props.playing) {
     blockedRef.current = false
   }
@@ -130,6 +131,13 @@ export default function VideoMonitor(props: Props) {
   }, [activeSession?.id, activeSession?.messages?.length])
 
   useEffect(() => {
+    playAttemptSeqRef.current += 1
+    playPendingRef.current = false
+    blockedRef.current = false
+    setBlocked(false)
+  }, [clip?.id, src])
+
+  useEffect(() => {
     const video = videoRef.current
     if (!video || !clip || !src) return
     let raf = 0
@@ -163,17 +171,20 @@ export default function VideoMonitor(props: Props) {
             try { video.currentTime = Math.max(0, Math.min(targetTime, currentClip.duration_seconds || targetTime)) } catch {}
           }
           if (playingRef.current && video.paused && !blockedRef.current && !playPendingRef.current) {
+            const attemptSeq = ++playAttemptSeqRef.current
             playPendingRef.current = true
             video.play()
               .then(() => {
+                if (disposed || playAttemptSeqRef.current !== attemptSeq) return
                 playPendingRef.current = false
                 blockedRef.current = false
-                if (!disposed) setBlocked(false)
+                setBlocked(false)
               })
               .catch(() => {
+                if (disposed || playAttemptSeqRef.current !== attemptSeq) return
                 playPendingRef.current = false
                 blockedRef.current = true
-                if (!disposed) setBlocked(true)
+                setBlocked(true)
               })
           } else if (!playingRef.current && !video.paused) {
             video.pause()
@@ -185,6 +196,8 @@ export default function VideoMonitor(props: Props) {
     raf = requestAnimationFrame(sync)
     return () => {
       disposed = true
+      playAttemptSeqRef.current += 1
+      playPendingRef.current = false
       cancelAnimationFrame(raf)
     }
   }, [props.playing, clip?.id, src])
@@ -297,7 +310,24 @@ export default function VideoMonitor(props: Props) {
             </div>
           </div>
         ) : <div className="inline-error">{t('Video media is outside the served uploads store')}</div>}
-        {blocked && <button className="video-audio-unblock" onClick={() => { blockedRef.current = false; playPendingRef.current = true; videoRef.current?.play().then(() => { playPendingRef.current = false; blockedRef.current = false; setBlocked(false) }).catch(() => { playPendingRef.current = false; blockedRef.current = true; setBlocked(true) }) }}>{t('Enable video playback')}</button>}
+        {blocked && <button className="video-audio-unblock" onClick={() => {
+          const video = videoRef.current
+          if (!video) return
+          const attemptSeq = ++playAttemptSeqRef.current
+          blockedRef.current = false
+          playPendingRef.current = true
+          void video.play().then(() => {
+            if (playAttemptSeqRef.current !== attemptSeq) return
+            playPendingRef.current = false
+            blockedRef.current = false
+            setBlocked(false)
+          }).catch(() => {
+            if (playAttemptSeqRef.current !== attemptSeq) return
+            playPendingRef.current = false
+            blockedRef.current = true
+            setBlocked(true)
+          })
+        }}>{t('Enable video playback')}</button>}
         <div className="video-monitor-hint">
           {t('Timeline-synchronized visual preview.')}{' '}
           {clip.audio_detached ? t('Embedded audio is detached; the separated clip owns playback.') : t('Embedded audio is mixed through the transport engine.')}{' '}

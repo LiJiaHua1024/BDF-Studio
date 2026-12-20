@@ -35,7 +35,7 @@ test('W33-D2: GeneralMidiEditor & PianoRoll scope guards, TempoLane dirty blur e
   assert.match(pr, /const shellRef = useRef<HTMLDivElement \| null>\(null\)/)
   assert.match(pr, /if \(event\.key !== 'Escape'\) \{\s*\n\s*const focusedInside/)
   assert.match(pr, /const bounds = vocalClipAutomationBounds\(props\.track, props\.clipId, 'pitch_cents'\)/)
-  assert.match(pr, /if \(event\.button === 2\) \{\s*\n\s*if \(pitchEraseRef\.current\)/)
+  assert.match(pr, /if \(event\.button === 2\) \{\s*\n\s*if \(pitchEraseRef\.current\?\.button === 2\)/)
 
   const tempo = read('components/TempoLane.tsx')
   assert.match(tempo, /const isDirty = Boolean\(/)
