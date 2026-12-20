@@ -227,8 +227,8 @@ function cloneNote(note: Note): Note {
   return JSON.parse(JSON.stringify(note))
 }
 
-const PIANO_NOTE_CLIPBOARD_STORAGE_KEY = 'openace-piano-note-clipboard-v1'
-const PIANO_NOTE_SYSTEM_CLIPBOARD_KIND = 'openace-piano-note-clipboard'
+const PIANO_NOTE_CLIPBOARD_STORAGE_KEY = 'bdf-studio-piano-note-clipboard-v1'
+const PIANO_NOTE_SYSTEM_CLIPBOARD_KIND = 'bdf-studio-piano-note-clipboard'
 
 function clipboardNumber(value: unknown, min: number, max: number, integer = false): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value))
@@ -316,13 +316,13 @@ function clipboardNoteFromUnknown(value: unknown): Note | null {
 }
 
 function pianoClipboardPayload(notes: Note[]) {
-  return { application: 'openace', kind: PIANO_NOTE_SYSTEM_CLIPBOARD_KIND, version: 1, notes }
+  return { application: 'bdf-studio', kind: PIANO_NOTE_SYSTEM_CLIPBOARD_KIND, version: 1, notes }
 }
 
 function validatePianoClipboardPayload(value: unknown): Note[] | null {
   if (!value || typeof value !== 'object') return null
   const payload = value as Record<string, unknown>
-  if (payload.application !== 'openace' || payload.kind !== PIANO_NOTE_SYSTEM_CLIPBOARD_KIND || payload.version !== 1 || !Array.isArray(payload.notes) || !payload.notes.length) return null
+  if (payload.application !== 'bdf-studio' || payload.kind !== PIANO_NOTE_SYSTEM_CLIPBOARD_KIND || payload.version !== 1 || !Array.isArray(payload.notes) || !payload.notes.length) return null
   const notes: Note[] = []
   for (const item of payload.notes) {
     const note = clipboardNoteFromUnknown(item)
@@ -441,13 +441,13 @@ export default function PianoRoll(props: Props) {
   const keyboardCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
   const [tool, setTool] = useState<Tool>('select')
-  const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('openace_note_audition') !== 'off')
-  const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('openace_scale_mode') === 'chord' ? 'chord' : 'scale')
-  const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('openace_scale_background') === 'on')
-  const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('openace_scale_root') || 0))))
-  const [scaleType, setScaleType] = useState(() => validScaleType(window.localStorage.getItem('openace_scale_type')))
-  const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('openace_scale_fold') === 'on')
-  const [autoFillLyric, setAutoFillLyric] = useState(() => window.localStorage.getItem('openace_auto_fill_lyric') !== 'off')
+  const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('bdf_studio_note_audition') !== 'off')
+  const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('bdf_studio_scale_mode') === 'chord' ? 'chord' : 'scale')
+  const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('bdf_studio_scale_background') === 'on')
+  const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('bdf_studio_scale_root') || 0))))
+  const [scaleType, setScaleType] = useState(() => validScaleType(window.localStorage.getItem('bdf_studio_scale_type')))
+  const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('bdf_studio_scale_fold') === 'on')
+  const [autoFillLyric, setAutoFillLyric] = useState(() => window.localStorage.getItem('bdf_studio_auto_fill_lyric') !== 'off')
   const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
   const newlyCreatedNoteIdRef = useRef<string | null>(null)
   const emptyGridClickRef = useRef<{ at: number; x: number; y: number } | null>(null)
@@ -620,7 +620,7 @@ export default function PianoRoll(props: Props) {
   const modulationDragRef = useRef<{ noteId: string; startY: number; original: number; moved: boolean } | null>(null)
   const [renderedF0, setRenderedF0] = useState<RenderedF0Curve | null>(null)
   const [predictedF0, setPredictedF0] = useState<DiffSingerPredictedF0 | null>(null)
-  const [showPhonemeStrip, setShowPhonemeStrip] = useState(() => window.localStorage.getItem('openace_show_phoneme_strip') === 'on')
+  const [showPhonemeStrip, setShowPhonemeStrip] = useState(() => window.localStorage.getItem('bdf_studio_show_phoneme_strip') === 'on')
   const [syncingPhonemes, setSyncingPhonemes] = useState(false)
   const [bakingAiPitch, setBakingAiPitch] = useState(false)
   const pianoPhonemeDragRef = useRef<{
@@ -840,10 +840,10 @@ export default function PianoRoll(props: Props) {
         setPredictedF0(detail.payload)
       }
     }
-    window.addEventListener('openace:predicted-f0-updated', onPredictedUpdated)
+    window.addEventListener('bdf-studio:predicted-f0-updated', onPredictedUpdated)
     return () => {
       cancelled = true
-      window.removeEventListener('openace:predicted-f0-updated', onPredictedUpdated)
+      window.removeEventListener('bdf-studio:predicted-f0-updated', onPredictedUpdated)
     }
   }, [
     props.project.id,
@@ -2418,7 +2418,7 @@ export default function PianoRoll(props: Props) {
   function toggleAudition() {
     setAuditionEnabled(current => {
       const next = !current
-      window.localStorage.setItem('openace_note_audition', next ? 'on' : 'off')
+      window.localStorage.setItem('bdf_studio_note_audition', next ? 'on' : 'off')
       return next
     })
   }
@@ -4086,11 +4086,11 @@ export default function PianoRoll(props: Props) {
       if (result.project) props.onSyncServerSnapshot?.(result.project)
       props.updateProject(project => adoptServerNoteMutation(project, result.project, reqTrackId, reqProjectId), false, true, `sync-ai-phonemes:${reqTrackId}`)
       setPredictedF0(result.predicted)
-      window.dispatchEvent(new CustomEvent('openace:predicted-f0-updated', {
+      window.dispatchEvent(new CustomEvent('bdf-studio:predicted-f0-updated', {
         detail: { projectId: reqProjectId, trackId: reqTrackId, payload: result.predicted },
       }))
       setShowPhonemeStrip(true)
-      window.localStorage.setItem('openace_show_phoneme_strip', 'on')
+      window.localStorage.setItem('bdf_studio_show_phoneme_strip', 'on')
       setPitchReadout(t('Synced AI phoneme boundaries ({count} notes)', { count: result.updated_notes }))
       window.setTimeout(() => setPitchReadout(null), 2200)
     } catch (error) {
@@ -4140,7 +4140,7 @@ export default function PianoRoll(props: Props) {
         })
         if (!isStillCurrent()) return
         setPredictedF0(pred)
-        window.dispatchEvent(new CustomEvent('openace:predicted-f0-updated', {
+        window.dispatchEvent(new CustomEvent('bdf-studio:predicted-f0-updated', {
           detail: { projectId: reqProjectId, trackId: reqTrackId, payload: pred },
         }))
         setPitchReadout(
@@ -4435,12 +4435,12 @@ export default function PianoRoll(props: Props) {
               value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(gridDivision) : (props.timeline.gridMode ?? 'fixed')}
               onChange={value => {
                 if (value === 'off' || value.startsWith('auto-')) {
-                  window.localStorage.setItem('openace_grid_mode', value)
+                  window.localStorage.setItem('bdf_studio_grid_mode', value)
                   props.onTimelineChange({ ...props.timeline, gridMode: value as GridSnapMode })
                 } else {
                   const division = Number(value)
-                  window.localStorage.setItem('openace_grid_mode', 'fixed')
-                  window.localStorage.setItem('openace_grid_division', String(division))
+                  window.localStorage.setItem('bdf_studio_grid_mode', 'fixed')
+                  window.localStorage.setItem('bdf_studio_grid_division', String(division))
                   props.onTimelineChange({ ...props.timeline, gridMode: 'fixed', gridDivision: division })
                 }
               }}
@@ -4506,7 +4506,7 @@ export default function PianoRoll(props: Props) {
                 onClick={() => {
                   const next = !showPhonemeStrip
                   setShowPhonemeStrip(next)
-                  window.localStorage.setItem('openace_show_phoneme_strip', next ? 'on' : 'off')
+                  window.localStorage.setItem('bdf_studio_show_phoneme_strip', next ? 'on' : 'off')
                 }}
                 title={t('Toggle inline phoneme timing strip below vocal notes')}
               >
@@ -4572,7 +4572,7 @@ export default function PianoRoll(props: Props) {
                       checked={autoFillLyric}
                       onChange={checked => {
                         setAutoFillLyric(checked)
-                        window.localStorage.setItem('openace_auto_fill_lyric', checked ? 'on' : 'off')
+                        window.localStorage.setItem('bdf_studio_auto_fill_lyric', checked ? 'on' : 'off')
                       }}
                       label={t('Auto-fill lyric on new notes')}
                     />
@@ -4595,21 +4595,21 @@ export default function PianoRoll(props: Props) {
           onToggleEnabled={() => {
             const next = !scaleBackgroundEnabled
             setScaleBackgroundEnabled(next)
-            window.localStorage.setItem('openace_scale_background', next ? 'on' : 'off')
+            window.localStorage.setItem('bdf_studio_scale_background', next ? 'on' : 'off')
           }}
           onModeChange={value => {
             setScaleMode(value)
             setScaleBackgroundEnabled(true)
-            window.localStorage.setItem('openace_scale_mode', value)
-            window.localStorage.setItem('openace_scale_background', 'on')
+            window.localStorage.setItem('bdf_studio_scale_mode', value)
+            window.localStorage.setItem('bdf_studio_scale_background', 'on')
           }}
           onRootChange={value => {
             setScaleRoot(value)
-            window.localStorage.setItem('openace_scale_root', String(value))
+            window.localStorage.setItem('bdf_studio_scale_root', String(value))
           }}
           onScaleTypeChange={value => {
             setScaleType(value)
-            window.localStorage.setItem('openace_scale_type', value)
+            window.localStorage.setItem('bdf_studio_scale_type', value)
           }}
           foldEnabled={scaleFoldEnabled}
           foldDisabled={scaleMode === 'chord' && !foldedPitchClasses}
@@ -4618,8 +4618,8 @@ export default function PianoRoll(props: Props) {
             const next = !scaleFoldEnabled
             setScaleFoldEnabled(next)
             setScaleBackgroundEnabled(true)
-            window.localStorage.setItem('openace_scale_fold', next ? 'on' : 'off')
-            window.localStorage.setItem('openace_scale_background', 'on')
+            window.localStorage.setItem('bdf_studio_scale_fold', next ? 'on' : 'off')
+            window.localStorage.setItem('bdf_studio_scale_background', 'on')
           }}
         />
         <canvas

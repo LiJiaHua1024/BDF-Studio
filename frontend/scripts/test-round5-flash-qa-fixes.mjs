@@ -99,7 +99,7 @@ test('App, TransportBar, and SubWindowApp Wave 5 fixes (H3-1..H3-6, H6-3)', () =
   assert.match(app, /const projectTransitionSeqRef = useRef\(0\)/)
   assert.match(app, /if \(midiSessionRef\.current\) \{[\s\S]*midiSessionRef\.current\.active\.clear\(\)/)
   assert.match(app, /if \(deletingActive && locallyDeletingProjectId\.current === targetId\) locallyDeletingProjectId\.current = null/)
-  assert.match(app, /lower\.endsWith\('\.bdfproj'\) \|\| lower\.endsWith\('\.openace'\) \|\| lower\.endsWith\('\.openace\.json'\)/)
+  assert.match(app, /lower\.endsWith\('\.bdfproj'\) \|\| lower\.endsWith\('\.bdf\.json'\)/)
   assert.match(app, /onFlushSave=\{flushPendingSave\}/)
   assert.match(app, /onProjectAdopted=\{adoptServerProject\}/)
 

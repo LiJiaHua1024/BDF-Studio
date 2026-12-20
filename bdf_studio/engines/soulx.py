@@ -679,7 +679,7 @@ def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: P
     f0 = _f0_for_notes(project, notes, end_ms, track.automation.pitch_cents, leading_ms=preroll_s * 1000.0)
     return [
         {
-            "index": f"openace_{track.id}",
+            "index": f"bdf_studio_{track.id}",
             "language": _metadata_language_for_track(track),
             "time": [0, end_ms],
             "duration": " ".join(f"{x:.3f}".rstrip("0").rstrip(".") for x in durations),
@@ -1012,7 +1012,7 @@ class SoulXSingerEngine:
         effective_reference = _clean_path(prepare_normalized_reference(reference))
         pitch_shift = int(getattr(track, "vocal_pitch_shift", 0) or 0)
         auto_shift = bool(getattr(track, "vocal_auto_shift", False)) and pitch_shift == 0
-        with tempfile.TemporaryDirectory(prefix="openace-soulx-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="bdf-studio-soulx-") as tmp:
             tmpdir = _clean_path(tmp)
             target_path = tmpdir / "target.json"
             target_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1141,7 +1141,7 @@ class SoulXSingerEngine:
         source_audio = _clean_path(source_audio)
         effective_reference = _clean_path(prepare_normalized_reference(_clean_path(reference_voice)))
         effective_auto_shift = bool(auto_shift and int(pitch_shift) == 0)
-        with tempfile.TemporaryDirectory(prefix="openace-svc-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="bdf-studio-svc-") as tmp:
             tmpdir = _clean_path(tmp)
             if progress:
                 progress(0.08, "waiting for SoulX-Singer-SVC VRAM slot")

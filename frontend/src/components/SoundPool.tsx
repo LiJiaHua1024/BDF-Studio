@@ -197,7 +197,7 @@ export default function SoundPool(props: Props) {
             draggable
             data-testid={`sound-pool-row-${entry.id}`}
             onDragStart={event => {
-              event.dataTransfer.setData('application/x-openace-soundpool', entry.id)
+              event.dataTransfer.setData('application/x-bdf-studio-soundpool', entry.id)
               event.dataTransfer.effectAllowed = 'copy'
             }}
             title={t('drag into the arrangement to place without regenerating')}

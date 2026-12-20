@@ -1,9 +1,0 @@
-{
-  "after_valid": 3,
-  "after_invalid": 3,
-  "invalid_error": "arrangement MusicXML vocal-score import currently supports lyric-bearing vocal parts only; instrumental/mixed score placement is not implemented yet (instrumental parts: Keys)",
-  "after_first_undo": 0,
-  "error1": "arrangement MusicXML vocal-score import currently supports lyric-bearing vocal parts only; instrumental/mixed score placement is not implemented yet (instrumental parts: Keys)",
-  "after_second_undo": 0,
-  "shot": "/home/ubuntu/repos/OpenACE/artifacts/e2e_screenshots/task345_musicxml_qc/09_failed_drop_noop_undo.png"
-}

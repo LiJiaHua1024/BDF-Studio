@@ -105,8 +105,8 @@ def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
             page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
             page.on("response", lambda response: failed_responses.append(f"{response.status} {response.url}") if response.status >= 400 else None)
             page.add_init_script("""
-              window.localStorage.setItem('openace_record_precount_bars','0')
-              window.localStorage.setItem('openace_record_latency_comp_ms','0')
+              window.localStorage.setItem('bdf_studio_record_precount_bars','0')
+              window.localStorage.setItem('bdf_studio_record_latency_comp_ms','0')
               window.__connectLog = []
               const originalConnect = AudioNode.prototype.connect
               AudioNode.prototype.connect = function(destination, output, input) {

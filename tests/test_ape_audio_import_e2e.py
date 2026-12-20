@@ -15,7 +15,7 @@ from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / 'artifacts/e2e_screenshots/ape_audio_import_qa'
-FIXTURE = ROOT / 'tests/fixtures/openace-sine.ape'
+FIXTURE = ROOT / 'tests/fixtures/bdf-studio-sine.ape'
 
 
 def wait_health(base):
@@ -78,7 +78,7 @@ def test_ape_drag_import_decodes_for_browser_waveform_and_playback_url(tmp_path)
             page.goto(base + '/?qa=ape-audio', wait_until='networkidle')
             page.wait_for_selector('.arrangement-view canvas', timeout=5000)
             page.wait_for_timeout(700)
-            payload = [{'b64': base64.b64encode(FIXTURE.read_bytes()).decode(), 'name': 'openace-sine.ape', 'type': 'audio/ape'}]
+            payload = [{'b64': base64.b64encode(FIXTURE.read_bytes()).decode(), 'name': 'bdf-studio-sine.ape', 'type': 'audio/ape'}]
             page.evaluate(drop_script(), {'files': payload, 'x': 288, 'y': 140})
             end = time.time() + 7
             while time.time() < end:
@@ -87,12 +87,12 @@ def test_ape_drag_import_decodes_for_browser_waveform_and_playback_url(tmp_path)
                     break
                 time.sleep(0.15)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
-            assert [t['name'] for t in saved['tracks']] == ['Vocal', 'Audio — openace-sine']
+            assert [t['name'] for t in saved['tracks']] == ['Vocal', 'Audio — bdf-studio-sine']
             clip = saved['tracks'][1]['clips'][0]
             assert clip['start_ticks'] == 960
             assert clip['duration_ticks'] == 355
-            assert clip['path'].endswith('openace-sine.ape') and Path(clip['path']).exists()
-            page.wait_for_selector('input[value="Audio — openace-sine"]', timeout=5000)
+            assert clip['path'].endswith('bdf-studio-sine.ape') and Path(clip['path']).exists()
+            page.wait_for_selector('input[value="Audio — bdf-studio-sine"]', timeout=5000)
             # The same render URL used by transport audio is transformed to a cached PCM decode;
             # waveform decoding must consume it successfully because Chrome cannot decode APE natively.
             media_name = clip['path'].replace(chr(92), '/').split('/uploads/')[-1]
@@ -130,7 +130,7 @@ def test_ape_drag_import_decodes_for_browser_waveform_and_playback_url(tmp_path)
             assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0
             page.screenshot(path=str(ARTIFACTS / '02_ape_reloaded.png'), full_page=True)
             media = httpx.get(base + '/api/media').json()
-            item = next(x for x in media if x['name'] == 'openace-sine.ape')
+            item = next(x for x in media if x['name'] == 'bdf-studio-sine.ape')
             assert abs(item['duration_seconds'] - 0.37) < 0.002
             (ARTIFACTS / 'results.json').write_text(json.dumps({'clip': clip, 'decoded_audio_responses': decoded, 'browser_decode': decode_info, 'media_duration': item['duration_seconds'], 'console_errors': errors}, indent=2))
             assert not errors, errors[:3]

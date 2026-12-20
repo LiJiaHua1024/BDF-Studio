@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
-const outDir = mkdtempSync(join(tmpdir(), 'openace-add-layer-'))
+const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-add-layer-'))
 execFileSync(process.execPath, [
   new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
   'src/addLayer.ts',
@@ -146,7 +146,7 @@ test('independent panel form conditional fields actions API and bilingual copy a
 })
 
 test('in-place audition playback injection is temporary exact master-path and snapshot-aware', () => {
-  assert.ok(app.includes("id: 'openace-add-layer-audition'"))
+  assert.ok(app.includes("id: 'bdf-studio-add-layer-audition'"))
   assert.ok(app.includes('addLayerAuditionRef.current = value'))
   assert.ok(app.includes('add_layer_audition:'))
   assert.ok(app.includes('arrangement_start_ticks'))
@@ -155,9 +155,9 @@ test('in-place audition playback injection is temporary exact master-path and sn
   assert.ok(app.includes('setAddLayerAudition(null)'))
   assert.ok(app.includes('clip.created_by_job_id === addLayerAudition.jobId'), 'committing the active candidate must remove its temporary audition source')
   assert.ok(app.includes('`${clip.created_by_job_id}:${clip.id}`'), 'undo integration must distinguish a recreated candidate clip from undo/redo of the original clip')
-  assert.ok(app.includes("zeroLatencyDirectMasterSourceIds.push('openace-add-layer-audition')"))
-  assert.ok(app.includes("track.id === 'openace-add-layer-audition'"))
-  assert.ok(app.includes('__openaceAddLayerPlayback'))
+  assert.ok(app.includes("zeroLatencyDirectMasterSourceIds.push('bdf-studio-add-layer-audition')"))
+  assert.ok(app.includes("track.id === 'bdf-studio-add-layer-audition'"))
+  assert.ok(app.includes('__bdfStudioAddLayerPlayback'))
   assert.ok(app.includes('projectId: current.id'))
   assert.ok(app.includes('path: job.output_path'))
   assert.ok(app.includes('path: activeAddLayerAudition.path'), 'audition must enter scheduling as a playback source rather than project state')

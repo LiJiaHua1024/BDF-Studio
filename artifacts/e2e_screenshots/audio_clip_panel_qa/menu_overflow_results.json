@@ -1,7 +1,0 @@
-{
-  "clientHeight": 418,
-  "scrollHeight": 471,
-  "scrollTop": 0,
-  "hidden_initially": ["Pitch ±st Apply", "Speed % Apply"],
-  "visible_initially": ["Open audio editor", "Normalize -3dB", "Reverse", "Vocal to MIDI"]
-}

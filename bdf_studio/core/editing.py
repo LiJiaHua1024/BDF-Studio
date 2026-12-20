@@ -443,7 +443,7 @@ def _replace_effect_chain(project: Project, track_id: str | None, chain: list[Ef
 
 def add_effect(project: Project, kind: str, track_id: str | None = None) -> EffectInstance:
     """Append a validated built-in insert to a source track, mixer bus, or the master chain."""
-    if kind not in {"eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"}:
+    if kind not in {"eq3", "vocal_compressor", "studio_reverb", "vocal_deesser", "vocal_eq", "master_limiter"}:
         raise ValueError("unsupported built-in effect type: " + str(kind))
     chain = list(_effect_chain(project, track_id))
     effect = EffectInstance(type=kind)
@@ -494,9 +494,9 @@ def update_effect(project: Project, effect_id: str, patch: dict[str, Any], track
         unknown_compressor = sorted(set(patch["compressor"]) - allowed_compressor)
         if unknown_compressor:
             raise ValueError("unsupported compressor fields: " + ", ".join(unknown_compressor))
-        if data.get("type") != "little_compressor" or not isinstance(data.get("little_compressor"), dict):
-            raise ValueError("compressor patch requires a little_compressor effect")
-        data["little_compressor"].update(patch["compressor"])
+        if data.get("type") != "vocal_compressor" or not isinstance(data.get("vocal_compressor"), dict):
+            raise ValueError("compressor patch requires a vocal_compressor effect")
+        data["vocal_compressor"].update(patch["compressor"])
     if "reverb" in patch:
         if not isinstance(patch["reverb"], dict):
             raise ValueError("reverb patch must be an object")
@@ -504,9 +504,9 @@ def update_effect(project: Project, effect_id: str, patch: dict[str, Any], track
         unknown_reverb = sorted(set(patch["reverb"]) - allowed_reverb)
         if unknown_reverb:
             raise ValueError("unsupported reverb fields: " + ", ".join(unknown_reverb))
-        if data.get("type") != "little_reverb" or not isinstance(data.get("little_reverb"), dict):
-            raise ValueError("reverb patch requires a little_reverb effect")
-        data["little_reverb"].update(patch["reverb"])
+        if data.get("type") != "studio_reverb" or not isinstance(data.get("studio_reverb"), dict):
+            raise ValueError("reverb patch requires a studio_reverb effect")
+        data["studio_reverb"].update(patch["reverb"])
     if "deesser" in patch:
         if not isinstance(patch["deesser"], dict):
             raise ValueError("deesser patch must be an object")
@@ -514,9 +514,9 @@ def update_effect(project: Project, effect_id: str, patch: dict[str, Any], track
         unknown_deesser = sorted(set(patch["deesser"]) - allowed_deesser)
         if unknown_deesser:
             raise ValueError("unsupported deesser fields: " + ", ".join(unknown_deesser))
-        if data.get("type") != "little_deesser" or not isinstance(data.get("little_deesser"), dict):
-            raise ValueError("deesser patch requires a little_deesser effect")
-        data["little_deesser"].update(patch["deesser"])
+        if data.get("type") != "vocal_deesser" or not isinstance(data.get("vocal_deesser"), dict):
+            raise ValueError("deesser patch requires a vocal_deesser effect")
+        data["vocal_deesser"].update(patch["deesser"])
     if "vocal_eq" in patch:
         if not isinstance(patch["vocal_eq"], dict):
             raise ValueError("vocal_eq patch must be an object")
@@ -534,9 +534,9 @@ def update_effect(project: Project, effect_id: str, patch: dict[str, Any], track
         unknown_limiter = sorted(set(patch["limiter"]) - allowed_limiter)
         if unknown_limiter:
             raise ValueError("unsupported limiter fields: " + ", ".join(unknown_limiter))
-        if data.get("type") != "little_limiter" or not isinstance(data.get("little_limiter"), dict):
-            raise ValueError("limiter patch requires a little_limiter effect")
-        data["little_limiter"].update(patch["limiter"])
+        if data.get("type") != "master_limiter" or not isinstance(data.get("master_limiter"), dict):
+            raise ValueError("limiter patch requires a master_limiter effect")
+        data["master_limiter"].update(patch["limiter"])
     if "plugin_parameters" in patch:
         if data.get("type") != "external_plugin" or not isinstance(data.get("external_plugin"), dict):
             raise ValueError("plugin parameter patch requires an external_plugin effect")
@@ -651,7 +651,7 @@ def create_vocal_doubles(
 
     ACE documents the panel inputs and the kinds of humanization, but not its
     proprietary object count/panning or random distribution. This is therefore a
-    deterministic bounded OpenACE interpretation: new vocal tracks contain editable
+    deterministic bounded BDF Studio interpretation: new vocal tracks contain editable
     note copies, never fake rendered audio.
     """
     source = project.track(track_id)
@@ -1488,7 +1488,7 @@ def set_clip_color(project: Project, clip_id: str, color: Any) -> tuple[str, Aud
 
     `None`/empty means the clip follows its current track color, matching the
     documented ACE default. The exact ACE picker/palette internals are undocumented;
-    OpenACE stores a plain local #RRGGBB override without claiming proprietary UI parity.
+    BDF Studio stores a plain local #RRGGBB override without claiming proprietary UI parity.
     """
     normalized = normalize_clip_color(color)
     for track in project.tracks:

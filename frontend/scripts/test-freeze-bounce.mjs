@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
-const outDir = mkdtempSync(join(tmpdir(), 'openace-freeze-'))
+const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-freeze-'))
 execFileSync(process.execPath, [
   new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
   'src/freeze.ts',
@@ -161,7 +161,7 @@ test('freeze source hash matches backend canonical hash and ignores live mixer f
   edited.midi_clips[0].notes[0].pitch = 70
   assert.notEqual(freezeSourceHash(edited), lockedHash)
   const effects = track()
-  effects.effects.push({ id: 'fx_a', type: 'little_reverb', active: true, bypassed: false })
+  effects.effects.push({ id: 'fx_a', type: 'studio_reverb', active: true, bypassed: false })
   assert.notEqual(freezeSourceHash(effects), lockedHash)
   const missingCache = track()
   missingCache.clips = []

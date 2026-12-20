@@ -44,10 +44,10 @@ export default function FirstRunWelcomeCard(props: Props) {
       <h2 id="first-run-welcome-title">{t('Start your first BDF Studio project')}</h2>
       <p>{t('Choose a clean starting point. These original starter templates stay local and fully editable.')}</p>
       <div className="first-run-primary-actions">
-        <button type="button" className="oa-btn primary" disabled={busy} onClick={props.onDemo}>{props.busy === 'demo' ? t('Working…') : t('Open Studio Demo')}</button>
-        <button type="button" className="oa-btn" disabled={busy} onClick={props.onBlank}>{props.busy === 'blank' ? t('Working…') : t('Start blank project')}</button>
+        <button type="button" className="bdf-btn primary" disabled={busy} onClick={props.onDemo}>{props.busy === 'demo' ? t('Working…') : t('Open Studio Demo')}</button>
+        <button type="button" className="bdf-btn" disabled={busy} onClick={props.onBlank}>{props.busy === 'blank' ? t('Working…') : t('Start blank project')}</button>
         {props.onFlashScore && (
-          <button type="button" className="oa-btn" disabled={busy} onClick={props.onFlashScore}>{props.busy === 'flash' ? t('Working…') : t('Flash Score')}</button>
+          <button type="button" className="bdf-btn" disabled={busy} onClick={props.onFlashScore}>{props.busy === 'flash' ? t('Working…') : t('Flash Score')}</button>
         )}
       </div>
       <div className="first-run-template-grid">

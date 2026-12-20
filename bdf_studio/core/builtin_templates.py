@@ -1,8 +1,7 @@
 """Original built-in starter project templates.
 
-The musical skeletons in this module are small deterministic OpenACE-authored
-starting points. They do not copy ACE Studio content, commercial melodies, or
-commercial lyrics, and they are not community/cloud Creative Library entries.
+The musical skeletons in this module are small deterministic original starter
+projects authored for BDF Studio under CC0-1.0.
 """
 from __future__ import annotations
 
@@ -26,8 +25,8 @@ from bdf_studio.core.voice_library import premade_voice_profiles
 
 BAR = PPQ * 4
 BEAT = PPQ
-TEMPLATE_LICENSE = "OpenACE original starter template · CC0-1.0"
-TEMPLATE_PROVENANCE = "openace-builtin-original"
+TEMPLATE_LICENSE = "BDF Studio original starter template · CC0-1.0"
+TEMPLATE_PROVENANCE = "bdf-builtin-original"
 
 
 def _catalog_entry(

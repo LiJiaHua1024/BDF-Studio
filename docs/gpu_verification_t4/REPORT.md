@@ -1,6 +1,6 @@
-# OpenACE NVIDIA T4 真实 GPU 验收包
+# BDF Studio NVIDIA T4 真实 GPU 验收包
 
-本目录是人工验收用紧凑试听包。所有音频均来自真实本地模型推理；真实 GPU 验收未设置 `OPENACE_CI_SYNTH_FIXTURE`。
+本目录是人工验收用紧凑试听包。所有音频均来自真实本地模型推理；真实 GPU 验收未设置 `BDF_STUDIO_CI_SYNTH_FIXTURE`。
 
 ## 一次性试听顺序（约 38 秒）
 
@@ -21,9 +21,9 @@
 
 人工听音发现旧 `08` 实际是直流偏置加底噪。旧门禁漏检的原因是 ACE-Step peak normalization 把带直流的峰值拉到 0.891，而 LUFS K-weighting 会滤掉直流。新增硬门禁为：`max_abs_dc_offset <= 0.05`、`dc_energy_ratio <= 0.05`、`sub20hz_energy_ratio <= 0.15`、`ac_rms >= 0.01`。
 
-真实根因不是 turbo/base 选错：`text2music` 上游自动选择 `acestep-v15-turbo`，8 steps/shift=3 对 turbo 是合适默认值。根因是 OpenACE 把 4s 这类低于 ACE-Step 官方 10–600s 范围的时长直接送入无源音频 `text2music`，过短 silence-conditioned 生成可塌缩成 DC-like 输出。修复是在引擎层以至少 10s 安全时长生成，再裁切/对齐到用户请求时长；因此 4s、8s 和 10–15s 请求都走同一真实用户 API。
+真实根因不是 turbo/base 选错：`text2music` 上游自动选择 `acestep-v15-turbo`，8 steps/shift=3 对 turbo 是合适默认值。根因是 BDF Studio 把 4s 这类低于 ACE-Step 官方 10–600s 范围的时长直接送入无源音频 `text2music`，过短 silence-conditioned 生成可塌缩成 DC-like 输出。修复是在引擎层以至少 10s 安全时长生成，再裁切/对齐到用户请求时长；因此 4s、8s 和 10–15s 请求都走同一真实用户 API。
 
-另发现并修复：`complete`/`lego`/`extract` 是上游 base-only 任务，但 OpenACE 实际沿用了 turbo 风格的 8 steps/shift=3 调度。base 任务现按上游文档使用 32 steps/shift=1；turbo 任务仍使用 8 steps/shift=3。`instrument_layer` 修复前后均无 DC 缺陷。
+另发现并修复：`complete`/`lego`/`extract` 是上游 base-only 任务，但 BDF Studio 实际沿用了 turbo 风格的 8 steps/shift=3 调度。base 任务现按上游文档使用 32 steps/shift=1；turbo 任务仍使用 8 steps/shift=3。`instrument_layer` 修复前后均无 DC 缺陷。
 
 ### ACE 修复前后客观对比
 

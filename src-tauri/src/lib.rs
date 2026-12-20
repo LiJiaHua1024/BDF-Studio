@@ -390,7 +390,6 @@ fn find_repo_root_fallback() -> Option<PathBuf> {
 fn resolve_runtime_paths(app: &AppHandle) -> Result<RuntimePaths, String> {
     let raw_data_dir = match std::env::var_os("BDF_STUDIO_DATA_DIR")
         .filter(|v| !v.is_empty())
-        .or_else(|| std::env::var_os("OPENACE_DATA_DIR").filter(|v| !v.is_empty()))
     {
         Some(custom) => PathBuf::from(custom),
         None => {

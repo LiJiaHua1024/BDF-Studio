@@ -77,7 +77,7 @@ def _make_service(
         monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     else:
         monkeypatch.delenv("BDF_STUDIO_CI_SYNTH_FIXTURE", raising=False)
-        monkeypatch.delenv("OPENACE_CI_SYNTH_FIXTURE", raising=False)
+        monkeypatch.delenv("BDF_STUDIO_CI_SYNTH_FIXTURE", raising=False)
     return RenderService(store, render_root, flash_client=flash_client)
 
 
@@ -90,7 +90,7 @@ def test_video_composer_auto_backend_uses_flash_limit_when_running(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.delenv("BDF_STUDIO_CI_SYNTH_FIXTURE", raising=False)
-    monkeypatch.delenv("OPENACE_CI_SYNTH_FIXTURE", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_CI_SYNTH_FIXTURE", raising=False)
 
     project = Project(title="Composer Limits")
     project.video_track.clip = VideoClip(

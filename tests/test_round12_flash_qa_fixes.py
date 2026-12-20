@@ -193,7 +193,7 @@ def test_round12_draft_escape_gm_playhead_clip_and_frozen_audio_editor_e2e(tmp_p
             try:
                 context = browser.new_context(viewport={"width": 1400, "height": 900})
                 page = context.new_page()
-                page.add_init_script("localStorage.setItem('openace.locale', 'en')")
+                page.add_init_script("localStorage.setItem('bdf_studio.locale', 'en')")
                 page.goto(f"{base}/?round12-qa={time.time()}", wait_until="networkidle")
                 page.wait_for_selector(".general-midi-editor .general-midi-canvas-wrap canvas", timeout=7000)
 
@@ -219,17 +219,17 @@ def test_round12_draft_escape_gm_playhead_clip_and_frozen_audio_editor_e2e(tmp_p
                 lat_input.press_sequentially("40", delay=15)
                 lat_input.press("Enter")
                 assert lat_input.input_value() == "40"
-                assert page.evaluate("() => localStorage.getItem('openace_record_latency_comp_ms')") == "40"
+                assert page.evaluate("() => localStorage.getItem('bdf_studio_record_latency_comp_ms')") == "40"
                 lat_input.click()
                 lat_input.select_text()
                 lat_input.press("Backspace")
                 assert lat_input.input_value() == ""
                 lat_input.press("Escape")
                 assert lat_input.input_value() == "40"
-                assert page.evaluate("() => localStorage.getItem('openace_record_latency_comp_ms')") == "40"
+                assert page.evaluate("() => localStorage.getItem('bdf_studio_record_latency_comp_ms')") == "40"
                 page.get_by_label("Close recording preferences", exact=True).click()
 
-                page.locator(".oa-dock-pill").click()
+                page.locator(".bdf-dock-pill").click()
                 page.wait_for_selector(".v2-drawer-tabs", timeout=4000)
                 page.locator(".v2-drawer-tabs button", has_text="Export").click()
                 page.wait_for_selector(".karaoke-style-editor", timeout=4000)

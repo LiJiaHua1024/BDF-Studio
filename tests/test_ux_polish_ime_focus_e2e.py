@@ -301,7 +301,7 @@ def test_cpu_diffsinger_ready_suppresses_setup_nudge_and_shows_catalog_browser(t
                 page.wait_for_selector(".arrangement-view canvas", timeout=5000)
                 page.wait_for_timeout(600)
 
-                assert page.locator(".oa-setup-nudge").count() == 0, (
+                assert page.locator(".bdf-setup-nudge").count() == 0, (
                     "Installed DiffSinger voicebank+vocoder on CPU must suppress missing-AI setup nudge"
                 )
 

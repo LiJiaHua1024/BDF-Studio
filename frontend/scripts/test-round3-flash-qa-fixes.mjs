@@ -155,5 +155,5 @@ test('Panels, Portals, VideoMonitor scroll, and Grid StudioDock fixes (H4-1..H4-
 
   const v2Css = readFileSync(join(frontendDir, 'src/styles/v2-studio.css'), 'utf-8')
   assert.ok(v2Css.includes('grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr);'))
-  assert.ok(v2Css.includes('.oa-studio-dock-center'))
+  assert.ok(v2Css.includes('.bdf-studio-dock-center'))
 })

@@ -1,6 +1,0 @@
-{
-  "status": "failed",
-  "error": "Error opening '/tmp/t365refdurm1_mhho1/reference.wav': System error.",
-  "output_exists": false,
-  "job_source_audio": "/tmp/t365refdurm1_mhho1/reference.wav"
-}

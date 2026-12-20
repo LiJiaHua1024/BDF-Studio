@@ -50,7 +50,6 @@ def studio_server(tmp_path_factory: pytest.TempPathFactory):
     full_env = {
         **os.environ,
         "BDF_STUDIO_DATA_DIR": str(data_dir),
-        "OPENACE_DATA_DIR": str(data_dir),
         "BDF_STUDIO_HOST": "127.0.0.1",
         "BDF_STUDIO_PORT": str(port),
         "BDF_STUDIO_NO_BROWSER": "1",
@@ -118,8 +117,8 @@ def test_add_layer_and_music_enhancer_panels_real_browser_e2e(studio_server: str
         page = context.new_page()
         page.add_init_script(
             """
-            window.localStorage.setItem('openace_ui_locale', 'en');
-            window.localStorage.setItem('openace_first_run_welcome_dismissed_v1', '1');
+            window.localStorage.setItem('bdf_studio_ui_locale', 'en');
+            window.localStorage.setItem('bdf_studio_first_run_welcome_dismissed_v1', '1');
             """
         )
         page.goto(f"{base}/?project={pid}", wait_until="domcontentloaded")
@@ -214,10 +213,10 @@ def test_mixer_bus_creation_and_video_picture_controls_real_browser_e2e(studio_s
         page = context.new_page()
         page.add_init_script(
             """
-            window.localStorage.setItem('openace_ui_locale', 'en');
-            window.localStorage.setItem('openace_first_run_welcome_dismissed_v1', '1');
-            window.localStorage.setItem('openace_global_tracks', 'on');
-            window.localStorage.setItem('openace_mixer_open', 'on');
+            window.localStorage.setItem('bdf_studio_ui_locale', 'en');
+            window.localStorage.setItem('bdf_studio_first_run_welcome_dismissed_v1', '1');
+            window.localStorage.setItem('bdf_studio_global_tracks', 'on');
+            window.localStorage.setItem('bdf_studio_mixer_open', 'on');
             """
         )
         page.goto(f"{base}/?project={pid}", wait_until="domcontentloaded")

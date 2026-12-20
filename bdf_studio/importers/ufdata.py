@@ -112,7 +112,7 @@ def _pitch_points(raw_pitch) -> list[EnvelopePoint]:
         else:
             cents = _floating(value, "relative pitch") * 100.0
             if abs(cents) > 600:
-                raise RuntimeError("invalid Ufdata pitch: relative pitch exceeds OpenACE ±600-cent automation range")
+                raise RuntimeError("invalid Ufdata pitch: relative pitch exceeds BDF Studio ±600-cent automation range")
             points.append(EnvelopePoint(ticks=tick, value=round(cents, 6), curve="step"))
     return sorted(points, key=lambda point: point.ticks)
 
@@ -138,7 +138,7 @@ def import_ufdata(path: Path, title: str | None = None) -> Project:
         "measurePrefix": measure_prefix,
         "language_policy": "deterministic lyric-script inference (Latin=en, CJK=zh, both=mixed); Japanese fails closed",
         "overlap_policy": "overlapping imported notes become sustain continuations on monophonic vocal tracks",
-        "phoneme_timing_policy": "untimed Ufdata phoneme symbols are re-timed with OpenACE beat-anchored manual-override rules",
+        "phoneme_timing_policy": "untimed Ufdata phoneme symbols are re-timed with BDF Studio beat-anchored manual-override rules",
     }
 
     tempos: dict[int, float] = {}

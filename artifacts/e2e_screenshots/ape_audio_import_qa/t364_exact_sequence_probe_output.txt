@@ -1,7 +1,0 @@
-dt drop start 1.878 localstorage project_77f40b87237d
-backend 2 tracks dt 2.062
-selector visible dt 2.071
-at selector events [{'dt': 2.069, 'event': 'req', 'url': 'http://127.0.0.1:9102/api/uploads/clip_a16d6ac29a88_openace-sine.ape/decoded-audio'}] console []
-after 5 events [{'dt': 2.069, 'event': 'req', 'url': 'http://127.0.0.1:9102/api/uploads/clip_a16d6ac29a88_openace-sine.ape/decoded-audio'}]
-cache files [PosixPath('/tmp/t364exactdata/uploads/decoded_audio/d39fdfb472ef890a746d3fb301348062fd642ca67aa016fe5742a4f367e6d6a3.wav')]
-project track count dom? 1 localstorage project_77f40b87237d

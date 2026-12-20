@@ -160,10 +160,10 @@ def test_popup_layers_media_alt_indicator_edge_autoscroll_and_track_title_browse
             # only the topmost select first; a second Escape closes the parent library.
             page.locator(".rail-global-toggles .voice-library-toggle, .v2-rail-head .voice-library-toggle").first.click()
             page.wait_for_selector(".voice-library-popover", timeout=3000)
-            page.locator(".voice-library-controls .oa-select").first.click()
-            page.wait_for_selector(".oa-select-menu", timeout=3000)
+            page.locator(".voice-library-controls .bdf-select").first.click()
+            page.wait_for_selector(".bdf-select-menu", timeout=3000)
             page.keyboard.press("Escape")
-            page.wait_for_function("document.querySelectorAll('.oa-select-menu').length === 0", timeout=3000)
+            page.wait_for_function("document.querySelectorAll('.bdf-select-menu').length === 0", timeout=3000)
             assert page.locator(".voice-library-popover").count() == 1
             page.keyboard.press("Escape")
             page.wait_for_function("document.querySelectorAll('.voice-library-popover').length === 0", timeout=3000)

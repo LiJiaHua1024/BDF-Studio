@@ -136,7 +136,7 @@ def test_ustx_http_and_zip_imports_block_wave_path_traversal(monkeypatch, tmp_pa
     assert tracks[0]["clips"]
 
 
-def test_desktop_import_accepts_bdfproj_and_openace_json(monkeypatch, tmp_path: Path):
+def test_desktop_import_accepts_bdfproj_and_bdf_json(monkeypatch, tmp_path: Path):
     client, store, _uploads = _setup_client(monkeypatch, tmp_path)
     existing = Project(title="Existing Workspace Project", bpm=120)
     existing.add_track(Track(name="Lead", type=TrackType.VOCAL))
@@ -147,10 +147,10 @@ def test_desktop_import_accepts_bdfproj_and_openace_json(monkeypatch, tmp_path: 
     bdfproj_payload.title = "Imported From BDFProj"
     bdfproj_path.write_text(bdfproj_payload.model_dump_json(indent=2), encoding="utf-8")
 
-    openace_path = tmp_path / "legacy_song.openace.json"
-    openace_payload = Project(title="Legacy OpenACE Project", bpm=110)
-    openace_payload.add_track(Track(name="Vocal", type=TrackType.VOCAL))
-    openace_path.write_text(openace_payload.model_dump_json(indent=2), encoding="utf-8")
+    bdf_path = tmp_path / "legacy_song.bdf.json"
+    bdf_studio_payload = Project(title="Legacy BDF Studio Project", bpm=110)
+    bdf_studio_payload.add_track(Track(name="Vocal", type=TrackType.VOCAL))
+    bdf_path.write_text(bdf_studio_payload.model_dump_json(indent=2), encoding="utf-8")
 
     headers = {"x-bdf-studio-desktop-token": "secret-token"}
     r1 = client.post("/api/desktop/import/project", json={"kind": "bdfproj", "path": str(bdfproj_path)}, headers=headers)
@@ -159,9 +159,9 @@ def test_desktop_import_accepts_bdfproj_and_openace_json(monkeypatch, tmp_path: 
     assert p1["title"] == "Imported From BDFProj"
     assert p1["id"] != existing.id
 
-    r2 = client.post("/api/desktop/import/project", json={"kind": "project", "path": str(openace_path)}, headers=headers)
+    r2 = client.post("/api/desktop/import/project", json={"kind": "project", "path": str(bdf_path)}, headers=headers)
     assert r2.status_code == 200
-    assert r2.json()["title"] == "Legacy OpenACE Project"
+    assert r2.json()["title"] == "Legacy BDF Studio Project"
 
 
 def test_frozen_audio_track_rejects_consolidate_process_warp_before_disk_write(monkeypatch, tmp_path: Path):

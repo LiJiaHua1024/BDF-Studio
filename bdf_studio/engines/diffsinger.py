@@ -1,4 +1,4 @@
-"""OpenUtau-compatible ONNX DiffSinger engine for OpenACE.
+"""OpenUtau-compatible ONNX DiffSinger engine for BDF Studio.
 
 Implements warm ORT session caching (with VRAMManager eviction), per-module speaker
 embedding mixing, duration prediction (linguistic + dur.onnx), AI pitch curve

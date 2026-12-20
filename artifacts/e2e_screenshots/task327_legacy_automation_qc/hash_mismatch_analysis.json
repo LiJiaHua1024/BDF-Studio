@@ -1,8 +1,0 @@
-{
-  "frontend_hash": "e01d68395e30aec7",
-  "backend_hash": "9f5a3a7fe497fc49",
-  "same": false,
-  "backend_extra_key": "absolute_pitch:null present on backend-created boundary anchors but absent on frontend-created anchors",
-  "frontend_length": 866,
-  "backend_length": 954
-}

@@ -94,7 +94,7 @@
   display: none;
 }
 
-.oa-desktop-subwindow-chrome {
+.bdf-desktop-subwindow-chrome {
   flex: none;
   height: 40px;
   min-height: 40px;
@@ -108,16 +108,16 @@
   overflow: hidden;
 }
 
-.oa-desktop-subwindow-chrome .desktop-window-brand {
+.bdf-desktop-subwindow-chrome .desktop-window-brand {
   max-width: min(62vw, 420px);
   padding-left: 0;
 }
 
-.oa-desktop-subwindow-chrome .desktop-window-controls {
+.bdf-desktop-subwindow-chrome .desktop-window-controls {
   align-self: center;
 }
 
-.oa-desktop-subwindow-chrome .desktop-window-control {
+.bdf-desktop-subwindow-chrome .desktop-window-control {
   width: 32px;
   height: 28px;
 }

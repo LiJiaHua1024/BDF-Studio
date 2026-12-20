@@ -738,10 +738,10 @@ class SoulXWorkerManager:
     def _spawn_locked(self) -> subprocess.Popen:
         if self._on_start is not None:
             self._on_start()
-        openace_root = strip_windows_verbatim_prefix(str(Path(__file__).resolve().parents[2]))
+        repo_root = strip_windows_verbatim_prefix(str(Path(__file__).resolve().parents[2]))
         clean_repo = strip_windows_verbatim_prefix(str(self.repo.resolve()))
         env = utf8_subprocess_env()
-        extra_paths = [clean_repo, openace_root]
+        extra_paths = [clean_repo, repo_root]
         existing = env.get("PYTHONPATH", "")
         if existing:
             extra_paths.extend(strip_windows_verbatim_prefix(part) for part in existing.split(os.pathsep) if part)

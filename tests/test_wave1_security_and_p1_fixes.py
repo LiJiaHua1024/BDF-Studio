@@ -332,7 +332,7 @@ def test_eng_01_and_engine_local_03_t0_consonant_and_default_soundfont(monkeypat
     assert non_pad[0].start_ms >= 0.0
 
     monkeypatch.delenv("BDF_STUDIO_DATA_DIR", raising=False)
-    monkeypatch.delenv("OPENACE_DATA_DIR", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_DATA_DIR", raising=False)
     candidates = _soundfont_candidates()
     assert any(path.parent == ROOT / "data" / "soundfonts" for path in candidates)
 

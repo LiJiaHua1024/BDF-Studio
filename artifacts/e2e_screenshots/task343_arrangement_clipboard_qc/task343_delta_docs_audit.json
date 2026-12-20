@@ -1,7 +1,0 @@
-{
-  "original_qc2_memory_only_contradiction_fixed": true,
-  "task307_sentence_now_historical": true,
-  "false_os_or_system_clipboard_claim_found": false,
-  "current_malformed_filtering_claim_overstated_due_breath_shape": true,
-  "evidence": "PARITY_MATRIX.md:761 broadly says semantically malformed snapshots are filtered; ArrangementView.tsx:164 checks only that breaths is an array, not item shape."
-}

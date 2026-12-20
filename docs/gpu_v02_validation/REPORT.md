@@ -1,8 +1,8 @@
-# OpenACE v0.2.0 真 NVIDIA T4 GPU 验收矩阵报告
+# BDF Studio v0.2.0 真 NVIDIA T4 GPU 验收矩阵报告
 
 - GPU：`Tesla T4`，显存 `15360 MiB`，驱动 `580.196.07`
 - 结论：`PASS`
-- 全程未设置 `OPENACE_CI_SYNTH_FIXTURE`；所有音频均由物理 GPU 上的真实 SoulX/ACE-Step 推理产生。
+- 全程未设置 `BDF_STUDIO_CI_SYNTH_FIXTURE`；所有音频均由物理 GPU 上的真实 SoulX/ACE-Step 推理产生。
 - 所有 `_192k.mp3` 证据文件在封装后强制 ffprobe 复验为 48 kHz stereo / 192 kbps；客观 DSP/F0 指标仍直接来自原始 WAV。
 
 ## 多语种 `--control score` 干声样本

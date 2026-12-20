@@ -17,7 +17,7 @@ export interface DawCheckboxProps {
 /** Custom square DAW checkbox preserving native `<input type="checkbox">` Playwright hooks. */
 export function DawCheckbox(props: DawCheckboxProps) {
   const classes = [
-    'oa-checkbox',
+    'bdf-checkbox',
     props.checked ? 'checked' : '',
     props.disabled ? 'disabled' : '',
     props.className || '',
@@ -27,18 +27,18 @@ export function DawCheckbox(props: DawCheckboxProps) {
 
   return (
     <label className={classes} title={props.title}>
-      <span className="oa-checkbox-control">
+      <span className="bdf-checkbox-control">
         <input
           id={props.id}
           data-testid={props.testId}
           type="checkbox"
-          className={['oa-checkbox-native', props.inputClassName || ''].filter(Boolean).join(' ')}
+          className={['bdf-checkbox-native', props.inputClassName || ''].filter(Boolean).join(' ')}
           aria-label={props.ariaLabel}
           checked={props.checked}
           disabled={props.disabled}
           onChange={event => props.onChange(event.target.checked)}
         />
-        <span className="oa-checkbox-box" aria-hidden="true">
+        <span className="bdf-checkbox-box" aria-hidden="true">
           {props.checked && <Check size={11} strokeWidth={2.8} />}
         </span>
       </span>

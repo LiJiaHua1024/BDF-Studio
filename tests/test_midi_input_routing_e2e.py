@@ -178,7 +178,7 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             page.wait_for_timeout(120)
 
             # Polyphonic mode permits overlapping monitored tones; this is an explicit
-            # OpenACE interpretation because ACE does not document live overlap behavior.
+            # BDF Studio interpretation because ACE does not document live overlap behavior.
             mode_select.select_option(value="polyphonic")
             page.wait_for_timeout(850)
             assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_mode"] == "polyphonic"

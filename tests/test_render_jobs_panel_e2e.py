@@ -84,7 +84,7 @@ def test_jobs_panel_fifo_positions_follow_global_queue_order_browser(tmp_path):
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             project_id = project["id"]
-            page.add_init_script(f"window.localStorage.setItem('openace_current_project_id', '{project_id}')")
+            page.add_init_script(f"window.localStorage.setItem('bdf_studio_current_project_id', '{project_id}')")
             page.goto(base + "/?task324=fifo-jobs", wait_until="networkidle")
             page.wait_for_selector(".arrangement-view canvas", timeout=5000)
             drawer = open_studio_tab(page, "jobs")

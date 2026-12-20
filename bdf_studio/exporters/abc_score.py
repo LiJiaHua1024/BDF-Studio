@@ -1,4 +1,4 @@
-"""Deterministic OpenACE Project -> ABC notation and Flash lyrics exporter."""
+"""Deterministic BDF Studio Project -> ABC notation and Flash lyrics exporter."""
 from __future__ import annotations
 
 import math
@@ -435,7 +435,7 @@ def project_to_abc(
     include_chords: bool = True,
     include_ins: bool = False,
 ) -> dict[str, Any]:
-    """Export an OpenACE Project into ACE-Music-V1-Flash-compatible ABC notation + lyrics."""
+    """Export an BDF Studio Project into ACE-Music-V1-Flash-compatible ABC notation + lyrics."""
     warnings: list[str] = []
     vocal_track = _select_vocal_track(project, track_id)
     vocal_notes = vocal_track.active_vocal_notes() if vocal_track is not None else []
@@ -566,7 +566,7 @@ def project_to_abc(
 
 
 def export_abc_file(project: Project, output_path: Path, **kwargs: Any) -> tuple[Path, dict[str, Any]]:
-    """Export an OpenACE Project's ABC score atomically to output_path."""
+    """Export an BDF Studio Project's ABC score atomically to output_path."""
     payload = project_to_abc(project, **kwargs)
     target = Path(output_path)
     atomic_write_text(target, str(payload["abc"]))

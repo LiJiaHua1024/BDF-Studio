@@ -134,8 +134,8 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
             context = browser.new_context(viewport={"width": 1400, "height": 900})
             context.add_init_script(LOOPBACK_INIT)
             context.add_init_script(f"""
-              window.localStorage.setItem('openace_record_latency_comp_ms', '37')
-              window.localStorage.setItem('openace_current_project_id', {json.dumps(project_id)})
+              window.localStorage.setItem('bdf_studio_record_latency_comp_ms', '37')
+              window.localStorage.setItem('bdf_studio_current_project_id', {json.dumps(project_id)})
             """)
             page = context.new_page()
             attach_error_probes(page, "loopback")
@@ -148,14 +148,14 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
             modal.get_by_role("button", name="Cancel", exact=True).click()
             page.wait_for_timeout(150)
             assert page.locator(".latency-calibration-modal").count() == 0
-            assert page.evaluate("window.localStorage.getItem('openace_record_latency_comp_ms')") == "37"
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_record_latency_comp_ms')") == "37"
 
             modal = open_wizard(page)
             modal.get_by_role("button", name="Start measurement", exact=True).click()
             page.wait_for_selector(".latency-calibration-measuring", timeout=2500)
             modal.get_by_role("button", name="Cancel measurement", exact=True).click()
             page.wait_for_selector(".latency-calibration-prepare", timeout=2500)
-            assert page.evaluate("window.localStorage.getItem('openace_record_latency_comp_ms')") == "37"
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_record_latency_comp_ms')") == "37"
 
             undo_depth_before = int(page.locator('[data-testid="undo-button"]').get_attribute("data-undo-depth") or "0")
             project_before = httpx.get(f"{base}/api/projects/{project_id}", timeout=3).json()
@@ -171,7 +171,7 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
             assert constraints["echoCancellation"] is False
             assert constraints["noiseSuppression"] is False
             assert constraints["autoGainControl"] is False
-            assert page.evaluate("window.localStorage.getItem('openace_record_latency_comp_ms')") == "37"
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_record_latency_comp_ms')") == "37"
             apply_button = modal.get_by_role("button", name="Apply compensation", exact=True)
             assert apply_button.is_enabled()
             apply_button.click()
@@ -182,8 +182,8 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
             assert applied_match is not None, result_text
             applied = applied_match.group(1)
             assert abs(int(applied) - measured) <= 0.55, (applied, measured, result_text)
-            assert page.evaluate("window.localStorage.getItem('openace_record_latency_comp_ms')") == applied
-            stored = page.evaluate("JSON.parse(window.localStorage.getItem('openace_record_latency_acoustic_measurement'))")
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_record_latency_comp_ms')") == applied
+            stored = page.evaluate("JSON.parse(window.localStorage.getItem('bdf_studio_record_latency_acoustic_measurement'))")
             assert stored["appliedMs"] == int(applied)
             assert stored["quality"] == "high"
             assert stored["confidence"] >= 70
@@ -196,8 +196,8 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
 
             silent_context = browser.new_context(viewport={"width": 1400, "height": 900})
             silent_context.add_init_script(f"""
-              window.localStorage.setItem('openace_record_latency_comp_ms', '37')
-              window.localStorage.setItem('openace_current_project_id', {json.dumps(project_id)})
+              window.localStorage.setItem('bdf_studio_record_latency_comp_ms', '37')
+              window.localStorage.setItem('bdf_studio_current_project_id', {json.dumps(project_id)})
             """)
             silent = silent_context.new_page()
             attach_error_probes(silent, "silent")
@@ -214,7 +214,7 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
             silent_modal.get_by_role("button", name="Close", exact=True).click()
             open_prefs(silent)
             assert silent.locator("input[aria-label='Recording latency compensation milliseconds']").input_value() == "37"
-            assert silent.evaluate("window.localStorage.getItem('openace_record_latency_comp_ms')") == "37"
+            assert silent.evaluate("window.localStorage.getItem('bdf_studio_record_latency_comp_ms')") == "37"
 
             zh = silent_context.new_page()
             attach_error_probes(zh, "zh")

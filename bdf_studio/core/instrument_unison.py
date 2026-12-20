@@ -2,7 +2,7 @@
 
 ACE documents instrument Unison as multiple AI instruments in one AI Instrument
 Track with per-instrument Gain plus global Offset/Spread. It does not document
-ranges, distributions, or internal rendering. OpenACE validates those controls as
+ranges, distributions, or internal rendering. BDF Studio validates those controls as
 explicit bounded approximations and renders each layer independently with the real
 open instrument backend.
 """

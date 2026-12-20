@@ -46,14 +46,14 @@ def clipboard_text_when_ready(page, predicate=None, timeout=3):
     while time.time() < deadline:
         try:
             text = page.evaluate("() => navigator.clipboard.readText()")
-            if "openace-piano-note-clipboard" in text:
+            if "bdf-studio-piano-note-clipboard" in text:
                 payload = json.loads(text)
                 if predicate is None or predicate(payload):
                     return text
         except Exception:
             pass
         time.sleep(0.1)
-    raise AssertionError(f"expected OpenACE note clipboard payload not written: {text[:160]}")
+    raise AssertionError(f"expected BDF Studio note clipboard payload not written: {text[:160]}")
 
 
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
@@ -127,8 +127,8 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             page.keyboard.press("Control+c")
             copied_text = clipboard_text_when_ready(page, lambda payload: len(payload["notes"]) == 2)
             copied_payload = json.loads(copied_text)
-            assert copied_payload["application"] == "openace"
-            assert copied_payload["kind"] == "openace-piano-note-clipboard"
+            assert copied_payload["application"] == "bdf_studio"
+            assert copied_payload["kind"] == "bdf-studio-piano-note-clipboard"
             assert copied_payload["version"] == 1
             first_payload = next(note for note in copied_payload["notes"] if note["lyric"] == "你")
             assert first_payload["velocity"] == 117
@@ -159,7 +159,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
 
             # Toolbar paste remains available for a valid external-only payload after
             # browser-local/internal state is removed, rather than becoming a dead control.
-            page.evaluate("() => window.localStorage.removeItem('openace-piano-note-clipboard-v1')")
+            page.evaluate("() => window.localStorage.removeItem('bdf-studio-piano-note-clipboard-v1')")
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".piano-roll-canvas", timeout=5000)
             page.wait_for_timeout(600)
@@ -179,7 +179,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             clipboard_text_when_ready(page, lambda payload: len(payload["notes"]) == 2)
 
             # Reload persistence plus unrelated-system-text fallback: the stored
-            # OpenACE note clipboard still pastes after reload.
+            # BDF Studio note clipboard still pastes after reload.
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".piano-roll-canvas", timeout=5000)
             page.wait_for_timeout(600)
@@ -193,7 +193,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             # A malformed marked payload is a loud no-op rather than a silent mutation.
             before = httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["notes"]
             page.evaluate("""() => navigator.clipboard.writeText(JSON.stringify({
-              application: 'openace', kind: 'openace-piano-note-clipboard', version: 1,
+              application: 'bdf_studio', kind: 'bdf-studio-piano-note-clipboard', version: 1,
               notes: [{start_ticks: 'corrupt'}]
             }))""")
             page.keyboard.press("Control+v")

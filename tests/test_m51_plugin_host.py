@@ -15,8 +15,8 @@ from bdf_studio.exporters.master import export_master_wav, export_stems_zip
 
 def make_fake_plugin_tree(root: Path) -> Path:
     scan_dir = root / "plugin-scan"
-    (scan_dir / "OpenACE Test Gain.vst3").mkdir(parents=True)
-    (scan_dir / "OpenACE Test Instrument.vst3").mkdir()
+    (scan_dir / "BDF Studio Test Gain.vst3").mkdir(parents=True)
+    (scan_dir / "BDF Studio Test Instrument.vst3").mkdir()
     (scan_dir / "Broken.vst3").mkdir()
     return scan_dir
 
@@ -72,7 +72,7 @@ def test_missing_pedalboard_capabilities_are_actionable_and_non_crashing(monkeyp
 def test_safe_scan_discovers_effect_instrument_parameters_and_isolates_failures(tmp_path, monkeypatch):
     monkeypatch.setenv(plugin_host.FIXTURE_ENV, "1")
     scan_dir = make_fake_plugin_tree(tmp_path)
-    real_gain = scan_dir / "OpenACE Test Gain.vst3"
+    real_gain = scan_dir / "BDF Studio Test Gain.vst3"
     symlink = scan_dir / "Symlinked Gain.vst3"
     try:
         symlink.symlink_to(real_gain, target_is_directory=True)
@@ -91,9 +91,9 @@ def test_safe_scan_discovers_effect_instrument_parameters_and_isolates_failures(
     assert any("Broken.vst3" in item["path"] for item in result["errors"])
 
     descriptor = effects[0]
-    assert descriptor["name"] == "OpenACE Test Gain"
+    assert descriptor["name"] == "BDF Studio Test Gain"
     assert descriptor["format"] == "vst3"
-    assert descriptor["vendor"] == "OpenACE CI Fixture"
+    assert descriptor["vendor"] == "BDF Studio CI Fixture"
     gain = next(item for item in descriptor["parameters"] if item["name"] == "gain")
     assert gain["label"] == "Gain"
     assert gain["units"] == "x"
@@ -113,7 +113,7 @@ def test_safe_scan_discovers_effect_instrument_parameters_and_isolates_failures(
     assert enabled["default_value"] is True
 
     instrument = instruments[0]
-    assert instrument["name"] == "OpenACE Test Instrument"
+    assert instrument["name"] == "BDF Studio Test Instrument"
 
 
 def test_parameter_metadata_accepts_list_style_host_objects():
@@ -181,7 +181,7 @@ def test_external_plugin_effect_schema_defaults_roundtrip_and_instrument_interce
     assert master_effect.external_plugin is not None
     settings = track_effect.external_plugin
     assert settings is not None
-    assert settings.name == "OpenACE Test Gain"
+    assert settings.name == "BDF Studio Test Gain"
     assert settings.kind == "effect"
     assert settings.parameters["gain"] == pytest.approx(0.5)
     assert settings.parameter_metadata
@@ -218,7 +218,7 @@ def test_plugin_scan_rejects_concurrent_scans_instead_of_multiplying_native_proc
 def test_multi_plugin_bundle_entries_keep_exact_plugin_name(tmp_path, monkeypatch):
     monkeypatch.setenv(plugin_host.FIXTURE_ENV, "1")
     scan_dir = tmp_path / "bundle-scan"
-    (scan_dir / "OpenACE Test Bundle.vst3").mkdir(parents=True)
+    (scan_dir / "BDF Studio Test Bundle.vst3").mkdir(parents=True)
     result = scan_fixture(scan_dir)
     assert len(result["plugins"]) == 2
     assert {item["plugin_name"] for item in result["plugins"]} == {"Bundle Gain", "Bundle Instrument"}
@@ -400,7 +400,7 @@ def test_freeze_renders_external_plugin_and_bounce_keeps_it_editable_downstream(
     _source, destination, _clip, bounce_path = bounce_track_in_place(bounce_project, bounce_track_model.id, tmp_path / "bounce-out", destination="new_track", sample_rate=24000)
     bounced, bounced_sr = read_audio(bounce_path)
     assert bounced_sr == 24000
-    # OpenACE Bounce-in-Place intentionally bakes source audio only and copies the
+    # BDF Studio Bounce-in-Place intentionally bakes source audio only and copies the
     # insert chain onto the destination, preserving editability rather than silently
     # double-rendering native effects.
     bounce_input, _ = read_audio(tmp_path / "bounce-src" / "source.wav")

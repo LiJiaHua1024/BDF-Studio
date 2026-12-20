@@ -74,7 +74,7 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Use': '使用',
   'Import package': '导入模板包',
   'Imported template package “{name}”': '已导入模板包「{name}」',
-  'Export as .openace-template.zip': '导出为 .openace-template.zip',
+  'Export as .bdf-template.zip': '导出为 .bdf-template.zip',
   'Exported template package to {path}': '模板包已导出到 {path}',
   'Template package download started': '模板包下载已开始',
   'Native open dialog failed': '原生打开对话框失败',

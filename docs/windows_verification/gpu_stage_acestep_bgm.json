@@ -1,7 +1,7 @@
 {
   "stage": "acestep_bgm",
   "ok": true,
-  "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_real.wav",
+  "output": "C:\\Users\\Administrator\\repos\\BDF Studio\\artifacts\\local_gpu\\acestep_real.wav",
   "progress_events": [
     {
       "fraction": 0.16,

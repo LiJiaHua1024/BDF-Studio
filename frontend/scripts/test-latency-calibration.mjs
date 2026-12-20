@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
-const outDir = mkdtempSync(join(tmpdir(), 'openace-latency-calibration-'))
+const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-latency-calibration-'))
 execFileSync(process.execPath, [
   new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
   'src/latencyCalibration.ts',
@@ -214,12 +214,12 @@ test('wizard transport worklet and bilingual safety wiring are structurally pres
   const transport = read('../src/components/TransportBar.tsx')
   assert.match(transport, /Measure acoustically…/)
   assert.match(transport, /LatencyCalibrationWizard/)
-  assert.match(transport, /openace_record_latency_acoustic_measurement/)
+  assert.match(transport, /bdf_studio_record_latency_acoustic_measurement/)
   assert.match(transport, /applyLatencyCalibration/)
-  assert.match(transport, /window\.localStorage\.setItem\('openace_record_latency_comp_ms', String\(appliedMs\)\)/)
+  assert.match(transport, /window\.localStorage\.setItem\('bdf_studio_record_latency_comp_ms', String\(appliedMs\)\)/)
 
   const worklet = read('../public/latency-capture-worklet.js')
-  assert.match(worklet, /registerProcessor\('openace-latency-capture'/)
+  assert.match(worklet, /registerProcessor\('bdf-studio-latency-capture'/)
   assert.match(worklet, /currentFrame/)
   assert.match(worklet, /maximumFrames/)
   assert.doesNotMatch(worklet, /output\[[^]]+\]\[[^]]+\]\s*=\s*input/, 'capture worklet must not monitor microphone input audibly')

@@ -1,4 +1,4 @@
-"""Bounded local speech-script parsing for OpenACE Speech Generator."""
+"""Bounded local speech-script parsing for BDF Studio Speech Generator."""
 
 import math
 import re
@@ -47,7 +47,7 @@ def _clean_text(text: str) -> str:
 def parse_speech_script(script: str, default_voice: str, max_characters: int = 3000, max_speakers: int = 4) -> list[SpeechSegment]:
     """Parse explicit @piper-voice turns into validated contiguous speech segments.
 
-    This syntax is an OpenACE interpretation of ACE's @speaker workflow, not a
+    This syntax is an BDF Studio interpretation of ACE's @speaker workflow, not a
     claim about proprietary SeedAudio or ElevenLabs parsing internals.
     """
     default_voice = normalize_speech_voice(default_voice)
@@ -233,7 +233,7 @@ def synthesize_speech_line_preview(speech_engine, output_path: str | Path, voice
         raise ValueError("speech preview output path is required")
     target = Path(output_path).expanduser()
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="openace-speech-preview-", dir=target.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-speech-preview-", dir=target.parent) as temporary:
         staged = Path(temporary) / "preview.wav"
         speech_engine.synthesize_storyboard(staged, [row])
         info = sf.info(str(staged))

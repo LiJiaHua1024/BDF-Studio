@@ -121,14 +121,14 @@ def test_true_peak_db_4x_oversampling_catches_intersample_peaks():
     assert true_peak_db(long_buf, sr) > -1.0
 
 
-def test_little_limiter_enforces_oversampled_true_peak_ceiling():
+def test_master_limiter_enforces_oversampled_true_peak_ceiling():
     sr = 48000
     t = np.arange(sr // 5, dtype=np.float64) / sr
     # Sample peak is 0.672 (-3.45 dBFS), inter-sample true peak is 0.95 (-0.45 dBTP).
     isp = (0.95 * np.sin(2.0 * np.pi * (sr / 4.0) * t + np.pi / 4.0)).astype(np.float32)[:, None]
     effect = EffectInstance(
-        type="little_limiter",
-        little_limiter=LimiterSettings(gain_db=0.0, ceiling_db=-1.0, attack_ms=1.0, release_ms=100.0),
+        type="master_limiter",
+        master_limiter=LimiterSettings(gain_db=0.0, ceiling_db=-1.0, attack_ms=1.0, release_ms=100.0),
     )
     limited = apply_effect_chain(isp, sr, [effect])
     assert true_peak_db(limited, sr) <= -1.0
@@ -137,8 +137,8 @@ def test_little_limiter_enforces_oversampled_true_peak_ceiling():
     impulse = np.zeros((sr // 4, 2), dtype=np.float32)
     impulse[2000] = 0.8
     effect_imp = EffectInstance(
-        type="little_limiter",
-        little_limiter=LimiterSettings(gain_db=12.0, ceiling_db=-6.0, attack_ms=5.0, release_ms=120.0),
+        type="master_limiter",
+        master_limiter=LimiterSettings(gain_db=12.0, ceiling_db=-6.0, attack_ms=5.0, release_ms=120.0),
     )
     limited_imp = apply_effect_chain(impulse, sr, [effect_imp])
     assert true_peak_db(limited_imp, sr) <= -6.0 + 1e-4
@@ -751,7 +751,7 @@ def test_speech_validation_splitting_preview_cleanup_and_mentions(tmp_path):
     with pytest.raises(RuntimeError, match="synth boom"):
         synthesize_speech_line_preview(FailingEngine(), preview_target, "en_US-lessac-medium", "hi")
     assert preview_target.read_bytes() == b"PRIOR_PREVIEW"
-    assert [p.name for p in tmp_path.iterdir() if p.name.startswith("openace-speech-preview")] == []
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith("bdf_studio-speech-preview")] == []
 
     # CHILD-SPEECH-06: consistent @mention parsing for malformed mentions vs prose.
     for malformed in ("@en_US-lessac hello", "@en_US-ryan-medium-extra hello", "@en_US-lessac-medium ok @en_US-lessac bad"):

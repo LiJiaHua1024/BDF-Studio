@@ -76,7 +76,7 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 
 def _linear_volume(db: float) -> float:
-    """Convert OpenUtau's -24..+12 dB fader scale to OpenACE linear gain."""
+    """Convert OpenUtau's -24..+12 dB fader scale to BDF Studio linear gain."""
     return round(10.0 ** (_clamp(float(db), -24.0, 12.0) / 20.0), 6)
 
 
@@ -311,7 +311,7 @@ def import_ustx(
     allowed_wave_root: Path | None = None,
     allow_external_waves: bool = True,
 ) -> Project:
-    """Import a real OpenUtau 0.10 USTX project into OpenACE timeline semantics."""
+    """Import a real OpenUtau 0.10 USTX project into BDF Studio timeline semantics."""
     path = Path(path)
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -385,7 +385,7 @@ def import_ustx(
         comment_had_lang = False
         for part in ordered_voice_parts:
             comment = str(part.get("comment") or "")
-            if comment.startswith(("OpenACE voice_id:", "BDF Studio voice_id:")):
+            if comment.startswith("BDF Studio voice_id:"):
                 raw_meta = comment.split(":", 1)[1].strip()
                 segments = [seg.strip() for seg in raw_meta.split("|")]
                 track.voice_id = segments[0] or "zero-shot-reference"

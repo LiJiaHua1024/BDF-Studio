@@ -45,7 +45,7 @@ def test_manual_punch_in_during_playback_uses_moving_playhead(tmp_path):
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
-            page.add_init_script("window.localStorage.setItem('openace_record_precount_bars','0'); window.localStorage.setItem('openace_record_latency_comp_ms','0')")
+            page.add_init_script("window.localStorage.setItem('bdf_studio_record_precount_bars','0'); window.localStorage.setItem('bdf_studio_record_latency_comp_ms','0')")
             page.goto(base, wait_until="networkidle")
             page.wait_for_selector(".play-button")
 

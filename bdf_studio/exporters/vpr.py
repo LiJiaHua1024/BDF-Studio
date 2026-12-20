@@ -38,7 +38,7 @@ def _volume_value(track_volume: float) -> int:
 def export_vpr(project: Project, output_path: Path) -> Path:
     """Export a VOCALOID5-compatible VPR zip with Project/sequence.json.
 
-    OpenACE voice identities are not commercial VOCALOID compIDs. The score therefore
+    BDF Studio voice identities are not commercial VOCALOID compIDs. The score therefore
     uses the public schema-valid fallback voice identity rather than fabricating a
     singer mapping; users can choose the intended voicebank after host import.
     """

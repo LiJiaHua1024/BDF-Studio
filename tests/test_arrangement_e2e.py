@@ -109,11 +109,11 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
 
             page.evaluate(
                 """() => {
-                  window.__openaceStarts = []
-                  window.__openaceOriginalStart ||= AudioBufferSourceNode.prototype.start
-                  const original = window.__openaceOriginalStart
+                  window.__bdfStudioStarts = []
+                  window.__bdfStudioOriginalStart ||= AudioBufferSourceNode.prototype.start
+                  const original = window.__bdfStudioOriginalStart
                   AudioBufferSourceNode.prototype.start = function(when = 0, offset = 0, duration) {
-                    window.__openaceStarts.push({ when, offset, duration, now: this.context.currentTime })
+                    window.__bdfStudioStarts.push({ when, offset, duration, now: this.context.currentTime })
                     return original.call(this, when, offset, duration)
                   }
                 }"""
@@ -121,7 +121,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.locator('.play-button').click()
             page.wait_for_timeout(350)
             page.locator('.play-button').click()
-            starts = page.evaluate("() => window.__openaceStarts")
+            starts = page.evaluate("() => window.__bdfStudioStarts")
             assert starts and abs((starts[0]["when"] - starts[0]["now"]) - 0.5) < 0.2
             assert starts[0]["offset"] == 0
 
@@ -180,11 +180,11 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.wait_for_timeout(100)
             page.evaluate(
                 """() => {
-                  window.__openaceRampCount = 0
-                  window.__openaceOriginalRamp ||= AudioParam.prototype.linearRampToValueAtTime
-                  const original = window.__openaceOriginalRamp
+                  window.__bdfStudioRampCount = 0
+                  window.__bdfStudioOriginalRamp ||= AudioParam.prototype.linearRampToValueAtTime
+                  const original = window.__bdfStudioOriginalRamp
                   AudioParam.prototype.linearRampToValueAtTime = function(value, endTime) {
-                    window.__openaceRampCount++
+                    window.__bdfStudioRampCount++
                     return original.call(this, value, endTime)
                   }
                 }"""
@@ -192,7 +192,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.locator('.play-button').click()
             page.wait_for_timeout(180)
             page.locator('.play-button').click()
-            assert page.evaluate("() => window.__openaceRampCount") >= 2
+            assert page.evaluate("() => window.__bdfStudioRampCount") >= 2
 
             # Trim the right edge inward by one beat, then the left edge inward by one beat.
             page.mouse.move(box["x"] + 512, box["y"] + 120)
@@ -229,11 +229,11 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.wait_for_timeout(100)
             page.evaluate(
                 """() => {
-                  window.__openaceStarts = []
-                  window.__openaceOriginalStart ||= AudioBufferSourceNode.prototype.start
-                  const original = window.__openaceOriginalStart
+                  window.__bdfStudioStarts = []
+                  window.__bdfStudioOriginalStart ||= AudioBufferSourceNode.prototype.start
+                  const original = window.__bdfStudioOriginalStart
                   AudioBufferSourceNode.prototype.start = function(when = 0, offset = 0, duration) {
-                    window.__openaceStarts.push({ when, offset, duration, now: this.context.currentTime })
+                    window.__bdfStudioStarts.push({ when, offset, duration, now: this.context.currentTime })
                     return original.call(this, when, offset, duration)
                   }
                 }"""
@@ -241,7 +241,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.locator('.play-button').click()
             page.wait_for_timeout(300)
             page.locator('.play-button').click()
-            starts = page.evaluate("() => window.__openaceStarts")
+            starts = page.evaluate("() => window.__bdfStudioStarts")
             assert len(starts) == 2
             assert abs((starts[0]["when"] - starts[0]["now"]) - 0.5) < 0.2
             assert abs(starts[0]["offset"] - 0.5) < 0.03
@@ -277,11 +277,11 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.wait_for_timeout(100)
             page.evaluate(
                 """() => {
-                  window.__openaceRampCount = 0
-                  window.__openaceOriginalRamp ||= AudioParam.prototype.linearRampToValueAtTime
-                  const original = window.__openaceOriginalRamp
+                  window.__bdfStudioRampCount = 0
+                  window.__bdfStudioOriginalRamp ||= AudioParam.prototype.linearRampToValueAtTime
+                  const original = window.__bdfStudioOriginalRamp
                   AudioParam.prototype.linearRampToValueAtTime = function(value, endTime) {
-                    window.__openaceRampCount++
+                    window.__bdfStudioRampCount++
                     return original.call(this, value, endTime)
                   }
                 }"""
@@ -289,7 +289,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.locator('.play-button').click()
             page.wait_for_timeout(180)
             page.locator('.play-button').click()
-            assert page.evaluate("() => window.__openaceRampCount") >= 10
+            assert page.evaluate("() => window.__bdfStudioRampCount") >= 10
 
             # Clip context operations copy/paste across empty space, duplicate, and delete.
             page.mouse.click(box["x"] + 300, box["y"] + 95, button="right")
@@ -367,7 +367,7 @@ def test_vocal_clip_creation_and_editor_membership_browser_slice(tmp_path):
             assert arrangement
 
             # Double-click two empty Vocal Track regions. ACE documents empty-lane
-            # double-click creation; one-bar default length is an explicit OpenACE choice.
+            # double-click creation; one-bar default length is an explicit BDF Studio choice.
             page.mouse.dblclick(arrangement["x"] + 300, arrangement["y"] + 41)
             page.wait_for_timeout(600)
             page.mouse.dblclick(arrangement["x"] + 800, arrangement["y"] + 41)
@@ -556,7 +556,7 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             page.wait_for_timeout(600)
             assert state()["tracks"][1]["vocal_clips"][0]["disabled"] is False
 
-            # Empty durable boundaries may not overlap either. This is OpenACE's
+            # Empty durable boundaries may not overlap either. This is BDF Studio's
             # explicit bounded interpretation because ACE does not document an
             # overlap playback winner for vocal clips.
             page.mouse.dblclick(arrangement["x"] + 140, arrangement["y"] + 41)

@@ -1,8 +1,0 @@
-{
-  "pre_undo_enabled": true,
-  "create_status": 200,
-  "track_cards": 2,
-  "undo_enabled_after_external": false,
-  "external_clip_remaining_after_undo": 1,
-  "bpm_after_undo": 120.0
-}

@@ -1,5 +1,0 @@
-{
-  "status": 422,
-  "text": "{\"detail\":\"invalid MIDI file: Mandarin lyrics contain unsupported character 'l'\"}",
-  "track_count": 1
-}

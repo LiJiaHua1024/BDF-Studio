@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Comprehensive real-GPU acceptance matrix for OpenACE on CUDA hardware.
+"""Comprehensive real-GPU acceptance matrix for BDF Studio on CUDA hardware.
 
-This script never uses OPENACE_CI_SYNTH_FIXTURE. It renders short real SVS/SVC and
+This script never uses BDF_STUDIO_CI_SYNTH_FIXTURE. It renders short real SVS/SVC and
 ACE-Step outputs, measures objective audio/F0/ASR gates, exercises the production
 HTTP render queue and exports, and writes machine-readable results under
 artifacts/gpu_comprehensive/.
@@ -471,7 +471,7 @@ def http_download(url: str, output: Path, timeout: int = 300) -> Path:
 
 
 def http_upload_clip(url: str, audio_path: Path, start_ticks: int = 0, timeout: int = 60) -> dict:
-    boundary = "openace-upload-boundary"
+    boundary = "bdf-studio-upload-boundary"
     filename = audio_path.name.encode()
     parts = []
     for name, value in {"start_ticks": str(start_ticks)}.items():
@@ -509,9 +509,7 @@ def run_http_chain() -> dict:
     data_dir = OUT / "http_data"
     shutil.rmtree(data_dir, ignore_errors=True)
     env = utf8_subprocess_env()
-    env.pop("OPENACE_CI_SYNTH_FIXTURE", None)
     env["BDF_STUDIO_DATA_DIR"] = str(data_dir)
-    env["OPENACE_PORT"] = str(port)
     log = open(OUT / "http_server.log", "w", encoding="utf-8")
     process = subprocess.Popen([sys.executable, "-m", "uvicorn", "bdf_studio.server.app:app", "--host", "127.0.0.1", "--port", str(port)], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
     statuses = []
@@ -669,7 +667,6 @@ def main() -> int:
     parser.add_argument("--only", choices=["svs", "svc", "ace", "speech", "demucs", "midi-ddsp", "http"], nargs="*")
     args = parser.parse_args()
     os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
-    os.environ.pop("OPENACE_CI_SYNTH_FIXTURE", None)
     for child in ("svs", "svc", "ace", "speech", "demucs"):
         (OUT / child).mkdir(parents=True, exist_ok=True)
     runner = Runner(OUT)

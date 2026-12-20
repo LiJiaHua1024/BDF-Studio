@@ -93,7 +93,7 @@ def test_cropped_unwarped_clip_insertion_uses_clicked_warp_position(tmp_path, in
             page.wait_for_selector(".audio-clip-editor", timeout=6000)
 
             warp_card = page.locator(".v2-audio-warp-card")
-            on_button = warp_card.locator(".oa-segmented-item").nth(1)
+            on_button = warp_card.locator(".bdf-segmented-item").nth(1)
             assert (on_button.text_content() or "").strip().upper() == "ON"
             on_button.click()
             page.wait_for_timeout(500)
@@ -224,7 +224,7 @@ def test_cropped_unwarped_identity_marker_drag_and_ctrl_bypass_browser(tmp_path)
             page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 31)
             page.wait_for_selector(".audio-clip-editor", timeout=6000)
             warp_card = page.locator(".v2-audio-warp-card")
-            warp_card.locator(".oa-segmented-item").nth(1).click()
+            warp_card.locator(".bdf-segmented-item").nth(1).click()
             page.wait_for_timeout(500)
             enabled_clip = project_clip(base, project.id)
             assert enabled_clip["warp_active"] is True
@@ -331,7 +331,7 @@ def test_unwarped_active_warp_end_trim_is_bounded_by_output_graph_browser(tmp_pa
             page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 31)
             page.wait_for_selector(".audio-clip-editor", timeout=6000)
             warp_card = page.locator(".v2-audio-warp-card")
-            warp_card.locator(".oa-segmented-item").nth(1).click()
+            warp_card.locator(".bdf-segmented-item").nth(1).click()
             page.wait_for_timeout(500)
             enabled_clip = project_clip(base, project.id)
             assert enabled_clip["warp_active"] is True
@@ -421,7 +421,7 @@ def test_warp_insertion_outside_unwarped_input_is_inert_browser(tmp_path):
                 page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 31)
                 page.wait_for_selector(".audio-clip-editor", timeout=6000)
                 warp_card = page.locator(".v2-audio-warp-card")
-                warp_card.locator(".oa-segmented-item").nth(1).click()
+                warp_card.locator(".bdf-segmented-item").nth(1).click()
                 page.wait_for_timeout(500)
                 enabled_clip = project_clip(base, project.id)
                 assert enabled_clip["warp_active"] is True

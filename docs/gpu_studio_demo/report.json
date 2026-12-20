@@ -17,7 +17,7 @@
         "id": "acestep_15",
         "name": "ACE-Step 1.5 (BGM / Stem / Cover)",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/external/ACE-Step-1.5",
+        "path": "/home/ubuntu/repos/BDF-Studio/external/ACE-Step-1.5",
         "missing": [],
         "detail": "Turbo & Base checkpoints and Python inference dependencies ready."
       },
@@ -49,7 +49,7 @@
         "id": "piper_tts",
         "name": "Piper Neural Speech",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/speech_voices",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/server_data/speech_voices",
         "installed_voices": [],
         "missing": [],
         "detail": "piper-tts installed; voices download on first Speech synthesis."
@@ -58,7 +58,7 @@
         "id": "soulx_singer",
         "name": "SoulX-Singer (SVS & SVC)",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/external/SoulX-Singer",
+        "path": "/home/ubuntu/repos/BDF-Studio/external/SoulX-Singer",
         "missing": [],
         "detail": "Source, SVS/SVC checkpoints and Python dependencies present."
       }
@@ -75,9 +75,9 @@
         "status": "completed",
         "progress": 1.0,
         "message": "completed; clip-local 6 clip(s), 0 cache reuse(s)",
-        "output_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_0b5acdd345ed/vocal.wav",
-        "diagnostic_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_0b5acdd345ed/diagnostic.png",
-        "acoustic_metrics_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_0b5acdd345ed/acoustic_metrics.json",
+        "output_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_0b5acdd345ed/vocal.wav",
+        "diagnostic_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_0b5acdd345ed/diagnostic.png",
+        "acoustic_metrics_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_0b5acdd345ed/acoustic_metrics.json",
         "acoustic_metrics": {
           "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
           "frame_ms": 10.0,
@@ -1607,8 +1607,8 @@
         "status": "completed",
         "progress": 1.0,
         "message": "completed",
-        "output_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_4c8624cfce16/accompaniment.wav",
-        "diagnostic_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_4c8624cfce16/diagnostic.png",
+        "output_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_4c8624cfce16/accompaniment.wav",
+        "diagnostic_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_4c8624cfce16/diagnostic.png",
         "acoustic_metrics_path": null,
         "acoustic_metrics": null,
         "created_at": 1796910217.2231166,
@@ -1616,7 +1616,7 @@
         "error": null,
         "engine": "ACE-Step 1.5",
         "fixture": false,
-        "source_audio": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/vocal_independent_mixes/independent-vocal-mix-9a506859f20646bf8e38c5ea.wav",
+        "source_audio": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/vocal_independent_mixes/independent-vocal-mix-9a506859f20646bf8e38c5ea.wav",
         "reference_voice": null,
         "caption": "warm intimate mandarin pop ballad studio accompaniment in F major, soft felt acoustic grand piano chords, gentle fingerpicked acoustic guitar, warm round electric bass, subtle brushed drums with soft rounded attacks entering gradually in chorus, no hard downbeat snare or cymbal transients at four-bar section boundaries, lush legato string ensemble swelling gently in chorus, clean airy studio mix leaving open midrange pocket for solo female lead vocal, no competing lead piano melody",
         "lyrics": "",
@@ -1658,11 +1658,11 @@
       "chorus_frame_s": 41.5,
       "final_chorus_frame_s": 70.83
     },
-    "vocal_render_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_0b5acdd345ed/vocal.wav",
+    "vocal_render_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_0b5acdd345ed/vocal.wav",
     "vocal_render_mode": "clip_local",
     "exports": {
-      "master_wav": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/studio_demo_master.wav",
-      "karaoke_mp4": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/studio_demo_karaoke.mp4"
+      "master_wav": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/studio_demo_master.wav",
+      "karaoke_mp4": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/studio_demo_karaoke.mp4"
     },
     "base": "http://127.0.0.1:8891"
   },
@@ -1670,7 +1670,7 @@
     "ok": true,
     "failures": [],
     "master": {
-      "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/studio_demo_master.wav",
+      "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/studio_demo_master.wav",
       "duration_s": 78.098,
       "sample_rate": 48000,
       "finite": true,
@@ -1688,7 +1688,7 @@
       }
     },
     "vocal": {
-      "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_0b5acdd345ed/vocal.wav",
+      "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/server_data/renders/project_afab6c225105/job_0b5acdd345ed/vocal.wav",
       "duration_s": 76.5,
       "sample_rate": 24000,
       "finite": true,
@@ -3304,12 +3304,12 @@
     },
     "karaoke_ass_audit": {
       "ok": true,
-      "ass_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/studio_demo_karaoke.ass",
+      "ass_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/studio_demo_karaoke.ass",
       "lyric_chunk_count": 96,
       "hyphen_chunk_count": 0
     },
     "dry_vocal_end_s": 76.25,
-    "xray_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/studio_demo_vocal_xray.png",
+    "xray_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_studio_demo_work/studio_demo_vocal_xray.png",
     "master_mix_clarity": {
       "ok": true,
       "metric": "faster-whisper lyric-token hits on the full master mix; identical vocal/BGM inputs, only mix settings differ",

@@ -21,7 +21,7 @@ def place_imported_mixed_file_batch(
 ) -> dict[str, Any]:
     """Atomically place a mixed score/audio batch onto empty arrangement canvas.
 
-    This is an explicit OpenACE interpretation of ACE's documented multi-file import:
+    This is an explicit BDF Studio interpretation of ACE's documented multi-file import:
     files are materialized independently in original drop order with file tick zero at
     ``start_ticks``. Exact occupied-lane sequential reuse/insertion is undocumented, so
     this batch API has no target-lane mode.

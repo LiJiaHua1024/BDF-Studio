@@ -17,7 +17,7 @@
       "release": "6.8.0-1060-aws",
       "machine": "x86_64",
       "python_version": "3.12.16",
-      "python_executable": "/home/ubuntu/repos/OpenACE/.venv/bin/python"
+      "python_executable": "/home/ubuntu/repos/BDF-Studio/.venv/bin/python"
     },
     "gpu": {
       "status": "ok",
@@ -55,7 +55,7 @@
         "id": "soulx_singer",
         "name": "SoulX-Singer (SVS & SVC)",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/external/SoulX-Singer",
+        "path": "/home/ubuntu/repos/BDF-Studio/external/SoulX-Singer",
         "missing": [],
         "detail": "Source, SVS/SVC checkpoints and Python dependencies present."
       },
@@ -63,7 +63,7 @@
         "id": "soulx_preprocess",
         "name": "SoulX Reference Preprocess",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/external/SoulX-Singer/pretrained_models/SoulX-Singer-Preprocess",
+        "path": "/home/ubuntu/repos/BDF-Studio/external/SoulX-Singer/pretrained_models/SoulX-Singer-Preprocess",
         "missing": [],
         "detail": "Reference voice preprocessing weights and Python dependencies ready."
       },
@@ -71,7 +71,7 @@
         "id": "acestep_15",
         "name": "ACE-Step 1.5 (BGM / Stem / Cover)",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/external/ACE-Step-1.5",
+        "path": "/home/ubuntu/repos/BDF-Studio/external/ACE-Step-1.5",
         "missing": [],
         "detail": "Turbo & Base checkpoints and Python inference dependencies ready."
       },
@@ -79,7 +79,7 @@
         "id": "piper_tts",
         "name": "Piper Neural Speech",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/speech_voices",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/speech_voices",
         "installed_voices": [],
         "missing": [],
         "detail": "piper-tts installed; voices download on first Speech synthesis."
@@ -110,8 +110,8 @@
       }
     ],
     "setup_commands": {
-      "official": "\"/home/ubuntu/repos/OpenACE/.venv/bin/python\" scripts/bootstrap_models.py --install-deps",
-      "china_mirror": "\"/home/ubuntu/repos/OpenACE/.venv/bin/python\" scripts/bootstrap_models.py --install-deps --hf-endpoint https://hf-mirror.com --pypi-mirror https://pypi.tuna.tsinghua.edu.cn/simple",
+      "official": "\"/home/ubuntu/repos/BDF-Studio/.venv/bin/python\" scripts/bootstrap_models.py --install-deps",
+      "china_mirror": "\"/home/ubuntu/repos/BDF-Studio/.venv/bin/python\" scripts/bootstrap_models.py --install-deps --hf-endpoint https://hf-mirror.com --pypi-mirror https://pypi.tuna.tsinghua.edu.cn/simple",
       "ffmpeg_install": "sudo apt-get install -y ffmpeg fonts-noto-cjk",
       "fluidsynth_install": "sudo apt-get install -y fluidsynth fluid-soundfont-gm",
       "windows_msvc": ""
@@ -127,7 +127,7 @@
         "id": "acestep_15",
         "name": "ACE-Step 1.5 (BGM / Stem / Cover)",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/external/ACE-Step-1.5",
+        "path": "/home/ubuntu/repos/BDF-Studio/external/ACE-Step-1.5",
         "missing": [],
         "detail": "Turbo & Base checkpoints and Python inference dependencies ready."
       },
@@ -159,7 +159,7 @@
         "id": "piper_tts",
         "name": "Piper Neural Speech",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/speech_voices",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/speech_voices",
         "installed_voices": [],
         "missing": [],
         "detail": "piper-tts installed; voices download on first Speech synthesis."
@@ -168,7 +168,7 @@
         "id": "soulx_singer",
         "name": "SoulX-Singer (SVS & SVC)",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/external/SoulX-Singer",
+        "path": "/home/ubuntu/repos/BDF-Studio/external/SoulX-Singer",
         "missing": [],
         "detail": "Source, SVS/SVC checkpoints and Python dependencies present."
       }
@@ -189,9 +189,9 @@
         "status": "completed",
         "progress": 1.0,
         "message": "completed with 6 real-donor breath overlay(s); 2 out-of-range/too-short breath event(s) skipped; clip-local 3 clip(s), 0 cache reuse(s)",
-        "output_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_8d01fc0de4d2/vocal.wav",
-        "diagnostic_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_8d01fc0de4d2/diagnostic.png",
-        "acoustic_metrics_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_8d01fc0de4d2/acoustic_metrics.json",
+        "output_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_8d01fc0de4d2/vocal.wav",
+        "diagnostic_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_8d01fc0de4d2/diagnostic.png",
+        "acoustic_metrics_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_8d01fc0de4d2/acoustic_metrics.json",
         "acoustic_metrics": {
           "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
           "frame_ms": 10.0,
@@ -1595,8 +1595,8 @@
         "status": "completed",
         "progress": 1.0,
         "message": "completed",
-        "output_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_1222ccf95ef9/accompaniment.wav",
-        "diagnostic_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_1222ccf95ef9/diagnostic.png",
+        "output_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_1222ccf95ef9/accompaniment.wav",
+        "diagnostic_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_1222ccf95ef9/diagnostic.png",
         "acoustic_metrics_path": null,
         "acoustic_metrics": null,
         "created_at": 1796872689.4374166,
@@ -1604,7 +1604,7 @@
         "error": null,
         "engine": "ACE-Step 1.5",
         "fixture": false,
-        "source_audio": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/vocal_independent_mixes/independent-vocal-mix-a9cb5b448c4d92a984c7cbe6.wav",
+        "source_audio": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/vocal_independent_mixes/independent-vocal-mix-a9cb5b448c4d92a984c7cbe6.wav",
         "reference_voice": null,
         "caption": "intimate mandarin pop ballad backing, acoustic grand piano chords, warm bass guitar, soft legato strings, light brushed drums, clean studio mix leaving space for lead vocal",
         "lyrics": "",
@@ -1642,8 +1642,8 @@
         "status": "completed",
         "progress": 1.0,
         "message": "completed",
-        "output_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_ad10d3906ab2/accompaniment.wav",
-        "diagnostic_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_ad10d3906ab2/diagnostic.png",
+        "output_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_ad10d3906ab2/accompaniment.wav",
+        "diagnostic_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_ad10d3906ab2/diagnostic.png",
         "acoustic_metrics_path": null,
         "acoustic_metrics": null,
         "created_at": 1796872787.6498067,
@@ -1684,8 +1684,8 @@
         "status": "completed",
         "progress": 1.0,
         "message": "completed",
-        "output_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_64dc49014b1a/accompaniment.wav",
-        "diagnostic_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_64dc49014b1a/diagnostic.png",
+        "output_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_64dc49014b1a/accompaniment.wav",
+        "diagnostic_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_64dc49014b1a/diagnostic.png",
         "acoustic_metrics_path": null,
         "acoustic_metrics": null,
         "created_at": 1796872835.7787552,
@@ -1693,7 +1693,7 @@
         "error": null,
         "engine": "ACE-Step 1.5",
         "fixture": false,
-        "source_audio": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_1222ccf95ef9/accompaniment.wav",
+        "source_audio": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_1222ccf95ef9/accompaniment.wav",
         "reference_voice": null,
         "caption": "warm legato chamber strings pad entering softly on the chorus in C major",
         "lyrics": "",
@@ -1726,8 +1726,8 @@
         "status": "completed",
         "progress": 1.0,
         "message": "completed",
-        "output_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_769bcea7b617/accompaniment.wav",
-        "diagnostic_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_769bcea7b617/diagnostic.png",
+        "output_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_769bcea7b617/accompaniment.wav",
+        "diagnostic_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_769bcea7b617/diagnostic.png",
         "acoustic_metrics_path": null,
         "acoustic_metrics": null,
         "created_at": 1796872891.9129384,
@@ -1735,7 +1735,7 @@
         "error": null,
         "engine": "ACE-Step 1.5",
         "fixture": false,
-        "source_audio": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_ad10d3906ab2/accompaniment.wav",
+        "source_audio": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_ad10d3906ab2/accompaniment.wav",
         "reference_voice": null,
         "caption": "seamlessly repaint this section with delicate C major arpeggiated piano while preserving the surrounding ballad arrangement",
         "lyrics": "",
@@ -1768,8 +1768,8 @@
         "status": "completed",
         "progress": 1.0,
         "message": "completed; added separated vocal/instrumental tracks for master_longform",
-        "output_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_b27d469f2c47/separated_vocal.wav",
-        "diagnostic_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_b27d469f2c47/diagnostic.png",
+        "output_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_b27d469f2c47/separated_vocal.wav",
+        "diagnostic_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_b27d469f2c47/diagnostic.png",
         "acoustic_metrics_path": null,
         "acoustic_metrics": null,
         "created_at": 1796873119.0412693,
@@ -1777,7 +1777,7 @@
         "error": null,
         "engine": "Demucs",
         "fixture": false,
-        "source_audio": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/master_longform.wav",
+        "source_audio": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/master_longform.wav",
         "reference_voice": null,
         "caption": "",
         "lyrics": "",
@@ -1803,7 +1803,7 @@
         "auto_shift": false
       }
     },
-    "vocal_render_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_8d01fc0de4d2/vocal.wav",
+    "vocal_render_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_8d01fc0de4d2/vocal.wav",
     "vocal_render_mode": "clip_local",
     "timeline": {
       "chorus_start_s": 20.87,
@@ -1819,7 +1819,7 @@
     "ace_clips": {
       "vocal2bgm": {
         "id": "clip_9c7099ddf030",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_1222ccf95ef9/accompaniment.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_1222ccf95ef9/accompaniment.wav",
         "start_ticks": 0,
         "duration_ticks": 46009,
         "offset_ticks": 0,
@@ -1965,7 +1965,7 @@
       },
       "text2music_before_repaint": {
         "id": "clip_6bb08c603dad",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_ad10d3906ab2/accompaniment.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_ad10d3906ab2/accompaniment.wav",
         "start_ticks": 15360,
         "duration_ticks": 27114,
         "offset_ticks": 0,
@@ -2097,9 +2097,9 @@
       }
     },
     "exports": {
-      "master_wav": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/master_longform.wav",
-      "stems_zip": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/stems_longform.zip",
-      "karaoke_mp4": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/karaoke_longform.mp4"
+      "master_wav": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/master_longform.wav",
+      "stems_zip": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/stems_longform.zip",
+      "karaoke_mp4": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/karaoke_longform.mp4"
     },
     "base": "http://127.0.0.1:8891"
   },
@@ -2107,7 +2107,7 @@
     "ok": true,
     "failures": [],
     "master": {
-      "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/master_longform.wav",
+      "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/master_longform.wav",
       "duration_s": 64.302,
       "sample_rate": 48000,
       "finite": true,
@@ -2125,7 +2125,7 @@
       }
     },
     "vocal": {
-      "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_8d01fc0de4d2/vocal.wav",
+      "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_8d01fc0de4d2/vocal.wav",
       "duration_s": 62.1341,
       "sample_rate": 24000,
       "finite": true,
@@ -3561,7 +3561,7 @@
       ]
     },
     "text2music": {
-      "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_ad10d3906ab2/accompaniment.wav",
+      "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_ad10d3906ab2/accompaniment.wav",
       "duration_s": 36.0,
       "sample_rate": 48000,
       "finite": true,
@@ -3572,7 +3572,7 @@
       "ac_rms": 0.112318
     },
     "repaint": {
-      "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_769bcea7b617/accompaniment.wav",
+      "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_769bcea7b617/accompaniment.wav",
       "duration_s": 36.0,
       "sample_rate": 48000,
       "finite": true,
@@ -3592,7 +3592,7 @@
       "audio_codec": "aac",
       "frame_rate": "30/1",
       "format": {
-        "filename": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/karaoke_longform.mp4",
+        "filename": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/karaoke_longform.mp4",
         "nb_streams": 2,
         "nb_programs": 0,
         "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
@@ -3628,7 +3628,7 @@
       }
     },
     "demucs_vocal": {
-      "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_b27d469f2c47/separated_vocal.wav",
+      "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/server_data/renders/project_cf3f314bd56a/job_b27d469f2c47/separated_vocal.wav",
       "duration_s": 64.302,
       "sample_rate": 44100,
       "finite": true,
@@ -3639,7 +3639,7 @@
       "ac_rms": 0.107705
     },
     "dry_vocal_end_s": 61.879,
-    "xray_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/longform_vocal_xray.png"
+    "xray_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/longform_vocal_xray.png"
   },
   "artifacts": {
     "master_mp3": "master_longform_192k.mp3",
@@ -3654,6 +3654,6 @@
     ]
   },
   "ok": true,
-  "server_log": "/home/ubuntu/repos/OpenACE/artifacts/gpu_longform_work/openace_server.log",
+  "server_log": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_longform_work/bdf_studio_server.log",
   "finished_at": "2026-12-10T03:26:19+0000"
 }

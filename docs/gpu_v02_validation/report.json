@@ -12,14 +12,14 @@
       "project_id": "project_21aebdab4d20",
       "job_id": "job_424708cf1eec",
       "job_message": "completed",
-      "reference_voice": "/home/ubuntu/repos/OpenACE/openace/resources/premade_voices/soulx_demo_en_prompt.mp3",
+      "reference_voice": "/home/ubuntu/repos/BDF-Studio/bdf_studio/resources/premade_voices/soulx_demo_en_prompt.mp3",
       "language": "en",
       "expected_text": "We chase the morning light through open skies",
       "resolved_control_mode": "score",
       "duration_s": 13.375,
       "audio": {
         "mp3": "en_score_dry_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_21aebdab4d20/job_424708cf1eec/vocal.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/server_data/renders/project_21aebdab4d20/job_424708cf1eec/vocal.wav",
         "duration_s": 13.375,
         "sample_rate": 24000,
         "finite": true,
@@ -203,14 +203,14 @@
       "project_id": "project_3d9cb7a95ea3",
       "job_id": "job_8f3e9ec55ce2",
       "job_message": "completed",
-      "reference_voice": "/home/ubuntu/repos/OpenACE/openace/resources/premade_voices/soulx_demo_zh_prompt.mp3",
+      "reference_voice": "/home/ubuntu/repos/BDF-Studio/bdf_studio/resources/premade_voices/soulx_demo_zh_prompt.mp3",
       "language": "yue",
       "expected_text": "今夜星光輕輕照亮海港",
       "resolved_control_mode": "score",
       "duration_s": 13.9452,
       "audio": {
         "mp3": "yue_score_dry_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_3d9cb7a95ea3/job_8f3e9ec55ce2/vocal.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/server_data/renders/project_3d9cb7a95ea3/job_8f3e9ec55ce2/vocal.wav",
         "duration_s": 13.9452,
         "sample_rate": 24000,
         "finite": true,
@@ -438,14 +438,14 @@
       "project_id": "project_3e0b7f43f613",
       "job_id": "job_3bdf145f9ccf",
       "job_message": "completed",
-      "reference_voice": "/home/ubuntu/repos/OpenACE/openace/resources/premade_voices/soulx_demo_zh_prompt.mp3",
+      "reference_voice": "/home/ubuntu/repos/BDF-Studio/bdf_studio/resources/premade_voices/soulx_demo_zh_prompt.mp3",
       "language": "mixed",
       "expected_text": "我们迎着晨光 sing for the light",
       "resolved_control_mode": "score",
       "duration_s": 12.85,
       "audio": {
         "mp3": "mixed_score_dry_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_3e0b7f43f613/job_3bdf145f9ccf/vocal.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/server_data/renders/project_3e0b7f43f613/job_3bdf145f9ccf/vocal.wav",
         "duration_s": 12.85,
         "sample_rate": 24000,
         "finite": true,
@@ -667,7 +667,7 @@
       "lyrics": "就算黑夜偶尔太长",
       "before": {
         "mp3": "repaint_before_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/ace_repaint_source_18s.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/ace_repaint_source_18s.wav",
         "duration_s": 18.0,
         "sample_rate": 48000,
         "finite": true,
@@ -686,7 +686,7 @@
       },
       "after": {
         "mp3": "repaint_after_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_34f3642ed745/job_22501f2118fd/accompaniment.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/server_data/renders/project_34f3642ed745/job_22501f2118fd/accompaniment.wav",
         "duration_s": 18.0,
         "sample_rate": 48000,
         "finite": true,
@@ -736,7 +736,7 @@
       },
       "integration": {
         "clip_id": "clip_6816235a5a78",
-        "updated_clip_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_34f3642ed745/job_22501f2118fd/accompaniment.wav"
+        "updated_clip_path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/server_data/renders/project_34f3642ed745/job_22501f2118fd/accompaniment.wav"
       },
       "ok": true,
       "failures": []
@@ -746,7 +746,7 @@
       "job_id": "job_8286cd842a51",
       "source": {
         "mp3": "complete_vocal_source_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/ace_complete_vocal_source_18s.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/ace_complete_vocal_source_18s.wav",
         "duration_s": 18.0,
         "sample_rate": 48000,
         "finite": true,
@@ -765,7 +765,7 @@
       },
       "output": {
         "mp3": "complete_bgm_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_2b942c71cdbb/job_8286cd842a51/accompaniment.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/server_data/renders/project_2b942c71cdbb/job_8286cd842a51/accompaniment.wav",
         "duration_s": 18.0,
         "sample_rate": 48000,
         "finite": true,
@@ -792,7 +792,7 @@
       },
       "arrangement_clip": {
         "id": "clip_4c362a274815",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_2b942c71cdbb/job_8286cd842a51/accompaniment.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/server_data/renders/project_2b942c71cdbb/job_8286cd842a51/accompaniment.wav",
         "start_ticks": 0,
         "duration_ticks": 17280,
         "offset_ticks": 0,
@@ -878,7 +878,7 @@
       "music_track": "strings",
       "layer": {
         "mp3": "lego_strings_layer_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_f15cfad479ae/job_99092fa87bee/accompaniment.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/server_data/renders/project_f15cfad479ae/job_99092fa87bee/accompaniment.wav",
         "duration_s": 12.0,
         "sample_rate": 48000,
         "finite": true,
@@ -897,7 +897,7 @@
       },
       "before_total_mix": {
         "mp3": "lego_before_total_mix_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/lego_before_total_mix.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/lego_before_total_mix.wav",
         "duration_s": 18.0,
         "sample_rate": 48000,
         "finite": true,
@@ -916,7 +916,7 @@
       },
       "total_mix": {
         "mp3": "lego_total_mix_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/lego_total_mix.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/lego_total_mix.wav",
         "duration_s": 18.0,
         "sample_rate": 48000,
         "finite": true,
@@ -935,7 +935,7 @@
       },
       "arrangement_clip": {
         "id": "clip_2eb790de5d08",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_f15cfad479ae/job_99092fa87bee/accompaniment.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/server_data/renders/project_f15cfad479ae/job_99092fa87bee/accompaniment.wav",
         "start_ticks": 2880,
         "duration_ticks": 11520,
         "offset_ticks": 0,
@@ -998,7 +998,7 @@
       ],
       "before": {
         "mp3": "music_enhance_before_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_39f5bf53736d/music_enhance_inputs/bbb6d57d5576b1ae.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/server_data/renders/project_39f5bf53736d/music_enhance_inputs/bbb6d57d5576b1ae.wav",
         "duration_s": 12.0,
         "sample_rate": 48000,
         "finite": true,
@@ -1017,7 +1017,7 @@
       },
       "after": {
         "mp3": "music_enhance_after_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_39f5bf53736d/job_4b0e9452246a/accompaniment.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/server_data/renders/project_39f5bf53736d/job_4b0e9452246a/accompaniment.wav",
         "duration_s": 12.0,
         "sample_rate": 48000,
         "finite": true,
@@ -1037,7 +1037,7 @@
       "duration_delta_s": 0.0,
       "arrangement_clip": {
         "id": "clip_bc7b5c817088",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_39f5bf53736d/job_4b0e9452246a/accompaniment.wav",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/server_data/renders/project_39f5bf53736d/job_4b0e9452246a/accompaniment.wav",
         "start_ticks": 1920,
         "duration_ticks": 11520,
         "offset_ticks": 0,
@@ -1114,7 +1114,7 @@
         "id": "acestep_15",
         "name": "ACE-Step 1.5 (BGM / Stem / Cover)",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/external/ACE-Step-1.5",
+        "path": "/home/ubuntu/repos/BDF-Studio/external/ACE-Step-1.5",
         "missing": [],
         "detail": "Turbo & Base checkpoints and Python inference dependencies ready."
       },
@@ -1146,7 +1146,7 @@
         "id": "piper_tts",
         "name": "Piper Neural Speech",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/speech_voices",
+        "path": "/home/ubuntu/repos/BDF-Studio/artifacts/gpu_v02_validation_work/server_data/speech_voices",
         "installed_voices": [],
         "missing": [],
         "detail": "piper-tts installed; voices download on first Speech synthesis."
@@ -1155,7 +1155,7 @@
         "id": "soulx_singer",
         "name": "SoulX-Singer (SVS & SVC)",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/external/SoulX-Singer",
+        "path": "/home/ubuntu/repos/BDF-Studio/external/SoulX-Singer",
         "missing": [],
         "detail": "Source, SVS/SVC checkpoints and Python dependencies present."
       }

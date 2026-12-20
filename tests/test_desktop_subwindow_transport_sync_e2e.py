@@ -37,7 +37,7 @@ def _ffmpeg_binary() -> str:
     candidates = [
         os.environ.get("BDF_STUDIO_FFMPEG", ""),
         shutil.which("ffmpeg") or "",
-        "/tmp/openace-ffmpeg-tool/static6/ffmpeg",
+        "/tmp/bdf-studio-ffmpeg-tool/static6/ffmpeg",
     ]
     for candidate in candidates:
         if candidate and Path(candidate).exists():

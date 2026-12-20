@@ -106,7 +106,6 @@ def run_smoke(
 
     env = os.environ.copy()
     env.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
-    env.pop("OPENACE_CI_SYNTH_FIXTURE", None)
     env["BDF_STUDIO_WEBVIEW2_CDP_PORT"] = str(cdp_port)
     env["BDF_STUDIO_WEBVIEW2_DATA_DIR"] = str(wv2_dir)
     env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={cdp_port}"
@@ -397,7 +396,7 @@ def run_smoke(
                 screenshot_dir.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(screenshot_dir / "win_main_zh.png"))
 
-            nudge_btn = page.locator(".oa-setup-nudge button.is-primary")
+            nudge_btn = page.locator(".bdf-setup-nudge button.is-primary")
             nudge_btn.wait_for(state="visible", timeout=10000)
             nudge_btn.click()
             page.locator(".sys-install-card").wait_for(state="visible", timeout=6000)

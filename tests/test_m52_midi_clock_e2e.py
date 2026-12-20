@@ -150,7 +150,7 @@ def test_m52_midi_clock_start_spp_tempo_correction_and_stop(tmp_path):
                 page.wait_for_timeout(350)
                 emit_midi(page, 0xFA)
                 status = wait_for(
-                    lambda: (lambda value: value if value and value.get("running") and value.get("corrections", 0) >= 1 else None)(page.evaluate("() => window.__openaceMidiClockStatus")),
+                    lambda: (lambda value: value if value and value.get("running") and value.get("corrections", 0) >= 1 else None)(page.evaluate("() => window.__bdfStudioMidiClockStatus")),
                     timeout=6,
                     message="MIDI clock corrective seek never occurred",
                 )
@@ -169,7 +169,7 @@ def test_m52_midi_clock_start_spp_tempo_correction_and_stop(tmp_path):
                 assert abs(stopped_position - pre_stop_position) < 180, f"MIDI Stop rewound instead of pausing at the current position: {pre_stop_position} -> {stopped_position}"
                 page.wait_for_timeout(350)
                 assert abs(read_position(page) - stopped_position) < 120
-                stopped_status = page.evaluate("() => window.__openaceMidiClockStatus")
+                stopped_status = page.evaluate("() => window.__bdfStudioMidiClockStatus")
                 assert stopped_status["running"] is False
                 assert stopped_status["clockDriven"] is False
 
@@ -196,7 +196,7 @@ def test_m52_midi_clock_start_spp_tempo_correction_and_stop(tmp_path):
                 persisted = httpx.get(f"{base}/api/projects/{project['id']}", timeout=2).json()
                 assert persisted["bpm"] == 120
                 assert persisted.get("tempo_map") == initial_tempo_map
-                final_status = page.evaluate("() => window.__openaceMidiClockStatus")
+                final_status = page.evaluate("() => window.__bdfStudioMidiClockStatus")
                 assert final_status["corrections"] >= 1
                 page.get_by_test_id("midi-clock-control").click()
                 page.wait_for_selector(".midi-clock-popover", timeout=3000)

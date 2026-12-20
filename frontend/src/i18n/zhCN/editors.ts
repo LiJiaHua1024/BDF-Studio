@@ -198,7 +198,7 @@ export const EDITORS_ZH_CN: Record<string, string> = {
   'Per-note pitch anchors (P); double-click starts a curve, clicks append, right-click/Escape ends, marquee selects, Alt+click deletes': '单音符音高锚点 (P)；双击新建曲线，单击追加锚点，右键/Esc 结束，Alt+点击删除',
   'Anchor': '锚点',
   'Lyrics…': '歌词…',
-  'Open the ACE-style lyrics panel (Ctrl/⌘+E)': '打开批量填词面板 (Ctrl/⌘+E)',
+  'Open the batch lyrics panel (Ctrl/⌘+E)': '打开批量填词面板 (Ctrl/⌘+E)',
   'Clip editor actions': '片段编辑器菜单',
   'Edit actions & view zoom (Copy, Paste, Quantize, Split, Merge, Zoom, Row)': '编辑操作与视图缩放（复制、粘贴、量化、拆分、合并、缩放、行高）',
   'Copy (Ctrl+C)': '复制 (Ctrl+C)',

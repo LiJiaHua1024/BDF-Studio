@@ -27,8 +27,8 @@ function colorAlpha(color: string, alpha: number) {
 type LaneKey = 'pitch_cents' | 'dynamic' | 'air' | 'falsetto' | 'tension' | 'energy' | 'gender' | 'volume' | 'pan'
 type Tab = 'breath' | 'dynamic' | 'advanced' | 'pitch'
 
-const AUTOMATION_CLIPBOARD_STORAGE_KEY = 'openace-vocal-automation-clipboard-v1'
-const AUTOMATION_CLIPBOARD_KIND = 'openace-vocal-automation-clipboard'
+const AUTOMATION_CLIPBOARD_STORAGE_KEY = 'bdf-studio-vocal-automation-clipboard-v1'
+const AUTOMATION_CLIPBOARD_KIND = 'bdf-studio-vocal-automation-clipboard'
 const VALID_AUTOMATION_LANES = new Set<LaneKey>(['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender', 'volume', 'pan'])
 const VALID_AUTOMATION_CURVES = new Set(['linear', 'step'])
 
@@ -74,7 +74,7 @@ function parseAutomationClipboardText(text: string): { clipboard: AutomationClip
   if (!text.includes(AUTOMATION_CLIPBOARD_KIND)) return { clipboard: null, error: '' }
   try {
     const parsed = JSON.parse(text)
-    if (parsed?.application !== 'openace' || parsed.kind !== AUTOMATION_CLIPBOARD_KIND || parsed.version !== 1) return { clipboard: null, error: tr('system clipboard contains invalid BDF Studio automation data; paste was not changed') }
+    if (parsed?.application !== 'bdf-studio' || parsed.kind !== AUTOMATION_CLIPBOARD_KIND || parsed.version !== 1) return { clipboard: null, error: tr('system clipboard contains invalid BDF Studio automation data; paste was not changed') }
     const clipboard = validateAutomationClipboard(parsed.clipboard)
     if (!clipboard) return { clipboard: null, error: tr('system clipboard contains invalid BDF Studio automation data; paste was not changed') }
     return { clipboard, error: '' }
@@ -1027,7 +1027,7 @@ function AutomationLane(props: Props) {
   }
 
   function automationClipboardPayload(clipboard: AutomationClipboard) {
-    return { application: 'openace', kind: AUTOMATION_CLIPBOARD_KIND, version: 1, clipboard }
+    return { application: 'bdf-studio', kind: AUTOMATION_CLIPBOARD_KIND, version: 1, clipboard }
   }
 
   function persistAutomationClipboard(clipboard: AutomationClipboard) {

@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
-const outDir = mkdtempSync(join(tmpdir(), 'openace-arrangement-snap-'))
+const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-arrangement-snap-'))
 execFileSync(process.execPath, [
   new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
   'src/arrangementSnap.ts',

@@ -58,7 +58,7 @@ class DemucsStemSeparator:
     ) -> tuple[Path, Path]:
         if importlib.util.find_spec("demucs") is None:
             raise EngineUnavailable(
-                "Demucs is not installed. Install OpenACE GPU extras (`pip install -e .[gpu]`) "
+                "Demucs is not installed. Install BDF Studio GPU extras (`pip install -e .[gpu]`) "
                 "or `pip install demucs` on the local machine; no API key is required."
             )
         if not Path(source_audio).exists():

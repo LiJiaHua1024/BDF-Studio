@@ -701,12 +701,12 @@ def delete_project_template(template_id: str) -> str:
 
 
 def export_project_template(template_id: str, target_path: str) -> str:
-    """Export a local template as a portable .openace-template.zip package with validated assets and voice-reference metadata."""
+    """Export a local template as a portable .bdf-template.zip package with validated assets and voice-reference metadata."""
     return json.dumps(_template_library().export_template(template_id, Path(target_path)), ensure_ascii=False)
 
 
 def import_project_template(package_path: str) -> str:
-    """Validate and import a portable .openace-template.zip package into the local template library."""
+    """Validate and import a portable .bdf-template.zip package into the local template library."""
     template = _template_library().import_template(Path(package_path))
     notify_template_library("imported", template)
     return json.dumps(template, ensure_ascii=False)
@@ -830,7 +830,7 @@ def import_arrangement_files_into_project(project_id: str, paths: list[str], sta
 
     Paths must include at least one supported score file (.mid/.midi/.musicxml/.xml/.mxl/.ufdata)
     and one supported audio file (.wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif/.ape). This explicit
-    OpenACE interpretation places each file independently in original order with file tick zero
+    BDF Studio interpretation places each file independently in original order with file tick zero
     at start_ticks. Exact occupied-lane multi-file reuse/insertion remains undocumented and is
     therefore not claimed.
     """
@@ -896,7 +896,7 @@ def import_audio_files_into_project(project_id: str, paths: list[str], start_tic
     """Import one or more external audio files into a project arrangement.
     A single file may target an audio/accompaniment lane; multi-file batches require an
     empty-canvas drop and create one new audio track per file in order at the same
-    file-zero tick. Files are copied into the durable OpenACE media library, measured at
+    file-zero tick. Files are copied into the durable BDF Studio media library, measured at
     the actual arrangement position through the destination tempo map, and placed
     atomically. Exact occupied-lane multi-file reuse/insertion remains undocumented.
     """
@@ -964,7 +964,7 @@ def list_ai_instruments() -> str:
     """List the truthful optional Apache-2.0 MIDI-DDSP/URMP open neural instrument catalog."""
     return dumps({
         "backend": "midi-ddsp",
-        "truth_boundary": "open neural approximation, not ACE Studio proprietary AI instruments",
+        "truth_boundary": "Apache-2.0 MIDI-DDSP/URMP open neural instrument synthesis",
         "instruments": [{"name": name, **meta} for name, meta in sorted(AI_INSTRUMENTS.items())],
     })
 
@@ -1066,7 +1066,7 @@ def delete_effect(project_id: str, target: str, effect_id: str) -> str:
 
 
 def list_fx_library() -> str:
-    """List built-in insert metadata, persisted likes/recent usage, premade OpenACE chains, and user-saved FX-chain presets."""
+    """List built-in insert metadata, persisted likes/recent usage, premade BDF Studio chains, and user-saved FX-chain presets."""
     return dumps(library_payload(library_root(_data_dir())))
 
 
@@ -1263,7 +1263,7 @@ def import_vocal_midi_into_project(project_id: str, path: str, track_id: str = "
     """Import a MIDI file as vocal score tracks into an existing project.
 
     With split_polyphony=true, overlapping channel content is split into deterministic
-    monophonic melody tracks using OpenACE's documented lowest-free chronological lane
+    monophonic melody tracks using BDF Studio's documented lowest-free chronological lane
     interpretation. File tick zero maps to start_ticks and destination tempo remains authoritative.
     """
     imported = import_midi(Path(path), title=Path(path).stem, split_polyphony=split_polyphony)
@@ -1326,7 +1326,7 @@ def edit_instrument_unison(project_id: str, operation: str, track_id: str, enabl
 
     operation is configure, add, update, duplicate, delete, or reorder. Layers are
     independently synthesized open MIDI-DDSP instruments; Offset/Spread use explicit
-    bounded OpenACE approximations because ACE internals/ranges are undocumented.
+    bounded BDF Studio approximations because ACE internals/ranges are undocumented.
     """
     store_obj = _store()
     with _project_mutation_lock(project_id):
@@ -1452,7 +1452,7 @@ def set_external_plugin_parameter(project_id: str, effect_id: str, name: str, va
 
 
 def configure_vocal_unison(project_id: str, track_id: str, enabled: bool | None = None, offset_ms: float | None = None, spread: float | None = None) -> str:
-    """Configure documented vocal Unison state; Offset/Spread are OpenACE bounded approximations because ACE exact internals are undocumented."""
+    """Configure documented vocal Unison state; Offset/Spread are BDF Studio bounded approximations because ACE exact internals are undocumented."""
     store_obj = _store()
     with _project_mutation_lock(project_id):
         project = store_obj.get(project_id)
@@ -1485,7 +1485,7 @@ def edit_vocal_unison(project_id: str, track_id: str, operation: str, unison_voi
 
 
 def create_vocal_doubles(project_id: str, track_id: str, count: int = 2, similarity: float = 87.5, randomize_user_pitch: bool = False, seed: int | None = None) -> str:
-    """Create deterministic editable vocal-double tracks with documented similarity/pitch humanization; exact ACE count/pan/random distribution is undocumented, so this is a bounded OpenACE interpretation."""
+    """Create deterministic editable vocal-double tracks with documented similarity/pitch humanization; exact ACE count/pan/random distribution is undocumented, so this is a bounded BDF Studio interpretation."""
     store_obj = _store()
     with _project_mutation_lock(project_id):
         project = store_obj.get(project_id)
@@ -1857,7 +1857,7 @@ def create_video_composer_session(project_id: str, title: str = "") -> str:
 async def video_compose_music(project_id: str, prompt: str, session_id: str = "", use_loop: bool = False, session_title: str = "", backend: str = "auto") -> str:
     """Score the project video with measurable local visual signals plus real ACE-Step or ACE Music v1 Flash text2music.
 
-    This is music-only: OpenACE does not fake proprietary semantic frame understanding or
+    This is music-only: BDF Studio does not fake proprietary semantic frame understanding or
     third-party sound-effect generation. Pass an existing session_id to refine within that
     session; omit it to create a new session.
     """
@@ -3028,7 +3028,7 @@ def prepare_handoff_clip(project_id: str, track_id: str, kind: str, clip_id: str
 
 
 def export_project_abc(project_id: str, output_path: str = "", track_id: str = "", include_chords: bool = True, include_ins: bool = False) -> str:
-    """Export an OpenACE project's vocal/chord score as ABC notation (optionally writing to output_path)."""
+    """Export an BDF Studio project's vocal/chord score as ABC notation (optionally writing to output_path)."""
     project = _store().get(project_id)
     if output_path.strip():
         out, payload = export_abc_file(project, Path(output_path), track_id=track_id or None, include_chords=include_chords, include_ins=include_ins)
@@ -3305,7 +3305,7 @@ async def flash_generate_from_score(
 
 
 async def flash_import_session(project_id: str, session_id: str, track_name: str = "", start_ticks: int = 0, split_stems: bool = False, extract_vocal_midi: bool = False) -> str:
-    """Import a completed ACE Music Flash session WAV into an OpenACE accompaniment track and optionally split stems & extract vocal MIDI."""
+    """Import a completed ACE Music Flash session WAV into an BDF Studio accompaniment track and optionally split stems & extract vocal MIDI."""
     store_obj = _store()
     flash = _flash_client()
     service = _render_service()

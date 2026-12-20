@@ -164,7 +164,7 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
                     note.language = _language_for_lyrics(note.lyric)
             if split_polyphony:
                 # ACE documents Ctrl/⌘-drag split-polyphony import but not its voice allocation.
-                # OpenACE uses deterministic lowest-free chronological lanes: the first layer
+                # BDF Studio uses deterministic lowest-free chronological lanes: the first layer
                 # receives the earliest/lowest simultaneous note, and each later note joins the
                 # first layer whose previous note has ended.
                 layers: list[list[Note]] = []

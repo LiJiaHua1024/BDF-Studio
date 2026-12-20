@@ -1,4 +1,0 @@
-{
-  "error": "instrument-layer time selection requires both start_s and end_s",
-  "type": "ValueError"
-}

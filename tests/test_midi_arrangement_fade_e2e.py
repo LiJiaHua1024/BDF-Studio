@@ -88,11 +88,11 @@ def test_midi_clip_fades_and_crossfade_browser_workflow(tmp_path):
 
             page.evaluate(
                 """() => {
-                  window.__openaceMidiCurves = []
-                  window.__openaceOriginalCurve ||= AudioParam.prototype.setValueCurveAtTime
-                  const original = window.__openaceOriginalCurve
+                  window.__bdfStudioMidiCurves = []
+                  window.__bdfStudioOriginalCurve ||= AudioParam.prototype.setValueCurveAtTime
+                  const original = window.__bdfStudioOriginalCurve
                   AudioParam.prototype.setValueCurveAtTime = function(curve, startTime, duration) {
-                    window.__openaceMidiCurves.push({ first: curve[0], middle: curve[Math.floor(curve.length / 2)], last: curve[curve.length - 1], duration })
+                    window.__bdfStudioMidiCurves.push({ first: curve[0], middle: curve[Math.floor(curve.length / 2)], last: curve[curve.length - 1], duration })
                     return original.call(this, curve, startTime, duration)
                   }
                 }"""
@@ -100,7 +100,7 @@ def test_midi_clip_fades_and_crossfade_browser_workflow(tmp_path):
             page.locator('.play-button').click()
             page.wait_for_timeout(350)
             page.locator('button[title="Stop"]').click()
-            curves = page.evaluate("() => window.__openaceMidiCurves")
+            curves = page.evaluate("() => window.__bdfStudioMidiCurves")
             assert curves
             assert any(item["first"] < 0.01 and item["middle"] > 0.2 for item in curves)
 

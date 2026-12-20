@@ -216,8 +216,8 @@ def test_sanitize_filename_component_handles_windows_hazards():
     assert sanitize_filename_component("COM1.mp3") == "_COM1.mp3"
     assert sanitize_filename_component("LPT9.txt") == "_LPT9.txt"
     assert sanitize_filename_component('bad:name<with>?*"chars|.wav', preserve_spaces=True) == "bad_name_with____chars_.wav"
-    assert sanitize_filename_component("trailing...  ", fallback="openace") == "trailing"
-    assert sanitize_filename_component("...", fallback="openace") == "openace"
+    assert sanitize_filename_component("trailing...  ", fallback="bdf_studio") == "trailing"
+    assert sanitize_filename_component("...", fallback="bdf_studio") == "bdf_studio"
     assert sanitize_filename_component("my song.mp4", preserve_spaces=False) == "my_song.mp4"
     assert sanitize_filename_component("my song.mp4", preserve_spaces=True) == "my song.mp4"
 
@@ -508,7 +508,7 @@ def test_concurrent_atomic_save_and_shared_read_roundtrip(tmp_path):
 
     project = Project(title="shared read")
     project.add_track(Track(name="Lead"))
-    path = tmp_path / "shared.openace.json"
+    path = tmp_path / "shared.bdfproj"
     project.save(path)
     failures: list[str] = []
     stop = threading.Event()

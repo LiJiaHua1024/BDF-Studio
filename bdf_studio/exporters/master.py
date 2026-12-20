@@ -20,7 +20,7 @@ from bdf_studio.core.audio import (
 )
 from bdf_studio.core.chords import render_chord_track_audio
 from bdf_studio.core.crossfade import apply_automatic_crossfades
-from bdf_studio.core.effects import apply_effect_chain, apply_little_limiter, apply_room_effect
+from bdf_studio.core.effects import apply_effect_chain, apply_master_limiter, apply_room_effect
 from bdf_studio.core.expression import _seconds_to_ticks_array
 from bdf_studio.core.freeze import frozen_track_is_fresh, resolve_media_path
 from bdf_studio.core.midi_clips import control_value_at, midi_crossfade_intervals
@@ -205,7 +205,7 @@ def _run_adaptive_peak_limited_master(input_path: Path, output_path: Path, sampl
 def write_standards_compliant_master(samples: np.ndarray, output_path: Path, sample_rate: int) -> Path:
     """Write a master whose loudness is validated with ffmpeg rather than approximation."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="openace-premaster-", dir=output_path.parent) as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-premaster-", dir=output_path.parent) as tmp_dir:
         work_dir = Path(tmp_dir)
         temporary = work_dir / "premaster.wav"
         candidate = work_dir / "candidate.wav"
@@ -300,7 +300,7 @@ def embedded_video_audio_audible(project: Project) -> bool:
 
 def _decode_embedded_video_audio(path: Path, sample_rate: int) -> np.ndarray:
     """Decode video-embedded audio through ffmpeg because soundfile cannot read MP4/MOV."""
-    with tempfile.TemporaryDirectory(prefix="openace-video-audio-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-video-audio-") as temporary:
         wav = Path(temporary) / "embedded.wav"
         cmd = [
             "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
@@ -485,7 +485,7 @@ def _midi_track_buffer(
 ) -> tuple[np.ndarray, int] | None:
     """Render non-source MIDI clips through FluidSynth when available.
 
-    FluidSynth uses the installed freely redistributable GM SF2 and OpenACE's exact
+    FluidSynth uses the installed freely redistributable GM SF2 and BDF Studio's exact
     project tempo-map timing. On hosts without FluidSynth/SF2 the deterministic
     triangle-plus-octave approximation remains as a clearly documented fallback;
     neither path is represented as ACE's proprietary piano library. Manual MIDI clip
@@ -948,12 +948,12 @@ def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48
         rendered, rendered_sr = read_audio(output_path)
         scaled = rendered * master_volume
         if master_volume > 1.0:
-            scaled = apply_little_limiter(
+            scaled = apply_master_limiter(
                 scaled,
                 rendered_sr,
                 EffectInstance(
-                    type="little_limiter",
-                    little_limiter=LimiterSettings(
+                    type="master_limiter",
+                    master_limiter=LimiterSettings(
                         gain_db=0.0,
                         ceiling_db=LOUDNESS_TRUE_PEAK_TARGET_DBTP,
                         attack_ms=2.0,
@@ -976,7 +976,7 @@ def export_compressed_master(project: Project, output_path: Path, fmt: str, samp
     }
     if fmt not in codec_args:
         raise ValueError(f"unsupported compressed master format: {fmt}")
-    with tempfile.TemporaryDirectory(prefix="openace-encode-", dir=output_path.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-encode-", dir=output_path.parent) as temporary:
         wav = Path(temporary) / "master.wav"
         staged = Path(temporary) / f"encoded.{fmt}"
         export_master_wav(project, wav, sample_rate=sample_rate, start_ticks=start_ticks, end_ticks=end_ticks)
@@ -998,7 +998,7 @@ def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 480
     range_seconds = _validated_export_range_seconds(project, start_ticks, end_ticks)
     manifest = {"sample_rate": sample_rate, "format": "pcm_s24le wav", "processing": "active track insert effects and room effect with preserved decay tails, clip gain, clip fades, automatic same-track crossfades, static/automated track volume/pan, plus audible chord track stem and embedded video audio stem when present and unmuted; source stems are pre-bus and exclude send, bus, and master processing; no per-stem loudness normalization", "range_ticks": {"start": start_ticks, "end": end_ticks} if range_seconds is not None else None, "tracks": [], "skipped": []}
     used_names: set[str] = set()
-    with tempfile.TemporaryDirectory(prefix="openace-stems-", dir=output_path.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-stems-", dir=output_path.parent) as temporary:
         stem_dir = Path(temporary)
         if not project.chord_track.mute and project.chord_track.clips and not _any_active_solo(project):
             chord_audio = render_chord_track_audio(project, sample_rate)
@@ -1498,7 +1498,7 @@ def _ffmpeg_hex(hex_color: str) -> str:
 
 
 def _write_vinyl_png(path: Path, size: int, accent: str, primary: str) -> None:
-    """Generate OpenACE's original vinyl/disc image locally; no stock or brand artwork."""
+    """Generate BDF Studio's original vinyl/disc image locally; no stock or brand artwork."""
     accent_rgb = _rgb(accent)
     primary_rgb = _rgb(primary)
     center = (size - 1) / 2.0
@@ -1670,7 +1670,7 @@ def _render_lyrics_composition(
         + "[bg]"
     )
 
-    with tempfile.TemporaryDirectory(prefix="openace-lyrics-assets-") as asset_temporary:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-lyrics-assets-") as asset_temporary:
         asset_dir = Path(asset_temporary)
         filter_chains = [background_chain]
         composite = "[bg]"
@@ -1748,9 +1748,9 @@ def _render_lyrics_composition(
             ring_y = vinyl_layout["ring_y"]
             vinyl_x = vinyl_layout["vinyl_x"]
             vinyl_y = vinyl_layout["vinyl_y"]
-            vinyl_asset = asset_dir / "openace-generated-vinyl.png"
-            mask_asset = asset_dir / "openace-generated-spectrum-ring.png"
-            guide_asset = asset_dir / "openace-generated-spectrum-guide.png"
+            vinyl_asset = asset_dir / "bdf-studio-generated-vinyl.png"
+            mask_asset = asset_dir / "bdf-studio-generated-spectrum-ring.png"
+            guide_asset = asset_dir / "bdf-studio-generated-spectrum-guide.png"
             _write_vinyl_png(vinyl_asset, 512, accent, primary)
             _write_annulus_mask_png(mask_asset, 512)
             _write_annulus_guide_png(guide_asset, 512, accent)
@@ -1777,8 +1777,8 @@ def _render_lyrics_composition(
             composite = "[scenebg]"
         elif effect == "stage_pulse":
             beam_width = max(120, int(width * 0.18))
-            beam_a_asset = asset_dir / "openace-generated-beam-a.png"
-            beam_b_asset = asset_dir / "openace-generated-beam-b.png"
+            beam_a_asset = asset_dir / "bdf-studio-generated-beam-a.png"
+            beam_b_asset = asset_dir / "bdf-studio-generated-beam-b.png"
             _write_light_beam_png(beam_a_asset, 256, 768, accent, 0.34)
             _write_light_beam_png(beam_b_asset, 256, 768, "#FFFFFF", -0.30)
             beam_a_input = add_input(["-loop", "1", "-framerate", "30", "-i", str(beam_a_asset)])
@@ -1919,7 +1919,7 @@ def render_lyrics_cover_frame(project: Project, master_wav: Path, output_path: P
     """
     duration, frames = _audio_duration_and_frames(master_wav)
     if frames == 0:
-        with tempfile.TemporaryDirectory(prefix="openace-cover-silence-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="bdf-studio-cover-silence-") as temporary:
             silent = Path(temporary) / "silent-master.wav"
             write_wav(silent, np.zeros(int(48000 * 0.9), dtype=np.float32), 48000)
             return render_lyrics_cover_frame(project, silent, output_path, master_start_seconds=master_start_seconds)
@@ -1937,7 +1937,7 @@ def render_lyrics_cover_frame(project: Project, master_wav: Path, output_path: P
         width, height = 270, 480
     else:
         width, height = 480, 270
-    with tempfile.TemporaryDirectory(prefix="openace-cover-ass-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-cover-ass-") as temporary:
         ass = Path(temporary) / "cover.ass"
         return _render_lyrics_composition(
             project,
@@ -1955,7 +1955,7 @@ def render_lyrics_cover_frame(project: Project, master_wav: Path, output_path: P
 
 def export_lyrics_video_master(project: Project, output_path: Path) -> Path:
     """Render a karaoke MP4 directly from the project master for CLI/MCP export atoms."""
-    with tempfile.TemporaryDirectory(prefix="openace_mp4_") as temporary:
+    with tempfile.TemporaryDirectory(prefix="bdf_studio_mp4_") as temporary:
         master = Path(temporary) / "master.wav"
         export_master_wav(project, master)
         return export_lyrics_video(project, master, output_path)

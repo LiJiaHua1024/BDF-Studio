@@ -1,9 +1,9 @@
-# OpenACE 真实 GPU 长篇歌曲验收报告
+# BDF Studio 真实 GPU 长篇歌曲验收报告
 
 - GPU：`Tesla T4`，总显存 `15360 MiB`，驱动 `580.196.07`
 - 工程时长/主混音时长：`64.302` s
 - 结论：`PASS`
-- 本验收全程未设置 `OPENACE_CI_SYNTH_FIXTURE`；所有神经渲染均通过真实 HTTP Server + 队列 Worker 执行。
+- 本验收全程未设置 `BDF_STUDIO_CI_SYNTH_FIXTURE`；所有神经渲染均通过真实 HTTP Server + 队列 Worker 执行。
 
 ## 核心客观门禁
 

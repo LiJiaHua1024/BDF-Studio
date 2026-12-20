@@ -1,1 +1,1 @@
-"""OpenACE web/API server."""
+"""BDF Studio web/API server."""

@@ -15,28 +15,28 @@ ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/desktop_chrome_qa"
 
 TAURI_CONTROL_MOCK = """
-window.__openaceWindowState = { minimized: false, maximized: false };
-window.__openaceWindowCalls = [];
+window.__bdfStudioWindowState = { minimized: false, maximized: false };
+window.__bdfStudioWindowCalls = [];
 window.__TAURI__ = {
   core: {
     invoke(cmd, args) {
       if (cmd === 'get_desktop_token') return Promise.resolve('desktop-chrome-e2e-token');
       if (cmd === 'desktop_window_state') {
-        return Promise.resolve({ ok: true, ...window.__openaceWindowState, frameless: true });
+        return Promise.resolve({ ok: true, ...window.__bdfStudioWindowState, frameless: true });
       }
       if (cmd === 'desktop_minimize') {
-        window.__openaceWindowCalls.push('minimize');
-        window.__openaceWindowState.minimized = true;
-        return Promise.resolve({ ok: true, ...window.__openaceWindowState, frameless: true });
+        window.__bdfStudioWindowCalls.push('minimize');
+        window.__bdfStudioWindowState.minimized = true;
+        return Promise.resolve({ ok: true, ...window.__bdfStudioWindowState, frameless: true });
       }
       if (cmd === 'desktop_toggle_maximize') {
-        window.__openaceWindowCalls.push('toggle');
-        window.__openaceWindowState.maximized = !window.__openaceWindowState.maximized;
-        if (window.__openaceWindowState.maximized) window.__openaceWindowState.minimized = false;
-        return Promise.resolve({ ok: true, ...window.__openaceWindowState, frameless: true });
+        window.__bdfStudioWindowCalls.push('toggle');
+        window.__bdfStudioWindowState.maximized = !window.__bdfStudioWindowState.maximized;
+        if (window.__bdfStudioWindowState.maximized) window.__bdfStudioWindowState.minimized = false;
+        return Promise.resolve({ ok: true, ...window.__bdfStudioWindowState, frameless: true });
       }
       if (cmd === 'desktop_close') {
-        window.__openaceWindowCalls.push('close');
+        window.__bdfStudioWindowCalls.push('close');
         return Promise.resolve({ ok: true, closed: true, frameless: true });
       }
       if (cmd === 'desktop_open_subwindow') return Promise.resolve(true);
@@ -45,7 +45,7 @@ window.__TAURI__ = {
       }
       if (cmd === 'desktop_resolve_close') {
         const action = args && args.action;
-        window.__openaceWindowCalls.push(`resolve:${action}`);
+        window.__bdfStudioWindowCalls.push(`resolve:${action}`);
         return Promise.resolve({ ok: true, closed: action !== 'cancel', cancelled: action === 'cancel' });
       }
       if (cmd === 'desktop_open_file_dialog' || cmd === 'desktop_open_folder_dialog' || cmd === 'desktop_save_file_dialog') {
@@ -184,14 +184,14 @@ def test_frameless_desktop_chrome_controls_and_compact_layout(tmp_path):
                     page.screenshot(path=str(ARTIFACTS / f"frameless_{label}.png"), full_page=True)
                     if label == "wide":
                         page.locator(".desktop-window-control-minimize").click()
-                        page.wait_for_function("window.__openaceWindowCalls.join(',') === 'minimize'")
+                        page.wait_for_function("window.__bdfStudioWindowCalls.join(',') === 'minimize'")
                         page.locator(".desktop-window-control-maximize").click()
                         page.wait_for_function("document.querySelector('.desktop-window-controls')?.dataset.maximized === 'true'")
                         page.locator(".desktop-window-control-maximize").click()
                         page.wait_for_function("document.querySelector('.desktop-window-controls')?.dataset.maximized === 'false'")
                         page.locator(".desktop-window-control-close").click()
-                        page.wait_for_function("window.__openaceWindowCalls.includes('close')")
-                        assert page.evaluate("window.__openaceWindowCalls") == [
+                        page.wait_for_function("window.__bdfStudioWindowCalls.includes('close')")
+                        assert page.evaluate("window.__bdfStudioWindowCalls") == [
                             "minimize", "toggle", "toggle", "close",
                         ]
                     assert errors == [], errors
@@ -259,13 +259,13 @@ def test_frameless_subwindow_chrome_replaces_legacy_close_topbar(tmp_path):
                 page = browser.new_page(viewport={"width": 720, "height": 620})
                 page.add_init_script(TAURI_CONTROL_MOCK)
                 page.goto(f"{base}/?desktop=1&window=jobs&chrome=frameless", wait_until="networkidle")
-                page.wait_for_selector(".oa-desktop-subwindow-chrome .desktop-window-control-close", timeout=5000)
-                assert page.locator(".oa-subwindow-topbar").count() == 0
-                assert page.locator(".oa-desktop-subwindow-chrome .bdf-mark").count() == 1
-                assert page.locator(".oa-desktop-subwindow-chrome [data-tauri-drag-region]").count() >= 2
+                page.wait_for_selector(".bdf-desktop-subwindow-chrome .desktop-window-control-close", timeout=5000)
+                assert page.locator(".bdf-subwindow-topbar").count() == 0
+                assert page.locator(".bdf-desktop-subwindow-chrome .bdf-mark").count() == 1
+                assert page.locator(".bdf-desktop-subwindow-chrome [data-tauri-drag-region]").count() >= 2
                 page.screenshot(path=str(ARTIFACTS / "frameless_jobs_subwindow.png"), full_page=True)
                 page.locator(".desktop-window-control-close").click()
-                page.wait_for_function("window.__openaceWindowCalls.includes('close')")
+                page.wait_for_function("window.__bdfStudioWindowCalls.includes('close')")
                 page.close()
 
                 setup = browser.new_page(viewport={"width": 720, "height": 680})
@@ -311,7 +311,7 @@ def test_desktop_setup_update_hint_is_bilingual_and_nonblocking(tmp_path):
             try:
                 page = browser.new_page(viewport={"width": 720, "height": 680})
                 page.add_init_script(TAURI_CONTROL_MOCK)
-                update_payload = '{"status":"update_available","current_version":"0.2.1","latest_version":"0.3.0","html_url":"https://github.com/LiJiaHua1024/OpenACE/releases/tag/v0.3.0","checked_at":1}'
+                update_payload = '{"status":"update_available","current_version":"0.2.1","latest_version":"0.3.0","html_url":"https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.3.0","checked_at":1}'
                 idle_payload = '{"status":"idle","current_version":"0.2.1","latest_version":null,"html_url":null,"checked_at":null}'
                 update_methods = []
 
@@ -335,7 +335,7 @@ def test_desktop_setup_update_hint_is_bilingual_and_nonblocking(tmp_path):
                 assert "BDF Studio 0.2.1" in text
                 assert "发现新版本 0.3.0" in text
                 link = page.locator(".sys-update-card a", has_text="0.3.0")
-                assert link.get_attribute("href") == "https://github.com/LiJiaHua1024/OpenACE/releases/tag/v0.3.0"
+                assert link.get_attribute("href") == "https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.3.0"
                 assert link.get_attribute("target") == "_blank"
                 assert "重新检查" in text
                 page.close()
@@ -362,7 +362,7 @@ def test_desktop_transport_project_import_uses_native_open_dialog(tmp_path):
   window.__TAURI__.core.invoke = (cmd, args) => {
     if (cmd === 'desktop_open_file_dialog') {
       const payload = (args && args.payload) || {};
-      window.__openaceWindowCalls.push(`open:${(payload.file_types || []).join('|')}`);
+      window.__bdfStudioWindowCalls.push(`open:${(payload.file_types || []).join('|')}`);
       return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-import.mid'], path: '/tmp/native-import.mid' });
     }
     return origInvoke(cmd, args);
@@ -394,7 +394,7 @@ def test_desktop_transport_project_import_uses_native_open_dialog(tmp_path):
                 assert import_requests[0]["token"] == "desktop-chrome-e2e-token"
                 assert import_requests[0]["payload"]["path"] == "/tmp/native-import.mid"
                 assert import_requests[0]["payload"]["kind"] == "midi"
-                calls = page.evaluate("window.__openaceWindowCalls")
+                calls = page.evaluate("window.__bdfStudioWindowCalls")
                 assert any(call.startswith("open:") and "*.mid" in call for call in calls), calls
                 page.close()
             finally:
@@ -420,12 +420,12 @@ def test_desktop_export_button_uses_native_save_dialog_and_reveal(tmp_path):
   window.__TAURI__.core.invoke = (cmd, args) => {
     if (cmd === 'desktop_save_file_dialog') {
       const payload = (args && args.payload) || {};
-      window.__openaceWindowCalls.push(`save:${payload.save_filename}`);
+      window.__bdfStudioWindowCalls.push(`save:${payload.save_filename}`);
       return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-export'], path: '/tmp/native-export' });
     }
     if (cmd === 'desktop_reveal_path') {
       const path = args && args.path;
-      window.__openaceWindowCalls.push(`reveal:${path}`);
+      window.__bdfStudioWindowCalls.push(`reveal:${path}`);
       return Promise.resolve({ ok: true, path, mode: 'select' });
     }
     return origInvoke(cmd, args);
@@ -461,9 +461,9 @@ def test_desktop_export_button_uses_native_save_dialog_and_reveal(tmp_path):
                 assert export_requests[0]["token"] == "desktop-chrome-e2e-token"
                 assert export_requests[0]["payload"]["target_path"] == "/tmp/native-export.wav"
                 assert export_requests[0]["payload"]["fmt"] == "wav"
-                assert "save:Native Export QA.wav" in page.evaluate("window.__openaceWindowCalls")
+                assert "save:Native Export QA.wav" in page.evaluate("window.__bdfStudioWindowCalls")
                 page.locator(".desktop-export-result button").click()
-                page.wait_for_function("window.__openaceWindowCalls.includes('reveal:/tmp/native-export.wav')", timeout=3000)
+                page.wait_for_function("window.__bdfStudioWindowCalls.includes('reveal:/tmp/native-export.wav')", timeout=3000)
                 page.close()
             finally:
                 browser.close()
@@ -489,12 +489,12 @@ def test_desktop_template_package_import_export_use_native_dialogs_and_token(tmp
   window.__TAURI__.core.invoke = (cmd, args) => {
     if (cmd === 'desktop_open_file_dialog') {
       const payload = (args && args.payload) || {};
-      window.__openaceWindowCalls.push(`open:${(payload.file_types || []).join('|')}`);
-      return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-template.openace-template.zip'], path: '/tmp/native-template.openace-template.zip' });
+      window.__bdfStudioWindowCalls.push(`open:${(payload.file_types || []).join('|')}`);
+      return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-template.bdf-template.zip'], path: '/tmp/native-template.bdf-template.zip' });
     }
     if (cmd === 'desktop_save_file_dialog') {
       const payload = (args && args.payload) || {};
-      window.__openaceWindowCalls.push(`save:${payload.save_filename}:${(payload.file_types || []).join('|')}`);
+      window.__bdfStudioWindowCalls.push(`save:${payload.save_filename}:${(payload.file_types || []).join('|')}`);
       return Promise.resolve({ ok: true, canceled: false, paths: ['/tmp/native-template'], path: '/tmp/native-template' });
     }
     return origInvoke(cmd, args);
@@ -512,7 +512,7 @@ def test_desktop_template_package_import_export_use_native_dialogs_and_token(tmp
                 def fulfill_export(route):
                     request = route.request
                     export_requests.append({"token": request.headers.get("x-bdf-studio-desktop-token"), "payload": request.post_data_json})
-                    route.fulfill(status=200, content_type="application/json", body=json.dumps({"path": "/tmp/native-template.openace-template.zip", "file_name": "native-template.openace-template.zip", "bytes": 123, "sha256": "0" * 64}))
+                    route.fulfill(status=200, content_type="application/json", body=json.dumps({"path": "/tmp/native-template.bdf-template.zip", "file_name": "native-template.bdf-template.zip", "bytes": 123, "sha256": "0" * 64}))
 
                 def fulfill_import(route):
                     request = route.request
@@ -530,16 +530,16 @@ def test_desktop_template_package_import_export_use_native_dialogs_and_token(tmp
                 page.wait_for_timeout(350)
                 assert export_requests, "desktop template export POST was not issued"
                 assert export_requests[0]["token"] == "desktop-chrome-e2e-token"
-                assert export_requests[0]["payload"]["target_path"] == "/tmp/native-template.openace-template.zip"
+                assert export_requests[0]["payload"]["target_path"] == "/tmp/native-template.bdf-template.zip"
                 assert export_requests[0]["payload"]["template_id"] == saved.json()["id"]
 
                 page.locator(".template-import-button").click()
                 page.wait_for_timeout(350)
                 assert import_requests, "desktop template import POST was not issued"
                 assert import_requests[0]["token"] == "desktop-chrome-e2e-token"
-                assert import_requests[0]["payload"] == {"path": "/tmp/native-template.openace-template.zip"}
-                calls = page.evaluate("window.__openaceWindowCalls")
-                assert any(call.startswith("save:Native Template.openace-template.zip:") and "*.zip" in call for call in calls), calls
+                assert import_requests[0]["payload"] == {"path": "/tmp/native-template.bdf-template.zip"}
+                calls = page.evaluate("window.__bdfStudioWindowCalls")
+                assert any(call.startswith("save:Native Template.bdf-template.zip:") and "*.zip" in call for call in calls), calls
                 assert any(call.startswith("open:") and "*.zip" in call for call in calls), calls
                 page.close()
             finally:
@@ -583,7 +583,7 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
             try:
                 clean = open_page(browser)
                 assert clean.evaluate("window.__bdfStudioCloseRequested()") is True
-                clean.wait_for_function("window.__openaceWindowCalls.includes('resolve:close')", timeout=3000)
+                clean.wait_for_function("window.__bdfStudioWindowCalls.includes('resolve:close')", timeout=3000)
                 assert clean.locator(".desktop-close-modal").count() == 0
                 clean.close()
 
@@ -592,8 +592,8 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
                 assert cancel.evaluate("window.__bdfStudioCloseRequested()") is True
                 cancel.wait_for_selector(".desktop-close-modal", timeout=3000)
                 assert "unsaved changes" in cancel.locator(".desktop-close-modal").inner_text().lower()
-                cancel.locator(".desktop-close-modal .oa-btn:not(.primary):not(.danger)").last.click()
-                cancel.wait_for_function("window.__openaceWindowCalls.includes('resolve:cancel')", timeout=3000)
+                cancel.locator(".desktop-close-modal .bdf-btn:not(.primary):not(.danger)").last.click()
+                cancel.wait_for_function("window.__bdfStudioWindowCalls.includes('resolve:cancel')", timeout=3000)
                 cancel.wait_for_selector(".desktop-close-modal", state="detached", timeout=3000)
                 wait_saved_title("Cancelled dirty title")
                 cancel.close()
@@ -608,7 +608,7 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
                 assert "不保存退出" in modal_text
                 assert "取消" in modal_text
                 chinese.keyboard.press("Escape")
-                chinese.wait_for_function("window.__openaceWindowCalls.includes('resolve:cancel')", timeout=3000)
+                chinese.wait_for_function("window.__bdfStudioWindowCalls.includes('resolve:cancel')", timeout=3000)
                 wait_saved_title("中文关闭标题")
                 chinese.close()
 
@@ -616,8 +616,8 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
                 save.locator(".title-input").fill("Saved close title")
                 assert save.evaluate("window.__bdfStudioCloseRequested()") is True
                 save.wait_for_selector(".desktop-close-modal", timeout=3000)
-                save.locator(".desktop-close-modal .oa-btn.primary").click()
-                save.wait_for_function("window.__openaceWindowCalls.filter(call => call === 'resolve:close').length >= 1", timeout=5000)
+                save.locator(".desktop-close-modal .bdf-btn.primary").click()
+                save.wait_for_function("window.__bdfStudioWindowCalls.filter(call => call === 'resolve:close').length >= 1", timeout=5000)
                 deadline = time.time() + 4
                 saved_title = ""
                 while time.time() < deadline:
@@ -632,8 +632,8 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
                 discard.locator(".title-input").fill("Discarded close title")
                 assert discard.evaluate("window.__bdfStudioCloseRequested()") is True
                 discard.wait_for_selector(".desktop-close-modal", timeout=3000)
-                discard.locator(".desktop-close-modal .oa-btn.danger").click()
-                discard.wait_for_function("window.__openaceWindowCalls.includes('resolve:exit')", timeout=3000)
+                discard.locator(".desktop-close-modal .bdf-btn.danger").click()
+                discard.wait_for_function("window.__bdfStudioWindowCalls.includes('resolve:exit')", timeout=3000)
                 discard.wait_for_timeout(350)
                 assert httpx.get(f"{base}/api/projects/{project['id']}").json()["title"] == "Saved close title"
                 discard.close()
@@ -697,7 +697,7 @@ def test_desktop_zh_setup_no_overflow_titlebar_dblclick_and_copyable_logs(tmp_pa
                 assert chrome_info["barCursor"] == "default", chrome_info
                 assert chrome_info["blank"] is not None, chrome_info
                 page.mouse.dblclick(float(chrome_info["blank"]["x"]), float(chrome_info["blank"]["y"]))
-                page.wait_for_function("window.__openaceWindowCalls.includes('toggle')", timeout=3000)
+                page.wait_for_function("window.__bdfStudioWindowCalls.includes('toggle')", timeout=3000)
 
                 page.locator(".studio-drawer-toggle").click()
                 page.locator(".studio-drawer nav button", has_text="环境").first.click()

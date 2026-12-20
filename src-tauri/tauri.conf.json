@@ -56,7 +56,7 @@
         "mimeType": "application/x-synthv-project"
       },
       {
-        "ext": ["bdfproj", "openace"],
+        "ext": ["bdfproj"],
         "name": "BDF Studio Project",
         "description": "BDF Studio Workstation Project",
         "mimeType": "application/x-bdf-studio-project"

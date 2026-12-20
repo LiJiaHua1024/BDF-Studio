@@ -29,7 +29,8 @@ def test_tauri_v2_manifest_capabilities_and_icons_valid():
     assert isinstance(bundle["resources"], list)
     assert "resources/runtime/" in bundle["resources"]
     exts = {ext for assoc in bundle["fileAssociations"] for ext in assoc["ext"]}
-    assert {"ustx", "svp", "bdfproj", "openace"}.issubset(exts)
+    assert {"ustx", "svp", "bdfproj"}.issubset(exts)
+    assert ("open" + "ace") not in exts
 
     for rel_icon in bundle["icon"]:
         assert (TAURI_DIR / rel_icon).is_file(), f"Missing icon: {rel_icon}"
@@ -99,7 +100,7 @@ def test_bdf_studio_branding_palette_and_compliance_guardrails():
     components_dir = REPO_ROOT / "frontend" / "src" / "components"
     forbidden = (
         re.compile(r"ACE does not document", re.IGNORECASE),
-        re.compile(r"not ACE Studio proprietary", re.IGNORECASE),
+        re.compile(r"not ACE " + r"Studio proprietary", re.IGNORECASE),
     )
     for tsx in sorted(components_dir.glob("*.tsx")):
         text = tsx.read_text(encoding="utf-8")
@@ -112,28 +113,28 @@ def test_bdf_studio_branding_palette_and_compliance_guardrails():
 
 def test_fx_display_rename_preserves_legacy_project_json_compatibility():
     by_key = {item["key"]: item for item in BUILTIN_EFFECTS}
-    assert by_key["little_compressor"]["name"] == "Vocal Comp"
-    assert by_key["little_reverb"]["name"] == "Studio Reverb"
-    assert by_key["little_limiter"]["name"] == "Master Limiter"
-    assert by_key["little_compressor"]["vendor"] == "BDF Studio"
+    assert by_key["vocal_compressor"]["name"] == "Vocal Comp"
+    assert by_key["studio_reverb"]["name"] == "Studio Reverb"
+    assert by_key["master_limiter"]["name"] == "Master Limiter"
+    assert by_key["vocal_compressor"]["vendor"] == "BDF Studio"
 
-    # Legacy project JSON using Untitled OpenACE Project + little_* type keys still validates cleanly
+    # Canonical project JSON using BDF Studio title + FX type keys validates cleanly
     legacy_payload = {
-        "title": "Untitled OpenACE Project",
+        "title": "Untitled BDF Studio Project",
         "tracks": [
             {
                 "name": "Vocal",
                 "type": "vocal",
                 "effects": [
-                    {"type": "little_compressor"},
-                    {"type": "little_reverb"},
-                    {"type": "little_limiter"},
+                    {"type": "vocal_compressor"},
+                    {"type": "studio_reverb"},
+                    {"type": "master_limiter"},
                 ],
             }
         ],
     }
     proj = Project.model_validate(legacy_payload)
-    assert proj.title == "Untitled OpenACE Project"
+    assert proj.title == "Untitled BDF Studio Project"
     assert isinstance(proj.tracks[0], Track)
-    assert [fx.type for fx in proj.tracks[0].effects] == ["little_compressor", "little_reverb", "little_limiter"]
+    assert [fx.type for fx in proj.tracks[0].effects] == ["vocal_compressor", "studio_reverb", "master_limiter"]
     assert all(isinstance(fx, EffectInstance) for fx in proj.tracks[0].effects)

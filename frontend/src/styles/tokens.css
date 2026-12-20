@@ -191,7 +191,7 @@ input[type="number"] {
 }
 
 /* Clean baseline styling for any remaining range inputs prior to full DawSlider sweep */
-input[type="range"]:not(.oa-slider-native):not(.mixer-fader) {
+input[type="range"]:not(.bdf-slider-native):not(.mixer-fader) {
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
@@ -199,14 +199,14 @@ input[type="range"]:not(.oa-slider-native):not(.mixer-fader) {
   height: 16px;
 }
 
-input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-webkit-slider-runnable-track {
+input[type="range"]:not(.bdf-slider-native):not(.mixer-fader)::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 999px;
   background: var(--bdf-bg-control);
   border: 1px solid var(--bdf-border-subtle);
 }
 
-input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-webkit-slider-thumb {
+input[type="range"]:not(.bdf-slider-native):not(.mixer-fader)::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 11px;
@@ -218,19 +218,19 @@ input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-webkit-slider-thu
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
 }
 
-input[type="range"]:not(.oa-slider-native):not(.mixer-fader):hover::-webkit-slider-thumb {
+input[type="range"]:not(.bdf-slider-native):not(.mixer-fader):hover::-webkit-slider-thumb {
   background: #ffffff;
   border-color: var(--bdf-accent-hover);
 }
 
-input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-moz-range-track {
+input[type="range"]:not(.bdf-slider-native):not(.mixer-fader)::-moz-range-track {
   height: 4px;
   border-radius: 999px;
   background: var(--bdf-bg-control);
   border: 1px solid var(--bdf-border-subtle);
 }
 
-input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-moz-range-thumb {
+input[type="range"]:not(.bdf-slider-native):not(.mixer-fader)::-moz-range-thumb {
   width: 11px;
   height: 11px;
   border-radius: 3px;
@@ -239,7 +239,7 @@ input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-moz-range-thumb {
 }
 
 /* Clean baseline styling for any remaining checkboxes prior to full DawCheckbox sweep */
-input[type="checkbox"]:not(.oa-checkbox-native) {
+input[type="checkbox"]:not(.bdf-checkbox-native) {
   -webkit-appearance: none;
   appearance: none;
   width: 14px;
@@ -255,16 +255,16 @@ input[type="checkbox"]:not(.oa-checkbox-native) {
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 
-input[type="checkbox"]:not(.oa-checkbox-native):hover {
+input[type="checkbox"]:not(.bdf-checkbox-native):hover {
   border-color: var(--bdf-accent-hover);
 }
 
-input[type="checkbox"]:not(.oa-checkbox-native):checked {
+input[type="checkbox"]:not(.bdf-checkbox-native):checked {
   background: var(--bdf-accent);
   border-color: var(--bdf-accent-hover);
 }
 
-input[type="checkbox"]:not(.oa-checkbox-native):checked::after {
+input[type="checkbox"]:not(.bdf-checkbox-native):checked::after {
   content: '';
   width: 7px;
   height: 4px;
@@ -274,7 +274,7 @@ input[type="checkbox"]:not(.oa-checkbox-native):checked::after {
 }
 
 /* Clean dark pill baseline for any remaining select elements */
-select:not(.oa-select-native) {
+select:not(.bdf-select-native) {
   -webkit-appearance: none;
   appearance: none;
   background: var(--bdf-bg-void);
@@ -284,7 +284,7 @@ select:not(.oa-select-native) {
   padding: 3px 8px;
 }
 
-select:not(.oa-select-native) option {
+select:not(.bdf-select-native) option {
   background: var(--bdf-bg-elevated);
   color: var(--bdf-text-primary);
 }

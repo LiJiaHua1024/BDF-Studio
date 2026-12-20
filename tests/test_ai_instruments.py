@@ -210,7 +210,7 @@ def test_instrument_unison_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     saved = client.post(f"/api/projects/{project.id}/tracks/{track.id}/instrument-unison/presets", json={"name": "Open strings", "tags": ["strings", "local"]})
     assert saved.status_code == 200, saved.text
     preset = saved.json()
-    assert preset["storage_scope"] == "local-openace"
+    assert preset["storage_scope"] == "local-bdf-studio"
     assert [layer["instrument_name"] for layer in preset["layers"]] == ["violin", "flute"]
     renamed = client.patch(f"/api/instrument-unison-presets/{preset['id']}", json={"name": "Open strings renamed", "tags": ["orchestral"]})
     assert renamed.status_code == 200 and renamed.json()["name"] == "Open strings renamed"
@@ -262,7 +262,7 @@ def test_instrument_render_service_adopts_fresh_output_and_api_truthfully_report
     catalog = client.get("/api/instruments")
     assert catalog.status_code == 200
     assert catalog.json()["available"] is False
-    assert "not ACE Studio proprietary" in catalog.json()["truth_boundary"]
+    assert "MIDI-DDSP/URMP" in catalog.json()["truth_boundary"]
     response = client.post(f"/api/projects/{project.id}/ai-instrument-tracks", json={"instrument_name": "flute", "name": "Flute"})
     assert response.status_code == 200, response.text
     assert response.json()["track"]["type"] == "ai_instrument"
@@ -632,7 +632,7 @@ def test_scalar_expression_schema_override_payload_and_driver_row_mapping(tmp_pa
     assert frame.rows[0]["volume"] == 0.4
     assert frame.rows[0]["attack"] == 0.4
 
-    # A sibling Python next to the upstream launcher selects OpenACE's custom
+    # A sibling Python next to the upstream launcher selects BDF Studio's custom
     # driver and receives the durable expression sidecar. The fake Python copies it
     # before the engine's temporary render directory is removed.
     fake = _fake_midi_ddsp(tmp_path)

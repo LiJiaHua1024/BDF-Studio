@@ -2,7 +2,7 @@
 
 ACE documents the interaction concepts but not its proprietary piano instrument,
 default chord names, or complete quality list. The synthesis below is an explicit
-additive/modeled OpenACE piano approximation, not copied ACE DSP or fake silence.
+additive/modeled BDF Studio piano approximation, not copied ACE DSP or fake silence.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ CHORD_QUALITIES = {
     "augmented": [0, 4, 8],
     "sus2": [0, 2, 7],
     "sus4": [0, 5, 7],
-    # Common-harmony OpenACE extension. ACE documentation examples do not publish
+    # Common-harmony BDF Studio extension. ACE documentation examples do not publish
     # a complete proprietary quality catalog, so these additions are truthful local
     # vocabulary rather than claimed exact ACE parity.
     "major6": [0, 4, 7, 9],
@@ -186,7 +186,7 @@ def insert_chord_after(project: Project, clip_id: str, chord_id: str | None = No
     next_start = ordered[index + 1].start_ticks if index + 1 < len(ordered) else clip.duration_ticks
     available = next_start - start
     if available <= 0:
-        # ACE documents + insertion but not collision behavior. OpenACE uses a
+        # ACE documents + insertion but not collision behavior. BDF Studio uses a
         # bounded musical interpretation: split a contiguous anchor in half; for
         # a one-tick anchor, extend the progression cycle at the end.
         if anchor.duration_ticks >= 2:

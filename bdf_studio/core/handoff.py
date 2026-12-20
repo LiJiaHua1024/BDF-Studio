@@ -259,7 +259,7 @@ def _validate_handoff_root_policy(
 
     bases: list[PurePath] = [home]
     if is_windows == (os.name == "nt") and is_darwin == (sys.platform == "darwin"):
-        raw_data_dir = str(env_map.get("BDF_STUDIO_DATA_DIR") or env_map.get("OPENACE_DATA_DIR") or "").strip()
+        raw_data_dir = str(env_map.get("BDF_STUDIO_DATA_DIR") or "").strip()
         if raw_data_dir:
             try:
                 bases.append(_resolve_policy_path(path_cls(raw_data_dir)))
@@ -323,7 +323,7 @@ def _default_settings() -> dict[str, Any]:
 
 
 class HandoffService:
-    """Durable settings plus bounded watcher/mirror state for one OpenACE data root."""
+    """Durable settings plus bounded watcher/mirror state for one BDF Studio data root."""
 
     def __init__(self, data_root: str | os.PathLike[str], *, event_callback: Callable[[dict[str, Any]], None] | None = None, poll_interval_s: float = 1.0, background_watcher: bool = True):
         self.data_root = Path(data_root)
@@ -495,7 +495,7 @@ class HandoffService:
                 suffix = path.suffix.lower()
                 if suffix in IGNORED_HOTFOLDER_SUFFIXES or suffix not in HOTFOLDER_AUDIO_SUFFIXES:
                     continue
-                # OpenACE-written handoff artifacts are outputs, not newly arriving
+                # BDF Studio-written handoff artifacts are outputs, not newly arriving
                 # external audio. Clip/render artifacts carry a sibling metadata
                 # file; package folders carry the manifest beside their master WAV.
                 if package_output_dir:
@@ -657,7 +657,7 @@ class HandoffService:
             if self._watcher_thread and self._watcher_thread.is_alive():
                 return
             self._stop_event.clear()
-            self._watcher_thread = threading.Thread(target=self._watcher_loop, name="openace-handoff-hotfolder", daemon=True)
+            self._watcher_thread = threading.Thread(target=self._watcher_loop, name="bdf-studio-handoff-hotfolder", daemon=True)
             self._watcher_thread.start()
 
     def stop_watcher(self) -> None:
@@ -703,7 +703,7 @@ class HandoffService:
             if self._mirrored.get(key) == signature:
                 return None
         track = next((item for item in project.tracks if item.id == job.track_id), None)
-        project_name = _safe_name(project.title, "openace", 72)
+        project_name = _safe_name(project.title, "bdf-studio", 72)
         track_name = _semantic_track_name(project, track)
         if mode in {RenderMode.SVS_SCORE.value, RenderMode.SVC.value}:
             stem = f"{project_name}_{track_name}_latest_vocal"
@@ -744,7 +744,7 @@ class HandoffService:
         with self._lock:
             if self._mirrored.get(key) == signature:
                 return None
-        safe = _safe_name(project.title, "openace", 80)
+        safe = _safe_name(project.title, "bdf-studio", 80)
         target = root / (f"{safe}_master.wav" if fmt == "wav" else f"{safe}_stems.zip")
         copied = _copy_handoff_file(root, source_path, target)
         truth = "This is an atomic mirror of the already completed export; export semantics are unchanged."
@@ -765,12 +765,12 @@ class HandoffService:
 
 def export_handoff_package(project: Project, directory: str | os.PathLike[str]) -> dict[str, Any]:
     root = validate_handoff_directory(directory)
-    safe = _safe_name(project.title, "openace", 80)
+    safe = _safe_name(project.title, "bdf-studio", 80)
     package_dir = root / f"{safe}_handoff"
     _validate_handoff_output_path(root, package_dir)
     package_dir.mkdir(parents=True, exist_ok=True)
     files: list[dict[str, Any]] = []
-    with tempfile.TemporaryDirectory(prefix="openace-handoff-package-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-handoff-package-") as temporary:
         temp = Path(temporary)
         wav = temp / f"{safe}.wav"
         midi = temp / f"{safe}.mid"
@@ -810,10 +810,10 @@ def export_handoff_package(project: Project, directory: str | os.PathLike[str]) 
 
 def prepare_stems_handoff(project: Project, directory: str | os.PathLike[str]) -> dict[str, Any]:
     root = validate_handoff_directory(directory)
-    safe = _safe_name(project.title, "openace", 80)
+    safe = _safe_name(project.title, "bdf-studio", 80)
     target = root / f"{safe}_stems.zip"
     _validate_handoff_output_path(root, target)
-    with tempfile.TemporaryDirectory(prefix="openace-handoff-stems-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-handoff-stems-") as temporary:
         source = Path(temporary) / target.name
         export_stems_zip(project, source)
         copied = _copy_handoff_file(root, source, target)
@@ -840,7 +840,7 @@ def _find_clip(track: Track, kind: str, clip_id: str):
 
 
 def _clip_artifact_base(project: Project, track: Track, label: str, clip_id: str) -> str:
-    project_name = _safe_name(project.title, "openace", 48)
+    project_name = _safe_name(project.title, "bdf-studio", 48)
     track_name = _safe_name(track.name, "track", 42)
     clip_name = _safe_name(label or "clip", "clip", 48)
     return _cap_utf8_stem(f"{project_name}_{track_name}_{clip_name}_{clip_id[-6:]}")
@@ -922,7 +922,7 @@ def _prepare_midi_clip(project: Project, track: Track, clip, root: Path) -> dict
     base = _clip_artifact_base(project, track, clip.name, clip.id)
     target = root / f"{base}.mid"
     _validate_handoff_output_path(root, target)
-    with tempfile.TemporaryDirectory(prefix="openace-handoff-midi-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-handoff-midi-") as temporary:
         source = Path(temporary) / target.name
         export_midi(work, source)
         copied = _copy_handoff_file(root, source, target)
@@ -1047,7 +1047,7 @@ def prepare_rendered_vocal_track(project: Project, track_id: str, directory: str
         raise ValueError(f"selected vocal track render is not readable audio: {exc}") from exc
     if int(info.frames) <= 0:
         raise ValueError("selected vocal track render is empty")
-    safe_project = _safe_name(project.title, "openace", 64)
+    safe_project = _safe_name(project.title, "bdf-studio", 64)
     safe_track = _semantic_track_name(project, track, "vocal")
     suffix = _output_suffix(source, ".wav")
     stem = _cap_utf8_stem(f"{safe_project}_{safe_track}_latest_vocal")

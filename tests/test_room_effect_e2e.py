@@ -63,7 +63,7 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
             failed_responses = []
             page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
             page.on("response", lambda response: failed_responses.append(f"{response.status} {response.url}") if response.status >= 400 else None)
-            page.goto(base + "?roomqa=1&openace_playback_diagnostics=1", wait_until="networkidle")
+            page.goto(base + "?roomqa=1&bdf_studio_playback_diagnostics=1", wait_until="networkidle")
             page.wait_for_selector(".track-card")
             if page.locator(".mixer-panel").count() == 0:
                 page.locator(".mixer-toggle").click()
@@ -163,7 +163,7 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
             page.locator(".play-button").click()
             page.wait_for_selector(".play-button.playing", timeout=5000)
             page.wait_for_timeout(700)
-            diagnostics = page.evaluate("window.__openaceRoomPlaybackDiagnostics || {}")
+            diagnostics = page.evaluate("window.__bdfStudioRoomPlaybackDiagnostics || {}")
             lead_diag = diagnostics.get(track_id)
             assert lead_diag, diagnostics
             assert lead_diag["returnsSpatialPanner"] is True

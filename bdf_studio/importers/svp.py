@@ -1,4 +1,4 @@
-"""Synthesizer V Studio (.svp) JSON importer for OpenACE."""
+"""Synthesizer V Studio (.svp) JSON importer for BDF Studio."""
 from __future__ import annotations
 
 import json
@@ -162,7 +162,7 @@ def _detect_track_language(notes: list[Note]) -> str:
 
 
 def import_svp(path: Path, title: str | None = None) -> Project:
-    """Import a Synthesizer V Studio JSON project (.svp) into an OpenACE Project."""
+    """Import a Synthesizer V Studio JSON project (.svp) into an BDF Studio Project."""
     path = Path(path)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))

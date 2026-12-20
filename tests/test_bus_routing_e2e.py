@@ -152,7 +152,7 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
             duplicate_send_option = page.locator(f'select[aria-label="Add send target for Lead"] option[value="{bus2["id"]}"]')
             assert duplicate_send_option.evaluate("option => option.disabled") is True
 
-            knob = page.locator(".send-row .oa-knob").first
+            knob = page.locator(".send-row .bdf-knob").first
             box = knob.bounding_box()
             assert box
             cx = box["x"] + box["width"] / 2
@@ -176,17 +176,17 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
             page.wait_for_selector(".mixer-fx-drawer", timeout=3000)
             page.get_by_title("Add Studio Reverb", exact=True).click()
             wait_saved(
-                lambda item: any(effect.get("type") == "little_reverb" for effect in item["buses"][0].get("effects", [])),
+                lambda item: any(effect.get("type") == "studio_reverb" for effect in item["buses"][0].get("effects", [])),
                 "bus reverb insert",
             )
             page.get_by_label("next basic reverb preset", exact=True).click()
             wait_saved(
-                lambda item: item["buses"][0]["effects"][0].get("little_reverb", {}).get("preset") == "hall",
+                lambda item: item["buses"][0]["effects"][0].get("studio_reverb", {}).get("preset") == "hall",
                 "bus reverb preset edit",
             )
             page.get_by_title("Insert Limiter", exact=True).click()
             wait_saved(
-                lambda item: any(effect.get("type") == "little_limiter" for effect in item["buses"][0].get("effects", [])),
+                lambda item: any(effect.get("type") == "master_limiter" for effect in item["buses"][0].get("effects", [])),
                 "bus limiter insert",
             )
             page.get_by_label("Close FX panel", exact=True).click()
@@ -202,7 +202,7 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
             assert saved["tracks"][0]["output_target"] == bus1["id"]
             assert saved["tracks"][0]["sends"][0]["target_bus_id"] == bus2["id"]
             assert float(saved["tracks"][0]["sends"][0]["level"]) == pytest.approx(adjusted_send_level)
-            assert saved["buses"][0]["effects"][0]["type"] == "little_reverb"
+            assert saved["buses"][0]["effects"][0]["type"] == "studio_reverb"
 
             # WebAudio playback starts through the routed graph; the bus analyser is
             # observed through the real mixer meter instead of inferring success from
@@ -259,7 +259,7 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
             page.get_by_label("Reverb Bus output routing", exact=True).click()
             page.locator('select[aria-label="Add send target for Reverb Bus"]').select_option(bus2["id"])
             wait_saved(lambda item: len(item["buses"][0].get("sends", [])) == 1, "temporary bus send")
-            bus_send_knob = page.locator(".send-row .oa-knob").first
+            bus_send_knob = page.locator(".send-row .bdf-knob").first
             send_box = bus_send_knob.bounding_box()
             assert send_box
             send_cx = send_box["x"] + send_box["width"] / 2
@@ -280,7 +280,7 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
             close_routing_panel(page)
 
             page.get_by_label("Reverb Bus output routing", exact=True).click()
-            bus_send_knob = page.locator(".send-row .oa-knob").first
+            bus_send_knob = page.locator(".send-row .bdf-knob").first
             send_box = bus_send_knob.bounding_box()
             assert send_box
             send_cx = send_box["x"] + send_box["width"] / 2
@@ -364,7 +364,7 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
 
             # Chinese copy is real localized copy in the same routing surface, with the
             # compact bus dock remaining inside its horizontal bounds.
-            page.evaluate("window.localStorage.setItem('openace_ui_locale', 'zh-CN')")
+            page.evaluate("window.localStorage.setItem('bdf_studio_ui_locale', 'zh-CN')")
             zh = context.new_page()
             attach_error_probes(zh, "zh")
             zh.goto(base + "/?qa=m31-bus-routing-zh", wait_until="networkidle")

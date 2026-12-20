@@ -570,7 +570,7 @@ class ACEStepEngine:
     ) -> Path:
         self._require()
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="openace-acestep-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="bdf-studio-acestep-") as tmp:
             tmpdir = Path(tmp)
             save_dir = tmpdir / "out"
             save_dir.mkdir()
@@ -671,9 +671,9 @@ class ACEStepEngine:
                     logger.warning("ACE-Step warm worker fallback to subprocess (%s)", exc)
                     self._worker.unload()
             env = utf8_subprocess_env()
-            openace_root = Path(__file__).resolve().parents[2]
+            repo_root = Path(__file__).resolve().parents[2]
             env["PYTHONPATH"] = os.pathsep.join(
-                part for part in (str(self.repo), str(openace_root), env.get("PYTHONPATH", "")) if part
+                part for part in (str(self.repo), str(repo_root), env.get("PYTHONPATH", "")) if part
             )
             env.setdefault("ACESTEP_CHECKPOINTS_DIR", str(self.repo / "checkpoints"))
             forced_dtype, _prec_label = resolve_acestep_precision(self.device, config.get("precision"))

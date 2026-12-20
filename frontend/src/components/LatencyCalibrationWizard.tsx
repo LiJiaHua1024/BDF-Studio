@@ -217,7 +217,7 @@ export default function LatencyCalibrationWizard(props: Props) {
         splitter.connect(merger, requestedChannel - 1, 0)
         captureInput = merger
       }
-      captureNode = new AudioWorkletNode(ctx, 'openace-latency-capture', {
+      captureNode = new AudioWorkletNode(ctx, 'bdf-studio-latency-capture', {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         outputChannelCount: [1],
@@ -329,21 +329,21 @@ export default function LatencyCalibrationWizard(props: Props) {
         <>
           <span className="latency-calibration-footer-note">{t('No compensation value changes until you explicitly apply a successful result.')}</span>
           <span className="latency-calibration-footer-actions">
-            <button type="button" className="oa-btn" onClick={close}>{t('Cancel')}</button>
-            <button type="button" className="oa-btn primary" onClick={() => void startMeasurement()}>{t('Start measurement')}</button>
+            <button type="button" className="bdf-btn" onClick={close}>{t('Cancel')}</button>
+            <button type="button" className="bdf-btn primary" onClick={() => void startMeasurement()}>{t('Start measurement')}</button>
           </span>
         </>
       ) : phase === 'measuring' ? (
         <>
           <span className="latency-calibration-footer-note">{t('Keep the room quiet while the chirps play.')}</span>
-          <button type="button" className="oa-btn danger" onClick={() => { cancelMeasurement(); setPhase('prepare') }}>{t('Cancel measurement')}</button>
+          <button type="button" className="bdf-btn danger" onClick={() => { cancelMeasurement(); setPhase('prepare') }}>{t('Cancel measurement')}</button>
         </>
       ) : (
         <>
-          <button type="button" className="oa-btn" onClick={retry}>{t('Retry')}</button>
+          <button type="button" className="bdf-btn" onClick={retry}>{t('Retry')}</button>
           <span className="latency-calibration-footer-actions">
-            <button type="button" className="oa-btn" onClick={close}>{t('Close')}</button>
-            <button type="button" className="oa-btn primary" disabled={!measurement?.applicable || applied} onClick={apply}>
+            <button type="button" className="bdf-btn" onClick={close}>{t('Close')}</button>
+            <button type="button" className="bdf-btn primary" disabled={!measurement?.applicable || applied} onClick={apply}>
               {applied ? t('Applied') : t('Apply compensation')}
             </button>
           </span>

@@ -1,4 +1,4 @@
-class OpenAceLimiterProcessor extends AudioWorkletProcessor {
+class BdfStudioLimiterProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super()
     const settings = (options && options.processorOptions) || {}
@@ -72,4 +72,4 @@ class OpenAceLimiterProcessor extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor('openace-limiter', OpenAceLimiterProcessor)
+registerProcessor('bdf-studio-limiter', BdfStudioLimiterProcessor)

@@ -25,7 +25,7 @@ def test_validate_project_allows_exactly_adjacent_vocal_notes():
 def test_legacy_vocal_notes_migrate_to_durable_clips(tmp_path):
     project = project_with_notes(first_duration=240, second_start=240)
     project.tracks[0].add_note(Note(start_ticks=3000, duration_ticks=240, pitch=64, lyric="呀"))
-    path = tmp_path / "legacy.openace.json"
+    path = tmp_path / "legacy.bdfproj"
 
     project.save(path)
     loaded = Project.load(path)
@@ -46,7 +46,7 @@ def test_empty_vocal_clip_persists_and_member_expands_clip(tmp_path):
     clip = VocalClip(start_ticks=960, duration_ticks=480)
     track.vocal_clips.append(clip)
     track.add_note(Note(start_ticks=960, duration_ticks=720, pitch=60, lyric="你", clip_id=clip.id))
-    path = tmp_path / "clips.openace.json"
+    path = tmp_path / "clips.bdfproj"
 
     project.save(path)
     loaded = Project.load(path)

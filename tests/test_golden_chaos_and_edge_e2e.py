@@ -302,7 +302,7 @@ def test_empty_project_render_disabled_and_export_boundaries_e2e(tmp_path):
                 console_errors, allow=("status of 422", "/export/abc", "status of 404")
             ) == []
 
-        project_file = data / "projects" / f"{project_id}.openace.json"
+        project_file = data / "projects" / f"{project_id}.bdfproj"
         baseline_bytes = project_file.read_bytes()
         baseline_hash = _sha256_bytes(baseline_bytes)
 
@@ -385,7 +385,7 @@ def test_no_voicebank_render_reports_explicit_error_without_hang_e2e(tmp_path):
         )
         assert note_response.status_code == 200, note_response.text
 
-        project_file = data / "projects" / f"{project_id}.openace.json"
+        project_file = data / "projects" / f"{project_id}.bdfproj"
         baseline_bytes = project_file.read_bytes()
         baseline_hash = _sha256_bytes(baseline_bytes)
 
@@ -430,7 +430,7 @@ def test_no_voicebank_render_reports_explicit_error_without_hang_e2e(tmp_path):
 
             click_started = time.monotonic()
             render_button.click()
-            alert = page.locator(".oa-render-alert")
+            alert = page.locator(".bdf-render-alert")
             alert.wait_for(state="visible", timeout=25000)
             elapsed = time.monotonic() - click_started
             assert elapsed < 25.0, f"no-voicebank render feedback took too long: {elapsed:.2f}s"
@@ -486,7 +486,7 @@ def test_render_cancellation_mid_flight_via_ui_e2e(tmp_path):
         )
         assert note_response.status_code == 200, note_response.text
 
-        project_file = data / "projects" / f"{project_id}.openace.json"
+        project_file = data / "projects" / f"{project_id}.bdfproj"
         baseline_bytes = project_file.read_bytes()
         baseline_hash = _sha256_bytes(baseline_bytes)
 
@@ -581,7 +581,7 @@ def test_render_cancellation_mid_flight_via_ui_e2e(tmp_path):
             page.wait_for_selector(".job-card.canceled", timeout=8000)
             card_text = page.locator(".job-card.canceled").first.inner_text()
             assert "cancel" in card_text.lower(), card_text
-            assert page.locator(".oa-render-alert").count() == 0
+            assert page.locator(".bdf-render-alert").count() == 0
             assert page_errors == []
             assert server_errors == []
             assert _unexpected_console_errors(console_errors) == []
@@ -595,7 +595,7 @@ def test_corrupt_project_json_recovery_e2e(tmp_path):
     store = ProjectStore(projects_dir)
     good = store.create("Recovery Good")
     corrupt_id = "corrupt_recovery"
-    corrupt_path = projects_dir / f"{corrupt_id}.openace.json"
+    corrupt_path = projects_dir / f"{corrupt_id}.bdfproj"
     corrupt_bytes = b'{"id": "corrupt_recovery", "title": "Broken Project", "tracks": ['
     corrupt_path.write_bytes(corrupt_bytes)
     corrupt_hash = _sha256_bytes(corrupt_bytes)
@@ -659,7 +659,7 @@ def test_corrupt_project_json_recovery_e2e(tmp_path):
             assert corrupt_path.read_bytes() == corrupt_bytes
 
             page.evaluate(
-                "id => window.localStorage.setItem('openace_current_project_id', id)",
+                "id => window.localStorage.setItem('bdf_studio_current_project_id', id)",
                 corrupt_id,
             )
             page.reload(wait_until="networkidle")
@@ -735,7 +735,7 @@ def test_special_characters_and_long_lyrics_boundaries_e2e(tmp_path):
         ).json()
         project_id = project["id"]
         track_id = project["tracks"][0]["id"]
-        project_file = data / "projects" / f"{project_id}.openace.json"
+        project_file = data / "projects" / f"{project_id}.bdfproj"
 
         safe_lyric = "你好，世界！ 你好, 世界!"
         safe_response = _HTTP.post(
@@ -899,7 +899,7 @@ def test_frozen_track_edit_rejected_and_disk_unchanged_e2e(tmp_path):
         )
     )
     ProjectStore(data / "projects").save(project)
-    project_file = data / "projects" / f"{project.id}.openace.json"
+    project_file = data / "projects" / f"{project.id}.bdfproj"
 
     with running_server(tmp_path, fixture=True) as (base, _):
         freeze = _HTTP.post(
@@ -933,7 +933,7 @@ def test_frozen_track_edit_rejected_and_disk_unchanged_e2e(tmp_path):
 
         locked_effect = _HTTP.post(
             f"{base}/api/projects/{project.id}/tracks/{keys.id}/effects",
-            json={"type": "little_reverb"},
+            json={"type": "studio_reverb"},
             timeout=10,
         )
         assert locked_effect.status_code == 422, locked_effect.text

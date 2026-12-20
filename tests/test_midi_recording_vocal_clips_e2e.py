@@ -124,9 +124,9 @@ def test_midi_recording_creates_merges_and_collides_with_durable_vocal_clips(tmp
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
-              window.localStorage.setItem('openace_record_precount_bars','0');
-              window.localStorage.setItem('openace_record_auto_punch','off');
-              window.localStorage.setItem('openace_record_latency_comp_ms','0');
+              window.localStorage.setItem('bdf_studio_record_precount_bars','0');
+              window.localStorage.setItem('bdf_studio_record_auto_punch','off');
+              window.localStorage.setItem('bdf_studio_record_latency_comp_ms','0');
             """)
             page.goto(base + "/?qa=midi-vocal-clips", wait_until="networkidle")
             page.wait_for_selector(".record-toggle")

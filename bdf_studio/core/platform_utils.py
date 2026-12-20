@@ -26,18 +26,13 @@ def subprocess_no_window_kwargs() -> dict[str, int]:
 
 
 def env_get(name: str, default: str | None = None) -> str | None:
-    """Read a ``BDF_STUDIO_*`` environment variable, falling back to legacy ``OPENACE_*``."""
+    """Read a ``BDF_STUDIO_*`` environment variable."""
     suffix = str(name)
-    for prefix in ("BDF_STUDIO_", "OPENACE_"):
-        if suffix.startswith(prefix):
-            suffix = suffix[len(prefix) :]
-            break
+    if suffix.startswith("BDF_STUDIO_"):
+        suffix = suffix[len("BDF_STUDIO_") :]
     primary = os.environ.get(f"BDF_STUDIO_{suffix}")
     if primary is not None:
         return primary
-    legacy = os.environ.get(f"OPENACE_{suffix}")
-    if legacy is not None:
-        return legacy
     return default
 
 
@@ -321,7 +316,7 @@ def utf8_subprocess_env(base: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(base if base is not None else os.environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
-    for data_key in ("BDF_STUDIO_DATA_DIR", "OPENACE_DATA_DIR"):
+    for data_key in ("BDF_STUDIO_DATA_DIR",):
         raw_data = env.get(data_key)
         if raw_data:
             cleaned = strip_windows_verbatim_prefix(raw_data) if is_windows() else raw_data
@@ -379,7 +374,6 @@ def sanitize_windows_verbatim_runtime_paths() -> list[str]:
     for key in (
         "PYTHONPATH",
         "BDF_STUDIO_DATA_DIR",
-        "OPENACE_DATA_DIR",
         "BDF_STUDIO_FRONTEND_DIST",
         "TMP",
         "TEMP",

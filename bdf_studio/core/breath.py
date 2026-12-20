@@ -1,6 +1,6 @@
 """Honest post-render breath-event processing.
 
-SoulX-Singer exposes no neural breath-event conditioning input. OpenACE therefore does
+SoulX-Singer exposes no neural breath-event conditioning input. BDF Studio therefore does
 not synthesize white noise and pretend it is a singer breath. When the user places breath
 markers, this module extracts broad-band aspiration noise that already exists in the
 reference voice (preferred) or in the rendered vocal itself, then overlays a filtered,

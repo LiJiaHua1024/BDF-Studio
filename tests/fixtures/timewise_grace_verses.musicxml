@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <score-timewise version="4.0">
   <work><work-title>Timewise Grace and Verse Verification Song</work-title></work>
-  <identification><creator type="composer">OpenACE verification fixture</creator></identification>
+  <identification><creator type="composer">BDF Studio verification fixture</creator></identification>
   <part-list>
     <score-part id="P1">
       <part-name>Lead Vocal</part-name>

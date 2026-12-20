@@ -1,8 +1,0 @@
-/tmp/task322-multilane-ddsp-tuh94p9v/python
-/home/ubuntu/repos/OpenACE/openace/engines/midi_ddsp_render.py
---midi_path
-/tmp/task322-multilane-ddsp-tuh94p9v/openace-midi-ddsp-45a99mlx/instrument.mid
---output_dir
-/tmp/task322-multilane-ddsp-tuh94p9v/openace-midi-ddsp-45a99mlx/rendered
---expression_overrides
-/tmp/task322-multilane-ddsp-tuh94p9v/openace-midi-ddsp-45a99mlx/expression_overrides.json

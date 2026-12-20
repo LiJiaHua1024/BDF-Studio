@@ -207,7 +207,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
             page.locator(".mixer-video-strip button", has_text="M").click()
             page.wait_for_timeout(450)
 
-            # Replacement preserves the documented OpenACE timing/edit interpretation.
+            # Replacement preserves the documented BDF Studio timing/edit interpretation.
             original_duration = reloaded["duration_ticks"]
             page.locator(".video-lane input[type=file]").nth(1).set_input_files(str(replacement))
             wait_project_state(base, project.id, lambda p: (p["video_track"].get("clip") or {}).get("label") == "replacement-video")

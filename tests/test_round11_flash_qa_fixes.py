@@ -189,7 +189,7 @@ def test_round11_draft_numeric_inputs_and_tracklist_clip_e2e(tmp_path):
             try:
                 context = browser.new_context(viewport={"width": 1360, "height": 880})
                 page = context.new_page()
-                page.add_init_script("localStorage.setItem('openace.locale', 'en')")
+                page.add_init_script("localStorage.setItem('bdf_studio.locale', 'en')")
                 page.goto(f"{base}/?round11-qa={time.time()}", wait_until="networkidle")
                 page.wait_for_selector(".arrangement-view canvas", timeout=7000)
 
@@ -228,7 +228,7 @@ def test_round11_draft_numeric_inputs_and_tracklist_clip_e2e(tmp_path):
                 )
 
                 # W11-03: Karaoke Font size preserves clearing/typing and clamps to [36, 96] on commit
-                page.locator(".oa-dock-pill").click()
+                page.locator(".bdf-dock-pill").click()
                 page.wait_for_selector(".v2-drawer-tabs", timeout=4000)
                 page.locator(".v2-drawer-tabs button", has_text="Export").click()
                 page.wait_for_selector(".karaoke-style-editor", timeout=4000)

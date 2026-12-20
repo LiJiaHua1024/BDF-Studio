@@ -116,7 +116,7 @@ def test_ai_instrument_vibrato_browser_slice(tmp_path):
             assert len(persisted) == len(points)
 
             # ACE documents right-click/drag erase for expression controls. The
-            # OpenACE lane erases anchors in a small horizontal radius along the drag.
+            # BDF Studio lane erases anchors in a small horizontal radius along the drag.
             box = canvas.bounding_box()
             assert box
             lane_y = box["y"] + box["height"] - 34

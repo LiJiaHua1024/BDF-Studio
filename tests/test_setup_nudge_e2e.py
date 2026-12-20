@@ -54,7 +54,7 @@ def test_setup_nudge_passive_body_does_not_capture_workspace_clicks_browser(tmp_
                 errors = []
                 page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
                 page.goto(base + '/?qa=setup-nudge-hit-test', wait_until='networkidle')
-                nudge = page.locator('.oa-setup-nudge')
+                nudge = page.locator('.bdf-setup-nudge')
                 nudge.wait_for(state='visible', timeout=10000)
                 box = nudge.bounding_box()
                 assert box
@@ -67,7 +67,7 @@ def test_setup_nudge_passive_body_does_not_capture_workspace_clicks_browser(tmp_
                       return {
                         tag: element?.tagName || '',
                         className: String(element?.className || ''),
-                        insideNudge: Boolean(element?.closest('.oa-setup-nudge')),
+                        insideNudge: Boolean(element?.closest('.bdf-setup-nudge')),
                       }
                     }""",
                     [x, y],
@@ -77,8 +77,8 @@ def test_setup_nudge_passive_body_does_not_capture_workspace_clicks_browser(tmp_
                     f'elementFromPoint hit {hit["tag"]}.{hit["className"]}'
                 )
                 # Explicit actions remain interactive rather than becoming click-through too.
-                page.locator('.oa-setup-nudge button', has_text='Use Preview').click()
-                page.wait_for_selector('.oa-setup-nudge', state='detached', timeout=3000)
+                page.locator('.bdf-setup-nudge button', has_text='Use Preview').click()
+                page.wait_for_selector('.bdf-setup-nudge', state='detached', timeout=3000)
 
                 # Clicking 'Install AI Vocal' on reload opens inline Setup card reliably even when desktop_capabilities advertises subwindows
                 page.add_init_script(
@@ -102,8 +102,8 @@ def test_setup_nudge_passive_body_does_not_capture_workspace_clicks_browser(tmp_
                     ),
                 )
                 page.reload(wait_until='networkidle')
-                page.locator('.oa-setup-nudge button.is-primary').wait_for(state='visible', timeout=10000)
-                page.locator('.oa-setup-nudge button.is-primary').click()
+                page.locator('.bdf-setup-nudge button.is-primary').wait_for(state='visible', timeout=10000)
+                page.locator('.bdf-setup-nudge button.is-primary').click()
                 page.locator('.sys-install-card').wait_for(state='visible', timeout=5000)
                 page.unroute('**/api/desktop/capabilities')
                 serious = [error for error in errors if '/api/events' not in error and 'favicon' not in error]

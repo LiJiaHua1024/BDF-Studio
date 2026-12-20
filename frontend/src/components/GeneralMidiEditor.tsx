@@ -122,7 +122,7 @@ function projectControllerLanes(project: Project, metadataKey: string): Controll
 }
 
 
-function loadControllerLanes(storageKey = 'openace_midi_controller_lanes'): ControllerLaneState[] {
+function loadControllerLanes(storageKey = 'bdf_studio_midi_controller_lanes'): ControllerLaneState[] {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(storageKey) || '[]')
     return normalizeControllerLanes(parsed) || [{ id: 'lane_1', key: 'velocity', height: VELOCITY_HEIGHT }]
@@ -140,8 +140,8 @@ function noteName(pitch: number) {
   return `${names[pitch % 12]}${Math.floor(pitch / 12) - 1}`
 }
 
-const GENERAL_MIDI_CLIPBOARD_STORAGE_KEY = 'openace-general-midi-clipboard-v1'
-const GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND = 'openace-general-midi-clipboard'
+const GENERAL_MIDI_CLIPBOARD_STORAGE_KEY = 'bdf-studio-general-midi-clipboard-v1'
+const GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND = 'bdf-studio-general-midi-clipboard'
 const MIDI_ARTICULATIONS = new Set(['smart', 'general', 'legato', 'glissando', 'pizzicato', 'tremolo', 'scoop', 'arp-fall', 'mute'])
 
 type GeneralMidiNoteClipboard = { notes: { start: number; duration: number; pitch: number; velocity: number; articulation?: MidiNote['articulation'] }[]; spanTicks: number }
@@ -220,7 +220,7 @@ function validateGmControllerClipboard(value: unknown): GeneralMidiControllerCli
 function validateGmClipboardSnapshot(value: unknown): GeneralMidiClipboardSnapshot | null {
   if (!value || typeof value !== 'object') return null
   const source = value as Record<string, unknown>
-  if (source.application !== 'openace' || source.kind !== GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND || source.version !== 1 || (source.focus !== 'note' && source.focus !== 'controller')) return null
+  if (source.application !== 'bdf-studio' || source.kind !== GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND || source.version !== 1 || (source.focus !== 'note' && source.focus !== 'controller')) return null
   const note = source.note === null || source.note === undefined ? null : validateGmNoteClipboard(source.note)
   const controller = source.controller === null || source.controller === undefined ? null : validateGmControllerClipboard(source.controller)
   if (source.note !== null && source.note !== undefined && !note) return null
@@ -284,7 +284,7 @@ export default function GeneralMidiEditor(props: Props) {
   const [topPitch, setTopPitch] = useState(84)
   const dragRef = useRef<DragState | null>(null)
   const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
-  const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('openace_note_audition') !== 'off')
+  const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('bdf_studio_note_audition') !== 'off')
   const pendingAdditiveNoteRef = useRef<{ noteId: string; wasSelected: boolean; startX: number; startY: number } | null>(null)
   const emptyGridClickRef = useRef<{ at: number; x: number; y: number } | null>(null)
   const suppressSelectDoubleClickRef = useRef(false)
@@ -321,13 +321,13 @@ export default function GeneralMidiEditor(props: Props) {
     clipboardFocusRef.current = stored.focus
     setControlClipboardVersion(version => version + 1)
   }, [])
-  const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('openace_scale_mode') === 'chord' ? 'chord' : 'scale')
-  const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('openace_scale_background') === 'on')
-  const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('openace_scale_root') || 0))))
-  const [scaleType, setScaleType] = useState(() => validScaleType(window.localStorage.getItem('openace_scale_type')))
-  const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('openace_scale_fold') === 'on')
+  const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('bdf_studio_scale_mode') === 'chord' ? 'chord' : 'scale')
+  const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('bdf_studio_scale_background') === 'on')
+  const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('bdf_studio_scale_root') || 0))))
+  const [scaleType, setScaleType] = useState(() => validScaleType(window.localStorage.getItem('bdf_studio_scale_type')))
+  const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('bdf_studio_scale_fold') === 'on')
   const controllerLayoutMetadataKey = props.track.type === 'ai_instrument' ? 'ai_instrument_controller_lane_layout' : GM_CONTROLLER_LAYOUT_METADATA_KEY
-  const controllerLayoutStorageKey = props.track.type === 'ai_instrument' ? 'openace_instrument_controller_lanes' : 'openace_midi_controller_lanes'
+  const controllerLayoutStorageKey = props.track.type === 'ai_instrument' ? 'bdf_studio_instrument_controller_lanes' : 'bdf_studio_midi_controller_lanes'
   const layoutScopeKey = `${props.project.id}|${controllerLayoutMetadataKey}`
   const appliedLayoutScopeRef = useRef(layoutScopeKey)
   const [controlLanes, setControlLanes] = useState<ControllerLaneState[]>(() => projectControllerLanes(props.project, controllerLayoutMetadataKey) || loadControllerLanes(controllerLayoutStorageKey))
@@ -393,7 +393,7 @@ export default function GeneralMidiEditor(props: Props) {
   function toggleAudition() {
     setAuditionEnabled(current => {
       const next = !current
-      window.localStorage.setItem('openace_note_audition', next ? 'on' : 'off')
+      window.localStorage.setItem('bdf_studio_note_audition', next ? 'on' : 'off')
       return next
     })
   }
@@ -747,7 +747,7 @@ export default function GeneralMidiEditor(props: Props) {
   function persistGmClipboard() {
     const snapshot = currentGmClipboardSnapshot()
     if (!snapshot || !(snapshot.focus === 'note' ? snapshot.note : snapshot.controller)) return
-    const payload = JSON.stringify({ application: 'openace', kind: GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND, version: 1, ...snapshot })
+    const payload = JSON.stringify({ application: 'bdf-studio', kind: GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND, version: 1, ...snapshot })
     try {
       window.localStorage.setItem(GENERAL_MIDI_CLIPBOARD_STORAGE_KEY, payload)
     } catch {}
@@ -2292,21 +2292,21 @@ export default function GeneralMidiEditor(props: Props) {
           onToggleEnabled={() => {
             const next = !scaleBackgroundEnabled
             setScaleBackgroundEnabled(next)
-            window.localStorage.setItem('openace_scale_background', next ? 'on' : 'off')
+            window.localStorage.setItem('bdf_studio_scale_background', next ? 'on' : 'off')
           }}
           onModeChange={value => {
             setScaleMode(value)
             setScaleBackgroundEnabled(true)
-            window.localStorage.setItem('openace_scale_mode', value)
-            window.localStorage.setItem('openace_scale_background', 'on')
+            window.localStorage.setItem('bdf_studio_scale_mode', value)
+            window.localStorage.setItem('bdf_studio_scale_background', 'on')
           }}
           onRootChange={value => {
             setScaleRoot(value)
-            window.localStorage.setItem('openace_scale_root', String(value))
+            window.localStorage.setItem('bdf_studio_scale_root', String(value))
           }}
           onScaleTypeChange={value => {
             setScaleType(value)
-            window.localStorage.setItem('openace_scale_type', value)
+            window.localStorage.setItem('bdf_studio_scale_type', value)
           }}
           foldEnabled={scaleFoldEnabled}
           foldDisabled={scaleMode === 'chord' && !foldedPitchClasses}
@@ -2315,8 +2315,8 @@ export default function GeneralMidiEditor(props: Props) {
             const next = !scaleFoldEnabled
             setScaleFoldEnabled(next)
             setScaleBackgroundEnabled(true)
-            window.localStorage.setItem('openace_scale_fold', next ? 'on' : 'off')
-            window.localStorage.setItem('openace_scale_background', 'on')
+            window.localStorage.setItem('bdf_studio_scale_fold', next ? 'on' : 'off')
+            window.localStorage.setItem('bdf_studio_scale_background', 'on')
           }}
         />
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onDoubleClick={onDoubleClick} onContextMenu={event => event.preventDefault()} />

@@ -197,12 +197,12 @@ def studio_vocal_effects() -> list[EffectInstance]:
             ),
         ),
         EffectInstance(
-            type="little_deesser",
-            little_deesser=DeEsserSettings(frequency_hz=6200.0, threshold_db=-24.0),
+            type="vocal_deesser",
+            vocal_deesser=DeEsserSettings(frequency_hz=6200.0, threshold_db=-24.0),
         ),
         EffectInstance(
-            type="little_compressor",
-            little_compressor=CompressorSettings(
+            type="vocal_compressor",
+            vocal_compressor=CompressorSettings(
                 threshold_db=-20.0,
                 ratio=2.6,
                 attack_ms=14.0,
@@ -212,8 +212,8 @@ def studio_vocal_effects() -> list[EffectInstance]:
             ),
         ),
         EffectInstance(
-            type="little_reverb",
-            little_reverb=ReverbSettings(preset="hall", wet_percent=12.0),
+            type="studio_reverb",
+            studio_reverb=ReverbSettings(preset="hall", wet_percent=12.0),
         ),
     ]
 

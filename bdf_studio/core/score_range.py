@@ -1,7 +1,7 @@
 """Explicit score-range slicing for MIDI/Ufdata export.
 
 ACE documents selection export but not its exact boundary semantics. This module
-implements OpenACE's documented interpretation: overlapping score content is cut at
+implements BDF Studio's documented interpretation: overlapping score content is cut at
 the half-open range boundaries and shifted so the range starts at tick zero.
 """
 from __future__ import annotations
@@ -78,7 +78,7 @@ def slice_project_score_range(project: Project, start_ticks: int, end_ticks: int
     The half-open `[start_ticks, end_ticks)` range cuts overlapping vocal notes and
     MIDI clip notes at the boundaries. Disabled MIDI clips and non-score audio/video
     content are omitted. Symbolic lyric/phoneme text travels with a cut vocal note;
-    OpenACE does not invent new phoneme timing for the cropped fragment.
+    BDF Studio does not invent new phoneme timing for the cropped fragment.
     """
     start = int(start_ticks)
     end = int(end_ticks)

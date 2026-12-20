@@ -1,4 +1,4 @@
-class OpenACELatencyCaptureProcessor extends AudioWorkletProcessor {
+class BdfStudioLatencyCaptureProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super()
     const requested = Number((options && options.processorOptions && options.processorOptions.frames) || sampleRate * 3.2)
@@ -33,4 +33,4 @@ class OpenACELatencyCaptureProcessor extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor('openace-latency-capture', OpenACELatencyCaptureProcessor)
+registerProcessor('bdf-studio-latency-capture', BdfStudioLatencyCaptureProcessor)

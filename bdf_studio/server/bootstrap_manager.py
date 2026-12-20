@@ -62,7 +62,7 @@ def validate_installer_url(raw: str, *, allowed_hosts: frozenset[str], label: st
         raise ValueError(f"untrusted {label} URL host '{hostname or '<empty>'}' is not in the allowlist")
     return text
 
-_STEP_RE = re.compile(r"^\[(?:BDF_STUDIO_STEP|OPENACE_STEP)\s+(\d+)/(\d+)\]\s*(.+)$")
+_STEP_RE = re.compile(r"^\[BDF_STUDIO_STEP\s+(\d+)/(\d+)\]\s*(.+)$")
 _PROGRESS_LINE_RE = re.compile(r"(?:\d+%\||Fetching \d+ files|Downloading )")
 _MAX_LOG_LINES = 250
 _PUBLISH_INTERVAL_S = 0.25
@@ -240,7 +240,7 @@ class BootstrapInstallManager:
                 target=self._run_process,
                 args=(run_id, cmd, bool(install_deps), had_torch_before),
                 daemon=True,
-                name=f"openace-bootstrap-{run_id}",
+                name=f"bdf-studio-bootstrap-{run_id}",
             )
             self._thread = thread
             try:

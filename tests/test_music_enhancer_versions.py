@@ -531,7 +531,7 @@ def test_music_enhancement_analysis_cli_agent_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
     project, _track, _clip = make_keyed_project(store, tmp_path)
-    before = (tmp_path / "projects" / f"{project.id}.openace.json").read_bytes()
+    before = (tmp_path / "projects" / f"{project.id}.bdfproj").read_bytes()
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
@@ -549,7 +549,7 @@ def test_music_enhancement_analysis_cli_agent_roundtrip(tmp_path, monkeypatch):
     assert payload["key_source"] == "detected"
     assert payload["key_confidence"] >= 0.6
     assert not list((tmp_path / "renders" / project.id / "music_enhance_inputs").glob("probe-*.wav")) if (tmp_path / "renders" / project.id / "music_enhance_inputs").exists() else True
-    assert (tmp_path / "projects" / f"{project.id}.openace.json").read_bytes() == before
+    assert (tmp_path / "projects" / f"{project.id}.bdfproj").read_bytes() == before
 
 
 @pytest.mark.asyncio

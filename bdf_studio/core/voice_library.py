@@ -128,16 +128,15 @@ def validate_unison_preset_fields(name: str, tags: list[str] | None, language: s
 
 PREMADE_VOICE_ROOT = Path(__file__).resolve().parents[1] / "resources" / "premade_voices"
 PREMADE_VOICE_SOURCE = "premade-open-demo"
-PREMADE_VOICE_LICENSE = "SoulX-Singer example prompt · Apache-2.0 · open demo reference, not an ACE Studio voice"
+PREMADE_VOICE_LICENSE = "SoulX-Singer example prompt · Apache-2.0 · bundled open-source demo reference"
 
 
 @lru_cache(maxsize=1)
 def premade_voice_profiles() -> list[VoiceProfile]:
     """Return immutable bundled open demo references with truthful provenance.
 
-    These are unmodified Apache-2.0 SoulX-Singer prompt examples. They make a fresh
-    OpenACE install usable without claiming access to ACE Studio's proprietary
-    premade singer catalog, license system, avatars, or cloud management.
+    These are unmodified Apache-2.0 SoulX-Singer prompt examples bundled so a
+    fresh BDF Studio install can synthesize audio out of the box.
     """
     definitions = [
         ("premade-soulx-demo-zh", "Open Demo Voice · Mandarin", "soulx_demo_zh_prompt.mp3", "zh", ["open-demo", "mandarin", "zero-shot"]),

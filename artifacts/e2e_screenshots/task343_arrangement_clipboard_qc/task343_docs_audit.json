@@ -1,5 +1,0 @@
-{
-  "stale_memory_only_line": 2932,
-  "stale_excerpt": "Truth boundary: clipboard lifetime is memory-only rather than persistent across reload. Exact ACE clipboard/duplicate placement/conflict semantics are undocumented; OpenACE uses explicit snap-aligned paste, audio-like duplicate shift, no-overlap rejection, and clip-owned automation precedence instead of claiming hidden ACE behavior.",
-  "os_or_system_clipboard_claim_found": true
-}

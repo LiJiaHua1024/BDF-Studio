@@ -57,10 +57,10 @@ def test_general_midi_note_mover_creation_and_key_audition(tmp_path):
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
-                window.__openaceOscillators = 0;
+                window.__bdfStudioOscillators = 0;
                 const originalCreate = AudioContext.prototype.createOscillator;
                 AudioContext.prototype.createOscillator = function() {
-                  window.__openaceOscillators += 1;
+                  window.__bdfStudioOscillators += 1;
                   return originalCreate.call(this);
                 };
             """)
@@ -85,10 +85,10 @@ def test_general_midi_note_mover_creation_and_key_audition(tmp_path):
             assert ebox
             key_x = ebox["x"] + 16
             key_y = ebox["y"] + 92
-            assert page.evaluate("window.__openaceOscillators") == 0
+            assert page.evaluate("window.__bdfStudioOscillators") == 0
             page.mouse.click(key_x, key_y)
             page.wait_for_timeout(200)
-            after_key = page.evaluate("window.__openaceOscillators")
+            after_key = page.evaluate("window.__bdfStudioOscillators")
             assert after_key == 1
 
             speaker = page.get_by_role("button", name="Toggle note audition preview", exact=True)
@@ -96,12 +96,12 @@ def test_general_midi_note_mover_creation_and_key_audition(tmp_path):
             page.wait_for_timeout(100)
             page.mouse.click(key_x, key_y + 24)
             page.wait_for_timeout(200)
-            assert page.evaluate("window.__openaceOscillators") == after_key
+            assert page.evaluate("window.__bdfStudioOscillators") == after_key
             speaker.click()
             page.wait_for_timeout(100)
             page.mouse.click(key_x, key_y + 24)
             page.wait_for_timeout(200)
-            assert page.evaluate("window.__openaceOscillators") == after_key + 1
+            assert page.evaluate("window.__bdfStudioOscillators") == after_key + 1
 
             key_width = 58
             px_per_beat = 112
@@ -146,10 +146,10 @@ def test_general_midi_note_mover_creation_and_key_audition(tmp_path):
             assert vocal_speaker_box["x"] + vocal_speaker_box["width"] <= vocal_wrap_box["x"] + 64
             vocal_canvas_box = page.locator(".piano-roll-canvas").bounding_box()
             assert vocal_canvas_box
-            before_vocal_key = page.evaluate("window.__openaceOscillators")
+            before_vocal_key = page.evaluate("window.__bdfStudioOscillators")
             page.mouse.click(vocal_canvas_box["x"] + 16, vocal_canvas_box["y"] + 100)
             page.wait_for_timeout(250)
-            assert page.evaluate("window.__openaceOscillators") == before_vocal_key + 1
+            assert page.evaluate("window.__bdfStudioOscillators") == before_vocal_key + 1
             page.screenshot(path=str(ARTIFACTS / "02_vocal_key_audition.png"), full_page=True)
 
             (ARTIFACTS / "results.json").write_text(__import__("json").dumps({

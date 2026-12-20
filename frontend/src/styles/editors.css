@@ -142,26 +142,26 @@
   border-radius: var(--bdf-radius-sm);
 }
 
-.audio-clip-editor-controls .oa-select.clip-warp-mode-select,
+.audio-clip-editor-controls .bdf-select.clip-warp-mode-select,
 .audio-clip-editor-controls .clip-warp-mode-select {
   min-width: 72px;
   max-width: 84px;
   height: 22px;
 }
 
-.audio-clip-editor-controls .oa-select.clip-extract-stem-select,
+.audio-clip-editor-controls .bdf-select.clip-extract-stem-select,
 .audio-clip-editor-controls .clip-extract-stem-select {
   min-width: 96px;
   max-width: 112px;
   height: 22px;
 }
 
-.audio-clip-editor-controls .oa-select-face {
+.audio-clip-editor-controls .bdf-select-face {
   padding: 0 5px;
   font-size: 10px;
 }
 
-.audio-clip-editor-controls .oa-select-native {
+.audio-clip-editor-controls .bdf-select-native {
   width: 100%;
   height: 100%;
   padding: 0;
@@ -256,35 +256,35 @@
   flex: none;
 }
 
-.piano-roll-shell .editor-toolbar .oa-select {
+.piano-roll-shell .editor-toolbar .bdf-select {
   height: 20px;
   min-width: 78px;
   border-radius: var(--bdf-radius-sm);
 }
 
-.piano-roll-shell .editor-toolbar .oa-select-face {
+.piano-roll-shell .editor-toolbar .bdf-select-face {
   padding: 0 5px;
   gap: 3px;
   font-size: 9.5px;
 }
 
-.piano-roll-shell .editor-toolbar .oa-select-native {
+.piano-roll-shell .editor-toolbar .bdf-select-native {
   width: 100%;
   height: 100%;
   padding: 0;
   border: 0;
 }
 
-.piano-roll-shell .editor-toolbar .oa-slider {
+.piano-roll-shell .editor-toolbar .bdf-slider {
   width: 44px;
   min-width: 44px;
 }
 
-.piano-roll-shell .editor-toolbar .oa-slider-track-wrap {
+.piano-roll-shell .editor-toolbar .bdf-slider-track-wrap {
   height: 14px;
 }
 
-.piano-roll-shell .editor-toolbar .oa-slider-thumb {
+.piano-roll-shell .editor-toolbar .bdf-slider-thumb {
   width: 8px;
   height: 10px;
 }
@@ -371,12 +371,12 @@
   font-size: 10px;
 }
 
-.general-midi-toolbar .oa-select {
+.general-midi-toolbar .bdf-select {
   height: 22px;
   min-width: 96px;
 }
 
-.general-midi-toolbar .oa-select-face {
+.general-midi-toolbar .bdf-select-face {
   padding: 0 5px;
   font-size: 10px;
 }
@@ -455,12 +455,12 @@
   width: 88px;
 }
 
-.breath-inspector .oa-select {
+.breath-inspector .bdf-select {
   height: 22px;
   min-width: 78px;
 }
 
-.breath-inspector .oa-select-face {
+.breath-inspector .bdf-select-face {
   padding: 0 5px;
   font-size: 10px;
 }
@@ -492,7 +492,7 @@
   background: var(--bdf-bg-control);
 }
 
-.arrangement-grid-menu .oa-select {
+.arrangement-grid-menu .bdf-select {
   width: 100%;
   height: 24px;
 }
@@ -529,7 +529,7 @@
   color: var(--bdf-text-primary);
 }
 
-.vibrato-editor .oa-slider-track-wrap {
+.vibrato-editor .bdf-slider-track-wrap {
   height: 16px;
 }
 
@@ -561,12 +561,12 @@
   border-radius: var(--bdf-radius-sm);
 }
 
-.scale-settings-popover .oa-select {
+.scale-settings-popover .bdf-select {
   width: 106px;
   height: 22px;
 }
 
-.scale-settings-popover .oa-select-face {
+.scale-settings-popover .bdf-select-face {
   padding: 0 5px;
   font-size: 10px;
 }

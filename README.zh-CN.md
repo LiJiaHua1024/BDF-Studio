@@ -32,7 +32,7 @@
 - **全功能多轨 DAW 工作区**
   - 全局多段 BPM 变速曲线与分节拍号轨、交互式和弦轨与钢琴卷帘自动 `Scale`/`Chord` 音阶折叠、双声道 Rubber Band 音频时间变形（Audio Warp）、自动等功率淡入淡出、通道条与效果机架（`EQ 3`、`Vocal EQ`、`Vocal Comp`、`De-Esser`、`Studio Reverb`、`Master Limiter` + 空间声场 `Room Effect`）、隔离式原生 `VST3`/`AU`/`LV2` 插件挂载，以及支持 `\kf` 逐字高亮的 `.mp4` 卡拉 OK 导出。
 - **开放工程互操作与自动化**
-  - 双向支持 OpenUtau `.ustx`、Synthesizer V `.svp`、UtaFormatix `.ufdata`、`.vpr`、标准 MIDI+LRC 与 MusicXML（`.xml`/`.mxl`），并完整向下兼容历史 `.openace.json` 工程与 `.openace-template.zip` 工程模板包。
+  - 双向支持 OpenUtau `.ustx`、Synthesizer V `.svp`、UtaFormatix `.ufdata`、`.vpr`、标准 MIDI+LRC 与 MusicXML（`.xml`/`.mxl`），并完整向下兼容历史 `.bdfproj` 工程与 `.bdf-template.zip` 工程模板包。
   - 原生提供原子级 CLI 工具 `bdf-tool` 与 `bdf-mcp` MCP 服务（`stdio` / `streamable-http`），便于 AI Agent 或脚本自动化驱动。
 
 ---

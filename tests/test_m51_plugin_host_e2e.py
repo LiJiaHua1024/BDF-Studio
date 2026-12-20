@@ -140,8 +140,8 @@ def test_m51_fixture_plugin_scan_mount_parameters_undo_and_persistence(tmp_path)
         pytest.skip("system Chrome not available")
 
     scan_dir = tmp_path / "fixture-plugins"
-    (scan_dir / "OpenACE Test Gain.vst3").mkdir(parents=True)
-    (scan_dir / "OpenACE Test Instrument.vst3").mkdir()
+    (scan_dir / "BDF Studio Test Gain.vst3").mkdir(parents=True)
+    (scan_dir / "BDF Studio Test Instrument.vst3").mkdir()
     (scan_dir / "Broken.vst3").mkdir()
     server, base = start_server(tmp_path, fixture=True)
     try:
@@ -177,7 +177,7 @@ def test_m51_fixture_plugin_scan_mount_parameters_undo_and_persistence(tmp_path)
                 page.locator(".plugin-insert").click()
                 page.wait_for_selector(".fx-library-modal", state="detached", timeout=12000)
                 page.wait_for_selector(".external-plugin-band", timeout=6000)
-                assert "OpenACE Test Gain" in page.locator(".mixer-fx-drawer").inner_text()
+                assert "BDF Studio Test Gain" in page.locator(".mixer-fx-drawer").inner_text()
                 assert "Realtime preview honestly bypasses" in page.locator(".external-plugin-realtime-note").inner_text()
                 saved = wait_project_state(
                     base,
@@ -185,7 +185,7 @@ def test_m51_fixture_plugin_scan_mount_parameters_undo_and_persistence(tmp_path)
                     lambda payload: payload if payload.get("master_effects") and payload["master_effects"][0].get("type") == "external_plugin" else None,
                 )
                 effect = saved["master_effects"][0]
-                assert effect["external_plugin"]["path"] == str((scan_dir / "OpenACE Test Gain.vst3").resolve())
+                assert effect["external_plugin"]["path"] == str((scan_dir / "BDF Studio Test Gain.vst3").resolve())
                 assert effect["external_plugin"]["parameters"]["gain"] == pytest.approx(0.5)
 
                 undo = page.locator("button[aria-label='Undo']").first
@@ -231,7 +231,7 @@ def test_m51_fixture_plugin_scan_mount_parameters_undo_and_persistence(tmp_path)
                 assert persisted["type"] == "external_plugin"
                 assert persisted["external_plugin"]["parameters"]["gain"] == pytest.approx(1.25)
                 assert persisted["external_plugin"]["parameter_metadata"][0]["name"] == "gain"
-                assert "OpenACE Test Gain" in page.locator(".mixer-fx-drawer").inner_text()
+                assert "BDF Studio Test Gain" in page.locator(".mixer-fx-drawer").inner_text()
                 page.screenshot(path=str(ARTIFACTS / "m51-plugin-browser.png"), full_page=True)
 
                 page.locator(".lang-toggle").click()

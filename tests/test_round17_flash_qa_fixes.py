@@ -281,7 +281,7 @@ def test_round17_daw_select_subwindow_and_frozen_mixer_browser(tmp_path):
                 page = ctx.new_page()
                 page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
                 page.add_init_script(
-                    f"localStorage.setItem('openace.locale', 'en'); localStorage.setItem('openace_current_project_id', '{project_a.id}');"
+                    f"localStorage.setItem('bdf_studio.locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{project_a.id}');"
                 )
                 page.goto(f"{base}/?round17-qa=1", wait_until="networkidle")
                 page.wait_for_selector(".arrangement-view canvas", timeout=8000)
@@ -299,24 +299,24 @@ def test_round17_daw_select_subwindow_and_frozen_mixer_browser(tmp_path):
                 # DawSelect inside Voice Library popover: click opens, option click preserves focus on <select>, Tab closes menu
                 page.locator(".rail-global-toggles .voice-library-toggle, .v2-rail-head .voice-library-toggle").first.click()
                 page.wait_for_selector(".voice-library-popover", timeout=4000)
-                select_wrap = page.locator(".voice-library-controls .oa-select").first
-                select_native = select_wrap.locator("select.oa-select-native")
+                select_wrap = page.locator(".voice-library-controls .bdf-select").first
+                select_native = select_wrap.locator("select.bdf-select-native")
                 select_native.click()
-                page.wait_for_selector(".oa-select-menu", timeout=3000)
-                menu_box = page.locator(".oa-select-menu").bounding_box()
+                page.wait_for_selector(".bdf-select-menu", timeout=3000)
+                menu_box = page.locator(".bdf-select-menu").bounding_box()
                 assert menu_box is not None
                 assert menu_box["x"] >= 0 and menu_box["x"] + menu_box["width"] <= 1280
-                page.locator(".oa-select-menu .oa-select-option").nth(1).click()
-                page.wait_for_function("document.querySelectorAll('.oa-select-menu').length === 0", timeout=3000)
+                page.locator(".bdf-select-menu .bdf-select-option").nth(1).click()
+                page.wait_for_function("document.querySelectorAll('.bdf-select-menu').length === 0", timeout=3000)
                 focused = page.evaluate(
-                    "() => Boolean(document.activeElement && document.activeElement.classList.contains('oa-select-native'))"
+                    "() => Boolean(document.activeElement && document.activeElement.classList.contains('bdf-select-native'))"
                 )
                 assert focused, "DawSelect mouse click dropped focus to document.body"
 
                 select_native.press(" ")
-                page.wait_for_selector(".oa-select-menu", timeout=3000)
+                page.wait_for_selector(".bdf-select-menu", timeout=3000)
                 page.keyboard.press("Tab")
-                page.wait_for_function("document.querySelectorAll('.oa-select-menu').length === 0", timeout=3000)
+                page.wait_for_function("document.querySelectorAll('.bdf-select-menu').length === 0", timeout=3000)
                 page.keyboard.press("Escape")
                 ctx.close()
 
@@ -324,13 +324,13 @@ def test_round17_daw_select_subwindow_and_frozen_mixer_browser(tmp_path):
                 #    but explicit project_switch overrides remembered project ID.
                 sub_ctx = browser.new_context(viewport={"width": 980, "height": 580})
                 sub_ctx.add_init_script(
-                    f"localStorage.setItem('openace.locale', 'en'); localStorage.setItem('openace_current_project_id', '{project_a.id}');"
+                    f"localStorage.setItem('bdf_studio.locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{project_a.id}');"
                 )
                 sub_page = sub_ctx.new_page()
                 sub_page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
                 sub_page.goto(f"{base}/?desktop=1&window=mixer&project={project_b.id}", wait_until="networkidle")
-                sub_page.wait_for_selector(".oa-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
-                assert "Track A Frozen" in sub_page.locator(".oa-subwindow-mixer").inner_text()
+                sub_page.wait_for_selector(".bdf-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
+                assert "Track A Frozen" in sub_page.locator(".bdf-subwindow-mixer").inner_text()
 
                 sub_page.evaluate(
                     """([targetId]) => {
@@ -341,7 +341,7 @@ def test_round17_daw_select_subwindow_and_frozen_mixer_browser(tmp_path):
                     [project_b.id],
                 )
                 sub_page.wait_for_function(
-                    "() => (document.querySelector('.oa-subwindow-mixer')?.textContent || '').includes('Track B Beta')",
+                    "() => (document.querySelector('.bdf-subwindow-mixer')?.textContent || '').includes('Track B Beta')",
                     timeout=5000,
                 )
                 sub_ctx.close()

@@ -75,7 +75,7 @@ def test_expanded_scale_catalog_highlight_and_persistence_browser(tmp_path):
             assert after['gsharp'] != before['gsharp']
             assert after['g'] == before['g']
             assert page.locator('.general-midi-editor [aria-label="Scale background"]').inner_text() == 'A Harmonic minor'
-            assert page.evaluate("localStorage.getItem('openace_scale_type')") == 'harmonic_minor'
+            assert page.evaluate("localStorage.getItem('bdf_studio_scale_type')") == 'harmonic_minor'
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / '01_harmonic_minor_gm.png'), full_page=True)
             page.reload(wait_until='networkidle')

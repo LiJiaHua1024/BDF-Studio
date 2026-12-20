@@ -83,7 +83,7 @@ def test_speech_generator_playhead_browser(tmp_path):
 
                 open_studio_tab(page, "ai")
                 # M4.3 storyboard flow: import the @mention script into the table, then generate rows.
-                page.locator(".speech-script-import > .oa-disclosure-summary").click()
+                page.locator(".speech-script-import > .bdf-disclosure-summary").click()
                 page.locator(".speech-script-input").fill("@en_US-lessac-medium Hello from the browser. @zh_CN-huayan-medium 你好，浏览器。")
                 page.locator(".speech-parse-button").click()
                 page.wait_for_timeout(400)

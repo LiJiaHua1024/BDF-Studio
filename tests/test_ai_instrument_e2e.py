@@ -40,7 +40,7 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
         wait_health(base)
         catalog = httpx.get(f"{base}/api/instruments").json()
         assert catalog["backend"] == "midi-ddsp"
-        assert "not ACE Studio proprietary" in catalog["truth_boundary"]
+        assert "MIDI-DDSP/URMP" in catalog["truth_boundary"]
         project = httpx.post(f"{base}/api/projects", json={"title": "AI Instrument QA"}).json()
         track = httpx.post(f"{base}/api/projects/{project['id']}/ai-instrument-tracks", json={"instrument_name": "violin", "name": "Solo violin"}).json()["track"]
         assert track["type"] == "ai_instrument"

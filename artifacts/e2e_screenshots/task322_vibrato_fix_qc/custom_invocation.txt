@@ -1,8 +1,0 @@
-/tmp/task322fix-custom-ggdtzywu/python
-/home/ubuntu/repos/OpenACE/openace/engines/midi_ddsp_render.py
---midi_path
-/tmp/task322fix-custom-ggdtzywu/openace-midi-ddsp-dohxrgvv/instrument.mid
---output_dir
-/tmp/task322fix-custom-ggdtzywu/openace-midi-ddsp-dohxrgvv/rendered
---expression_overrides
-/tmp/task322fix-custom-ggdtzywu/openace-midi-ddsp-dohxrgvv/expression_overrides.json

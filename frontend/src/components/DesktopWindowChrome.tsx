@@ -55,7 +55,6 @@ export function BdfStudioMark({ size = 24, className = '' }: { size?: number; cl
   )
 }
 
-export const OpenAceMark = BdfStudioMark
 
 function WindowControlGlyph({ kind }: { kind: 'minimize' | 'maximize' | 'restore' | 'close' }) {
   return (
@@ -154,7 +153,7 @@ function DesktopWindowBrandInner(props: BrandProps) {
         onMouseDown={tauriDesktop ? undefined : onDragMouseDown}
         onDoubleClick={tauriDesktop ? undefined : toggleMaximize}
       >
-        <OpenAceMark size={props.compact ? 19 : 22} />
+        <BdfStudioMark size={props.compact ? 19 : 22} />
         <span className="desktop-window-title">{props.title}</span>
       </div>
       <div

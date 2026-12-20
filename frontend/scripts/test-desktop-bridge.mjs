@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
-const outDir = mkdtempSync(join(tmpdir(), 'openace-desktop-bridge-'))
+const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-desktop-bridge-'))
 execFileSync(process.execPath, [
   fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url)),
   'src/desktopBridge.ts',

@@ -67,7 +67,7 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             assert initial_height <= 215
 
             # Overlapping vocal/MIDI/audio clips at the marker use the explicit
-            # OpenACE winner rule: selected-track hit first, otherwise topmost;
+            # BDF Studio winner rule: selected-track hit first, otherwise topmost;
             # the ownership strip visibly cycles co-located candidates.
             page.evaluate("document.querySelector('.arrangement-view').scrollTop = 62")
             page.wait_for_timeout(80)
@@ -117,7 +117,7 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             assert page.locator(".piano-roll-shell").count() == 0
             hidden_height = page.locator(".arrangement-view").evaluate("el => el.getBoundingClientRect().height")
             assert hidden_height > initial_height + 250
-            assert page.evaluate("localStorage.getItem('openace_clip_editor')") == "hidden"
+            assert page.evaluate("localStorage.getItem('bdf_studio_clip_editor')") == "hidden"
 
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)

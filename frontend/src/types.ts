@@ -253,7 +253,7 @@ export interface ReverbSettings {
   wet_percent: number
 }
 
-export type BuiltInEffectType = 'eq3' | 'little_compressor' | 'little_reverb' | 'little_deesser' | 'vocal_eq' | 'little_limiter'
+export type BuiltInEffectType = 'eq3' | 'vocal_compressor' | 'studio_reverb' | 'vocal_deesser' | 'vocal_eq' | 'master_limiter'
 export type PluginParameterScalar = number | boolean | string
 
 export interface ExternalPluginParameterMetadata {
@@ -331,11 +331,11 @@ export interface EffectInstance {
   active: boolean
   bypassed: boolean
   eq3?: EQ3Settings | null
-  little_compressor?: CompressorSettings | null
-  little_reverb?: ReverbSettings | null
-  little_deesser?: DeEsserSettings | null
+  vocal_compressor?: CompressorSettings | null
+  studio_reverb?: ReverbSettings | null
+  vocal_deesser?: DeEsserSettings | null
   vocal_eq?: VocalEQSettings | null
-  little_limiter?: LimiterSettings | null
+  master_limiter?: LimiterSettings | null
   external_plugin?: ExternalPluginSettings | null
 }
 
@@ -676,7 +676,7 @@ export interface FxChainPreset {
   id: string
   name: string
   vendor: string
-  source: 'openace' | 'user'
+  source: 'bdf_studio' | 'user'
   description?: string
   created_at?: number
   updated_at?: number

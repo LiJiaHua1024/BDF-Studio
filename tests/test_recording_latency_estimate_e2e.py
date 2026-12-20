@@ -46,7 +46,7 @@ def test_browser_recording_latency_auto_estimate_is_truthful_and_persistent(tmp_
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
-              window.localStorage.setItem('openace_current_project_id', {});
+              window.localStorage.setItem('bdf_studio_current_project_id', {});
             """.format(__import__('json').dumps(project["id"])))
             page.goto(base, wait_until="networkidle")
             page.wait_for_selector(".play-button")
@@ -59,8 +59,8 @@ def test_browser_recording_latency_auto_estimate_is_truthful_and_persistent(tmp_
             page.wait_for_function("document.querySelector('.latency-estimate-detail')?.textContent.includes('browser estimate')", timeout=5000)
             detail = page.locator(".latency-estimate-detail").inner_text()
             value = int(page.locator("input[aria-label='Recording latency compensation milliseconds']").input_value())
-            stored = page.evaluate("window.localStorage.getItem('openace_record_latency_comp_ms')")
-            info = page.evaluate("JSON.parse(window.localStorage.getItem('openace_record_latency_estimate'))")
+            stored = page.evaluate("window.localStorage.getItem('bdf_studio_record_latency_comp_ms')")
+            info = page.evaluate("JSON.parse(window.localStorage.getItem('bdf_studio_record_latency_estimate'))")
             assert int(stored) == value == info["totalMs"]
             assert 5 <= value <= 80, (value, detail, info)
             assert abs(info["inputMs"] - 10.0) < 1.0, info
@@ -71,7 +71,7 @@ def test_browser_recording_latency_auto_estimate_is_truthful_and_persistent(tmp_
             input_box = page.locator("input[aria-label='Recording latency compensation milliseconds']")
             input_box.fill("37")
             page.wait_for_timeout(100)
-            assert page.evaluate("window.localStorage.getItem('openace_record_latency_comp_ms')") == "37"
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_record_latency_comp_ms')") == "37"
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".arrangement-view canvas")
             page.locator(".record-prefs-toggle").click()
@@ -91,7 +91,7 @@ def test_browser_recording_latency_auto_estimate_is_truthful_and_persistent(tmp_
             page.locator(".latency-estimate-button").click()
             page.wait_for_function("document.querySelector('.latency-estimate-detail')?.textContent.includes('clamped from')", timeout=5000)
             clamped_detail = page.locator(".latency-estimate-detail").inner_text()
-            clamped_info = page.evaluate("JSON.parse(window.localStorage.getItem('openace_record_latency_estimate'))")
+            clamped_info = page.evaluate("JSON.parse(window.localStorage.getItem('bdf_studio_record_latency_estimate'))")
             assert page.locator("input[aria-label='Recording latency compensation milliseconds']").input_value() == "500"
             assert clamped_info["totalMs"] == 500
             assert clamped_info["clamped"] is True
@@ -115,7 +115,7 @@ def test_browser_recording_latency_auto_estimate_is_truthful_and_persistent(tmp_
             page.wait_for_selector(".latency-estimate-error", timeout=5000)
             assert "did not expose input-device latency" in page.locator(".latency-estimate-error").inner_text()
             assert page.locator("input[aria-label='Recording latency compensation milliseconds']").input_value() == "37"
-            assert page.evaluate("window.localStorage.getItem('openace_record_latency_comp_ms')") == "37"
+            assert page.evaluate("window.localStorage.getItem('bdf_studio_record_latency_comp_ms')") == "37"
 
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_latency_auto_estimate.png"))

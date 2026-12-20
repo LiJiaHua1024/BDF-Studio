@@ -38,7 +38,7 @@ test('ArrangementView audio editor gain focus, pitch/formant sync, authed wavefo
   assert.match(arr, /waveformCache\.current\.delete\(cacheKey\)/)
   assert.match(arr, /if \(!canOpenAudioClipEditor\(track, clip\)\) \{\s*setClipEditorTarget\(null\)/)
 
-  assert.match(css, /\.oa-subwindow-mixer-wrap \.mixer-panel\.v2-mixer-panel\.is-subwindow \.mixer-strips \{\s*flex: 1 1 auto;\s*overflow-y: auto;\s*overflow-x: hidden;\s*\}/)
+  assert.match(css, /\.bdf-subwindow-mixer-wrap \.mixer-panel\.v2-mixer-panel\.is-subwindow \.mixer-strips \{\s*flex: 1 1 auto;\s*overflow-y: auto;\s*overflow-x: hidden;\s*\}/)
 })
 
 test('RenderPanel, FlashScorePanel, AddLayerPanel, MusicEnhancerPanel, HandoffPanel flushes and zh-CN translations (H4-1..H4-3)', () => {

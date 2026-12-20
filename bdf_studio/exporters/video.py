@@ -1,4 +1,4 @@
-"""Documented ACE Export Video implementation with explicit OpenACE boundaries."""
+"""Documented ACE Export Video implementation with explicit BDF Studio boundaries."""
 from __future__ import annotations
 
 import json
@@ -124,7 +124,7 @@ def validate_video_export_settings(settings: VideoExportSettings) -> VideoExport
 
 
 def video_export_range_ticks(project: Project, range_mode: str = "video", start_ticks: int | None = None, end_ticks: int | None = None) -> tuple[int, int]:
-    """Resolve documented export ranges, with explicit OpenACE interpretations where undocumented."""
+    """Resolve documented export ranges, with explicit BDF Studio interpretations where undocumented."""
     clip = project.video_track.clip
     if clip is None:
         raise ValueError("Export Video is available only when the project contains a video")
@@ -134,7 +134,7 @@ def video_export_range_ticks(project: Project, range_mode: str = "video", start_
         start, end = int(start_ticks), int(end_ticks)
     elif range_mode == "video":
         # ACE does not define whether a nonzero-start clip keeps leading blank time.
-        # OpenACE interprets Video Range as starting at the clip's first timeline frame.
+        # BDF Studio interprets Video Range as starting at the clip's first timeline frame.
         start, end = clip.start_ticks, clip.start_ticks + clip.duration_ticks
     elif range_mode == "loop":
         raw = (project.metadata or {}).get("playback_loop") or {}
@@ -142,7 +142,7 @@ def video_export_range_ticks(project: Project, range_mode: str = "video", start_
             raise ValueError("video export loop range requires a saved playback loop brace")
         start, end = int(round(float(raw["start"]))), int(round(float(raw["end"])))
     elif range_mode == "whole":
-        # OpenACE uses the same beginning-through-last-clip project span as audio export.
+        # BDF Studio uses the same beginning-through-last-clip project span as audio export.
         start, end = 0, max(int(project.duration_ticks()), clip.start_ticks + clip.duration_ticks)
     else:
         raise ValueError(f"unsupported video export range mode: {range_mode}")
@@ -185,7 +185,7 @@ def _transformed_picture_filter(
 ) -> str:
     """Build the exact non-destructive picture transform/fade graph.
 
-    OpenACE semantics are shared with the browser monitor: fit the source in the
+    BDF Studio semantics are shared with the browser monitor: fit the source in the
     canvas, scale around frame center, translate by normalized canvas fractions,
     then composite over black. Alpha fades are applied before trimming so their
     phase remains anchored to the source clip start even for mid-clip exports.
@@ -259,7 +259,7 @@ def export_project_video(
     """Mux the project master mix with the imported video for a documented ACE Export Video slice.
 
     The public documentation does not define exact audio-source inclusion or boundary edge cases.
-    OpenACE explicitly exports the same transport/master mix state (including embedded video audio
+    BDF Studio explicitly exports the same transport/master mix state (including embedded video audio
     when not detached/muted/soloed out), starts Video Range at the clip boundary, and uses black
     frames where a larger export range extends beyond the single video segment.
     """
@@ -303,7 +303,7 @@ def export_project_video(
     compatible_copy = SOURCE_COPY_COMPATIBILITY[settings.file_type].get(source_info["codec"]) == settings.video_codec
     copy_video = bool(settings.use_source_codecs and exact_source_span and compatible_copy)
 
-    with tempfile.TemporaryDirectory(prefix="openace-video-export-", dir=output_path.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-video-export-", dir=output_path.parent) as temporary:
         tempdir = Path(temporary)
         master = tempdir / "master.wav"
         export_master_wav(project, master, sample_rate=sample_rate, start_ticks=start, end_ticks=end)

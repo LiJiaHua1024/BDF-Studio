@@ -276,7 +276,7 @@ def midi_crossfade_intervals(track: Track, clip: MidiClip) -> list[MidiCrossfade
     """Automatic overlap intervals for same-track MIDI clips.
 
     ACE documents cross-fades when dragging a fade across connected clips but does
-    not document MIDI-specific shaping. OpenACE uses the same equal-power overlap
+    not document MIDI-specific shaping. BDF Studio uses the same equal-power overlap
     approximation as audio clips and keeps that boundary explicit.
     """
     if clip.disabled or clip.duration_ticks <= 0:
@@ -345,7 +345,7 @@ def clone_midi_clip_for_insert(clip: MidiClip, start_ticks: int) -> MidiClip:
 def paste_midi_clip(project: Project, clip_id: str, target_track_id: str, start_ticks: int) -> tuple[MidiClip, bool]:
     """Paste a MIDI clip onto a MIDI/AI-instrument track with fresh ids.
 
-    Returns `(clip, type_conversion)`. OpenACE's clip model currently carries no
+    Returns `(clip, type_conversion)`. BDF Studio's clip model currently carries no
     proprietary lyric payload. Instrument articulations/expression controls are stripped when converting
     to General MIDI, matching ACE's documented type-specific payload loss; vocal-clip
     conversion remains absent.
@@ -366,7 +366,7 @@ def move_midi_clip(project: Project, clip_id: str, target_track_id: str, start_t
     """Move a MIDI clip to a MIDI/AI-instrument track and tick position.
 
     This is the documented ACE type-conversion path: moving a MIDI clip onto a
-    different MIDI-capable track type changes how the track interprets it. OpenACE
+    different MIDI-capable track type changes how the track interprets it. BDF Studio
     strips instrument articulations/expression controls when converting to a General MIDI track because
     ACE documents type-specific payload loss; vocal-clip conversion remains absent.
     """
@@ -395,7 +395,7 @@ def place_imported_midi_project(project: Project, imported: Project, target_trac
     not merged into the destination project; playback follows the destination tempo.
     Without a target track, one new General MIDI track is created per source MIDI
     track. With a target, all source clips are merged onto that MIDI-capable track.
-    These are explicit bounded OpenACE interpretations because ACE documents clip
+    These are explicit bounded BDF Studio interpretations because ACE documents clip
     import but not exact multi-track placement semantics.
     """
     start_ticks = int(start_ticks)
@@ -560,7 +560,7 @@ def visible_midi_notes(clip: MidiClip) -> list[MidiNote]:
     """Visible clip-local notes, cut at the right clip boundary.
 
     ACE does not document whether a note starting inside a trimmed MIDI clip sustains
-    beyond the clip edge. OpenACE explicitly cuts it at the boundary instead of silently
+    beyond the clip edge. BDF Studio explicitly cuts it at the boundary instead of silently
     leaking audio outside the visible clip.
     """
     visible: list[MidiNote] = []

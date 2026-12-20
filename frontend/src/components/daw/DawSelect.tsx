@@ -171,7 +171,7 @@ export function DawSelect(props: DawSelectProps) {
   }
 
   const classes = [
-    'oa-select',
+    'bdf-select',
     props.compact ? 'compact' : '',
     open ? 'open' : '',
     props.disabled ? 'disabled' : '',
@@ -182,15 +182,15 @@ export function DawSelect(props: DawSelectProps) {
 
   return (
     <div ref={wrapRef} className={classes}>
-      <div className="oa-select-face" aria-hidden="true">
-        <span className="oa-select-label">{displayLabel}</span>
-        <ChevronDown size={props.compact ? 11 : 12} className="oa-select-chevron" />
+      <div className="bdf-select-face" aria-hidden="true">
+        <span className="bdf-select-label">{displayLabel}</span>
+        <ChevronDown size={props.compact ? 11 : 12} className="bdf-select-chevron" />
       </div>
       <select
         ref={selectRef}
         id={props.id}
         data-testid={props.testId}
-        className={['oa-select-native', props.selectClassName || ''].filter(Boolean).join(' ')}
+        className={['bdf-select-native', props.selectClassName || ''].filter(Boolean).join(' ')}
         aria-label={props.ariaLabel}
         title={props.title}
         value={props.value}
@@ -213,7 +213,7 @@ export function DawSelect(props: DawSelectProps) {
       {open && menuPos && createPortal(
         <div
           ref={menuRef}
-          className="oa-select-menu"
+          className="bdf-select-menu"
           role="listbox"
           aria-label={props.ariaLabel || props.title || t('Options')}
           style={{ top: menuPos.top, left: menuPos.left, minWidth: menuPos.minWidth }}
@@ -229,12 +229,12 @@ export function DawSelect(props: DawSelectProps) {
                 role="option"
                 aria-selected={isSelected}
                 disabled={opt.disabled}
-                className={`oa-select-option ${isSelected ? 'selected' : ''} ${isHighlighted ? 'highlighted' : ''}`}
+                className={`bdf-select-option ${isSelected ? 'selected' : ''} ${isHighlighted ? 'highlighted' : ''}`}
                 onMouseDown={event => event.preventDefault()}
                 onMouseEnter={() => setHighlightIndex(idx)}
                 onClick={() => chooseOption(opt)}
               >
-                <span className="oa-select-check">{isSelected ? <Check size={12} strokeWidth={2.4} /> : null}</span>
+                <span className="bdf-select-check">{isSelected ? <Check size={12} strokeWidth={2.4} /> : null}</span>
                 <span>{opt.label}</span>
               </button>
             )

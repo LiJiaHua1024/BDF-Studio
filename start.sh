@@ -6,7 +6,7 @@ if [ ! -x .venv/bin/python ]; then
   python3 -m venv .venv
 fi
 if ! .venv/bin/python -c 'import fastapi, uvicorn, bdf_studio.server.app' 2>/dev/null || [ ! -x .venv/bin/bdf-server ]; then
-  if [ "${BDF_STUDIO_INSTALL_DEV:-${OPENACE_INSTALL_DEV:-0}}" = "1" ]; then
+  if [ "${BDF_STUDIO_INSTALL_DEV:-0}" = "1" ]; then
     .venv/bin/pip install -e '.[dev]'
   else
     .venv/bin/pip install -e .

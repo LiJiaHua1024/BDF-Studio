@@ -233,7 +233,7 @@ def test_round15_browser_editors_and_frozen_range_e2e(tmp_path):
                 page = ctx.new_page()
                 page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
                 page.add_init_script(
-                    f"localStorage.setItem('openace.locale', 'en'); localStorage.setItem('openace_current_project_id', '{project.id}');"
+                    f"localStorage.setItem('bdf_studio.locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{project.id}');"
                 )
                 page.goto(f"{base}/?round15-qa=1", wait_until="networkidle")
                 page.wait_for_selector(".arrangement-view canvas", timeout=8000)

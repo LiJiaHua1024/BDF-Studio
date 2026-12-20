@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$BindHost = $(if ($env:BDF_STUDIO_HOST) { $env:BDF_STUDIO_HOST } elseif ($env:OPENACE_HOST) { $env:OPENACE_HOST } else { "127.0.0.1" }),
-    [int]$Port = $(if ($env:BDF_STUDIO_PORT) { [int]$env:BDF_STUDIO_PORT } elseif ($env:OPENACE_PORT) { [int]$env:OPENACE_PORT } else { 8787 }),
+    [string]$BindHost = $(if ($env:BDF_STUDIO_HOST) { $env:BDF_STUDIO_HOST } else { "127.0.0.1" }),
+    [int]$Port = $(if ($env:BDF_STUDIO_PORT) { [int]$env:BDF_STUDIO_PORT } else { 8787 }),
     [switch]$OpenBrowser,
     [switch]$Web,
     [switch]$InstallShortcut,

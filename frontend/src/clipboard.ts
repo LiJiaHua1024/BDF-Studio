@@ -43,7 +43,7 @@ const COPYABLE_UI_SELECTOR = [
   '.error-banner',
   '.job-message',
   '.v2-track-job-status',
-  '.oa-render-alert',
+  '.bdf-render-alert',
   '.sys-log-path',
   '.sys-diag-warnings',
   '.sys-diag-sub',

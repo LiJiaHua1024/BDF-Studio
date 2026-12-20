@@ -25,7 +25,7 @@
 ### 1.2 Playwright E2E Verification (`tests/test_ux_polish_ime_focus_e2e.py`)
 Executed serially against the built Vite bundle (`frontend/dist`) and live FastAPI server in headless Chromium:
 - `test_ux_ime_modal_focus_and_layered_dismissal_browser`: **PASSED** — Verified IME `isComposing: true` / `keyCode: 229` ignores `Enter`/`Escape` in `.lyric-editor`, normal `Enter` persists `"晚"`, `Delete`/`ArrowUp`/`b` inside `ShortcutHelp` `[role="dialog"]` leave notes & active tool intact, `.batch-lyric-editor` & `.chord-editor-panel` dismiss on click-outside and topmost `Escape` without closing PianoRoll, and `/?lang=zh-CN` loads with `0` console/page errors.
-- `test_cpu_diffsinger_ready_suppresses_setup_nudge_and_shows_catalog_browser`: **PASSED** — With `fixture_mode: False`, missing SoulX-Singer, and a ready DiffSinger bank + vocoder on CPU, confirmed `.oa-setup-nudge` does not appear and the Setup (`system`) tab shows **Vocal Engine Ready** alongside the full **Open DiffSinger Voicebanks (CPU / GPU Ready)** catalog (`Qixuan v2.7.0`, `Keiro Revenant v170`, `Nishiren DS v2.1`).
+- `test_cpu_diffsinger_ready_suppresses_setup_nudge_and_shows_catalog_browser`: **PASSED** — With `fixture_mode: False`, missing SoulX-Singer, and a ready DiffSinger bank + vocoder on CPU, confirmed `.bdf-setup-nudge` does not appear and the Setup (`system`) tab shows **Vocal Engine Ready** alongside the full **Open DiffSinger Voicebanks (CPU / GPU Ready)** catalog (`Qixuan v2.7.0`, `Keiro Revenant v170`, `Nishiren DS v2.1`).
 
 ---
 

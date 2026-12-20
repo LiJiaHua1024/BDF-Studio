@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Musicality-first real-GPU studio demo renderer for OpenACE.
+"""Musicality-first real-GPU studio demo renderer for BDF Studio.
 
 Demonstrates pure F-major solo singing using automatic Score control (`--control score`),
 clip-local consonant pre-roll protection, polyphase 24k->48k export resampling,
@@ -275,7 +275,7 @@ def analyze_studio_demo(chain: dict[str, Any], work: Path) -> dict[str, Any]:
         vocal_mono,
         vocal_sr,
         (times, f0),
-        "OpenACE Studio Demo: SoulX solo vocal + clip-local preroll + polyphase export",
+        "Opencommercial vocal workstations Demo: SoulX solo vocal + clip-local preroll + polyphase export",
         pitch_automation=vocal_track.active_vocal_automation().pitch_cents,
     )
 
@@ -419,12 +419,12 @@ def write_studio_demo_report(report: dict[str, Any]) -> None:
     clarity_current = clarity_rows.get("pocket_v056_eq", {}).get("asr", {})
     clarity_previous = clarity_rows.get("previous_v066_no_eq", {}).get("asr", {})
     lines = [
-        "# OpenACE Studio Demo 真实 GPU 自然演唱验收报告",
+        "# Opencommercial vocal workstations Demo 真实 GPU 自然演唱验收报告",
         "",
         f"- GPU：`{gpu.get('name', 'unknown')}`，总显存 `{gpu.get('memory_total', 'unknown')}`，驱动 `{gpu.get('driver_version', 'unknown')}`",
         f"- 工程时长/主混音时长：`{analysis.get('master', {}).get('duration_s', 'n/a')}` s",
         f"- 结论：`{'PASS' if report.get('ok') else 'FAIL'}`",
-        "- 本演示全程未设置 `OPENACE_CI_SYNTH_FIXTURE`；F 大调流行抒情编曲走默认 `--control score` 自然人声路线（关闭 Unison 与房间双混响），搭配 EQ/De-Esser/压缩/Hall 轻混响、24k→48k 多相抗混叠重采样及 clip-local 首字 pre-roll 保护。",
+        "- 本演示全程未设置 `BDF_STUDIO_CI_SYNTH_FIXTURE`；F 大调流行抒情编曲走默认 `--control score` 自然人声路线（关闭 Unison 与房间双混响），搭配 EQ/De-Esser/压缩/Hall 轻混响、24k→48k 多相抗混叠重采样及 clip-local 首字 pre-roll 保护。",
         "- ACE-Step 伴奏 prompt 显式要求柔和圆润刷鼓攻击，并避免在四小节段落边界产生硬重拍军鼓/镲片瞬态，防止把自然伴奏边界误判为 clip 接缝爆音。",
         "",
         "## 核心客观门禁",
@@ -473,9 +473,8 @@ def write_studio_demo_report(report: dict[str, Any]) -> None:
 
 
 def reject_fixture_mode() -> None:
-    fixture_mode = (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE") or os.environ.get("OPENACE_CI_SYNTH_FIXTURE"))
+    fixture_mode = (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE"))
     os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
-    os.environ.pop("OPENACE_CI_SYNTH_FIXTURE", None)
     if fixture_mode == "1":
         raise RuntimeError("fixture mode is forbidden for real GPU studio demo")
 

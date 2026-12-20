@@ -12,7 +12,7 @@ export interface ShortcutDefinition {
   referenceNote?: string
 }
 
-export const SHORTCUT_STORAGE_KEY = 'openace_shortcut_overrides_v1'
+export const SHORTCUT_STORAGE_KEY = 'bdf_studio_shortcut_overrides_v1'
 
 export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   { id: 'help.shortcuts', category: 'transport', scope: 'global', label: 'Open shortcut reference', defaultBindings: ['?'], customizable: true },

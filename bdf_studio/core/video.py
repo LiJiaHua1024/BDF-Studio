@@ -166,7 +166,7 @@ def replace_video_clip(project: Project, source: Path, media_root: Path, label: 
         raise ValueError(f"unsupported video format: {suffix or '<none>'}")
     replacement = clip_for_video(project, source, existing.start_ticks, label or source.stem)
     # ACE documents replacement but not whether timing or audio edits are preserved.
-    # OpenACE explicitly preserves timeline geometry/gain/fades and clears detached-audio linkage.
+    # BDF Studio explicitly preserves timeline geometry/gain/fades and clears detached-audio linkage.
     replacement.duration_ticks = existing.duration_ticks
     replacement.fade_in_ticks = existing.fade_in_ticks
     replacement.fade_out_ticks = existing.fade_out_ticks
@@ -204,7 +204,7 @@ def update_video_clip(project: Project, patch: dict) -> VideoClip:
     original = clip.model_copy(deep=True)
     try:
         if "start_ticks" in patch:
-            # Timeline movement is an explicit OpenACE interpretation of ACE's general
+            # Timeline movement is an explicit BDF Studio interpretation of ACE's general
             # clip behavior; picture repositioning inside the video frame is not implied.
             clip.start_ticks = max(0, int(round(float(patch["start_ticks"]))))
         if "fade_in_ticks" in patch:
@@ -298,7 +298,7 @@ def detach_video_audio(project: Project, media_root: Path) -> AudioClip:
 def reattach_video_audio(project: Project) -> VideoClip:
     """Re-enable embedded audio after validating the generated detached clip is unmodified.
 
-    ACE documents detach/reattach but not edge semantics. OpenACE conservatively reattaches
+    ACE documents detach/reattach but not edge semantics. BDF Studio conservatively reattaches
     only while the separated clip still matches the video timing/gain/fades, then removes
     that generated clip rather than risking doubled or silently divergent audio.
     """

@@ -585,7 +585,7 @@ async def _stream_upload_to_tempfile(
     *,
     suffix: str,
     max_bytes: int,
-    prefix: str = "openace-upload-",
+    prefix: str = "bdf-studio-upload-",
     directory: Path | None = None,
 ) -> Path:
     with tempfile.NamedTemporaryFile(
@@ -693,10 +693,7 @@ async def _api_security_middleware(request: Request, call_next):
         if remote_client and not get_configured_api_token():
             desktop_token = _active_desktop_security_token()
             if desktop_token:
-                supplied_desktop = (
-                    request.headers.get(DESKTOP_FILE_TOKEN_HEADER)
-                    or request.headers.get(LEGACY_DESKTOP_FILE_TOKEN_HEADER, "")
-                )
+                supplied_desktop = request.headers.get(DESKTOP_FILE_TOKEN_HEADER, "")
                 if not hmac.compare_digest(supplied_desktop, desktop_token):
                     return JSONResponse({"detail": "desktop or API authentication token required"}, status_code=403)
 
@@ -1892,7 +1889,6 @@ def system_open_log_directory() -> dict[str, Any]:
 
 
 DESKTOP_FILE_TOKEN_HEADER = "x-bdf-studio-desktop-token"
-LEGACY_DESKTOP_FILE_TOKEN_HEADER = "x-openace-desktop-token"
 PROJECT_AUDIO_IMPORT_SUFFIXES = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
 DESKTOP_EXPORT_SUFFIXES = {
     "wav": {".wav"},
@@ -1971,7 +1967,7 @@ def _desktop_file_manager(request: Request) -> Any:
     token = getattr(manager, "security_token", None)
     if not token:
         raise HTTPException(503, "desktop file-access token is unavailable")
-    supplied = request.headers.get(DESKTOP_FILE_TOKEN_HEADER) or request.headers.get(LEGACY_DESKTOP_FILE_TOKEN_HEADER, "")
+    supplied = request.headers.get(DESKTOP_FILE_TOKEN_HEADER, "")
     if not hmac.compare_digest(supplied, str(token)):
         raise HTTPException(403, "missing or invalid desktop file-access token")
     return manager
@@ -2211,8 +2207,8 @@ async def desktop_import_project(payload: DesktopProjectImportRequest, request: 
         if kind == "audio":
             source = validate_readable_file(payload.path, PROJECT_AUDIO_IMPORT_SUFFIXES, label="audio import")
             loaded = project_from_audio(source, source.stem)
-        elif kind in {"bdfproj", "openace", "openace_json"} or lower_path.endswith((".bdfproj", ".openace", ".openace.json")):
-            source = validate_readable_file(payload.path, {".bdfproj", ".openace", ".json"}, label="BDF Studio project import")
+        elif kind in {"bdfproj", "bdf_json"} or lower_path.endswith((".bdfproj", ".bdf.json")):
+            source = validate_readable_file(payload.path, {".bdfproj", ".json"}, label="BDF Studio project import")
             loaded = Project.load(source)
             if store.path_for(loaded.id).exists():
                 loaded.id = new_id("proj")
@@ -2866,8 +2862,7 @@ def merge_atomic_video_state(current: Project, incoming: Project) -> Project:
     elif incoming_clip.id != current_clip.id:
         # Replacement creates a new clip id server-side. Keep the replacement identity,
         # media metadata, and detach linkage, while retaining timing/fade/gain edits from
-        # the user's snapshot because ACE replacement preservation is only an explicit
-        # OpenACE interpretation and those controls remain user editable.
+        # the user's snapshot so those user-editable controls are preserved on replacement.
         editable = {
             "start_ticks": incoming_clip.start_ticks,
             "fade_in_ticks": incoming_clip.fade_in_ticks,
@@ -3087,7 +3082,7 @@ async def import_template_package(file: Annotated[UploadFile, File(...)]):
         max_bytes = min(MAX_TEMPLATE_PACKAGE_UNCOMPRESSED_BYTES, _max_upload_bytes("media"))
         temporary = await _stream_upload_to_tempfile(
             file,
-            prefix="openace-template-upload-",
+            prefix="bdf-studio-template-upload-",
             suffix=TEMPLATE_PACKAGE_SUFFIX,
             max_bytes=max_bytes,
         )
@@ -3825,7 +3820,7 @@ def read_instrument_catalog():
         "backend": "midi-ddsp",
         "available": availability is None,
         "availability_error": availability,
-        "truth_boundary": "Apache-2.0 MIDI-DDSP/URMP open neural instrument approximation; not ACE Studio proprietary AI instruments",
+        "truth_boundary": "Apache-2.0 MIDI-DDSP/URMP open neural instrument synthesis",
         "instruments": [
             {"name": name, "program": int(meta["program"]), "category": meta["category"]}
             for name, meta in sorted(AI_INSTRUMENTS.items())
@@ -5427,7 +5422,7 @@ async def speech_preview_line(project_id: str, payload: SpeechPreviewLineRequest
     assert isinstance(row, SpeechStoryboardRow)
 
     def render_preview() -> Path:
-        handle, name = tempfile.mkstemp(suffix=".wav", prefix="openace-speech-preview-")
+        handle, name = tempfile.mkstemp(suffix=".wav", prefix="bdf-studio-speech-preview-")
         os.close(handle)
         target = Path(name)
         render_service.speech_engine.synthesize_storyboard(target, [row])
@@ -6608,8 +6603,8 @@ def _write_project_export(
     track_ids: str | None = None,
 ) -> Path:
     project = get_project(project_id)
-    raw_title = "".join(ch if ch.isalnum() or ch in " _-" else "_" for ch in project.title).strip() or "openace"
-    safe_title = sanitize_filename_component(raw_title, fallback="openace", preserve_spaces=True)
+    raw_title = "".join(ch if ch.isalnum() or ch in " _-" else "_" for ch in project.title).strip() or "bdf-studio"
+    safe_title = sanitize_filename_component(raw_title, fallback="bdf-studio", preserve_spaces=True)
     safe_pid = sanitize_filename_component(project.id, fallback="project")
     export_dir = EXPORTS / safe_pid
     export_dir.mkdir(parents=True, exist_ok=True)
@@ -6649,7 +6644,7 @@ def _write_project_export(
             # CLI/MCP karaoke export always renders the current master. REST must follow
             # the same contract: reusing a same-title cached WAV here silently burns stale
             # audio into videos after the project is edited.
-            with tempfile.TemporaryDirectory(prefix="openace_mp4_master_") as temporary:
+            with tempfile.TemporaryDirectory(prefix="bdf_studio_mp4_master_") as temporary:
                 wav = Path(temporary) / "master.wav"
                 export_master_wav(project, wav)
                 path = export_dir / f"{safe_title}.mp4"
@@ -6876,7 +6871,7 @@ def lyrics_cover_frame(project_id: str, request: LyricsCoverPreviewRequest):
     metadata["karaoke_style"] = style
     preview_project.metadata = metadata
     try:
-        with tempfile.TemporaryDirectory(prefix="openace-cover-preview-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="bdf-studio-cover-preview-") as temporary:
             tempdir = Path(temporary)
             wav = tempdir / "master.wav"
             png = tempdir / "cover.png"

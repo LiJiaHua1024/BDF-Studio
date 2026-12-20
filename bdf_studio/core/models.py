@@ -564,31 +564,31 @@ class ExternalPluginSettings(BaseModel):
 
 class EffectInstance(BaseModel):
     id: str = Field(default_factory=lambda: new_id("fx"))
-    type: Literal["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter", "external_plugin"] = "eq3"
+    type: Literal["eq3", "vocal_compressor", "studio_reverb", "vocal_deesser", "vocal_eq", "master_limiter", "external_plugin"] = "eq3"
     active: bool = True
     bypassed: bool = False
     eq3: EQ3Settings | None = None
-    little_compressor: CompressorSettings | None = None
-    little_reverb: ReverbSettings | None = None
-    little_deesser: DeEsserSettings | None = None
+    vocal_compressor: CompressorSettings | None = None
+    studio_reverb: ReverbSettings | None = None
+    vocal_deesser: DeEsserSettings | None = None
     vocal_eq: VocalEQSettings | None = None
-    little_limiter: LimiterSettings | None = None
+    master_limiter: LimiterSettings | None = None
     external_plugin: ExternalPluginSettings | None = None
 
     @model_validator(mode="after")
     def settings_match_type(self):
         if self.type == "eq3" and self.eq3 is None:
             self.eq3 = EQ3Settings()
-        if self.type == "little_compressor" and self.little_compressor is None:
-            self.little_compressor = CompressorSettings()
-        if self.type == "little_reverb" and self.little_reverb is None:
-            self.little_reverb = ReverbSettings()
-        if self.type == "little_deesser" and self.little_deesser is None:
-            self.little_deesser = DeEsserSettings()
+        if self.type == "vocal_compressor" and self.vocal_compressor is None:
+            self.vocal_compressor = CompressorSettings()
+        if self.type == "studio_reverb" and self.studio_reverb is None:
+            self.studio_reverb = ReverbSettings()
+        if self.type == "vocal_deesser" and self.vocal_deesser is None:
+            self.vocal_deesser = DeEsserSettings()
         if self.type == "vocal_eq" and self.vocal_eq is None:
             self.vocal_eq = VocalEQSettings()
-        if self.type == "little_limiter" and self.little_limiter is None:
-            self.little_limiter = LimiterSettings()
+        if self.type == "master_limiter" and self.master_limiter is None:
+            self.master_limiter = LimiterSettings()
         if self.type == "external_plugin":
             if self.external_plugin is None:
                 raise ValueError("external_plugin effects require external plugin settings")
@@ -669,7 +669,7 @@ class MidiNote(BaseModel):
     """A General MIDI note stored in clip-local ticks.
 
     Unlike vocal Note, this deliberately carries no lyrics/phonemes/vocal expression.
-    AI-instrument tracks may use the bounded OpenACE articulation subset; General MIDI
+    AI-instrument tracks may use the bounded BDF Studio articulation subset; General MIDI
     conversion resets it because ACE documents instrument-specific payload loss.
     """
 
@@ -705,7 +705,7 @@ class MidiClip(BaseModel):
 
     Notes are clip-local. If a clip is shortened, notes beyond the visible end remain
     in project data so re-extension can restore them; playback/export uses the visible
-    intersection and cuts sustained notes at the clip boundary as an explicit OpenACE
+    intersection and cuts sustained notes at the clip boundary as an explicit BDF Studio
     interpretation because ACE does not document exact MIDI trim edge behavior.
     """
 
@@ -897,7 +897,7 @@ class Track(BaseModel):
         return sorted((note for note in self.notes if note.clip_id not in disabled), key=lambda n: (n.start_ticks, n.pitch))
 
     def active_breaths(self):
-        """Breaths whose start is outside deactivated vocal-clip spans (explicit OpenACE interpretation)."""
+        """Breaths whose start is outside deactivated vocal-clip spans (explicit BDF Studio interpretation)."""
         disabled_spans = [(int(clip.start_ticks), int(clip.start_ticks) + int(clip.duration_ticks)) for clip in self.vocal_clips or [] if clip.disabled]
         return [breath for breath in self.breaths if not any(start <= int(breath.start_ticks) < end for start, end in disabled_spans)]
 
@@ -1163,7 +1163,7 @@ class TempoPoint(BaseModel):
     # projects; newly drawn lane points explicitly opt into ACE's linear default.
     curve: str = "step"
     # Optional midpoint tempo of a curved linear transition. ACE does not publish
-    # its proprietary interpolation, so OpenACE uses an explicit quadratic Bezier
+    # its proprietary interpolation, so BDF Studio uses an explicit quadratic Bezier
     # approximation whose midpoint exactly matches this value.
     curve_mid_bpm: float | None = Field(default=None, ge=1.0, le=360.0)
 
@@ -1237,7 +1237,7 @@ class VideoClip(BaseModel):
 
 
 class VideoTrackState(BaseModel):
-    # ACE does not publish the initial visibility default. OpenACE keeps the
+    # ACE does not publish the initial visibility default. BDF Studio keeps the
     # specialized scoring lane hidden until shown or until a video is imported.
     visible: bool = False
     mute: bool = False

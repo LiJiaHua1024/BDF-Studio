@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
-const outDir = mkdtempSync(join(tmpdir(), 'openace-v04-assist-'))
+const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-v04-assist-'))
 execFileSync(process.execPath, [
   new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
   'src/vocalAssist.ts',
@@ -184,10 +184,10 @@ test('v0.4 UI components, PianoRoll opt-in defaults, and zhCN wiring remain inta
   assert.match(flashPanel, /shouldPollFlashStatus/)
   assert.match(flashPanel, /extractFlashSessionId/)
   assert.match(flashPanel, /--staged/)
-  assert.match(pianoRoll, /openace_auto_fill_lyric/)
+  assert.match(pianoRoll, /bdf_studio_auto_fill_lyric/)
   assert.match(pianoRoll, /fillBlankNoteLyrics/)
   assert.match(pianoRoll, /pitchComfortBand/)
-  assert.match(renderPanel, /openace_vocal_polish/)
+  assert.match(renderPanel, /bdf_vocal_polish/)
   assert.match(renderPanel, /vocal_pitch_shift/)
   assert.match(renderPanel, /vocal_auto_shift/)
   assert.match(renderPanel, /'abc'/)
@@ -199,9 +199,9 @@ test('v0.4 UI components, PianoRoll opt-in defaults, and zhCN wiring remain inta
   assert.match(app, /voiceProfile=/)
   assert.match(zhInspector, /ACE Music v1 Flash/)
   assert.match(zhEditors, /Auto-fill lyric on new notes/)
-  assert.match(primitiveStyles, /\.oa-slider-native \{[\s\S]*?width: 100%/)
+  assert.match(primitiveStyles, /\.bdf-slider-native \{[\s\S]*?width: 100%/)
   assert.doesNotMatch(legacyStyles, /\.editor-toolbar input\[type="range"\] \{ width:/)
-  assert.match(legacyStyles, /\.editor-toolbar input\[type="range"\]:not\(\.oa-slider-native\) \{ width: 66px/)
+  assert.match(legacyStyles, /\.editor-toolbar input\[type="range"\]:not\(\.bdf-slider-native\) \{ width: 66px/)
 })
 
 test('v0.5 Stage 1 Flash expansion UI and zhCN translations are wired', () => {
@@ -240,7 +240,7 @@ test('v0.5 Stage 2 DiffSinger UI, Japanese support, AI pitch overlay, and finger
   assert.match(renderPanel, /Post-render DSP \(SoulX\)/)
   assert.match(renderPanel, /Japanese \(DiffSinger\)/)
   assert.match(pianoRoll, /api\.predictedF0/)
-  assert.match(pianoRoll, /openace:predicted-f0-updated/)
+  assert.match(pianoRoll, /bdf-studio:predicted-f0-updated/)
   assert.match(pianoRoll, /Japanese lyrics contain unsupported character/)
   assert.match(zhInspector, /Vocal engine/)
   assert.match(zhInspector, /Predict AI Pitch/)
@@ -307,7 +307,7 @@ test('v0.5 Stage 3 VoiceMix UI, PianoRoll phoneme drag, SVP import, and fingerpr
   assert.match(renderPanel, /diffsinger_speaker_mix:\s*\{\}/)
   assert.match(renderPanel, /VoiceMix requires a multi-speaker DiffSinger voicebank/)
 
-  assert.match(pianoRoll, /openace_show_phoneme_strip/)
+  assert.match(pianoRoll, /bdf_studio_show_phoneme_strip/)
   assert.match(pianoRoll, /hitPianoRollPhonemeBoundary/)
   assert.match(pianoRoll, /api\.applyPredictedPhonemes/)
   assert.match(pianoRoll, /Sync AI Phonemes/)

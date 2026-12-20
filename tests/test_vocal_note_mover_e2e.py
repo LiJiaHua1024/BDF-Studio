@@ -52,10 +52,10 @@ def test_vocal_note_mover_creation_workflow(tmp_path):
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
-                window.__openaceOscillators = 0;
+                window.__bdfStudioOscillators = 0;
                 const originalCreate = AudioContext.prototype.createOscillator;
                 AudioContext.prototype.createOscillator = function() {
-                  window.__openaceOscillators += 1;
+                  window.__bdfStudioOscillators += 1;
                   return originalCreate.call(this);
                 };
             """)
@@ -73,7 +73,7 @@ def test_vocal_note_mover_creation_workflow(tmp_path):
             px_per_beat = 112
             cx = box["x"] + key_width + px_per_beat
             cy = box["y"] + 150
-            before = page.evaluate("window.__openaceOscillators")
+            before = page.evaluate("window.__bdfStudioOscillators")
             page.mouse.move(cx, cy)
             page.mouse.down()
             page.mouse.up()
@@ -84,7 +84,7 @@ def test_vocal_note_mover_creation_workflow(tmp_path):
             assert len(notes) == 1
             assert (notes[0]["start_ticks"], notes[0]["duration_ticks"], notes[0]["pitch"], notes[0]["velocity"]) == (480, 60, 71, 90)
             assert page.locator(".lyric-editor").count() == 1
-            assert page.evaluate("window.__openaceOscillators") == before + 1
+            assert page.evaluate("window.__bdfStudioOscillators") == before + 1
             page.keyboard.press("Escape")
             page.wait_for_timeout(100)
 

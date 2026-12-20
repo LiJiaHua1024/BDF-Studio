@@ -32,8 +32,7 @@ def resolve_runner_cuda_dtype(device: str, requested_precision: str | None = Non
         if requested_precision is not None
         else (
             os.environ.get("BDF_STUDIO_ACESTEP_PRECISION")
-            or os.environ.get("OPENACE_ACESTEP_PRECISION")
-            or ""
+                or ""
         )
     ).strip().lower()
     pref_map = {
@@ -206,7 +205,7 @@ def build_generation_config(cfg: dict[str, Any], config_cls: type[Any]) -> Any:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="OpenACE ACE-Step 1.5 direct runner")
+    parser = argparse.ArgumentParser(description="BDF Studio ACE-Step 1.5 direct runner")
     parser.add_argument("--config", required=True, help="Path to JSON generation config")
     args = parser.parse_args(argv)
 

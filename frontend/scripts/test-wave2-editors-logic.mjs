@@ -10,7 +10,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const frontendRoot = path.resolve(__dirname, '..')
 const srcDir = path.join(frontendRoot, 'src')
 
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openace-wave2-editors-'))
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bdf-studio-wave2-editors-'))
 let compiledOk = false
 
 const COMPILE_FILES = [

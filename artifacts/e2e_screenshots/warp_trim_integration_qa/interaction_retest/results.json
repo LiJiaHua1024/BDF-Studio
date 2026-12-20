@@ -1,7 +1,0 @@
-{
-  "slide_with_crop": {"crop_preserved": true, "slide": 0.877268, "proxy_seconds": 8.0, "first_peak": 1.0773333333, "expected_first": 1.0774763333, "error_seconds": -0.000143},
-  "slide_reload": {"slide": true, "crop": true, "path": true},
-  "set_start_inside": {"target_seconds": 1.739367, "cut_source_seconds": 1.159578, "arrangement_start_fixed": true, "crop_before": [481,481,6718], "crop_after": [481,481,5529], "warp_source_offset_ticks": 1113, "warp_source_duration_ticks": 6567},
-  "setstart_reload": {"markers": true, "path": true, "duration": true},
-  "console": [], "badnet": []
-}

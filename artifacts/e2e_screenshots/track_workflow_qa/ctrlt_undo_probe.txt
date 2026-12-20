@@ -1,6 +1,0 @@
-initial undo True
-after insert ui tracks 2 undo disabled True
-backend tracks 2
-after ctrlz ui tracks 2 undo disabled True redo disabled True
-backend tracks 2
-undo outer <button class="icon-button" title="Undo Ctrl+Z" disabled="">↶</button>

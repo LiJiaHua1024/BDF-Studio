@@ -136,7 +136,7 @@ def test_shortcut_plan_prefers_pythonw_and_dry_run(tmp_path: Path):
 
 def test_shortcut_powershell_encoded_contract(tmp_path: Path):
     plan = desktop_shortcut.build_shortcut_plan(
-        working_directory=r"C:\OpenACE Source",
+        working_directory=r"C:\BDF Studio Source",
         executable=tmp_path / "pythonw.exe",
         host="127.0.0.1",
         port=8787,
@@ -156,15 +156,15 @@ def test_shortcut_powershell_escapes_unicode_and_apostrophe_paths(tmp_path: Path
     executable = tmp_path / "pythonw.exe"
     executable.write_bytes(b"pythonw")
     plan = desktop_shortcut.build_shortcut_plan(
-        working_directory="C:\\用户\\OpenACE's Studio",
+        working_directory="C:\\用户\\BDF Studio's Studio",
         executable=executable,
         host="127.0.0.1",
         port=8787,
     )
-    plan["working_directory"] = "C:\\用户\\OpenACE's Studio"
-    plan["target"] = "C:\\用户\\OpenACE's Studio\\.venv\\Scripts\\pythonw.exe"
+    plan["working_directory"] = "C:\\用户\\BDF Studio's Studio"
+    plan["target"] = "C:\\用户\\BDF Studio's Studio\\.venv\\Scripts\\pythonw.exe"
     script = build_shortcut_powershell(plan, desktop=True, start_menu=False)
-    assert "OpenACE''s Studio" in script
+    assert "BDF Studio''s Studio" in script
     assert "用户" in script
     assert base64.b64decode(encode_powershell_command(script)).decode("utf-16le") == script
 

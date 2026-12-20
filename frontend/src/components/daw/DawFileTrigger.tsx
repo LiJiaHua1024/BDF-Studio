@@ -19,7 +19,7 @@ export function DawFileTrigger(props: DawFileTriggerProps) {
   const inputRef = useRef<HTMLInputElement | null>(null)
 
   return (
-    <div className={['oa-file-trigger', props.className || ''].filter(Boolean).join(' ')}>
+    <div className={['bdf-file-trigger', props.className || ''].filter(Boolean).join(' ')}>
       <input
         ref={inputRef}
         hidden
@@ -36,7 +36,7 @@ export function DawFileTrigger(props: DawFileTriggerProps) {
       />
       <button
         type="button"
-        className="oa-file-trigger-btn"
+        className="bdf-file-trigger-btn"
         disabled={props.disabled}
         onClick={() => inputRef.current?.click()}
       >
@@ -44,7 +44,7 @@ export function DawFileTrigger(props: DawFileTriggerProps) {
         <span>{props.label || t('Choose file')}</span>
       </button>
       {props.fileName && (
-        <span className="oa-file-trigger-name" title={props.fileName}>
+        <span className="bdf-file-trigger-name" title={props.fileName}>
           {props.fileName}
         </span>
       )}

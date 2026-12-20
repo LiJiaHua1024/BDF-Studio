@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VENV = Path(os.environ.get("BDF_STUDIO_MIDI_DDSP_VENV", os.environ.get("OPENACE_MIDI_DDSP_VENV", ROOT / "engines/midi-ddsp-venv")))
+VENV = Path(os.environ.get("BDF_STUDIO_MIDI_DDSP_VENV", str(ROOT / "engines/midi-ddsp-venv")))
 PYTHON = (
     VENV / "Scripts/python.exe"
     if os.name == "nt" and (VENV / "Scripts/python.exe").exists()
@@ -21,7 +21,7 @@ SYNTHESIZE = (
 )
 
 if not PYTHON.exists() or not SYNTHESIZE.exists():
-    raise SystemExit(f"MIDI-DDSP venv not found at {VENV}; run scripts/setup_midi_ddsp.sh or set OPENACE_MIDI_DDSP_VENV")
+    raise SystemExit(f"MIDI-DDSP venv not found at {VENV}; run scripts/setup_midi_ddsp.sh or set BDF_STUDIO_MIDI_DDSP_VENV")
 
 probe = r'''
 import sys
@@ -40,7 +40,7 @@ pm.write(str(midi))
 print(midi)
 '''
 
-with tempfile.TemporaryDirectory(prefix="openace-midi-ddsp-verify-") as temporary:
+with tempfile.TemporaryDirectory(prefix="bdf-studio-midi-ddsp-verify-") as temporary:
     work = Path(temporary)
     midi = subprocess.check_output([str(PYTHON), "-c", probe, str(work)], text=True, encoding="utf-8", errors="replace").strip().splitlines()[-1]
     output = work / "out"

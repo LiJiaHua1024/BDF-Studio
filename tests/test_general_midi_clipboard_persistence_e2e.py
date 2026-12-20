@@ -31,7 +31,7 @@ def clipboard_payload_when_ready(page, predicate=None, timeout=3):
     while time.time() < deadline:
         try:
             text = page.evaluate("() => navigator.clipboard.readText()")
-            if "openace-general-midi-clipboard" in text:
+            if "bdf-studio-general-midi-clipboard" in text:
                 payload = json.loads(text)
                 if predicate is None or predicate(payload):
                     return payload, text
@@ -105,8 +105,8 @@ def test_general_midi_clipboard_system_reload_and_validation_browser(tmp_path):
             page.wait_for_timeout(250)
             page.keyboard.press("Control+c")
             note_payload, note_text = clipboard_payload_when_ready(page, lambda payload: payload.get("focus") == "note" and payload.get("note"))
-            assert note_payload["application"] == "openace"
-            assert note_payload["kind"] == "openace-general-midi-clipboard"
+            assert note_payload["application"] == "bdf_studio"
+            assert note_payload["kind"] == "bdf-studio-general-midi-clipboard"
             assert note_payload["version"] == 1
             assert note_payload["note"]["spanTicks"] == 480
             assert [(item["start"], item["duration"], item["pitch"], item["velocity"], item["articulation"]) for item in note_payload["note"]["notes"]] == [
@@ -186,7 +186,7 @@ def test_general_midi_clipboard_system_reload_and_validation_browser(tmp_path):
             # Malformed marked payloads are loud no-ops.
             before_notes = state_clip()["notes"]
             page.evaluate("""() => navigator.clipboard.writeText(JSON.stringify({
-              application: 'openace', kind: 'openace-general-midi-clipboard', version: 1,
+              application: 'bdf_studio', kind: 'bdf-studio-general-midi-clipboard', version: 1,
               focus: 'note', note: {spanTicks: 'corrupt', notes: []}, controller: null
             }))""")
             page.keyboard.press("Control+v")
@@ -197,8 +197,8 @@ def test_general_midi_clipboard_system_reload_and_validation_browser(tmp_path):
             # The editor context menu exposes the same asynchronous external-clipboard
             # paste controls rather than suppressing right-click into a dead surface.
             context_payload = {
-                "application": "openace",
-                "kind": "openace-general-midi-clipboard",
+                "application": "bdf_studio",
+                "kind": "bdf-studio-general-midi-clipboard",
                 "version": 1,
                 "focus": "note",
                 "note": {"spanTicks": 240, "notes": [{"start": 0, "duration": 240, "pitch": 67, "velocity": 88, "articulation": "tremolo"}]},

@@ -120,15 +120,15 @@ export function DawDialogHost() {
       open
       title={title}
       width={400}
-      className="oa-system-dialog"
+      className="bdf-system-dialog"
       onClose={() => (current.kind === 'confirm' ? finishConfirm(false) : finishPrompt(null))}
       footer={
         <>
           <span />
-          <div className="oa-dialog-actions">
+          <div className="bdf-dialog-actions">
             <button
               type="button"
-              className="oa-btn"
+              className="bdf-btn"
               data-testid="daw-dialog-cancel"
               onClick={() => (current.kind === 'confirm' ? finishConfirm(false) : finishPrompt(null))}
             >
@@ -136,7 +136,7 @@ export function DawDialogHost() {
             </button>
             <button
               type="button"
-              className={`oa-btn ${current.kind === 'confirm' && current.options.danger ? 'danger' : 'primary'}`}
+              className={`bdf-btn ${current.kind === 'confirm' && current.options.danger ? 'danger' : 'primary'}`}
               data-testid="daw-dialog-confirm"
               onClick={() => (current.kind === 'confirm' ? finishConfirm(true) : finishPrompt(inputValue))}
             >
@@ -146,14 +146,14 @@ export function DawDialogHost() {
         </>
       }
     >
-      <div className="oa-dialog-message" data-testid="daw-dialog-message">
+      <div className="bdf-dialog-message" data-testid="daw-dialog-message">
         {current.message}
       </div>
       {current.kind === 'prompt' && (
         <input
           ref={inputRef}
           type="text"
-          className="oa-dialog-input"
+          className="bdf-dialog-input"
           data-testid="daw-dialog-input"
           placeholder={current.options.placeholder}
           value={inputValue}

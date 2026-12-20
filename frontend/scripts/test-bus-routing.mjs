@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
-const outDir = mkdtempSync(join(tmpdir(), 'openace-routing-'))
+const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-routing-'))
 execFileSync(process.execPath, [
   new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
   'src/routing.ts',
@@ -28,8 +28,8 @@ const {
 } = require(join(outDir, 'routing.js'))
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
-const limiter = id => ({ id, type: 'little_limiter', active: true, bypassed: false, little_limiter: { gain_db: 0, ceiling_db: -1, attack_ms: 1, release_ms: 100 } })
-const latencyForEffects = effects => (effects || []).filter(effect => effect.type === 'little_limiter' && effect.active && !effect.bypassed).length * 0.005
+const limiter = id => ({ id, type: 'master_limiter', active: true, bypassed: false, master_limiter: { gain_db: 0, ceiling_db: -1, attack_ms: 1, release_ms: 100 } })
+const latencyForEffects = effects => (effects || []).filter(effect => effect.type === 'master_limiter' && effect.active && !effect.bypassed).length * 0.005
 const track = (id, extra = {}) => ({
   id,
   name: id,
@@ -114,11 +114,11 @@ test('bus topology is upstream-to-downstream for nested routing', () => {
 test('flat limiter compensation delays lower-latency direct edges to the master input', () => {
   const limited = track('track_limited', { effects: [limiter('fx_limited')] })
   const clean = track('track_clean')
-  const plan = planRoutingLatency(project([limited, clean], []), 48000, latencyForEffects, ['openace-chord-track'])
+  const plan = planRoutingLatency(project([limited, clean], []), 48000, latencyForEffects, ['bdf-studio-chord-track'])
   assert.equal(plan.masterInputLatencySeconds, 0.005)
   assert.equal(plan.edges[routingEdgeKey('track_limited', 'master', 'direct')].delaySeconds, 0)
   assert.equal(plan.edges[routingEdgeKey('track_clean', 'master', 'direct')].delaySeconds, 0.005)
-  assert.equal(plan.edges[routingEdgeKey('openace-chord-track', 'master', 'direct')].delaySeconds, 0.005)
+  assert.equal(plan.edges[routingEdgeKey('bdf-studio-chord-track', 'master', 'direct')].delaySeconds, 0.005)
 })
 
 test('nested bus latency accumulates and direct parallel paths are aligned', () => {
@@ -184,8 +184,8 @@ test('playback, snapshot, mixer, and bilingual routing UI are structurally wired
   assert.match(app, /planRoutingLatency\(latencyProject, ctx\.sampleRate, effectChainLatencySeconds/)
   assert.match(app, /connectOwnerOutputs\(track, analyser\)/)
   assert.match(app, /connectOwnerOutputs\(bus, graph\.output\)/)
-  assert.match(app, /connectDirectMasterZeroSource\('openace-chord-track', gain\)/)
-  assert.match(app, /zeroLatencyDirectMasterSourceIds\.push\('openace-video-track'\)/)
+  assert.match(app, /connectDirectMasterZeroSource\('bdf-studio-chord-track', gain\)/)
+  assert.match(app, /zeroLatencyDirectMasterSourceIds\.push\('bdf-studio-video-track'\)/)
   assert.match(app, /buses: \(project\.buses \|\| \[\]\)\.map/)
   assert.match(app, /output_target: track\.output_target \|\| 'master'/)
   assert.match(app, /sends: track\.sends \|\| \[\]/)
