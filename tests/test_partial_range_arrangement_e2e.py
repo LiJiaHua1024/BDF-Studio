@@ -152,6 +152,10 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             assert sorted((item["start_ticks"], item["duration_ticks"]) for item in midi_saved["midi_clips"]) == [(0, 240), (360, 720), (960, 960)]
             moved_midi = next(item for item in midi_saved["midi_clips"] if item["start_ticks"] == 360)
             assert len(moved_midi["notes"]) == 2
+            page.wait_for_function(
+                """() => Number(document.querySelector('[data-testid="undo-button"]')?.getAttribute('data-undo-depth') || 0) >= 1""",
+                timeout=4000,
+            )
             page.keyboard.press("Control+z")
             wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 1)
 
