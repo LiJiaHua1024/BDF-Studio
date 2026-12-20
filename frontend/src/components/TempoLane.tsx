@@ -144,6 +144,25 @@ export default function TempoLane(props: Props) {
   const wrapSizeRef = useRef({ width: 0, height: 0 })
   const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
   const dragRef = useRef<DragState | null>(null)
+  const endTransactionRef = useRef(props.endTransaction)
+  endTransactionRef.current = props.endTransaction
+  useEffect(() => () => {
+    if (dragRef.current) {
+      dragRef.current = null
+      endTransactionRef.current()
+    }
+  }, [])
+  useEffect(() => {
+    if (dragRef.current) {
+      dragRef.current = null
+      endTransactionRef.current()
+    }
+    setSelectedTicks([])
+    selectionAnchorRef.current = null
+    setMenu(null)
+    setRangeOpen(false)
+    setTempoNotice('')
+  }, [props.project.id])
   const clipboardRef = useRef<{ deltaTicks: number; bpm: number; curve: CurveKind; curveMid?: number | null }[]>([])
   const [clipboardVersion, setClipboardVersion] = useState(0)
   const [selectedTicks, setSelectedTicks] = useState<number[]>([])
@@ -517,11 +536,27 @@ export default function TempoLane(props: Props) {
       selectionAnchorRef.current = hit.ticks
     } else {
       const ticks = Math.max(minimumPointStep, snap(tickForX(pos.x)))
-      const bpm = clampBpm(bpmForY(pos.y))
-      props.updateProject(project => upsertPoint(project, null, ticks, bpm, 'linear', null), true)
-      dragRef.current = { kind: 'point', originalTick: ticks, originalBpm: bpm, originalCurve: 'linear', originalCurveMid: null, startX: pos.x, startY: pos.y, currentTick: ticks, minTick: 1, maxTick: Number.MAX_SAFE_INTEGER }
-      setSelectedTicks([ticks])
-      selectionAnchorRef.current = ticks
+      const ordered = sortedPositivePoints(props.project)
+      const existingIndex = ordered.findIndex(point => point.ticks === ticks)
+      if (existingIndex >= 0) {
+        const existing = ordered[existingIndex]
+        const previous = existingIndex > 0 ? ordered[existingIndex - 1] : null
+        const next = existingIndex < ordered.length - 1 ? ordered[existingIndex + 1] : null
+        dragRef.current = {
+          kind: 'point', originalTick: existing.ticks, originalBpm: existing.bpm, originalCurve: existing.curve, originalCurveMid: existing.curve_mid_bpm,
+          startX: pos.x, startY: pos.y, anchor: false, currentTick: existing.ticks,
+          minTick: Math.max(1, (previous?.ticks ?? 0) + 1),
+          maxTick: next ? next.ticks - 1 : Number.MAX_SAFE_INTEGER,
+        }
+        setSelectedTicks([existing.ticks])
+        selectionAnchorRef.current = existing.ticks
+      } else {
+        const bpm = clampBpm(bpmForY(pos.y))
+        props.updateProject(project => upsertPoint(project, null, ticks, bpm, 'linear', null), true)
+        dragRef.current = { kind: 'point', originalTick: ticks, originalBpm: bpm, originalCurve: 'linear', originalCurveMid: null, startX: pos.x, startY: pos.y, currentTick: ticks, minTick: 1, maxTick: Number.MAX_SAFE_INTEGER }
+        setSelectedTicks([ticks])
+        selectionAnchorRef.current = ticks
+      }
     }
     canvasRef.current?.setPointerCapture(event.pointerId)
   }
@@ -819,8 +854,8 @@ export default function TempoLane(props: Props) {
       </div>
       {rangeOpen && (
         <div ref={rangePopoverRef} className="tempo-range-popover">
-          <label>{t('Min')}<input key={`min-${minimum}`} aria-label={t('Tempo display minimum')} type="text" inputMode="decimal" defaultValue={minimum} onBlur={event => writeDisplayLimit('tempo_display_min', Number(event.target.value))} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
-          <label>{t('Max')}<input key={`max-${maximum}`} aria-label={t('Tempo display maximum')} type="text" inputMode="decimal" defaultValue={maximum} onBlur={event => writeDisplayLimit('tempo_display_max', Number(event.target.value))} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
+          <label>{t('Min')}<input key={`min-${minimum}`} aria-label={t('Tempo display minimum')} type="text" inputMode="decimal" defaultValue={minimum} onBlur={event => { const raw = event.target.value.trim(); if (!raw) { event.currentTarget.value = String(minimum); return } writeDisplayLimit('tempo_display_min', Number(raw)) }} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
+          <label>{t('Max')}<input key={`max-${maximum}`} aria-label={t('Tempo display maximum')} type="text" inputMode="decimal" defaultValue={maximum} onBlur={event => { const raw = event.target.value.trim(); if (!raw) { event.currentTarget.value = String(maximum); return } writeDisplayLimit('tempo_display_max', Number(raw)) }} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
           <button onClick={resetDisplayLimits}>{t('Auto')}</button>
         </div>
       )}

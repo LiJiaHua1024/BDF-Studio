@@ -15,6 +15,7 @@ from bdf_studio.core.instruments import ai_instrument_performance_segments
 from bdf_studio.core.midi_clips import visible_midi_notes
 from bdf_studio.core.models import Project, Track, TrackType
 from bdf_studio.core.pitch import CompiledPitchEnvelope, note_expression_cents_array
+from bdf_studio.core.platform_utils import atomic_write_bytes, atomic_write_text
 from bdf_studio.core.timing import stepped_tempo_events
 
 
@@ -342,7 +343,7 @@ def export_midi(project: Project, output_path: Path) -> Path:
         track_chunks.append(_serialize_track_chunk(events, leading_raw=leading_name))
 
     header = b"MThd" + struct.pack(">IHhh", 6, 1, len(track_chunks), int(project.ppq))
-    output_path.write_bytes(header + b"".join(track_chunks))
+    atomic_write_bytes(output_path, header + b"".join(track_chunks))
     return output_path
 
 
@@ -373,5 +374,5 @@ def export_lrc(project: Project, output_path: Path) -> Path:
         start_seconds = _ticks_to_seconds_array(project, [item[0] for item in timed_lyrics])
         for sec, item in zip(start_seconds.tolist(), timed_lyrics, strict=False):
             lines.append(_lrc_time(sec) + item[4])
-    output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    atomic_write_text(output_path, "\n".join(lines) + "\n", encoding="utf-8")
     return output_path

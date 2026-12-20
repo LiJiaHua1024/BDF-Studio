@@ -60,6 +60,19 @@ export default function VideoMonitor(props: Props) {
   const messagesRef = useRef<HTMLDivElement | null>(null)
   const activeProjectIdRef = useRef(props.project.id)
   activeProjectIdRef.current = props.project.id
+  const projectRef = useRef(props.project)
+  projectRef.current = props.project
+  const playingRef = useRef(props.playing)
+  const prevPlayingRef = useRef(props.playing)
+  const playheadTicksRef = useRef(props.playheadTicks)
+  playheadTicksRef.current = props.playheadTicks
+  const blockedRef = useRef(false)
+  const playPendingRef = useRef(false)
+  if (!prevPlayingRef.current && props.playing) {
+    blockedRef.current = false
+  }
+  prevPlayingRef.current = props.playing
+  playingRef.current = props.playing
   const prevProjectIdRef = useRef(props.project.id)
   const [blocked, setBlocked] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
@@ -118,15 +131,18 @@ export default function VideoMonitor(props: Props) {
     const video = videoRef.current
     if (!video || !clip || !src) return
     let raf = 0
+    let disposed = false
     const sync = () => {
-      const timing = videoClipTiming(props.project)
+      if (disposed) return
+      const currentProject = projectRef.current
+      const timing = videoClipTiming(currentProject)
       if (timing) {
-        const timelineSeconds = ticksToSeconds(props.project, props.playheadTicks)
+        const timelineSeconds = ticksToSeconds(currentProject, playheadTicksRef.current)
         const local = timelineSeconds - timing.startSeconds
         const sourceDuration = clip.duration_seconds || timing.durationSeconds
         const inside = local >= 0 && local < Math.min(timing.durationSeconds, sourceDuration)
         if (videoTransformRef.current) {
-          videoTransformRef.current.style.opacity = String(videoVisualAlphaAt(props.project, timelineSeconds))
+          videoTransformRef.current.style.opacity = String(videoVisualAlphaAt(currentProject, timelineSeconds))
         }
         video.volume = 0
         video.muted = true
@@ -134,9 +150,20 @@ export default function VideoMonitor(props: Props) {
           if (Math.abs(video.currentTime - local) > 0.12) {
             try { video.currentTime = Math.max(0, Math.min(local, clip.duration_seconds || local)) } catch {}
           }
-          if (props.playing && video.paused) {
-            video.play().then(() => setBlocked(false)).catch(() => setBlocked(true))
-          } else if (!props.playing && !video.paused) {
+          if (playingRef.current && video.paused && !blockedRef.current && !playPendingRef.current) {
+            playPendingRef.current = true
+            video.play()
+              .then(() => {
+                playPendingRef.current = false
+                blockedRef.current = false
+                if (!disposed) setBlocked(false)
+              })
+              .catch(() => {
+                playPendingRef.current = false
+                blockedRef.current = true
+                if (!disposed) setBlocked(true)
+              })
+          } else if (!playingRef.current && !video.paused) {
             video.pause()
           }
         } else if (!video.paused) video.pause()
@@ -144,8 +171,11 @@ export default function VideoMonitor(props: Props) {
       raf = requestAnimationFrame(sync)
     }
     raf = requestAnimationFrame(sync)
-    return () => cancelAnimationFrame(raf)
-  }, [props.project, props.playing, props.playheadTicks, clip?.id, src])
+    return () => {
+      disposed = true
+      cancelAnimationFrame(raf)
+    }
+  }, [props.playing, clip?.id, src])
 
   async function createSession() {
     const projectId = props.project.id
@@ -253,7 +283,7 @@ export default function VideoMonitor(props: Props) {
             </div>
           </div>
         ) : <div className="inline-error">{t('Video media is outside the served uploads store')}</div>}
-        {blocked && <button className="video-audio-unblock" onClick={() => videoRef.current?.play().then(() => setBlocked(false)).catch(() => setBlocked(true))}>{t('Enable video playback')}</button>}
+        {blocked && <button className="video-audio-unblock" onClick={() => { blockedRef.current = false; playPendingRef.current = true; videoRef.current?.play().then(() => { playPendingRef.current = false; blockedRef.current = false; setBlocked(false) }).catch(() => { playPendingRef.current = false; blockedRef.current = true; setBlocked(true) }) }}>{t('Enable video playback')}</button>}
         <div className="video-monitor-hint">
           {t('Timeline-synchronized visual preview.')}{' '}
           {clip.audio_detached ? t('Embedded audio is detached; the separated clip owns playback.') : t('Embedded audio is mixed through the transport engine.')}{' '}

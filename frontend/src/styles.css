@@ -430,6 +430,8 @@
   user-select: text; -webkit-user-select: text; cursor: text;
 }
 .error-banner.global { position: fixed; right: 16px; bottom: 68px; z-index: 140; max-width: 520px; cursor: pointer; display: flex; align-items: center; gap: 8px; }
+.subwindow-banner-stack { position: fixed; right: 16px; bottom: 68px; z-index: 140; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: 520px; pointer-events: none; }
+.subwindow-banner-stack > .error-banner.global { position: static; right: auto; bottom: auto; pointer-events: auto; }
 .error-banner button, .mini-btn, .mini-action {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   background: var(--bdf-bg-control, #1e2d44); color: var(--bdf-text-primary, #e8f3ff);

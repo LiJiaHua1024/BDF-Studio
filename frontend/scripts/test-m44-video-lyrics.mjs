@@ -25,7 +25,7 @@ test('video transform schema, monitor preview, lane/monitor controls, and ffmpeg
   assert.match(video, /Math\.min\(4/)
   assert.match(video, /beforeEnd \/ fadeOutSeconds/)
   assert.match(video, /visibleDuration/)
-  assert.match(monitor, /videoVisualAlphaAt\(props\.project, timelineSeconds\)/)
+  assert.match(monitor, /videoVisualAlphaAt\((?:props\.project|currentProject), timelineSeconds\)/)
   assert.match(monitor, /translate\(\$\{pictureTransform\.x \* 100\}%, \$\{pictureTransform\.y \* 100\}%\)/)
   assert.match(monitor, /scale\(\$\{pictureTransform\.scale\}\)/)
   assert.match(monitor, /video-canvas-preview/)

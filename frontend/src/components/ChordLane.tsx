@@ -59,6 +59,16 @@ export default function ChordLane(props: Props) {
       endTransactionRef.current()
     }
   }, [])
+  useEffect(() => {
+    if (dragRef.current) {
+      dragRef.current = null
+      endTransactionRef.current()
+    }
+    setSelected(null)
+    setMenu(null)
+    setError('')
+    setShowBassKeyboard(false)
+  }, [props.project.id])
   const [selected, setSelected] = useState<{ clipId: string; chordId: string } | null>(null)
   const [showBassKeyboard, setShowBassKeyboard] = useState(false)
   const [error, setError] = useState('')
@@ -251,7 +261,7 @@ export default function ChordLane(props: Props) {
     const totalW = cycleW * ((clip.loop_count || 0) + 1)
     const laneWidth = canvasRef.current?.getBoundingClientRect().width || 0
     const loopX = Math.min(baseX + totalW - 35, laneWidth - 45)
-    if ((clip.loop_count || 0) === 0 && y <= 14 && x >= loopX && x <= loopX + 34) return { kind: 'loop-button', clip }
+    if ((clip.loop_count || 0) === 0 && totalW > 52 && y <= 14 && x >= loopX && x <= loopX + 34) return { kind: 'loop-button', clip }
     if (Math.abs(x - (baseX + totalW)) <= 6) return { kind: (clip.loop_count || 0) ? 'loop-end' : 'clip-end', clip }
     const chord = findChordAt(clip, x)
     if (chord) {

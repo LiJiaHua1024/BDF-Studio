@@ -251,33 +251,95 @@ function envelopeValue(points: any[], ticks: number): number {
 function localizedEnvelopeSegment(points: any[], start: number, end: number): any[] {
   const ordered = [...points].sort((a, b) => Number(a.ticks) - Number(b.ticks))
   if (!ordered.length) return []
-  const localized: any[] = []
-  if (!ordered.some(point => Math.trunc(Number(point.ticks)) === start)) {
-    let curve = 'linear'
-    if (start < Number(ordered[0].ticks)) curve = 'step'
-    else if (start < Number(ordered[ordered.length - 1].ticks)) {
-      for (let index = 0; index < ordered.length - 1; index += 1) {
-        if (Number(ordered[index].ticks) <= start && start < Number(ordered[index + 1].ticks)) {
-          curve = ordered[index].curve || 'linear'
-          break
-        }
+  const firstTick = Math.trunc(Number(ordered[0].ticks))
+  const lastTick = Math.trunc(Number(ordered[ordered.length - 1].ticks))
+
+  const boundaryAttrs = (targetTick: number): { absolutePitch: number | null; voiced: boolean | null; curve: string } => {
+    let voicedState: boolean | null = null
+    for (const pt of ordered) {
+      if (Math.trunc(Number(pt.ticks)) <= targetTick) {
+        if (pt.voiced !== undefined && pt.voiced !== null) voicedState = Boolean(pt.voiced)
+      } else {
+        break
       }
     }
-    localized.push({ ticks: 0, value: envelopeValue(ordered, start), curve })
+    if (targetTick < firstTick) {
+      return { absolutePitch: null, voiced: voicedState, curve: 'step' }
+    }
+    if (targetTick > lastTick) {
+      return { absolutePitch: null, voiced: voicedState, curve: 'linear' }
+    }
+    if (targetTick === firstTick) {
+      return { absolutePitch: ordered[0].absolute_pitch ?? null, voiced: voicedState, curve: ordered[0].curve || 'linear' }
+    }
+    if (targetTick === lastTick) {
+      return { absolutePitch: ordered[ordered.length - 1].absolute_pitch ?? null, voiced: voicedState, curve: ordered[ordered.length - 1].curve || 'linear' }
+    }
+    for (let index = 0; index < ordered.length - 1; index += 1) {
+      const left = ordered[index]
+      const right = ordered[index + 1]
+      const lt = Math.trunc(Number(left.ticks))
+      const rt = Math.trunc(Number(right.ticks))
+      if (lt <= targetTick && targetTick <= rt) {
+        const lAbs = left.absolute_pitch ?? null
+        const rAbs = right.absolute_pitch ?? null
+        let absVal: number | null = null
+        if (left.curve === 'step') {
+          absVal = targetTick >= rt ? rAbs : lAbs
+        } else if (lAbs !== null && rAbs !== null) {
+          const span = Math.max(1e-9, rt - lt)
+          const ratio = (targetTick - lt) / span
+          absVal = Number(lAbs) + (Number(rAbs) - Number(lAbs)) * ratio
+        } else if (targetTick === lt) {
+          absVal = lAbs
+        } else if (targetTick === rt) {
+          absVal = rAbs
+        }
+        return { absolutePitch: absVal, voiced: voicedState, curve: left.curve || 'linear' }
+      }
+    }
+    return { absolutePitch: null, voiced: voicedState, curve: 'linear' }
+  }
+
+  const buildPoint = (ticks: number, value: number, curve: string, voiced: boolean | null, absolutePitch: number | null) => {
+    const point: any = { ticks, value, curve }
+    if (voiced !== null) point.voiced = voiced
+    if (absolutePitch !== null) point.absolute_pitch = absolutePitch
+    return point
+  }
+
+  const localized: any[] = []
+  if (!ordered.some(point => Math.trunc(Number(point.ticks)) === start)) {
+    const skipStart = (
+      (start < firstTick && ordered[0].absolute_pitch != null)
+      || (start > lastTick && ordered[ordered.length - 1].absolute_pitch != null)
+    )
+    if (!skipStart) {
+      const attrs = boundaryAttrs(start)
+      localized.push(buildPoint(0, envelopeValue(ordered, start), attrs.curve, attrs.voiced, attrs.absolutePitch))
+    }
   }
   for (const point of ordered) {
     const tick = Math.trunc(Number(point.ticks))
     if (tick >= start && tick < end) localized.push({ ...point, ticks: tick - start })
   }
-  localized.push({ ticks: Math.max(1, end - start), value: envelopeValue(ordered, end), curve: 'linear' })
+  const skipEnd = (
+    (end > lastTick && ordered[ordered.length - 1].absolute_pitch != null)
+    || (end < firstTick && ordered[0].absolute_pitch != null)
+  )
+  if (!skipEnd) {
+    const attrs = boundaryAttrs(end)
+    localized.push(buildPoint(Math.max(1, end - start), envelopeValue(ordered, end), 'linear', attrs.voiced, attrs.absolutePitch))
+  }
   return localized
 }
 
-
+const CONTINUATION_LYRICS = new Set(['-', '+'])
+const REST_LYRICS = new Set(['', '_', 'sp', 'ap', 'sil', 'pau', 'br', 'r'])
 
 function continuationSeedForClip(track: Track, members: any[]): any | null {
   const first = members[0]
-  if (!first || String(first.lyric || '').trim() !== '-') return null
+  if (!first || !CONTINUATION_LYRICS.has(String(first.lyric || '').trim())) return null
   const disabledClipIds = new Set((((track as any).vocal_clips || []) as any[]).filter(clip => clip.disabled).map(clip => clip.id))
   const activeNotes = [...track.notes]
     .filter(note => !(note as any).clip_id || !disabledClipIds.has((note as any).clip_id))
@@ -286,7 +348,8 @@ function continuationSeedForClip(track: Track, members: any[]): any | null {
   for (const note of activeNotes) {
     if (note.id === first.id) break
     const lyric = String(note.lyric || '').trim()
-    if (lyric && lyric !== '-') source = note
+    if (REST_LYRICS.has(lyric.toLowerCase())) source = null
+    else if (!CONTINUATION_LYRICS.has(lyric)) source = note
   }
   if (!source) return null
   return {
@@ -356,7 +419,7 @@ export function vocalClipRenderInputHash(project: Project, track: Track, clip: V
     tracks: [localTrack],
   }
   const continuationSeed = continuationSeedForClip(track, members)
-  if (String(members[0].lyric || '').trim() === '-' && !continuationSeed) return null
+  if (CONTINUATION_LYRICS.has(String(members[0].lyric || '').trim()) && !continuationSeed) return null
   return seededClipFingerprint(vocalRenderInputHash(localProject, localTrack), continuationSeed)
 }
 

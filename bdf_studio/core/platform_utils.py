@@ -229,6 +229,37 @@ def atomic_write_text(
         temporary.unlink(missing_ok=True)
 
 
+def atomic_write_bytes(
+    path: Path,
+    data: bytes,
+    *,
+    fsync: bool = False,
+) -> Path:
+    """Write binary bytes atomically using a unique sibling temporary file."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with temporary.open("wb") as handle:
+            handle.write(data)
+            if fsync:
+                handle.flush()
+                os.fsync(handle.fileno())
+        atomic_replace(temporary, target)
+        return target
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _trim_to_utf8_bytes(text: str, max_bytes: int) -> str:
+    if max_bytes <= 0:
+        return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
 def sanitize_filename_component(
     name: str,
     fallback: str = "file",
@@ -254,13 +285,15 @@ def sanitize_filename_component(
     else:
         stem, suffix = cleaned, ""
 
-    if stem.rstrip(" .").upper() in _WINDOWS_RESERVED_NAMES:
+    first_part = cleaned.split(".", 1)[0].rstrip(" .").upper()
+    if first_part in _WINDOWS_RESERVED_NAMES:
         stem = "_" + stem
 
-    if len(stem) + len(suffix) > max_length:
-        if len(suffix) >= max_length:
-            suffix = suffix[: max(0, max_length - 1)]
-        stem = stem[: max(1, max_length - len(suffix))]
+    max_bytes = max(1, int(max_length))
+    if len(stem.encode("utf-8")) + len(suffix.encode("utf-8")) > max_bytes:
+        if len(suffix.encode("utf-8")) >= max_bytes:
+            suffix = _trim_to_utf8_bytes(suffix, max(0, max_bytes - 1))
+        stem = _trim_to_utf8_bytes(stem, max(1, max_bytes - len(suffix.encode("utf-8"))))
 
     result = (stem + suffix).rstrip(" .")
     if not result or result in {".", ".."}:

@@ -1160,6 +1160,10 @@ function AutomationLane(props: Props) {
     }
     const rawTargetStart = snapMusicalTicks(props.playheadTicks)
     const clipBounds = vocalClipAutomationBounds(props.track, props.clipId, lane)
+    if (clipBounds && (rawTargetStart < clipBounds.start || rawTargetStart >= clipBounds.end)) {
+      setAutomationClipboardError(t('move the playhead inside this clip before pasting automation'))
+      return false
+    }
     const targetStart = clipBounds ? Math.max(clipBounds.start, Math.min(clipBounds.end, rawTargetStart)) : rawTargetStart
     const targetEnd = clipBounds ? Math.min(clipBounds.end, targetStart + clipboard.spanTicks) : targetStart + clipboard.spanTicks
     const trackId = props.track.id

@@ -1,6 +1,7 @@
 export const EDITORS_ZH_CN: Record<string, string> = {
   // AutomationLane
   'system clipboard contains invalid BDF Studio automation data; paste was not changed': '系统剪贴板包含无效的 BDF Studio 自动化数据，未修改当前粘贴内容',
+  'move the playhead inside this clip before pasting automation': '请先将播放头移至该片段内再粘贴自动化曲线',
   'Select a vocal track': '请先选择一条人声轨道',
   'Breath & Phoneme': '呼吸与音素',
   'phonemes generated on validate/render': '将在校验或渲染时生成音素',

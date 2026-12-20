@@ -332,8 +332,11 @@ def validate_sound_reference(path_value: str, snapshot_root: Path) -> tuple[str,
     if duration <= 0 or duration > 30.0:
         raise ValueError("sound reference audio must be longer than zero and at most 30 seconds")
     temporary = snapshot_root / f"decode-{digest}-{time.time_ns()}.wav"
-    sf.write(str(temporary), decoded, sample_rate, subtype="PCM_24")
-    atomic_replace(temporary, snapshot)
+    try:
+        sf.write(str(temporary), decoded, sample_rate, subtype="PCM_24")
+        atomic_replace(temporary, snapshot)
+    finally:
+        temporary.unlink(missing_ok=True)
     probe = probe_audio_file(snapshot, decode_exact=True)
     duration = float(probe["duration_seconds"])
     if duration <= 0 or duration > 30.0:

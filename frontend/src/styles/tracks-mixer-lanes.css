@@ -812,8 +812,15 @@
 .fx-save-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 130;
   background: rgba(4, 5, 8, 0.72);
+}
+
+.fx-library-backdrop {
+  z-index: 200;
+}
+
+.fx-save-backdrop {
+  z-index: 210;
 }
 
 .fx-library-modal {

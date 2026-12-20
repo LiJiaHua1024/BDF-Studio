@@ -9,6 +9,7 @@ import yaml
 
 from bdf_studio.core.models import Note, Project, TrackType
 from bdf_studio.core.pitch import pitch_envelope_state
+from bdf_studio.core.platform_utils import atomic_write_text
 from bdf_studio.core.timing import stepped_tempo_events
 
 # OpenUtau's UI palette is name-based, not hex-based. Map BDF Studio's freely colored
@@ -347,5 +348,9 @@ def export_ustx(project: Project, output_path: Path) -> Path:
         "voice_parts": voice_parts,
         "wave_parts": wave_parts,
     }
-    output_path.write_text(yaml.dump(data, Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper), sort_keys=False, allow_unicode=True), encoding="utf-8")
+    atomic_write_text(
+        output_path,
+        yaml.dump(data, Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper), sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
     return output_path

@@ -356,6 +356,16 @@ function EqGraph(props: {
         if (event.buttons & 1) patchFromPointer(event)
       }}
       onPointerUp={() => { dragBand.current = null }}
+      onPointerCancel={event => {
+        dragBand.current = null
+        try {
+          if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId)
+          }
+        } catch {
+          // Ignore already-released pointer captures on cancel.
+        }
+      }}
       onDoubleClick={event => {
         const rect = event.currentTarget.getBoundingClientRect()
         const band = hitBand(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height)
@@ -769,7 +779,7 @@ function ExternalPluginEffectControls(props: {
         const label = parameter.label || parameter.name
         if (parameter.boolean || parameter.type === 'boolean') {
           return (
-            <label className="external-plugin-param boolean" data-plugin-parameter={parameter.name} key={parameter.name}>
+            <div className="external-plugin-param boolean" data-plugin-parameter={parameter.name} key={parameter.name}>
               <span>{label}</span>
               <DawCheckbox
                 ariaLabel={label}
@@ -777,7 +787,7 @@ function ExternalPluginEffectControls(props: {
                 onChange={next => props.onPatchParameter(parameter.name, next)}
               />
               {parameter.units && <em>{parameter.units}</em>}
-            </label>
+            </div>
           )
         }
         if (parameter.type === 'string' || (parameter.options?.length && typeof value === 'string')) {

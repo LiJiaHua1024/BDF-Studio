@@ -571,7 +571,7 @@ fn trigger_main_close_flow(app: AppHandle, shared: Arc<SharedState>) {
             .as_ref()
             .map(|prev| prev.elapsed() < Duration::from_secs(4))
             .unwrap_or(false);
-        if double_click {
+        if double_click && !shared.close_prompt_acked.load(Ordering::SeqCst) {
             *guard = None;
             drop(guard);
             force_exit_app(&app, &shared);
@@ -1197,7 +1197,19 @@ async fn desktop_open_subwindow(
         }
     }
     if let Some(existing) = app.get_webview_window(&label) {
-        if existing.url().ok().and_then(|u| u.port()) != Some(port) {
+        let requested_project = project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty());
+        let existing_url = existing.url().ok();
+        let port_changed = existing_url.as_ref().and_then(|u| u.port()) != Some(port);
+        let existing_project = existing_url.as_ref().and_then(|u| {
+            u.query_pairs()
+                .find(|(k, _)| k == "project")
+                .map(|(_, v)| v.into_owned())
+        });
+        let project_changed = existing_project.as_deref() != requested_project;
+        if port_changed || project_changed {
             let _ = existing.navigate(url);
         }
         let _ = existing.unminimize();

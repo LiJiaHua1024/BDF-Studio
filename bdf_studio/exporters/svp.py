@@ -7,6 +7,7 @@ from pathlib import Path
 
 from bdf_studio.core.models import Project, TrackType
 from bdf_studio.core.pitch import pitch_envelope_state
+from bdf_studio.core.platform_utils import atomic_write_text
 from bdf_studio.core.timing import stepped_tempo_events
 
 
@@ -266,5 +267,5 @@ def export_svp(project: Project, output_path: Path) -> Path:
             "exportMixDown": True,
         },
     }
-    output_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_text(output_path, json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return output_path
