@@ -1239,7 +1239,7 @@ class VideoClip(BaseModel):
     has_audio: bool = False
     label: str = ""
 
-    @field_validator("scale", "offset_x", "offset_y")
+    @field_validator("scale", "offset_x", "offset_y", "duration_seconds")
     @classmethod
     def finite_transform_number(cls, value: float) -> float:
         if not math.isfinite(float(value)):

@@ -590,17 +590,14 @@ class LocalSampleLibrary:
         })
 
     def save_video_sample(self, project: Project, name: str, description: str = "", tags: list[str] | None = None) -> dict[str, Any]:
-        """Save the single video lane clip as one durable local sample.
-
-        VideoClip has no source-offset semantics in the arrangement model, so the truthful
-        bounded unit is the whole lane clip; partial video sub-slices are loudly out of scope.
-        """
+        """Save the single video lane clip (including any head-trim offset_ticks) as a durable local sample."""
         clip = project.video_track.clip
         if clip is None:
             raise ValueError("the video lane holds no clip to save")
         source_file = Path(clip.path)
         payload = {
             "duration_ticks": int(clip.duration_ticks),
+            "offset_ticks": int(clip.offset_ticks or 0),
             "slice_duration_seconds": float(clip.duration_seconds or 0.0),
             "width": int(clip.width or 0),
             "height": int(clip.height or 0),
@@ -675,11 +672,13 @@ class LocalSampleLibrary:
         media = self.resolve_media_file(sample_id)
         payload = sample["payload"]
         duration = _strict_int(payload.get("duration_ticks"), "video sample duration")
-        if duration <= 0:
+        offset_ticks = _strict_int(payload.get("offset_ticks", 0), "video sample offset")
+        if duration <= 0 or offset_ticks < 0:
             raise ValueError("video sample payload is malformed")
         inserted = VideoClip(
             path=str(media),
             start_ticks=start_ticks,
+            offset_ticks=offset_ticks,
             duration_ticks=duration,
             duration_seconds=float(payload.get("slice_duration_seconds") or 0.0),
             width=int(payload.get("width") or 0),

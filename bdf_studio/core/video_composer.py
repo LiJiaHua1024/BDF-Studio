@@ -221,9 +221,10 @@ def video_composer_range(
         raise ValueError("video scoring range exceeds the local ACE-Step 180-second text2music limit; score a shorter cue instead of silently truncating")
     analysis_start_ticks = max(start_ticks, clip.start_ticks)
     analysis_end_ticks = min(end_ticks, clip_end)
+    source_offset_seconds = project.ticks_to_seconds(clip.offset_ticks) if clip.offset_ticks else 0.0
     timeline_offset = project.seconds_between_ticks(clip.start_ticks, analysis_start_ticks)
     analysis_duration = project.tick_duration_seconds(analysis_start_ticks, analysis_end_ticks - analysis_start_ticks)
-    analysis_duration = min(analysis_duration, max(0.0, clip.duration_seconds - timeline_offset))
+    analysis_duration = min(analysis_duration, max(0.0, clip.duration_seconds - source_offset_seconds - timeline_offset))
     if analysis_duration < 1.0:
         raise ValueError("video overlap inside the scoring range is shorter than 1 second")
     return {
@@ -231,7 +232,7 @@ def video_composer_range(
         "end_ticks": int(end_ticks),
         "duration_seconds": float(duration_seconds),
         "range_label": range_label,
-        "analysis_source_start_seconds": float(timeline_offset),
+        "analysis_source_start_seconds": float(source_offset_seconds + timeline_offset),
         "analysis_duration_seconds": float(analysis_duration),
         "partial_video_overlap": analysis_start_ticks != start_ticks or analysis_end_ticks != end_ticks,
         "resolved_backend": effective_backend,

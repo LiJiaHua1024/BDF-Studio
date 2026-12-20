@@ -30,7 +30,7 @@ test('W30-D3-01..07: AddLayerPanel project/seq guards, ArrangementView focus/MID
   assert.match(arr, /if \(!file \|\| !target \|\| target\.projectId !== projectIdRef\.current\) return/)
   assert.match(arr, /project\.chord_track = updated\.chord_track\s*\n\s*project\.video_track = updated\.video_track\s*\n\s*project\.time_signature = updated\.time_signature\s*\n\s*project\.signature_map = updated\.signature_map/)
   assert.match(arr, /phonemes: \[\],\s*\n\s*pitch_curve: Array\.isArray\(note\.pitch_curve\)/)
-  assert.match(arr, /if \(projectIdRef\.current !== targetProjectId \|\| bounceSeqRef\.current !== seq\) return/)
+  assert.match(arr, /if \(projectIdRef\.current !== targetProjectId \|\| projectEpochRef\.current !== epoch \|\| bounceSeqRef\.current !== seq\) return/)
 
   const tracks = read('components/TrackList.tsx')
   assert.match(tracks, /const doublesSeqRef = useRef\(0\)\s*\n\s*const harmonySeqRef = useRef\(0\)/)

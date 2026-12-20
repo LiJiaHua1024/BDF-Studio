@@ -208,11 +208,20 @@ def update_video_clip(project: Project, patch: dict) -> VideoClip:
         if "start_ticks" in patch:
             # Timeline movement is an explicit BDF Studio interpretation of ACE's general
             # clip behavior; picture repositioning inside the video frame is not implied.
-            clip.start_ticks = max(0, int(round(float(patch["start_ticks"]))))
+            raw = float(patch["start_ticks"])
+            if not math.isfinite(raw):
+                raise ValueError("start_ticks must be finite")
+            clip.start_ticks = max(0, int(round(raw)))
         if "fade_in_ticks" in patch:
-            clip.fade_in_ticks = max(0, int(round(float(patch["fade_in_ticks"]))))
+            raw = float(patch["fade_in_ticks"])
+            if not math.isfinite(raw):
+                raise ValueError("fade_in_ticks must be finite")
+            clip.fade_in_ticks = max(0, int(round(raw)))
         if "fade_out_ticks" in patch:
-            clip.fade_out_ticks = max(0, int(round(float(patch["fade_out_ticks"]))))
+            raw = float(patch["fade_out_ticks"])
+            if not math.isfinite(raw):
+                raise ValueError("fade_out_ticks must be finite")
+            clip.fade_out_ticks = max(0, int(round(raw)))
         if "gain_db" in patch:
             value = float(patch["gain_db"])
             if not -60.0 <= value <= 12.0:
@@ -234,7 +243,10 @@ def update_video_clip(project: Project, patch: dict) -> VideoClip:
             clip.offset_y = y
         for field in ("fade_in_ms", "fade_out_ms"):
             if field in patch:
-                value = int(round(float(patch[field])))
+                raw = float(patch[field])
+                if not math.isfinite(raw):
+                    raise ValueError(f"{field} must be finite")
+                value = int(round(raw))
                 if not 0 <= value <= 600000:
                     raise ValueError("video visual fade durations must be within 0–600000 ms")
                 setattr(clip, field, value)
@@ -285,6 +297,7 @@ def detach_video_audio(project: Project, media_root: Path) -> AudioClip:
     audio_clip = AudioClip(
         path=str(output),
         start_ticks=clip.start_ticks,
+        offset_ticks=int(clip.offset_ticks or 0),
         duration_ticks=clip.duration_ticks,
         fade_in_ticks=clip.fade_in_ticks,
         fade_out_ticks=clip.fade_out_ticks,
@@ -325,7 +338,7 @@ def reattach_video_audio(project: Project) -> VideoClip:
     for field in ("start_ticks", "duration_ticks", "fade_in_ticks", "fade_out_ticks", "gain_db"):
         if getattr(audio_clip, field) != getattr(clip, field):
             mismatches.append(field)
-    if int(audio_clip.offset_ticks or 0) != 0:
+    if int(audio_clip.offset_ticks or 0) != int(clip.offset_ticks or 0):
         mismatches.append("offset_ticks")
     if audio_clip.disabled:
         mismatches.append("disabled")

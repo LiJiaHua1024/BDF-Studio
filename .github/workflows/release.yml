@@ -36,8 +36,11 @@ jobs:
       - name: Stage prebuilt-UI release bundle
         id: stage
         shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          TAG="${{ inputs.tag || github.ref_name }}"
+          TAG="${INPUT_TAG:-$REF_NAME}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           STAGE="dist_release/BDFStudio-${TAG}"
           rm -rf dist_release
@@ -62,8 +65,10 @@ jobs:
           (cd dist_release && tar -czf "../release_assets/BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" "BDFStudio-${TAG}")
           ls -lh release_assets
       - name: Extract changelog release notes
+        env:
+          TAG: ${{ steps.stage.outputs.tag }}
         run: |
-          TAG="${{ steps.stage.outputs.tag }}" python3 - <<'EOF'
+          python3 - <<'EOF'
           import os, re
           from pathlib import Path
 

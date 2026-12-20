@@ -65,6 +65,21 @@ export default function MusicEnhancerPanel(props: Props) {
   const abJobRef = useRef('')
   const abRequestRef = useRef('')
   const abRequestSeqRef = useRef(0)
+  const projectIdRef = useRef(props.project.id)
+  projectIdRef.current = props.project.id
+  const genSeqRef = useRef(0)
+  const commitSeqRef = useRef(0)
+  const cancelSeqRef = useRef(0)
+  useEffect(() => {
+    genSeqRef.current += 1
+    commitSeqRef.current += 1
+    cancelSeqRef.current += 1
+    setGenerating(false)
+    setCommittingKey('')
+    setCancelingJobId('')
+    setPendingReplaceJobId('')
+    setFormError('')
+  }, [props.project.id])
 
   const selectionStart = Number(props.selection.start)
   const selectionEnd = Number(props.selection.end)
@@ -155,22 +170,30 @@ export default function MusicEnhancerPanel(props: Props) {
       setFormError(validation)
       return
     }
+    const targetProjectId = props.project.id
+    const seq = ++genSeqRef.current
     setGenerating(true)
     setFormError('')
     try {
       if (props.onFlushSave) {
         const ok = await props.onFlushSave()
+        if (projectIdRef.current !== targetProjectId || genSeqRef.current !== seq) return
         if (!ok) {
           setFormError(t('Please save the project before generating.'))
           return
         }
       }
-      const job = await api.musicEnhance(props.project.id, { startS: selectionStart, endS: selectionEnd }, caption.trim(), lyrics, consistency, keyOverride.trim(), musicBackend)
+      const job = await api.musicEnhance(targetProjectId, { startS: selectionStart, endS: selectionEnd }, caption.trim(), lyrics, consistency, keyOverride.trim(), musicBackend)
+      if (projectIdRef.current !== targetProjectId || genSeqRef.current !== seq) return
       props.onJobCreated(job)
     } catch (error) {
-      setFormError(responseErrorMessage(error))
+      if (projectIdRef.current === targetProjectId && genSeqRef.current === seq) {
+        setFormError(responseErrorMessage(error))
+      }
     } finally {
-      setGenerating(false)
+      if (projectIdRef.current === targetProjectId && genSeqRef.current === seq) {
+        setGenerating(false)
+      }
     }
   }
 
@@ -190,32 +213,48 @@ export default function MusicEnhancerPanel(props: Props) {
 
   const commit = async (job: RenderJob, placement: 'new_track' | 'replace') => {
     if (committingKey) return
+    const targetProjectId = props.project.id
+    const seq = ++commitSeqRef.current
     setCommittingKey(`${job.id}:${placement}`)
     setFormError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) {
-        setFormError(t('Please save the project before committing changes.'))
+        if (projectIdRef.current === targetProjectId && commitSeqRef.current === seq) {
+          setFormError(t('Please save the project before committing changes.'))
+        }
         return
       }
-      await api.commitEnhancement(props.project.id, job.id, placement)
+      if (projectIdRef.current !== targetProjectId || commitSeqRef.current !== seq) return
+      await api.commitEnhancement(targetProjectId, job.id, placement)
+      if (projectIdRef.current !== targetProjectId || commitSeqRef.current !== seq) return
       setPendingReplaceJobId('')
     } catch (error) {
-      setFormError(responseErrorMessage(error))
+      if (projectIdRef.current === targetProjectId && commitSeqRef.current === seq) {
+        setFormError(responseErrorMessage(error))
+      }
     } finally {
-      setCommittingKey('')
+      if (projectIdRef.current === targetProjectId && commitSeqRef.current === seq) {
+        setCommittingKey('')
+      }
     }
   }
 
   const cancel = async (job: RenderJob) => {
     if (cancelingJobId) return
+    const targetProjectId = props.project.id
+    const seq = ++cancelSeqRef.current
     setCancelingJobId(job.id)
     setFormError('')
     try {
       await api.cancelJob(job.id)
     } catch (error) {
-      setFormError(responseErrorMessage(error))
+      if (projectIdRef.current === targetProjectId && cancelSeqRef.current === seq) {
+        setFormError(responseErrorMessage(error))
+      }
     } finally {
-      setCancelingJobId('')
+      if (projectIdRef.current === targetProjectId && cancelSeqRef.current === seq) {
+        setCancelingJobId('')
+      }
     }
   }
 

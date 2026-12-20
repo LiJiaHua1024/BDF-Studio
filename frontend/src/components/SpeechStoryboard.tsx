@@ -168,26 +168,31 @@ export default function SpeechStoryboard(props: Props) {
     return { valid: true }
   }, [t])
 
+  const projectEpochRef = useRef(0)
+  const parseSeqRef = useRef(0)
   const executePut = useCallback(async (projectId: string, snapshot: SpeechStoryboardRowPayload[], revision: number) => {
+    const epoch = projectEpochRef.current
     const putSeq = ++putSeqRef.current
     inFlightPutCountRef.current += 1
     try {
       await api.speechStoryboardPut(projectId, snapshot)
-      if (!mountedRef.current || activeProjectIdRef.current !== projectId) return
+      if (!mountedRef.current || activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch || putSeq !== putSeqRef.current) return
       lastSavedRevisionRef.current = Math.max(lastSavedRevisionRef.current, revision)
-      if (localRevisionRef.current === revision && !pendingSaveRef.current && putSeq === putSeqRef.current) {
+      if (localRevisionRef.current === revision && !pendingSaveRef.current) {
         setSaveState(snapshot.length ? 'saved' : 'idle')
         setSaveError('')
         setError('')
       }
     } catch (exc) {
-      if (!mountedRef.current || activeProjectIdRef.current !== projectId || putSeq !== putSeqRef.current) return
+      if (!mountedRef.current || activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch || putSeq !== putSeqRef.current) return
       const msg = readableError(exc)
       setSaveState('error')
       setSaveError(msg)
       setError(msg)
     } finally {
-      inFlightPutCountRef.current = Math.max(0, inFlightPutCountRef.current - 1)
+      if (activeProjectIdRef.current === projectId && projectEpochRef.current === epoch) {
+        inFlightPutCountRef.current = Math.max(0, inFlightPutCountRef.current - 1)
+      }
     }
   }, [])
 
@@ -221,6 +226,7 @@ export default function SpeechStoryboard(props: Props) {
   }, [])
 
   const publish = useCallback((next: SpeechStoryboardRowPayload[], options?: { immediate?: boolean }) => {
+    parseSeqRef.current += 1
     const projectId = activeProjectIdRef.current
     const revision = ++localRevisionRef.current
     rowsLatest.current = next
@@ -270,6 +276,9 @@ export default function SpeechStoryboard(props: Props) {
     const projectChanged = prevProjectIdRef.current !== props.projectId
     if (projectChanged) {
       flushPendingSave()
+      projectEpochRef.current += 1
+      putSeqRef.current += 1
+      parseSeqRef.current += 1
       prevProjectIdRef.current = props.projectId
       auditionSeqRef.current += 1
       const audio = audioRef.current
@@ -355,13 +364,15 @@ export default function SpeechStoryboard(props: Props) {
   const parseScript = useCallback(async () => {
     if (!script.trim()) return
     const targetProjectId = props.projectId
+    const epoch = projectEpochRef.current
+    const parseSeq = ++parseSeqRef.current
     setError('')
     try {
       const result = await api.speechParse(targetProjectId, script, props.defaultVoice)
-      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId) return
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch || parseSeqRef.current !== parseSeq) return
       publish(result.rows)
     } catch (exc) {
-      if (mountedRef.current && activeProjectIdRef.current === targetProjectId) {
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch && parseSeqRef.current === parseSeq) {
         setError(readableError(exc))
       }
     }

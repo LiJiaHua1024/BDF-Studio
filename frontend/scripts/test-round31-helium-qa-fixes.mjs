@@ -76,7 +76,7 @@ test('W31-D4-01..06: TransportBar recordingSessionSeqRef catch/finish, HandoffPa
   assert.match(render, /const parsed = JSON\.parse\(raw\.slice\(jsonStart\)\)/)
 
   const speech = read('components/SpeechStoryboard.tsx')
-  assert.match(speech, /if \(!mountedRef\.current \|\| activeProjectIdRef\.current !== projectId \|\| putSeq !== putSeqRef\.current\) return/)
+  assert.match(speech, /if \(!mountedRef\.current \|\| activeProjectIdRef\.current !== projectId \|\| projectEpochRef\.current !== epoch \|\| putSeq !== putSeqRef\.current\) return/)
 
   const sub = read('components/SubWindowApp.tsx')
   assert.equal((sub.match(/loudnessResetPendingRef\.current = false/g) || []).length >= 3, true)

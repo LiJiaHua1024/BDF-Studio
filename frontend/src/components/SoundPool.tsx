@@ -58,9 +58,11 @@ export default function SoundPool(props: Props) {
       })
   }, [props.project.id])
 
+  const actionSeqRef = useRef(0)
   useEffect(() => {
     if (prevProjectIdRef.current !== props.project.id) {
       prevProjectIdRef.current = props.project.id
+      actionSeqRef.current += 1
       setEntries([])
       setError('')
       setRenamingId('')
@@ -121,12 +123,13 @@ export default function SoundPool(props: Props) {
   const place = useCallback(async (entry: SoundPoolEntry) => {
     if (busyKey) return
     const projectId = props.project.id
+    const seq = ++actionSeqRef.current
     setBusyKey(`place-${entry.id}`)
     setError('')
     try {
       if (props.onFlushSave) {
         const ok = await props.onFlushSave()
-        if (!mountedRef.current || activeProjectIdRef.current !== projectId) return
+        if (!mountedRef.current || activeProjectIdRef.current !== projectId || actionSeqRef.current !== seq) return
         if (!ok) {
           setError(t('Please save the project before saving or inserting samples.'))
           return
@@ -135,11 +138,11 @@ export default function SoundPool(props: Props) {
       const startTicks = Math.max(0, Math.round(props.selectionStartTicks ?? props.playheadTicks))
       await api.placeSoundPoolEntry(projectId, entry.id, startTicks, props.selectedAudioTrackId || undefined)
     } catch (exc) {
-      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+      if (mountedRef.current && activeProjectIdRef.current === projectId && actionSeqRef.current === seq) {
         setError(exc instanceof Error ? exc.message : String(exc))
       }
     } finally {
-      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+      if (mountedRef.current && activeProjectIdRef.current === projectId && actionSeqRef.current === seq) {
         setBusyKey('')
       }
     }
@@ -150,13 +153,14 @@ export default function SoundPool(props: Props) {
     setRenamingId('')
     if (!name || name === entry.name) return
     const projectId = props.project.id
+    const seq = ++actionSeqRef.current
     try {
       await api.renameSoundPoolEntry(projectId, entry.id, name)
-      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+      if (mountedRef.current && activeProjectIdRef.current === projectId && actionSeqRef.current === seq) {
         refresh(projectId)
       }
     } catch (exc) {
-      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+      if (mountedRef.current && activeProjectIdRef.current === projectId && actionSeqRef.current === seq) {
         setError(exc instanceof Error ? exc.message : String(exc))
       }
     }
@@ -165,20 +169,21 @@ export default function SoundPool(props: Props) {
   const remove = useCallback(async (entry: SoundPoolEntry) => {
     if (busyKey) return
     const projectId = props.project.id
+    const seq = ++actionSeqRef.current
     setBusyKey(`delete-${entry.id}`)
     setError('')
     try {
       if (playingIdRef.current === entry.id) stopAudition()
       await api.deleteSoundPoolEntry(projectId, entry.id)
-      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+      if (mountedRef.current && activeProjectIdRef.current === projectId && actionSeqRef.current === seq) {
         refresh(projectId)
       }
     } catch (exc) {
-      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+      if (mountedRef.current && activeProjectIdRef.current === projectId && actionSeqRef.current === seq) {
         setError(exc instanceof Error ? exc.message : String(exc))
       }
     } finally {
-      if (mountedRef.current && activeProjectIdRef.current === projectId) {
+      if (mountedRef.current && activeProjectIdRef.current === projectId && actionSeqRef.current === seq) {
         setBusyKey('')
       }
     }

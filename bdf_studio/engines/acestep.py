@@ -715,6 +715,12 @@ class ACEStepEngine:
     def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation: CancellationToken | None = None, progress=None, track_classes: list[str] | tuple[str, ...] | str | None = None) -> Path:
         if not vocal_audio.exists():
             raise FileNotFoundError(vocal_audio)
+        dur_value = float(duration)
+        bpm_value = float(bpm)
+        if not math.isfinite(dur_value) or dur_value <= 0.0:
+            raise ValueError("duration must be a finite positive number")
+        if not math.isfinite(bpm_value) or bpm_value <= 0.0:
+            raise ValueError("bpm must be a finite positive number")
         tracks = normalize_complete_track_classes(track_classes)
         track_instruction = "Complete the input track with " + " | ".join(name.upper() for name in tracks) + ":"
         return self._run_generation(
@@ -727,8 +733,8 @@ class ACEStepEngine:
                 "complete_tracks": ",".join(tracks),
                 "caption": caption or "professional accompaniment matching the vocal melody",
                 "lyrics": "",
-                "duration": round(duration, 2),
-                "bpm": round(bpm),
+                "duration": round(dur_value, 2),
+                "bpm": round(bpm_value),
             },
             output_path,
             cancellation,
@@ -750,8 +756,18 @@ class ACEStepEngine:
         model_caption = (custom_text + ", " + base_caption) if custom_text else base_caption
         if len(model_caption) > 512:
             raise ValueError("combined custom-instrument/style caption must be at most 512 characters")
+        dur_value = float(duration)
+        bpm_value = float(bpm)
+        if not math.isfinite(dur_value) or dur_value <= 0.0:
+            raise ValueError("duration must be a finite positive number")
+        if not math.isfinite(bpm_value) or bpm_value <= 0.0:
+            raise ValueError("bpm must be a finite positive number")
         repaint_start = 0.0 if repaint_start_s is None else float(repaint_start_s)
-        repaint_end = -1 if repaint_end_s is None else float(repaint_end_s)
+        repaint_end = -1.0 if repaint_end_s is None else float(repaint_end_s)
+        if not math.isfinite(repaint_start) or (repaint_start < 0.0 and repaint_start != -1.0):
+            raise ValueError("repaint_start_s must be finite and >= 0 (or -1)")
+        if not math.isfinite(repaint_end) or (repaint_end != -1.0 and repaint_end <= repaint_start):
+            raise ValueError("repaint_end_s must be finite and > repaint_start_s (or -1)")
         return self._run_generation(
             {
                 # ACE-Step lego emits only the requested new track, not a full mix.
@@ -768,8 +784,8 @@ class ACEStepEngine:
                 "caption": model_caption,
                 "instrumental": not vocal_layer,
                 "lyrics": lyric_text if vocal_layer else "[Instrumental]",
-                "duration": float(duration),
-                "bpm": round(bpm),
+                "duration": dur_value,
+                "bpm": round(bpm_value),
             },
             output_path,
             cancellation,

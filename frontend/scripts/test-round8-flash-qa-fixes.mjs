@@ -82,7 +82,7 @@ test('TransportBar and App block frozen track MIDI/audio recording and preserve 
 
 test('Panels flush pending saves before mutating or committing server-side actions and ship zhCN translations (H4-1..H4-4)', () => {
   const enhancer = readFileSync(join(frontendDir, 'src/components/MusicEnhancerPanel.tsx'), 'utf-8')
-  assert.match(enhancer, /const commit = async[\s\S]{0,250}props\.onFlushSave && !\(await props\.onFlushSave\(\)\)/)
+  assert.match(enhancer, /const commit = async[\s\S]{0,360}props\.onFlushSave && !\(await props\.onFlushSave\(\)\)/)
 
   const soundPool = readFileSync(join(frontendDir, 'src/components/SoundPool.tsx'), 'utf-8')
   assert.match(soundPool, /onFlushSave\?: \(\) => Promise<boolean>/)

@@ -4,6 +4,7 @@ import math
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -115,8 +116,11 @@ class PiperSpeechEngine:
             for index, segment in enumerate(segments):
                 if cancellation is not None and cancellation.cancelled:
                     raise JobCancelled("render job cancelled")
+                speed_val = float(speed)
+                if not math.isfinite(speed_val) or speed_val <= 0.0:
+                    raise ValueError("speech speed must be a finite positive number")
                 voice = self._load_voice(segment.voice, cancellation)
-                config = SynthesisConfig(length_scale=1.0 / float(speed), sentence_silence=0.16)
+                config = SynthesisConfig(length_scale=1.0 / speed_val, sentence_silence=0.16)
                 chunks = []
                 for chunk in voice.synthesize(segment.text, config):
                     if cancellation is not None and cancellation.cancelled:
@@ -131,7 +135,7 @@ class PiperSpeechEngine:
                     raise RuntimeError(f"Piper synthesized non-finite audio for speaker turn {index + 1}")
                 if not np.max(np.abs(samples)) > 1e-4:
                     raise RuntimeError(f"Piper produced silent audio for speaker turn {index + 1}")
-                temporary = output_path.with_name(f".{output_path.stem}.segment{index}-{time.time_ns()}.wav")
+                temporary = output_path.with_name(f".{output_path.stem}.segment{index}-{time.time_ns()}-{uuid.uuid4().hex[:8]}.wav")
                 sf.write(str(temporary), samples, sample_rate, subtype="PCM_24")
                 temporary_files.append(temporary)
                 if progress is not None:
@@ -184,8 +188,11 @@ class PiperSpeechEngine:
             raise RuntimeError(
                 "Piper speech runtime is missing; install BDF Studio dependencies including piper-tts"
             ) from exc
+        speed_val = float(row.speed)
+        if not math.isfinite(speed_val) or speed_val <= 0.0:
+            raise ValueError("speech row speed must be a finite positive number")
         voice = self._load_voice(row.voice, cancellation)
-        config = SynthesisConfig(length_scale=1.0 / float(row.speed), sentence_silence=0.16)
+        config = SynthesisConfig(length_scale=1.0 / speed_val, sentence_silence=0.16)
         chunks = []
         for chunk in voice.synthesize(row.text, config):
             if cancellation is not None and cancellation.cancelled:
@@ -226,7 +233,7 @@ class PiperSpeechEngine:
                 if cancellation is not None and cancellation.cancelled:
                     raise JobCancelled("render job cancelled")
                 samples, sample_rate = self.synthesize_row_segment(row, cancellation)
-                temporary = output_path.with_name(f".{output_path.stem}.row{index}-{time.time_ns()}.wav")
+                temporary = output_path.with_name(f".{output_path.stem}.row{index}-{time.time_ns()}-{uuid.uuid4().hex[:8]}.wav")
                 sf.write(str(temporary), samples, sample_rate, subtype="PCM_24")
                 temporary_files.append(temporary)
                 if progress is not None:

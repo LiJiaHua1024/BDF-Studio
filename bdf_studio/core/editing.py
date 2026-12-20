@@ -2189,7 +2189,15 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
             if prev_num == num and prev_den == den:
                 continue
             if rebuilt_sig and rebuilt_sig[-1].bar == new_bar:
-                rebuilt_sig[-1] = TimeSignaturePoint(bar=new_bar, numerator=num, denominator=den)
+                prior_num, prior_den = (
+                    (rebuilt_sig[-2].numerator, rebuilt_sig[-2].denominator)
+                    if len(rebuilt_sig) >= 2
+                    else (base_num, base_den)
+                )
+                if prior_num == num and prior_den == den:
+                    rebuilt_sig.pop()
+                else:
+                    rebuilt_sig[-1] = TimeSignaturePoint(bar=new_bar, numerator=num, denominator=den)
             else:
                 rebuilt_sig.append(TimeSignaturePoint(bar=new_bar, numerator=num, denominator=den))
         candidate.signature_map = rebuilt_sig

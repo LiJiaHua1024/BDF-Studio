@@ -473,8 +473,7 @@ def write_studio_demo_report(report: dict[str, Any]) -> None:
 
 
 def reject_fixture_mode() -> None:
-    fixture_mode = (os.environ.get("BDF_STUDIO_CI_SYNTH_FIXTURE"))
-    os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None)
+    fixture_mode = (os.environ.pop("BDF_STUDIO_CI_SYNTH_FIXTURE", None) or "").strip()
     if fixture_mode == "1":
         raise RuntimeError("fixture mode is forbidden for real GPU studio demo")
 

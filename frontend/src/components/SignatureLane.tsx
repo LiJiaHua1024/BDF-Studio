@@ -219,13 +219,13 @@ export default function SignatureLane(props: Props) {
     return x >= measureX && x <= measureX + 30 ? bar : null
   }
 
-  function commitEditing(state = editing) {
-    if (!state) return
+  function commitEditing(state = editing): boolean {
+    if (!state) return true
     const numerator = Math.round(Number(state.numerator))
     const denominator = Math.round(Number(state.denominator))
     if (!Number.isFinite(numerator) || numerator < 1 || numerator > 32 || !Number.isFinite(denominator) || !validDenominator(denominator)) {
       setEditError(t('Numerator must be 1–32; denominator must be a power of two from 1–32'))
-      return
+      return false
     }
     props.updateProject(project => {
       if (state.bar === 0) project.time_signature = { numerator, denominator }
@@ -239,6 +239,7 @@ export default function SignatureLane(props: Props) {
     }, false, undefined, `signature-value-${state.bar}`)
     setEditing(null)
     setEditError('')
+    return true
   }
 
   useEffect(() => {
@@ -343,7 +344,7 @@ export default function SignatureLane(props: Props) {
   function onPointerDown(event: React.PointerEvent) {
     const pos = pointer(event)
     if (pos.x < LABEL_WIDTH) return
-    if (editing) commitEditing()
+    if (editing && !commitEditing()) return
     if (event.button !== 0) return
     const hit = markerHit(pos.x, pos.y)
     if (hit) {

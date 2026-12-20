@@ -57,7 +57,7 @@ export function videoVisualAlphaAt(project: Project, timelineSeconds: number): n
   const fadeInSeconds = Math.max(0, (timing.clip.fade_in_ms || 0) / 1000)
   const fadeOutSeconds = Math.max(0, (timing.clip.fade_out_ms || 0) / 1000)
   if (fadeInSeconds > 0 && local < fadeInSeconds) alpha *= Math.max(0, local / fadeInSeconds)
-  const beforeEnd = timing.durationSeconds - local
+  const beforeEnd = visibleDuration - local
   if (fadeOutSeconds > 0 && beforeEnd < fadeOutSeconds) alpha *= Math.max(0, beforeEnd / fadeOutSeconds)
   return Math.max(0, Math.min(1, alpha))
 }

@@ -123,7 +123,7 @@ test('style presets only fill editable captions', () => {
 test('panel structure wires analysis preview, generation, versions, AB player, and both placements', () => {
   assert.ok(panel.includes('analyzeMusicEnhancement'), 'analysis preview call')
   assert.ok(panel.includes('api.musicEnhance('), 'generation call')
-  assert.ok(panel.includes("api.commitEnhancement(props.project.id, job.id, placement)"), 'commit call')
+  assert.ok(panel.includes("api.commitEnhancement(targetProjectId, job.id, placement)"), 'commit call')
   assert.ok(panel.includes("'new_track'") && panel.includes("'replace'"), 'both placement modes')
   assert.ok(panel.includes('enhancer-replace-confirm-banner'), 'in-place replace confirmation warning')
   assert.ok(panel.includes('enhancer-place-replace-confirm'), 'explicit replace confirmation button')

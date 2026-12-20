@@ -190,6 +190,7 @@ def _transformed_picture_filter(
     frame_rate: float,
     source_start: float,
     source_end: float,
+    source_offset_seconds: float,
     clip_duration_seconds: float,
     pre_seconds: float,
     post_seconds: float,
@@ -215,9 +216,9 @@ def _transformed_picture_filter(
     fade_in_seconds = max(0.0, int(clip.fade_in_ms) / 1000.0)
     fade_out_seconds = max(0.0, int(clip.fade_out_ms) / 1000.0)
     if fade_in_seconds > 0:
-        parts.append(f"fade=t=in:st=0:d={fade_in_seconds:.6f}:alpha=1")
+        parts.append(f"fade=t=in:st={source_offset_seconds:.6f}:d={fade_in_seconds:.6f}:alpha=1")
     if fade_out_seconds > 0:
-        fade_out_start = max(0.0, clip_duration_seconds - fade_out_seconds)
+        fade_out_start = source_offset_seconds + max(0.0, clip_duration_seconds - fade_out_seconds)
         parts.append(f"fade=t=out:st={fade_out_start:.6f}:d={fade_out_seconds:.6f}:alpha=1")
     parts.extend([
         f"trim=start={source_start:.6f}:end={source_end:.6f}",
@@ -300,8 +301,10 @@ def export_project_video(
     frame_rate = settings.frame_rate or source_info["frame_rate"] or 30.0
     clip_start_seconds = project.ticks_to_seconds(clip.start_ticks)
     clip_end_seconds = clip_start_seconds + project.tick_duration_seconds(clip.start_ticks, clip.duration_ticks)
+    source_offset_seconds = project.ticks_to_seconds(clip.offset_ticks) if clip.offset_ticks else 0.0
+    source_remaining_seconds = max(0.0, float(source_info["duration_seconds"]) - source_offset_seconds)
     intersection_start = max(range_start_seconds, clip_start_seconds)
-    intersection_end = min(range_end_seconds, clip_end_seconds, clip_start_seconds + float(source_info["duration_seconds"]))
+    intersection_end = min(range_end_seconds, clip_end_seconds, clip_start_seconds + source_remaining_seconds)
     has_intersection = intersection_end > intersection_start + 1e-6
 
     exact_source_span = (
@@ -325,13 +328,12 @@ def export_project_video(
         if copy_video:
             map_video = "0:v:0"
         elif has_intersection:
-            source_offset_seconds = project.ticks_to_seconds(clip.offset_ticks) if clip.offset_ticks else 0.0
             source_start = source_offset_seconds + max(0.0, intersection_start - clip_start_seconds)
             source_end = source_offset_seconds + max(source_start - source_offset_seconds, intersection_end - clip_start_seconds)
             pre = max(0.0, intersection_start - range_start_seconds)
             post = max(0.0, range_end_seconds - intersection_end)
             if video_picture_transform_active(clip):
-                clip_duration_seconds = project.tick_duration_seconds(clip.start_ticks, clip.duration_ticks)
+                clip_duration_seconds = min(project.tick_duration_seconds(clip.start_ticks, clip.duration_ticks), source_remaining_seconds)
                 filter_parts.append(_transformed_picture_filter(
                     clip,
                     int(source_info["width"]),
@@ -341,6 +343,7 @@ def export_project_video(
                     frame_rate,
                     source_start,
                     source_end,
+                    source_offset_seconds,
                     clip_duration_seconds,
                     pre,
                     post,

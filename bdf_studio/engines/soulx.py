@@ -142,8 +142,11 @@ def _cached_artifact(audio: Path, kind: str, language: str, repo: Path, device: 
 def _atomic_copy(source: Path, destination: Path) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f"{destination.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-    shutil.copyfile(source, temporary)
-    atomic_replace(temporary, destination)
+    try:
+        shutil.copyfile(source, temporary)
+        atomic_replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
     return destination
 
 

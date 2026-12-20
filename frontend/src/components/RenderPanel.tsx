@@ -441,11 +441,17 @@ function RenderPanel(props: Props) {
   function renderVocalManually() {
     if (!props.track) return
     if (props.onTriggerVocalRender) {
+      const targetProjectId = props.project.id
+      const seq = ++actionSeqRef.current
       setBusy('vocal')
       setError('')
       void props.onTriggerVocalRender(props.track.id)
-        .catch((e: any) => setError(readableError(e)))
-        .finally(() => setBusy(null))
+        .catch((e: any) => {
+          if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setError(readableError(e))
+        })
+        .finally(() => {
+          if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setBusy(null)
+        })
       return
     }
     const targetProject = props.project
@@ -527,14 +533,16 @@ function RenderPanel(props: Props) {
   function handleExportLinkClick(event: MouseEvent<HTMLAnchorElement>, href: string) {
     if (!props.onFlushSave || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
     event.preventDefault()
+    const targetProjectId = props.project.id
     void (async () => {
       try {
         const ok = await props.onFlushSave?.()
+        if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId) return
         if (!ok) {
-          if (mountedRef.current) setError(t('Please save the project before exporting.'))
+          setError(t('Please save the project before exporting.'))
           return
         }
-        if (mountedRef.current) setError('')
+        setError('')
         const anchor = document.createElement('a')
         anchor.href = href
         anchor.style.display = 'none'
@@ -542,7 +550,7 @@ function RenderPanel(props: Props) {
         anchor.click()
         anchor.remove()
       } catch (e: any) {
-        if (mountedRef.current) setError(readableError(e))
+        if (mountedRef.current && activeProjectIdRef.current === targetProjectId) setError(readableError(e))
       }
     })()
   }
@@ -567,6 +575,9 @@ function RenderPanel(props: Props) {
   }
 
   async function importDiffSingerPackage(file: File) {
+    const targetProjectId = props.project.id
+    const targetTrackId = props.track?.id
+    const seq = ++dsSeqRef.current
     setError('')
     setDsNotice('')
     setDsBusy('import')
@@ -576,11 +587,12 @@ function RenderPanel(props: Props) {
         api.listDiffSingerVoicebanks?.().catch(() => dsVoicebanks) ?? Promise.resolve(dsVoicebanks),
         api.listDiffSingerVocoders?.().catch(() => dsVocoders) ?? Promise.resolve(dsVocoders),
       ])
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || dsSeqRef.current !== seq) return
       setDsVoicebanks(vbs)
       setDsVocoders(vocs)
       const firstVb = result.voicebanks?.[0]
-      if (props.track && firstVb?.id) {
-        props.onPatchTrack(props.track.id, {
+      if (targetTrackId && activeTrackIdRef.current === targetTrackId && firstVb?.id) {
+        props.onPatchTrack(targetTrackId, {
           vocal_engine: 'diffsinger',
           diffsinger_voicebank_id: firstVb.id,
         })
@@ -588,9 +600,9 @@ function RenderPanel(props: Props) {
       const importedName = firstVb?.name || result.vocoders?.[0]?.name || file.name
       setDsNotice(t('Imported DiffSinger package: {name}', { name: importedName }))
     } catch (e: any) {
-      setError(readableError(e))
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && dsSeqRef.current === seq) setError(readableError(e))
     } finally {
-      setDsBusy(null)
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && dsSeqRef.current === seq) setDsBusy(null)
     }
   }
 
@@ -1222,27 +1234,41 @@ function RenderPanel(props: Props) {
   async function insertMediaSampleAtPlayhead(sample: any) {
     const targetProject = props.project
     const targetProjectId = targetProject.id
+    const seq = ++actionSeqRef.current
     try {
       await flushOrSaveProject(targetProject, t('Please save the project before saving or inserting samples.'))
     } catch (insertError: any) {
-      if (mountedRef.current) setSampleMessage(insertError?.message || String(insertError))
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+        setSampleMessage(insertError?.message || String(insertError))
+      }
       return
     }
+    if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
     props.beginTransaction?.()
+    let txActive = true
     try {
       const result = sample.kind === 'video'
         ? await api.insertVideoSample(targetProjectId, sample.id, Math.max(0, Math.round(props.playheadTicks)))
         : await api.insertAudioSample(targetProjectId, sample.id, Math.max(0, Math.round(props.playheadTicks)))
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
       props.updateProject(project => {
         if (project.id !== targetProjectId) return
         for (const key of Object.keys(project)) delete (project as any)[key]
         Object.assign(project, result.project)
       }, true)
+      txActive = false
       props.endTransaction?.()
-      if (mountedRef.current) setSampleMessage(sample.kind === 'video' ? t('Inserted video sample into the lane at the playhead') : t('Inserted audio sample on a fresh track at the playhead'))
+      setSampleMessage(sample.kind === 'video' ? t('Inserted video sample into the lane at the playhead') : t('Inserted audio sample on a fresh track at the playhead'))
     } catch (insertError: any) {
-      props.endTransaction?.()
-      if (mountedRef.current) setSampleMessage(insertError?.message || String(insertError))
+      if (txActive && activeProjectIdRef.current === targetProjectId) {
+        txActive = false
+        props.endTransaction?.()
+      }
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+        setSampleMessage(insertError?.message || String(insertError))
+      }
+    } finally {
+      if (txActive && activeProjectIdRef.current === targetProjectId) props.endTransaction?.()
     }
   }
 
@@ -1263,15 +1289,20 @@ function RenderPanel(props: Props) {
     }
     const targetProject = props.project
     const targetProjectId = targetProject.id
+    const seq = ++actionSeqRef.current
     try {
       await flushOrSaveProject(targetProject, t('Please save the project before saving or inserting samples.'))
     } catch (sampleError: any) {
-      if (mountedRef.current) setSampleMessage(sampleError?.message || String(sampleError))
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+        setSampleMessage(sampleError?.message || String(sampleError))
+      }
       return
     }
+    if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
     props.beginTransaction?.()
     try {
       const result = await api.insertSample(targetProjectId, sample.id, { target_track_id: activeSampleTarget.id, start_ticks: Math.max(0, Math.round(props.playheadTicks)) })
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
       // The server may publish this mutation over SSE before the POST continuation
       // resumes. Adopt the exact server project transiently, then close the
       // transaction so the undo snapshot is the pre-insertion project rather than
@@ -1281,11 +1312,13 @@ function RenderPanel(props: Props) {
         for (const key of Object.keys(project)) delete (project as any)[key]
         Object.assign(project, result.project)
       }, true)
-      if (mountedRef.current) setSampleMessage(t('Inserted “{name}” at the playhead', { name: sample.name }))
+      setSampleMessage(t('Inserted “{name}” at the playhead', { name: sample.name }))
     } catch (sampleError: any) {
-      if (mountedRef.current) setSampleMessage(sampleError?.message || String(sampleError))
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+        setSampleMessage(sampleError?.message || String(sampleError))
+      }
     } finally {
-      props.endTransaction?.()
+      if (activeProjectIdRef.current === targetProjectId) props.endTransaction?.()
     }
   }
 
@@ -1589,21 +1622,25 @@ function RenderPanel(props: Props) {
     const targetProject = props.project
     const targetProjectId = targetProject.id
     const targetTrackId = props.track.id
+    const seq = ++actionSeqRef.current
+    const isCurrent = () => mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq
     setBusy('corrected-vocal-midi')
     setLyricsError('')
     setLyricsNotice('')
     try {
       await flushOrSaveProject(targetProject, t('Please save the project before converting.'))
     } catch (error: any) {
-      if (mountedRef.current) {
+      if (isCurrent()) {
         setLyricsError(error?.message || String(error))
         setBusy(null)
       }
       return
     }
+    if (!isCurrent()) return
     props.beginTransaction?.()
     try {
       const result = await api.clipVocalToMidi(targetProjectId, targetTrackId, clipId)
+      if (!isCurrent()) return
       props.updateProject(project => {
         if (project.id !== targetProjectId) return
         project.metadata = result.project.metadata
@@ -1611,21 +1648,19 @@ function RenderPanel(props: Props) {
         if (index >= 0) project.tracks[index] = result.track
         else project.tracks.push(result.track)
       }, true)
-      if (mountedRef.current) {
-        const noteCount = Number(result.provenance.note_count || result.track.notes.length)
-        const assigned = Number(result.provenance.assigned_word_count || 0)
-        const source = String(result.provenance.lyric_source || '')
-        setLyricsNotice(source === 'corrected_clip_words'
-          ? (assigned === 1
-            ? t('Created {count} editable notes from corrected clip words; 1 word assigned and phonemes will regenerate from the corrected lyrics.', { count: noteCount })
-            : t('Created {count} editable notes from corrected clip words; {assigned} words assigned and phonemes will regenerate from the corrected lyrics.', { count: noteCount, assigned }))
-          : t('Created {count} editable notes; corrected words were unavailable, so fresh ASR was used.', { count: noteCount }))
-      }
+      const noteCount = Number(result.provenance.note_count || result.track.notes.length)
+      const assigned = Number(result.provenance.assigned_word_count || 0)
+      const source = String(result.provenance.lyric_source || '')
+      setLyricsNotice(source === 'corrected_clip_words'
+        ? (assigned === 1
+          ? t('Created {count} editable notes from corrected clip words; 1 word assigned and phonemes will regenerate from the corrected lyrics.', { count: noteCount })
+          : t('Created {count} editable notes from corrected clip words; {assigned} words assigned and phonemes will regenerate from the corrected lyrics.', { count: noteCount, assigned }))
+        : t('Created {count} editable notes; corrected words were unavailable, so fresh ASR was used.', { count: noteCount }))
     } catch (error: any) {
-      if (mountedRef.current) setLyricsError(error?.message || String(error))
+      if (isCurrent()) setLyricsError(error?.message || String(error))
     } finally {
-      props.endTransaction?.()
-      if (mountedRef.current) setBusy(null)
+      if (activeProjectIdRef.current === targetProjectId) props.endTransaction?.()
+      if (isCurrent()) setBusy(null)
     }
   }
 

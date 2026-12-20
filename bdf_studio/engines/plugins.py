@@ -411,7 +411,7 @@ def _parameter_metadata(plugin: Any) -> tuple[list[dict[str, Any]], list[str]]:
                 default_value = bool(current_value) if boolean else _scalar(current_value)
             except Exception:
                 default_value = None
-            raw_default = getattr(parameter, "default_raw_value", None)
+            raw_default = _scalar(getattr(parameter, "default_raw_value", None))
             metadata.append({
                 "name": str(python_name),
                 "label": str(getattr(parameter, "name", "") or python_name)[:128],
