@@ -34,7 +34,7 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-import { api, importAudioClip, whenAuthSessionReady } from '../api'
+import { api, authedFetch, importAudioClip, whenAuthSessionReady } from '../api'
 import {
   desktopSessionToken,
   isDesktopWebView,
@@ -1003,13 +1003,20 @@ export default function TransportBar(props: Props) {
     }
   }
 
-  function downloadBrowserTemplatePackage(item: any) {
+  async function downloadBrowserTemplatePackage(item: any) {
+    const response = await authedFetch(api.templatePackageExportUrl(item.id))
+    if (!response.ok) {
+      throw new Error(await response.text() || `HTTP ${response.status}`)
+    }
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
-    anchor.href = api.templatePackageExportUrl(item.id)
+    anchor.href = url
     anchor.download = `${item.name || 'template'}.openace-template.zip`
     document.body.appendChild(anchor)
     anchor.click()
     anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     setTemplateMessage(t('Template package download started'))
   }
 
@@ -1037,7 +1044,7 @@ export default function TransportBar(props: Props) {
           return
         }
       }
-      downloadBrowserTemplatePackage(item)
+      await downloadBrowserTemplatePackage(item)
     } catch (error: any) {
       setTemplateMessage(error?.message || String(error))
     } finally {
