@@ -18,6 +18,7 @@ import soundfile as sf
 
 from bdf_studio.core.audio import read_audio, resample_audio
 from bdf_studio.core.platform_utils import (
+    atomic_replace,
     env_get,
     strip_windows_verbatim_prefix,
     utf8_subprocess_env,
@@ -279,6 +280,19 @@ def _target_duration_seconds(config: dict[str, Any]) -> float | None:
     return None
 
 
+def _atomic_write_wav(path: Path, data: np.ndarray, sample_rate: int, *, subtype: str = "PCM_24") -> None:
+    tmp_path = path.with_name(f".{path.stem}.{uuid.uuid4().hex}.tmp{path.suffix or '.wav'}")
+    try:
+        sf.write(str(tmp_path), data, sample_rate, subtype=subtype)
+        atomic_replace(tmp_path, path)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def fit_audio_duration(path: Path, target_seconds: float | None) -> None:
     """Trim or zero-pad generated audio to the requested production duration."""
     if target_seconds is None:
@@ -297,7 +311,7 @@ def fit_audio_duration(path: Path, target_seconds: float | None) -> None:
             audio[-fade_frames:] *= np.linspace(1.0, 0.0, fade_frames, dtype=audio.dtype)[:, None]
     else:
         audio = np.pad(audio, ((0, target_frames - audio.shape[0]), (0, 0)), mode="constant")
-    sf.write(str(path), audio, sample_rate, subtype="PCM_24")
+    _atomic_write_wav(path, audio, sample_rate, subtype="PCM_24")
 
 
 REPAINT_BOUNDARY_CROSSFADE_SECONDS = 0.08
@@ -394,7 +408,7 @@ def composite_repaint_output(
     if repainted_region.size and float(np.max(np.abs(repainted_region))) > 0.999:
         result[start_frame:end_frame] = np.clip(repainted_region, -0.999, 0.999)
     subtype = sf.info(str(output_path)).subtype
-    sf.write(str(output_path), result, generated_sr, subtype=subtype or "PCM_24")
+    _atomic_write_wav(output_path, result, generated_sr, subtype=subtype or "PCM_24")
     return output_path
 
 
@@ -611,6 +625,9 @@ class ACEStepEngine:
                 "shift": default_shift_for_task(task_type),
             }
             merged.update(config)
+            for path_key in ("project_root", "checkpoint_dir", "save_dir"):
+                if merged.get(path_key):
+                    merged[path_key] = strip_windows_verbatim_prefix(merged[path_key])
             explicit_offload = ("offload_to_cpu" in config) or ("offload_dit_to_cpu" in config)
             explicit_raw_offload: str | None = None
             if explicit_offload:
@@ -627,7 +644,7 @@ class ACEStepEngine:
             )
             for audio_key in ("src_audio", "reference_audio"):
                 if merged.get(audio_key):
-                    merged[audio_key] = str(Path(str(merged[audio_key])).expanduser().resolve())
+                    merged[audio_key] = strip_windows_verbatim_prefix(Path(str(merged[audio_key])).expanduser().resolve())
             config_path = tmpdir / "generation.json"
             config_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
 

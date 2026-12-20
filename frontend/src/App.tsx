@@ -1585,7 +1585,7 @@ export default function App() {
   const playbackSnapshotRef = useRef('')
   const playbackRebuildTimer = useRef<number | null>(null)
   const loopRestarting = useRef(false)
-  const pendingLoopRestart = useRef<{ startTicks: number; endTicks: number; boundaryClock: number; scheduling: boolean } | null>(null)
+  const pendingLoopRestart = useRef<{ startTicks: number; endTicks: number; boundaryClock: number; scheduling: boolean; failed?: boolean } | null>(null)
   const pendingLoopTokenRef = useRef(0)
   const loopRangeRef = useRef<{ start: number; end: number } | null>(null)
   const loopEnabledRef = useRef(false)
@@ -4543,14 +4543,16 @@ export default function App() {
     const masterInput = ctx.createGain()
     masterInput.gain.value = projectMasterVolume(targetProject)
     const masterPreFader = ctx.createGain()
-    effectChainTail(ctx, masterPreFader, targetProject.master_effects, undefined, meterOwner).connect(masterInput)
+    const masterEffectNodes: AudioNode[] = []
+    const nextRoutingDelayNodes: DelayNode[] = []
+    const nextSources: (AudioBufferSourceNode | OscillatorNode)[] = []
+    const nextTransitionGains: GainNode[] = []
     const masterAnalyser = ctx.createAnalyser()
     masterAnalyser.fftSize = 512
-    masterInput.connect(masterAnalyser)
-    masterAnalyser.connect(ctx.destination)
     let nextLoudnessFeed: GainNode | undefined
     const cleanupUncommittedMaster = () => {
       unregisterCompressorMeters(meterOwner)
+      masterEffectNodes.forEach(node => { try { node.disconnect() } catch {} })
       try { masterPreFader.disconnect() } catch {}
       try { masterInput.disconnect() } catch {}
       try { masterAnalyser.disconnect() } catch {}
@@ -4558,6 +4560,21 @@ export default function App() {
         try { nextLoudnessFeed.disconnect(playback.current.loudnessNode) } catch {}
       }
     }
+    const cleanupUncommittedGraph = () => {
+      nextSources.forEach(source => {
+        try { source.stop() } catch {}
+        try { source.disconnect() } catch {}
+      })
+      nextTransitionGains.forEach(node => { try { node.disconnect() } catch {} })
+      nextRoutingDelayNodes.forEach(node => { try { node.disconnect() } catch {} })
+      Object.values(nextAnalysers).forEach(node => { try { node.disconnect() } catch {} })
+      cleanupUncommittedMaster()
+    }
+    let graphCommitted = false
+    try {
+    effectChainTail(ctx, masterPreFader, targetProject.master_effects, masterEffectNodes, meterOwner).connect(masterInput)
+    masterInput.connect(masterAnalyser)
+    masterAnalyser.connect(ctx.destination)
     try {
       if (ctx.audioWorklet) {
         await ctx.audioWorklet.addModule('/loudness-worklet.js')
@@ -4622,7 +4639,6 @@ export default function App() {
       ? ticksToSeconds(targetProject, playback.current.startTicks) + (baseClock - playback.current.startContextTime)
       : ticksToSeconds(targetProject, startTicks)
     const busGraphs = new Map<string, { input: GainNode; output: AnalyserNode }>()
-    const nextRoutingDelayNodes: DelayNode[] = []
     let maxRoutingDelaySeconds = 0
     const connectOutputToTarget = (outputNode: AudioNode, sourceId: string, target: string, kind: 'direct' | 'send', sendId?: string, sendLevel = 1) => {
       const targetNode = target === MASTER_OUTPUT_TARGET ? masterPreFader : busGraphs.get(target)?.input
@@ -4703,8 +4719,6 @@ export default function App() {
       trackInputs.set(track.id, input)
       return input
     }
-    const nextSources: (AudioBufferSourceNode | OscillatorNode)[] = []
-    const nextTransitionGains: GainNode[] = []
     const pendingSourceStarts: { source: AudioBufferSourceNode; when: number; offset: number; duration: number }[] = []
     for (const item of tracksAndBuffers) {
       if (!item || !ctx) continue
@@ -5072,6 +5086,7 @@ export default function App() {
       stopActiveSourcesAt(baseClock)
       capMetronomeSessionsAt(baseClock)
       playback.current.pendingGraph = graph
+      graphCommitted = true
       scheduleMetronome(targetProject, startTicks, baseClock, undefined, false)
     } else {
       const oldMeterOwner = playback.current.meterOwner
@@ -5089,6 +5104,7 @@ export default function App() {
       playback.current.loudnessFeed = nextLoudnessFeed
       playback.current.timingProject = targetProject
       playback.current.meterOwner = meterOwner
+      graphCommitted = true
       if (oldMeterOwner && oldMeterOwner !== meterOwner) window.setTimeout(() => unregisterCompressorMeters(oldMeterOwner), 160)
       startGuidePump?.()
       scheduleMetronome(targetProject)
@@ -5098,6 +5114,11 @@ export default function App() {
     // or after the sources are visible in playback.current and can really be stopped.
     for (const pending of pendingSourceStarts) pending.source.start(pending.when, pending.offset, pending.duration)
     return true
+    } catch (err) {
+      if (graphCommitted) stopPlaybackAudioRef.current()
+      else cleanupUncommittedGraph()
+      throw err
+    }
   }, [scheduleMetronome, stopActiveSourcesAt, capMetronomeSessionsAt])
 
   const seekTransport = useCallback((ticks: number) => {
@@ -5179,7 +5200,7 @@ export default function App() {
         }
         const timeUntilBoundary = ctx && boundaryClock !== null ? boundaryClock - ctx.currentTime : Number.POSITIVE_INFINITY
         if (
-          pendingLoopRestart.current
+          (pendingLoopRestart.current && !pendingLoopRestart.current.failed)
           || loopRestarting.current
           || (playback.current.pendingSeekTicks !== null && playback.current.pendingSeekTicks !== undefined)
           || playback.current.starting
@@ -5469,12 +5490,18 @@ export default function App() {
           const timeUntilBoundary = boundaryClock - ctx.currentTime
           if (timeUntilBoundary > 0.025 && timeUntilBoundary < 0.45) {
             const loopToken = pendingLoopTokenRef.current
-            const pendingRestart = { startTicks: activeLoop.start, endTicks: activeLoop.end, boundaryClock, scheduling: true }
+            const pendingRestart: { startTicks: number; endTicks: number; boundaryClock: number; scheduling: boolean; failed?: boolean } = { startTicks: activeLoop.start, endTicks: activeLoop.end, boundaryClock, scheduling: true }
             pendingLoopRestart.current = pendingRestart
             void schedulePlayback(current, activeLoop.start, false, 0, boundaryClock, loopToken).then(success => {
-              if (!success && pendingLoopRestart.current === pendingRestart) pendingLoopRestart.current = null
+              if (!success && pendingLoopRestart.current === pendingRestart) {
+                pendingRestart.scheduling = false
+                pendingRestart.failed = true
+              }
             }).catch(() => {
-              if (pendingLoopRestart.current === pendingRestart) pendingLoopRestart.current = null
+              if (pendingLoopRestart.current === pendingRestart) {
+                pendingRestart.scheduling = false
+                pendingRestart.failed = true
+              }
             })
           }
         }

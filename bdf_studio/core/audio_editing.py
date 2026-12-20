@@ -565,7 +565,10 @@ def slide_clip_warp(project: Project, clip: AudioClip, slide_seconds: float, upl
     active = _active_warp_chain(_validate_warp_markers(clip.warp_markers, input_seconds), input_seconds)
     if len(active) != 2:
         raise ValueError("single-marker slide is only available before additional warp constraints are added")
-    slide = max(-input_seconds * 0.95, min(input_seconds * 0.95, float(slide_seconds)))
+    slide_raw = float(slide_seconds)
+    if not math.isfinite(slide_raw):
+        raise ValueError("slide_seconds must be finite")
+    slide = max(-input_seconds * 0.95, min(input_seconds * 0.95, slide_raw))
     rollback = _snapshot_warp_clip_state(clip)
     try:
         clip.warp_slide_seconds = round(slide, 6)
@@ -1411,72 +1414,75 @@ def retarget_warp_markers_for_tempo_change(old_project: Project, new_project: Pr
     was already changed before this metadata existed cannot be recovered retroactively.
     """
     outputs: list[Path] = []
-    for new_track in new_project.tracks:
-        old_track = next((item for item in old_project.tracks if item.id == new_track.id), None)
-        if old_track is None:
-            continue
-        for clip in new_track.clips:
-            if not clip.warp_active or not clip.warp_markers:
+    pre_existing_paths = {Path(c.path) for t in new_project.tracks for c in t.clips if c.path}
+    mutated_clips: list[tuple[AudioClip, dict[str, Any]]] = []
+    try:
+        for new_track in new_project.tracks:
+            old_track = next((item for item in old_project.tracks if item.id == new_track.id), None)
+            if old_track is None:
                 continue
-            old_clip = next((item for item in old_track.clips if item.id == clip.id), None)
-            if old_clip is None or not old_clip.warp_markers:
-                continue
-            # This hook exists only for timing-geometry changes. Whole-project
-            # saves also carry deliberate user edits such as undoing a marker drag;
-            # those edits must round-trip verbatim instead of being overwritten
-            # from the server's pre-save marker positions.
-            if project_tempo_signature(old_project) == project_tempo_signature(new_project) and warp_graph_origin_ticks(old_clip) == warp_graph_origin_ticks(clip):
-                continue
-            old_markers = {item.id: item for item in old_clip.warp_markers}
-            reference_slide = float(old_clip.warp_slide_seconds or 0.0)
-            slide_ticks = old_clip.warp_slide_ticks
-            if slide_ticks is None and abs(reference_slide) > 1e-9:
-                slide_ticks = warp_target_ticks(old_project, old_clip, reference_slide)
-            if slide_ticks is None or abs(float(slide_ticks)) <= 1e-9:
-                new_slide_seconds = 0.0
-                new_slide_ticks = None
-            else:
-                new_slide_seconds = round(warp_target_seconds(new_project, clip, float(slide_ticks)), 6)
-                new_slide_ticks = round(float(slide_ticks), 6)
-            slide_timing_changed = abs(new_slide_seconds - reference_slide) > 0.0005
-            slide_metadata_refresh = old_clip.warp_slide_ticks != new_slide_ticks
+            for clip in new_track.clips:
+                if not clip.warp_active or not clip.warp_markers:
+                    continue
+                old_clip = next((item for item in old_track.clips if item.id == clip.id), None)
+                if old_clip is None or not old_clip.warp_markers:
+                    continue
+                # This hook exists only for timing-geometry changes. Whole-project
+                # saves also carry deliberate user edits such as undoing a marker drag;
+                # those edits must round-trip verbatim instead of being overwritten
+                # from the server's pre-save marker positions.
+                if project_tempo_signature(old_project) == project_tempo_signature(new_project) and warp_graph_origin_ticks(old_clip) == warp_graph_origin_ticks(clip):
+                    continue
+                old_markers = {item.id: item for item in old_clip.warp_markers}
+                reference_slide = float(old_clip.warp_slide_seconds or 0.0)
+                slide_ticks = old_clip.warp_slide_ticks
+                if slide_ticks is None and abs(reference_slide) > 1e-9:
+                    slide_ticks = warp_target_ticks(old_project, old_clip, reference_slide)
+                if slide_ticks is None or abs(float(slide_ticks)) <= 1e-9:
+                    new_slide_seconds = 0.0
+                    new_slide_ticks = None
+                else:
+                    new_slide_seconds = round(warp_target_seconds(new_project, clip, float(slide_ticks)), 6)
+                    new_slide_ticks = round(float(slide_ticks), 6)
+                slide_timing_changed = abs(new_slide_seconds - reference_slide) > 0.0005
+                slide_metadata_refresh = old_clip.warp_slide_ticks != new_slide_ticks
 
-            input_seconds = _warp_input_seconds(new_project, clip)
-            end_was_implicit = _warp_end_is_implicit(old_clip.warp_markers, input_seconds)
-            rebased: list[WarpMarker] = []
-            timing_changed = slide_timing_changed
-            metadata_refresh = slide_metadata_refresh
-            for marker in clip.warp_markers:
-                reference = old_markers.get(marker.id, marker)
-                # Durable ticks in the incoming project are user-authored musical
-                # intent. Fall back to the pre-edit marker only for legacy data
-                # that does not yet carry target_ticks.
-                ticks = marker.target_ticks if marker.target_ticks is not None else reference.target_ticks
-                if ticks is None:
-                    ticks = warp_target_ticks(old_project, old_clip, reference.target_seconds)
-                target_seconds = warp_target_seconds(new_project, clip, ticks)
-                timing_changed = timing_changed or abs(target_seconds - reference.target_seconds) > 0.0005
-                metadata_refresh = metadata_refresh or reference.target_ticks is None or marker.target_ticks is None or abs(float(ticks) - float(marker.target_ticks)) > 0.01
-                rebased.append(marker.model_copy(update={
-                    "target_seconds": round(target_seconds, 6),
-                    "target_ticks": round(float(ticks), 6),
-                }))
+                input_seconds = _warp_input_seconds(new_project, clip)
+                end_was_implicit = _warp_end_is_implicit(old_clip.warp_markers, input_seconds)
+                rebased: list[WarpMarker] = []
+                timing_changed = slide_timing_changed
+                metadata_refresh = slide_metadata_refresh
+                for marker in clip.warp_markers:
+                    reference = old_markers.get(marker.id, marker)
+                    # Durable ticks in the incoming project are user-authored musical
+                    # intent. Fall back to the pre-edit marker only for legacy data
+                    # that does not yet carry target_ticks.
+                    ticks = marker.target_ticks if marker.target_ticks is not None else reference.target_ticks
+                    if ticks is None:
+                        ticks = warp_target_ticks(old_project, old_clip, reference.target_seconds)
+                    target_seconds = warp_target_seconds(new_project, clip, ticks)
+                    timing_changed = timing_changed or abs(target_seconds - reference.target_seconds) > 0.0005
+                    metadata_refresh = metadata_refresh or reference.target_ticks is None or marker.target_ticks is None or abs(float(ticks) - float(marker.target_ticks)) > 0.01
+                    rebased.append(marker.model_copy(update={
+                        "target_seconds": round(target_seconds, 6),
+                        "target_ticks": round(float(ticks), 6),
+                    }))
 
-            if end_was_implicit:
-                end_index = next((index for index in range(len(rebased) - 1, -1, -1) if abs(float(rebased[index].source_seconds) - input_seconds) <= 0.0005), None)
-                if end_index is not None:
-                    natural_end = _natural_warp_end_target(rebased, input_seconds)
-                    timing_changed = timing_changed or abs(natural_end - float(rebased[end_index].target_seconds)) > 0.0005
-                    rebased[end_index] = rebased[end_index].model_copy(update={"target_seconds": natural_end})
+                if end_was_implicit:
+                    end_index = next((index for index in range(len(rebased) - 1, -1, -1) if abs(float(rebased[index].source_seconds) - input_seconds) <= 0.0005), None)
+                    if end_index is not None:
+                        natural_end = _natural_warp_end_target(rebased, input_seconds)
+                        timing_changed = timing_changed or abs(natural_end - float(rebased[end_index].target_seconds)) > 0.0005
+                        rebased[end_index] = rebased[end_index].model_copy(update={"target_seconds": natural_end})
 
-            snapshot = _snapshot_warp_clip_state(clip)
-            clip.warp_slide_seconds = new_slide_seconds
-            clip.warp_slide_ticks = new_slide_ticks
-            if not timing_changed:
-                if metadata_refresh:
-                    clip.warp_markers = rebased
-                continue
-            try:
+                snapshot = _snapshot_warp_clip_state(clip)
+                mutated_clips.append((clip, snapshot))
+                clip.warp_slide_seconds = new_slide_seconds
+                clip.warp_slide_ticks = new_slide_ticks
+                if not timing_changed:
+                    if metadata_refresh:
+                        clip.warp_markers = rebased
+                    continue
                 _, output = update_clip_warp_markers(
                     new_project,
                     clip,
@@ -1485,8 +1491,15 @@ def retarget_warp_markers_for_tempo_change(old_project: Project, new_project: Pr
                     previous_markers=old_clip.warp_markers,
                     materialize_slide_pin=False,
                 )
-            except Exception:
-                _restore_warp_clip_state(clip, snapshot)
-                raise
-            outputs.append(output)
+                outputs.append(output)
+    except Exception:
+        for prev_clip, prev_snapshot in reversed(mutated_clips):
+            _restore_warp_clip_state(prev_clip, prev_snapshot)
+        for out_path in outputs:
+            if out_path is not None and out_path not in pre_existing_paths:
+                try:
+                    out_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        raise
     return outputs

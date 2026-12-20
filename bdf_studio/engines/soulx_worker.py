@@ -865,35 +865,41 @@ class SoulXWorkerManager:
                     raise SoulXWorkerProtocolError(f"failed writing request to SoulX worker: {exc}") from exc
 
                 reader = threading.Thread(target=_read_reply, daemon=True)
-                reader.start()
+                try:
+                    reader.start()
 
-                deadline = time.monotonic() + timeout_val
-                raw_reply: str | None = None
-                while True:
-                    if cancellation is not None and cancellation.cancelled:
-                        self._kill_for_cancellation(proc)
-                        raise JobCancelled("SoulX worker render cancelled")
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        self._kill_for_cancellation(proc)
-                        raise SoulXWorkerProtocolError(f"SoulX worker timed out after {timeout_val:.0f}s")
-                    try:
-                        reply_line, read_exc = result_queue.get(timeout=min(0.05, remaining))
-                        if read_exc is not None:
-                            self._unload_locked()
-                            raise SoulXWorkerProtocolError(f"SoulX worker read failed: {read_exc}") from read_exc
-                        raw_reply = reply_line
-                        break
-                    except queue.Empty:
-                        if proc.poll() is not None and result_queue.empty():
-                            # Wait briefly for EOF from reader
-                            try:
-                                reply_line, _ = result_queue.get(timeout=0.1)
-                                raw_reply = reply_line
-                                break
-                            except queue.Empty:
-                                raw_reply = ""
-                                break
+                    deadline = time.monotonic() + timeout_val
+                    raw_reply: str | None = None
+                    while True:
+                        if cancellation is not None and cancellation.cancelled:
+                            self._kill_for_cancellation(proc)
+                            raise JobCancelled("SoulX worker render cancelled")
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            self._kill_for_cancellation(proc)
+                            raise SoulXWorkerProtocolError(f"SoulX worker timed out after {timeout_val:.0f}s")
+                        try:
+                            reply_line, read_exc = result_queue.get(timeout=min(0.05, remaining))
+                            if read_exc is not None:
+                                self._unload_locked()
+                                raise SoulXWorkerProtocolError(f"SoulX worker read failed: {read_exc}") from read_exc
+                            raw_reply = reply_line
+                            break
+                        except queue.Empty:
+                            if proc.poll() is not None and result_queue.empty():
+                                # Wait briefly for EOF from reader
+                                try:
+                                    reply_line, _ = result_queue.get(timeout=0.1)
+                                    raw_reply = reply_line
+                                    break
+                                except queue.Empty:
+                                    raw_reply = ""
+                                    break
+                except (JobCancelled, SoulXWorkerProtocolError):
+                    raise
+                except BaseException:
+                    self._kill_for_cancellation(proc)
+                    raise
 
                 if not raw_reply or not raw_reply.strip():
                     stderr_tail = self._drain_stderr_tail(proc)

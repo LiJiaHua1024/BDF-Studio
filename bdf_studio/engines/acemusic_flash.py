@@ -756,7 +756,16 @@ def fit_wav_to_duration(wav_path: Path, target_seconds: float) -> Path:
     elif len(data) < target_frames:
         pad = np.zeros((target_frames - len(data), data.shape[1]), dtype=np.float32)
         data = np.concatenate([data, pad], axis=0)
-    sf.write(str(wav_path), data, int(sr), subtype="PCM_24")
+    tmp_path = wav_path.with_name(f".{wav_path.stem}.{uuid.uuid4().hex}.tmp{wav_path.suffix or '.wav'}")
+    try:
+        sf.write(str(tmp_path), data, int(sr), subtype="PCM_24")
+        atomic_replace(tmp_path, wav_path)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return wav_path
 
 

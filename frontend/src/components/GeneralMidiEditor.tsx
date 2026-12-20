@@ -467,6 +467,7 @@ export default function GeneralMidiEditor(props: Props) {
     setNoteMarquee(null)
     controlMarqueeRef.current = null
     noteMarqueeRef.current = null
+    rightPressRef.current = null
     if (controlDragRef.current || dragRef.current) {
       controlDragRef.current = null
       dragRef.current = null
@@ -475,6 +476,7 @@ export default function GeneralMidiEditor(props: Props) {
   }, [clip?.id])
 
   useEffect(() => {
+    rightPressRef.current = null
     setClipboardError('')
     setContextMenu(null)
     setActionsMenuOpen(false)
@@ -1454,7 +1456,9 @@ export default function GeneralMidiEditor(props: Props) {
   function onPointerDown(event: React.PointerEvent) {
     if (!clip) return
     suppressSelectDoubleClickRef.current = false
-    if (event.button === 2) rightPressRef.current = { x: event.clientX, y: event.clientY }
+    if (event.button === 2 && !dragRef.current && !controlDragRef.current && !controlMarqueeRef.current && !noteMarqueeRef.current) {
+      rightPressRef.current = { x: event.clientX, y: event.clientY }
+    }
     const pos = point(event)
     const previousEmptyGridClick = emptyGridClickRef.current
     emptyGridClickRef.current = null

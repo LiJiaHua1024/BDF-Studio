@@ -1436,6 +1436,27 @@ class RenderRequest(StrictRequestModel):
             raise ValueError("sound_loop_crossfade_ms must be finite and non-negative")
         return crossfade
 
+    @field_validator(
+        "start_s",
+        "end_s",
+        "duration_seconds",
+        "cover_strength",
+        "repaint_strength",
+        "sound_pitch_shift",
+        "sound_loudness",
+        "speech_speed",
+        "speech_pitch",
+        "speech_loudness",
+    )
+    @classmethod
+    def valid_finite_request_floats(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        num = float(value)
+        if not math.isfinite(num):
+            raise ValueError("render request numeric fields must be finite")
+        return num
+
 
 class AddLayerCandidatesRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
