@@ -223,7 +223,7 @@ test('v0.5 Stage 1 Flash expansion UI and zhCN translations are wired', () => {
   assert.match(app, /onFlashScore=\{startFirstRunFlash\}/)
   assert.match(zhInspector, /From ABC prefix/)
   assert.match(zhInspector, /Extract Vocal → MIDI Track/)
-  assert.match(zhShell, /Flash Score/)
+  assert.match(zhInspector, /Flash Score/)
   assert.match(zhShell, /Video composer backend/)
 })
 

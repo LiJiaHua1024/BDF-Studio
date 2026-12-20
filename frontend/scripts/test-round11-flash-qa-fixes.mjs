@@ -52,7 +52,7 @@ test('Shared DraftNumberInput handles trim, repaint, karaoke style, VideoLane fa
 
 test('VideoLane updates live playhead overlay and redraws on any cross-lane scroll, and TrackList uses marginTop on .tracks-lane-clip (W11-08, W11-09)', () => {
   const vl = readFileSync(join(frontendDir, 'src/components/VideoLane.tsx'), 'utf-8')
-  assert.match(vl, /subscribeTimelineScroll\(\(nextScroll\) => \{\s*scrollTicksRef\.current = nextScroll\s*drawRef\.current\(\)/)
+  assert.match(vl, /subscribeTimelineScroll\(\(nextScroll, sourceId\) => \{\s*if \(sourceId === 'piano-roll'\) return\s*scrollTicksRef\.current = nextScroll\s*drawRef\.current\(\)/)
   assert.match(vl, /className="global-lane-playhead"/)
 
   const tl = readFileSync(join(frontendDir, 'src/components/TrackList.tsx'), 'utf-8')

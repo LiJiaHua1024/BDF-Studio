@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -958,18 +959,21 @@ class RenderService:
             raise ValueError("rebuilt independent vocal mix cache is unreadable")
         job.source_audio = str(rebuilt)
 
+    async def _recover_and_run_music_generation(self, job: RenderJob) -> RenderJob:
+        await asyncio.to_thread(self._restore_independent_mix_source, job)
+        return await self.run_music_generation(
+            job.id,
+            job.source_audio,
+            job.caption,
+            job.start_s if job.start_s is not None else 0.0,
+            job.end_s if job.end_s is not None else -1.0,
+        )
+
     def recovery_coro(self, job: RenderJob):
         if job.mode == RenderMode.SVS_SCORE:
             return self.run_vocal_render(job.id)
         if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER, RenderMode.ADD_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER, RenderMode.MUSIC_ENHANCE, RenderMode.SOUND_GENERATE, RenderMode.SPEECH_GENERATE}:
-            self._restore_independent_mix_source(job)
-            return self.run_music_generation(
-                job.id,
-                job.source_audio,
-                job.caption,
-                job.start_s if job.start_s is not None else 0.0,
-                job.end_s if job.end_s is not None else -1.0,
-            )
+            return self._recover_and_run_music_generation(job)
         if job.mode == RenderMode.SVC:
             return self.run_svc(job.id, job.source_audio or "", job.reference_voice or "")
         if job.mode == RenderMode.SEPARATE:
@@ -1193,12 +1197,10 @@ class RenderService:
                     job = self.jobs.get(job_id)
                     if job is not None:
                         with self._state_lock:
-                            job.status = RenderJobStatus.FAILED
-                            job.error = str(exc)
-                            job.message = str(exc)
-                            job.finished_at = time.time()
-                            self._dirty_job_ids.add(job_id)
-                        self._publish_job(job)
+                            already_terminal = job.status in _TERMINAL_JOB_STATUSES
+                        if not already_terminal:
+                            self._record_job_exception(job, exc)
+                            self._publish_job(job)
             finally:
                 self._job_queue.task_done()
 
@@ -2923,9 +2925,13 @@ class RenderService:
                 temporary_render,
                 skip_dsp_channels=skip_channels,
             )
-        temporary_cache = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
-        await asyncio.to_thread(shutil.copyfile, temporary_render, temporary_cache)
-        await asyncio.to_thread(atomic_replace, temporary_cache, cache_path)
+        temporary_cache = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            await asyncio.to_thread(shutil.copyfile, temporary_render, temporary_cache)
+            await asyncio.to_thread(atomic_replace, temporary_cache, cache_path)
+        except Exception:
+            await asyncio.to_thread(temporary_cache.unlink, missing_ok=True)
+            raise
         breath_applied_count = int(breath_result.applied)
         metadata = {
             "applied_lanes": applied_lanes,

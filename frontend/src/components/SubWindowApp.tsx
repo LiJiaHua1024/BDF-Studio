@@ -1150,7 +1150,7 @@ export default function SubWindowApp(props: Props) {
                   <button
                     type="button"
                     className="job-cancel danger"
-                    onClick={() => void api.cancelJob(job.id).then(updated => setJobs(curr => [updated, ...curr.filter(j => j.id !== updated.id)])).catch(() => {})}
+                    onClick={() => void api.cancelJob(job.id).then(updated => setJobs(curr => [updated, ...curr.filter(j => j.id !== updated.id)])).catch((err: any) => setError(err?.message || String(err)))}
                   >
                     {job.status === 'queued' ? t('Cancel queued job') : t('Cancel running job')}
                   </button>

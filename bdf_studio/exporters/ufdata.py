@@ -54,10 +54,12 @@ def export_ufdata(project: Project, output_path: Path, include_lyrics: bool = Tr
         notes = []
         for note in track.active_vocal_notes():
             phonemes = _phoneme_text(note)
+            tick_on = _uf_ticks(project, note.start_ticks)
+            tick_off = max(tick_on + 1, _uf_ticks(project, note.end_ticks))
             notes.append({
                 "key": int(note.pitch),
-                "tickOn": _uf_ticks(project, note.start_ticks),
-                "tickOff": _uf_ticks(project, note.end_ticks),
+                "tickOn": tick_on,
+                "tickOff": tick_off,
                 "lyric": note.lyric if include_lyrics else "",
                 "phoneme": phonemes if include_phonemes and phonemes else None,
             })

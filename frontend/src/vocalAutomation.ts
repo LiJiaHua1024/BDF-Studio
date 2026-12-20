@@ -18,6 +18,15 @@ export function vocalAutomationTargetForLane(track: Track, clipId: string | unde
   return vocalAutomationTarget(track, clipId)
 }
 
+export function vocalClipAutomationBounds(track: Track, clipId: string | undefined, lane: keyof VocalAutomation): { start: number; end: number } | null {
+  if (lane === 'volume' || lane === 'pan' || !clipId) return null
+  const clip = (track.vocal_clips || []).find(item => item.id === clipId)
+  if (!clip) return null
+  const start = Number(clip.start_ticks)
+  const end = start + Number(clip.duration_ticks)
+  return { start, end }
+}
+
 export function vocalAutomationPointsForLane(track: Track, clipId: string | undefined, lane: keyof VocalAutomation): EnvelopePoint[] {
   if (lane === 'volume' || lane === 'pan') return ((track.automation as any)?.[lane] || []) as EnvelopePoint[]
   const clip = clipId ? (track.vocal_clips || []).find(item => item.id === clipId) : undefined
@@ -29,7 +38,7 @@ export function vocalAutomationPointsForLane(track: Track, clipId: string | unde
       if (pt.ticks >= cStart && pt.ticks <= cEnd) byTick.set(pt.ticks, pt)
     }
     for (const pt of ((clip.automation as any)?.[lane] || []) as EnvelopePoint[]) {
-      byTick.set(pt.ticks, pt)
+      if (pt.ticks >= cStart && pt.ticks <= cEnd) byTick.set(pt.ticks, pt)
     }
     return Array.from(byTick.values()).sort((a, b) => a.ticks - b.ticks)
   }
@@ -51,12 +60,16 @@ export function vocalAutomationPointsForLane(track: Track, clipId: string | unde
 }
 
 export function writeVocalAutomationLanePoints(track: Track, clipId: string | undefined, lane: keyof VocalAutomation, points: EnvelopePoint[]): void {
-  ;(vocalAutomationTargetForLane(track, clipId, lane) as any)[lane] = points
+  const bounds = vocalClipAutomationBounds(track, clipId, lane)
+  const boundedPoints = bounds
+    ? points.filter(pt => pt.ticks >= bounds.start && pt.ticks <= bounds.end)
+    : points
+  ;(vocalAutomationTargetForLane(track, clipId, lane) as any)[lane] = boundedPoints
   if (lane === 'volume' || lane === 'pan') return
   const clip = clipId ? (track.vocal_clips || []).find(item => item.id === clipId) : undefined
-  if (clip) {
-    const cStart = Number(clip.start_ticks)
-    const cEnd = cStart + Number(clip.duration_ticks)
+  if (clip && bounds) {
+    const cStart = bounds.start
+    const cEnd = bounds.end
     const trackLane = (track.automation as any)?.[lane] as EnvelopePoint[] | undefined
     if (Array.isArray(trackLane) && trackLane.length > 0) {
       ;(track.automation as any)[lane] = trackLane.filter(pt => pt.ticks < cStart || pt.ticks > cEnd)

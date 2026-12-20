@@ -5,7 +5,7 @@ import { gridStepTicks, snapTicksToStep } from '../types'
 import { barTicks as musicalBarTicks, isBeatStart, isMeasureStart, tickDurationSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
-import { vocalAutomationPointsForLane, writeVocalAutomationLanePoints } from '../vocalAutomation'
+import { vocalAutomationPointsForLane, vocalClipAutomationBounds, writeVocalAutomationLanePoints } from '../vocalAutomation'
 import { DawKnob, DawSelect, DawSlider } from './daw'
 import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
 import { hasActiveTextSelection } from '../clipboard'
@@ -406,12 +406,14 @@ function AutomationLane(props: Props) {
       const track = project.tracks.find(t => t.id === trackId)
       if (!track) return
       const points = clonePoints(pointsFor(track, lane))
+      const bounds = vocalClipAutomationBounds(track, props.clipId, lane)
+      const boundedTick = bounds ? Math.max(bounds.start, Math.min(bounds.end, Math.round(tick))) : Math.round(tick)
       if (erase) {
         const eraseToleranceTicks = Math.max(35, Math.ceil((10 / Math.max(1, props.timeline.pxPerBeat)) * ppq))
         let bestIndex = -1
         let bestDistance = Infinity
         for (let idx = 0; idx < points.length; idx++) {
-          const distance = Math.abs(points[idx].ticks - tick)
+          const distance = Math.abs(points[idx].ticks - boundedTick)
           if (distance <= eraseToleranceTicks && distance < bestDistance) {
             bestDistance = distance
             bestIndex = idx
@@ -419,7 +421,7 @@ function AutomationLane(props: Props) {
         }
         if (bestIndex >= 0) points.splice(bestIndex, 1)
       } else {
-        upsertPoint(points, { ticks: Math.round(tick), value, curve: 'linear' })
+        upsertPoint(points, { ticks: boundedTick, value, curve: 'linear' })
       }
       writeVocalAutomationLanePoints(track, props.clipId, lane, points)
     }, true)
@@ -435,16 +437,22 @@ function AutomationLane(props: Props) {
     props.updateProject(project => {
       const track = project.tracks.find(t => t.id === trackId)
       if (!track) return
+      const bounds = vocalClipAutomationBounds(track, props.clipId, lane)
+      const clampTick = (t: number) => (bounds ? Math.max(bounds.start, Math.min(bounds.end, t)) : t)
+      const csTick = clampTick(sTick)
+      const ceTick = clampTick(eTick)
+      const clo = Math.min(csTick, ceTick)
+      const chi = Math.max(csTick, ceTick)
       const existing = clonePoints(pointsFor(track, lane))
-      if (lo === hi) {
-        upsertPoint(existing, { ticks: lo, value: endValue, curve: 'linear' })
+      if (clo === chi) {
+        upsertPoint(existing, { ticks: clo, value: endValue, curve: 'linear' })
         writeVocalAutomationLanePoints(track, props.clipId, lane, existing)
         return
       }
-      const filtered = existing.filter(point => point.ticks < lo || point.ticks > hi)
+      const filtered = existing.filter(point => point.ticks < clo || point.ticks > chi)
       filtered.push(
-        { ticks: sTick, value: startValue, curve: 'linear' },
-        { ticks: eTick, value: endValue, curve: 'linear' },
+        { ticks: csTick, value: startValue, curve: 'linear' },
+        { ticks: ceTick, value: endValue, curve: 'linear' },
       )
       filtered.sort((a, b) => a.ticks - b.ticks)
       writeVocalAutomationLanePoints(track, props.clipId, lane, filtered)
@@ -938,11 +946,13 @@ function AutomationLane(props: Props) {
     }
     const pointDrag = automationPointDragRef.current
     if (pointDrag) {
-      const nextTicks = snapMusicalTicks(tickForX(pos.x))
+      const rawNextTicks = snapMusicalTicks(tickForX(pos.x))
       const nextValue = valueForY(pos.y, pos.height)
       props.updateProject(project => {
         const track = project.tracks.find(t => t.id === props.track?.id)
         if (!track) return
+        const bounds = vocalClipAutomationBounds(track, props.clipId, lane)
+        const nextTicks = bounds ? Math.max(bounds.start, Math.min(bounds.end, rawNextTicks)) : rawNextTicks
         const movedPoint: EnvelopePoint = {
           ...pointDrag.basePoint,
           ticks: nextTicks,
@@ -1148,19 +1158,23 @@ function AutomationLane(props: Props) {
       setAutomationClipboardError(problem || t('copy automation first'))
       return false
     }
-    const targetStart = snapMusicalTicks(props.playheadTicks)
-    const targetEnd = targetStart + clipboard.spanTicks
+    const rawTargetStart = snapMusicalTicks(props.playheadTicks)
+    const clipBounds = vocalClipAutomationBounds(props.track, props.clipId, lane)
+    const targetStart = clipBounds ? Math.max(clipBounds.start, Math.min(clipBounds.end, rawTargetStart)) : rawTargetStart
+    const targetEnd = clipBounds ? Math.min(clipBounds.end, targetStart + clipboard.spanTicks) : targetStart + clipboard.spanTicks
     const trackId = props.track.id
     props.updateProject(project => {
       const track = project.tracks.find(item => item.id === trackId)
       if (!track) return
       const kept = clonePoints(pointsFor(track, lane)).filter(point => point.ticks < targetStart || point.ticks > targetEnd)
-      const pasted = clipboard.points.map(point => {
-        const pastedPoint: any = { ticks: Math.round(targetStart + point.deltaTicks), value: point.value, curve: point.curve || 'linear' }
-        if (point.voiced !== undefined && point.voiced !== null) pastedPoint.voiced = point.voiced
-        if (point.absolute_pitch !== undefined && point.absolute_pitch !== null) pastedPoint.absolute_pitch = point.absolute_pitch
-        return pastedPoint
-      })
+      const pasted = clipboard.points
+        .map(point => {
+          const pastedPoint: any = { ticks: Math.round(targetStart + point.deltaTicks), value: point.value, curve: point.curve || 'linear' }
+          if (point.voiced !== undefined && point.voiced !== null) pastedPoint.voiced = point.voiced
+          if (point.absolute_pitch !== undefined && point.absolute_pitch !== null) pastedPoint.absolute_pitch = point.absolute_pitch
+          return pastedPoint
+        })
+        .filter(point => !clipBounds || (point.ticks >= clipBounds.start && point.ticks <= clipBounds.end))
       writeVocalAutomationLanePoints(track, props.clipId, lane, [...kept, ...pasted].sort((a, b) => a.ticks - b.ticks))
     }, false)
     setSelection({ start: targetStart, end: targetEnd })

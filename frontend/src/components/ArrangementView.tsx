@@ -24,6 +24,9 @@ import { edgeAxisScrollVelocity, edgeScrollDistancePx } from '../edgeAutoScroll'
 const LABEL_WIDTH = 64
 const RULER_HEIGHT = 24
 const ROW_HEIGHT = 62
+const CLIP_TOP_OFFSET = 3
+const CLIP_HEADER_HEIGHT = 19
+const CLIP_HEADER_BOTTOM = CLIP_TOP_OFFSET + CLIP_HEADER_HEIGHT
 
 function hexChannels(color: string): [number, number, number] {
   const normalized = color.trim().replace('#', '')
@@ -1343,9 +1346,9 @@ export default function ArrangementView(props: Props) {
           ctx.stroke()
         }
 
-        const clipTop = y + 3
-        const clipH = ROW_HEIGHT - 6
-        const headerH = 19
+        const clipTop = y + CLIP_TOP_OFFSET
+        const clipH = ROW_HEIGHT - CLIP_TOP_OFFSET * 2
+        const headerH = CLIP_HEADER_HEIGHT
         const bodyTop = clipTop + headerH
         const bodyH = clipH - headerH
 
@@ -2478,12 +2481,12 @@ export default function ArrangementView(props: Props) {
       }
       const midiClip = midiClipAt(track, pos.x)
       const midiRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === track.id) * ROW_HEIGHT
-      if (midiClip && !track.frozen && pos.y <= midiRowY + 16 && clipInSelectedRange(track.id, 'midi', midiClip.id, pos.x)) {
+      if (midiClip && !track.frozen && pos.y <= midiRowY + CLIP_HEADER_BOTTOM && clipInSelectedRange(track.id, 'midi', midiClip.id, pos.x)) {
         beginRangeMove(track, pos, midiClip.id, 'midi')
         canvasRef.current?.setPointerCapture(event.pointerId)
         return
       }
-      if (midiClip && event.button === 0 && pos.y > midiRowY + 16) {
+      if (midiClip && event.button === 0 && pos.y > midiRowY + CLIP_HEADER_BOTTOM) {
         const additive = event.ctrlKey || event.metaKey
         if (!additive) setSelectedClips([])
         setMarquee({ startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive })
@@ -2517,11 +2520,11 @@ export default function ArrangementView(props: Props) {
         canvasRef.current?.setPointerCapture(event.pointerId)
         return
       }
-      if (vocalClip && !track.frozen && selectionTouchesThisVocalTrack && pos.y <= vocalRowY + 16 && beginVocalRangeMove(track, pos)) {
+      if (vocalClip && !track.frozen && selectionTouchesThisVocalTrack && pos.y <= vocalRowY + CLIP_HEADER_BOTTOM && beginVocalRangeMove(track, pos)) {
         canvasRef.current?.setPointerCapture(event.pointerId)
         return
       }
-      if (vocalClip && event.button === 0 && pos.y > vocalRowY + 16) {
+      if (vocalClip && event.button === 0 && pos.y > vocalRowY + CLIP_HEADER_BOTTOM) {
         const additive = event.ctrlKey || event.metaKey
         if (!additive) setSelectedClips([])
         setMarquee({ startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive })
@@ -2611,14 +2614,14 @@ export default function ArrangementView(props: Props) {
     }
     const clip = clipAt(track, pos.x)
     const audioRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === track.id) * ROW_HEIGHT
-    if (clip && !event.ctrlKey && !event.metaKey && !event.shiftKey && pos.y <= audioRowY + 16 && clipInSelectedRange(track.id, 'audio', clip.id, pos.x)) {
+    if (clip && !event.ctrlKey && !event.metaKey && !event.shiftKey && pos.y <= audioRowY + CLIP_HEADER_BOTTOM && clipInSelectedRange(track.id, 'audio', clip.id, pos.x)) {
       if (!track.frozen) {
         beginRangeMove(track, pos, clip.id, 'audio')
         canvasRef.current?.setPointerCapture(event.pointerId)
         return
       }
     }
-    if (clip && event.button === 0 && pos.y > audioRowY + 16) {
+    if (clip && event.button === 0 && pos.y > audioRowY + CLIP_HEADER_BOTTOM) {
       const additive = event.ctrlKey || event.metaKey
       if (!additive) setSelectedClips([])
       setMarquee({ startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive })
@@ -2674,7 +2677,7 @@ export default function ArrangementView(props: Props) {
       ? draggableVocalRangeIds(rangeSelection)
       : []
     const selectionTouchesThisVocalTrack = Boolean(rangeSelection && ticksAtPointer >= rangeSelection.startTicks && ticksAtPointer < rangeSelection.endTicks && scoreExportTrackIds(rangeSelection).includes(track.id))
-    if (group && !track.frozen && selectionTouchesThisVocalTrack && pos.y <= vocalRowY + 16) {
+    if (group && !track.frozen && selectionTouchesThisVocalTrack && pos.y <= vocalRowY + CLIP_HEADER_BOTTOM) {
       if (selectedVocalTrackIds.includes(track.id) && beginVocalRangeMove(track, pos)) {
         canvasRef.current?.setPointerCapture(event.pointerId)
         return
@@ -2761,12 +2764,12 @@ export default function ArrangementView(props: Props) {
       let cursor = (edge || midiEdge || vocalEdgeHover) ? 'ew-resize' : 'default'
       if (!edge && !midiEdge && !vocalEdgeHover && (hoverClip || midiHover || vocalHover) && hoverTrack) {
         const hoverRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === hoverTrack.id) * ROW_HEIGHT
-        cursor = pos.y <= hoverRowY + 16 ? 'grab' : 'crosshair'
+        cursor = pos.y <= hoverRowY + CLIP_HEADER_BOTTOM ? 'grab' : 'crosshair'
       }
       if (!edge && !midiEdge && hoverTrack?.type === 'vocal' && rangeSelection) {
         const hoverRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === hoverTrack.id) * ROW_HEIGHT
         const hoverTicks = tickForX(pos.x)
-        if (draggableVocalRangeIds(rangeSelection).includes(hoverTrack.id) && hoverTicks >= rangeSelection.startTicks && hoverTicks < rangeSelection.endTicks && pos.y <= hoverRowY + 16) cursor = 'grab'
+        if (draggableVocalRangeIds(rangeSelection).includes(hoverTrack.id) && hoverTicks >= rangeSelection.startTicks && hoverTicks < rangeSelection.endTicks && pos.y <= hoverRowY + CLIP_HEADER_BOTTOM) cursor = 'grab'
       }
       if (!edge && pos.y >= arrangementScrollTop && pos.y < arrangementScrollTop + RULER_HEIGHT && props.loopRange) {
         const sx = xForTick(props.loopRange.start)

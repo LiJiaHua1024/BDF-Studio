@@ -623,9 +623,9 @@ function FxLibraryModal(props: {
         </div>
         <div className="fx-library-body">
           <nav className="fx-library-vendors" aria-label={t('FX vendors')}>
-            <button className={vendor === 'all' ? 'active' : ''} onClick={() => setVendor('all')}><span>{t('All')}</span><em>{effects.length + chains.length}</em></button>
+            <button className={vendor === 'all' && tab !== 'chains' ? 'active' : ''} onClick={() => { setVendor('all'); if (tab === 'chains') setTab('all') }}><span>{t('All')}</span><em>{effects.length + chains.length}</em></button>
             <button className={vendor === 'BDF Studio' ? 'active' : ''} onClick={() => setVendor('BDF Studio')}><span>BDF Studio</span><em>{effects.filter(effect => effect.vendor === 'BDF Studio').length + chains.filter(chain => chain.vendor === 'BDF Studio').length}</em></button>
-            <button className={vendor === 'chains' ? 'active' : ''} onClick={() => { setVendor('all'); setTab('chains') }}><span>{t('FX Chain')}</span><em>{chains.length}</em></button>
+            <button className={tab === 'chains' ? 'active' : ''} onClick={() => { setVendor('all'); setTab('chains') }}><span>{t('FX Chain')}</span><em>{chains.length}</em></button>
           </nav>
           <div className="fx-library-results">
             {props.error && <div className="fx-library-error">{props.error}</div>}
@@ -868,12 +868,14 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
   const saveChainDialogRef = useRef<HTMLElement | null>(null)
   useDismissibleLayer(Boolean(chipMenu), () => setChipMenu(null), chipMenuRef)
   useDismissibleLayer(Boolean(saveChainDraft), () => { if (!saveChainDraft?.saving) setSaveChainDraft(null) }, saveChainDialogRef)
+  const projectIdRef = useRef(props.project.id)
+  projectIdRef.current = props.project.id
   useEffect(() => {
     setSelectedFxIds([])
     setSelectionAnchorId(null)
     setChipMenu(null)
     setDropIndex(null)
-  }, [props.title])
+  }, [props.ownerKind, props.ownerId])
   useEffect(() => {
     if (!libraryOpen) return
     let cancelled = false
@@ -914,19 +916,23 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
   const insertExternalPlugin = async (plugin: PluginDescriptor) => {
     if (props.locked) throw new Error(t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: props.title }))
     if (!props.onProjectAdopted) throw new Error(t('Native plugin insertion is available in the main mixer window.'))
+    const targetProjectId = props.project.id
     const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
     if (props.onFlushSave) {
       if (!(await props.onFlushSave())) throw new Error(t('Save failed; please retry saving before inserting a native plugin.'))
     } else {
       await api.saveProject(props.project)
     }
-    await api.addExternalPluginEffect(props.project.id, {
+    if (projectIdRef.current !== targetProjectId) return
+    await api.addExternalPluginEffect(targetProjectId, {
       path: plugin.path,
       plugin_name: plugin.plugin_name || '',
       owner: props.ownerKind,
       owner_id: props.ownerId || '',
     })
-    const fresh = await api.getProject(props.project.id)
+    if (projectIdRef.current !== targetProjectId) return
+    const fresh = await api.getProject(targetProjectId)
+    if (projectIdRef.current !== targetProjectId) return
     props.onProjectAdopted(fresh, undoBase)
     blurLibraryFocus()
     setLibraryOpen(false)
@@ -1559,7 +1565,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
         const nextBypassed = target ? !target.bypassed : true
         const nextActive = target ? !target.active : true
         return (
-          <div ref={chipMenuRef} className="fx-chip-menu" style={{ left: chipMenu.x, top: chipMenu.y }} role="menu" onClick={event => event.stopPropagation()}>
+          <div ref={chipMenuRef} className="fx-chip-menu" style={{ left: Math.max(8, Math.min(chipMenu.x, Math.max(8, window.innerWidth - 176))), top: Math.max(8, Math.min(chipMenu.y, Math.max(8, window.innerHeight - 230))) }} role="menu" onClick={event => event.stopPropagation()}>
             <button disabled={!hasSelection} onClick={() => { copySelection(); setChipMenu(null) }}>{t('Copy')}</button>
             <button disabled={!effectChainClipboard.length} onClick={() => { pasteClipboard(); setChipMenu(null) }}>{t('Paste')}</button>
             <button disabled={!hasSelection} onClick={() => { deleteSelection(); setChipMenu(null) }}>{t('Delete')}</button>

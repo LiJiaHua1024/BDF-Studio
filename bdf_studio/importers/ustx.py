@@ -151,7 +151,7 @@ def _import_note(
         is_default_snap = abs(points[0].offset_ms - (-40.0)) <= 1e-3
         is_shifted_snap = (
             len(points) >= 2
-            and points[1].offset_ms < -40.0
+            and points[1].offset_ms <= -40.0
             and abs(points[0].offset_ms - (points[1].offset_ms - 1.0)) <= 1e-2
         )
         if (is_default_snap or is_shifted_snap) and abs(points[0].cents - expected_snap_cents) <= 1.0:

@@ -980,7 +980,7 @@ interface PlaybackState {
 }
 
 function tempoMapSignature(project: Project): string {
-  return JSON.stringify([project.ppq, project.bpm, (project.tempo_map || []).map(pt => [pt.ticks, pt.bpm, pt.curve || 'step'])])
+  return JSON.stringify([project.ppq, project.bpm, (project.tempo_map || []).map(pt => [pt.ticks, pt.bpm, pt.curve || 'step', pt.curve_mid_bpm ?? null])])
 }
 
 function emptyLoudnessReading(): LoudnessReading {
@@ -3124,6 +3124,7 @@ export default function App() {
     setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: '' } }))
     void (async () => {
       let stream: MediaStream | null = null
+      let source: MediaStreamAudioSourceNode | null = null
       try {
         const constraints: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
         const requestedChannel = audioInputChannelForTrack(trackId)
@@ -3152,14 +3153,16 @@ export default function App() {
           stream.getTracks().forEach(item => item.stop())
           return
         }
-        const source = ctx.createMediaStreamSource(stream)
+        source = ctx.createMediaStreamSource(stream)
         let chainInput: AudioNode = source
         const inputRoutingNodes: AudioNode[] = []
         if (requestedChannel) {
-          if (source.channelCount < requestedChannel) {
-            throw new Error(`Input channel ${requestedChannel} is unavailable; this device exposes ${source.channelCount || 'no'} channel${source.channelCount === 1 ? '' : 's'}`)
+          const settingsChannels = Number(stream.getAudioTracks()[0]?.getSettings?.().channelCount || 0)
+          const availableChannels = settingsChannels > 0 ? settingsChannels : source.channelCount
+          if (availableChannels < requestedChannel) {
+            throw new Error(tr('Input channel {channel} is unavailable; this device exposes {count} channels', { channel: requestedChannel, count: availableChannels || 0 }))
           }
-          const splitter = ctx.createChannelSplitter(source.channelCount)
+          const splitter = ctx.createChannelSplitter(Math.max(requestedChannel, availableChannels))
           const merger = ctx.createChannelMerger(1)
           source.connect(splitter)
           splitter.connect(merger, requestedChannel - 1, 0)
@@ -3185,6 +3188,7 @@ export default function App() {
         stream.getAudioTracks().forEach(item => item.addEventListener('ended', () => stopInputMonitor(trackId)))
         setInputMonitorStates(current => ({ ...current, [trackId]: { active: true, error: '' } }))
       } catch (error: any) {
+        try { source?.disconnect() } catch {}
         stream?.getTracks().forEach(item => item.stop())
         if (inputMonitorRequestsRef.current.get(trackId) === requestId) {
           setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: error?.message || String(error) } }))
@@ -5702,7 +5706,7 @@ export default function App() {
     updateProject(next => {
       const track = next.tracks.find(t => t.id === trackId)
       if (track) Object.assign(track, patch)
-    }, false, false, effectsUndoKey(patch.effects, `track-${trackId}-effects`))
+    }, false, false, effectsUndoKey(patch.effects, `track-${trackId}-effects`) ?? `track-${trackId}-${Object.keys(patch).sort().join('-')}`)
   }, [updateProject])
 
   const patchBus = useCallback((busId: string, patch: Partial<BusTrack>) => {
@@ -5761,7 +5765,7 @@ export default function App() {
       const state = chordTrack(next)
       if (patch.mute !== undefined) state.mute = patch.mute
       if (patch.volume !== undefined) state.volume = Math.max(0, Math.min(2, patch.volume))
-    }, false, false, 'chord-volume')
+    }, false, false, `chord-${Object.keys(patch).sort().join('-')}`)
   }
 
 
@@ -5774,7 +5778,7 @@ export default function App() {
         if (patch.solo) for (const track of next.tracks) track.solo = false
       }
       if (patch.volume !== undefined) state.volume = Math.max(0, Math.min(2, patch.volume))
-    }, false, false, 'video-volume')
+    }, false, false, `video-${Object.keys(patch).sort().join('-')}`)
   }
 
   const adoptServerProject = useCallback((serverProject: Project, undoBase?: Project): boolean => {

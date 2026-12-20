@@ -682,7 +682,8 @@ class DiffSingerEngine:
             ):
                 self._session_hits += 1
                 self._active_providers = existing.providers
-                self._last_precision = existing.precision
+                if precision_override is None:
+                    self._last_precision = existing.precision
                 return existing.session
             if providers[0] == "CUDAExecutionProvider":
                 preload_ort_cuda_libraries()
@@ -748,7 +749,8 @@ class DiffSingerEngine:
                 effective_prec = "fp32"
                 cpu_opts = self._make_session_options("CPUExecutionProvider")
                 session = ort.InferenceSession(str(resolved), sess_options=cpu_opts, providers=["CPUExecutionProvider"])
-            self._last_precision = effective_prec
+            if precision_override is None:
+                self._last_precision = effective_prec
             self._active_providers = used_providers
             self._sessions[cache_key] = _SessionCacheEntry(
                 path=cache_key,

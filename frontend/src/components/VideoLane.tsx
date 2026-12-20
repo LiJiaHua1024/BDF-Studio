@@ -162,7 +162,8 @@ export default function VideoLane(props: Props) {
   }, [props.project, pxPerBeat, clip, ppq, wrapResizeVersion, locale, t])
 
   useEffect(() => {
-    return subscribeTimelineScroll((nextScroll) => {
+    return subscribeTimelineScroll((nextScroll, sourceId) => {
+      if (sourceId === 'piano-roll') return
       scrollTicksRef.current = nextScroll
       drawRef.current()
       const el = playheadOverlayRef.current

@@ -51,6 +51,14 @@ export default function ChordLane(props: Props) {
   const wrapSizeRef = useRef({ width: 0, height: 0 })
   const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
   const dragRef = useRef<DragState | null>(null)
+  const endTransactionRef = useRef(props.endTransaction)
+  endTransactionRef.current = props.endTransaction
+  useEffect(() => () => {
+    if (dragRef.current) {
+      dragRef.current = null
+      endTransactionRef.current()
+    }
+  }, [])
   const [selected, setSelected] = useState<{ clipId: string; chordId: string } | null>(null)
   const [showBassKeyboard, setShowBassKeyboard] = useState(false)
   const [error, setError] = useState('')

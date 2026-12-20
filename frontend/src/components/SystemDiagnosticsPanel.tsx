@@ -709,7 +709,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
 
         {effectiveInstall?.status === 'failed' && (
           <div className="sys-install-feedback is-err">
-            <div>{t('Installation failed: {error}', { error: effectiveInstall.error || 'unknown error' })}</div>
+            <div>{t('Installation failed: {error}', { error: effectiveInstall.error || t('unknown error') })}</div>
             <button
               type="button"
               className="sys-install-retry-btn"
@@ -1161,9 +1161,17 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                 <span>{t('Warnings')}</span>
               </div>
               <ul className="sys-diag-warnings">
-                {data.warnings.map((warning, idx) => (
-                  <li key={idx}>{warning}</li>
-                ))}
+                {data.warnings.map((warning, idx) => {
+                  const modelMatch = warning.match(/^Model checkpoints not ready for:\s*(.+?)\.\s*Local authoring works, but real neural synthesis requires running bootstrap_models\.py\.$/)
+                  if (modelMatch) {
+                    return <li key={idx}>{t('Model checkpoints not ready for: {models}. Local authoring works, but real neural synthesis requires running bootstrap_models.py.', { models: modelMatch[1] })}</li>
+                  }
+                  const pagefileMatch = warning.match(/^Windows pagefile headroom is\s*([0-9.]+)\s*GB \(< 8 GB\); enable a system-managed pagefile to prevent os error 1455 \/ CUDA commit OOM\.$/)
+                  if (pagefileMatch) {
+                    return <li key={idx}>{t('Windows pagefile headroom is {gb} GB (< 8 GB); enable a system-managed pagefile to prevent os error 1455 / CUDA commit OOM.', { gb: pagefileMatch[1] })}</li>
+                  }
+                  return <li key={idx}>{t(warning)}</li>
+                })}
               </ul>
             </div>
           )}

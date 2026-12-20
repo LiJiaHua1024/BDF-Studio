@@ -62,6 +62,14 @@ export default function SignatureLane(props: Props) {
   const wrapSizeRef = useRef({ width: 0, height: 0 })
   const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
   const dragRef = useRef<DragState | null>(null)
+  const endTransactionRef = useRef(props.endTransaction)
+  endTransactionRef.current = props.endTransaction
+  useEffect(() => () => {
+    if (dragRef.current) {
+      dragRef.current = null
+      endTransactionRef.current()
+    }
+  }, [])
   const clipboardRef = useRef<{ numerator: number; denominator: number } | null>(null)
   const [selectedBar, setSelectedBar] = useState<number | null>(null)
   const [hoverBar, setHoverBar] = useState<number | null>(null)
@@ -237,6 +245,12 @@ export default function SignatureLane(props: Props) {
     signatureScopeActiveRef.current = false
     hoveringArrangementBodyRef.current = false
     setSelectedBar(null)
+    setEditing(null)
+    setEditError('')
+    if (dragRef.current) {
+      dragRef.current = null
+      endTransactionRef.current()
+    }
   }, [props.project.id])
 
   useEffect(() => {

@@ -129,9 +129,29 @@ async def async_project_mutation_lock(store: ProjectStore, project_id: str):
         await asyncio.sleep(0.005)
     if prev_depth == 0:
         file_cm = exclusive_file_lock(lock_path)
+        handshake_lock = threading.Lock()
+        cancelled = False
+        acquired = False
+
+        def _enter_file_lock() -> None:
+            nonlocal acquired
+            file_cm.__enter__()
+            with handshake_lock:
+                should_release = cancelled
+                if not should_release:
+                    acquired = True
+            if should_release:
+                file_cm.__exit__(None, None, None)
+
         try:
-            await asyncio.to_thread(file_cm.__enter__)
+            await asyncio.to_thread(_enter_file_lock)
         except BaseException:
+            with handshake_lock:
+                cancelled = True
+                need_release = acquired
+                acquired = False
+            if need_release:
+                file_cm.__exit__(None, None, None)
             with state.cond:
                 if state.owner == owner:
                     state.depth = 0

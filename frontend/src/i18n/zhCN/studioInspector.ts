@@ -1098,4 +1098,8 @@ export const STUDIO_INSPECTOR_ZH_CN: Record<string, string> = {
   'external_audio': '外部音频',
   'handoff_error': '交接错误',
   'scan_warning': '扫描警告',
+  'unknown error': '未知错误',
+  'Model checkpoints not ready for: {models}. Local authoring works, but real neural synthesis requires running bootstrap_models.py.': '以下模型的权重尚未就绪：{models}。本地编曲编辑可正常使用，但真实神经合成需先安装模型（运行 bootstrap_models.py）。',
+  'Windows pagefile headroom is {gb} GB (< 8 GB); enable a system-managed pagefile to prevent os error 1455 / CUDA commit OOM.': 'Windows 页面文件可用空间为 {gb} GB（低于 8 GB）；请开启系统托管页面文件以避免 os error 1455 / CUDA 提交内存不足。',
+  'BDF_STUDIO_CI_SYNTH_FIXTURE=1 is active (deterministic test fixtures enabled).': '当前已启用 BDF_STUDIO_CI_SYNTH_FIXTURE=1（确定性测试夹具模式）。',
 }

@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 
 export interface DawKnobProps {
   value: number
@@ -56,6 +56,8 @@ export function DawKnob(props: DawKnobProps) {
   const originAngle = startAngle + originNorm * (endAngle - startAngle)
 
   const dragRef = useRef<{ pointerId: number; startY: number; startVal: number; latest: number } | null>(null)
+  const knobRef = useRef<HTMLDivElement | null>(null)
+  const wheelHandlerRef = useRef<(event: WheelEvent) => void>(() => {})
 
   function updateFromValue(raw: number, commit = false) {
     const next = clamp(snapStep(raw, props.min, props.step), props.min, props.max)
@@ -94,6 +96,25 @@ export function DawKnob(props: DawKnobProps) {
     updateFromValue(props.defaultValue, true)
   }
 
+  wheelHandlerRef.current = (event: WheelEvent) => {
+    if (props.disabled) return
+    const delta = event.deltaY !== 0 ? -event.deltaY : -event.deltaX
+    if (!delta) return
+    event.preventDefault()
+    event.stopPropagation()
+    const baseStep = props.step ?? span / 40
+    const step = event.shiftKey ? baseStep * 0.25 : baseStep
+    updateFromValue(props.value + (delta > 0 ? step : -step), true)
+  }
+
+  useEffect(() => {
+    const node = knobRef.current
+    if (!node) return
+    const listener = (event: WheelEvent) => wheelHandlerRef.current(event)
+    node.addEventListener('wheel', listener, { passive: false })
+    return () => node.removeEventListener('wheel', listener)
+  }, [])
+
   const pointerOuter = polarToCartesian(cx, cy, r - 2, valueAngle)
   const pointerInner = polarToCartesian(cx, cy, r * 0.36, valueAngle)
   const hasArc = Math.abs(valueAngle - originAngle) > 0.8
@@ -102,6 +123,7 @@ export function DawKnob(props: DawKnobProps) {
 
   return (
     <div
+      ref={knobRef}
       className={`bdf-knob ${props.disabled ? 'disabled' : ''} ${props.className || ''}`}
       role="slider"
       tabIndex={props.disabled ? -1 : 0}

@@ -15,7 +15,7 @@ test('ArrangementView handles Delete and 0 shortcuts for selected MIDI/vocal cli
   assert.match(src, /void toggleVocalClipDisabled\(\{ trackId: selectedTrack\.id, vocalClipId: props\.selectedVocalClipId \}\)/)
 
   // W16-D3-02: Audio clip Shift+drag slip and Ctrl/Meta deselection bypass whole-clip range move
-  assert.match(src, /if \(clip && !event\.ctrlKey && !event\.metaKey && !event\.shiftKey && pos\.y <= audioRowY \+ 16 && clipInSelectedRange\(track\.id, 'audio', clip\.id, pos\.x\)\)/)
+  assert.match(src, /if \(clip && !event\.ctrlKey && !event\.metaKey && !event\.shiftKey && pos\.y <= audioRowY \+ CLIP_HEADER_BOTTOM && clipInSelectedRange\(track\.id, 'audio', clip\.id, pos\.x\)\)/)
 
   // W16-D3-03: placeVoiceAt blocks frozen vocal target tracks
   assert.match(src, /function placeVoiceAt[\s\S]{0,420}if \(target\?\.frozen\) \{\s*setClipToolError\(t\('Track "\{name\}" is frozen\. Unfreeze it before editing notes, clips, or effects\.', \{ name: target\.name \}\)\)\s*return false\s*\}/)

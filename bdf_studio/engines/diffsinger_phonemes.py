@@ -868,9 +868,12 @@ def resolve_note_diffsinger_phonemes(
     normalized_raw = raw.replace("\u2019", "'").replace("\u2018", "'")
     if lang in {"mixed", "multilingual", "zh-en", "en-zh"}:
         phones = []
-        for token in re.findall(r"[\u3400-\u9fff]|[A-Za-z']+", normalized_raw):
-            if "\u3400" <= token <= "\u9fff":
-                phones.extend(_resolve_mandarin_char(token, resources, pinyin_override=pinyin_override if len(normalized_raw) == 1 else None))
+        for token in re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z']+", normalized_raw):
+            if "\u3400" <= token[0] <= "\u9fff" or "\uf900" <= token[0] <= "\ufaff":
+                multi_py = lazy_pinyin(token, style=Style.NORMAL, errors=lambda _: []) if len(token) > 1 else []
+                for char_idx, ch in enumerate(token):
+                    override = pinyin_override if len(normalized_raw) == 1 else (multi_py[char_idx] if char_idx < len(multi_py) else None)
+                    phones.extend(_resolve_mandarin_char(ch, resources, pinyin_override=override))
             else:
                 phones.extend(_resolve_english_word(token, resources))
         if not phones:
@@ -879,8 +882,8 @@ def resolve_note_diffsinger_phonemes(
 
     if lang in {"mixed-yue", "yue-en", "en-yue", "cantonese-english"}:
         phones = []
-        for token in re.findall(r"[\u3400-\u9fff]+|[A-Za-z']+", normalized_raw):
-            if "\u3400" <= token[0] <= "\u9fff":
+        for token in re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z']+", normalized_raw):
+            if "\u3400" <= token[0] <= "\u9fff" or "\uf900" <= token[0] <= "\ufaff":
                 phones.extend(_resolve_cantonese_text(token, resources, jyutping_overrides=[jyutping_override] if jyutping_override and len(token) == 1 else None))
             else:
                 phones.extend(_resolve_english_word(token, resources))

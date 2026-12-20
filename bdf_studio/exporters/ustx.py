@@ -108,7 +108,7 @@ def _pitch_data(note: Note, previous_note: Note | None = None) -> list[dict[str,
         contiguous = previous_note is not None and previous_note.end_ticks == note.start_ticks
         snap_y = round((previous_note.pitch - note.pitch) * 10 if contiguous else 0, 4)
         first_x = -40
-        if user_data and float(user_data[0]["x"]) < -40:
+        if user_data and float(user_data[0]["x"]) <= -40:
             first_x = round(float(user_data[0]["x"]) - 1.0, 3)
         automatic_first = {"x": first_x, "y": snap_y, "shape": "io"}
         remaining = [point for point in user_data if float(point["x"]) != float(first_x)] if user_data else []

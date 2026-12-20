@@ -92,8 +92,10 @@ class ProjectStore:
 
     def list(self) -> builtins.list[dict]:
         projects = []
-        for path in sorted(self.root.glob("*.bdfproj"), key=lambda p: p.stat().st_mtime, reverse=True):
+        for path in self.root.glob("*.bdfproj"):
             try:
+                if not path.exists():
+                    continue
                 project = Project.load(path)
                 metadata = project.metadata or {}
                 tags = normalize_project_tags(metadata.get("tags", []))
