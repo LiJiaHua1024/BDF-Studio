@@ -730,8 +730,11 @@ def generate_audio_file(
 
 def fit_wav_to_duration(wav_path: Path, target_seconds: float) -> Path:
     """Trim or zero-pad a generated WAV to exact target duration for sample-aligned A/B compare."""
+    target_s = float(target_seconds)
+    if not math.isfinite(target_s) or target_s <= 0.0:
+        raise FlashRequestError("target_seconds must be a finite positive number")
     data, sr = sf.read(str(wav_path), dtype="float32", always_2d=True)
-    target_frames = max(1, int(round(float(target_seconds) * int(sr))))
+    target_frames = max(1, int(round(target_s * int(sr))))
     if len(data) > target_frames:
         data = data[:target_frames].copy()
         fade = min(len(data), max(1, int(round(0.01 * sr))))

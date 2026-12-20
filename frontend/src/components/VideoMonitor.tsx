@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Clock, ExternalLink, Plus, X } from 'lucide-react'
 import { tStatus, useI18n } from '../i18n'
 import type { Project, RenderJob } from '../types'
-import { tickDurationSeconds, ticksToSeconds } from '../tempo'
+import { secondsBetweenTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { api, renderFileUrl } from '../api'
 import { videoClipTiming, videoPictureTransform, videoTrack, videoVisualAlphaAt } from '../video'
 import VideoPictureControls from './VideoPictureControls'
@@ -137,12 +137,19 @@ export default function VideoMonitor(props: Props) {
     const sync = () => {
       if (disposed) return
       const currentProject = projectRef.current
+      const currentClip = currentProject.video_track?.clip
+      if (!currentClip) {
+        raf = requestAnimationFrame(sync)
+        return
+      }
       const timing = videoClipTiming(currentProject)
       if (timing) {
         const timelineSeconds = ticksToSeconds(currentProject, playheadTicksRef.current)
         const local = timelineSeconds - timing.startSeconds
-        const offsetSeconds = clip.offset_ticks ? ticksToSeconds(currentProject, clip.offset_ticks) : 0
-        const sourceDuration = clip.duration_seconds || (offsetSeconds + timing.durationSeconds)
+        const offsetSeconds = currentClip.offset_ticks
+          ? secondsBetweenTicks(currentProject, currentClip.start_ticks - currentClip.offset_ticks, currentClip.start_ticks)
+          : 0
+        const sourceDuration = currentClip.duration_seconds || (offsetSeconds + timing.durationSeconds)
         const sourceRemaining = Math.max(0, sourceDuration - offsetSeconds)
         const inside = local >= 0 && local < Math.min(timing.durationSeconds, sourceRemaining)
         if (videoTransformRef.current) {
@@ -153,7 +160,7 @@ export default function VideoMonitor(props: Props) {
         if (inside) {
           const targetTime = offsetSeconds + local
           if (Math.abs(video.currentTime - targetTime) > 0.12) {
-            try { video.currentTime = Math.max(0, Math.min(targetTime, clip.duration_seconds || targetTime)) } catch {}
+            try { video.currentTime = Math.max(0, Math.min(targetTime, currentClip.duration_seconds || targetTime)) } catch {}
           }
           if (playingRef.current && video.paused && !blockedRef.current && !playPendingRef.current) {
             playPendingRef.current = true
@@ -233,7 +240,7 @@ export default function VideoMonitor(props: Props) {
       if (activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch) return
       if (result.session) setLocalSessions(current => ({ ...current, [result.session.id]: result.session }))
       if (result.job) props.onJobCreated?.(result.job)
-      setPrompt('')
+      setPrompt(current => (current.trim() === submittedPrompt ? '' : current))
     } catch (error: any) {
       if (activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch) return
       setComposerError(error?.message || String(error))

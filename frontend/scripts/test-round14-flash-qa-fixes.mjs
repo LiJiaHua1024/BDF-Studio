@@ -72,7 +72,7 @@ test('ArrangementView moves and transfers in-span breaths when dragging vocal cl
 
 test('FlashScorePanel isolates paused/retaking session state until new session resolves cleanly (W14-D4-01)', () => {
   const src = readFileSync(join(frontendDir, 'src/components/FlashScorePanel.tsx'), 'utf-8')
-  assert.match(src, /disabled=\{submitting \|\| retaking \|\| sessionStatus === 'queued' \|\| sessionStatus === 'running'\}/)
+  assert.match(src, /disabled=\{submitting \|\| retaking \|\| importing \|\| sessionStatus === 'queued' \|\| sessionStatus === 'running'\}/)
   assert.match(
     src,
     /const startGeneration = async \(\) => \{[\s\S]{0,550}const epoch = \+\+sessionEpochRef\.current\s*const submitSeq = \+\+submittingSeqRef\.current\s*pollInFlightRef\.current = false\s*stopAudioStream\(\)/,

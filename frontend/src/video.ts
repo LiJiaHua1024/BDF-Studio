@@ -1,5 +1,5 @@
 import type { Project, VideoTrackState } from './types'
-import { tickDurationSeconds, ticksToSeconds } from './tempo'
+import { secondsBetweenTicks, tickDurationSeconds, ticksToSeconds } from './tempo'
 
 export function videoTrack(project: Project): VideoTrackState {
   if (!project.video_track) project.video_track = { visible: false, mute: false, solo: false, volume: 0.8, clip: null }
@@ -48,14 +48,16 @@ export function videoVisualAlphaAt(project: Project, timelineSeconds: number): n
   const timing = videoClipTiming(project)
   if (!timing) return 0
   const local = timelineSeconds - timing.startSeconds
-  const offsetSeconds = timing.clip.offset_ticks ? ticksToSeconds(project, timing.clip.offset_ticks) : 0
+  const offsetSeconds = timing.clip.offset_ticks
+    ? secondsBetweenTicks(project, timing.clip.start_ticks - timing.clip.offset_ticks, timing.clip.start_ticks)
+    : 0
   const sourceDuration = timing.clip.duration_seconds || (offsetSeconds + timing.durationSeconds)
   const sourceRemaining = Math.max(0, sourceDuration - offsetSeconds)
   const visibleDuration = Math.min(timing.durationSeconds, sourceRemaining)
   if (local < 0 || local >= visibleDuration) return 0
   let alpha = 1
-  const fadeInSeconds = Math.max(0, (timing.clip.fade_in_ms || 0) / 1000)
-  const fadeOutSeconds = Math.max(0, (timing.clip.fade_out_ms || 0) / 1000)
+  const fadeInSeconds = Math.min(visibleDuration / 2, Math.max(0, (timing.clip.fade_in_ms || 0) / 1000))
+  const fadeOutSeconds = Math.min(visibleDuration / 2, Math.max(0, (timing.clip.fade_out_ms || 0) / 1000))
   if (fadeInSeconds > 0 && local < fadeInSeconds) alpha *= Math.max(0, local / fadeInSeconds)
   const beforeEnd = visibleDuration - local
   if (fadeOutSeconds > 0 && beforeEnd < fadeOutSeconds) alpha *= Math.max(0, beforeEnd / fadeOutSeconds)

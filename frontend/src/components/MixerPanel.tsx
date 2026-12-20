@@ -979,11 +979,15 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
       setSaveChainDraft({ ...saveChainDraft, error: t('Name the FX chain before saving.') })
       return
     }
+    const targetProjectId = props.project.id
+    const epoch = projectEpochRef.current
     setSaveChainDraft({ ...saveChainDraft, saving: true, error: '' })
     api.saveFxChain(name, saveChainDraft.effects).then(() => api.fxLibrary()).then(library => {
+      if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
       setFxLibrary(library)
       setSaveChainDraft(null)
     }).catch(error => {
+      if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
       setSaveChainDraft(current => current ? { ...current, saving: false, error: error?.message || String(error) } : current)
     })
   }

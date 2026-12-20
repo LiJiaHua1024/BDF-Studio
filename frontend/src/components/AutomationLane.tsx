@@ -774,6 +774,7 @@ function AutomationLane(props: Props) {
       setAutomationClipboardError(frozenLaneMessage())
       return
     }
+    if (canvasPointerTxRef.current || selectionDragRef.current || phonemeDragRef.current || breathDragRef.current || automationPointDragRef.current || dragRef.current.drawing) return
     canvasPointerTxRef.current = true
     props.beginTransaction()
     if (tab === 'breath') {

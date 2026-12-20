@@ -894,6 +894,8 @@ def process_external_plugin_effect(effect, data: np.ndarray, sample_rate: int, *
                 requested_limit = float(env_get("BDF_STUDIO_PLUGIN_TAIL_SECONDS", PLUGIN_TAIL_MAX_SECONDS))
             except Exception:
                 requested_limit = PLUGIN_TAIL_MAX_SECONDS
+            if not math.isfinite(requested_limit):
+                requested_limit = PLUGIN_TAIL_MAX_SECONDS
             tail_limit = max(1, int(round(max(0.5, min(30.0, requested_limit)) * sample_rate)))
             tail_chunk = max(1, int(round(PLUGIN_TAIL_CHUNK_SECONDS * sample_rate)))
             flushed_parts = []

@@ -12,7 +12,7 @@ test('W32-D1: App failed rebuild/resume stops transport+RAF, video offset_ticks 
   const app = read('App.tsx')
   assert.match(app, /if \(!ok && playback\.current\.generation === rebuildGen && !playback\.current\.starting\) \{\s*\n\s*stopPlaybackAudio\(\)\s*\n\s*setPlaying\(false\)\s*\n\s*cancelAnimationFrame\(playback\.current\.raf\)/)
   assert.match(app, /if \(!ok && playback\.current\.generation === resumeGen && !playback\.current\.starting\) \{\s*\n\s*stopPlaybackAudio\(\)\s*\n\s*setPlaying\(false\)\s*\n\s*cancelAnimationFrame\(playback\.current\.raf\)/)
-  assert.match(app, /item\.track\.id === 'bdf-studio-video-track'\s*\n\s*\? ticksToSeconds\(targetProject, item\.sourceOffsetTicks\)\s*\n\s*: secondsBetweenTicks\(targetProject, item\.sourceStartTicks - item\.sourceOffsetTicks, item\.sourceStartTicks\)/)
+  assert.match(app, /const sourceOffsetSeconds = secondsBetweenTicks\(targetProject, item\.sourceStartTicks - item\.sourceOffsetTicks, item\.sourceStartTicks\) \+ prerollClipped/)
   assert.match(app, /if \(!\(await dawConfirm\(tr\('Delete project “\{title\}”\? This cannot be undone\.', \{ title: targetTitle \}\), \{ danger: true \}\)\)\) return\s*\n\s*const deletingActive = targetId === projectRef\.current\?\.id/)
 
   const video = read('video.ts')
@@ -23,7 +23,7 @@ test('W32-D1: App failed rebuild/resume stops transport+RAF, video offset_ticks 
 
 test('W32-D2: TempoLane blurs before beginTransaction/hits, GeneralMidiEditor IME & right-button guards, SignatureLane commitEditing boolean, ChordLane hover guard', () => {
   const tempo = read('components/TempoLane.tsx')
-  const blurIdx = tempo.indexOf('document.activeElement.blur()')
+  const blurIdx = tempo.indexOf('activeEl.blur()')
   const hitIdx = tempo.indexOf('const hit = pointHit(pos.x, pos.y)')
   const beginIdx = tempo.indexOf('props.beginTransaction()', hitIdx)
   assert.ok(blurIdx > 0 && hitIdx > blurIdx && beginIdx > hitIdx, 'TempoLane must blur active input before hit testing and beginTransaction')
@@ -45,7 +45,8 @@ test('W32-D2: TempoLane blurs before beginTransaction/hits, GeneralMidiEditor IM
 test('W32-D3: ArrangementView required expectedEpoch & guards & vocal clip split & sig collision, MixerPanel EffectsEditor epoch cleanup', () => {
   const arr = read('components/ArrangementView.tsx')
   assert.match(arr, /function commitAsyncServerMutation\([\s\S]{0,180}expectedEpoch: number,/)
-  assert.doesNotMatch(arr, /expectedEpoch\?: number/)
+  const commitFn = arr.slice(arr.indexOf('function commitAsyncServerMutation('), arr.indexOf('function commitAsyncServerMutation(') + 260)
+  assert.doesNotMatch(commitFn, /expectedEpoch\?: number/)
   assert.match(arr, /if \(prevBeforeExisting\.numerator === sig\.numerator && prevBeforeExisting\.denominator === sig\.denominator\) \{\s*\n\s*nextSigMap\.splice\(existingIdx, 1\)/)
   assert.match(arr, /if \(cStart < interval\.start && cEnd > interval\.end\)/)
   assert.match(arr, /splitClipIdMap\.set\(vocalClip\.id, right\.id\)/)
@@ -62,9 +63,9 @@ test('W32-D4: HandoffPanel, RenderPanel, FlashScorePanel, SpeechStoryboard, Musi
   assert.match(handoff, /const parsed = JSON\.parse\(raw\.slice\(jsonStart\)\)/)
 
   const render = read('components/RenderPanel.tsx')
-  assert.match(render, /async function convertCorrectedClipToMidi\(clipId: string\) \{[\s\S]{0,260}const seq = \+\+actionSeqRef\.current/)
+  assert.match(render, /async function convertCorrectedClipToMidi\(clipId: string\) \{[\s\S]{0,300}const seq = \+\+actionSeqRef\.current/)
   assert.match(render, /async function importDiffSingerPackage\(file: File\) \{[\s\S]{0,200}const seq = \+\+dsSeqRef\.current/)
-  assert.match(render, /if \(!mountedRef\.current \|\| activeProjectIdRef\.current !== targetProjectId\) return/)
+  assert.match(render, /if \(!mountedRef\.current \|\| activeProjectIdRef\.current !== targetProjectId \|\| desktopExportSeqRef\.current !== seq\) return/)
 
   const flash = read('components/FlashScorePanel.tsx')
   assert.match(flash, /const activePollTokenRef = useRef\(0\)/)

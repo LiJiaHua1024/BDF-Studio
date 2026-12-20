@@ -480,9 +480,20 @@ export default function TempoLane(props: Props) {
     const pos = pointer(event)
     if (pos.x < LABEL_WIDTH) return
     setMenu(null)
-    if (document.activeElement instanceof HTMLInputElement && tempoEditorRef.current?.contains(document.activeElement)) {
-      document.activeElement.blur()
+    const activeEl = document.activeElement
+    if (activeEl instanceof HTMLInputElement && tempoEditorRef.current?.contains(activeEl)) {
+      const trimmed = activeEl.value.trim()
+      const parsed = Number(trimmed)
+      const isDirty = Boolean(
+        selectedPoint && trimmed && (
+          activeEl.inputMode === 'numeric'
+            ? (selectedPoint.ticks > 0 && Number.isFinite(parsed) && parsed !== selectedPoint.ticks)
+            : (Number.isFinite(parsed) && (clampBpm(parsed) !== selectedPoint.bpm || trimmed.endsWith('.')))
+        ),
+      )
+      activeEl.blur()
       selectedBpmFocusedRef.current = false
+      if (isDirty) return
     }
     const hit = pointHit(pos.x, pos.y)
     const curveHit = curveHandleHit(pos.x, pos.y)

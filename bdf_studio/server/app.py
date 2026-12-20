@@ -2913,9 +2913,21 @@ def merge_atomic_video_state(current: Project, incoming: Project) -> Project:
         incoming_clip.audio_detached = False
         incoming_clip.detached_clip_id = None
         if stale_detached_id:
+            affected_track_ids: set[str] = set()
             for track in incoming.tracks:
+                before = len(track.clips)
                 track.clips = [item for item in track.clips if item.id != stale_detached_id]
-            incoming.tracks = [track for track in incoming.tracks if track.clips or track.notes]
+                if len(track.clips) != before:
+                    affected_track_ids.add(track.id)
+            incoming.tracks = [
+                track for track in incoming.tracks
+                if track.id not in affected_track_ids
+                or track.clips
+                or track.notes
+                or track.midi_clips
+                or track.vocal_clips
+                or track.breaths
+            ]
 
     detached_id = current_clip.detached_clip_id if current_clip.audio_detached else None
     incoming_detached = incoming.video_track.clip

@@ -442,6 +442,7 @@ export default function PianoRoll(props: Props) {
   const playheadTicksRef = useRef(props.playheadTicks)
   playheadTicksRef.current = props.playheadTicks
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const shellRef = useRef<HTMLDivElement | null>(null)
   const pianoHoverRef = useRef(false)
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const wrapSizeRef = useRef({ width: 0, height: 0 })
@@ -2028,7 +2029,9 @@ export default function PianoRoll(props: Props) {
   function erasePitchAutomationAt(x: number) {
     const stroke = pitchEraseRef.current
     if (!stroke || !props.track) return
-    const ticks = Math.max(0, Math.round(tickForX(x)))
+    const bounds = vocalClipAutomationBounds(props.track, props.clipId, 'pitch_cents')
+    const rawTicks = Math.max(0, Math.round(tickForX(x)))
+    const ticks = bounds ? Math.max(bounds.start, Math.min(bounds.end, rawTicks)) : rawTicks
     stroke.minTick = Math.min(stroke.minTick, ticks)
     stroke.maxTick = Math.max(stroke.maxTick, ticks)
     mutateTrack(track => {
@@ -2500,6 +2503,7 @@ export default function PianoRoll(props: Props) {
       if (vibratoTransactionOpenRef.current) closeVibratoEditor()
 
     if (tool === 'pitchBrush') {
+        if (pitchStrokeRef.current || pitchEraseRef.current || fixedStrokeRef.current || dragRef.current) return
         setMenu(null)
         if (isTrackFrozen) {
           notifyFrozenTrack()
@@ -3182,6 +3186,14 @@ export default function PianoRoll(props: Props) {
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    if (event.button === 2) {
+      if (pitchEraseRef.current) {
+        props.endTransaction()
+        pitchEraseRef.current = null
+        window.setTimeout(() => setPitchReadout(null), 1600)
+      }
+      return
+    }
     if (pianoPhonemeDragRef.current) {
       pianoPhonemeDragRef.current = null
       if (canvasRef.current) canvasRef.current.style.cursor = ''
@@ -4343,6 +4355,15 @@ export default function PianoRoll(props: Props) {
     if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
     const target = event.target as HTMLElement | null
     if (!target || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable || target.closest('[role="dialog"]')) return
+    if (event.key !== 'Escape') {
+      const focusedInside = Boolean(document.activeElement && shellRef.current?.contains(document.activeElement))
+      const hoveringOtherPanel = Boolean(
+        document.querySelector(
+          '.arrangement-view:hover, .mixer-panel:hover, .track-list:hover, .tempo-lane:hover, .signature-lane:hover, .chord-lane:hover, .video-lane:hover, .general-midi-editor:hover, .automation-panel:hover',
+        ),
+      )
+      if (hoveringOtherPanel && !focusedInside && !pianoHoverRef.current) return
+    }
     if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.startsWith('Arrow')) {
       const direction = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[event.key] as 'left' | 'right' | 'up' | 'down' | undefined
       if (direction && selectedNoteIds.length) {
@@ -4510,7 +4531,7 @@ export default function PianoRoll(props: Props) {
   }
 
   return (
-    <div className="piano-roll-shell" onPointerEnter={() => { pianoHoverRef.current = true }} onPointerLeave={() => { pianoHoverRef.current = false }}>
+    <div ref={shellRef} className="piano-roll-shell" onPointerEnter={() => { pianoHoverRef.current = true }} onPointerLeave={() => { pianoHoverRef.current = false }}>
       <div className="editor-toolbar">
         {props.headerPrefix && (
           <div className="v2-toolbar-prefix">

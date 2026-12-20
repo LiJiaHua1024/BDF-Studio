@@ -59,10 +59,12 @@ export default function SoundPool(props: Props) {
   }, [props.project.id])
 
   const actionSeqRef = useRef(0)
+  const renameSeqRef = useRef(0)
   useEffect(() => {
     if (prevProjectIdRef.current !== props.project.id) {
       prevProjectIdRef.current = props.project.id
       actionSeqRef.current += 1
+      renameSeqRef.current += 1
       setEntries([])
       setError('')
       setRenamingId('')
@@ -153,14 +155,14 @@ export default function SoundPool(props: Props) {
     setRenamingId('')
     if (!name || name === entry.name) return
     const projectId = props.project.id
-    const seq = ++actionSeqRef.current
+    const seq = ++renameSeqRef.current
     try {
       await api.renameSoundPoolEntry(projectId, entry.id, name)
-      if (mountedRef.current && activeProjectIdRef.current === projectId && actionSeqRef.current === seq) {
+      if (mountedRef.current && activeProjectIdRef.current === projectId && renameSeqRef.current === seq) {
         refresh(projectId)
       }
     } catch (exc) {
-      if (mountedRef.current && activeProjectIdRef.current === projectId && actionSeqRef.current === seq) {
+      if (mountedRef.current && activeProjectIdRef.current === projectId && renameSeqRef.current === seq) {
         setError(exc instanceof Error ? exc.message : String(exc))
       }
     }
@@ -233,7 +235,7 @@ export default function SoundPool(props: Props) {
             </div>
             <button type="button" className={`sound-pool-audition ${playingId === entry.id ? 'active' : ''}`} onClick={() => audition(entry)}>{playingId === entry.id ? t('Stop') : t('Play')}</button>
             <button type="button" className="sound-pool-place" disabled={busyKey === `place-${entry.id}`} onClick={() => void place(entry)}>{t('Reuse')}</button>
-            <button type="button" className="sound-pool-rename" onClick={() => { setRenamingId(entry.id); setRenameValue(entry.name) }}>{t('Rename')}</button>
+            <button type="button" className="sound-pool-rename" disabled={Boolean(busyKey)} onClick={() => { setRenamingId(entry.id); setRenameValue(entry.name) }}>{t('Rename')}</button>
             <button type="button" className="danger sound-pool-delete" disabled={busyKey === `delete-${entry.id}`} onClick={() => void remove(entry)}>{t('Delete')}</button>
           </div>
         ))}

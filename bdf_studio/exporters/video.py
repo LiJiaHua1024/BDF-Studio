@@ -152,7 +152,14 @@ def video_export_range_ticks(project: Project, range_mode: str = "video", start_
         raw = (project.metadata or {}).get("playback_loop") or {}
         if not isinstance(raw, dict) or raw.get("start") is None or raw.get("end") is None:
             raise ValueError("video export loop range requires a saved playback loop brace")
-        start, end = int(round(float(raw["start"]))), int(round(float(raw["end"])))
+        try:
+            raw_start = float(raw["start"])
+            raw_end = float(raw["end"])
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("invalid playback_loop range") from exc
+        if not math.isfinite(raw_start) or not math.isfinite(raw_end):
+            raise ValueError("invalid playback_loop range")
+        start, end = int(round(raw_start)), int(round(raw_end))
     elif range_mode == "whole":
         # BDF Studio uses the same beginning-through-last-clip project span as audio export.
         start, end = 0, max(int(project.duration_ticks()), clip.start_ticks + clip.duration_ticks)
@@ -301,7 +308,11 @@ def export_project_video(
     frame_rate = settings.frame_rate or source_info["frame_rate"] or 30.0
     clip_start_seconds = project.ticks_to_seconds(clip.start_ticks)
     clip_end_seconds = clip_start_seconds + project.tick_duration_seconds(clip.start_ticks, clip.duration_ticks)
-    source_offset_seconds = project.ticks_to_seconds(clip.offset_ticks) if clip.offset_ticks else 0.0
+    source_offset_seconds = (
+        project.seconds_between_ticks(clip.start_ticks - int(clip.offset_ticks), clip.start_ticks)
+        if clip.offset_ticks
+        else 0.0
+    )
     source_remaining_seconds = max(0.0, float(source_info["duration_seconds"]) - source_offset_seconds)
     intersection_start = max(range_start_seconds, clip_start_seconds)
     intersection_end = min(range_end_seconds, clip_end_seconds, clip_start_seconds + source_remaining_seconds)

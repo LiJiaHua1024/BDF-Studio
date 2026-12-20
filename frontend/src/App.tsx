@@ -1749,6 +1749,25 @@ export default function App() {
             }
           }
         }
+        const deferredSse = pendingSseProjectRef.current
+        if (!options?.forceOverwrite && deferredSse && deferredSse.id === toSave.id && Number(deferredSse.updated_at || 0) > serverUpdatedAtRef.current + 1e-6) {
+          if (!isSameActiveProject()) return { savedProject: deferredSse, seqAtExec }
+          const { merged, conflicts } = mergeCrossWindowProjects(serverBaseProjectRef.current, toSave, deferredSse)
+          if (conflicts.length > 0) {
+            const conflict = { projectId: deferredSse.id, incoming: deferredSse, conflicts }
+            crossWindowConflictRef.current = conflict
+            setCrossWindowConflict(conflict)
+            throw new Error(tr('Another window saved conflicting changes. Choose whether to keep your edits or reload the newer version.'))
+          }
+          recordServerSnapshot(deferredSse)
+          needsPostSaveMerge = true
+          toSave = merged
+          if (isSameActiveProject() && localDirtySeqRef.current === seqAtExec) {
+            setProjectRef(clone(merged))
+            applyLoopFromProject(merged)
+            needsPostSaveMerge = false
+          }
+        }
         pendingSseProjectRef.current = null
         toSave.updated_at = Math.max(
           Number(toSave.updated_at || 0),
@@ -3168,6 +3187,14 @@ export default function App() {
           return
         }
         const ctx = playbackContext()
+        const contextRunning = await ensurePlaybackContextRunning(ctx)
+        if (!contextRunning) {
+          stream.getTracks().forEach(item => item.stop())
+          if (inputMonitorRequestsRef.current.get(trackId) === requestId) {
+            setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: tr('Audio playback context could not be resumed for input monitoring.') } }))
+          }
+          return
+        }
         let latestProject = projectRef.current
         let latestTrack = latestProject?.tracks.find(item => item.id === trackId)
         if (!latestTrack) {
@@ -4623,11 +4650,7 @@ export default function App() {
       const prerollSeconds = Math.max(0, Number(item.prerollSeconds || 0))
       const prerollClipped = Math.max(0, prerollSeconds - rawStartSeconds)
       const sourceStartSeconds = Math.max(0, rawStartSeconds - prerollSeconds)
-      const sourceOffsetSeconds = (
-        item.track.id === 'bdf-studio-video-track'
-          ? ticksToSeconds(targetProject, item.sourceOffsetTicks)
-          : secondsBetweenTicks(targetProject, item.sourceStartTicks - item.sourceOffsetTicks, item.sourceStartTicks)
-      ) + prerollClipped
+      const sourceOffsetSeconds = secondsBetweenTicks(targetProject, item.sourceStartTicks - item.sourceOffsetTicks, item.sourceStartTicks) + prerollClipped
       const clipDurationSeconds = item.sourceDurationTicks
         ? tickDurationSeconds(targetProject, item.sourceStartTicks, item.sourceDurationTicks)
         : Math.max(0, item.buffer.duration - sourceOffsetSeconds)
