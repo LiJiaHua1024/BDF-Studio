@@ -24,7 +24,14 @@ from bdf_studio.core.effects import apply_effect_chain, apply_little_limiter, ap
 from bdf_studio.core.expression import _seconds_to_ticks_array
 from bdf_studio.core.freeze import frozen_track_is_fresh, resolve_media_path
 from bdf_studio.core.midi_clips import control_value_at, midi_crossfade_intervals
-from bdf_studio.core.models import AudioClip, EffectInstance, EnvelopePoint, LimiterSettings, Project, project_master_volume
+from bdf_studio.core.models import (
+    AudioClip,
+    EffectInstance,
+    EnvelopePoint,
+    LimiterSettings,
+    Project,
+    project_master_volume,
+)
 from bdf_studio.core.platform_utils import (
     atomic_replace,
     default_karaoke_font_family,

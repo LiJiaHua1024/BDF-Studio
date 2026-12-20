@@ -20,7 +20,11 @@ from bdf_studio.core.models import (
     TrackType,
     Vibrato,
 )
-from bdf_studio.core.phonemes import PhonemeError, build_timed_phonemes_from_symbols, phonemes_for_text
+from bdf_studio.core.phonemes import (
+    PhonemeError,
+    build_timed_phonemes_from_symbols,
+    phonemes_for_text,
+)
 from bdf_studio.importers import trim_overlapping_monophonic_notes
 
 _OPENUTAU_COLOR_HEX = {

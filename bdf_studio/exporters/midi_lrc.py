@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
 import struct
+from pathlib import Path
 
 import mido
 import numpy as np
 
-from bdf_studio.core.expression import CompiledEnvelope, _seconds_to_ticks_array, _ticks_to_seconds_array
+from bdf_studio.core.expression import (
+    _seconds_to_ticks_array,
+    _ticks_to_seconds_array,
+)
 from bdf_studio.core.instruments import ai_instrument_performance_segments
 from bdf_studio.core.midi_clips import visible_midi_notes
 from bdf_studio.core.models import Project, Track, TrackType

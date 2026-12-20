@@ -30,7 +30,12 @@ from bdf_studio.core.pitch import (
     pitch_envelope_state,
 )
 from bdf_studio.engines.soulx import _f0_for_notes
-from bdf_studio.exporters.midi_lrc import _bend_value, _note_pitchbend_events, export_lrc, export_midi
+from bdf_studio.exporters.midi_lrc import (
+    _bend_value,
+    _note_pitchbend_events,
+    export_lrc,
+    export_midi,
+)
 
 
 def _legacy_reference_envelope_value(points: list[EnvelopePoint], ticks: float, default: float = 0.5) -> float:

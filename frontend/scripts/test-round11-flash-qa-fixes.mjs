@@ -26,7 +26,7 @@ test('FlashScorePanel bumps sessionEpochRef and restarts poll safely on retake w
 
 test('Shared DraftNumberInput handles trim, repaint, karaoke style, VideoLane fades, TrackList doubles, TransportBar latency, and Mixer audio channel (W11-03..W11-07)', () => {
   const rp = readFileSync(join(frontendDir, 'src/components/RenderPanel.tsx'), 'utf-8')
-  assert.match(rp, /import \{ DawCheckbox, DawSelect, DawSlider, DraftNumberInput \} from '\.\/daw'/)
+  assert.match(rp, /import \{[^}]*\bDawCheckbox\b[^}]*\bDawSelect\b[^}]*\bDawSlider\b[^}]*\bDraftNumberInput\b[^}]*\} from '\.\/daw'/)
   assert.match(rp, /<label>\{t\('Font size'\)\}<DraftNumberInput min=\{36\} max=\{96\} integer/)
   assert.match(rp, /<label>\{t\('Visual opacity'\)\}<DraftNumberInput min=\{0\.2\} max=\{0\.9\}/)
   assert.match(rp, /<label>\{t\('start'\)\}<DraftNumberInput min=\{0\}/)

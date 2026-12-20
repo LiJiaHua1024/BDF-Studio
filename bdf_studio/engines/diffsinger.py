@@ -32,7 +32,11 @@ from bdf_studio.core.diffsinger_library import (
     DiffSingerVoicebank,
 )
 from bdf_studio.core.models import Project, Track
-from bdf_studio.core.pitch import CompiledPitchEnvelope, midi_to_hz, note_expression_cents, pitch_envelope_state
+from bdf_studio.core.pitch import (
+    CompiledPitchEnvelope,
+    midi_to_hz,
+    note_expression_cents,
+)
 from bdf_studio.core.platform_utils import atomic_replace, env_get, is_windows, runtime_cache_dir
 
 from .base import EngineUnavailable

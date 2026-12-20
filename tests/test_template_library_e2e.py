@@ -4,8 +4,8 @@ import socket
 import subprocess
 import sys
 import time
-from urllib.parse import urlunparse
 from pathlib import Path
+from urllib.parse import urlunparse
 
 import httpx
 import numpy as np
