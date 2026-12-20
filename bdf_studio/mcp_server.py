@@ -1619,7 +1619,7 @@ def transpose_track(project_id: str, track_id: str, semitones: int) -> str:
 
 async def render_vocal(project_id: str, track_id: str) -> str:
     service = _render_service()
-    job = service.create_job(project_id, RenderMode.SVS_SCORE, track_id)
+    job = await asyncio.to_thread(service.create_job, project_id, RenderMode.SVS_SCORE, track_id)
     result = await _await_mcp_render(service.run_vocal_render(job.id), job)
     notify_web(_store().get(project_id))
     return dumps(await render_job_payload(result))
@@ -1634,7 +1634,7 @@ def get_rendered_f0(project_id: str, track_id: str) -> str:
 
 async def vocal2bgm(project_id: str, source_audio: str = "", caption: str = "professional instrumental accompaniment", track_id: str = "", clip_id: str = "", music_track_classes: list[str] | None = None) -> str:
     service = _render_service()
-    job = service.create_job(project_id, RenderMode.VOCAL2BGM, track_id or None, source_audio=source_audio or None, caption=caption, clip_id=clip_id or None, music_track_classes=music_track_classes)
+    job = await asyncio.to_thread(service.create_job, project_id, RenderMode.VOCAL2BGM, track_id or None, source_audio=source_audio or None, caption=caption, clip_id=clip_id or None, music_track_classes=music_track_classes)
     result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, caption), job)
     notify_web(_store().get(project_id))
     return dumps(result.model_dump(mode="json"))
@@ -1643,7 +1643,7 @@ async def vocal2bgm(project_id: str, source_audio: str = "", caption: str = "pro
 async def instrument_layer(project_id: str, music_track: str, source_audio: str = "", caption: str = "musically coherent instrument layer", track_id: str = "", clip_id: str = "", start_s: float | None = None, end_s: float | None = None, lyrics: str = "") -> str:
     """Generate one isolated ACE-Step lego layer, optionally anchored to an arrangement time selection; vocals/backing_vocals require lyrics."""
     service = _render_service()
-    job = service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, track_id or None, source_audio=source_audio or None, caption=caption, lyrics=lyrics, start_s=start_s, end_s=end_s, clip_id=clip_id or None, music_track=music_track)
+    job = await asyncio.to_thread(service.create_job, project_id, RenderMode.INSTRUMENT_LAYER, track_id or None, source_audio=source_audio or None, caption=caption, lyrics=lyrics, start_s=start_s, end_s=end_s, clip_id=clip_id or None, music_track=music_track)
     result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, caption), job)
     notify_web(_store().get(project_id))
     return dumps(result.model_dump(mode="json"))
@@ -1691,7 +1691,7 @@ async def commit_add_layer_candidate(job_id: str) -> str:
 async def extract_stem(project_id: str, music_track: str, source_audio: str = "", track_id: str = "", clip_id: str = "") -> str:
     """Extract one isolated ACE-Step stem from project or uploaded source audio."""
     service = _render_service()
-    job = service.create_job(project_id, RenderMode.EXTRACT_STEM, track_id or None, source_audio=source_audio or None, caption="", clip_id=clip_id or None, music_track=music_track)
+    job = await asyncio.to_thread(service.create_job, project_id, RenderMode.EXTRACT_STEM, track_id or None, source_audio=source_audio or None, caption="", clip_id=clip_id or None, music_track=music_track)
     result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, ""), job)
     notify_web(_store().get(project_id))
     return dumps(await render_job_payload(result))
@@ -1700,7 +1700,7 @@ async def extract_stem(project_id: str, music_track: str, source_audio: str = ""
 async def cover_generate(project_id: str, source_audio: str = "", caption: str = "faithful musical cover", cover_strength: float = 1.0, track_id: str = "", clip_id: str = "", lyrics: str = "") -> str:
     """Generate a full-length ACE-Step cover from project or uploaded source audio."""
     service = _render_service()
-    job = service.create_job(project_id, RenderMode.COVER, track_id or None, source_audio=source_audio or None, caption=caption, lyrics=lyrics, clip_id=clip_id or None, cover_strength=cover_strength)
+    job = await asyncio.to_thread(service.create_job, project_id, RenderMode.COVER, track_id or None, source_audio=source_audio or None, caption=caption, lyrics=lyrics, clip_id=clip_id or None, cover_strength=cover_strength)
     result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, caption), job)
     notify_web(_store().get(project_id))
     return dumps(result.model_dump(mode="json"))
@@ -1709,7 +1709,7 @@ async def cover_generate(project_id: str, source_audio: str = "", caption: str =
 async def text2music(project_id: str, caption: str, duration_seconds: float, arrangement_start_ticks: int = 0, lyrics: str = "") -> str:
     """Generate an ACE-Step text2music clip in the arrangement; optional lyrics create a lyric-guided song, while empty/[Instrumental] remains instrumental."""
     service = _render_service()
-    job = service.create_job(project_id, RenderMode.TEXT2MUSIC, caption=caption, lyrics=lyrics, duration_seconds=duration_seconds, arrangement_start_ticks=arrangement_start_ticks)
+    job = await asyncio.to_thread(service.create_job, project_id, RenderMode.TEXT2MUSIC, caption=caption, lyrics=lyrics, duration_seconds=duration_seconds, arrangement_start_ticks=arrangement_start_ticks)
     result = await _await_mcp_render(service.run_music_generation(job.id, None, caption), job)
     notify_web(_store().get(project_id))
     return dumps(result.model_dump(mode="json"))
@@ -1767,7 +1767,8 @@ async def sound_generate(project_id: str, start_s: float, end_s: float, prompt: 
     SeedAudio or ElevenLabs sound-effect model parity.
     """
     service = _render_service()
-    job = service.create_job(
+    job = await asyncio.to_thread(
+        service.create_job,
         project_id,
         RenderMode.SOUND_GENERATE,
         source_audio=reference_audio or None,
@@ -1820,7 +1821,8 @@ async def speech_generate(project_id: str, arrangement_start_ticks: int, script:
     SeedAudio/ElevenLabs speech-model, voice-cloning, or proprietary stability-control parity.
     """
     service = _render_service()
-    job = service.create_job(
+    job = await asyncio.to_thread(
+        service.create_job,
         project_id,
         RenderMode.SPEECH_GENERATE,
         caption=script,
@@ -1878,7 +1880,8 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
         backend=backend,
         flash_client=service.flash_client,
     )
-    job = service.create_job(
+    job = await asyncio.to_thread(
+        service.create_job,
         project_id,
         RenderMode.TEXT2MUSIC,
         caption=prepared["caption"],
@@ -1934,7 +1937,7 @@ async def commit_enhancement(job_id: str, placement: str = "new_track") -> str:
 async def repaint(project_id: str, source_audio: str, start_s: float, end_s: float, caption: str = "", clip_id: str = "", lyrics: str = "", repaint_strength: float | None = None) -> str:
     """Repaint an arrangement-selected source region with optional target lyrics and consistency strength."""
     service = _render_service()
-    job = service.create_job(project_id, RenderMode.REPAINT, source_audio=source_audio, caption=caption, lyrics=lyrics, start_s=start_s, end_s=end_s, clip_id=clip_id or None, repaint_strength=repaint_strength)
+    job = await asyncio.to_thread(service.create_job, project_id, RenderMode.REPAINT, source_audio=source_audio, caption=caption, lyrics=lyrics, start_s=start_s, end_s=end_s, clip_id=clip_id or None, repaint_strength=repaint_strength)
     result = await _await_mcp_render(service.run_music_generation(job.id, source_audio, caption, start_s, end_s), job)
     notify_web(_store().get(project_id))
     return dumps(result.model_dump(mode="json"))
@@ -1942,7 +1945,7 @@ async def repaint(project_id: str, source_audio: str, start_s: float, end_s: flo
 
 async def separate_stems(project_id: str, source_audio: str = "", clip_id: str = "") -> str:
     service = _render_service()
-    job = service.create_job(project_id, RenderMode.SEPARATE, source_audio=source_audio or None, clip_id=clip_id or None)
+    job = await asyncio.to_thread(service.create_job, project_id, RenderMode.SEPARATE, source_audio=source_audio or None, clip_id=clip_id or None)
     result = await _await_mcp_render(service.run_separation(job.id, source_audio), job)
     notify_web(_store().get(project_id))
     return dumps(await render_job_payload(result))
@@ -1951,7 +1954,7 @@ async def separate_stems(project_id: str, source_audio: str = "", clip_id: str =
 async def svc_convert(project_id: str, source_audio: str, reference_voice: str, clip_id: str = "", pitch_shift: int = 0, auto_shift: bool = False) -> str:
     """Convert source audio into a reference voice, optionally transposing by manual semitones or automatic median-F0 key matching."""
     service = _render_service()
-    job = service.create_job(project_id, RenderMode.SVC, source_audio=source_audio, reference_voice=reference_voice, clip_id=clip_id or None, pitch_shift=pitch_shift, auto_shift=auto_shift)
+    job = await asyncio.to_thread(service.create_job, project_id, RenderMode.SVC, source_audio=source_audio, reference_voice=reference_voice, clip_id=clip_id or None, pitch_shift=pitch_shift, auto_shift=auto_shift)
     result = await _await_mcp_render(service.run_svc(job.id, source_audio, reference_voice), job)
     notify_web(_store().get(project_id))
     return dumps(await render_job_payload(result))

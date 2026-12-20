@@ -65,7 +65,7 @@ def test_arrangement_context_menu_has_cross_type_handoff_atoms():
     assert "'audio'" in arrangement and "'vocal'" in arrangement and "'midi'" in arrangement
     app = read("frontend/src/App.tsx")
     assert "handoff-global-hint" in app
-    assert "addEventListener('handoff'" in app
+    assert "addEventListener('handoff'" in app or "handoff: event =>" in app
 
 
 def test_midi_clock_runtime_is_explicit_bounded_and_does_not_rewrite_tempo_map():

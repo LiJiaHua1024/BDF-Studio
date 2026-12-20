@@ -248,17 +248,38 @@ impl InstanceLockGuard {
         if let Some(parent) = lock_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        for attempt in 0..2 {
+        for attempt in 0..4 {
             match OpenOptions::new().write(true).create_new(true).open(&lock_path) {
                 Ok(mut f) => {
                     let _ = writeln!(f, "{}", std::process::id());
+                    let _ = f.sync_data();
                     return Ok(Self { path: lock_path });
                 }
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && attempt == 0 => {
-                    let existing_pid = fs::read_to_string(&lock_path)
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && attempt < 3 => {
+                    let mut existing_pid = fs::read_to_string(&lock_path)
                         .ok()
                         .and_then(|raw| raw.trim().parse::<u32>().ok())
                         .unwrap_or(0);
+                    if existing_pid == 0 {
+                        let is_fresh = fs::metadata(&lock_path)
+                            .ok()
+                            .and_then(|m| m.modified().ok())
+                            .and_then(|t| t.elapsed().ok())
+                            .map(|age| age < Duration::from_secs(2))
+                            .unwrap_or(false);
+                        if is_fresh {
+                            for _ in 0..6 {
+                                thread::sleep(Duration::from_millis(25));
+                                existing_pid = fs::read_to_string(&lock_path)
+                                    .ok()
+                                    .and_then(|raw| raw.trim().parse::<u32>().ok())
+                                    .unwrap_or(0);
+                                if existing_pid > 0 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     if existing_pid == std::process::id() {
                         return Ok(Self { path: lock_path });
                     }
@@ -867,6 +888,9 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                 }
             }
             if probe_health_with_nonce(port, Some(&health_nonce)) {
+                if shared.generation.lock().map(|g| *g != generation).unwrap_or(true) {
+                    return;
+                }
                 set_status(&shared, true, 1.0, "工作站已就绪，正在进入 BDF Studio… / Ready!", "", port);
                 let target_str = format!("http://127.0.0.1:{port}/?desktop=1&shell=tauri&chrome=frameless");
                 if let Ok(url) = tauri::Url::parse(&target_str) {

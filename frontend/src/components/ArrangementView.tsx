@@ -2427,6 +2427,7 @@ export default function ArrangementView(props: Props) {
       canvasRef.current?.setPointerCapture(event.pointerId)
       return
     }
+    if (pos.y >= arrangementScrollTop && pos.y < arrangementScrollTop + RULER_HEIGHT && pos.x < LABEL_WIDTH) return
     if (pos.y >= arrangementScrollTop && pos.y < arrangementScrollTop + RULER_HEIGHT && pos.x >= LABEL_WIDTH) {
       const existing = props.loopRange && props.loopRange.end > props.loopRange.start ? props.loopRange : null
       if (existing) {
@@ -3235,22 +3236,25 @@ export default function ArrangementView(props: Props) {
           }
         }, true, true)
         props.endTransaction()
-        const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
-        const undoTrack = undoBase.tracks.find(item => item.id === drag.trackId)
-        const undoClip = undoTrack?.vocal_clips?.find(item => item.id === drag.clipId)
-        if (undoClip) {
-          undoClip.start_ticks = drag.originalStart
-          undoClip.duration_ticks = drag.originalDuration || undoClip.duration_ticks
-        }
+        const targetProjectId = props.project.id
         void (async () => {
           try {
             if (!(await flushBeforeServerOp())) return
-            const response = await api.resizeVocalClip(props.project.id, drag.trackId, drag.clipId!, startTicks, endTicks)
+            if (projectIdRef.current !== targetProjectId) return
+            const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
+            const undoTrack = undoBase.tracks.find(item => item.id === drag.trackId)
+            const undoClip = undoTrack?.vocal_clips?.find(item => item.id === drag.clipId)
+            if (undoClip) {
+              undoClip.start_ticks = drag.originalStart
+              undoClip.duration_ticks = drag.originalDuration || undoClip.duration_ticks
+            }
+            const response = await api.resizeVocalClip(targetProjectId, drag.trackId, drag.clipId!, startTicks, endTicks)
+            if (projectIdRef.current !== targetProjectId) return
             if (response.project && response.project.id === undoBase.id) {
               props.onProjectAdopted?.(response.project, undoBase)
             }
           } catch (error) {
-            setClipToolError(arrangementErrorDetail(error))
+            if (projectIdRef.current === targetProjectId) setClipToolError(arrangementErrorDetail(error))
           }
         })()
         return
@@ -3489,6 +3493,7 @@ export default function ArrangementView(props: Props) {
   }
 
   async function runMidiClipImport(file: File | null, localPath: string, target: { trackId: string; ticks: number }) {
+    const targetProjectId = props.project.id
     const targetTrack = props.project.tracks.find(item => item.id === target.trackId)
     if (targetTrack?.frozen) {
       setClipToolError(frozenTrackMessage(targetTrack))
@@ -3496,22 +3501,24 @@ export default function ArrangementView(props: Props) {
     }
     setClipProcessing('midi-import')
     setClipToolError('')
-    const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
     try {
       if (!(await flushBeforeServerOp())) return
+      if (projectIdRef.current !== targetProjectId) return
+      const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
       let imported: { project: Project } | null = null
       if (localPath) {
-        imported = await api.importDesktopMidiClips({ project_id: props.project.id, path: localPath, start_ticks: target.ticks, track_id: target.trackId }, desktopSessionToken())
+        imported = await api.importDesktopMidiClips({ project_id: targetProjectId, path: localPath, start_ticks: target.ticks, track_id: target.trackId }, desktopSessionToken())
       } else if (file) {
-        imported = await api.importMidiClips(props.project.id, file, target.ticks, target.trackId)
+        imported = await api.importMidiClips(targetProjectId, file, target.ticks, target.trackId)
       }
+      if (projectIdRef.current !== targetProjectId) return
       if (imported?.project && imported.project.id === undoBase.id) {
         props.onProjectAdopted?.(imported.project, undoBase)
       }
     } catch (error) {
-      setClipToolError(error instanceof Error ? error.message : String(error))
+      if (projectIdRef.current === targetProjectId) setClipToolError(error instanceof Error ? error.message : String(error))
     } finally {
-      setClipProcessing('')
+      if (projectIdRef.current === targetProjectId) setClipProcessing('')
     }
   }
 
@@ -4543,6 +4550,18 @@ export default function ArrangementView(props: Props) {
       if (last && start <= last.end) last.end = Math.max(last.end, end)
       else intervals.push({ start, end })
     }
+    const rippleLanePoints = <T extends { ticks: number }>(lane: T[], start: number, end: number, ripple: number, keepZero = false) => {
+      const shifted = lane
+        .filter(point => (keepZero && point.ticks === 0) || point.ticks < start || point.ticks >= end)
+        .map(point => (point.ticks >= end ? { ...point, ticks: Math.max(0, point.ticks - ripple) } : point))
+        .sort((a, b) => a.ticks - b.ticks)
+      const deduped: T[] = []
+      for (const point of shifted) {
+        if (deduped.length && deduped[deduped.length - 1].ticks === point.ticks) deduped[deduped.length - 1] = point
+        else deduped.push(point)
+      }
+      lane.splice(0, lane.length, ...deduped)
+    }
     const selectedIds = new Set(items.map(item => item.clipId))
     props.updateProject(project => {
       for (const track of project.tracks) {
@@ -4551,58 +4570,84 @@ export default function ArrangementView(props: Props) {
       }
       for (const interval of [...intervals].reverse()) {
         const ripple = interval.end - interval.start
+        if (!frozenTrackIds.size) {
+          if (Array.isArray(project.tempo_map)) {
+            rippleLanePoints(project.tempo_map, interval.start, interval.end, ripple, true)
+          }
+          if (project.chord_track?.clips?.length) {
+            project.chord_track.clips = project.chord_track.clips.flatMap(cc => {
+              const loops = Math.max(1, cc.loop_count || 1)
+              const cStart = cc.start_ticks
+              const cEnd = cStart + cc.duration_ticks * loops
+              if (cEnd <= interval.start) return [cc]
+              if (cStart >= interval.end) return [{ ...cc, start_ticks: Math.max(0, cStart - ripple) }]
+              if (cStart >= interval.start && cEnd <= interval.end) return []
+              const nextStart = cStart >= interval.start ? interval.start : cStart
+              const nextEnd = cEnd >= interval.end ? cEnd - ripple : interval.start
+              if (nextEnd <= nextStart) return []
+              const nextChords = (cc.chords || []).flatMap(ev => {
+                const absStart = cStart + ev.start_ticks
+                const absEnd = absStart + ev.duration_ticks
+                if (absEnd <= interval.start) return [{ ...ev, start_ticks: absStart - nextStart }]
+                if (absStart >= interval.end) return [{ ...ev, start_ticks: Math.max(0, absStart - ripple - nextStart) }]
+                if (absStart >= interval.start && absEnd <= interval.end) return []
+                const evStart = absStart >= interval.start ? interval.start : absStart
+                const evEnd = absEnd >= interval.end ? absEnd - ripple : interval.start
+                if (evEnd <= evStart) return []
+                return [{ ...ev, start_ticks: Math.max(0, evStart - nextStart), duration_ticks: Math.max(1, evEnd - evStart) }]
+              })
+              return [{ ...cc, start_ticks: nextStart, duration_ticks: Math.max(1, nextEnd - nextStart), loop_count: 1, chords: nextChords }]
+            }).sort((a, b) => a.start_ticks - b.start_ticks)
+          }
+        }
         for (const track of project.tracks) {
           if (track.frozen) continue
-          for (const later of track.clips) {
-            if (later.start_ticks >= interval.end) later.start_ticks = Math.max(0, later.start_ticks - ripple)
+          track.clips = track.clips
+            .flatMap(clip => cutAudioClipRangeLocal(clip, interval.start, interval.end))
+            .map(later => (later.start_ticks >= interval.end ? { ...later, start_ticks: Math.max(0, later.start_ticks - ripple) } : later))
+          if (track.midi_clips) {
+            track.midi_clips = track.midi_clips
+              .flatMap(clip => cutMidiClipRangeLocal(clip, interval.start, interval.end))
+              .map(later => (later.start_ticks >= interval.end ? { ...later, start_ticks: Math.max(0, later.start_ticks - ripple) } : later))
           }
-          for (const midiClip of track.midi_clips || []) {
-            if (midiClip.start_ticks >= interval.end) midiClip.start_ticks = Math.max(0, midiClip.start_ticks - ripple)
-          }
-          for (const note of track.notes) {
-            if (note.start_ticks >= interval.end) note.start_ticks = Math.max(0, note.start_ticks - ripple)
-          }
-          for (const vocalClip of track.vocal_clips || []) {
-            const clipStart = vocalClip.start_ticks
-            const clipEnd = clipStart + vocalClip.duration_ticks
-            if (clipStart >= interval.end) {
-              vocalClip.start_ticks = Math.max(0, clipStart - ripple)
-            } else if (clipEnd > interval.end) {
-              if (clipStart >= interval.start) {
-                vocalClip.start_ticks = interval.start
-                vocalClip.duration_ticks = Math.max(1, clipEnd - interval.end)
-              } else {
-                vocalClip.duration_ticks = Math.max(1, vocalClip.duration_ticks - ripple)
-              }
+          track.notes = track.notes.flatMap(note => {
+            const nEnd = note.start_ticks + note.duration_ticks
+            if (nEnd <= interval.start) return [note]
+            if (note.start_ticks >= interval.end) return [{ ...note, start_ticks: Math.max(0, note.start_ticks - ripple) }]
+            if (note.start_ticks >= interval.start && nEnd <= interval.end) return []
+            if (note.start_ticks < interval.start && nEnd > interval.end) {
+              return [{ ...note, duration_ticks: Math.max(1, nEnd - note.start_ticks - ripple) }]
             }
-            const members = track.notes.filter(note => note.clip_id === vocalClip.id)
-            if (members.length) {
-              const minNoteStart = Math.min(...members.map(note => note.start_ticks))
-              const maxNoteEnd = Math.max(...members.map(note => note.start_ticks + note.duration_ticks))
-              if (minNoteStart < vocalClip.start_ticks) {
-                vocalClip.duration_ticks += vocalClip.start_ticks - minNoteStart
-                vocalClip.start_ticks = minNoteStart
-              }
-              if (maxNoteEnd > vocalClip.start_ticks + vocalClip.duration_ticks) {
-                vocalClip.duration_ticks = Math.max(1, maxNoteEnd - vocalClip.start_ticks)
-              }
+            if (note.start_ticks < interval.start) {
+              return [{ ...note, duration_ticks: Math.max(1, interval.start - note.start_ticks) }]
             }
-            for (const lane of Object.values(vocalClip.automation || {})) {
-              if (!Array.isArray(lane)) continue
-              for (const point of lane) {
-                if (point.ticks >= interval.end) point.ticks = Math.max(0, point.ticks - ripple)
+            return [{ ...note, start_ticks: interval.start, duration_ticks: Math.max(1, nEnd - interval.end) }]
+          })
+          if (track.vocal_clips) {
+            track.vocal_clips = track.vocal_clips.flatMap(vocalClip => {
+              const cStart = vocalClip.start_ticks
+              const cEnd = cStart + vocalClip.duration_ticks
+              if (cEnd <= interval.start) return [vocalClip]
+              if (cStart >= interval.start && cEnd <= interval.end) return []
+              const nextStart = cStart >= interval.end ? Math.max(0, cStart - ripple) : cStart >= interval.start ? interval.start : cStart
+              const nextEnd = cEnd >= interval.end ? cEnd - ripple : interval.start
+              if (nextEnd <= nextStart) return []
+              vocalClip.start_ticks = nextStart
+              vocalClip.duration_ticks = Math.max(1, nextEnd - nextStart)
+              for (const lane of Object.values(vocalClip.automation || {})) {
+                if (Array.isArray(lane)) rippleLanePoints(lane, interval.start, interval.end, ripple)
               }
-              lane.sort((a, b) => a.ticks - b.ticks)
-            }
+              return [vocalClip]
+            })
           }
-          for (const breath of track.breaths) {
-            if (breath.start_ticks >= interval.end) breath.start_ticks = Math.max(0, breath.start_ticks - ripple)
-          }
+          track.breaths = track.breaths.flatMap(breath => {
+            const bEnd = breath.start_ticks + (breath.duration_ticks || 0)
+            if (breath.start_ticks >= interval.end) return [{ ...breath, start_ticks: Math.max(0, breath.start_ticks - ripple) }]
+            if (bEnd <= interval.start) return [breath]
+            return []
+          })
           for (const lane of Object.values(track.automation)) {
-            for (const point of lane) {
-              if (point.ticks >= interval.end) point.ticks = Math.max(0, point.ticks - ripple)
-            }
-            lane.sort((a, b) => a.ticks - b.ticks)
+            if (Array.isArray(lane)) rippleLanePoints(lane, interval.start, interval.end, ripple)
           }
           track.clips.sort((a, b) => a.start_ticks - b.start_ticks)
           if (track.midi_clips) track.midi_clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
@@ -5853,19 +5898,22 @@ export default function ArrangementView(props: Props) {
         setClipToolError(t('Drop score samples onto a matching track lane'))
         return
       }
-      const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
+      const targetProjectId = props.project.id
       try {
         if (!(await flushBeforeServerOp())) return
+        if (projectIdRef.current !== targetProjectId) return
+        const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
         const result = isVideoSample
-          ? await api.insertVideoSample(props.project.id, sampleId, pos.ticks)
+          ? await api.insertVideoSample(targetProjectId, sampleId, pos.ticks)
           : isAudioSample
-            ? await api.insertAudioSample(props.project.id, sampleId, pos.ticks, targetTrack?.id)
-            : await api.insertSample(props.project.id, sampleId, { target_track_id: targetTrack!.id, start_ticks: pos.ticks })
+            ? await api.insertAudioSample(targetProjectId, sampleId, pos.ticks, targetTrack?.id)
+            : await api.insertSample(targetProjectId, sampleId, { target_track_id: targetTrack!.id, start_ticks: pos.ticks })
+        if (projectIdRef.current !== targetProjectId) return
         if (result?.project && result.project.id === undoBase.id) {
           props.onProjectAdopted?.(result.project, undoBase)
         }
       } catch (error) {
-        setClipToolError(arrangementErrorDetail(error))
+        if (projectIdRef.current === targetProjectId) setClipToolError(arrangementErrorDetail(error))
       }
       return
     }
@@ -5879,15 +5927,18 @@ export default function ArrangementView(props: Props) {
         setClipToolError(frozenTrackMessage(soundTarget))
         return
       }
-      const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
+      const targetProjectId = props.project.id
       try {
         if (!(await flushBeforeServerOp())) return
-        const result = await api.placeSoundPoolEntry(props.project.id, soundPoolEntryId, pos.ticks, soundTarget?.id)
+        if (projectIdRef.current !== targetProjectId) return
+        const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
+        const result = await api.placeSoundPoolEntry(targetProjectId, soundPoolEntryId, pos.ticks, soundTarget?.id)
+        if (projectIdRef.current !== targetProjectId) return
         if (result?.project && result.project.id === undoBase.id) {
           props.onProjectAdopted?.(result.project, undoBase)
         }
       } catch (error) {
-        setClipToolError(arrangementErrorDetail(error))
+        if (projectIdRef.current === targetProjectId) setClipToolError(arrangementErrorDetail(error))
       }
       return
     }
@@ -5904,15 +5955,18 @@ export default function ArrangementView(props: Props) {
       setClipToolError(frozenTrackMessage(targetTrack))
       return
     }
-    const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
+    const targetProjectId = props.project.id
     try {
       if (!(await flushBeforeServerOp())) return
-      const result = await api.placeMediaClip(props.project.id, mediaName, pos.ticks, targetTrack?.id)
+      if (projectIdRef.current !== targetProjectId) return
+      const undoBase = JSON.parse(JSON.stringify(projectRef.current)) as Project
+      const result = await api.placeMediaClip(targetProjectId, mediaName, pos.ticks, targetTrack?.id)
+      if (projectIdRef.current !== targetProjectId) return
       if (result?.project && result.project.id === undoBase.id) {
         props.onProjectAdopted?.(result.project, undoBase)
       }
     } catch (error) {
-      setClipToolError(arrangementErrorDetail(error))
+      if (projectIdRef.current === targetProjectId) setClipToolError(arrangementErrorDetail(error))
     }
   }
 

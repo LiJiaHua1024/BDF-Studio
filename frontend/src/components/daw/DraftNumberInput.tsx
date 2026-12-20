@@ -34,6 +34,8 @@ export function DraftNumberInput({
 }: DraftNumberInputProps) {
   const [draft, setDraft] = useState<string | null>(null)
   const skipNextBlurCommitRef = useRef(false)
+  const baselineRef = useRef<number | null>(null)
+  const committedDuringFocusRef = useRef(false)
   const displayValue = value === null ? '' : (format ? format(value) : String(value))
 
   function commitDraft() {
@@ -67,6 +69,8 @@ export function DraftNumberInput({
       value={draft !== null ? draft : displayValue}
       onFocus={() => {
         skipNextBlurCommitRef.current = false
+        baselineRef.current = value
+        committedDuringFocusRef.current = false
         setDraft(displayValue)
       }}
       onBlur={() => {
@@ -88,6 +92,10 @@ export function DraftNumberInput({
         if (event.key === 'Escape') {
           event.preventDefault()
           skipNextBlurCommitRef.current = true
+          if (committedDuringFocusRef.current && baselineRef.current !== null) {
+            onCommit(baselineRef.current)
+          }
+          committedDuringFocusRef.current = false
           setDraft(null)
           event.currentTarget.blur()
         } else if (event.key === 'Enter') {
@@ -105,6 +113,7 @@ export function DraftNumberInput({
         if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.' || trimmed.endsWith('.')) return
         const parsed = Number(trimmed)
         if (Number.isFinite(parsed) && (!integer || Number.isInteger(parsed)) && parsed >= min && parsed <= max) {
+          committedDuringFocusRef.current = true
           onCommit(parsed)
         }
       }}

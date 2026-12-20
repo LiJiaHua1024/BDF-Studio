@@ -4,7 +4,8 @@ import type { BuiltInEffectType, BusTrack, EffectInstance, FxChainPreset, FxLibr
 import { projectMasterVolume } from '../types'
 import LevelMeter from './LevelMeter'
 import LoudnessMeter from './LoudnessMeter'
-import { api, whenAuthSessionReady } from '../api'
+import { api } from '../api'
+import { subscribeServerEvent } from '../eventStream'
 import { tr, useI18n } from '../i18n'
 import { DawCheckbox, DawDisclosure, DawKnob, DawSelect, DawSlider, DraftNumberInput } from './daw'
 import { isImeComposing } from '../shortcuts'
@@ -889,7 +890,6 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
   useEffect(() => {
     if (!libraryOpen) return
     let cancelled = false
-    let events: EventSource | null = null
     setLibraryError('')
     const loadLibrary = () => {
       api.fxLibrary().then(library => {
@@ -899,14 +899,10 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
       })
     }
     loadLibrary()
-    void whenAuthSessionReady().then(() => {
-      if (cancelled) return
-      events = new EventSource('/api/events')
-      events.addEventListener('fx_library', loadLibrary)
-    })
+    const unsubscribe = subscribeServerEvent('fx_library', loadLibrary)
     return () => {
       cancelled = true
-      events?.close()
+      unsubscribe()
     }
   }, [libraryOpen])
   const blurLibraryFocus = () => {

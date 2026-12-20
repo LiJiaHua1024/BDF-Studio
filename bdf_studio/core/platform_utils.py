@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +45,16 @@ _WINDOWS_RESERVED_NAMES = frozenset({
     *(f"COM{i}" for i in range(1, 10)),
     *(f"LPT{i}" for i in range(1, 10)),
 })
+
+_SAFE_PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def safe_project_id(project_id: str) -> str:
+    """Validate and return a safe single-component project identifier."""
+    candidate = str(project_id or "")
+    if not _SAFE_PROJECT_ID_RE.fullmatch(candidate) or candidate.upper() in _WINDOWS_RESERVED_NAMES:
+        raise ValueError("Invalid project id")
+    return candidate
 
 
 def acquire_file_lock(handle) -> None:

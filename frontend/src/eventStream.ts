@@ -1,0 +1,113 @@
+import { whenAuthSessionReady } from './api'
+
+type EventListenerFn = (event: MessageEvent) => void
+
+let sharedSource: EventSource | null = null
+let refCount = 0
+let opening = false
+let lifecycleBound = false
+let activeGeneration = 0
+const listenersByEvent = new Map<string, Set<EventListenerFn>>()
+const boundEventTypes = new Set<string>()
+
+function dispatchEvent(type: string, event: Event) {
+  const listeners = listenersByEvent.get(type)
+  if (!listeners || listeners.size === 0) return
+  for (const fn of [...listeners]) {
+    try {
+      fn(event as MessageEvent)
+    } catch {
+      // Isolate listener errors so sibling subscribers keep receiving events.
+    }
+  }
+}
+
+function attachEventType(source: EventSource, type: string) {
+  if (boundEventTypes.has(type)) return
+  boundEventTypes.add(type)
+  source.addEventListener(type, event => dispatchEvent(type, event))
+}
+
+function closeSharedSource() {
+  activeGeneration += 1
+  opening = false
+  if (sharedSource) {
+    sharedSource.close()
+    sharedSource = null
+  }
+  boundEventTypes.clear()
+}
+
+function bindPageLifecycle() {
+  if (lifecycleBound || typeof window === 'undefined') return
+  lifecycleBound = true
+  const onUnload = () => {
+    closeSharedSource()
+  }
+  window.addEventListener('beforeunload', onUnload)
+  window.addEventListener('pagehide', onUnload)
+}
+
+function ensureSharedSource() {
+  bindPageLifecycle()
+  if (sharedSource) {
+    for (const type of listenersByEvent.keys()) {
+      attachEventType(sharedSource, type)
+    }
+    return
+  }
+  if (opening) return
+  opening = true
+  const gen = activeGeneration
+  void whenAuthSessionReady().then(() => {
+    if (gen !== activeGeneration || refCount <= 0 || sharedSource) {
+      if (gen === activeGeneration) opening = false
+      return
+    }
+    const source = new EventSource('/api/events')
+    sharedSource = source
+    opening = false
+    boundEventTypes.clear()
+    for (const type of listenersByEvent.keys()) {
+      attachEventType(source, type)
+    }
+  }).catch(() => {
+    if (gen === activeGeneration) opening = false
+  })
+}
+
+export function subscribeServerEvent(eventType: string, listener: EventListenerFn): () => void {
+  let set = listenersByEvent.get(eventType)
+  if (!set) {
+    set = new Set()
+    listenersByEvent.set(eventType, set)
+  }
+  set.add(listener)
+  refCount += 1
+  if (sharedSource) {
+    attachEventType(sharedSource, eventType)
+  } else {
+    ensureSharedSource()
+  }
+  let unsubscribed = false
+  return () => {
+    if (unsubscribed) return
+    unsubscribed = true
+    const current = listenersByEvent.get(eventType)
+    if (current) {
+      current.delete(listener)
+      if (current.size === 0) listenersByEvent.delete(eventType)
+    }
+    refCount = Math.max(0, refCount - 1)
+    if (refCount === 0) {
+      closeSharedSource()
+    }
+  }
+}
+
+export function subscribeServerEvents(handlers: Record<string, EventListenerFn>): () => void {
+  const unsubs = Object.entries(handlers).map(([type, fn]) => subscribeServerEvent(type, fn))
+  return () => {
+    for (const unsub of unsubs) unsub()
+  }
+}

@@ -30,6 +30,7 @@ from .platform_utils import (
     atomic_write_text,
     exclusive_file_lock,
     read_text_shared,
+    safe_project_id,
     sanitize_filename_component,
 )
 
@@ -48,7 +49,12 @@ def _pool_lock(root: Path) -> Iterator[None]:
 
 
 def pool_root(data_root: Path, project_id: str) -> Path:
-    return Path(data_root) / "sound_pool" / project_id
+    safe_id = safe_project_id(project_id)
+    base = (Path(data_root) / "sound_pool").resolve()
+    target = (base / safe_id).resolve()
+    if not target.is_relative_to(base):
+        raise ValueError("Invalid project id")
+    return target
 
 
 def _index_path(root: Path) -> Path:

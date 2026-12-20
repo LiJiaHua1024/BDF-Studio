@@ -1108,9 +1108,10 @@ function AutomationLane(props: Props) {
           absolute_pitch: exact.absolute_pitch == null ? undefined : exact.absolute_pitch,
         }
       }
+      const preceding = [...source].reverse().find(point => point.ticks < tick)
       return {
         value: automationValueAt(source, tick),
-        curve: 'linear',
+        curve: preceding?.curve || 'linear',
         voiced: automationVoicedAt(source, tick),
         absolute_pitch: lane === 'pitch_cents' ? automationAbsolutePitchAt(source, tick) : undefined,
       }

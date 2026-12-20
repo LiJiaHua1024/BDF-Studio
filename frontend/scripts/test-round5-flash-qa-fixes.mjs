@@ -123,7 +123,8 @@ test('RenderPanel, HandoffPanel, MixerPanel, TrackList, TransportBar, and System
   assert.match(rp, /await flushOrSaveProject\(targetProject, t\('Please save the project before converting\.'\)\)/)
 
   for (const file of [rp, hp, mp, tl, tb]) {
-    assert.match(file, /whenAuthSessionReady\(\)\.then/)
+    assert.match(file, /from '\.\.\/eventStream'/)
+    assert.doesNotMatch(file, /new EventSource\('\/api\/events'\)/)
   }
 
   assert.match(sdp, /const sfPollTimerRef = useRef<number \| null>\(null\)/)

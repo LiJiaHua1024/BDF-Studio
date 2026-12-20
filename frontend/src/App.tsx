@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { AlertTriangle, Check, Copy, Sparkles, X } from 'lucide-react'
 import { copyTextToClipboard, isCopyableContextMenuTarget } from './clipboard'
-import { api, authedFetch, importAudio, importMidi, importMusicXML, importSvp, importUfdata, importUstx, renderFileUrl, whenAuthSessionReady } from './api'
+import { api, authedFetch, importAudio, importMidi, importMusicXML, importSvp, importUfdata, importUstx, renderFileUrl } from './api'
+import { subscribeServerEvents } from './eventStream'
 import ArrangementView from './components/ArrangementView'
 import AddLayerPanel from './components/AddLayerPanel'
 import FlashScorePanel from './components/FlashScorePanel'
@@ -1134,6 +1135,16 @@ function scheduleTrackMixAutomation(
   }
 }
 
+function isClockStallError(msg: string): boolean {
+  return (
+    msg === tr('Audio output clock stalled; rebuilding the audio engine once automatically…')
+    || msg === tr('Audio output clock stalled again after automatic recovery; playback was stopped instead of pretending transport time was advancing. Press Play to try a new output engine.')
+    || msg.startsWith('Audio output clock stalled')
+    || msg.startsWith('音频输出时钟停滞')
+    || msg.startsWith('自动恢复后音频输出时钟再次停滞')
+  )
+}
+
 function undoTransactionSignature(project: Project): string {
   const copy = JSON.parse(JSON.stringify(project)) as Project
   copy.updated_at = 0
@@ -2150,13 +2161,10 @@ export default function App() {
 
   useEffect(() => {
     let disposed = false
-    let source: EventSource | null = null
-    void whenAuthSessionReady().then(() => {
-      if (disposed) return
-      source = new EventSource('/api/events')
-      source.addEventListener('project_updated', event => {
+    const unsubscribe = subscribeServerEvents({
+      project_updated: event => {
         try {
-          const data = JSON.parse((event as MessageEvent).data)
+          const data = JSON.parse(event.data)
           const incoming = data.payload?.project
           if (incoming) {
             setProjectList(current => {
@@ -2179,10 +2187,10 @@ export default function App() {
           }
           if (incoming) reconcileSseProjectRef.current(incoming)
         } catch {}
-      })
-      source.addEventListener('project_deleted', event => {
+      },
+      project_deleted: event => {
         try {
-          const data = JSON.parse((event as MessageEvent).data)
+          const data = JSON.parse(event.data)
           const deletedId = data.payload?.project_id
           if (!deletedId) return
           setProjectList(current => current.filter(item => item.id !== deletedId))
@@ -2215,45 +2223,45 @@ export default function App() {
             })()
           }
         } catch {}
-      })
-      source.addEventListener('sound_pool', event => {
+      },
+      sound_pool: event => {
         try {
-          const data = JSON.parse((event as MessageEvent).data)
+          const data = JSON.parse(event.data)
           if (data.payload?.project_id && data.payload.project_id === projectRef.current?.id) {
             setSoundPoolSyncVersion(count => count + 1)
           }
         } catch {}
-      })
-      source.addEventListener('speech_storyboard', event => {
+      },
+      speech_storyboard: event => {
         try {
-          const data = JSON.parse((event as MessageEvent).data)
+          const data = JSON.parse(event.data)
           if (data.payload?.project_id && data.payload.project_id === projectRef.current?.id) {
             setSpeechStoryboardSyncVersion(count => count + 1)
           }
         } catch {}
-      })
-      source.addEventListener('render_job', event => {
+      },
+      render_job: event => {
         try {
-          const data = JSON.parse((event as MessageEvent).data)
+          const data = JSON.parse(event.data)
           const job = data.payload as RenderJob
           setJobs(current => [job, ...current.filter(j => j.id !== job.id)])
         } catch {}
-      })
-      source.addEventListener('system_install', event => {
+      },
+      system_install: event => {
         try {
-          const data = JSON.parse((event as MessageEvent).data)
+          const data = JSON.parse(event.data)
           if (data.payload) setInstallState(data.payload as BootstrapInstallState)
         } catch {}
-      })
-      source.addEventListener('voice_library', () => {
+      },
+      voice_library: () => {
         api.listVoices().then(setDefaultVoices).catch(() => {})
-      })
-      source.addEventListener('diffsinger_library', () => {
+      },
+      diffsinger_library: () => {
         api.systemDiagnostics().then(setDiagnostics).catch(() => {})
-      })
-      source.addEventListener('handoff', event => {
+      },
+      handoff: event => {
         try {
-          const data = JSON.parse((event as MessageEvent).data)
+          const data = JSON.parse(event.data)
           const handoffEvent = data.payload || data
           if (handoffEvent?.type === 'external_audio' && handoffEvent.payload?.file_name) {
             setHandoffExternalAudioHint({
@@ -2263,19 +2271,19 @@ export default function App() {
             })
           }
         } catch {}
-      })
-      source.addEventListener('desktop_windows', event => {
+      },
+      desktop_windows: event => {
         try {
-          const data = JSON.parse((event as MessageEvent).data)
+          const data = JSON.parse(event.data)
           if (Array.isArray(data.payload?.open_windows)) {
             setDesktopCapabilities(curr => curr ? { ...curr, open_windows: data.payload.open_windows } : curr)
           }
         } catch {}
-      })
+      },
     })
     return () => {
       disposed = true
-      source?.close()
+      unsubscribe()
     }
   }, [setProjectRef, applyLoopFromProject])
 
@@ -2661,7 +2669,7 @@ export default function App() {
     const deferred = pendingSseProjectRef.current
     pendingSseProjectRef.current = null
     if (deferred && current && deferred.id === current.id && Number(deferred.updated_at || 0) > serverUpdatedAtRef.current + 1e-6) {
-      if (undoSemanticSignature(deferred) === undoSemanticSignature(current)) {
+      if (undoTransactionSignature(deferred) === undoTransactionSignature(current)) {
         recordServerSnapshot(deferred)
       } else if (!inFlightSaveRef.current && !api.hasInFlightLocalProjectMutation()) {
         queueMicrotask(() => reconcileSseProjectRef.current(deferred))
@@ -2761,7 +2769,7 @@ export default function App() {
     setPlaying(false)
     stopPlaybackAudioRef.current()
     cancelAnimationFrame(playback.current.raf)
-    setError(current => (current.startsWith('Audio output') || current.startsWith('音频输出')) ? '' : current)
+    setError(current => (isClockStallError(current) || current.startsWith('Audio output') || current.startsWith('音频输出')) ? '' : current)
   }, [])
 
   const openProject = useCallback(async (projectId: string) => {
@@ -3670,6 +3678,16 @@ export default function App() {
         reference_voice_path: track.reference_voice_path,
         openutau_singer: track.openutau_singer || '',
         openutau_phonemizer: track.openutau_phonemizer || '',
+        vocal_engine: track.vocal_engine,
+        diffsinger_voicebank_id: track.diffsinger_voicebank_id,
+        diffsinger_vocoder_id: track.diffsinger_vocoder_id,
+        diffsinger_speaker_mix: track.diffsinger_speaker_mix ? { ...track.diffsinger_speaker_mix } : undefined,
+        diffsinger_steps: track.diffsinger_steps,
+        diffsinger_depth: track.diffsinger_depth,
+        diffsinger_language: track.diffsinger_language,
+        vocal_control_mode: track.vocal_control_mode,
+        vocal_pitch_shift: track.vocal_pitch_shift,
+        vocal_auto_shift: track.vocal_auto_shift,
         language: track.language,
         notes,
         clips: [],
@@ -4581,14 +4599,16 @@ export default function App() {
         : Math.max(0, item.buffer.duration - sourceOffsetSeconds)
       const localOffset = scheduleOffsetSeconds - sourceStartSeconds
       const clipStartClock = baseClock - localOffset
-      const sourceDur = Math.max(0, item.sourceDurationTicks || 0)
-      const clampedFadeInTicks = Math.min(Math.max(0, item.fadeInTicks || 0), sourceDur)
-      const clampedFadeOutTicks = Math.min(Math.max(0, item.fadeOutTicks || 0), Math.max(0, sourceDur - clampedFadeInTicks))
+      const effectiveDurationTicks = item.sourceDurationTicks != null
+        ? Math.max(0, item.sourceDurationTicks)
+        : Math.max(0, secondsToTicks(targetProject, rawStartSeconds + clipDurationSeconds) - item.sourceStartTicks)
+      const clampedFadeInTicks = Math.min(Math.max(0, item.fadeInTicks || 0), effectiveDurationTicks)
+      const clampedFadeOutTicks = Math.min(Math.max(0, item.fadeOutTicks || 0), Math.max(0, effectiveDurationTicks - clampedFadeInTicks))
       const fadeInSeconds = tickDurationSeconds(targetProject, item.sourceStartTicks, clampedFadeInTicks)
-      const clipEndTicks = item.sourceStartTicks + sourceDur
-      const fadeOutSeconds = item.sourceDurationTicks
+      const clipEndTicks = item.sourceStartTicks + effectiveDurationTicks
+      const fadeOutSeconds = effectiveDurationTicks > 0
         ? tickDurationSeconds(targetProject, clipEndTicks - clampedFadeOutTicks, clampedFadeOutTicks)
-        : tickDurationSeconds(targetProject, item.sourceStartTicks, clampedFadeOutTicks)
+        : 0
       const positionNow = Math.max(0, localOffset)
       const vocalDisabledSpans = !item.clip && item.track.type === 'vocal' && !item.vocalIndependent
         ? ((item.track.vocal_clips || []) as any[]).filter(clip => clip.disabled).map(clip => ({ start: Number(clip.start_ticks), end: Number(clip.start_ticks) + Number(clip.duration_ticks) }))
@@ -5187,7 +5207,7 @@ export default function App() {
                   playbackRecoveryInFlight.current = false
                   return
                 }
-                restart()
+                restart(true)
                 playbackRecoveryInFlight.current = false
               }, 400)
             } else {
@@ -5290,7 +5310,7 @@ export default function App() {
         playback.current.raf = requestAnimationFrame(step)
       }
       playback.current.raf = requestAnimationFrame(step)
-      setError(current => (current.startsWith('Audio output') || current.startsWith('音频输出')) ? '' : current)
+      setError(current => (isClockStallError(current) || current.startsWith('Audio output') || current.startsWith('音频输出')) ? '' : current)
       setPlaying(true)
     } catch (e: any) {
       stopPlaybackAudio()
@@ -5369,7 +5389,7 @@ export default function App() {
     }
     stopPlaybackAudio()
     cancelAnimationFrame(playback.current.raf)
-    setError(current => current.startsWith('Audio output clock stalled') ? '' : current)
+    setError(current => isClockStallError(current) ? '' : current)
   }, [stopPlaybackAudio])
 
   useEffect(() => {

@@ -1444,6 +1444,8 @@ def get_project(project_id: str) -> Project:
         raise HTTPException(404, str(exc)) from exc
     except CorruptProjectError as exc:
         raise HTTPException(422, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 def validate_project_editing_invariants(project: Project) -> None:
@@ -3379,7 +3381,11 @@ def duplicate_project(project_id: str):
 
 @app.delete("/api/projects/{project_id}")
 def delete_project(project_id: str):
-    if not store.delete(project_id):
+    try:
+        deleted = store.delete(project_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not deleted:
         raise HTTPException(404, "project not found")
     template_library.cleanup_instance_assets(project_id, store=store)
     event_bus.publish("project_deleted", {"project_id": project_id})
@@ -3596,10 +3602,18 @@ async def generate_video_composer_music(project_id: str, session_id: str, reques
     try:
         existing_session = get_video_composer_session(project, session_id)
         prior_prompts = [message.get("text", "") for message in existing_session.get("messages", []) if message.get("role") == "user"]
-        prepared = await asyncio.to_thread(prepare_video_music_scoring, project, request.prompt, request.use_loop, prior_prompts, request.backend)
+        prepared = await asyncio.to_thread(
+            prepare_video_music_scoring,
+            project,
+            request.prompt,
+            request.use_loop,
+            prior_prompts,
+            request.backend,
+            flash_client=render_service.flash_client,
+        )
         job = await asyncio.to_thread(
             render_service.create_job,
-            project_id,
+            project.id,
             RenderMode.TEXT2MUSIC,
             caption=prepared["caption"],
             duration_seconds=prepared["duration_seconds"],
@@ -5050,9 +5064,9 @@ async def bake_vocal_predicted_pitch(project_id: str, track_id: str, request: Di
 @app.get("/api/projects/{project_id}/tracks/{track_id}/predicted-f0")
 def get_predicted_f0(project_id: str, track_id: str, optional: bool = False):
     """Return the latest DiffSinger AI predicted pitch curve and phoneme durations for a track."""
-    get_project(project_id)
+    project = get_project(project_id)
     try:
-        return render_service.predicted_f0_payload(project_id, track_id)
+        return render_service.predicted_f0_payload(project.id, track_id)
     except KeyError as exc:
         if optional:
             return None
@@ -5273,9 +5287,9 @@ async def render_sound_generate(project_id: str, request: RenderRequest):
 
 @app.get("/api/projects/{project_id}/sound-pool")
 def list_sound_pool(project_id: str) -> dict[str, Any]:
-    get_project(project_id)
+    project = get_project(project_id)
     from bdf_studio.core.sound_pool import load_pool_index, pool_root
-    entries = sorted(load_pool_index(pool_root(DATA, project_id)), key=lambda entry: float(entry.get("created_at") or 0.0), reverse=True)
+    entries = sorted(load_pool_index(pool_root(DATA, project.id)), key=lambda entry: float(entry.get("created_at") or 0.0), reverse=True)
     return {"entries": entries}
 
 
@@ -5287,36 +5301,36 @@ class SoundPoolRenameRequest(StrictRequestModel):
 
 @app.post("/api/projects/{project_id}/sound-pool/{entry_id}/rename")
 def rename_sound_pool_entry(project_id: str, entry_id: str, payload: SoundPoolRenameRequest) -> dict[str, Any]:
-    get_project(project_id)
+    project = get_project(project_id)
     from bdf_studio.core.sound_pool import pool_root, rename_pool_entry
     try:
-        entry = rename_pool_entry(pool_root(DATA, project_id), entry_id, payload.name)
+        entry = rename_pool_entry(pool_root(DATA, project.id), entry_id, payload.name)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    publish_sound_pool_update(project_id, "renamed", entry)
+    publish_sound_pool_update(project.id, "renamed", entry)
     return {"entry": entry}
 
 
 @app.delete("/api/projects/{project_id}/sound-pool/{entry_id}")
 def delete_sound_pool_entry_endpoint(project_id: str, entry_id: str) -> dict[str, Any]:
-    get_project(project_id)
+    project = get_project(project_id)
     from bdf_studio.core.sound_pool import delete_pool_entry, pool_root
     try:
-        delete_pool_entry(pool_root(DATA, project_id), entry_id)
+        delete_pool_entry(pool_root(DATA, project.id), entry_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    publish_sound_pool_update(project_id, "deleted", entry_id=entry_id)
+    publish_sound_pool_update(project.id, "deleted", entry_id=entry_id)
     return {"deleted": True}
 
 
 @app.get("/api/projects/{project_id}/sound-pool/{entry_id}/audio")
 def sound_pool_entry_audio(project_id: str, entry_id: str) -> FileResponse:
-    get_project(project_id)
+    project = get_project(project_id)
     from bdf_studio.core.sound_pool import pool_root, resolve_pool_audio
     try:
-        path = resolve_pool_audio(pool_root(DATA, project_id), entry_id)
+        path = resolve_pool_audio(pool_root(DATA, project.id), entry_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     return FileResponse(str(path), media_type="audio/wav", filename=path.name)
@@ -5450,21 +5464,21 @@ class SpeechStoryboardRequest(StrictRequestModel):
 
 @app.get("/api/projects/{project_id}/speech/storyboard")
 def speech_storyboard_get(project_id: str) -> dict[str, Any]:
-    get_project(project_id)
+    project = get_project(project_id)
     from bdf_studio.core.speech_storyboard import load_speech_storyboard_rows
-    return {"rows": load_speech_storyboard_rows(DATA, project_id)}
+    return {"rows": load_speech_storyboard_rows(DATA, project.id)}
 
 
 @app.put("/api/projects/{project_id}/speech/storyboard")
 def speech_storyboard_put(project_id: str, payload: SpeechStoryboardRequest) -> dict[str, Any]:
     """Persist the editable storyboard table per project; validation is loud and non-mutating."""
-    get_project(project_id)
+    project = get_project(project_id)
     from bdf_studio.core.speech_storyboard import save_speech_storyboard_rows
     try:
-        rows = save_speech_storyboard_rows(DATA, project_id, payload.rows)
+        rows = save_speech_storyboard_rows(DATA, project.id, payload.rows)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    publish_speech_storyboard_update(project_id, rows)
+    publish_speech_storyboard_update(project.id, rows)
     return {"rows": rows}
 
 
@@ -6530,6 +6544,7 @@ async def import_ustx_file(file: Annotated[UploadFile, File(...)]):
             source_path = _extract_ustx_package_source(tmp_path, package_dir)
         return import_ustx(
             source_path,
+            default_title=Path(file.filename or "Imported").stem,
             allowed_wave_root=package_dir,
             allow_external_waves=False,
         )
@@ -6559,7 +6574,9 @@ async def import_ufdata_file(file: Annotated[UploadFile, File(...)]):
         raise HTTPException(status_code=400, detail="Ufdata import requires .ufdata")
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
-        return await _run_sync_project_import(lambda: import_ufdata(tmp_path))
+        return await _run_sync_project_import(
+            lambda: import_ufdata(tmp_path, default_title=Path(file.filename or "Imported").stem)
+        )
     except (RuntimeError, ValueError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:

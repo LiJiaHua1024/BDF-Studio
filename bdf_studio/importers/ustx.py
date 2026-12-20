@@ -308,6 +308,7 @@ def import_ustx(
     path: Path,
     title: str | None = None,
     *,
+    default_title: str | None = None,
     allowed_wave_root: Path | None = None,
     allow_external_waves: bool = True,
 ) -> Project:
@@ -319,7 +320,7 @@ def import_ustx(
         raise RuntimeError(f"invalid USTX project: {exc}") from exc
     if not isinstance(raw, dict) or "tracks" not in raw:
         raise RuntimeError("invalid USTX project: missing tracks")
-    project = Project(title=title or str(raw.get("name") or path.stem), ppq=480)
+    project = Project(title=title or str(raw.get("name") or default_title or path.stem), ppq=480)
     tempos = _array(raw.get("tempos"), "tempos")
     if tempos:
         tempos_by_tick: dict[int, float] = {}

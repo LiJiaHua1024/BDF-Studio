@@ -117,7 +117,7 @@ def _pitch_points(raw_pitch) -> list[EnvelopePoint]:
     return sorted(points, key=lambda point: point.ticks)
 
 
-def import_ufdata(path: Path, title: str | None = None) -> Project:
+def import_ufdata(path: Path, title: str | None = None, *, default_title: str | None = None) -> Project:
     """Import a UtaFormatix `.ufdata` JSON project at 480 ticks/beat."""
     path = Path(path)
     try:
@@ -130,7 +130,7 @@ def import_ufdata(path: Path, title: str | None = None) -> Project:
     raw_project = raw.get("project")
     if not isinstance(raw_project, dict):
         raise RuntimeError("invalid Ufdata document: missing project object")
-    project = Project(title=title or str(raw_project.get("name") or path.stem), ppq=480)
+    project = Project(title=title or str(raw_project.get("name") or default_title or path.stem), ppq=480)
     measure_prefix = _integer(raw_project.get("measurePrefix", 0) or 0, "measurePrefix")
     if measure_prefix < 0:
         raise RuntimeError("invalid Ufdata measurePrefix")
