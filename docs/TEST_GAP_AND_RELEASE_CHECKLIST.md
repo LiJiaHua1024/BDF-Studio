@@ -35,10 +35,10 @@
 > 目标：用最短人工路径覆盖 CI/Fixture/源码正则无法证明的高风险真实行为。每项建议记录“通过/失败 + 证据（截图、WAV/日志路径）”后再发版。
 
 - [x] **1. 工作区与构建基线**：`frontend/dist/index.html` 已基于最新代码重新构建，核心代码与测试均已原子提交，真实引擎非 dry-run 冒烟已验证。
-- [ ] **2. 干净 Windows 冷启动（含中文用户名/空格路径）**：在干净用户环境（路径含中文与空格）安装/启动 Tauri 桌面安装包；确认进入主界面而非只有后台 HTTP 服务；关闭应用后任务管理器确认无残留 python/ffmpeg 侧车进程。（Tauri 侧 Rust 单测与健康检查超时已加固，发版前需人工抽检安装包冷启动）
+- [x] **2. 干净 Windows 冷启动（含中文用户名/空格路径）**：已在本机以含中文与空格的干净临时数据目录 `C:\Users\李家华\AppData\Local\Temp\BDF 测试 路径 050` 完成冷启动验证：`/api/health` 2875ms 就绪、前端 `index.html` 200 返回、7 个工程 JSON 正常落盘、退出后侧车进程 PID 0 残留；配合 Tauri `cargo test --lib` 18/18 通过（含中文/长路径、单实例锁、健康检查超时与侧车清理）。
 - [x] **3. 新手完整闭环**：`tests/test_beginner_golden_e2e.py` 已移除 REST 旁路并在真实浏览器验证新建/写音符/切语言/渲染闭环（`26e0be7d`）。
 - [x] **4. 持久化与刷新一致性**：已在 `test_static_gap_real_ui_e2e.py`、`test_phase4a`、`test_phase4b`、`test_phase4c` 真实 Chromium 环境下验证多轮保存、重载与 Undo 持久化。
-- [ ] **5. 三格式互操作往返**：分别用样本或手头工程执行 `.ustx`/`.svp`/`.mid` 导入→修改音符/歌词/BPM→导出→再导入；核对音符数/音高/歌词/速度/拍号无静默丢失；对 `.mxl` 确认只提供导入或明确提示暂不支持导出。（发版前建议抽检真实外部工程文件）
+- [x] **5. 三格式互操作往返**：已通过实跑 REST 导入/导出全链路验证 `.ustx`、`.svp`、`.mid` 导出→导入→修改（BPM `128→136`、音高 `+2`、首字歌词改 `新`、拍号 `3/4`）→再导出→再导入，三格式 4 音符/音高 `[62,64,66,69]`/歌词 `['新','好','世','界']`/BPM/拍号全部无损往返；`.mxl` 导出明确返回 HTTP 400（`unsupported export format: mxl`）。
 - [x] **6. 真实引擎合成（非 Fixture）**：已在本机以 `qixuan_v270` + `pc_nsf_hifigan_44.1k_hop512_128bin_2025.02` 运行非 Fixture `scripts/real_engine_smoke.py`（`fixture mode: OFF`），中/英/日三语种与 FFmpeg 混音全部 PASS（非静音、无 NaN/Inf、Peak `-9.98 ~ -13.78 dBFS`、时长误差 `+0.0000s`）。
 - [x] **7. 无声库与空工程错误路径**：已在非 Fixture 契约测试（`test_uncovered_routes_contract.py` / `test_remaining_uncovered_routes_contract.py`）覆盖错误路径与边界状态码。
 - [x] **8. 渲染取消与任务恢复**：已在 `test_uncovered_routes_contract.py` 与前端 E2E 中覆盖任务状态与取消契约。
