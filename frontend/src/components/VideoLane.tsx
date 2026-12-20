@@ -251,6 +251,11 @@ export default function VideoLane(props: Props) {
     return raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
   }
 
+  useEffect(() => {
+    setActionError('')
+    setBusy(false)
+  }, [props.project.id])
+
   function isDesktopLocalImport(file: File | DesktopLocalFile): file is DesktopLocalFile {
     return Boolean((file as DesktopLocalFile).desktop_local_file)
   }
@@ -267,8 +272,8 @@ export default function VideoLane(props: Props) {
         : await api.importVideoTrack(targetProjectId, file, startTicks)
       if (projectRef.current.id !== targetProjectId) return
       if (props.onProjectAdopted(result.project, undoBase) !== false) props.onOpenMonitor()
-    } catch (error: any) { setActionError(readableError(error)) }
-    finally { setBusy(false) }
+    } catch (error: any) { if (projectRef.current.id === targetProjectId) setActionError(readableError(error)) }
+    finally { if (projectRef.current.id === targetProjectId) setBusy(false) }
   }
 
   async function replaceVideo(file: File | DesktopLocalFile) {
@@ -283,8 +288,8 @@ export default function VideoLane(props: Props) {
         : await api.replaceVideoTrack(targetProjectId, file)
       if (projectRef.current.id !== targetProjectId) return
       props.onProjectAdopted(result.project, undoBase)
-    } catch (error: any) { setActionError(readableError(error)) }
-    finally { setBusy(false) }
+    } catch (error: any) { if (projectRef.current.id === targetProjectId) setActionError(readableError(error)) }
+    finally { if (projectRef.current.id === targetProjectId) setBusy(false) }
   }
 
   async function chooseVideoFile(replace: boolean) {
@@ -321,8 +326,8 @@ export default function VideoLane(props: Props) {
       const result = await api.detachVideoAudio(targetProjectId)
       if (projectRef.current.id !== targetProjectId) return
       props.onProjectAdopted(result.project, undoBase)
-    } catch (error: any) { setActionError(readableError(error)) }
-    finally { setBusy(false) }
+    } catch (error: any) { if (projectRef.current.id === targetProjectId) setActionError(readableError(error)) }
+    finally { if (projectRef.current.id === targetProjectId) setBusy(false) }
   }
 
 
@@ -336,8 +341,8 @@ export default function VideoLane(props: Props) {
       const result = await api.reattachVideoAudio(targetProjectId)
       if (projectRef.current.id !== targetProjectId) return
       props.onProjectAdopted(result.project, undoBase)
-    } catch (error: any) { setActionError(readableError(error)) }
-    finally { setBusy(false) }
+    } catch (error: any) { if (projectRef.current.id === targetProjectId) setActionError(readableError(error)) }
+    finally { if (projectRef.current.id === targetProjectId) setBusy(false) }
   }
 
   function patchClip(patch: Record<string, number | string>) {

@@ -180,7 +180,7 @@ export function resolveEffectiveControlMode(track?: Track | null): {
   if (hasCurveEdits) return { configured: 'auto', effective: 'melody', reason: 'pitch_edits' }
 
   const hasNotePitchEdits = activeNotes.some(
-    note => (note.pitch_curve?.length || 0) > 0 || note.vibrato != null || Math.abs(Number(note.pitch_modulation ?? 1) - 1) > 1e-6,
+    note => (note.pitch_curve?.length || 0) > 0 || note.vibrato != null,
   )
   if (hasNotePitchEdits) return { configured: 'auto', effective: 'melody', reason: 'pitch_edits' }
 

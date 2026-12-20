@@ -34,7 +34,8 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-import { api, authedFetch, importAudioClip, whenAuthSessionReady } from '../api'
+import { api, authedFetch, importAudioClip } from '../api'
+import { subscribeServerEvent } from '../eventStream'
 import {
   desktopSessionToken,
   isDesktopWebView,
@@ -451,7 +452,7 @@ export default function TransportBar(props: Props) {
           }
           captured = extractAudioBufferChannel(decoder, decoded, inputChannel - 1)
         }
-        const compensated = trimAudioBuffer(decoder, captured, latencyCompMs / 1000)
+        const compensated = trimAudioBuffer(decoder, captured, latencyCompMsRef.current / 1000)
         if (compensated.duration < 0.05) throw new Error(t('recording is too short after latency compensation'))
         let output = compensated
         if (punch) {
@@ -956,19 +957,14 @@ export default function TransportBar(props: Props) {
   useEffect(() => {
     if (!managerOpen) return
     let cancelled = false
-    let events: EventSource | null = null
     const loadTemplates = () => {
       api.listTemplates().then(items => { if (!cancelled) setTemplates(items) }).catch(() => { if (!cancelled) setTemplates([]) })
     }
     loadTemplates()
-    void whenAuthSessionReady().then(() => {
-      if (cancelled) return
-      events = new EventSource('/api/events')
-      events.addEventListener('template_library', loadTemplates)
-    })
+    const unsubscribe = subscribeServerEvent('template_library', loadTemplates)
     return () => {
       cancelled = true
-      events?.close()
+      unsubscribe()
     }
   }, [managerOpen])
 

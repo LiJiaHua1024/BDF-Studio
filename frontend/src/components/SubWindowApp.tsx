@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { api, renderFileUrl, whenAuthSessionReady } from '../api'
+import { api, renderFileUrl } from '../api'
+import { subscribeServerEvents } from '../eventStream'
 import { DawAudioPlayer } from './daw'
 import { chordTrack } from '../chords'
 import {
@@ -558,14 +559,10 @@ export default function SubWindowApp(props: Props) {
   const reconcileIncomingProjectRef = useRef<(incoming: Project) => void>(() => {})
 
   useEffect(() => {
-    let disposed = false
-    let source: EventSource | null = null
-    void whenAuthSessionReady().then(() => {
-      if (disposed) return
-      source = new EventSource('/api/events')
-      source.addEventListener('project_updated', event => {
+    const unsubscribe = subscribeServerEvents({
+      project_updated: event => {
         try {
-          const data = JSON.parse((event as MessageEvent).data)
+          const data = JSON.parse(event.data)
           const incoming = data.payload?.project as Project | undefined
           const current = projectRef.current
           if (incoming) {
@@ -578,24 +575,23 @@ export default function SubWindowApp(props: Props) {
             }).catch(() => {})
           }
         } catch {}
-      })
-      source.addEventListener('render_job', event => {
+      },
+      render_job: event => {
         try {
-          const data = JSON.parse((event as MessageEvent).data)
+          const data = JSON.parse(event.data)
           const job = data.payload as RenderJob
           setJobs(current => [job, ...current.filter(item => item.id !== job.id)])
         } catch {}
-      })
-      source.addEventListener('system_install', event => {
+      },
+      system_install: event => {
         try {
-          const data = JSON.parse((event as MessageEvent).data)
+          const data = JSON.parse(event.data)
           if (data.payload) setInstallState(data.payload as BootstrapInstallState)
         } catch {}
-      })
+      },
     })
     return () => {
-      disposed = true
-      source?.close()
+      unsubscribe()
     }
   }, [setProjectRef])
 

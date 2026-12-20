@@ -38,7 +38,7 @@ test('W23-D2: AutomationLane pitch absolute_pitch, PianoRoll ja Kanji/phoneme cl
 
 test('W23-D3: ArrangementView sample drop, placeVoiceAt, resize undo, overlays, sticky labels & MixerPanel', () => {
   const arr = read('src/components/ArrangementView.tsx')
-  assert.match(arr, /api\.insertSample\(props\.project\.id, sampleId, \{ target_track_id: targetTrack!\.id, start_ticks: pos\.ticks \}\)/)
+  assert.match(arr, /api\.insertSample\((?:props\.project\.id|targetProjectId), sampleId, \{ target_track_id: targetTrack!\.id, start_ticks: pos\.ticks \}\)/)
   assert.match(arr, /const existingViews = target \? vocalClipViews\(target, ppq\) : \[\]/)
   assert.match(arr, /props\.onProjectAdopted\?\.\(response\.project, undoBase\)/)
   assert.match(arr, /const overlayTop = Math\.max\(clipTop, bodyTopY\)/)

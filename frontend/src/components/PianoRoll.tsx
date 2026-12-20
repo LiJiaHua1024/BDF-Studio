@@ -2513,6 +2513,7 @@ export default function PianoRoll(props: Props) {
       }
       return
     }
+    if (event.button !== 0) return
     setMenu(null)
     const { x, y } = pointerPos(event)
     const previousEmptyGridClick = emptyGridClickRef.current

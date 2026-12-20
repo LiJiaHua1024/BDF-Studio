@@ -22,7 +22,7 @@ test('App tracks local transaction API mutations and defers SSE reconciliation u
   )
   assert.match(
     app,
-    /const endTransaction = useCallback\(\(\) => \{\s*const base = transactionBase\.current\s*const current = projectRef\.current\s*clearTransactionState\(\)[\s\S]{0,420}setPast\(items => \[\.\.\.items\.slice\(-80\), base\]\)[\s\S]{0,480}const deferred = pendingSseProjectRef\.current\s*pendingSseProjectRef\.current = null[\s\S]{0,260}if \(undoSemanticSignature\(deferred\) === undoSemanticSignature\(current\)\) \{\s*recordServerSnapshot\(deferred\)/,
+    /const endTransaction = useCallback\(\(\) => \{\s*const base = transactionBase\.current\s*const current = projectRef\.current\s*clearTransactionState\(\)[\s\S]{0,420}setPast\(items => \[\.\.\.items\.slice\(-80\), base\]\)[\s\S]{0,480}const deferred = pendingSseProjectRef\.current\s*pendingSseProjectRef\.current = null[\s\S]{0,260}if \(undoTransactionSignature\(deferred\) === undoTransactionSignature\(current\)\) \{\s*recordServerSnapshot\(deferred\)/,
   )
 })
 

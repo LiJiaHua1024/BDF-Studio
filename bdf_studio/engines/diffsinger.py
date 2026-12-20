@@ -1198,7 +1198,10 @@ class DiffSingerEngine:
             if any(segments[k].manual_locked for k in range(s_idx, e_idx)):
                 continue
             target_frames = max(1, sum(segments[k].duration_frames for k in range(s_idx, e_idx)))
-            pred_slice = [max(0.5, float(dur_pred[k])) for k in range(s_idx, e_idx)]
+            pred_slice = [
+                float(v) if (math.isfinite(float(v)) and float(v) >= 0.5) else 0.5
+                for v in (dur_pred[k] for k in range(s_idx, e_idx))
+            ]
             total_pred = sum(pred_slice)
             if total_pred <= 0:
                 continue
@@ -1373,7 +1376,9 @@ class DiffSingerEngine:
             encoder_out = ling_out["encoder_out"]
             hidden = int(pitch_raw.get("hidden_size", voicebank.raw_config.get("hidden_size", encoder_out.shape[-1])) or encoder_out.shape[-1])
             pitch_pred = self._run_ort_session(pitch_sess, _build_pitch_inputs(encoder_out, hidden), model_path=pitch_path)[0].reshape(-1).astype(np.float32)
-        if len(pitch_pred) != total_frames:
+        if len(pitch_pred) != total_frames or not np.isfinite(pitch_pred).all():
+            if len(pitch_pred) == total_frames:
+                logger.warning("DiffSinger pitch predictor produced non-finite values; falling back to deterministic MIDI curve")
             return deterministic_midi
         return pitch_pred
 
@@ -1783,11 +1788,17 @@ class DiffSingerEngine:
         precision: str,
     ) -> str:
         acoustic_mtime = 0
+        variance_mtime = 0
         voc_mtime = 0
         try:
             acoustic_mtime = Path(vb.acoustic_path).stat().st_mtime_ns
         except OSError:
             pass
+        if getattr(vb, "variance_path", ""):
+            try:
+                variance_mtime = Path(vb.variance_path).stat().st_mtime_ns
+            except OSError:
+                pass
         try:
             voc_mtime = Path(vocoder.model_path).stat().st_mtime_ns
         except OSError:
@@ -1797,6 +1808,7 @@ class DiffSingerEngine:
             {
                 "vb": vb.id,
                 "am": acoustic_mtime,
+                "varm": variance_mtime,
                 "voc": vocoder.id,
                 "vm": voc_mtime,
                 "steps": int(req_steps),
@@ -2089,6 +2101,8 @@ class DiffSingerEngine:
                     self._run_ort_session_with_ortvalues(voc_sess, {"mel": mel_gpu, "f0": f0_voc_input})[0],
                     dtype=np.float32,
                 ).reshape(-1)
+                if not np.isfinite(waveform).all():
+                    waveform = None
                 vocoder_ms = round((time.perf_counter() - voc_t0) * 1000.0, 2)
             except JobCancelled:
                 raise
@@ -2118,6 +2132,8 @@ class DiffSingerEngine:
                     self._run_ort_session(fp32_sess, acoustic_inputs, model_path=vb.acoustic_path)[0],
                     dtype=np.float32,
                 )
+            if not np.isfinite(mel).all():
+                raise EngineUnavailable("DiffSinger acoustic model produced non-finite mel values")
             acoustic_ms = round((time.perf_counter() - ac_t0) * 1000.0, 2)
 
             # Convert mel logarithmic base cleanly when acoustic & vocoder differ
@@ -2140,6 +2156,8 @@ class DiffSingerEngine:
                 )[0],
                 dtype=np.float32,
             ).reshape(-1)
+            if not np.isfinite(waveform).all():
+                raise EngineUnavailable("DiffSinger vocoder produced non-finite waveform samples")
             vocoder_ms = round((time.perf_counter() - voc_t0) * 1000.0, 2)
 
         src_sr = int(vocoder.mel_spec.sample_rate)
@@ -2337,6 +2355,8 @@ class DiffSingerEngine:
             if res.get("phrase_cache_hit"):
                 phrase_cache_hits += 1
 
+        if len(timeline) and not np.isfinite(timeline).all():
+            raise EngineUnavailable("DiffSinger produced non-finite audio samples")
         timeline = np.nan_to_num(timeline, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
         peak = float(np.max(np.abs(timeline))) if len(timeline) else 0.0
         if peak > 0.98:

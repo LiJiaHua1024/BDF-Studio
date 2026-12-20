@@ -57,14 +57,17 @@ test('addLayerSelectionValid & validateAddLayerForm allow >600s ranges when useF
   assert.ok(panelSrc.includes('useFullProjectContext })'))
 })
 
-test('whenAuthSessionReady returns a Promise and App / SubWindowApp gate EventSource behind it (H3-3)', async () => {
+test('whenAuthSessionReady returns a Promise and shared eventStream gates EventSource behind it (H3-3)', async () => {
   const ready = whenAuthSessionReady()
   assert.ok(ready instanceof Promise)
   await ready
-  for (const rel of ['src/App.tsx', 'src/components/SubWindowApp.tsx']) {
+  const streamSrc = readFileSync(join(frontendDir, 'src/eventStream.ts'), 'utf-8')
+  assert.ok(streamSrc.includes('whenAuthSessionReady().then('), 'eventStream.ts must await whenAuthSessionReady before opening EventSource')
+  assert.ok(streamSrc.includes("new EventSource('/api/events')"))
+  for (const rel of ['src/App.tsx', 'src/components/SubWindowApp.tsx', 'src/components/RenderPanel.tsx', 'src/components/HandoffPanel.tsx', 'src/components/TrackList.tsx', 'src/components/TransportBar.tsx', 'src/components/MixerPanel.tsx']) {
     const src = readFileSync(join(frontendDir, rel), 'utf-8')
-    assert.ok(src.includes('whenAuthSessionReady().then('), `${rel} must await whenAuthSessionReady before opening EventSource`)
-    assert.ok(src.includes("new EventSource('/api/events')"))
+    assert.ok(!src.includes("new EventSource('/api/events')"), `${rel} must use shared eventStream instead of opening EventSource directly`)
+    assert.ok(src.includes('eventStream'), `${rel} must import shared eventStream`)
   }
 })
 

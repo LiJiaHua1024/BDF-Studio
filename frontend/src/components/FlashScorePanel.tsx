@@ -267,6 +267,7 @@ export default function FlashScorePanel(props: Props) {
     setAbcDirty(false)
     setLyricsDirty(false)
     setAbcDraft('')
+    setRetakeAbcPrefix('')
     setLyricsDraft('')
     setAbcMeta(null)
     setAbcError('')

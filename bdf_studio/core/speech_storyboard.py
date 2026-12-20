@@ -5,12 +5,17 @@ import json
 from pathlib import Path
 from typing import Any
 
-from bdf_studio.core.platform_utils import atomic_write_text
+from bdf_studio.core.platform_utils import atomic_write_text, read_text_shared, safe_project_id
 from bdf_studio.core.speech import validate_storyboard_rows
 
 
 def speech_storyboard_path(data_root: Path, project_id: str) -> Path:
-    return Path(data_root) / "speech_storyboards" / f"{project_id}.json"
+    safe_id = safe_project_id(project_id)
+    base = (Path(data_root) / "speech_storyboards").resolve()
+    target = (base / f"{safe_id}.json").resolve()
+    if not target.is_relative_to(base):
+        raise ValueError("Invalid project id")
+    return target
 
 
 def serialize_storyboard_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -26,7 +31,7 @@ def load_speech_storyboard_rows(data_root: Path, project_id: str) -> list[dict[s
     if not path.exists():
         return []
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(read_text_shared(path, encoding="utf-8"))
         rows = payload.get("rows") if isinstance(payload, dict) else None
         if not isinstance(rows, list):
             return []

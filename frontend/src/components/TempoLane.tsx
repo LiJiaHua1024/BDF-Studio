@@ -167,6 +167,7 @@ export default function TempoLane(props: Props) {
   const [clipboardVersion, setClipboardVersion] = useState(0)
   const [selectedTicks, setSelectedTicks] = useState<number[]>([])
   const selectionAnchorRef = useRef<number | null>(null)
+  const preserveTempoNoticeRef = useRef(false)
   const [brushActive, setBrushActive] = useState(false)
   const [rangeOpen, setRangeOpen] = useState(false)
   const rangeToggleRef = useRef<HTMLButtonElement | null>(null)
@@ -679,7 +680,11 @@ export default function TempoLane(props: Props) {
 
   useEffect(() => {
     setTickDraft(selectedPoint ? String(selectedPoint.ticks) : '')
-    setTempoNotice('')
+    if (preserveTempoNoticeRef.current) {
+      preserveTempoNoticeRef.current = false
+    } else {
+      setTempoNotice('')
+    }
   }, [selectedPoint?.ticks])
 
   function copySelectedPoints() {
@@ -710,6 +715,7 @@ export default function TempoLane(props: Props) {
       next.push(...pasted)
       writePositivePoints(project, next)
     }, false)
+    preserveTempoNoticeRef.current = shift > 0
     setSelectedTicks(pastedTicks)
     selectionAnchorRef.current = pastedTicks[pastedTicks.length - 1] ?? null
     setTempoNotice(shift > 0 ? t('Offset pasted tempo points by +{ticks}t to avoid overwriting existing points', { ticks: shift }) : '')

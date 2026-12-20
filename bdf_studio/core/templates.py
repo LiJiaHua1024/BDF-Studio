@@ -19,7 +19,9 @@ from typing import Any
 from bdf_studio.core.freeze import freeze_source_hash, validate_frozen_tracks
 from bdf_studio.core.models import Project, new_id
 from bdf_studio.core.platform_utils import (
+    _WINDOWS_RESERVED_NAMES,
     atomic_replace,
+    exclusive_file_lock,
     is_absolute_filesystem_path,
     read_text_shared,
     sanitize_filename_component,
@@ -799,7 +801,7 @@ class LocalTemplateLibrary:
             ):
                 raise ValueError("template package manifest counts are inconsistent")
             original_id = str(metadata.get("id") or "")
-            if not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", original_id):
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", original_id) or original_id.upper() in _WINDOWS_RESERVED_NAMES:
                 raise ValueError("template metadata contains an unsafe template id")
             assets = list(metadata.get("assets") or [])
             asset_names = {str(item["asset"]) for item in assets}
@@ -819,17 +821,18 @@ class LocalTemplateLibrary:
                 if is_absolute_filesystem_path(raw):
                     raise ValueError("template metadata contains a non-portable absolute path")
 
-            template_id = original_id if not (self.root / original_id).exists() else new_id("template")
-            metadata = dict(metadata)
-            metadata["id"] = template_id
-            if template_id != original_id:
-                metadata["source_template_id"] = original_id
-            metadata["imported_from_package"] = True
-            metadata["updated_at"] = time.time()
-            (staging / "template.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-            (staging / "bdf-template.json").unlink(missing_ok=True)
-            final = self.root / template_id
-            atomic_replace(staging, final)
+            with exclusive_file_lock(self.root / ".templates.lock"):
+                template_id = original_id if not (self.root / original_id).exists() else new_id("template")
+                metadata = dict(metadata)
+                metadata["id"] = template_id
+                if template_id != original_id:
+                    metadata["source_template_id"] = original_id
+                metadata["imported_from_package"] = True
+                metadata["updated_at"] = time.time()
+                (staging / "template.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+                (staging / "bdf-template.json").unlink(missing_ok=True)
+                final = self.root / template_id
+                atomic_replace(staging, final)
             return dict(metadata)
         except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError) as exc:
             shutil.rmtree(staging, ignore_errors=True)

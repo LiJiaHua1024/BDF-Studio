@@ -46,7 +46,7 @@ test('ArrangementView handles waveform failures/retries, resets selection on pro
   assert.match(arr, /function clampClipFades\(/)
   assert.ok((arr.match(/clampClipFades\(/g) || []).length >= 7)
 
-  assert.match(app, /const clampedFadeInTicks = Math\.min\(Math\.max\(0, item\.fadeInTicks \|\| 0\), sourceDur\)/)
+  assert.match(app, /const clampedFadeInTicks = Math\.min\(Math\.max\(0, item\.fadeInTicks \|\| 0\), effectiveDurationTicks\)/)
   assert.match(app, /const clampedMidiFadeIn = Math\.min\(Math\.max\(0, clip\.fade_in_ticks \|\| 0\), clipDur\)/)
   assert.ok(zh.includes("'Waveform unavailable':"))
 })

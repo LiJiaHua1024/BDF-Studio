@@ -4,7 +4,8 @@ import { copyTextToClipboard } from '../clipboard'
 import SoundPool from './SoundPool'
 import SpeechStoryboard, { type SpeechVoiceOption } from './SpeechStoryboard'
 import type { SpeechStoryboardRowPayload } from '../api'
-import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl, whenAuthSessionReady } from '../api'
+import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
+import { subscribeServerEvents } from '../eventStream'
 import { tStatus, useI18n } from '../i18n'
 import { barForTick, bpmAt, secondsToTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import type { ArrangementScoreSelection, BootstrapInstallState, DesktopExportResult, DesktopLocalFile, DiffSingerVoicebank, DiffSingerVocoder, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
@@ -309,7 +310,6 @@ function RenderPanel(props: Props) {
 
   useEffect(() => {
     let disposed = false
-    let events: EventSource | null = null
     const refresh = () => {
       api.listVoices().then(setVoices).catch(() => {})
       api.listDiffSingerVoicebanks?.().then(setDsVoicebanks).catch(() => {})
@@ -347,18 +347,16 @@ function RenderPanel(props: Props) {
       api.listSamples().then(setSamples).catch(() => {})
     }
     refresh()
-    void whenAuthSessionReady().then(() => {
-      if (disposed) return
-      events = new EventSource('/api/events')
-      events.addEventListener('voice_library', refresh)
-      events.addEventListener('diffsinger_library', refresh)
-      events.addEventListener('instrument_library', refresh)
-      events.addEventListener('media_library', refresh)
-      events.addEventListener('sample_library', refresh)
+    const unsubscribe = subscribeServerEvents({
+      voice_library: refresh,
+      diffsinger_library: refresh,
+      instrument_library: refresh,
+      media_library: refresh,
+      sample_library: refresh,
     })
     return () => {
       disposed = true
-      events?.close()
+      unsubscribe()
     }
   }, [])
 

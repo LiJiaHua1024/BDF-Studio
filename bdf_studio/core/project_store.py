@@ -4,6 +4,7 @@ import builtins
 from pathlib import Path
 
 from .models import Project, Track
+from .platform_utils import safe_project_id
 
 
 def normalize_project_tags(values) -> list[str]:
@@ -45,8 +46,12 @@ class ProjectStore:
         self.root.mkdir(parents=True, exist_ok=True)
 
     def path_for(self, project_id: str) -> Path:
-        safe = "".join(ch for ch in project_id if ch.isalnum() or ch in {"_", "-"})
-        return self.root / f"{safe}.bdfproj"
+        safe = safe_project_id(project_id)
+        root = self.root.resolve()
+        candidate = (root / f"{safe}.bdfproj").resolve()
+        if not candidate.is_relative_to(root):
+            raise ValueError("Invalid project id")
+        return candidate
 
     def create(self, title: str = "Untitled BDF Studio Project") -> Project:
         project = Project(title=title)

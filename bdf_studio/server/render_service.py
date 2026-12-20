@@ -87,6 +87,7 @@ from bdf_studio.core.platform_utils import (
     env_get,
     ffmpeg_install_hint,
     read_text_shared,
+    safe_project_id,
     subprocess_no_window_kwargs,
 )
 from bdf_studio.core.project_locks import (
@@ -754,8 +755,16 @@ class RenderService:
             self.store.save(latest_project)
             return latest_project, result
 
+    def _project_dir(self, project_id: str, base_root: Path | None = None) -> Path:
+        safe_id = safe_project_id(project_id)
+        root = (self.render_root if base_root is None else Path(base_root)).resolve()
+        candidate = (root / safe_id).resolve()
+        if not candidate.is_relative_to(root):
+            raise ValueError("Invalid project id")
+        return candidate
+
     def output_dir(self, project_id: str, job_id: str) -> Path:
-        return self.render_root / project_id / job_id
+        return self._project_dir(project_id) / job_id
 
     def snapshot_jobs(self) -> list[RenderJob]:
         """Return a thread-safe point-in-time list of tracked render jobs."""
@@ -1326,7 +1335,7 @@ class RenderService:
                 raise ValueError("backing-vocal layer generation requires reference lyrics; no active vocal lyrics overlap the selection")
 
         group_id = new_id("layergroup")
-        context_dir = self.render_root / project_id / "add_layer_inputs"
+        context_dir = self._project_dir(project_id) / "add_layer_inputs"
         context_path = context_dir / f"{group_id}-context.wav"
         try:
             if use_full_project_context:
@@ -1666,7 +1675,7 @@ class RenderService:
                 source_audio,
                 track_id,
                 clip_id,
-                self.render_root / project_id / "vocal_independent_mixes",
+                self._project_dir(project_id) / "vocal_independent_mixes",
                 allow_any_track_audio=(mode == RenderMode.COVER),
             )
             normalized_music_tracks = normalize_complete_track_classes(music_track_classes)
@@ -1735,7 +1744,7 @@ class RenderService:
                 source_audio,
                 track_id,
                 clip_id,
-                self.render_root / project_id / "vocal_independent_mixes",
+                self._project_dir(project_id) / "vocal_independent_mixes",
                 allow_any_track_audio=(mode == RenderMode.COVER),
             )
             normalized_music_track = normalize_instrument_track_name(music_track) if mode == RenderMode.INSTRUMENT_LAYER else (normalize_extract_track_name(music_track) if mode == RenderMode.EXTRACT_STEM else "")
@@ -1822,7 +1831,7 @@ class RenderService:
                 duration_seconds = quantized
                 sound_loop_crossfade_ms = crossfade
             if source_audio:
-                source_audio, _reference_duration = validate_sound_reference(str(source_audio), self.render_root.parent / "sound_inputs" / project_id)
+                source_audio, _reference_duration = validate_sound_reference(str(source_audio), self._project_dir(project_id, self.render_root.parent / "sound_inputs"))
                 source_start_s = 0.0
                 source_end_s = _reference_duration
         elif mode == RenderMode.SPEECH_GENERATE:
@@ -2031,7 +2040,7 @@ class RenderService:
             voicebank_id=voicebank_id,
             steps=steps,
         )
-        out_dir = self.render_root / project_id
+        out_dir = self._project_dir(project_id)
         out_dir.mkdir(parents=True, exist_ok=True)
         pred_path = out_dir / f"predicted_f0_{track_id}.json"
 
@@ -2208,7 +2217,7 @@ class RenderService:
         project = self.store.get(project_id)
         track = project.track(track_id)
         current_hash = vocal_render_input_hash(project, track) if track.type == TrackType.VOCAL else ""
-        pred_path = self.render_root / project_id / f"predicted_f0_{track_id}.json"
+        pred_path = self._project_dir(project_id) / f"predicted_f0_{track_id}.json"
         payload: dict | None = None
         if pred_path.is_file():
             payload = json.loads(read_text_shared(pred_path, encoding="utf-8"))
@@ -3590,7 +3599,7 @@ class RenderService:
         start_ticks = project.seconds_to_ticks(float(start_s))
         end_ticks = project.seconds_to_ticks(float(end_s))
         token = hashlib.sha256(f"analyze:{project_id}:{time.time_ns()}".encode()).hexdigest()[:16]
-        mixture = self.render_root / project_id / "music_enhance_inputs" / f"probe-{token}.wav"
+        mixture = self._project_dir(project_id) / "music_enhance_inputs" / f"probe-{token}.wav"
         try:
             render_master_range_input(project, mixture, start_ticks, end_ticks)
             return self._enhancement_conditioning(project, mixture, start_ticks, key_override="")
@@ -3624,7 +3633,7 @@ class RenderService:
         start_ticks = project.seconds_to_ticks(float(start_s))
         end_ticks = project.seconds_to_ticks(float(end_s))
         token = hashlib.sha256(f"{project_id}:{time.time_ns()}".encode()).hexdigest()[:16]
-        mixture = self.render_root / project_id / "music_enhance_inputs" / f"{token}.wav"
+        mixture = self._project_dir(project_id) / "music_enhance_inputs" / f"{token}.wav"
         try:
             render_master_range_input(project, mixture, start_ticks, end_ticks)
             conditioning = self._enhancement_conditioning(project, mixture, start_ticks, key_override)

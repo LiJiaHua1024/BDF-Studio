@@ -34,7 +34,7 @@ export function DawSelect(props: DawSelectProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [highlightIndex, setHighlightIndex] = useState(-1)
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number; minWidth: number } | null>(null)
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; minWidth: number; maxHeight: number } | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const selectRef = useRef<HTMLSelectElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
@@ -52,11 +52,18 @@ export function DawSelect(props: DawSelectProps) {
       if (!wrapRef.current) return
       const rect = wrapRef.current.getBoundingClientRect()
       const estHeight = Math.min(264, props.options.length * 29 + 10)
-      const fitsBelow = rect.bottom + 4 + estHeight <= window.innerHeight - 8
-      const top = fitsBelow ? rect.bottom + 4 : Math.max(8, rect.top - 4 - estHeight)
+      const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - 12)
+      const spaceAbove = Math.max(0, rect.top - 12)
+      const openBelow = spaceBelow >= estHeight || spaceBelow >= spaceAbove
+      const available = openBelow ? spaceBelow : spaceAbove
+      const maxHeight = Math.max(36, Math.min(260, Math.floor(available)))
+      const renderedHeight = Math.min(estHeight, maxHeight)
+      const top = openBelow
+        ? rect.bottom + 4
+        : Math.max(8, rect.top - 4 - renderedHeight)
       const minWidth = Math.min(Math.max(120, Math.round(rect.width)), Math.max(120, window.innerWidth - 16))
       const left = Math.max(8, Math.min(window.innerWidth - minWidth - 8, rect.left))
-      setMenuPos({ top, left, minWidth })
+      setMenuPos({ top, left, minWidth, maxHeight })
     }
     updatePosition()
     window.addEventListener('resize', updatePosition)
@@ -216,7 +223,7 @@ export function DawSelect(props: DawSelectProps) {
           className="bdf-select-menu"
           role="listbox"
           aria-label={props.ariaLabel || props.title || t('Options')}
-          style={{ top: menuPos.top, left: menuPos.left, minWidth: menuPos.minWidth }}
+          style={{ top: menuPos.top, left: menuPos.left, minWidth: menuPos.minWidth, maxHeight: menuPos.maxHeight }}
           onMouseDown={event => event.stopPropagation()}
         >
           {props.options.map((opt, idx) => {

@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AudioWaveform, Heart, Info, Layers, Menu, Mic, MoreHorizontal, Music2, Plus, SlidersVertical, Snowflake, Sparkles, Volume2, VolumeX, X } from 'lucide-react'
-import { api, whenAuthSessionReady } from '../api'
+import { api } from '../api'
+import { subscribeServerEvent } from '../eventStream'
 import { useI18n } from '../i18n'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
@@ -287,19 +288,14 @@ function TrackList(props: Props) {
   useEffect(() => {
     if (!voiceLibraryOpen) return
     let cancelled = false
-    let events: EventSource | null = null
     const refresh = () => {
       api.voiceLibrary()
         .then(payload => { if (!cancelled) { setVoices(payload.voices); setVoiceLibraryState(payload); setVoiceLibraryError('') } })
         .catch(error => { if (!cancelled) setVoiceLibraryError(error?.message || String(error)) })
     }
     refresh()
-    void whenAuthSessionReady().then(() => {
-      if (cancelled) return
-      events = new EventSource('/api/events')
-      events.addEventListener('voice_library', refresh)
-    })
-    return () => { cancelled = true; events?.close() }
+    const unsubscribe = subscribeServerEvent('voice_library', refresh)
+    return () => { cancelled = true; unsubscribe() }
   }, [voiceLibraryOpen])
 
   function voiceDropPayload(event: React.DragEvent): VoiceProfile | null {
