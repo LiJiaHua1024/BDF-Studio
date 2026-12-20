@@ -942,29 +942,31 @@ def render_master_context_input(project: Project, output_path: Path, minimum_dur
 def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48000, start_ticks: int | None = None, end_ticks: int | None = None) -> Path:
     mixed = _project_master_mix(project, sample_rate)
     mixed = _slice_timeline_mix(mixed, sample_rate, _validated_export_range_seconds(project, start_ticks, end_ticks))
-    output_path.parent.mkdir(parents=True, exist_ok=True)
     master_volume = project_master_volume(project)
+    if abs(master_volume - 1.0) <= 1e-9:
+        write_standards_compliant_master(mixed, output_path, sample_rate)
+        return output_path
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="bdf-studio-master-", dir=output_path.parent) as temporary:
         staged = Path(temporary) / "master.wav"
         write_standards_compliant_master(mixed, staged, sample_rate)
-        if abs(master_volume - 1.0) > 1e-9:
-            rendered, rendered_sr = read_audio(staged)
-            scaled = rendered * master_volume
-            if master_volume > 1.0:
-                scaled = apply_master_limiter(
-                    scaled,
-                    rendered_sr,
-                    EffectInstance(
-                        type="master_limiter",
-                        master_limiter=LimiterSettings(
-                            gain_db=0.0,
-                            ceiling_db=LOUDNESS_TRUE_PEAK_TARGET_DBTP,
-                            attack_ms=2.0,
-                            release_ms=50.0,
-                        ),
+        rendered, rendered_sr = read_audio(staged)
+        scaled = rendered * master_volume
+        if master_volume > 1.0:
+            scaled = apply_master_limiter(
+                scaled,
+                rendered_sr,
+                EffectInstance(
+                    type="master_limiter",
+                    master_limiter=LimiterSettings(
+                        gain_db=0.0,
+                        ceiling_db=LOUDNESS_TRUE_PEAK_TARGET_DBTP,
+                        attack_ms=2.0,
+                        release_ms=50.0,
                     ),
-                )
-            write_wav(staged, scaled, rendered_sr, normalize=False)
+                ),
+            )
+        write_wav(staged, scaled, rendered_sr, normalize=False)
         atomic_replace(staged, output_path)
     return output_path
 

@@ -45,10 +45,49 @@ def test_w25_d5_02_async_project_mutation_lock_cancellation_handshake(tmp_path):
     asyncio.run(_roundtrip())
 
 
-def test_w25_d5_03_export_master_wav_stages_atomically():
+def test_w25_d5_03_export_master_wav_stages_atomically(tmp_path, monkeypatch):
+    import numpy as np
+    import pytest
+
     src = inspect.getsource(export_master_wav)
     assert "TemporaryDirectory(" in src
     assert "atomic_replace(staged, output_path)" in src
+
+    project = Project(title="Master Atomic", bpm=120)
+    output_path = tmp_path / "master.wav"
+    dummy_samples = np.zeros((480, 2), dtype=np.float32)
+
+    # 1. Unity master_volume calls write_standards_compliant_master directly
+    # without double-staging, preserving sample-capture monkeypatch compatibility.
+    captured = {}
+
+    def _capture_only(samples, path, sr):
+        captured["path"] = path
+        return path
+
+    monkeypatch.setattr("bdf_studio.exporters.master._project_master_mix", lambda _p, _sr: dummy_samples)
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", _capture_only)
+    export_master_wav(project, output_path, sample_rate=48000)
+    assert captured["path"] == output_path
+
+    # 2. Non-unity master_volume stages atomically so a mid-write failure leaves
+    # any existing output_path completely intact.
+    output_path.write_bytes(b"ORIGINAL-MASTER-BYTES")
+    project.metadata["master_volume"] = 0.5
+
+    def _write_staged(samples, path, sr):
+        Path(path).write_bytes(b"STAGED")
+        return path
+
+    def _fail_write_wav(*args, **kwargs):
+        raise RuntimeError("simulated disk write failure")
+
+    monkeypatch.setattr("bdf_studio.exporters.master.write_standards_compliant_master", _write_staged)
+    monkeypatch.setattr("bdf_studio.exporters.master.read_audio", lambda _p: (dummy_samples, 48000))
+    monkeypatch.setattr("bdf_studio.exporters.master.write_wav", _fail_write_wav)
+    with pytest.raises(RuntimeError, match="simulated disk write failure"):
+        export_master_wav(project, output_path, sample_rate=48000)
+    assert output_path.read_bytes() == b"ORIGINAL-MASTER-BYTES"
 
 
 def test_w25_d5_04_ustx_preserves_pitch_point_at_minus_40ms(tmp_path):

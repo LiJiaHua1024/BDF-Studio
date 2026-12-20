@@ -28,6 +28,8 @@ test('W25-D2: vocalAutomation clip shell bounds, PianoRoll predictedF0 refresh, 
   const pr = read('components/PianoRoll.tsx')
   assert.match(pr, /vocalClipAutomationBounds\(props\.track, props\.clipId, 'pitch_cents'\)/)
   assert.match(pr, /function cancelActiveCanvasDrags\(\)/)
+  assert.match(pr, /dragScopeRef/)
+  assert.match(pr, /clipSwitchedAwayFromActiveDrag/)
   assert.match(pr, /cancelCanvasDragsRef\.current\(\)/)
   assert.doesNotMatch(pr, /if \(!predictedF0 && api\.predictedF0\)/)
 

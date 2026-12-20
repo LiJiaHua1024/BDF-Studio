@@ -542,7 +542,19 @@ export default function PianoRoll(props: Props) {
     }
     setVibratoEditor(null)
     setBatchLyricEditor(null)
-    cancelCanvasDragsRef.current()
+    const prevScope = dragScopeRef.current
+    dragScopeRef.current = {
+      projectId: props.project.id,
+      trackId: props.track?.id,
+      clipId: props.clipId,
+    }
+    const projectOrTrackChanged = prevScope.projectId !== props.project.id || prevScope.trackId !== props.track?.id
+    const clipSwitchedAwayFromActiveDrag = prevScope.clipId !== undefined
+      && prevScope.clipId !== props.clipId
+      && !(dragRef.current && dragRef.current.clipId === props.clipId)
+    if (projectOrTrackChanged || clipSwitchedAwayFromActiveDrag) {
+      cancelCanvasDragsRef.current()
+    }
   }, [props.project.id, props.track?.id, props.clipId])
 
   useEffect(() => () => {
@@ -558,6 +570,11 @@ export default function PianoRoll(props: Props) {
     }
   }, [])
   const cancelCanvasDragsRef = useRef<() => void>(() => {})
+  const dragScopeRef = useRef<{ projectId: string; trackId: string | undefined; clipId: string | undefined }>({
+    projectId: props.project.id,
+    trackId: props.track?.id,
+    clipId: props.clipId,
+  })
   const dragRef = useRef<DragState | null>(null)
   const pitchDragRef = useRef<{ noteId: string; pointIndex: number; startX: number; startY: number; originals: { noteId: string; pointIndex: number; offset_ms: number; cents: number }[] } | null>(null)
   const suppressAnchorContextMenuUntilRef = useRef(0)
