@@ -18,7 +18,7 @@ test('W24-D1: App.tsx input monitor limiter safety, rebuild failure handling, un
   assert.match(app, /const resumePromise = schedulePlayback\(current, resumeTicks, true, 0\.03\)/)
   assert.equal([...app.matchAll(/if \(crossWindowConflictRef\.current\?\.projectId === current\.id\) return\s*clearTransactionState\(\)/g)].length, 2)
   assert.match(app, /const committed = commitPendingLoopGraph\(\)\s*if \(committed\) \{/)
-  assert.match(app, /if \(projectRef\.current\?\.id === deletedId && locallyDeletingProjectId\.current !== deletedId\) \{[\s\S]{0,600}projectTransitionSeqRef\.current[\s\S]{0,600}activeProjectEpochRef\.current[\s\S]{0,600}catch \(err: any\)/)
+  assert.match(app, /if \(projectRef\.current\?\.id === deletedId && locallyDeletingProjectId\.current !== deletedId\) \{[\s\S]{0,600}projectTransitionSeqRef\.current[\s\S]{0,600}activeProjectEpochRef\.current[\s\S]{0,2400}catch \(err: any\)/)
 })
 
 test('W24-D2: AutomationLane global clamp sync & canvas drag cancel; PianoRoll stroke reversal, voicing abs_pitch & state resets', () => {

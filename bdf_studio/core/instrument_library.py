@@ -9,13 +9,15 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
 from bdf_studio.core.instruments import validate_instrument_name
 from bdf_studio.core.models import new_id
-from bdf_studio.core.platform_utils import atomic_write_text, read_text_shared
+from bdf_studio.core.platform_utils import atomic_write_text, exclusive_file_lock, read_text_shared
 
 MAX_LAYERS = 8
 
@@ -68,9 +70,10 @@ def validate_instrument_preset_fields(name: str, tags: list[str] | None, offset_
 
 _ROOT_LOCK_GUARD = threading.Lock()
 _ROOT_LOCKS: dict[Path, threading.RLock] = {}
+_THREAD_LOCK_STATE = threading.local()
 
 
-def _lock_for_root(root: Path) -> threading.RLock:
+def _thread_lock_for_root(root: Path) -> threading.RLock:
     resolved = Path(root).resolve(strict=False)
     with _ROOT_LOCK_GUARD:
         lock = _ROOT_LOCKS.get(resolved)
@@ -80,15 +83,41 @@ def _lock_for_root(root: Path) -> threading.RLock:
         return lock
 
 
+@contextmanager
+def _lock_for_root(root: Path) -> Iterator[None]:
+    resolved = Path(root).resolve(strict=False)
+    lock = _thread_lock_for_root(resolved)
+    depths: dict[Path, int] | None = getattr(_THREAD_LOCK_STATE, "depths", None)
+    if depths is None:
+        depths = {}
+        _THREAD_LOCK_STATE.depths = depths
+    with lock:
+        depth = depths.get(resolved, 0)
+        if depth == 0:
+            with exclusive_file_lock(resolved / ".instrument_library.lock"):
+                depths[resolved] = 1
+                try:
+                    yield
+                finally:
+                    depths.pop(resolved, None)
+        else:
+            depths[resolved] = depth + 1
+            try:
+                yield
+            finally:
+                depths[resolved] = depth
+
+
 class InstrumentLibrary:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.presets_path = self.root / "instrument_unison_presets.json"
-        self._lock = _lock_for_root(self.root)
+        self._lock_root = self.root
+        self._lock = _thread_lock_for_root(self.root)
 
     def _load(self) -> list[InstrumentUnisonPreset]:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             if not self.presets_path.exists():
                 return []
             try:
@@ -97,18 +126,18 @@ class InstrumentLibrary:
                 return []
 
     def _save(self, presets: list[InstrumentUnisonPreset]) -> None:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             atomic_write_text(
                 self.presets_path,
                 json.dumps([preset.model_dump(mode="json") for preset in presets], ensure_ascii=False, indent=2),
             )
 
     def list_presets(self) -> list[InstrumentUnisonPreset]:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             return sorted(self._load(), key=lambda preset: preset.updated_at, reverse=True)
 
     def get_preset(self, preset_id: str) -> InstrumentUnisonPreset:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             for preset in self._load():
                 if preset.id == preset_id:
                     return preset
@@ -118,14 +147,14 @@ class InstrumentLibrary:
         fields = validate_instrument_preset_fields(name, tags, offset_ms, spread, layers)
         now = time.time()
         preset = InstrumentUnisonPreset(id=new_id("instrumentunisonpreset"), created_at=now, updated_at=now, **fields)
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             presets = self._load()
             presets.append(preset)
             self._save(presets)
             return preset
 
     def update_preset(self, preset_id: str, name: str | None = None, tags: list[str] | None = None) -> InstrumentUnisonPreset:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             presets = self._load()
             for index, preset in enumerate(presets):
                 if preset.id != preset_id:
@@ -139,7 +168,7 @@ class InstrumentLibrary:
         raise KeyError(f"instrument unison preset not found: {preset_id}")
 
     def delete_preset(self, preset_id: str) -> InstrumentUnisonPreset:
-        with self._lock:
+        with _lock_for_root(self._lock_root):
             presets = self._load()
             for index, preset in enumerate(presets):
                 if preset.id == preset_id:

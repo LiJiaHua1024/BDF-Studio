@@ -7,12 +7,18 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from .models import EffectInstance, Project, new_id
-from .platform_utils import _WINDOWS_RESERVED_NAMES, atomic_write_text, read_text_shared
+from .platform_utils import (
+    _WINDOWS_RESERVED_NAMES,
+    atomic_write_text,
+    exclusive_file_lock,
+    read_text_shared,
+)
 
 EFFECT_TYPES = ("eq3", "vocal_compressor", "studio_reverb", "vocal_deesser", "vocal_eq", "master_limiter")
 BUILTIN_EFFECTS = [
@@ -148,16 +154,36 @@ def state_path(root: Path) -> Path:
 
 _ROOT_LOCK_GUARD = threading.Lock()
 _ROOT_LOCKS: dict[Path, threading.RLock] = {}
+_THREAD_LOCK_STATE = threading.local()
 
 
-def _lock_for_root(root: Path) -> threading.RLock:
+@contextmanager
+def _lock_for_root(root: Path) -> Iterator[None]:
     resolved = Path(root).resolve(strict=False)
     with _ROOT_LOCK_GUARD:
         lock = _ROOT_LOCKS.get(resolved)
         if lock is None:
             lock = threading.RLock()
             _ROOT_LOCKS[resolved] = lock
-        return lock
+    depths: dict[Path, int] | None = getattr(_THREAD_LOCK_STATE, "depths", None)
+    if depths is None:
+        depths = {}
+        _THREAD_LOCK_STATE.depths = depths
+    with lock:
+        depth = depths.get(resolved, 0)
+        if depth == 0:
+            with exclusive_file_lock(resolved / ".fx_library.lock"):
+                depths[resolved] = 1
+                try:
+                    yield
+                finally:
+                    depths.pop(resolved, None)
+        else:
+            depths[resolved] = depth + 1
+            try:
+                yield
+            finally:
+                depths[resolved] = depth
 
 
 def _atomic_json(path: Path, value: Any) -> None:

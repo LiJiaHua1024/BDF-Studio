@@ -120,6 +120,12 @@ export default function FlashScorePanel(props: Props) {
     [props.project.tracks],
   )
 
+  useEffect(() => {
+    if (selectedTrackId && !vocalTracks.some(track => track.id === selectedTrackId)) {
+      setSelectedTrackId('')
+    }
+  }, [selectedTrackId, vocalTracks])
+
   const stopAudioStream = useCallback(() => {
     pausedRef.current = false
     for (const source of activeSourcesRef.current) {

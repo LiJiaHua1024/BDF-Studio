@@ -17,7 +17,7 @@ test('App fixes solo gating, async project-switch guards, virtual MIDI keyup gua
   const epochChecks = app.match(/if \(projectRef\.current\?\.id !== latest\.id \|\| activeProjectEpochRef\.current !== epoch\) return/g) || []
   assert.equal(epochChecks.length, 5, 'createVocalDoubles, createHarmony, freezeTrack, unfreezeTrack, and bounceInPlace must check project/epoch after await')
   const videoChecks = video.match(/if \(projectRef\.current\.id !== targetProjectId\) return/g) || []
-  assert.equal(videoChecks.length, 8, 'VideoLane async handlers must check targetProjectId before and after await')
+  assert.equal(videoChecks.length, 9, 'VideoLane async handlers must check targetProjectId before and after await')
 
   // W15-D1-03: virtual keyboard onKeyUp respects editable/IME/capture/modifier guards
   assert.match(app, /const onKeyUp = \(event: KeyboardEvent\) => \{\s*const key = event\.key\.toLowerCase\(\)\s*const activePitch = virtualKeysDownRef\.current\.get\(key\)[\s\S]{0,480}if \(!virtualKeyboardActive \|\| isImeComposing\(event\) \|\| editableTarget\(event\) \|\| isShortcutCaptureEvent\(event\) \|\| event\.ctrlKey \|\| event\.metaKey \|\| event\.altKey\) return/)

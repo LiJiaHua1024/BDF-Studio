@@ -275,7 +275,7 @@ def export_ustx(project: Project, output_path: Path) -> Path:
                 phase_ratio = (note.vibrato.phase / (2.0 * math.pi)) % 1.0
                 vibrato = {
                     "length": round(max(0.0, min(100.0, (1.0 - note.vibrato.start_ratio) * 100.0)), 3),
-                    "period": round(max(5.0, min(500.0, 1000.0 / note.vibrato.frequency_hz)), 3),
+                    "period": round(max(5.0, min(500.0, 1000.0 / max(0.1, float(note.vibrato.frequency_hz)))), 3),
                     "depth": round(max(5.0, min(200.0, note.vibrato.depth_cents)), 3),
                     "in": round(max(0.0, min(100.0, note.vibrato.attack_ratio * 100.0)), 3),
                     "out": round(max(0.0, min(100.0, note.vibrato.release_ratio * 100.0)), 3),

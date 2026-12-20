@@ -64,6 +64,7 @@ export default function MusicEnhancerPanel(props: Props) {
   const abPlayerRef = useRef<EnhancerABPlayer | null>(null)
   const abJobRef = useRef('')
   const abRequestRef = useRef('')
+  const abRequestSeqRef = useRef(0)
 
   const selectionStart = Number(props.selection.start)
   const selectionEnd = Number(props.selection.end)
@@ -125,6 +126,7 @@ export default function MusicEnhancerPanel(props: Props) {
   }, [abState?.playing])
 
   const disposePlayer = () => {
+    abRequestSeqRef.current += 1
     abPlayerRef.current?.dispose()
     abPlayerRef.current = null
     abJobRef.current = ''
@@ -238,6 +240,7 @@ export default function MusicEnhancerPanel(props: Props) {
       return
     }
     setAbState({ jobId: job.id, player: null as unknown as EnhancerABPlayer, loading: true, error: '', playing: false, side: 'B', position: 0 })
+    const seq = ++abRequestSeqRef.current
     abRequestRef.current = job.id
     try {
       if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
@@ -245,8 +248,8 @@ export default function MusicEnhancerPanel(props: Props) {
         audioContextRef.current = new AudioContextClass()
       }
       const player = await EnhancerABPlayer.load(audioContextRef.current, sourceUrl, outputUrl)
-      if (abRequestRef.current !== job.id) {
-        // A newer comparison request superseded this load.
+      if (abRequestSeqRef.current !== seq || abRequestRef.current !== job.id) {
+        // A newer comparison request or close superseded this load.
         player.dispose()
         return
       }
@@ -255,7 +258,7 @@ export default function MusicEnhancerPanel(props: Props) {
       player.play(0)
       setAbState({ jobId: job.id, player, loading: false, error: '', playing: true, side: 'B', position: 0 })
     } catch (error) {
-      if (abRequestRef.current === job.id) {
+      if (abRequestSeqRef.current === seq && abRequestRef.current === job.id) {
         setAbState(null)
         setFormError(responseErrorMessage(error))
       }

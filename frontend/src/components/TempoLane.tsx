@@ -462,11 +462,18 @@ export default function TempoLane(props: Props) {
     writePositivePoints(project, sortedPositivePoints(project).filter(point => !targets.includes(point.ticks)))
   }
 
-  function writeBrushPoint(tick: number, bpm: number) {
+  function writeBrushPoints(samples: { tick: number; bpm: number }[]) {
+    if (!samples.length) return
     props.updateProject(project => {
-      if (tick <= 0) project.bpm = clampBpm(bpm)
-      else upsertPoint(project, null, tick, bpm, 'linear', null)
+      for (const { tick, bpm } of samples) {
+        if (tick <= 0) project.bpm = clampBpm(bpm)
+        else upsertPoint(project, null, tick, bpm, 'linear', null)
+      }
     }, true)
+  }
+
+  function writeBrushPoint(tick: number, bpm: number) {
+    writeBrushPoints([{ tick, bpm }])
   }
 
   function onPointerDown(event: React.PointerEvent) {
@@ -582,12 +589,14 @@ export default function TempoLane(props: Props) {
         const direction = targetTick > lastTick ? 1 : -1
         const step = brushStep * direction
         const count = Math.min(512, Math.floor(Math.abs(targetTick - lastTick) / Math.abs(step)))
+        const samples: { tick: number; bpm: number }[] = []
         for (let index = 1; index <= count; index++) {
           const tick = lastTick + step * index
           const ratio = (tick - lastTick) / (targetTick - lastTick)
-          writeBrushPoint(tick, lastBpm + (targetBpm - lastBpm) * ratio)
+          samples.push({ tick, bpm: lastBpm + (targetBpm - lastBpm) * ratio })
         }
-        writeBrushPoint(targetTick, targetBpm)
+        samples.push({ tick: targetTick, bpm: targetBpm })
+        writeBrushPoints(samples)
         drag.lastBrushTick = targetTick
         drag.lastBrushBpm = targetBpm
       } else {

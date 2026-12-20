@@ -3533,6 +3533,7 @@ export default function ArrangementView(props: Props) {
   }
 
   async function openMidiClipImport(menuItem: { trackId: string; ticks: number }) {
+    const targetProjectId = props.project.id
     const targetTrack = props.project.tracks.find(item => item.id === menuItem.trackId)
     if (targetTrack?.frozen) {
       setClipToolError(frozenTrackMessage(targetTrack))
@@ -3550,6 +3551,7 @@ export default function ArrangementView(props: Props) {
       file_types: ['MIDI files (*.mid;*.midi)'],
       allow_multiple: false,
     })
+    if (projectIdRef.current !== targetProjectId) return
     const selected = dialog?.ok && !dialog.canceled ? dialog.path : ''
     if (!selected) {
       if (!dialog) midiImportInputRef.current?.click()
@@ -4667,6 +4669,12 @@ export default function ArrangementView(props: Props) {
               if (nextEnd <= nextStart) return []
               vocalClip.start_ticks = nextStart
               vocalClip.duration_ticks = Math.max(1, nextEnd - nextStart)
+              if (cStart < interval.end && cEnd > interval.start) {
+                vocalClip.render_path = null
+                vocalClip.render_revision = 0
+                vocalClip.render_fingerprint = null
+                vocalClip.render_preroll_seconds = 0
+              }
               for (const lane of Object.values(vocalClip.automation || {})) {
                 if (Array.isArray(lane)) rippleLanePoints(lane, interval.start, interval.end, ripple)
               }
@@ -4758,18 +4766,22 @@ export default function ArrangementView(props: Props) {
   async function bounceClipInPlace(menuItem: { trackId: string; clipId?: string | null; vocalClipId?: string | null; midiClipId?: string | null }, destination: 'replace' | 'new_track') {
     const clipId = menuItem.clipId || menuItem.vocalClipId || menuItem.midiClipId || null
     if (!clipId || !props.onBounceInPlace) return
+    const targetProjectId = props.project.id
     setClipToolError('')
     setClipToolNotice('')
     setClipProcessing(`bounce-${destination}`)
     try {
       await props.onBounceInPlace(menuItem.trackId, clipId, destination)
+      if (projectIdRef.current !== targetProjectId) return
       setClipToolNotice(destination === 'replace' ? t('Bounced clip in place to editable PCM audio') : t('Bounced clip to a new audio track'))
       setMenu(null)
     } catch (error: any) {
-      const raw = error?.message || String(error)
-      setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+      if (projectIdRef.current === targetProjectId) {
+        const raw = error?.message || String(error)
+        setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+      }
     } finally {
-      setClipProcessing('')
+      if (projectIdRef.current === targetProjectId) setClipProcessing('')
     }
   }
 

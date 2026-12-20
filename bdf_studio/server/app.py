@@ -586,6 +586,13 @@ async def _stream_upload_to_path(
     return total
 
 
+def _safe_upload_tempfile_suffix(suffix: str) -> str:
+    lower = str(suffix or "").lower()
+    if lower == TEMPLATE_PACKAGE_SUFFIX.lower() or re.fullmatch(r"\.[a-z0-9]{1,8}", lower):
+        return lower
+    return ".bin"
+
+
 async def _stream_upload_to_tempfile(
     upload: UploadFile,
     *,
@@ -594,9 +601,10 @@ async def _stream_upload_to_tempfile(
     prefix: str = "bdf-studio-upload-",
     directory: Path | None = None,
 ) -> Path:
+    safe_suffix = _safe_upload_tempfile_suffix(suffix)
     with tempfile.NamedTemporaryFile(
         prefix=prefix,
-        suffix=suffix,
+        suffix=safe_suffix,
         dir=str(directory) if directory is not None else None,
         delete=False,
     ) as tmp:
@@ -1888,6 +1896,8 @@ def system_runtime_log() -> dict[str, Any]:
 
 @app.post("/api/system/log/open-directory")
 def system_open_log_directory() -> dict[str, Any]:
+    if is_remote_mode():
+        raise HTTPException(403, "opening host directories is disabled in remote mode")
     log_dir = desktop_log_path(DATA).parent
     try:
         open_directory_in_file_manager(log_dir)
@@ -2453,25 +2463,30 @@ def handoff_status() -> dict[str, Any]:
     return handoff_service.status()
 
 
-@app.put("/api/handoff/settings")
-def update_handoff_settings(payload: HandoffSettingsRequest) -> dict[str, Any]:
-    patch = {key: value for key, value in payload.model_dump().items() if value is not None}
+def _require_handoff_root_allowed(target_dir: Path | str | None) -> None:
+    if not target_dir:
+        return
     if is_remote_mode() and str(env_get("BDF_STUDIO_HANDOFF_ALLOW_EXTERNAL", "") or "").strip().lower() not in {
         "1", "true", "yes",
     }:
-        target_dir = patch.get("directory")
-        if target_dir is None and patch.get("enabled"):
-            existing = handoff_service.settings().get("directory")
-            target_dir = str(existing).strip() if existing else None
-        if target_dir:
-            try:
-                resolved_target = Path(str(target_dir)).expanduser().resolve(strict=False)
-                if not resolved_target.is_relative_to(DATA.resolve()):
-                    raise HTTPException(422, "remote mode restricts handoff directory to inside BDF_STUDIO_DATA_DIR")
-            except HTTPException:
-                raise
-            except (OSError, ValueError) as exc:
-                raise HTTPException(422, str(exc)) from exc
+        try:
+            resolved_target = Path(str(target_dir)).expanduser().resolve(strict=False)
+            if not resolved_target.is_relative_to(DATA.resolve()):
+                raise HTTPException(422, "remote mode restricts handoff directory to inside BDF_STUDIO_DATA_DIR")
+        except HTTPException:
+            raise
+        except (OSError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+
+@app.put("/api/handoff/settings")
+def update_handoff_settings(payload: HandoffSettingsRequest) -> dict[str, Any]:
+    patch = {key: value for key, value in payload.model_dump().items() if value is not None}
+    target_dir = patch.get("directory")
+    if target_dir is None and patch.get("enabled"):
+        existing = handoff_service.settings().get("directory")
+        target_dir = str(existing).strip() if existing else None
+    _require_handoff_root_allowed(target_dir)
     try:
         settings = handoff_service.update_settings(patch)
     except ValueError as exc:
@@ -2483,6 +2498,7 @@ def update_handoff_settings(payload: HandoffSettingsRequest) -> dict[str, Any]:
 @app.post("/api/handoff/scan")
 def scan_handoff_hotfolder() -> dict[str, Any]:
     try:
+        _require_handoff_root_allowed(handoff_service.configured_directory())
         detected = handoff_service.scan_once(strict=True)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -2495,6 +2511,7 @@ def create_handoff_package(payload: HandoffProjectRequest) -> dict[str, Any]:
         root = handoff_service.configured_directory()
         if root is None:
             raise ValueError("configure and enable a handoff directory first")
+        _require_handoff_root_allowed(root)
         return export_handoff_package(get_project(payload.project_id), root)
     except Exception as exc:
         raise _handoff_http_error(exc) from exc
@@ -2506,6 +2523,7 @@ def create_handoff_stems(payload: HandoffProjectRequest) -> dict[str, Any]:
         root = handoff_service.configured_directory()
         if root is None:
             raise ValueError("configure and enable a handoff directory first")
+        _require_handoff_root_allowed(root)
         return prepare_stems_handoff(get_project(payload.project_id), root)
     except Exception as exc:
         raise _handoff_http_error(exc) from exc
@@ -2517,6 +2535,7 @@ def create_handoff_rendered_vocal(payload: HandoffRenderedVocalRequest) -> dict[
         root = handoff_service.configured_directory()
         if root is None:
             raise ValueError("configure and enable a handoff directory first")
+        _require_handoff_root_allowed(root)
         return prepare_rendered_vocal_track(get_project(payload.project_id), payload.track_id, root)
     except Exception as exc:
         raise _handoff_http_error(exc) from exc
@@ -2528,6 +2547,7 @@ def create_handoff_clip(payload: HandoffClipRequest) -> dict[str, Any]:
         root = handoff_service.configured_directory()
         if root is None:
             raise ValueError("configure and enable a handoff directory first")
+        _require_handoff_root_allowed(root)
         return prepare_clip_handoff(get_project(payload.project_id), payload.track_id, payload.kind, payload.clip_id, root)
     except Exception as exc:
         raise _handoff_http_error(exc) from exc
@@ -2536,9 +2556,11 @@ def create_handoff_clip(payload: HandoffClipRequest) -> dict[str, Any]:
 @app.get("/api/handoff/file")
 def download_handoff_file(path: str):
     try:
+        _require_handoff_root_allowed(handoff_service.configured_directory())
         source = handoff_service.validate_file_in_directory(path)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    _require_handoff_root_allowed(source)
     return FileResponse(str(source), filename=source.name)
 
 
@@ -4063,7 +4085,9 @@ async def import_midi_clips_endpoint(
     start_ticks: int = Form(0),
 ):
     project = await asyncio.to_thread(get_project, project_id)
-    suffix = Path(file.filename or "input.mid").suffix or ".mid"
+    suffix = Path(file.filename or "input.mid").suffix.lower() or ".mid"
+    if suffix not in {".mid", ".midi"}:
+        raise HTTPException(status_code=400, detail="MIDI import requires .mid or .midi")
     title = Path(file.filename or "Imported MIDI").stem
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
@@ -5735,6 +5759,13 @@ def list_diffsinger_vocoders():
 
 @app.post("/api/diffsinger/import")
 def import_diffsinger_path(request: DiffSingerImportPathRequest):
+    if is_remote_mode() and str(env_get("BDF_STUDIO_ALLOW_REMOTE_INSTALL", "") or "").strip().lower() not in {
+        "1", "true", "yes",
+    }:
+        raise HTTPException(
+            403,
+            "local path DiffSinger import is disabled in remote mode; set BDF_STUDIO_ALLOW_REMOTE_INSTALL=1 on the host to allow",
+        )
     try:
         result = render_service.diffsinger_library.import_path(request.path, kind_hint=request.kind)
     except FileNotFoundError as exc:
@@ -6525,7 +6556,9 @@ async def _run_sync_project_import(loader) -> dict[str, Any]:
 
 @app.post("/api/import/midi")
 async def import_midi_file(file: Annotated[UploadFile, File(...)], general_midi: bool = Form(False)):
-    suffix = Path(file.filename or "input.mid").suffix or ".mid"
+    suffix = Path(file.filename or "input.mid").suffix.lower() or ".mid"
+    if suffix not in {".mid", ".midi"}:
+        raise HTTPException(status_code=400, detail="MIDI import requires .mid or .midi")
     title = Path(file.filename or "Imported MIDI").stem
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("score"))
     try:
@@ -6553,8 +6586,10 @@ async def import_musicxml_file(file: Annotated[UploadFile, File(...)], mode: str
 
 @app.post("/api/import/ustx")
 async def import_ustx_file(file: Annotated[UploadFile, File(...)]):
-    suffix = Path(file.filename or "input.ustx").suffix or ".ustx"
-    tier = "media" if suffix.lower() == ".zip" else "score"
+    suffix = Path(file.filename or "input.ustx").suffix.lower() or ".ustx"
+    if suffix not in {".ustx", ".zip"}:
+        raise HTTPException(status_code=400, detail="USTX import requires .ustx or .zip")
+    tier = "media" if suffix == ".zip" else "score"
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes(tier))
     package_dir: Path | None = None
 

@@ -78,6 +78,20 @@ export function bootstrapApiToken(): string {
   }
 }
 
+export function refreshAuthSession(): Promise<void> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return Promise.resolve()
+  }
+  const token = storedApiToken()
+  if (!token) return Promise.resolve()
+  authSessionReadyPromise = fetch('/api/auth/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-BDF-Studio-Token': token },
+    body: JSON.stringify({ token }),
+  }).then(() => undefined, () => undefined)
+  return authSessionReadyPromise
+}
+
 bootstrapApiToken()
 
 let localProjectMutationInFlight = 0

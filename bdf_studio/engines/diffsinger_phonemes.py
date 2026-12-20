@@ -868,6 +868,9 @@ def resolve_note_diffsinger_phonemes(
 
     normalized_raw = raw.replace("\u2019", "'").replace("\u2018", "'")
     if lang in {"mixed", "multilingual", "zh-en", "en-zh"}:
+        remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z']+|[\s，。！？、,.!?]+", "", normalized_raw)
+        if remainder:
+            raise PhonemeError(f"unsupported characters in mixed DiffSinger lyric '{raw}': '{remainder}'")
         phones = []
         for token in re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z']+", normalized_raw):
             if "\u3400" <= token[0] <= "\u9fff" or "\uf900" <= token[0] <= "\ufaff":
@@ -882,6 +885,9 @@ def resolve_note_diffsinger_phonemes(
         return phones, False
 
     if lang in {"mixed-yue", "yue-en", "en-yue", "cantonese-english"}:
+        remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z']+|[\s，。！？、,.!?]+", "", normalized_raw)
+        if remainder:
+            raise PhonemeError(f"unsupported characters in mixed Cantonese/English DiffSinger lyric '{raw}': '{remainder}'")
         phones = []
         for token in re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z']+", normalized_raw):
             if "\u3400" <= token[0] <= "\u9fff" or "\uf900" <= token[0] <= "\ufaff":

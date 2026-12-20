@@ -48,6 +48,7 @@ from .soulx_worker import (
     WORKER_BACKEND_ENV,
     SoulXWorkerManager,
     SoulXWorkerProtocolError,
+    _generated_wav_is_usable,
     resolve_soulx_precision,
 )
 from .vram import VRAMManager, vram_manager
@@ -1098,6 +1099,8 @@ class SoulXSingerEngine:
             generated = save_dir / "generated.wav"
             if not generated.exists():
                 raise EngineUnavailable(f"SoulX-Singer completed without output: {generated}")
+            if not used_warm and not _generated_wav_is_usable(generated):
+                raise EngineUnavailable(f"SoulX-Singer produced unreadable, non-finite, or silent output: {generated}")
             _trim_score_preroll(generated, output_path, keep_preroll_s=max(0.0, min(SCORE_PREROLL_S, float(keep_preroll_s))))
             if used_warm:
                 self._worker.finish_activity()
@@ -1227,6 +1230,8 @@ class SoulXSingerEngine:
             generated = save_dir / "generated.wav"
             if not generated.exists():
                 raise EngineUnavailable(f"SoulX-Singer-SVC completed without output: {generated}")
+            if not used_warm and not _generated_wav_is_usable(generated):
+                raise EngineUnavailable(f"SoulX-Singer-SVC produced unreadable, non-finite, or silent output: {generated}")
             shutil.copyfile(generated, output_path)
             if used_warm:
                 self._worker.finish_activity()
