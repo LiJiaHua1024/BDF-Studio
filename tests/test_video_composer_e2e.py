@@ -60,7 +60,7 @@ def test_video_composer_browser_music_scoring_and_sessions(tmp_path):
             page.dblclick(".video-lane canvas", position={"x": 180, "y": 20})
             page.wait_for_selector(".video-composer", timeout=6000)
 
-            assert "LOCAL MUSIC SCORING" in page.locator(".video-composer summary").inner_text()
+            assert "LOCAL MUSIC SCORING" in page.locator(".video-composer > .oa-disclosure-summary").inner_text()
             assert "Full video" in page.locator(".video-composer-range").inner_text()
             assert "Sound effects unavailable locally" in page.locator('.video-composer-toolbar select[aria-label="Video composer mode"]').inner_text()
             page.locator(".video-composer-loop-toggle").check()

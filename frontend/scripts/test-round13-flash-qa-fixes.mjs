@@ -92,7 +92,7 @@ test('ArrangementView locks clip-mutating Audio Clip Editor controls and shortcu
   assert.match(view, /\{!trackFrozen && trimStartX >= -1/)
   assert.match(view, /\{!trackFrozen && clipEditorMenu &&/)
   assert.match(view, /ariaLabel=\{t\('Warp mode'\)\}/)
-  assert.match(view, /className="v2-audio-analyze-btn" disabled=\{clipLocked\}/)
+  assert.match(view, /className="v2-audio-analyze-btn"\s+disabled=\{clipLocked\}/)
 })
 
 test('TransportBar reverts live-edited Tempo BPM on Escape without blur commit race while preserving live 1..360 clamp (W13-06)', () => {

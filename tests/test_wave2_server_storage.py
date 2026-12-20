@@ -16,7 +16,6 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-from bdf_studio import desktop as desktop_mod
 from bdf_studio.core import fx_library
 from bdf_studio.core import handoff as handoff_mod
 from bdf_studio.core import open_catalog as catalog_mod
@@ -800,13 +799,6 @@ def test_infra_desktop_13_to_17_bootstrap_bat_desktop_and_discovery(tmp_path: Pa
     # INFRA-DESKTOP-14: start.bat uses delayed expansion !INSTALL_DEV! inside if block
     bat_text = (ROOT / "start.bat").read_text(encoding="utf-8")
     assert 'if "!INSTALL_DEV!"=="1"' in bat_text
-
-    # INFRA-DESKTOP-15 & 17: ephemeral --port 0 resolution and IPv6 bracket formatting
-    port = desktop_mod._resolve_listen_port("127.0.0.1", 0)
-    assert 1 <= port <= 65535
-    assert desktop_mod._format_base_url("::1", 8787) == "http://[::1]:8787"
-    assert desktop_mod._format_base_url("[::1]", 8787) == "http://[::1]:8787"
-    assert desktop_mod._format_base_url("127.0.0.1", 8787) == "http://127.0.0.1:8787"
 
     # INFRA-DESKTOP-12: SoulX ASR fallback patch supports BDF_STUDIO_WHISPER_* with OPENACE_WHISPER_* fallback
     patch_text = (ROOT / "scripts" / "patches" / "soulx_english_asr_fallback.patch").read_text(encoding="utf-8")

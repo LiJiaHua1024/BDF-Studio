@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import math
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Sequence
-import math
 from operator import attrgetter
 
 import numpy as np

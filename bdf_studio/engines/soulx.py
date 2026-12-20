@@ -21,6 +21,7 @@ from pypinyin import Style, lazy_pinyin
 from scipy import signal as scipy_signal
 
 from bdf_studio.core.audio import read_audio
+from bdf_studio.core.expression import _seconds_to_ticks_array, _ticks_to_seconds_array
 from bdf_studio.core.models import Note, Phoneme, Project, Track, effective_note_language
 from bdf_studio.core.phonemes import (
     PhonemeError,
@@ -30,7 +31,6 @@ from bdf_studio.core.phonemes import (
     phonemes_for_text,
     soulx_mandarin_tone3,
 )
-from bdf_studio.core.expression import _seconds_to_ticks_array, _ticks_to_seconds_array
 from bdf_studio.core.pitch import CompiledPitchEnvelope, midi_to_hz, note_expression_cents_array
 from bdf_studio.core.platform_utils import (
     atomic_replace,

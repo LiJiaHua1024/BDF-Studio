@@ -1266,19 +1266,26 @@ export default function ArrangementView(props: Props) {
       const subXs: number[] = []
       for (let t = Math.floor(liveScroll / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
         if (!isMeasureStart(props.project, t) && !isBeatStart(props.project, t)) {
-          subXs.push(Math.floor(xForTick(t)) + 0.5)
+          const x = Math.floor(xForTick(t)) + 0.5
+          if (x >= LABEL_WIDTH && x <= width) subXs.push(x)
         }
       }
       const firstGridBar = Math.max(0, barForTick(props.project, liveScroll))
       for (let bar = firstGridBar; ; bar++) {
         const barStart = ticksForBar(props.project, bar)
         if (barStart >= endTicks) break
-        if (barStart >= liveScroll - barTicks) barXs.push(Math.floor(xForTick(barStart)) + 0.5)
+        if (barStart >= liveScroll - barTicks) {
+          const x = Math.floor(xForTick(barStart)) + 0.5
+          if (x >= LABEL_WIDTH && x <= width) barXs.push(x)
+        }
         const unit = beatUnitTicks(props.project, barStart)
         const nextBarStart = ticksForBar(props.project, bar + 1)
         for (let bt = barStart + unit; bt < nextBarStart - 0.5; bt += unit) {
           if (bt >= endTicks) break
-          if (bt >= liveScroll - unit) beatXs.push(Math.floor(xForTick(bt)) + 0.5)
+          if (bt >= liveScroll - unit) {
+            const x = Math.floor(xForTick(bt)) + 0.5
+            if (x >= LABEL_WIDTH && x <= width) beatXs.push(x)
+          }
         }
       }
       if (subXs.length) {
@@ -1347,10 +1354,10 @@ export default function ArrangementView(props: Props) {
           for (const group of trackVocalGroups) {
             const x = xForTick(group.start)
             const w = Math.max(10, ((group.end - group.start) / ppq) * pxPerBeat)
-            if (x + w < LABEL_WIDTH || x > width) continue
+            if (x + w <= LABEL_WIDTH || x > width) continue
             const clipColor = group.color || track.color
             const r = Math.min(5, w / 2)
-            const offscreenEdge = x < LABEL_WIDTH - 8 || x + w > width + 8
+            const offscreenEdge = x < LABEL_WIDTH || x + w > width
             const vx1 = Math.max(LABEL_WIDTH, x)
             const vx2 = Math.min(width, x + w)
             const vw = Math.max(0, vx2 - vx1)
@@ -1433,11 +1440,11 @@ export default function ArrangementView(props: Props) {
         for (const midiClip of (frozenActive ? [] : track.midi_clips || [])) {
           const x = xForTick(midiClip.start_ticks)
           const w = Math.max(14, (midiClip.duration_ticks / ppq) * pxPerBeat)
-          if (x + w < LABEL_WIDTH || x > width) continue
+          if (x + w <= LABEL_WIDTH || x > width) continue
           const r = Math.min(5, w / 2)
           const clipSelected = props.selectedMidiClipId === midiClip.id && track.id === props.selectedTrackId
           const clipColor = midiClip.color || track.color || '#5aa7ff'
-          const offscreenMidiEdge = x < LABEL_WIDTH - 8 || x + w > width + 8
+          const offscreenMidiEdge = x < LABEL_WIDTH || x + w > width
           const mx1 = Math.max(LABEL_WIDTH, x)
           const mx2 = Math.min(width, x + w)
           const mw = Math.max(0, mx2 - mx1)
@@ -1792,6 +1799,7 @@ export default function ArrangementView(props: Props) {
           ctx.beginPath(); ctx.moveTo(x, arrangementScrollTop + RULER_HEIGHT - 3); ctx.lineTo(x, arrangementScrollTop + RULER_HEIGHT); ctx.stroke()
         }
       }
+      const bodyTopY = arrangementScrollTop + RULER_HEIGHT
       ctx.save()
       ctx.beginPath()
       ctx.rect(LABEL_WIDTH, 0, Math.max(0, width - LABEL_WIDTH), height)
@@ -1807,7 +1815,7 @@ export default function ArrangementView(props: Props) {
         const ex = xForTick(props.loopRange.end)
         if (ex >= LABEL_WIDTH && sx < width) {
           ctx.fillStyle = props.loopEnabled ? 'rgba(59, 130, 246, 0.14)' : 'rgba(59, 130, 246, 0.06)'
-          ctx.fillRect(sx, RULER_HEIGHT, ex - sx, height - RULER_HEIGHT)
+          ctx.fillRect(sx, bodyTopY, ex - sx, Math.max(0, height - bodyTopY))
           const rulerTop = arrangementScrollTop + 2
           const rulerBottom = arrangementScrollTop + RULER_HEIGHT - 2
           ctx.fillStyle = props.loopEnabled ? '#1d4ed8' : '#252f46'
@@ -1829,13 +1837,13 @@ export default function ArrangementView(props: Props) {
         const ex = xForTick(endTicks)
         if (ex >= LABEL_WIDTH && sx < width) {
           ctx.fillStyle = '#f4b94224'
-          ctx.fillRect(sx, RULER_HEIGHT, ex - sx, height - RULER_HEIGHT)
+          ctx.fillRect(sx, bodyTopY, ex - sx, Math.max(0, height - bodyTopY))
           ctx.strokeStyle = '#f4b942'
           ctx.lineWidth = 1.5
-          ctx.strokeRect(sx, RULER_HEIGHT, ex - sx, height - RULER_HEIGHT)
+          ctx.strokeRect(sx, bodyTopY, ex - sx, Math.max(0, height - bodyTopY))
           ctx.fillStyle = '#ffd27a'
           ctx.font = '10px Inter'
-          ctx.fillText(t('repaint region'), Math.max(LABEL_WIDTH + 5, sx + 5), RULER_HEIGHT + 13)
+          ctx.fillText(t('repaint region'), Math.max(LABEL_WIDTH + 5, sx + 5), bodyTopY + 13)
         }
       }
       ctx.restore()
@@ -1845,7 +1853,7 @@ export default function ArrangementView(props: Props) {
           ctx.strokeStyle = '#67e8f9'
           ctx.lineWidth = 1.5
           ctx.beginPath()
-          ctx.moveTo(guideX, RULER_HEIGHT)
+          ctx.moveTo(guideX, bodyTopY)
           ctx.lineTo(guideX, height)
           ctx.stroke()
           ctx.lineWidth = 1

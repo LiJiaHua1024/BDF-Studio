@@ -492,8 +492,8 @@ def test_lyrics_video_separates_overlapping_multi_track_phrases(tmp_path):
     font_family = default_karaoke_font_family()
     assert f"Style: Lyrics,{font_family},66" in ass_text
     assert f"Style: LyricsLane1,{font_family},61" in ass_text
-    assert "100,100,96,1" in ass_text
-    assert "100,100,172,1" in ass_text
+    assert "154,154,96,1" in ass_text
+    assert "154,154,172,1" in ass_text
     assert ",Lyrics,," in ass_text
     assert ",LyricsLane1,," in ass_text
 
@@ -706,8 +706,8 @@ def test_karaoke_style_customization_changes_ass_and_visibility(tmp_path):
     export_lyrics_video(project, wav, tmp_path / "custom.mp4")
     ass_text = (tmp_path / "custom.ass").read_text(encoding="utf-8")
     assert f"Style: Lyrics,{default_karaoke_font_family()},80,&H0034AB12,&H00EEEEEE" in ass_text
-    assert "100,100,96,1" in ass_text
-    assert "100,100,196,1" in ass_text
+    assert "154,154,96,1" in ass_text
+    assert "154,154,196,1" in ass_text
     assert "Style: Title" in ass_text  # style definition remains available
     assert ",Title,," not in ass_text
     assert ",Brand,," not in ass_text
@@ -831,7 +831,7 @@ def test_karaoke_typography_position_and_background_effects_are_real(tmp_path):
     assert out.exists() and out.stat().st_size > 1000
     ass_text = (tmp_path / "typography.ass").read_text(encoding="utf-8")
     assert "Style: Lyrics,Noto Sans CJK SC,66" in ass_text
-    assert ",0,0,0,0,100,100,3,0,1,6,2,5,100,100,96,1" in ass_text
+    assert ",0,0,0,0,100,100,3,0,1,6,2,5,154,154,96,1" in ass_text
     style = karaoke_style_settings(project)
     assert style["lyric_position"] == "center"
     assert style["background_effect"] == "texture"

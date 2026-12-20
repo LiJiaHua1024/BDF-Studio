@@ -128,8 +128,9 @@ def export_svp(project: Project, output_path: Path) -> Path:
         is_vocal = track.type == TrackType.VOCAL
         group_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"openace-svp-group/{project.id}/{track.id}"))
         if is_vocal:
-            from bdf_studio.core.expression import _ticks_to_seconds_array
             import numpy as np
+
+            from bdf_studio.core.expression import _ticks_to_seconds_array
             active_notes = track.active_vocal_notes()
             if active_notes:
                 bt = np.empty(len(active_notes) * 2, dtype=np.float64)

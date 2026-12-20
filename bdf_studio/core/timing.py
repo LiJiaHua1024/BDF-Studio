@@ -87,6 +87,7 @@ def stepped_tempo_events(project: Project, resolution_ticks: int = 120) -> list[
             events[int(point.ticks)] = float(point.bpm)
     if linear_segments:
         import numpy as np
+
         from .expression import _ticks_to_seconds_array
 
         flat_ticks: list[int] = []

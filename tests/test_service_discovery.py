@@ -73,3 +73,24 @@ def test_cli_and_mcp_cancel_requests_use_openace_port(monkeypatch, tmp_path):
         "http://127.0.0.1:8899/api/jobs/job-test/cancel",
         "http://127.0.0.1:8899/api/jobs/job-test/cancel",
     ]
+
+
+def test_server_run_passes_in_module_app_to_uvicorn_and_clears_bind_target(monkeypatch, tmp_path):
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
+    import bdf_studio.server.app as server_app
+
+    seen = {}
+
+    def fake_uvicorn_run(target, host, port, reload, timeout_keep_alive):
+        seen["target"] = target
+        seen["host"] = host
+        seen["port"] = port
+        seen["reload"] = reload
+        seen["timeout_keep_alive"] = timeout_keep_alive
+        seen["bind_target_during_run"] = server_app._RUNTIME_BIND_TARGET
+
+    monkeypatch.setattr(server_app.uvicorn, "run", fake_uvicorn_run)
+    server_app.run(["--host", "127.0.0.1", "--port", "9123"])
+    assert seen["target"] is server_app.app
+    assert seen["bind_target_during_run"] == ("127.0.0.1", 9123)
+    assert server_app._RUNTIME_BIND_TARGET is None

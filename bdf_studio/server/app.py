@@ -6940,7 +6940,7 @@ def run(argv: list[str] | None = None) -> None:
     global _RUNTIME_BIND_TARGET
     _RUNTIME_BIND_TARGET = (args.host, args.port)
     try:
-        uvicorn.run("bdf_studio.server.app:app", host=args.host, port=args.port, reload=False, timeout_keep_alive=30)
+        uvicorn.run(app, host=args.host, port=args.port, reload=False, timeout_keep_alive=30)
     finally:
         _RUNTIME_BIND_TARGET = None
         clear_loopback_discovery()
