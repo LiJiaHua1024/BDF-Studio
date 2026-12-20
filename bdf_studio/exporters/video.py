@@ -307,6 +307,7 @@ def export_project_video(
     exact_source_span = (
         has_intersection
         and abs(intersection_start - clip_start_seconds) <= 0.001
+        and not clip.offset_ticks
         and abs((intersection_end - intersection_start) - total_seconds) <= 0.001
         and abs(total_seconds - float(source_info["duration_seconds"])) <= 0.08
         and not settings.width and not settings.height and settings.frame_rate is None
@@ -324,8 +325,9 @@ def export_project_video(
         if copy_video:
             map_video = "0:v:0"
         elif has_intersection:
-            source_start = max(0.0, intersection_start - clip_start_seconds)
-            source_end = max(source_start, intersection_end - clip_start_seconds)
+            source_offset_seconds = project.ticks_to_seconds(clip.offset_ticks) if clip.offset_ticks else 0.0
+            source_start = source_offset_seconds + max(0.0, intersection_start - clip_start_seconds)
+            source_end = source_offset_seconds + max(source_start - source_offset_seconds, intersection_end - clip_start_seconds)
             pre = max(0.0, intersection_start - range_start_seconds)
             post = max(0.0, range_end_seconds - intersection_end)
             if video_picture_transform_active(clip):

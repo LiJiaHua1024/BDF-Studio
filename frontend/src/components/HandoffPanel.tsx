@@ -137,6 +137,8 @@ function HandoffPanel(props: Props) {
 
   function updateSettings(patch: Partial<HandoffSettings>, successMessage = '', options?: { lockControls?: boolean }) {
     const lockControls = options?.lockControls ?? true
+    const targetProjectId = props.project.id
+    const seq = ++actionSeqRef.current
     settingsPendingRef.current += 1
     setBusy(lockControls ? 'settings' : 'directory')
     setError('')
@@ -149,14 +151,20 @@ function HandoffPanel(props: Props) {
           const result = await api.updateHandoffSettings(patch)
           statusDirectoryRef.current = result.status.settings.directory || ''
           setStatus(result.status)
-          if (successMessage) setNotice(successMessage)
+          if (successMessage && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+            setNotice(successMessage)
+          }
         } catch (err) {
-          setError(errorText(err))
+          if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+            setError(errorText(err))
+          }
         } finally {
           settingsPendingRef.current = Math.max(0, settingsPendingRef.current - 1)
           if (settingsPendingRef.current === 0) {
             setOptimisticSettings(null)
-            setBusy('')
+            if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+              setBusy('')
+            }
           }
         }
       })
@@ -169,10 +177,13 @@ function HandoffPanel(props: Props) {
   }
 
   async function browseForDirectory() {
+    const targetProjectId = props.project.id
+    const seq = ++actionSeqRef.current
     setBusy('browse')
     setError('')
     try {
       const result = await openDesktopFolderDialog({ directory: directoryDraft || undefined })
+      if (activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
       const path = result?.path || result?.paths?.[0] || ''
       if (path) {
         setDirectoryDraft(path)
@@ -181,7 +192,9 @@ function HandoffPanel(props: Props) {
         setError(result.error)
       }
     } finally {
-      setBusy(settingsPendingRef.current > 0 ? 'settings' : '')
+      if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+        setBusy(settingsPendingRef.current > 0 ? 'settings' : '')
+      }
     }
   }
 
@@ -262,17 +275,21 @@ function HandoffPanel(props: Props) {
   }
 
   async function scanNow() {
+    const targetProjectId = props.project.id
+    const seq = ++actionSeqRef.current
     setBusy('scan')
     setError('')
     setNotice('')
     try {
       const result = await api.scanHandoffHotfolder()
       setStatus(result.status)
-      setNotice(result.detected.length ? t('Detected {count} stable external audio file(s); import remains manual.', { count: result.detected.length }) : t('Hotfolder scan completed; no new stable external audio.'))
+      if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+        setNotice(result.detected.length ? t('Detected {count} stable external audio file(s); import remains manual.', { count: result.detected.length }) : t('Hotfolder scan completed; no new stable external audio.'))
+      }
     } catch (err) {
-      setError(errorText(err))
+      if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setError(errorText(err))
     } finally {
-      setBusy('')
+      if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) setBusy('')
     }
   }
 
@@ -410,7 +427,7 @@ function HandoffPanel(props: Props) {
           {recentHotfolder.map(item => (
             <div key={`${item.path}:${item.detected_at || item.size}`} className="handoff-recent-row">
               <span title={item.path}>{item.file_name}</span>
-              <button type="button" data-testid="handoff-import-incoming-button" disabled={busy === `import:${item.path}`} onClick={() => void importIncomingAudio(item)}>{busy === `import:${item.path}` ? t('Importing…') : t('Import at playhead')}</button>
+              <button type="button" data-testid="handoff-import-incoming-button" disabled={Boolean(busy)} onClick={() => void importIncomingAudio(item)}>{busy === `import:${item.path}` ? t('Importing…') : t('Import at playhead')}</button>
               <em>{t('manual import required')}</em>
             </div>
           ))}

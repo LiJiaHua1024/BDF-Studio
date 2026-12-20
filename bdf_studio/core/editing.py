@@ -59,6 +59,7 @@ from bdf_studio.core.phonemes import (
 )
 from bdf_studio.core.routing import cleanup_bus_references, validate_project_routing
 from bdf_studio.core.timing import validate_absolute_beat_anchor
+from bdf_studio.core.video import validate_video_track
 
 AUTOMATION_KEYS = {"pitch_cents", "dynamic", "air", "falsetto", "tension", "energy", "gender", "volume", "pan"}
 
@@ -2048,37 +2049,47 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                 removed["clips"] += 1
             else:
                 next_chords: list[ChordEvent] = []
+                seen_chord_ids: set[str] = set()
                 for loop_idx in range(loops):
                     loop_base = c_start + loop_idx * original.duration_ticks
                     for ch in original.chords:
                         ch_abs_start = loop_base + ch.start_ticks
                         ch_abs_end = ch_abs_start + ch.duration_ticks
+                        emitted_id = ch.id if (loop_idx == 0 and ch.id not in seen_chord_ids) else new_id("chord")
                         if ch_abs_end <= start_ticks:
-                            next_chords.append(ch.model_copy(update={"start_ticks": ch_abs_start}))
+                            seen_chord_ids.add(emitted_id)
+                            next_chords.append(ch.model_copy(update={"id": emitted_id, "start_ticks": ch_abs_start}))
                         elif ch_abs_start >= end_ticks:
-                            next_chords.append(ch.model_copy(update={"start_ticks": max(0, ch_abs_start - ripple)}))
+                            seen_chord_ids.add(emitted_id)
+                            next_chords.append(ch.model_copy(update={"id": emitted_id, "start_ticks": max(0, ch_abs_start - ripple)}))
                         elif ch_abs_start < start_ticks and ch_abs_end > end_ticks:
+                            seen_chord_ids.add(emitted_id)
                             next_chords.append(
                                 ch.model_copy(
                                     update={
+                                        "id": emitted_id,
                                         "start_ticks": ch_abs_start,
                                         "duration_ticks": max(1, ch_abs_end - ch_abs_start - ripple),
                                     }
                                 )
                             )
                         elif ch_abs_start < start_ticks:
+                            seen_chord_ids.add(emitted_id)
                             next_chords.append(
                                 ch.model_copy(
                                     update={
+                                        "id": emitted_id,
                                         "start_ticks": ch_abs_start,
                                         "duration_ticks": max(1, start_ticks - ch_abs_start),
                                     }
                                 )
                             )
                         elif ch_abs_end > end_ticks:
+                            seen_chord_ids.add(emitted_id)
                             next_chords.append(
                                 ch.model_copy(
                                     update={
+                                        "id": emitted_id,
                                         "start_ticks": start_ticks,
                                         "duration_ticks": max(1, ch_abs_end - end_ticks),
                                     }
@@ -2113,49 +2124,82 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
             candidate.video_track.clip = None
             removed["clips"] += 1
         elif v_start < start_ticks and v_end > end_ticks:
-            v_clip.duration_ticks = max(1, v_end - v_start - ripple)
-            v_clip.fade_in_ticks = min(v_clip.fade_in_ticks, v_clip.duration_ticks)
-            v_clip.fade_out_ticks = min(v_clip.fade_out_ticks, max(0, v_clip.duration_ticks - v_clip.fade_in_ticks))
+            # Single-clip video track: keep the pre-deletion head segment so no deleted frames replay.
+            v_clip.duration_ticks = max(1, start_ticks - v_start)
+            v_clip.fade_out_ticks = 0
+            v_clip.fade_out_ms = 0
             candidate.video_track.clip = v_clip
             removed["clips"] += 1
         elif v_start < start_ticks:
             v_clip.duration_ticks = max(1, start_ticks - v_start)
             v_clip.fade_out_ticks = 0
-            v_clip.fade_in_ticks = min(v_clip.fade_in_ticks, v_clip.duration_ticks)
+            v_clip.fade_out_ms = 0
             candidate.video_track.clip = v_clip
             removed["clips"] += 1
         else:
+            v_clip.offset_ticks += end_ticks - v_start
             v_clip.start_ticks = start_ticks
             v_clip.duration_ticks = max(1, v_end - end_ticks)
             v_clip.fade_in_ticks = 0
-            v_clip.fade_out_ticks = min(v_clip.fade_out_ticks, v_clip.duration_ticks)
+            v_clip.fade_in_ms = 0
             candidate.video_track.clip = v_clip
             removed["clips"] += 1
+        if candidate.video_track.clip is not None:
+            vc = candidate.video_track.clip
+            vc.fade_in_ticks = min(max(0, vc.fade_in_ticks), vc.duration_ticks)
+            vc.fade_out_ticks = min(max(0, vc.fade_out_ticks), max(0, vc.duration_ticks - vc.fade_in_ticks))
+            max_fade_ms = max(0, int(math.floor(candidate.tick_duration_seconds(vc.start_ticks, vc.duration_ticks) * 1000.0)))
+            vc.fade_in_ms = min(max(0, vc.fade_in_ms), max_fade_ms)
+            vc.fade_out_ms = min(max(0, vc.fade_out_ms), max(0, max_fade_ms - vc.fade_in_ms))
 
     if candidate.signature_map:
-        sig_with_ticks = [
-            (candidate.ticks_for_bar(pt.bar), pt)
-            for pt in candidate.normalized_signature_map()[1:]
+        orig_points = [
+            (candidate.ticks_for_bar(pt.bar), pt.numerator, pt.denominator)
+            for pt in candidate.normalized_signature_map()
         ]
-        rebuilt_sig: dict[int, TimeSignaturePoint] = {}
-        for orig_tick, pt in sorted(sig_with_ticks, key=lambda item: item[0]):
-            if orig_tick < start_ticks:
-                rebuilt_sig[pt.bar] = pt.model_copy(deep=True)
-            elif orig_tick >= end_ticks:
-                new_tick = max(0, orig_tick - ripple)
-                temp_proj = candidate.model_copy(update={"signature_map": [rebuilt_sig[b] for b in sorted(rebuilt_sig)]})
-                new_bar = max(1, temp_proj.bar_at_tick(new_tick))
-                rebuilt_sig[new_bar] = TimeSignaturePoint(
-                    bar=new_bar,
-                    numerator=pt.numerator,
-                    denominator=pt.denominator,
-                )
-        candidate.signature_map = [rebuilt_sig[b] for b in sorted(rebuilt_sig)]
 
+        def _sig_at_orig_tick(tick: int) -> tuple[int, int]:
+            active = (orig_points[0][1], orig_points[0][2])
+            for pt_tick, num, den in orig_points:
+                if pt_tick <= tick:
+                    active = (num, den)
+                else:
+                    break
+            return active
+
+        target_events: dict[int, tuple[int, int]] = {}
+        for pt_tick, num, den in orig_points:
+            if pt_tick < start_ticks:
+                target_events[pt_tick] = (num, den)
+        target_events[start_ticks] = _sig_at_orig_tick(end_ticks)
+        for pt_tick, num, den in orig_points:
+            if pt_tick >= end_ticks:
+                target_events[max(0, pt_tick - ripple)] = (num, den)
+
+        base_num, base_den = target_events.get(0, (candidate.time_signature.numerator, candidate.time_signature.denominator))
+        candidate.time_signature = TimeSignature(numerator=base_num, denominator=base_den)
+        rebuilt_sig: list[TimeSignaturePoint] = []
+        for t in sorted(target_events):
+            if t <= 0:
+                continue
+            num, den = target_events[t]
+            temp_proj = candidate.model_copy(update={"signature_map": list(rebuilt_sig)})
+            new_bar = max(1, temp_proj.bar_at_tick(t))
+            prev_num, prev_den = (rebuilt_sig[-1].numerator, rebuilt_sig[-1].denominator) if rebuilt_sig else (base_num, base_den)
+            if prev_num == num and prev_den == den:
+                continue
+            if rebuilt_sig and rebuilt_sig[-1].bar == new_bar:
+                rebuilt_sig[-1] = TimeSignaturePoint(bar=new_bar, numerator=num, denominator=den)
+            else:
+                rebuilt_sig.append(TimeSignaturePoint(bar=new_bar, numerator=num, denominator=den))
+        candidate.signature_map = rebuilt_sig
+
+    validate_video_track(candidate)
     validate_project(candidate)
     project.tracks = candidate.tracks
     project.tempo_map = candidate.tempo_map
     project.chord_track = candidate.chord_track
     project.video_track = candidate.video_track
+    project.time_signature = candidate.time_signature
     project.signature_map = candidate.signature_map
     return {"start_ticks": start_ticks, "end_ticks": end_ticks, "ripple_ticks": ripple, "removed": removed}

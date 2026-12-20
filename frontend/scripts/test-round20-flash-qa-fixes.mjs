@@ -74,7 +74,7 @@ test('ArrangementView rippleDeleteAcrossTracks and TrackList OpenUtau host input
 
   // W20-D3-01: rippleDeleteAcrossTracks surfaces frozen error & closes menu when all frozen, preserves frozen selection on mixed deletes
   assert.match(arr, /function rippleDeleteAcrossTracks[\s\S]{0,600}if \(!items\.length\) \{\s*const owner = trackById\(allItems\[0\]\.trackId\)\s*if \(owner\) setClipToolError\(frozenTrackMessage\(owner\)\)\s*setMenu\(null\)\s*return\s*\}/)
-  assert.match(arr, /function rippleDeleteAcrossTracks[\s\S]{0,10000}setSelectedClips\(current => current\.filter\(sel => !items\.some\(item => item\.trackId === sel\.trackId && item\.clipId === sel\.clipId\)\)\)/)
+  assert.match(arr, /function rippleDeleteAcrossTracks[\s\S]{0,16000}setSelectedClips\(current => current\.filter\(sel => !items\.some\(item => item\.trackId === sel\.trackId && item\.clipId === sel\.clipId\)\)\)/)
 
   // W20-D3-02: TrackList OpenUtau host inputs disabled and guarded when menuTrack.frozen
   assert.match(tracks, /aria-label=\{t\('OpenUtau singer id'\)\}[\s\S]{0,160}disabled=\{Boolean\(menuTrack\.frozen\)\}/)

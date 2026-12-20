@@ -236,7 +236,16 @@ def _parse_scalar_value(raw: str) -> str | None:
     if text[0] in "{[&*|!>%":
         return None
     if text[0] == "'":
-        end = text.rfind("'")
+        i = 1
+        end = -1
+        while i < len(text):
+            if text[i] == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    i += 2
+                    continue
+                end = i
+                break
+            i += 1
         if end <= 0:
             return None
         tail = text[end + 1 :].strip()
@@ -244,7 +253,16 @@ def _parse_scalar_value(raw: str) -> str | None:
             return None
         return text[1:end].replace("''", "'")
     if text[0] == '"':
-        end = text.rfind('"')
+        i = 1
+        end = -1
+        while i < len(text):
+            if text[i] == "\\":
+                i += 2
+                continue
+            if text[i] == '"':
+                end = i
+                break
+            i += 1
         if end <= 0:
             return None
         tail = text[end + 1 :].strip()

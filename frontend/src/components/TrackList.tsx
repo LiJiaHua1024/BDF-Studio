@@ -192,9 +192,11 @@ function TrackList(props: Props) {
   projectIdRef.current = props.project.id
   const doublesSeqRef = useRef(0)
   const harmonySeqRef = useRef(0)
+  const menuSeqRef = useRef(0)
   useEffect(() => {
     doublesSeqRef.current += 1
     harmonySeqRef.current += 1
+    menuSeqRef.current += 1
     setDoublesTrackId(null)
     setDoublesBusy(false)
     setHarmonyTrackId(null)
@@ -365,9 +367,11 @@ function TrackList(props: Props) {
 
   async function runBounceAction(trackId: string, destination: 'replace' | 'new_track') {
     if (!props.onBounceInPlace) return
+    const targetProjectId = props.project.id
+    const menuSeq = menuSeqRef.current
     try {
       await props.onBounceInPlace(trackId, null, destination)
-      setMenu(null)
+      if (projectIdRef.current === targetProjectId && menuSeqRef.current === menuSeq) setMenu(null)
     } catch {
       // App surfaces the server error.
     }
@@ -376,9 +380,11 @@ function TrackList(props: Props) {
   async function runFreezeAction(trackId: string, unfreeze = false) {
     const callback = unfreeze ? props.onUnfreezeTrack : props.onFreezeTrack
     if (!callback) return
+    const targetProjectId = props.project.id
+    const menuSeq = menuSeqRef.current
     try {
       await callback(trackId)
-      setMenu(null)
+      if (projectIdRef.current === targetProjectId && menuSeqRef.current === menuSeq) setMenu(null)
     } catch {
       // App surfaces the truthful server error; keep the menu available for retry.
     }
@@ -451,6 +457,7 @@ function TrackList(props: Props) {
       setMenu(null)
       return
     }
+    menuSeqRef.current += 1
     setMenu({ trackId, x: event.clientX, y: event.clientY })
   }
 

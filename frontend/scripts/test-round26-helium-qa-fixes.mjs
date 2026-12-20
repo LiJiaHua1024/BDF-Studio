@@ -137,7 +137,7 @@ test('W26-D2: TempoLane, ChordLane, AutomationLane, and PianoRoll guards', () =>
 
 test('W26-D3: ArrangementView async guards & no tx across await, VideoMonitor RAF, MixerPanel EqGraph & label', () => {
   const arr = read('components/ArrangementView.tsx')
-  assert.match(arr, /function commitAsyncServerMutation\(\s*targetProjectId: string,\s*undoBase: Project,\s*mutator: \(project: Project\) => void,\s*\): boolean/)
+  assert.match(arr, /function commitAsyncServerMutation\(\s*targetProjectId: string,\s*undoBase: Project,\s*mutator: \(project: Project\) => void,\s*expectedEpoch\?: number,\s*\): boolean/)
   assert.match(arr, /Math\.min\(clipEditorMenu\.x, Math\.max\(8, window\.innerWidth - 200\)\)/)
   // None of the 14 async handlers hold beginTransaction() across await flushBeforeServerOp()
   assert.doesNotMatch(arr, /props\.beginTransaction\(\)\s*try \{\s*\/\/[^\n]*\n?\s*if \(!\(await flushBeforeServerOp\(\)\)\)/)

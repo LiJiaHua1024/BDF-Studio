@@ -54,13 +54,13 @@ test('App and SubWindowApp fix concurrent save races, guard project transitions 
   assert.match(app, /playbackStartMs: number \| null/)
   assert.match(app, /const playbackZero = !session\.playbackWasRunning && session\.playbackStartMs !== null\s*\? session\.playbackStartMs\s*: session\.startMs/)
   assert.match(app, /midiSessionRef\.current\.playbackStartMs = startedAtMs/)
-  const ctxAfterBus = app.match(/orderedBuses = busTopology\(targetProject\)[\s\S]{0,160}playback\.current\.ctx = ctx/)
+  const ctxAfterBus = app.match(/orderedBuses = busTopology\(targetProject\)[\s\S]{0,260}playback\.current\.ctx = ctx/)
   assert.ok(ctxAfterBus, 'playback.current.ctx should only be assigned after busTopology and staleness checks pass')
 
   const sub = readFileSync(join(frontendDir, 'src/components/SubWindowApp.tsx'), 'utf-8')
   assert.match(sub, /const preMergeLocal = clone\(latest\)/)
   assert.match(sub, /const mergeBase = remoteMerged \? preMergeLocal : payloadToSave\s*const mergedAfter = mergeCrossWindowProjects\(mergeBase, current, saved\)/)
-  assert.match(sub, /if \(message\.type === 'project_switch'\)[\s\S]{0,360}flushPendingSaveRef\.current\(\)/)
+  assert.match(sub, /if \(message\.type === 'project_switch'\)[\s\S]{0,420}flushPendingSaveRef\.current\(\)/)
 
   const zhShell = readFileSync(join(frontendDir, 'src/i18n/zhCN/shell.ts'), 'utf-8')
   assert.ok(zhShell.includes("'Please save or resolve conflicts on the current project before switching projects.':"))

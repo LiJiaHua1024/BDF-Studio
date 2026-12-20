@@ -1221,6 +1221,7 @@ class VideoClip(BaseModel):
     id: str = Field(default_factory=lambda: new_id("videoclip"))
     path: str
     start_ticks: int = Field(ge=0)
+    offset_ticks: int = Field(default=0, ge=0)
     duration_ticks: int = Field(gt=0)
     fade_in_ticks: int = Field(default=0, ge=0)
     fade_out_ticks: int = Field(default=0, ge=0)

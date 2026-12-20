@@ -7,6 +7,7 @@ ACE Music V1 Flash weights or relies on CC BY-NC SheetSage2 for score export.
 from __future__ import annotations
 
 import ipaddress
+import math
 import os
 import re
 import time
@@ -410,7 +411,7 @@ class AceMusicFlashClient:
             body["abc"] = bool(abc)
         if duration is not None:
             dur_value = float(duration)
-            if dur_value < 0.08 or dur_value > 600.0:
+            if not math.isfinite(dur_value) or dur_value < 0.08 or dur_value > 600.0:
                 raise FlashRequestError("duration must be between 0.08 and 600.0 seconds")
             body["duration"] = dur_value
         if seed is not None:
@@ -509,7 +510,7 @@ class AceMusicFlashClient:
         body: dict[str, Any] = {}
         if seconds is not None:
             sec = float(seconds)
-            if sec < 0.0 or sec > 600.0:
+            if not math.isfinite(sec) or sec < 0.0 or sec > 600.0:
                 raise FlashRequestError("retake seconds must be within [0, 600]")
             body["seconds"] = sec
         elif abc_prefix is not None and abc_prefix.strip():

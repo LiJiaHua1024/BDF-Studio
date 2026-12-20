@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+import math
 import os
 import shutil
 import subprocess
@@ -835,6 +836,10 @@ class ACEStepEngine:
     def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, lyrics: str = "", repaint_strength: float = 0.5, cancellation: CancellationToken | None = None, progress=None) -> Path:
         if not source_audio.exists():
             raise FileNotFoundError(source_audio)
+        if not math.isfinite(start_s) or not math.isfinite(end_s):
+            raise ValueError("repaint start and end must be finite numbers")
+        if start_s < 0 and start_s != -1:
+            raise ValueError("repaint start must be non-negative")
         if end_s != -1 and end_s <= start_s:
             raise ValueError("repaint end must be greater than start")
         strength = float(repaint_strength)

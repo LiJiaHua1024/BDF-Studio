@@ -333,7 +333,10 @@ def _embedded_video_audio_buffer(project: Project, sample_rate: int) -> tuple[np
     if data.ndim == 1:
         data = data[:, None]
     duration_seconds = project.tick_duration_seconds(clip.start_ticks, clip.duration_ticks)
-    data = data[:max(0, int(round(duration_seconds * sample_rate)))]
+    source_offset_seconds = project.ticks_to_seconds(clip.offset_ticks) if clip.offset_ticks else 0.0
+    source_start = max(0, int(round(source_offset_seconds * sample_rate)))
+    source_end = source_start + max(0, int(round(duration_seconds * sample_rate)))
+    data = data[source_start:source_end]
     if not len(data):
         return None
     proxy = AudioClip(

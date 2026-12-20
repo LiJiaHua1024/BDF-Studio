@@ -17,6 +17,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -2369,7 +2370,7 @@ class DiffSingerEngine:
         import soundfile as sf
         target = Path(output_path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp_wav = target.with_name(f".{target.name}.{os.getpid()}.tmp.wav")
+        tmp_wav = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp.wav")
         try:
             sf.write(str(tmp_wav), timeline, out_sr, subtype="PCM_24")
             atomic_replace(tmp_wav, target)

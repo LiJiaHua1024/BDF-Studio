@@ -49,9 +49,11 @@ export default function LoudnessMeter(props: Props) {
         const width = 190
         const height = 44
         const dpr = window.devicePixelRatio || 1
-        if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
-          canvas.width = width * dpr
-          canvas.height = height * dpr
+        const targetW = Math.round(width * dpr)
+        const targetH = Math.round(height * dpr)
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW
+          canvas.height = targetH
         }
         const ctx = canvas.getContext('2d')
         if (ctx) {

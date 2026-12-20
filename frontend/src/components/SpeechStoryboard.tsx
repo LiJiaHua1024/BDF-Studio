@@ -181,7 +181,7 @@ export default function SpeechStoryboard(props: Props) {
         setError('')
       }
     } catch (exc) {
-      if (!mountedRef.current || activeProjectIdRef.current !== projectId) return
+      if (!mountedRef.current || activeProjectIdRef.current !== projectId || putSeq !== putSeqRef.current) return
       const msg = readableError(exc)
       setSaveState('error')
       setSaveError(msg)

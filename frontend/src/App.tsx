@@ -858,6 +858,7 @@ function playbackAudioSnapshot(project: Project, addLayerAudition: AddLayerAudit
             id: project.video_track.clip.id,
             path: project.video_track.clip.path,
             start_ticks: project.video_track.clip.start_ticks,
+            offset_ticks: project.video_track.clip.offset_ticks || 0,
             duration_ticks: project.video_track.clip.duration_ticks,
             fade_in_ticks: project.video_track.clip.fade_in_ticks || 0,
             fade_out_ticks: project.video_track.clip.fade_out_ticks || 0,
@@ -4344,7 +4345,7 @@ export default function App() {
         playbackSources: [{
           path: videoClip.path,
           startTicks: videoClip.start_ticks,
-          offsetTicks: 0,
+          offsetTicks: videoClip.offset_ticks || 0,
           durationTicks: videoClip.duration_ticks,
           fadeInTicks: videoClip.fade_in_ticks || 0,
           fadeOutTicks: videoClip.fade_out_ticks || 0,
@@ -4427,6 +4428,7 @@ export default function App() {
       orderedBuses = busTopology(targetProject)
     } catch (error) {
       console.warn('Playback routing graph is invalid', error)
+      setError(error instanceof Error ? error.message : String(error))
       return false
     }
     if (isStale()) return false
@@ -5075,8 +5077,7 @@ export default function App() {
         const rebuildGen = playback.current.generation
         const ok = await rebuildPromise
         if (!ok && playback.current.generation === rebuildGen && !playback.current.starting) {
-          setPlaying(false)
-          cancelAnimationFrame(playback.current.raf)
+          stopPlaybackAudio()
         }
       })()
     }
@@ -5291,8 +5292,7 @@ export default function App() {
             void resumePromise
               .then(ok => {
                 if (!ok && playback.current.generation === resumeGen && !playback.current.starting) {
-                  setPlaying(false)
-                  cancelAnimationFrame(playback.current.raf)
+                  stopPlaybackAudio()
                 }
               })
               .finally(() => { loopRestarting.current = false })

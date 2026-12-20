@@ -81,7 +81,8 @@ function PictureNumericInput(props: {
         }
         if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
           event.preventDefault()
-          const current = draft !== null && Number.isFinite(Number(draft.trim())) ? Number(draft.trim()) : props.value
+          const trimmed = draft !== null ? draft.trim() : ''
+          const current = trimmed !== '' && Number.isFinite(Number(trimmed)) ? Number(trimmed) : props.value
           const delta = event.key === 'ArrowUp' ? props.step : -props.step
           const next = normalize(Number((current + delta).toFixed(6)))
           setDraft(String(next))

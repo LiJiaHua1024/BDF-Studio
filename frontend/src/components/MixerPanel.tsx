@@ -881,7 +881,9 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
   useDismissibleLayer(Boolean(saveChainDraft), () => { if (!saveChainDraft?.saving) setSaveChainDraft(null) }, saveChainDialogRef)
   const projectIdRef = useRef(props.project.id)
   projectIdRef.current = props.project.id
+  const projectEpochRef = useRef(0)
   useEffect(() => {
+    projectEpochRef.current += 1
     setSelectedFxIds([])
     setSelectionAnchorId(null)
     setChipMenu(null)
@@ -926,22 +928,23 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
     if (props.locked) throw new Error(t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: props.title }))
     if (!props.onProjectAdopted) throw new Error(t('Native plugin insertion is available in the main mixer window.'))
     const targetProjectId = props.project.id
+    const epoch = projectEpochRef.current
     const undoBase = JSON.parse(JSON.stringify(props.project)) as Project
     if (props.onFlushSave) {
       if (!(await props.onFlushSave())) throw new Error(t('Save failed; please retry saving before inserting a native plugin.'))
     } else {
       await api.saveProject(props.project)
     }
-    if (projectIdRef.current !== targetProjectId) return
+    if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
     await api.addExternalPluginEffect(targetProjectId, {
       path: plugin.path,
       plugin_name: plugin.plugin_name || '',
       owner: props.ownerKind,
       owner_id: props.ownerId || '',
     })
-    if (projectIdRef.current !== targetProjectId) return
+    if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
     const fresh = await api.getProject(targetProjectId)
-    if (projectIdRef.current !== targetProjectId) return
+    if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
     props.onProjectAdopted(fresh, undoBase)
     blurLibraryFocus()
     setLibraryOpen(false)

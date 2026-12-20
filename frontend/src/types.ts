@@ -509,6 +509,7 @@ export interface VideoClip {
   id: string
   path: string
   start_ticks: number
+  offset_ticks?: number
   duration_ticks: number
   fade_in_ticks?: number
   fade_out_ticks?: number

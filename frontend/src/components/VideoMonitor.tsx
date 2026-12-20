@@ -101,9 +101,11 @@ export default function VideoMonitor(props: Props) {
   const effectiveActiveSessionId = isSameProjectRender ? activeSessionId : readStoredActiveSession(props.project.id)
   const activeSession = sessions.find(session => session.id === effectiveActiveSessionId) || sessions[sessions.length - 1]
 
+  const projectEpochRef = useRef(0)
   useEffect(() => {
     if (prevProjectIdRef.current === props.project.id) return
     prevProjectIdRef.current = props.project.id
+    projectEpochRef.current += 1
     setLocalSessions({})
     setActiveSessionId(readStoredActiveSession(props.project.id))
     setShowHistory(false)
@@ -139,16 +141,19 @@ export default function VideoMonitor(props: Props) {
       if (timing) {
         const timelineSeconds = ticksToSeconds(currentProject, playheadTicksRef.current)
         const local = timelineSeconds - timing.startSeconds
-        const sourceDuration = clip.duration_seconds || timing.durationSeconds
-        const inside = local >= 0 && local < Math.min(timing.durationSeconds, sourceDuration)
+        const offsetSeconds = clip.offset_ticks ? ticksToSeconds(currentProject, clip.offset_ticks) : 0
+        const sourceDuration = clip.duration_seconds || (offsetSeconds + timing.durationSeconds)
+        const sourceRemaining = Math.max(0, sourceDuration - offsetSeconds)
+        const inside = local >= 0 && local < Math.min(timing.durationSeconds, sourceRemaining)
         if (videoTransformRef.current) {
           videoTransformRef.current.style.opacity = String(videoVisualAlphaAt(currentProject, timelineSeconds))
         }
         video.volume = 0
         video.muted = true
         if (inside) {
-          if (Math.abs(video.currentTime - local) > 0.12) {
-            try { video.currentTime = Math.max(0, Math.min(local, clip.duration_seconds || local)) } catch {}
+          const targetTime = offsetSeconds + local
+          if (Math.abs(video.currentTime - targetTime) > 0.12) {
+            try { video.currentTime = Math.max(0, Math.min(targetTime, clip.duration_seconds || targetTime)) } catch {}
           }
           if (playingRef.current && video.paused && !blockedRef.current && !playPendingRef.current) {
             playPendingRef.current = true
@@ -179,22 +184,23 @@ export default function VideoMonitor(props: Props) {
 
   async function createSession() {
     const projectId = props.project.id
+    const epoch = projectEpochRef.current
     setComposerError('')
     try {
       if (props.onFlushSave) {
         const ok = await props.onFlushSave()
-        if (activeProjectIdRef.current !== projectId) return
+        if (activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch) return
         if (!ok) {
           setComposerError(t('Please save the project before generating.'))
           return
         }
       }
       const session = await api.createVideoComposerSession(projectId)
-      if (activeProjectIdRef.current !== projectId) return
+      if (activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch) return
       setLocalSessions(current => ({ ...current, [session.id]: session }))
       setActiveSessionId(session.id)
     } catch (error: any) {
-      if (activeProjectIdRef.current !== projectId) return
+      if (activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch) return
       setComposerError(error?.message || String(error))
     }
   }
@@ -202,13 +208,14 @@ export default function VideoMonitor(props: Props) {
   async function generateMusic() {
     if (!prompt.trim() || busy) return
     const projectId = props.project.id
+    const epoch = projectEpochRef.current
     const submittedPrompt = prompt.trim()
     setBusy(true)
     setComposerError('')
     try {
       if (props.onFlushSave) {
         const ok = await props.onFlushSave()
-        if (activeProjectIdRef.current !== projectId) return
+        if (activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch) return
         if (!ok) {
           setComposerError(t('Please save the project before generating.'))
           return
@@ -217,21 +224,21 @@ export default function VideoMonitor(props: Props) {
       let sessionId = activeSession?.id || ''
       if (!sessionId) {
         const session = await api.createVideoComposerSession(projectId)
-        if (activeProjectIdRef.current !== projectId) return
+        if (activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch) return
         setLocalSessions(current => ({ ...current, [session.id]: session }))
         sessionId = session.id
         setActiveSessionId(session.id)
       }
       const result = await api.generateVideoComposerMusic(projectId, sessionId, submittedPrompt, useLoop && Boolean(props.loopRange), backend)
-      if (activeProjectIdRef.current !== projectId) return
+      if (activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch) return
       if (result.session) setLocalSessions(current => ({ ...current, [result.session.id]: result.session }))
       if (result.job) props.onJobCreated?.(result.job)
       setPrompt('')
     } catch (error: any) {
-      if (activeProjectIdRef.current !== projectId) return
+      if (activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch) return
       setComposerError(error?.message || String(error))
     } finally {
-      if (activeProjectIdRef.current === projectId) setBusy(false)
+      if (activeProjectIdRef.current === projectId && projectEpochRef.current === epoch) setBusy(false)
     }
   }
 
@@ -295,7 +302,7 @@ export default function VideoMonitor(props: Props) {
           defaultOpen
           summary={<><span>{t('Picture transform')}</span><em>{t('non-destructive · preview matches export')}</em></>}
         >
-          <VideoPictureControls project={props.project} clip={clip} onPatch={patchPicture} />
+          <VideoPictureControls key={clip.id} project={props.project} clip={clip} onPatch={patchPicture} />
         </DawDisclosure>
 
         <DawDisclosure

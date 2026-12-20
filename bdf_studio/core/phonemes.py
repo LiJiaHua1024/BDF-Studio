@@ -603,12 +603,12 @@ def mixed_mandarin_english_tokens(text: str) -> list[PhonemeToken]:
     Cantonese from text alone.
     """
     normalized = text.replace("\u2019", "'").replace("\u2018", "'")
-    pieces = re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)?", normalized)
+    pieces = re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*", normalized)
     if not pieces:
         if re.search(r"[\u3040-\u30ff]", normalized):
             raise PhonemeError("Japanese script is not supported in mixed Mandarin/English mode; choose a supported explicit language instead of silent substitution")
         raise PhonemeError(f"no Mandarin or English lyric units found in '{text}'")
-    remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)?|[\s，。！？、,.!?]+", "", normalized)
+    remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", normalized)
     if remainder:
         raise PhonemeError(f"mixed Mandarin/English lyrics contain unsupported character '{remainder[0]}'")
     tokens: list[PhonemeToken] = []
@@ -625,12 +625,12 @@ def mixed_mandarin_english_tokens(text: str) -> list[PhonemeToken]:
 def mixed_cantonese_english_tokens(text: str) -> list[PhonemeToken]:
     """Tokenize explicit Cantonese Han units mixed with English words."""
     normalized = text.replace("\u2019", "'").replace("\u2018", "'")
-    pieces = re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)?", normalized)
+    pieces = re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*", normalized)
     if not pieces:
         if re.search(r"[\u3040-\u30ff]", normalized):
             raise PhonemeError("Japanese script is not supported in mixed Cantonese/English mode")
         raise PhonemeError(f"no Cantonese or English lyric units found in '{text}'")
-    remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)?|[\s，。！？、,.!?]+", "", normalized)
+    remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", normalized)
     if remainder:
         raise PhonemeError(f"mixed Cantonese/English lyrics contain unsupported character '{remainder[0]}'")
     tokens: list[PhonemeToken] = []
