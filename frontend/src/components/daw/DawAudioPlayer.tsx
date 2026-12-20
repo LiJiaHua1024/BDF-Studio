@@ -33,7 +33,7 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
   const [muted, setMuted] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
-  const seekingRef = useRef(false)
+  const seekingPointerIdRef = useRef<number | null>(null)
   const [seeking, setSeeking] = useState(false)
 
   useEffect(() => {
@@ -61,7 +61,7 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
     const onLoadedMetadata = syncDuration
     const onDurationChange = syncDuration
     const onTimeUpdate = () => {
-      if (!seekingRef.current) setCurrentTime(el.currentTime || 0)
+      if (seekingPointerIdRef.current === null) setCurrentTime(el.currentTime || 0)
     }
     if (el.readyState >= 1) syncDuration()
     el.addEventListener('play', onPlay)
@@ -86,6 +86,8 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
     setPlaying(false)
     setCurrentTime(0)
     setDuration(0)
+    seekingPointerIdRef.current = null
+    setSeeking(false)
   }, [props.src])
 
   const fallbackDuration = Number.isFinite(props.fallbackDurationSeconds) && (props.fallbackDurationSeconds || 0) > 0
@@ -126,24 +128,33 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
   }
 
   function onTrackPointerDown(event: React.PointerEvent<HTMLDivElement>) {
-    if (disabled || !duration) return
+    if (event.button !== 0 || disabled || !duration || seekingPointerIdRef.current !== null) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    seekingRef.current = true
+    seekingPointerIdRef.current = event.pointerId
     setSeeking(true)
     seekToClientX(event.clientX)
   }
 
   function onTrackPointerMove(event: React.PointerEvent<HTMLDivElement>) {
-    if (!seekingRef.current) return
+    if (seekingPointerIdRef.current !== event.pointerId) return
     seekToClientX(event.clientX)
   }
 
   function onTrackPointerUp(event: React.PointerEvent<HTMLDivElement>) {
-    if (!seekingRef.current) return
+    if (event.button !== 0 || seekingPointerIdRef.current !== event.pointerId) return
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
-    seekingRef.current = false
+    seekingPointerIdRef.current = null
+    setSeeking(false)
+  }
+
+  function onTrackPointerCancel(event: React.PointerEvent<HTMLDivElement>) {
+    if (seekingPointerIdRef.current !== event.pointerId) return
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    seekingPointerIdRef.current = null
     setSeeking(false)
   }
 
@@ -200,7 +211,7 @@ export function DawAudioPlayer(props: DawAudioPlayerProps) {
         onPointerDown={onTrackPointerDown}
         onPointerMove={onTrackPointerMove}
         onPointerUp={onTrackPointerUp}
-        onPointerCancel={onTrackPointerUp}
+        onPointerCancel={onTrackPointerCancel}
         onKeyDown={onTrackKeyDown}
       >
         <div className="bdf-audio-track-bg" aria-hidden="true">
