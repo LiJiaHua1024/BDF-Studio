@@ -105,7 +105,7 @@ def test_general_midi_clipboard_system_reload_and_validation_browser(tmp_path):
             page.wait_for_timeout(250)
             page.keyboard.press("Control+c")
             note_payload, note_text = clipboard_payload_when_ready(page, lambda payload: payload.get("focus") == "note" and payload.get("note"))
-            assert note_payload["application"] == "bdf_studio"
+            assert note_payload["application"] == "bdf-studio"
             assert note_payload["kind"] == "bdf-studio-general-midi-clipboard"
             assert note_payload["version"] == 1
             assert note_payload["note"]["spanTicks"] == 480
@@ -186,7 +186,7 @@ def test_general_midi_clipboard_system_reload_and_validation_browser(tmp_path):
             # Malformed marked payloads are loud no-ops.
             before_notes = state_clip()["notes"]
             page.evaluate("""() => navigator.clipboard.writeText(JSON.stringify({
-              application: 'bdf_studio', kind: 'bdf-studio-general-midi-clipboard', version: 1,
+              application: 'bdf-studio', kind: 'bdf-studio-general-midi-clipboard', version: 1,
               focus: 'note', note: {spanTicks: 'corrupt', notes: []}, controller: null
             }))""")
             page.keyboard.press("Control+v")
@@ -197,7 +197,7 @@ def test_general_midi_clipboard_system_reload_and_validation_browser(tmp_path):
             # The editor context menu exposes the same asynchronous external-clipboard
             # paste controls rather than suppressing right-click into a dead surface.
             context_payload = {
-                "application": "bdf_studio",
+                "application": "bdf-studio",
                 "kind": "bdf-studio-general-midi-clipboard",
                 "version": 1,
                 "focus": "note",

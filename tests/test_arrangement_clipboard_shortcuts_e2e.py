@@ -151,7 +151,7 @@ def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
             # Corrupt system payloads remain loud no-ops through the keyboard path.
             page.mouse.click(canvas_x(3360), box["y"] + 10)
             page.evaluate("""() => navigator.clipboard.writeText(JSON.stringify({
-              application: 'bdf_studio', kind: 'bdf-studio-arrangement-clipboard', version: 1,
+              application: 'bdf-studio', kind: 'bdf-studio-arrangement-clipboard', version: 1,
               audio: [], midi: 'corrupt', vocalRange: [], vocalWhole: null
             }))""")
             page.keyboard.press("Control+v")

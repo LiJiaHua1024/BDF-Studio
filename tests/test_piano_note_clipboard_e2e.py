@@ -127,7 +127,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             page.keyboard.press("Control+c")
             copied_text = clipboard_text_when_ready(page, lambda payload: len(payload["notes"]) == 2)
             copied_payload = json.loads(copied_text)
-            assert copied_payload["application"] == "bdf_studio"
+            assert copied_payload["application"] == "bdf-studio"
             assert copied_payload["kind"] == "bdf-studio-piano-note-clipboard"
             assert copied_payload["version"] == 1
             first_payload = next(note for note in copied_payload["notes"] if note["lyric"] == "你")
@@ -193,7 +193,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             # A malformed marked payload is a loud no-op rather than a silent mutation.
             before = httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["notes"]
             page.evaluate("""() => navigator.clipboard.writeText(JSON.stringify({
-              application: 'bdf_studio', kind: 'bdf-studio-piano-note-clipboard', version: 1,
+              application: 'bdf-studio', kind: 'bdf-studio-piano-note-clipboard', version: 1,
               notes: [{start_ticks: 'corrupt'}]
             }))""")
             page.keyboard.press("Control+v")

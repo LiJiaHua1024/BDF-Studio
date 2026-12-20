@@ -172,13 +172,13 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
                 time.sleep(0.1)
             assert "bdf-studio-arrangement-clipboard" in clipboard_text
             clipboard_payload = json.loads(clipboard_text)
-            assert clipboard_payload["application"] == "bdf_studio" and clipboard_payload["version"] == 1
+            assert clipboard_payload["application"] == "bdf-studio" and clipboard_payload["version"] == 1
             assert len(clipboard_payload["audio"]) == 1 and len(clipboard_payload["midi"]) == 1
 
             # A corrupted BDF Studio payload is a loud no-op rather than a silent fallback or mutation.
             page.mouse.click(box["x"] + x_for_tick(2400), box["y"] + 41, button="right")
             page.evaluate("""() => navigator.clipboard.writeText(JSON.stringify({
-              application: 'bdf_studio', kind: 'bdf-studio-arrangement-clipboard', version: 1,
+              application: 'bdf-studio', kind: 'bdf-studio-arrangement-clipboard', version: 1,
               audio: 'corrupt', midi: [], vocalRange: [], vocalWhole: null
             }))""")
             page.get_by_role("button", name="Paste copied part at cursor").click()
