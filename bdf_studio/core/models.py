@@ -854,6 +854,14 @@ class VocalClip(BaseModel):
     def valid_vocal_clip_color(cls, value: str | None) -> str | None:
         return optional_hex_color(value)
 
+    @field_validator("render_preroll_seconds")
+    @classmethod
+    def valid_render_preroll_seconds(cls, value: float) -> float:
+        preroll = float(value)
+        if not math.isfinite(preroll):
+            raise ValueError("render_preroll_seconds must be finite")
+        return preroll
+
     @property
     def end_ticks(self) -> int:
         return self.start_ticks + self.duration_ticks
@@ -896,6 +904,14 @@ class FrozenTrackState(BaseModel):
         "track_volume_pan_automation",
         "send_bus_master_processing",
     ])
+
+    @field_validator("frozen_at")
+    @classmethod
+    def valid_frozen_at(cls, value: float) -> float:
+        ts = float(value)
+        if not math.isfinite(ts):
+            raise ValueError("frozen_at must be finite")
+        return ts
 
 
 class Track(BaseModel):
@@ -960,6 +976,19 @@ class Track(BaseModel):
     diffsinger_depth: float = Field(default=1.0, ge=0.0, le=1.0)
     diffsinger_language: str = ""
     frozen: FrozenTrackState | None = None
+
+    @field_validator("diffsinger_speaker_mix")
+    @classmethod
+    def valid_diffsinger_speaker_mix(cls, value: dict[str, float]) -> dict[str, float]:
+        cleaned: dict[str, float] = {}
+        for spk_name, weight in (value or {}).items():
+            w = float(weight)
+            if not math.isfinite(w) or w < 0.0:
+                raise ValueError("diffsinger_speaker_mix weights must be finite and non-negative")
+            key = str(spk_name).strip()
+            if key:
+                cleaned[key] = w
+        return cleaned
 
     @model_validator(mode="after")
     def unison_invariants(self):
@@ -1791,6 +1820,14 @@ class RenderJob(BaseModel):
     auto_extract_vocal_midi: bool = False
     expression_mode: str = ""
     predicted_f0_path: str | None = None
+
+    @field_validator("sound_loop_crossfade_ms")
+    @classmethod
+    def valid_sound_loop_crossfade_ms(cls, value: float) -> float:
+        crossfade = float(value)
+        if not math.isfinite(crossfade) or crossfade < 0.0:
+            raise ValueError("sound_loop_crossfade_ms must be finite and non-negative")
+        return crossfade
 
 
 def project_master_volume(project: Project) -> float:

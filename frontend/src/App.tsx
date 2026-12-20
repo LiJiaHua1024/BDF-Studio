@@ -3302,10 +3302,17 @@ export default function App() {
               graph.effectNodes = effectNodes
               graph.effectSignature = nextSignature
               graph.failedEffectSignature = undefined
+              setInputMonitorStates(prev => (
+                prev[trackId]?.active && prev[trackId]?.error
+                  ? { ...prev, [trackId]: { active: true, error: '' } }
+                  : prev
+              ))
             } catch (error: any) {
               try { unregisterCompressorMeters(graph.meterOwner) } catch {}
+              try { graph.chainInput.disconnect() } catch {}
               effectNodes.forEach(node => { try { node.disconnect() } catch {} })
               graph.effectNodes = []
+              graph.effectSignature = ''
               graph.failedEffectSignature = nextSignature
               const active = inputMonitorGraphsRef.current.has(trackId)
               const nextError = error?.message || String(error)
@@ -3338,6 +3345,13 @@ export default function App() {
           } else {
             rebuildMonitorEffects(current, track)
           }
+        } else if (signature === graph.effectSignature && graph.failedEffectSignature) {
+          graph.failedEffectSignature = undefined
+          setInputMonitorStates(prev => (
+            prev[trackId]?.active && prev[trackId]?.error
+              ? { ...prev, [trackId]: { active: true, error: '' } }
+              : prev
+          ))
         }
       }
       const audible = !track.mute && (!soloed || track.solo)
@@ -3362,6 +3376,23 @@ export default function App() {
   useEffect(() => () => {
     for (const trackId of Array.from(inputMonitorGraphsRef.current.keys())) stopInputMonitor(trackId)
   }, [stopInputMonitor])
+
+  useEffect(() => () => {
+    stopPlaybackAudioRef.current()
+    cancelAnimationFrame(playback.current.raf)
+    if (playbackRecoveryTimer.current !== null) {
+      window.clearTimeout(playbackRecoveryTimer.current)
+      playbackRecoveryTimer.current = null
+    }
+    if (playbackRebuildTimer.current !== null) {
+      window.clearTimeout(playbackRebuildTimer.current)
+      playbackRebuildTimer.current = null
+    }
+    if (saveTimer.current !== null) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+  }, [])
 
   const selectedTrack = project?.tracks.find(t => t.id === selectedTrackId) || project?.tracks[0]
   const selectedMidiClips = (selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? (selectedTrack.midi_clips || []) : []
@@ -5098,6 +5129,13 @@ export default function App() {
           cancelAnimationFrame(playback.current.raf)
         }
       }
+    }).catch((err: any) => {
+      if (playback.current.generation !== seekGeneration) return
+      if (playback.current.pendingSeekTicks === target) playback.current.pendingSeekTicks = null
+      stopPlaybackAudio()
+      setPlaying(false)
+      cancelAnimationFrame(playback.current.raf)
+      setError(err?.message || String(err))
     })
   }, [playing, schedulePlayback, stopPlaybackAudio, selectedVocalClipId])
 
@@ -5158,11 +5196,20 @@ export default function App() {
         fadeOutPlaybackGraph()
         const rebuildPromise = schedulePlayback(current, ticks, Boolean(ctx) && !tempoChanged, 0.09)
         const rebuildGen = playback.current.generation
-        const ok = await rebuildPromise
-        if (!ok && playback.current.generation === rebuildGen && !playback.current.starting) {
-          stopPlaybackAudio()
-          setPlaying(false)
-          cancelAnimationFrame(playback.current.raf)
+        try {
+          const ok = await rebuildPromise
+          if (!ok && playback.current.generation === rebuildGen && !playback.current.starting) {
+            stopPlaybackAudio()
+            setPlaying(false)
+            cancelAnimationFrame(playback.current.raf)
+          }
+        } catch (err: any) {
+          if (playback.current.generation === rebuildGen && !playback.current.starting) {
+            stopPlaybackAudio()
+            setPlaying(false)
+            cancelAnimationFrame(playback.current.raf)
+            setError(err?.message || String(err))
+          }
         }
       })()
     }
@@ -5382,6 +5429,14 @@ export default function App() {
                   cancelAnimationFrame(playback.current.raf)
                 }
               })
+              .catch((err: any) => {
+                if (playback.current.generation === resumeGen && !playback.current.starting) {
+                  stopPlaybackAudio()
+                  setPlaying(false)
+                  cancelAnimationFrame(playback.current.raf)
+                  setError(err?.message || String(err))
+                }
+              })
               .finally(() => { loopRestarting.current = false })
           }
         }
@@ -5418,6 +5473,8 @@ export default function App() {
             pendingLoopRestart.current = pendingRestart
             void schedulePlayback(current, activeLoop.start, false, 0, boundaryClock, loopToken).then(success => {
               if (!success && pendingLoopRestart.current === pendingRestart) pendingLoopRestart.current = null
+            }).catch(() => {
+              if (pendingLoopRestart.current === pendingRestart) pendingLoopRestart.current = null
             })
           }
         }
@@ -5447,6 +5504,14 @@ export default function App() {
                     cancelAnimationFrame(playback.current.raf)
                   }
                 }
+              })
+              .catch((err: any) => {
+                if (playback.current.generation !== restartGeneration) return
+                if (playback.current.pendingSeekTicks === restartTicks) playback.current.pendingSeekTicks = null
+                stopPlaybackAudio()
+                setPlaying(false)
+                cancelAnimationFrame(playback.current.raf)
+                setError(err?.message || String(err))
               })
               .finally(() => { loopRestarting.current = false })
           }

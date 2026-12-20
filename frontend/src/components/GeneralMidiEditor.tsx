@@ -1834,7 +1834,7 @@ export default function GeneralMidiEditor(props: Props) {
         controlDragRef.current = null
         props.endTransaction()
       }
-      if (!dragRef.current && !controlDragRef.current && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 4) {
+      if (!dragRef.current && !controlDragRef.current && !controlMarqueeRef.current && !noteMarqueeRef.current && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 4) {
         const width = 184
         const height = 138
         setContextMenu({
@@ -1842,11 +1842,15 @@ export default function GeneralMidiEditor(props: Props) {
           y: Math.max(4, Math.min(event.clientY, window.innerHeight - height - 4)),
         })
       }
-      releasePointerCaptureSafe(event.pointerId)
+      if (!dragRef.current && !controlDragRef.current && !controlMarqueeRef.current && !noteMarqueeRef.current && event.buttons === 0) {
+        releasePointerCaptureSafe(event.pointerId)
+      }
       return
     }
     if (event.button !== 0) {
-      releasePointerCaptureSafe(event.pointerId)
+      if (!dragRef.current && !controlDragRef.current && !controlMarqueeRef.current && !noteMarqueeRef.current && event.buttons === 0) {
+        releasePointerCaptureSafe(event.pointerId)
+      }
       return
     }
     const noteSelectionMarquee = noteMarqueeRef.current

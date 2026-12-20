@@ -674,9 +674,17 @@ export default function TempoLane(props: Props) {
 
   function onPointerUp(event: React.PointerEvent) {
     if (event.button !== 0) {
-      releasePointerCaptureSafe(event.pointerId)
+      if (!dragRef.current && event.buttons === 0) releasePointerCaptureSafe(event.pointerId)
       return
     }
+    if (dragRef.current) {
+      dragRef.current = null
+      props.endTransaction()
+    }
+    releasePointerCaptureSafe(event.pointerId)
+  }
+
+  function onPointerCancel(event: React.PointerEvent) {
     if (dragRef.current) {
       dragRef.current = null
       props.endTransaction()
@@ -879,7 +887,7 @@ export default function TempoLane(props: Props) {
       onPointerLeave={() => { tempoHoverRef.current = false }}
       onContextMenu={event => event.preventDefault()}
     >
-      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} />
+      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onDoubleClick={onDoubleClick} />
       {(() => {
         const px = Math.floor(xForTick(props.playheadTicks))
         return <div ref={playheadOverlayRef} className="global-lane-playhead" style={{ transform: `translateX(${px}px)`, display: px >= LABEL_WIDTH ? undefined : 'none' }} aria-hidden="true" />

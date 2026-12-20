@@ -540,6 +540,7 @@ def _snapshot_warp_clip_state(clip: AudioClip) -> dict[str, Any]:
         "fade_in_ticks": clip.fade_in_ticks,
         "fade_out_ticks": clip.fade_out_ticks,
         "warp_active": clip.warp_active,
+        "warp_mode": clip.warp_mode,
         "warp_slide_seconds": clip.warp_slide_seconds,
         "warp_slide_ticks": clip.warp_slide_ticks,
         "warp_source": copy.deepcopy(clip.warp_source),
@@ -800,20 +801,30 @@ def set_clip_warp_mode(project: Project, clip: AudioClip, mode: str, uploads_dir
     normalized = str(mode or "").strip().lower()
     if normalized not in {"crisp", "mixed", "smooth"}:
         raise ValueError("warp mode must be crisp, mixed, or smooth")
+    snapshot = _snapshot_warp_clip_state(clip)
     clip.warp_mode = normalized
     if clip.warp_active and clip.warp_markers:
-        return update_clip_warp_markers(project, clip, clip.warp_markers, uploads_dir, materialize_slide_pin=False)
+        try:
+            return update_clip_warp_markers(project, clip, clip.warp_markers, uploads_dir, materialize_slide_pin=False)
+        except Exception:
+            _restore_warp_clip_state(clip, snapshot)
+            raise
     return clip, None
 
 
 def reset_clip_warp_markers(project: Project, clip: AudioClip, uploads_dir: Path) -> tuple[AudioClip, Path | None]:
+    snapshot = _snapshot_warp_clip_state(clip)
     previous_markers = [item.model_copy(deep=True) for item in clip.warp_markers]
     markers = default_warp_markers(_warp_input_seconds(project, clip))
     clip.warp_markers = markers
     clip.warp_slide_seconds = 0.0
     clip.warp_slide_ticks = None
     if clip.warp_active:
-        return update_clip_warp_markers(project, clip, markers, uploads_dir, previous_markers=previous_markers)
+        try:
+            return update_clip_warp_markers(project, clip, markers, uploads_dir, previous_markers=previous_markers)
+        except Exception:
+            _restore_warp_clip_state(clip, snapshot)
+            raise
     # While warp is off the visible original clip may have been trimmed/moved.
     # Resetting is the explicit recovery action: forget the stale pre-warp snapshot
     # so the next enable cleanly rebases onto the current unwarped reference.
@@ -1458,19 +1469,24 @@ def retarget_warp_markers_for_tempo_change(old_project: Project, new_project: Pr
                     timing_changed = timing_changed or abs(natural_end - float(rebased[end_index].target_seconds)) > 0.0005
                     rebased[end_index] = rebased[end_index].model_copy(update={"target_seconds": natural_end})
 
+            snapshot = _snapshot_warp_clip_state(clip)
             clip.warp_slide_seconds = new_slide_seconds
             clip.warp_slide_ticks = new_slide_ticks
             if not timing_changed:
                 if metadata_refresh:
                     clip.warp_markers = rebased
                 continue
-            _, output = update_clip_warp_markers(
-                new_project,
-                clip,
-                rebased,
-                uploads_dir,
-                previous_markers=old_clip.warp_markers,
-                materialize_slide_pin=False,
-            )
+            try:
+                _, output = update_clip_warp_markers(
+                    new_project,
+                    clip,
+                    rebased,
+                    uploads_dir,
+                    previous_markers=old_clip.warp_markers,
+                    materialize_slide_pin=False,
+                )
+            except Exception:
+                _restore_warp_clip_state(clip, snapshot)
+                raise
             outputs.append(output)
     return outputs

@@ -28,7 +28,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator
 
 from bdf_studio import __version__
 from bdf_studio.core.audio_editing import (
@@ -1085,6 +1085,19 @@ class CreateTrackRequest(StrictRequestModel):
     diffsinger_depth: float = Field(default=1.0, ge=0.0, le=1.0)
     diffsinger_language: str = ""
 
+    @field_validator("diffsinger_speaker_mix")
+    @classmethod
+    def valid_diffsinger_speaker_mix(cls, value: dict[str, float]) -> dict[str, float]:
+        cleaned: dict[str, float] = {}
+        for spk_name, weight in (value or {}).items():
+            w = float(weight)
+            if not math.isfinite(w) or w < 0.0:
+                raise ValueError("diffsinger_speaker_mix weights must be finite and non-negative")
+            key = str(spk_name).strip()
+            if key:
+                cleaned[key] = w
+        return cleaned
+
 
 class DiffSingerImportPathRequest(StrictRequestModel):
     path: str = Field(min_length=1, max_length=2048)
@@ -1414,6 +1427,14 @@ class RenderRequest(StrictRequestModel):
     speech_loudness: float = 1.0
     key_override: str = ""
     music_backend: Literal["auto", "acestep", "flash"] = "auto"
+
+    @field_validator("sound_loop_crossfade_ms")
+    @classmethod
+    def valid_sound_loop_crossfade_ms(cls, value: float) -> float:
+        crossfade = float(value)
+        if not math.isfinite(crossfade) or crossfade < 0.0:
+            raise ValueError("sound_loop_crossfade_ms must be finite and non-negative")
+        return crossfade
 
 
 class AddLayerCandidatesRequest(StrictRequestModel):

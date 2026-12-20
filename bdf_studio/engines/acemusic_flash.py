@@ -124,12 +124,19 @@ def _is_acemusic_identity(client: httpx.Client, base_url: str) -> dict[str, Any]
     return None
 
 
+def _validate_positive_timeout(value: float, name: str = "timeout") -> float:
+    timeout_val = float(value)
+    if not math.isfinite(timeout_val) or timeout_val <= 0.0:
+        raise FlashRequestError(f"{name} must be finite and positive")
+    return timeout_val
+
+
 class AceMusicFlashClient:
     """Thin stateful HTTP client for the local `acemusic` desktop/CLI service."""
 
     def __init__(self, base_url: str | None = None, *, timeout: float = 15.0):
         self._explicit_base_url = _normalize_base_url(base_url, allow_non_loopback=True) if base_url else None
-        self._timeout = float(timeout)
+        self._timeout = _validate_positive_timeout(timeout, "timeout")
         self._cached_base_url: str | None = self._explicit_base_url
         self._cached_at: float = 0.0
 
@@ -201,9 +208,9 @@ class AceMusicFlashClient:
         params: dict[str, Any] | None = None,
         timeout: float | None = None,
     ) -> dict[str, Any]:
+        req_timeout = self._timeout if timeout is None else _validate_positive_timeout(timeout, "timeout")
         base_url = self._require_base_url()
         url = f"{base_url}{path}"
-        req_timeout = self._timeout if timeout is None else float(timeout)
         try:
             with _http_client(base_url, timeout=req_timeout) as client:
                 response = client.request(method, url, json=json_body, params=params)
@@ -318,6 +325,7 @@ class AceMusicFlashClient:
 
     def shutdown_service(self, *, timeout_s: float = 10.0) -> dict[str, Any]:
         """Gracefully unload or stop a resident local Flash server to reclaim GPU VRAM."""
+        timeout_val = _validate_positive_timeout(timeout_s, "timeout_s")
         base_url = self.discover(force=False)
         if not base_url:
             return {
@@ -346,7 +354,7 @@ class AceMusicFlashClient:
                 last_error = str(exc)
 
         released = False
-        deadline = time.monotonic() + max(0.2, min(float(timeout_s), 6.0))
+        deadline = time.monotonic() + max(0.2, min(timeout_val, 6.0))
         if method in {"/api/model/sleep", "/api/model/unload", "/api/shutdown"}:
             while True:
                 state = self.status(force=True)

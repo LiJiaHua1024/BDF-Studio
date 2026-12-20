@@ -172,7 +172,10 @@ function AutomationLane(props: Props) {
     finishGlobalPointerTx()
     globalPointerTxRef.current = true
     beginTransactionRef.current()
-    const onRelease = () => finishGlobalPointerTx()
+    const onRelease = (native: Event) => {
+      if (native.type === 'pointerup' && (native as PointerEvent).button !== 0) return
+      finishGlobalPointerTx()
+    }
     window.addEventListener('pointerup', onRelease)
     window.addEventListener('pointercancel', onRelease)
     window.addEventListener('blur', onRelease)
@@ -198,7 +201,10 @@ function AutomationLane(props: Props) {
     finishBreathPointerTx()
     breathPointerTxRef.current = true
     beginTransactionRef.current()
-    const onRelease = () => finishBreathPointerTx()
+    const onRelease = (native: Event) => {
+      if (native.type === 'pointerup' && (native as PointerEvent).button !== 0) return
+      finishBreathPointerTx()
+    }
     window.addEventListener('pointerup', onRelease)
     window.addEventListener('pointercancel', onRelease)
     window.addEventListener('blur', onRelease)
@@ -990,7 +996,14 @@ function AutomationLane(props: Props) {
 
   function onPointerUp(event: React.PointerEvent) {
     if (event.button !== 0) {
-      releasePointerCaptureSafe(event.pointerId)
+      const hasActiveDrag = Boolean(
+        selectionDragRef.current
+        || phonemeDragRef.current
+        || breathDragRef.current
+        || automationPointDragRef.current
+        || dragRef.current.drawing,
+      )
+      if (!hasActiveDrag && event.buttons === 0) releasePointerCaptureSafe(event.pointerId)
       return
     }
     if (selectionDragRef.current) {
@@ -1387,7 +1400,7 @@ function AutomationLane(props: Props) {
           <div
             className="v2-auto-left-gutter"
             onPointerDown={startGlobalPointerTx}
-            onPointerUp={finishGlobalPointerTx}
+            onPointerUp={event => { if (event.button === 0) finishGlobalPointerTx() }}
             onPointerCancel={finishGlobalPointerTx}
           >
             <DawKnob
@@ -1414,7 +1427,7 @@ function AutomationLane(props: Props) {
             <span
               className="breath-slider-wrap"
               onPointerDown={startBreathPointerTx}
-              onPointerUp={finishBreathPointerTx}
+              onPointerUp={event => { if (event.button === 0) finishBreathPointerTx() }}
               onPointerCancel={finishBreathPointerTx}
             >
               <DawSlider

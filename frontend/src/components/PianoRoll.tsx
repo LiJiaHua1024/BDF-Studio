@@ -2503,7 +2503,7 @@ export default function PianoRoll(props: Props) {
       if (vibratoTransactionOpenRef.current) closeVibratoEditor()
 
     if (tool === 'pitchBrush') {
-        if (pitchStrokeRef.current || pitchEraseRef.current || fixedStrokeRef.current || dragRef.current) return
+        if (hasActivePianoDrag()) return
         setMenu(null)
         if (isTrackFrozen) {
           notifyFrozenTrack()
@@ -2520,7 +2520,7 @@ export default function PianoRoll(props: Props) {
       return
     }
     if (event.button !== 0) return
-    if (pitchStrokeRef.current || pitchEraseRef.current || fixedStrokeRef.current || dragRef.current || pitchDragRef.current || modulationDragRef.current || vibratoGestureRef.current || pianoPhonemeDragRef.current || melismaGestureRef.current || vibratoMarqueeRef.current || anchorMarqueeRef.current) return
+    if (hasActivePianoDrag()) return
     setMenu(null)
     const { x, y } = pointerPos(event)
     const previousEmptyGridClick = emptyGridClickRef.current
@@ -3186,6 +3186,22 @@ export default function PianoRoll(props: Props) {
     }, true, true)
   }
 
+  function hasActivePianoDrag() {
+    return Boolean(
+      pitchStrokeRef.current
+      || pitchEraseRef.current
+      || fixedStrokeRef.current
+      || dragRef.current
+      || pitchDragRef.current
+      || modulationDragRef.current
+      || vibratoGestureRef.current
+      || pianoPhonemeDragRef.current
+      || melismaGestureRef.current
+      || vibratoMarqueeRef.current
+      || anchorMarqueeRef.current,
+    )
+  }
+
   function onPointerUp(event: React.PointerEvent) {
     if (event.button === 2) {
       if (pitchEraseRef.current?.button === 2) {
@@ -3193,15 +3209,19 @@ export default function PianoRoll(props: Props) {
         pitchEraseRef.current = null
         window.setTimeout(() => setPitchReadout(null), 1600)
       }
-      try {
-        if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) canvasRef.current.releasePointerCapture(event.pointerId)
-      } catch {}
+      if (!hasActivePianoDrag() && event.buttons === 0) {
+        try {
+          if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) canvasRef.current.releasePointerCapture(event.pointerId)
+        } catch {}
+      }
       return
     }
     if (event.button !== 0) {
-      try {
-        if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) canvasRef.current.releasePointerCapture(event.pointerId)
-      } catch {}
+      if (!hasActivePianoDrag() && event.buttons === 0) {
+        try {
+          if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) canvasRef.current.releasePointerCapture(event.pointerId)
+        } catch {}
+      }
       return
     }
     if (pianoPhonemeDragRef.current) {

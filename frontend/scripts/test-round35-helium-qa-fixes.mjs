@@ -22,7 +22,7 @@ test('W35-D2: PianoRoll pitchEraseRef button scoping, GeneralMidiEditor marquee 
   assert.match(pr, /const pitchEraseRef = useRef<\{ minTick: number; maxTick: number; button: 0 \| 2 \} \| null>\(null\)/)
   assert.match(pr, /if \(pitchEraseRef\.current\?\.button === 2\)/)
   assert.match(pr, /if \(pitchEraseRef\.current\?\.button === 0\)/)
-  assert.match(pr, /if \(event\.button !== 0\) \{\s*\n\s*try \{\s*\n\s*if \(canvasRef\.current\?\.hasPointerCapture\?\.\(event\.pointerId\)\)/)
+  assert.match(pr, /if \(event\.button !== 0\) \{\s*\n\s*if \(!hasActivePianoDrag\(\) && event\.buttons === 0\) \{\s*\n\s*try \{\s*\n\s*if \(canvasRef\.current\?\.hasPointerCapture\?\.\(event\.pointerId\)\)/)
 
   const gm = read('components/GeneralMidiEditor.tsx')
   assert.equal((gm.match(/if \(dragRef\.current \|\| controlDragRef\.current \|\| controlMarqueeRef\.current \|\| noteMarqueeRef\.current\) return/g) || []).length, 3)

@@ -198,6 +198,7 @@ export default function VideoLane(props: Props) {
   }, [])
   function onPointerDown(event: React.PointerEvent) {
     if (event.button !== 0) return
+    if (dragRef.current) return
     const rect = event.currentTarget.getBoundingClientRect()
     const x = event.clientX - rect.left, y = event.clientY - rect.top
     if (x < LABEL_WIDTH) return
@@ -232,6 +233,18 @@ export default function VideoLane(props: Props) {
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    if (event.button !== 0) {
+      if (!dragRef.current && event.buttons === 0) releasePointerCaptureSafe(event.pointerId)
+      return
+    }
+    if (dragRef.current) {
+      dragRef.current = null
+      props.endTransaction()
+    }
+    releasePointerCaptureSafe(event.pointerId)
+  }
+
+  function onPointerCancel(event: React.PointerEvent) {
     if (dragRef.current) {
       dragRef.current = null
       props.endTransaction()
@@ -457,7 +470,7 @@ export default function VideoLane(props: Props) {
 
   return (
     <div className="video-lane" onDragOver={onDragOver} onDrop={onDrop}>
-      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onContextMenu={event => event.preventDefault()} onDoubleClick={() => clip && props.onOpenMonitor()} />
+      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onContextMenu={event => event.preventDefault()} onDoubleClick={() => clip && props.onOpenMonitor()} />
       {(() => {
         const px = Math.floor(xForTick(props.playheadTicks))
         return <div ref={playheadOverlayRef} className="global-lane-playhead" style={{ transform: `translateX(${px}px)`, display: px >= LABEL_WIDTH ? undefined : 'none' }} aria-hidden="true" />
