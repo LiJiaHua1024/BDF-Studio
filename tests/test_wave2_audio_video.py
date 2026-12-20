@@ -503,6 +503,7 @@ def test_karaoke_ass_bounded_int_gaps_center_stacking_and_header_duration(tmp_pa
 
     def fake_run(cmd, **kwargs):
         captured_cmds.append(list(cmd))
+        Path(cmd[-1]).write_bytes(b"mp4")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -578,6 +579,7 @@ def test_karaoke_long_unpunctuated_cjk_wrapping_and_vinyl_centering(tmp_path, mo
 
     def fake_run(cmd, **kwargs):
         captured.append(list(cmd))
+        Path(cmd[-1]).write_bytes(b"mp4")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
