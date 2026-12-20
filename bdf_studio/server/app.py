@@ -586,6 +586,13 @@ async def _stream_upload_to_path(
     return total
 
 
+def _safe_upload_tempfile_suffix(suffix: str) -> str:
+    lower = str(suffix or "").lower()
+    if lower == TEMPLATE_PACKAGE_SUFFIX.lower() or re.fullmatch(r"\.[a-z0-9]{1,8}", lower):
+        return lower
+    return ".bin"
+
+
 async def _stream_upload_to_tempfile(
     upload: UploadFile,
     *,
@@ -594,7 +601,7 @@ async def _stream_upload_to_tempfile(
     prefix: str = "bdf-studio-upload-",
     directory: Path | None = None,
 ) -> Path:
-    safe_suffix = suffix.lower() if re.fullmatch(r"\.[a-z0-9]{1,8}", str(suffix or "").lower()) else ".bin"
+    safe_suffix = _safe_upload_tempfile_suffix(suffix)
     with tempfile.NamedTemporaryFile(
         prefix=prefix,
         suffix=safe_suffix,

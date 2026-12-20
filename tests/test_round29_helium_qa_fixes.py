@@ -80,8 +80,12 @@ def test_w29_d5_02_root_locks_are_contextmanagers_and_reentrant(tmp_path: Path):
 
 
 def test_w29_d5_03_upload_suffix_allowlist_and_sanitization():
+    for allowed in (".bdf-template.zip", ".musicxml", ".mid", ".ustx", ".zip"):
+        assert app_mod._safe_upload_tempfile_suffix(allowed) == allowed
+    for bad in ("/../evil.sh", ".tar.gz", ".bad suffix", ""):
+        assert app_mod._safe_upload_tempfile_suffix(bad) == ".bin"
     app_src = (REPO_ROOT / "bdf_studio" / "server" / "app.py").read_text(encoding="utf-8")
-    assert 'safe_suffix = suffix.lower() if re.fullmatch(r"\\.[a-z0-9]{1,8}", str(suffix or "").lower()) else ".bin"' in app_src
+    assert "safe_suffix = _safe_upload_tempfile_suffix(suffix)" in app_src
     assert 'if suffix not in {".mid", ".midi"}:' in app_src
     assert 'detail="MIDI import requires .mid or .midi"' in app_src
     assert 'if suffix not in {".ustx", ".zip"}:' in app_src
