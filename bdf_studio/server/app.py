@@ -2626,14 +2626,13 @@ def download_handoff_file(path: str):
 
 @app.get("/api/events")
 async def events():
-    queue = event_bus.subscribe()
-
     async def stream():
+        queue = event_bus.subscribe()
         try:
             yield "event: hello\ndata: {\"ok\": true}\n\n"
             while True:
                 event = await queue.get()
-                yield f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+                yield f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False, allow_nan=False)}\n\n"
         finally:
             event_bus.unsubscribe(queue)
 

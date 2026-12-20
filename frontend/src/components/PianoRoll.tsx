@@ -3315,8 +3315,10 @@ export default function PianoRoll(props: Props) {
     if (hadDrag && hadDrag.mode !== 'marquee') props.endTransaction()
     dragRef.current = null
     setMarquee(null)
-    if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
-      canvasRef.current.releasePointerCapture(event.pointerId)
+    if (!hasActivePianoDrag() && event.buttons === 0) {
+      if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
+        canvasRef.current.releasePointerCapture(event.pointerId)
+      }
     }
     if (createdId && props.track) {
       const created = hadDrag && (hadDrag.mode === 'move' || hadDrag.mode === 'resize' || hadDrag.mode === 'resize-start' || hadDrag.mode === 'create')

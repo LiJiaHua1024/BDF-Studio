@@ -1151,8 +1151,9 @@ def test_soulx_precision_corrupt_f0_cache_and_readonly_norm_ref(tmp_path: Path, 
 
     # ENGINE-GPU-19: Read-only/failing normalized-ref cache falls back to original source
     quiet_src = _write_tone_wav(tmp_path / "quiet.wav", seconds=0.5, sr=24000, amp=0.05)
-    monkeypatch.setattr(soulx_mod, "atomic_replace", lambda *_a, **_kw: (_ for _ in ()).throw(PermissionError("read-only")))
-    assert prepare_normalized_reference(quiet_src, cache_root=tmp_path / "norm_cache") == quiet_src
+    with monkeypatch.context() as mp:
+        mp.setattr(soulx_mod, "atomic_replace", lambda *_a, **_kw: (_ for _ in ()).throw(PermissionError("read-only")))
+        assert prepare_normalized_reference(quiet_src, cache_root=tmp_path / "norm_cache") == quiet_src
 
     # ENGINE-GPU-15: SoulX CPU guard prevents --fp16 even when BDF_STUDIO_SOULX_PRECISION=fp16
     repo = tmp_path / "SoulX-Singer"

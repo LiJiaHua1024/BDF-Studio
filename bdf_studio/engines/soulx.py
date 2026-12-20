@@ -4,6 +4,7 @@ import hashlib
 import inspect
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -702,9 +703,15 @@ def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: P
 def _trim_score_preroll(generated: Path, output_path: Path, preroll_s: float = SCORE_PREROLL_S, keep_preroll_s: float = 0.0) -> None:
     import soundfile as sf
 
+    preroll_val = float(preroll_s)
+    keep_val = float(keep_preroll_s)
+    if not math.isfinite(preroll_val) or preroll_val < 0.0:
+        raise ValueError(f"preroll_s must be finite and non-negative, got {preroll_s!r}")
+    if not math.isfinite(keep_val) or keep_val < 0.0:
+        raise ValueError(f"keep_preroll_s must be finite and non-negative, got {keep_preroll_s!r}")
     audio, sample_rate = sf.read(str(generated), always_2d=True)
-    kept = max(0.0, min(float(preroll_s), float(keep_preroll_s)))
-    trim_samples = int(round(max(0.0, float(preroll_s) - kept) * sample_rate))
+    kept = max(0.0, min(preroll_val, keep_val))
+    trim_samples = int(round(max(0.0, preroll_val - kept) * sample_rate))
     if audio.shape[0] <= trim_samples:
         raise EngineUnavailable("SoulX-Singer output is shorter than the score pre-roll")
     trimmed = audio[trim_samples:]
@@ -713,7 +720,14 @@ def _trim_score_preroll(generated: Path, output_path: Path, preroll_s: float = S
         if fade > 1:
             trimmed = trimmed.copy()
             trimmed[:fade] *= np.linspace(0.0, 1.0, fade, dtype=trimmed.dtype)[:, None]
-    sf.write(str(output_path), trimmed, sample_rate)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = output_path.with_name(f".{output_path.stem}.{uuid.uuid4().hex}.tmp{output_path.suffix or '.wav'}")
+    try:
+        sf.write(str(temp_path), trimmed, sample_rate)
+        atomic_replace(temp_path, output_path)
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
 
 
 def resolve_soulx_control_mode(track: Track) -> Literal["score", "melody"]:
@@ -1004,6 +1018,9 @@ class SoulXSingerEngine:
         return _best_effort_atomic_copy(metadata_path, cache_path)
 
     def render_score(self, project: Project, track: Track, output_path: Path, reference_voice: Path | None = None, cancellation: CancellationToken | None = None, progress=None, continuation_seed: dict | None = None, keep_preroll_s: float = 0.0) -> Path:
+        keep_preroll_val = float(keep_preroll_s)
+        if not math.isfinite(keep_preroll_val) or keep_preroll_val < 0.0:
+            raise ValueError(f"keep_preroll_s must be finite and non-negative, got {keep_preroll_s!r}")
         self._require()
         model = self._model_path(svc=False)
         raw_ref = reference_voice or (Path(track.reference_voice_path) if track.reference_voice_path else None)
@@ -1104,7 +1121,7 @@ class SoulXSingerEngine:
                 raise EngineUnavailable(f"SoulX-Singer completed without output: {generated}")
             if not used_warm and not _generated_wav_is_usable(generated):
                 raise EngineUnavailable(f"SoulX-Singer produced unreadable, non-finite, or silent output: {generated}")
-            _trim_score_preroll(generated, output_path, keep_preroll_s=max(0.0, min(SCORE_PREROLL_S, float(keep_preroll_s))))
+            _trim_score_preroll(generated, output_path, keep_preroll_s=min(SCORE_PREROLL_S, keep_preroll_val))
             if used_warm:
                 self._worker.finish_activity()
         return output_path

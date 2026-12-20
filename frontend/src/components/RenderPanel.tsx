@@ -782,7 +782,7 @@ function RenderPanel(props: Props) {
         }
         if (dsCatalogTrackedRef.current.size === 0) stopDsCatalogPolling()
       }).catch(err => {
-        if (!mountedRef.current || dsPollGenRef.current !== mountGen) return
+        if (!mountedRef.current || dsPollGenRef.current !== mountGen || dsCatalogRefreshSeqRef.current !== pollSeq) return
         dsCatalogTrackedRef.current.clear()
         stopDsCatalogPolling()
         setDsCatalogBusyIds([])

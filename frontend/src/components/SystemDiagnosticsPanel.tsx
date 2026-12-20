@@ -236,7 +236,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
         }
         if (sfTrackedRef.current.size === 0) stopSfPolling()
       }).catch(err => {
-        if (!mountedRef.current || sfPollGenRef.current !== mountGen) return
+        if (!mountedRef.current || sfPollGenRef.current !== mountGen || sfRefreshSeqRef.current !== pollSeq) return
         sfTrackedRef.current.clear()
         stopSfPolling()
         setSfBusyIds([])
@@ -348,7 +348,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
         if (shouldRefresh) void refresh()
         if (dsTrackedRef.current.size === 0) stopDsPolling()
       }).catch(err => {
-        if (!mountedRef.current || dsPollGenRef.current !== mountGen) return
+        if (!mountedRef.current || dsPollGenRef.current !== mountGen || dsRefreshSeqRef.current !== pollSeq) return
         dsTrackedRef.current.clear()
         stopDsPolling()
         setDsBusyIds([])

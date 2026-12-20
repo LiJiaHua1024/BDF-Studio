@@ -996,13 +996,20 @@ class RenderService:
             return self.run_instrument_render(job.id)
         raise ValueError(f"unsupported render job mode for recovery: {job.mode}")
 
-    def _persist_jobs(self, force_ids: set[str] | None = None) -> None:
+    def _persist_jobs(self, force_ids: set[str] | None = None, remove_ids: set[str] | None = None) -> None:
         # Hold the cross-process ledger lock across load+merge+atomic_write so concurrent
         # RenderService instances/threads never drop sibling jobs or overwrite newer status.
         forced = force_ids or set()
+        removed = set(remove_ids or ())
         with self._jobs_ledger_lock():
             disk_jobs = self._read_jobs_unlocked()
+            for jid in removed:
+                disk_jobs.pop(jid, None)
             with self._state_lock:
+                for jid in removed:
+                    self.jobs.pop(jid, None)
+                    self._dirty_job_ids.discard(jid)
+                    self._cancel_tokens.pop(jid, None)
                 merged: dict[str, RenderJob] = dict(disk_jobs)
                 for mem_job in list(self.jobs.values()):
                     jid = mem_job.id
@@ -1348,6 +1355,7 @@ class RenderService:
         group_id = new_id("layergroup")
         context_dir = self._project_dir(project_id) / "add_layer_inputs"
         context_path = context_dir / f"{group_id}-context.wav"
+        jobs: list[RenderJob] = []
         try:
             if use_full_project_context:
                 render_master_context_input(project, context_path, minimum_duration_seconds=float(end_s))
@@ -1360,7 +1368,6 @@ class RenderService:
             if use_full_project_context and context_duration > ADD_LAYER_MAX_CONTEXT_SECONDS + 0.000001:
                 raise ValueError("full-project context exceeds the ACE-Step 600-second source limit")
 
-            jobs: list[RenderJob] = []
             for index in range(1, candidate_count + 1):
                 jobs.append(
                     self.create_job(
@@ -1379,7 +1386,18 @@ class RenderService:
                     )
                 )
             return jobs
-        except Exception:
+        except BaseException:
+            if jobs:
+                rollback_ids = {job.id for job in jobs}
+                with self._state_lock:
+                    for jid in rollback_ids:
+                        self.jobs.pop(jid, None)
+                        self._dirty_job_ids.discard(jid)
+                        self._cancel_tokens.pop(jid, None)
+                try:
+                    self._persist_jobs(remove_ids=rollback_ids)
+                except Exception:
+                    logger.warning("Failed persisting rollback of Add-a-Layer candidates %s", sorted(rollback_ids), exc_info=True)
             context_path.unlink(missing_ok=True)
             raise
 

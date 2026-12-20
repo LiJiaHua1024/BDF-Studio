@@ -1915,7 +1915,9 @@ export default function GeneralMidiEditor(props: Props) {
     } else if (pendingAdditiveNoteRef.current) {
       pendingAdditiveNoteRef.current = null
     }
-    releasePointerCaptureSafe(event.pointerId)
+    if (!dragRef.current && !controlDragRef.current && !controlMarqueeRef.current && !noteMarqueeRef.current && event.buttons === 0) {
+      releasePointerCaptureSafe(event.pointerId)
+    }
   }
 
   function onPointerCancel(event: React.PointerEvent) {

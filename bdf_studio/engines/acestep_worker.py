@@ -705,6 +705,9 @@ class AceStepWorkerManager:
                 except Exception as exc:
                     self._unload_locked()
                     raise AceStepWorkerProtocolError(f"failed writing request to ACE-Step worker: {exc}") from exc
+                except BaseException:
+                    self._kill_for_cancellation(proc)
+                    raise
 
                 reader = threading.Thread(target=_read_reply, daemon=True)
                 try:

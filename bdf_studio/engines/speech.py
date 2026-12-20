@@ -11,7 +11,7 @@ import numpy as np
 import soundfile as sf
 
 from bdf_studio.core.audio import read_audio, true_peak_db
-from bdf_studio.core.platform_utils import utf8_subprocess_env
+from bdf_studio.core.platform_utils import atomic_replace, utf8_subprocess_env
 from bdf_studio.core.speech import parse_speech_script
 from bdf_studio.engines.processes import (
     CancellationToken,
@@ -31,7 +31,13 @@ def apply_true_peak_ceiling(path: Path, ceiling_dbtp: float = -1.0) -> None:
     if measured <= ceiling_dbtp:
         return
     gain = 10.0 ** ((ceiling_dbtp - measured) / 20.0)
-    sf.write(str(path), audio * gain, sample_rate, subtype="PCM_24")
+    temp_path = path.with_name(f".{path.stem}.{uuid.uuid4().hex}.tmp{path.suffix or '.wav'}")
+    try:
+        sf.write(str(temp_path), audio * gain, sample_rate, subtype="PCM_24")
+        atomic_replace(temp_path, path)
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
 
 
 class PiperSpeechEngine:

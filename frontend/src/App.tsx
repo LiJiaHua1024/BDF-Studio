@@ -978,6 +978,7 @@ interface PlaybackState {
   pendingGraph?: PlaybackGraph
   timingProject?: Project
   pendingSeekTicks?: number | null
+  lastFailedTeardownGen?: number | null
   meterOwner?: object
 }
 
@@ -4145,6 +4146,7 @@ export default function App() {
     clearMetronome()
     discardPendingLoopGraph()
     playback.current.generation += 1
+    playback.current.lastFailedTeardownGen = null
     playback.current.pendingSeekTicks = null
     if (playback.current.guideTimer !== undefined) {
       window.clearInterval(playback.current.guideTimer)
@@ -5115,8 +5117,12 @@ export default function App() {
     for (const pending of pendingSourceStarts) pending.source.start(pending.when, pending.offset, pending.duration)
     return true
     } catch (err) {
-      if (graphCommitted) stopPlaybackAudioRef.current()
-      else cleanupUncommittedGraph()
+      if (graphCommitted) {
+        stopPlaybackAudioRef.current()
+        playback.current.lastFailedTeardownGen = playback.current.generation
+      } else {
+        cleanupUncommittedGraph()
+      }
       throw err
     }
   }, [scheduleMetronome, stopActiveSourcesAt, capMetronomeSessionsAt])
@@ -5490,6 +5496,7 @@ export default function App() {
           const timeUntilBoundary = boundaryClock - ctx.currentTime
           if (timeUntilBoundary > 0.025 && timeUntilBoundary < 0.45) {
             const loopToken = pendingLoopTokenRef.current
+            const loopGen = playback.current.generation
             const pendingRestart: { startTicks: number; endTicks: number; boundaryClock: number; scheduling: boolean; failed?: boolean } = { startTicks: activeLoop.start, endTicks: activeLoop.end, boundaryClock, scheduling: true }
             pendingLoopRestart.current = pendingRestart
             void schedulePlayback(current, activeLoop.start, false, 0, boundaryClock, loopToken).then(success => {
@@ -5497,10 +5504,22 @@ export default function App() {
                 pendingRestart.scheduling = false
                 pendingRestart.failed = true
               }
-            }).catch(() => {
+            }).catch((err: any) => {
               if (pendingLoopRestart.current === pendingRestart) {
                 pendingRestart.scheduling = false
                 pendingRestart.failed = true
+                return
+              }
+              if (
+                playback.current.lastFailedTeardownGen === playback.current.generation
+                && playback.current.generation === loopGen + 1
+                && !playback.current.ctx
+                && !playback.current.starting
+              ) {
+                playback.current.lastFailedTeardownGen = null
+                setPlaying(false)
+                cancelAnimationFrame(playback.current.raf)
+                setError(err?.message || String(err))
               }
             })
           }

@@ -208,7 +208,7 @@ export function DawSelect(props: DawSelectProps) {
         disabled={props.disabled}
         onChange={event => props.onChange(event.target.value)}
         onMouseDown={event => {
-          if (props.disabled) return
+          if (event.button !== 0 || props.disabled) return
           event.preventDefault()
           selectRef.current?.focus()
           setOpen(prev => !prev)

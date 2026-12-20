@@ -466,41 +466,57 @@ def update_clip_warp_markers(
     output_audio = _render_piecewise_warp(segment, sample_rate, active, clip.warp_mode)
     output = uploads_dir / f"{new_id('clipproc')}_warp.wav"
     _write_pcm24(output, output_audio, sample_rate)
+    clip_state = _snapshot_warp_clip_state(clip)
+    owner_render_snapshots = [
+        (track, track.render_path)
+        for track in project.tracks
+        if any(item is clip or item.id == clip.id for item in track.clips)
+    ]
 
-    if clip.warp_source is None:
-        clip.warp_source = snapshot
-    history = list(clip.processing_history or [])
-    history.append({
-        "operation": "warp",
-        "source_path": str(_resolve(str(snapshot["path"]))),
-        "source_offset_seconds": round(source_offset, 6),
-        "visible_seconds": round(input_seconds, 6),
-        "markers": [item.model_dump(mode="json") for item in ordered],
-        "mode": "piecewise-rubberband",
-        "transients": clip.warp_mode,
-    })
-    clip.processing_history = history
-    previous_clip_path = clip.path
-    clip.path = str(output)
-    _clear_clip_owner_render_path(project, clip, previous_clip_path)
-    if preserved_output_crop is not None:
-        crop_start = max(0.0, min(float(preserved_output_crop["start"]), max(0.0, output_seconds - 0.02)))
-        desired_end = output_seconds if preserved_output_crop["follows_end"] else min(float(preserved_output_crop["end"]), output_seconds)
-        crop_end = max(crop_start + 0.02, desired_end)
-        # The first proxy render must drop any unwarped media-trim component from
-        # offset_ticks: proxy offsets are purely output-graph crop offsets thereafter.
-        clip.offset_ticks = int(preserved_output_crop["offset_ticks"])
-        clip.duration_ticks = project.seconds_to_ticks_from(clip.start_ticks, crop_end - crop_start)
-    else:
-        clip.offset_ticks = 0
-        clip.duration_ticks = project.seconds_to_ticks_from(clip.start_ticks, output_seconds)
-    ordered = stamp_warp_marker_ticks(project, clip, ordered)
-    clip.warp_markers = ordered
-    clip.warp_active = True
+    try:
+        if clip.warp_source is None:
+            clip.warp_source = snapshot
+        history = list(clip.processing_history or [])
+        history.append({
+            "operation": "warp",
+            "source_path": str(_resolve(str(snapshot["path"]))),
+            "source_offset_seconds": round(source_offset, 6),
+            "visible_seconds": round(input_seconds, 6),
+            "markers": [item.model_dump(mode="json") for item in ordered],
+            "mode": "piecewise-rubberband",
+            "transients": clip.warp_mode,
+        })
+        clip.processing_history = history
+        previous_clip_path = clip.path
+        clip.path = str(output)
+        _clear_clip_owner_render_path(project, clip, previous_clip_path)
+        if preserved_output_crop is not None:
+            crop_start = max(0.0, min(float(preserved_output_crop["start"]), max(0.0, output_seconds - 0.02)))
+            desired_end = output_seconds if preserved_output_crop["follows_end"] else min(float(preserved_output_crop["end"]), output_seconds)
+            crop_end = max(crop_start + 0.02, desired_end)
+            # The first proxy render must drop any unwarped media-trim component from
+            # offset_ticks: proxy offsets are purely output-graph crop offsets thereafter.
+            clip.offset_ticks = int(preserved_output_crop["offset_ticks"])
+            clip.duration_ticks = project.seconds_to_ticks_from(clip.start_ticks, crop_end - crop_start)
+        else:
+            clip.offset_ticks = 0
+            clip.duration_ticks = project.seconds_to_ticks_from(clip.start_ticks, output_seconds)
+        ordered = stamp_warp_marker_ticks(project, clip, ordered)
+        clip.warp_markers = ordered
+        clip.warp_active = True
 
-    clip.transcribed_lyrics, clip.beat_times, clip.downbeat_times = _project_snapshot_metadata_through_warp(
-        snapshot, source_offset, input_seconds, active
-    )
+        clip.transcribed_lyrics, clip.beat_times, clip.downbeat_times = _project_snapshot_metadata_through_warp(
+            snapshot, source_offset, input_seconds, active
+        )
+    except BaseException:
+        _restore_warp_clip_state(clip, clip_state)
+        for owner_track, prev_render_path in owner_render_snapshots:
+            owner_track.render_path = prev_render_path
+        try:
+            output.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return clip, output
 
 
@@ -1416,6 +1432,7 @@ def retarget_warp_markers_for_tempo_change(old_project: Project, new_project: Pr
     outputs: list[Path] = []
     pre_existing_paths = {Path(c.path) for t in new_project.tracks for c in t.clips if c.path}
     mutated_clips: list[tuple[AudioClip, dict[str, Any]]] = []
+    track_render_snapshots = [(track, track.render_path) for track in new_project.tracks]
     try:
         for new_track in new_project.tracks:
             old_track = next((item for item in old_project.tracks if item.id == new_track.id), None)
@@ -1492,9 +1509,11 @@ def retarget_warp_markers_for_tempo_change(old_project: Project, new_project: Pr
                     materialize_slide_pin=False,
                 )
                 outputs.append(output)
-    except Exception:
+    except BaseException:
         for prev_clip, prev_snapshot in reversed(mutated_clips):
             _restore_warp_clip_state(prev_clip, prev_snapshot)
+        for track, prev_render_path in track_render_snapshots:
+            track.render_path = prev_render_path
         for out_path in outputs:
             if out_path is not None and out_path not in pre_existing_paths:
                 try:

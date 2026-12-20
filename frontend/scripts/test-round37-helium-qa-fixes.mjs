@@ -14,7 +14,7 @@ test('W37-D1: App marks failed pre-scheduled loop boundary and cleans up uncommi
   assert.match(app, /pendingRestart\.scheduling = false\s*\n\s*pendingRestart\.failed = true/)
   assert.match(app, /const cleanupUncommittedGraph = \(\) => \{/)
   assert.match(app, /effectChainTail\(ctx, masterPreFader, targetProject\.master_effects, masterEffectNodes, meterOwner\)\.connect\(masterInput\)/)
-  assert.match(app, /if \(graphCommitted\) stopPlaybackAudioRef\.current\(\)\s*\n\s*else cleanupUncommittedGraph\(\)/)
+  assert.match(app, /if \(graphCommitted\) \{\s*\n\s*stopPlaybackAudioRef\.current\(\)[\s\S]{0,120}\} else \{\s*\n\s*cleanupUncommittedGraph\(\)/)
 })
 
 test('W37-D2: Non-inverting phoneme boundary clamps, PianoRoll paste hover scoping, GeneralMidiEditor rightPressRef guard & reset', () => {

@@ -51,7 +51,7 @@ test('W23-D3: ArrangementView sample drop, placeVoiceAt, resize undo, overlays, 
 
 test('W23-D4: DawAudioPlayer, DawSlider, HandoffPanel, VideoMonitor, clipboard, CSS & zh-CN i18n', () => {
   const player = read('src/components/daw/DawAudioPlayer.tsx')
-  assert.match(player, /const seekingRef = useRef\(false\)/)
+  assert.match(player, /const seekingPointerIdRef = useRef<number \| null>\(null\)/)
   assert.match(player, /\}, \[\]\)\s*\n\s*useEffect\(\(\) => \{\s*setPlaying\(false\)/)
 
   const slider = read('src/components/daw/DawSlider.tsx')

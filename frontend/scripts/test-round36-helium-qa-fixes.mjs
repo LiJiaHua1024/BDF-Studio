@@ -38,11 +38,11 @@ test('W36-D2: Dedicated onPointerCancel handlers, button-scoped releasePointerCa
   const pr = read('components/PianoRoll.tsx')
   assert.match(pr, /function hasActivePianoDrag\(\)/)
   assert.equal((pr.match(/if \(hasActivePianoDrag\(\)\) return/g) || []).length, 2)
-  assert.equal((pr.match(/if \(!hasActivePianoDrag\(\) && event\.buttons === 0\) \{/g) || []).length, 2)
+  assert.equal((pr.match(/if \(!hasActivePianoDrag\(\) && event\.buttons === 0\) \{/g) || []).length, 3)
 
   const gm = read('components/GeneralMidiEditor.tsx')
   assert.match(gm, /!dragRef\.current && !controlDragRef\.current && !controlMarqueeRef\.current && !noteMarqueeRef\.current && start && Math\.hypot/)
-  assert.equal((gm.match(/if \(!dragRef\.current && !controlDragRef\.current && !controlMarqueeRef\.current && !noteMarqueeRef\.current && event\.buttons === 0\)/g) || []).length, 2)
+  assert.equal((gm.match(/if \(!dragRef\.current && !controlDragRef\.current && !controlMarqueeRef\.current && !noteMarqueeRef\.current && event\.buttons === 0\)/g) || []).length, 3)
 })
 
 test('W36-D3: ArrangementView button-scoped window/canvas drags & object-copied automationOriginals; TransportBar clears drafts on project switch', () => {
