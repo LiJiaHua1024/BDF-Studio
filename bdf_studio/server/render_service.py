@@ -2209,7 +2209,7 @@ class RenderService:
             payload = json.loads(read_text_shared(pred_path, encoding="utf-8"))
         else:
             # Fallback to latest vocal render job with predicted_f0_path for this track
-            for job in sorted(self.jobs.values(), key=lambda j: j.created_at, reverse=True):
+            for job in sorted(self.snapshot_jobs(), key=lambda j: j.created_at, reverse=True):
                 if job.project_id == project_id and job.track_id == track_id and job.predicted_f0_path:
                     p = Path(job.predicted_f0_path)
                     if p.is_file():
@@ -3667,9 +3667,9 @@ class RenderService:
         return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks, conditioning, snapshot, music_backend=music_backend)
 
     async def create_music_enhancement_job_async(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None, key_override: str = "", music_backend: str = "auto") -> RenderJob:
-        """Prepare mixture off the event loop, then create its durable enhancement job."""
+        """Prepare mixture and create its durable enhancement job off the event loop."""
         mixture, start_ticks, conditioning, snapshot = await asyncio.to_thread(self.prepare_music_enhancement_input, project_id, start_s, end_s, caption, lyrics, consistency, key_override)
-        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks, conditioning, snapshot, music_backend=music_backend)
+        return await asyncio.to_thread(self._create_music_enhancement_job_from_input, project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks, conditioning, snapshot, music_backend=music_backend)
 
     async def run_music_generation(self, job_id: str, source_audio: str | None, caption: str, start_s: float = 0.0, end_s: float = -1.0) -> RenderJob:
         job = self.jobs[job_id]

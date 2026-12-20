@@ -1039,7 +1039,7 @@ function TrackList(props: Props) {
           <div className="track-menu-mixing" onClick={event => event.stopPropagation()}>
             <label>
               <span>{t('Volume')}</span>
-              <DawSlider ariaLabel={t('Track volume')} min={0} max={1} step={0.01} defaultValue={0.8} value={menuTrack.volume} onChange={val => props.onPatchTrack(menuTrack.id, { volume: val })} />
+              <DawSlider ariaLabel={t('Track volume')} min={0} max={2} step={0.01} defaultValue={0.8} value={menuTrack.volume} onChange={val => props.onPatchTrack(menuTrack.id, { volume: val })} />
             </label>
             <label>
               <span>{t('Pan')}</span>

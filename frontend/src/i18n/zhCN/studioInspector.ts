@@ -1092,4 +1092,10 @@ export const STUDIO_INSPECTOR_ZH_CN: Record<string, string> = {
   'Render output preview': '渲染输出试听',
   'Enhancement progress': '增强进度',
   'Candidate generation progress': '候选生成进度',
+  'L:1/16 · Score Notation': 'L:1/16 · 曲谱记谱',
+  'native Reveal is unavailable in this browser/host': '当前浏览器或宿主环境不支持在文件夹中定位',
+  'mirrored_file': '已镜像文件',
+  'external_audio': '外部音频',
+  'handoff_error': '交接错误',
+  'scan_warning': '扫描警告',
 }

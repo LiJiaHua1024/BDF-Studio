@@ -361,6 +361,7 @@ export default function SignatureLane(props: Props) {
   function onDoubleClick(event: React.MouseEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
     const pos = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    if (pos.x < LABEL_WIDTH) return
     const hit = markerHit(pos.x, pos.y)
     if (!hit) return
     signatureScopeActiveRef.current = true

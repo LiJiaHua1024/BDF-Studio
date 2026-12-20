@@ -47,7 +47,7 @@ test('PianoRoll, AutomationLane, and GeneralMidiEditor guard remaining frozen-tr
   assert.match(piano, /className="tool v2-ghost-text-btn"\s*disabled=\{isTrackFrozen\}/)
 
   // W20-D2-02: AutomationLane locks canvas interactions, paste, delete, and breath controls when laneLockedByFreeze is true
-  assert.match(auto, /if \(laneLockedByFreeze\) \{\s*if \(tab === 'breath' && event\.button === 0\) \{[\s\S]{0,200}\}\s*setAutomationClipboardError\(frozenLaneMessage\(\)\)\s*return\s*\}\s*props\.beginTransaction\(\)/)
+  assert.match(auto, /if \(laneLockedByFreeze\) \{\s*if \(tab === 'breath' && event\.button === 0\) \{[\s\S]{0,200}\}\s*setAutomationClipboardError\(frozenLaneMessage\(\)\)\s*return\s*\}\s*(?:canvasPointerTxRef\.current = true\s*)?props\.beginTransaction\(\)/)
   assert.match(auto, /function automationPasteProblem[\s\S]{0,160}if \(laneLockedByFreeze\) return frozenLaneMessage\(\)/)
   assert.match(auto, /function deleteAutomationSelection\(\) \{\s*if \(!props\.track \|\| !selection\) return\s*if \(laneLockedByFreeze\)/)
   assert.match(auto, /function updateSelectedBreath\([^\n]*\) \{\s*if \(!props\.track \|\| !selectedBreath\) return\s*if \(laneLockedByFreeze\)/)

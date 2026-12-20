@@ -767,7 +767,7 @@ export default function FlashScorePanel(props: Props) {
                           })}
                         </span>
                       ) : (
-                        <span className="flash-abc-meta">L:1/16 · Score Notation</span>
+                        <span className="flash-abc-meta">{t('L:1/16 · Score Notation')}</span>
                       )}
                     </div>
                     <div className="flash-abc-header-actions">
@@ -924,7 +924,7 @@ export default function FlashScorePanel(props: Props) {
         {sessionId && (
           <div className="flash-session-bar">
             <div className="flash-session-progress-meta">
-              <span>{t('Session: {id}', { id: sessionId.slice(0, 10) })} · {t(sessionStatus)}</span>
+              <span>{t('Session: {id}', { id: sessionId.slice(0, 10) })} · {tStatus(sessionStatus, locale)}</span>
               <span>
                 {renderedSeconds.toFixed(1)}s
                 {Number.isFinite(totalSeconds) && totalSeconds > 0 ? ` / ${totalSeconds.toFixed(1)}s` : ''}

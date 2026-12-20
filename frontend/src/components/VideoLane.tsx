@@ -117,14 +117,26 @@ export default function VideoLane(props: Props) {
         const x = xForTick(clip.start_ticks)
         const w = Math.max(8, (clip.duration_ticks / ppq) * pxPerBeat)
         if (x + w >= LABEL_WIDTH && x <= width) {
+          ctx.save()
+          ctx.beginPath()
+          ctx.rect(LABEL_WIDTH, 0, Math.max(0, width - LABEL_WIDTH), HEIGHT)
+          ctx.clip()
+          ctx.beginPath()
+          ctx.roundRect(x + 1, CLIP_TOP, w - 2, CLIP_HEIGHT, 5)
           ctx.fillStyle = clip.audio_detached ? '#1c1e24cc' : '#242736cc'
+          ctx.fill()
           ctx.strokeStyle = clip.audio_detached ? '#525866' : '#818cf8'
           ctx.lineWidth = 1.1
-          ctx.beginPath(); ctx.roundRect(x + 1, CLIP_TOP, w - 2, CLIP_HEIGHT, 5); ctx.fill(); ctx.stroke()
-          ctx.fillStyle = '#e2e5ec'; ctx.font = '600 10px Inter, system-ui, sans-serif'
-          ctx.fillText(`▸ ${clip.label || t('Video')}`, x + 8, CLIP_TOP + 14)
-          ctx.fillStyle = '#9298a6'; ctx.font = '500 8px Inter, system-ui, sans-serif'
-          ctx.fillText(`${clip.width}×${clip.height} · ${clip.has_audio ? (clip.audio_detached ? t('audio detached') : t('embedded audio')) : t('no audio')}`, x + 8, CLIP_TOP + 26)
+          ctx.stroke()
+          ctx.clip()
+          const labelX = Math.max(LABEL_WIDTH + 8, x + 8)
+          const maxLabelW = Math.max(0, x + w - labelX - 6)
+          if (maxLabelW > 6) {
+            ctx.fillStyle = '#e2e5ec'; ctx.font = '600 10px Inter, system-ui, sans-serif'
+            ctx.fillText(`▸ ${clip.label || t('Video')}`, labelX, CLIP_TOP + 14, maxLabelW)
+            ctx.fillStyle = '#9298a6'; ctx.font = '500 8px Inter, system-ui, sans-serif'
+            ctx.fillText(`${clip.width}×${clip.height} · ${clip.has_audio ? (clip.audio_detached ? t('audio detached') : t('embedded audio')) : t('no audio')}`, labelX, CLIP_TOP + 26, maxLabelW)
+          }
           if ((clip.fade_in_ticks || 0) > 0) {
             const fw = (clip.fade_in_ticks! / ppq) * pxPerBeat
             ctx.fillStyle = '#ffffff22'; ctx.beginPath(); ctx.moveTo(x + 1, CLIP_TOP + CLIP_HEIGHT); ctx.lineTo(x + 1 + fw, CLIP_TOP); ctx.lineTo(x + 1 + fw, CLIP_TOP + CLIP_HEIGHT); ctx.closePath(); ctx.fill()
@@ -133,13 +145,16 @@ export default function VideoLane(props: Props) {
             const fw = (clip.fade_out_ticks! / ppq) * pxPerBeat
             ctx.fillStyle = '#ffffff22'; ctx.beginPath(); ctx.moveTo(x + w - 1, CLIP_TOP + CLIP_HEIGHT); ctx.lineTo(x + w - 1 - fw, CLIP_TOP); ctx.lineTo(x + w - 1 - fw, CLIP_TOP + CLIP_HEIGHT); ctx.closePath(); ctx.fill()
           }
+          ctx.restore()
         }
       } else {
         ctx.fillStyle = '#6c7280'; ctx.font = '500 10px Inter, system-ui, sans-serif'; ctx.fillText(t('Import a video file onto the Video Track'), LABEL_WIDTH + 12, 34)
       }
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Video'), 7, 50)
+      if (!clip) {
+        ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Video'), 7, 50)
+      }
       ctx.restore()
     }
     drawRef.current = draw
@@ -170,6 +185,7 @@ export default function VideoLane(props: Props) {
     if (event.button !== 0) return
     const rect = event.currentTarget.getBoundingClientRect()
     const x = event.clientX - rect.left, y = event.clientY - rect.top
+    if (x < LABEL_WIDTH) return
     if (!clip || !clipHit(x, y)) return
     dragRef.current = { startX: x, originalStart: clip.start_ticks, moved: false }
     canvasRef.current?.setPointerCapture(event.pointerId)
@@ -408,7 +424,7 @@ export default function VideoLane(props: Props) {
           min={0}
           max={2}
           step={0.01}
-          defaultValue={1}
+          defaultValue={0.8}
           value={state.volume}
           showValue={false}
           onChange={value => props.updateProject(project => { videoTrack(project).volume = value }, false, undefined, 'video-volume')}

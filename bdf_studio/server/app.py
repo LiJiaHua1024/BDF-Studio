@@ -5793,7 +5793,7 @@ async def upload_file(file: Annotated[UploadFile, File(...)]):
     destination = UPLOADS / f"{new_id('upload')}_{safe}"
     await _stream_upload_to_path(file, destination, _max_upload_bytes("media"))
     try:
-        entry = media_entry(destination) if destination.suffix.lower() in AUDIO_MEDIA_EXTENSIONS else {"id": destination.name, "name": safe, "path": str(destination)}
+        entry = await asyncio.to_thread(media_entry, destination) if destination.suffix.lower() in AUDIO_MEDIA_EXTENSIONS else {"id": destination.name, "name": safe, "path": str(destination)}
     except Exception:
         destination.unlink(missing_ok=True)
         raise
@@ -6332,7 +6332,7 @@ async def import_mixed_arrangement_files_endpoint(
 
     publish_project(project)
     for destination, _ in copied:
-        publish_media_library("created", media_entry(destination))
+        publish_media_library("created", await asyncio.to_thread(media_entry, destination))
     return {
         "project": project.model_dump(mode="json"),
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
@@ -6399,7 +6399,7 @@ async def import_audio_files_endpoint(
 
     publish_project(project)
     for destination, _ in copied:
-        publish_media_library("created", media_entry(destination))
+        publish_media_library("created", await asyncio.to_thread(media_entry, destination))
     return {
         "project": project.model_dump(mode="json"),
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
@@ -6458,7 +6458,7 @@ async def import_audio_clip(project_id: str, file: Annotated[UploadFile, File(..
         destination.unlink(missing_ok=True)
         raise
     publish_project(project)
-    publish_media_library("created", media_entry(destination))
+    publish_media_library("created", await asyncio.to_thread(media_entry, destination))
     return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
 
 
@@ -6571,9 +6571,13 @@ async def import_audio_file(file: Annotated[UploadFile, File(...)]):
     suffix = Path(file.filename or "input.wav").suffix or ".wav"
     tmp_path = await _stream_upload_to_tempfile(file, suffix=suffix, max_bytes=_max_upload_bytes("media"))
     try:
-        project = await asyncio.to_thread(project_from_audio, tmp_path, Path(file.filename or "Imported Audio").stem)
-        validate_project_editing_invariants(project)
-        store.save(project)
+        def _import_audio_work() -> Project:
+            imported = project_from_audio(tmp_path, Path(file.filename or "Imported Audio").stem)
+            validate_project_editing_invariants(imported)
+            store.save(imported)
+            return imported
+
+        project = await asyncio.to_thread(_import_audio_work)
         publish_project(project)
         return project.model_dump(mode="json")
     except (RuntimeError, ValueError) as exc:
@@ -6837,7 +6841,7 @@ async def import_flash_session_endpoint(project_id: str, session_id: str, reques
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     publish_project(result["project"])
-    media = media_entry(result["audio_path"])
+    media = await asyncio.to_thread(media_entry, result["audio_path"])
     publish_media_library("created", media)
     if result["separation_job"] is not None:
         render_service.enqueue_job(result["separation_job"].id)

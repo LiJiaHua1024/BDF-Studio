@@ -606,7 +606,7 @@ export default function ChordLane(props: Props) {
           min={0}
           max={2}
           step={0.01}
-          defaultValue={1}
+          defaultValue={0.8}
           value={state.volume}
           showValue={false}
           onChange={value => props.updateProject(project => { chordTrack(project).volume = value }, false, undefined, 'chord-volume')}

@@ -1525,6 +1525,7 @@ export default function App() {
   const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
   const inputMonitorGraphsRef = useRef<Map<string, { ctx: AudioContext; stream: MediaStream; source: MediaStreamAudioSourceNode; chainInput: AudioNode; inputRoutingNodes: AudioNode[]; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string; meterOwner: object }>>(new Map())
   const inputMonitorRequestsRef = useRef<Map<string, number>>(new Map())
+  const inputMonitorEffectSeqRef = useRef<Map<string, number>>(new Map())
   const midiMonitorNotesRef = useRef<Map<string, { trackId: string; pitch: number; velocity: number; sourceInputId: string | null; oscillators: OscillatorNode[]; envelope: GainNode; audibility: GainNode; filter: BiquadFilterNode; panner: StereoPannerNode; startedAt: number }>>(new Map())
   const selectedTrackIdRef = useRef(selectedTrackId)
   const firstSelectedTrackIdRef = useRef(firstSelectedTrackId)
@@ -2186,19 +2187,30 @@ export default function App() {
           setProjectList(current => current.filter(item => item.id !== deletedId))
           if (projectRef.current?.id === deletedId && locallyDeletingProjectId.current !== deletedId) {
             stopPlaybackForProjectSwitch()
+            const transitionSeq = ++projectTransitionSeqRef.current
+            const epoch = ++activeProjectEpochRef.current
+            saveVersion.current += 1
             void (async () => {
-              if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-              clearTransactionState()
-              const list = await api.listProjects()
-              const loadable = list.filter(item => !item.corrupt && item.openable !== false)
-              const next = loadable.length ? await api.getProject(loadable[0].id) : await api.createProject('Untitled BDF Studio Project')
-              setProjectList(list.length ? list : [{ id: next.id, title: next.title }])
-              setProjectRef(next)
-              markCleanServerSnapshot(next)
-              applyLoopFromProject(next)
-              setSelectedTrackId(next.tracks[0]?.id)
-              lastDirectEdit.current = { key: '', time: 0 }
-              setPast([]); setFuture([]); setPlayheadTicks(0); setClipEditorAnchorTicks(0)
+              try {
+                if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+                clearTransactionState()
+                const list = await api.listProjects()
+                if (disposed || projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
+                const loadable = list.filter(item => !item.corrupt && item.openable !== false)
+                const next = loadable.length ? await api.getProject(loadable[0].id) : await api.createProject('Untitled BDF Studio Project')
+                if (disposed || projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
+                setProjectList(list.length ? list : [{ id: next.id, title: next.title }])
+                setProjectRef(next)
+                markCleanServerSnapshot(next)
+                applyLoopFromProject(next)
+                setSelectedTrackId(next.tracks[0]?.id)
+                lastDirectEdit.current = { key: '', time: 0 }
+                setPast([]); setFuture([]); setPlayheadTicks(0); setClipEditorAnchorTicks(0)
+              } catch (err: any) {
+                if (!disposed && projectTransitionSeqRef.current === transitionSeq) {
+                  setError(err?.message || String(err))
+                }
+              }
             })()
           }
         } catch {}
@@ -2684,6 +2696,8 @@ export default function App() {
     const current = projectRef.current
     const currentPast = pastRef.current
     if (!current || !currentPast.length) return
+    if (crossWindowConflictRef.current?.projectId === current.id) return
+    clearTransactionState()
     lastDirectEdit.current = { key: '', time: 0 }
     const previous = currentPast[currentPast.length - 1]
     setPast(items => items.slice(0, -1))
@@ -2703,6 +2717,8 @@ export default function App() {
     const current = projectRef.current
     const currentFuture = futureRef.current
     if (!current || !currentFuture.length) return
+    if (crossWindowConflictRef.current?.projectId === current.id) return
+    clearTransactionState()
     lastDirectEdit.current = { key: '', time: 0 }
     const next = currentFuture[currentFuture.length - 1]
     setFuture(items => items.slice(0, -1))
@@ -3072,6 +3088,7 @@ export default function App() {
 
   const stopInputMonitor = useCallback((trackId: string) => {
     inputMonitorRequestsRef.current.set(trackId, (inputMonitorRequestsRef.current.get(trackId) || 0) + 1)
+    inputMonitorEffectSeqRef.current.delete(trackId)
     const graph = inputMonitorGraphsRef.current.get(trackId)
     if (graph) {
       inputMonitorGraphsRef.current.delete(trackId)
@@ -3119,11 +3136,19 @@ export default function App() {
           return
         }
         const ctx = playbackContext()
-        const needsLimiterWorklet = (track.effects || []).some(effect => effect.type === 'master_limiter' && effect.active && !effect.bypassed)
+        let latestProject = projectRef.current
+        let latestTrack = latestProject?.tracks.find(item => item.id === trackId)
+        if (!latestTrack) {
+          stream.getTracks().forEach(item => item.stop())
+          return
+        }
+        const needsLimiterWorklet = (latestTrack.effects || []).some(effect => effect.type === 'master_limiter' && effect.active && !effect.bypassed)
         if (needsLimiterWorklet) {
           await ensureLimiterWorklet(ctx)
         }
-        if (inputMonitorRequestsRef.current.get(trackId) !== requestId || inputMonitorGraphsRef.current.has(trackId) || ctx.state === 'closed' || ctx !== sharedPlaybackContext) {
+        latestProject = projectRef.current
+        latestTrack = latestProject?.tracks.find(item => item.id === trackId)
+        if (!latestTrack || inputMonitorRequestsRef.current.get(trackId) !== requestId || inputMonitorGraphsRef.current.has(trackId) || ctx.state === 'closed' || ctx !== sharedPlaybackContext) {
           stream.getTracks().forEach(item => item.stop())
           return
         }
@@ -3146,14 +3171,14 @@ export default function App() {
         const analyser = ctx.createAnalyser()
         analyser.fftSize = 512
         const panner = ctx.createStereoPanner()
-        panner.pan.value = track.pan
-        const currentProject = projectRef.current
+        panner.pan.value = latestTrack.pan
+        const currentProject = latestProject
         const soloed = Boolean(currentProject?.tracks.some(item => item.solo) || currentProject?.video_track?.solo)
-        const audible = !track.mute && (!soloed || track.solo)
-        gain.gain.value = audible && currentProject ? track.volume * projectMasterVolume(currentProject) : 0
+        const audible = !latestTrack.mute && (!soloed || latestTrack.solo)
+        gain.gain.value = audible && currentProject ? latestTrack.volume * projectMasterVolume(currentProject) : 0
         const effectNodes: AudioNode[] = []
         const meterOwner = {}
-        effectChainTail(ctx, chainInput, track.effects, effectNodes, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(currentProject, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(gain)
+        effectChainTail(ctx, chainInput, latestTrack.effects, effectNodes, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(currentProject, ctx.sampleRate) - effectChainLatencySeconds(latestTrack.effects, ctx.sampleRate))).connect(gain)
         gain.connect(panner).connect(analyser)
         analyser.connect(ctx.destination)
         inputMonitorGraphsRef.current.set(trackId, { ctx, stream, source, chainInput, inputRoutingNodes, gain, panner, analyser, effectNodes, effectSignature: JSON.stringify((currentProject?.tracks || []).map(item => item.effects || [])), meterOwner })
@@ -3183,13 +3208,34 @@ export default function App() {
       if (ctx) {
         const signature = JSON.stringify(current.tracks.map(item => item.effects || []))
         if (signature !== graph.effectSignature) {
-          unregisterCompressorMeters(graph.meterOwner)
-          try { graph.chainInput.disconnect() } catch {}
-          graph.effectNodes.forEach(node => { try { node.disconnect() } catch {} })
-          const effectNodes: AudioNode[] = []
-          effectChainTail(ctx, graph.chainInput, track.effects, effectNodes, graph.meterOwner, Math.max(0, maxTrackEffectLatencySeconds(current, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(graph.gain)
-          graph.effectNodes = effectNodes
-          graph.effectSignature = signature
+          const effectSeq = (inputMonitorEffectSeqRef.current.get(trackId) || 0) + 1
+          inputMonitorEffectSeqRef.current.set(trackId, effectSeq)
+          const rebuildMonitorEffects = (targetProject: Project, targetTrack: Track) => {
+            if (inputMonitorGraphsRef.current.get(trackId) !== graph || graph.ctx !== ctx || ctx.state === 'closed') return
+            const nextSignature = JSON.stringify(targetProject.tracks.map(item => item.effects || []))
+            unregisterCompressorMeters(graph.meterOwner)
+            try { graph.chainInput.disconnect() } catch {}
+            graph.effectNodes.forEach(node => { try { node.disconnect() } catch {} })
+            const effectNodes: AudioNode[] = []
+            effectChainTail(ctx, graph.chainInput, targetTrack.effects, effectNodes, graph.meterOwner, Math.max(0, maxTrackEffectLatencySeconds(targetProject, ctx.sampleRate) - effectChainLatencySeconds(targetTrack.effects, ctx.sampleRate))).connect(graph.gain)
+            graph.effectNodes = effectNodes
+            graph.effectSignature = nextSignature
+          }
+          const needsLimiterWorklet = (track.effects || []).some(effect => effect.type === 'master_limiter' && effect.active && !effect.bypassed)
+          if (needsLimiterWorklet) {
+            void ensureLimiterWorklet(ctx).then(() => {
+              if (inputMonitorEffectSeqRef.current.get(trackId) !== effectSeq) return
+              const latestProject = projectRef.current
+              const latestTrack = latestProject?.tracks.find(item => item.id === trackId)
+              if (!latestProject || !latestTrack) return
+              rebuildMonitorEffects(latestProject, latestTrack)
+            }).catch((error: any) => {
+              if (inputMonitorEffectSeqRef.current.get(trackId) !== effectSeq) return
+              setInputMonitorStates(prev => ({ ...prev, [trackId]: { active: inputMonitorGraphsRef.current.has(trackId), error: error?.message || String(error) } }))
+            })
+          } else {
+            rebuildMonitorEffects(current, track)
+          }
         }
       }
       const audible = !track.mute && (!soloed || track.solo)
@@ -4940,7 +4986,13 @@ export default function App() {
         const tempoChanged = tempoMapSignature(timingProject) !== tempoMapSignature(current)
         const ticks = secondsToTicks(timingProject, ticksToSeconds(timingProject, playback.current.startTicks) + elapsed)
         fadeOutPlaybackGraph()
-        await schedulePlayback(current, ticks, Boolean(ctx) && !tempoChanged, 0.09)
+        const rebuildPromise = schedulePlayback(current, ticks, Boolean(ctx) && !tempoChanged, 0.09)
+        const rebuildGen = playback.current.generation
+        const ok = await rebuildPromise
+        if (!ok && playback.current.generation === rebuildGen && !playback.current.starting) {
+          setPlaying(false)
+          cancelAnimationFrame(playback.current.raf)
+        }
       })()
     }
     playbackRebuildTimer.current = window.setTimeout(attemptRebuild, 120)
@@ -5149,14 +5201,28 @@ export default function App() {
             const timingProjectNow = playback.current.timingProject || current
             const resumeTicks = Math.max(0, Math.floor(secondsToTicks(timingProjectNow, ticksToSeconds(timingProjectNow, playback.current.startTicks) + elapsedNow)))
             fadeOutPlaybackGraph()
-            void schedulePlayback(current, resumeTicks, true, 0.03).finally(() => { loopRestarting.current = false })
+            const resumePromise = schedulePlayback(current, resumeTicks, true, 0.03)
+            const resumeGen = playback.current.generation
+            void resumePromise
+              .then(ok => {
+                if (!ok && playback.current.generation === resumeGen && !playback.current.starting) {
+                  setPlaying(false)
+                  cancelAnimationFrame(playback.current.raf)
+                }
+              })
+              .finally(() => { loopRestarting.current = false })
           }
         }
         if (ctx && pendingLoopRestart.current && ctx.currentTime >= pendingLoopRestart.current.boundaryClock) {
-          const midiPunchAtBoundary = midiSessionRef.current
-          if (midiPunchAtBoundary && midiPunchAtBoundary.punchOutTicks === pendingLoopRestart.current.endTicks) finishMidiRecording(true)
-          transportRecordingControllerRef.current?.onLoopBoundary(pendingLoopRestart.current.endTicks)
-          if (!commitPendingLoopGraph()) pendingLoopRestart.current = null
+          const boundaryEndTicks = pendingLoopRestart.current.endTicks
+          const committed = commitPendingLoopGraph()
+          if (committed) {
+            const midiPunchAtBoundary = midiSessionRef.current
+            if (midiPunchAtBoundary && midiPunchAtBoundary.punchOutTicks === boundaryEndTicks) finishMidiRecording(true)
+            transportRecordingControllerRef.current?.onLoopBoundary(boundaryEndTicks)
+          } else {
+            pendingLoopRestart.current = null
+          }
         }
         if (playback.current.pendingSeekTicks !== null && playback.current.pendingSeekTicks !== undefined) {
           setPlayheadTicks(Math.floor(playback.current.pendingSeekTicks))

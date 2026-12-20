@@ -26,7 +26,7 @@ test('App playbackAudioSnapshot tracks midi_clips fades and skips audio/accompan
 test('App attemptRebuild defers during in-flight seek/loopRestart and guards continuous rebuild on active AudioContext (W12-02)', () => {
   const app = readFileSync(join(frontendDir, 'src/App.tsx'), 'utf-8')
   assert.match(app, /pendingLoopRestart\.current[\s\S]{0,200}loopRestarting\.current[\s\S]{0,200}pendingSeekTicks[\s\S]{0,200}playback\.current\.starting/)
-  assert.match(app, /await schedulePlayback\(current, ticks, Boolean\(ctx\) && !tempoChanged, 0\.09\)/)
+  assert.match(app, /const rebuildPromise = schedulePlayback\(current, ticks, Boolean\(ctx\) && !tempoChanged, 0\.09\)/)
 })
 
 test('DraftNumberInput suppresses blur re-commit after Escape cancel or Enter submit (W12-03)', () => {

@@ -1141,12 +1141,14 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
         <div className="fx-basic-row">
           <button
             type="button"
-            className={`fx-basic-badge ${eqEffect?.active ? 'active' : ''}`}
+            className={`fx-basic-badge ${eqEffect?.active && !eqEffect.bypassed ? 'active' : ''}`}
             title={eqEffect ? t('Toggle EQ 3') : t('Add EQ 3')}
             disabled={Boolean(props.locked)}
             onClick={() => {
-              if (eqEffect) patchEffect(eqEffect.id, { active: !eqEffect.active })
-              else commitEffects([...props.effects, defaultEq3()])
+              if (eqEffect) {
+                const eqOn = Boolean(eqEffect.active && !eqEffect.bypassed)
+                patchEffect(eqEffect.id, eqOn ? { active: false } : { active: true, bypassed: false })
+              } else commitEffects([...props.effects, defaultEq3()])
             }}
           >
             <span>EQ3</span>
@@ -1173,12 +1175,14 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
         <div className="fx-basic-row fx-verb-row">
           <button
             type="button"
-            className={`fx-basic-badge ${verbEffect?.active ? 'active' : ''}`}
+            className={`fx-basic-badge ${verbEffect?.active && !verbEffect.bypassed ? 'active' : ''}`}
             title={verbEffect ? t('Toggle Reverb') : t('Add Studio Reverb')}
             disabled={Boolean(props.locked)}
             onClick={() => {
-              if (verbEffect) patchEffect(verbEffect.id, { active: !verbEffect.active })
-              else commitEffects([...props.effects, defaultReverb()])
+              if (verbEffect) {
+                const verbOn = Boolean(verbEffect.active && !verbEffect.bypassed)
+                patchEffect(verbEffect.id, verbOn ? { active: false } : { active: true, bypassed: false })
+              } else commitEffects([...props.effects, defaultReverb()])
             }}
           >
             <span>VERB</span>

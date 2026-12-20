@@ -244,6 +244,7 @@ def import_svp(path: Path, title: str | None = None) -> Project:
         tension_auto: list[EnvelopePoint] = []
         air_auto: list[EnvelopePoint] = []
         falsetto_auto: list[EnvelopePoint] = []
+        gender_auto: list[EnvelopePoint] = []
 
         for grp, offset_ticks, pitch_offset in note_groups:
             for raw_n in _array(grp.get("notes"), "group notes"):
@@ -303,10 +304,10 @@ def import_svp(path: Path, title: str | None = None) -> Project:
                             cursor_ms = 0.0
                             durs = [round(d, 2) for d in raw_durs]
                         built: list[Phoneme] = []
-                        for idx, (sym, d_ms) in enumerate(zip(symbols, durs, strict=False)):
-                            start_ms = 0.0 if idx == first_vowel_idx else round(cursor_ms, 2)
+                        for ph_idx, (sym, d_ms) in enumerate(zip(symbols, durs, strict=False)):
+                            start_ms = 0.0 if ph_idx == first_vowel_idx else round(cursor_ms, 2)
                             duration_ms = round(d_ms, 2)
-                            if idx == first_vowel_idx and first_vowel_idx > 0 and built:
+                            if ph_idx == first_vowel_idx and first_vowel_idx > 0 and built:
                                 built[-1].duration_ms = round(max(5.0, -built[-1].start_ms), 2)
                             built.append(
                                 Phoneme(
@@ -333,6 +334,7 @@ def import_svp(path: Path, title: str | None = None) -> Project:
             tension_auto.extend(_parse_svp_curve(params.get("tension"), lambda v: _clamp(0.5 + v / 2.0, 0.0, 1.0), offset_ticks=offset_ticks))
             air_auto.extend(_parse_svp_curve(params.get("breathiness"), lambda v: _clamp(0.5 + v / 2.0, 0.0, 1.0), offset_ticks=offset_ticks))
             falsetto_auto.extend(_parse_svp_curve(params.get("voicing"), lambda v: _clamp(0.5 + (1.0 - _clamp(v, 0.0, 1.0)) / 2.0, 0.0, 1.0), offset_ticks=offset_ticks))
+            gender_auto.extend(_parse_svp_curve(params.get("gender"), lambda v: _clamp(0.5 + v / 2.0, 0.0, 1.0), offset_ticks=offset_ticks))
 
         is_inst = bool(main_ref.get("isInstrumental", False)) and len(notes) == 0
         db_obj = main_ref.get("database") if isinstance(main_ref.get("database"), dict) else {}
@@ -361,6 +363,7 @@ def import_svp(path: Path, title: str | None = None) -> Project:
         track.automation.tension = sorted(tension_auto, key=lambda p: p.ticks)
         track.automation.air = sorted(air_auto, key=lambda p: p.ticks)
         track.automation.falsetto = sorted(falsetto_auto, key=lambda p: p.ticks)
+        track.automation.gender = sorted(gender_auto, key=lambda p: p.ticks)
         project.add_track(track)
 
     return project
