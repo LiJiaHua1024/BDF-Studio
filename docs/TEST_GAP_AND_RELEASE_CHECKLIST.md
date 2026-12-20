@@ -1,21 +1,32 @@
 # BDF Studio v0.5.0 测试水分、盲区与发版验收清单
 
 > 生成日期：2026-12-19（50 分钟质量摸底第一波次 S7–S9）
-> 范围：前端 `frontend/scripts/test-*.mjs` 全量 46 个脚本、`tests/` 与 `bdf_studio/server/app.py`、桌面端 `src-tauri/src/lib.rs` / `bdf_studio/desktop.py` / `bootstrap_manager.py` / `start.ps1` / `start.bat`。
+> 最新同步：2026-12-20（Plan A + Phase 1–4 质量加固闭环落地）
+> 范围：前端 `frontend/scripts/test-*.mjs` 全量 46 个脚本、`tests/` 与 `bdf_studio/server/app.py`、桌面端 `src-tauri/src/lib.rs` / `bootstrap_manager.py` / `start.ps1` / `start.bat`（原 `pywebview` 壳已于 `560e6a41` 正式退役）。
 
-## 核心数字速览
+## 2026-12-20 质量加固闭环记录（Plan A + Phase 1–4）
 
-| 维度 | 实测结果 |
-|---|---|
-| 前端 `test-*.mjs` 脚本总数 | **46**（45 个 `node:test` 共 255 个用例；另 1 个独立 AST 门禁脚本） |
-| 前端纯静态源码匹配型 | **21 / 46（45.7%）**：20 个纯 `readFileSync` 正则/子串 + 1 个 AST 静态门禁（`test-no-native-controls.mjs`） |
-| 前端混合型（真实逻辑 + 源码匹配） | **19 / 46**；同文件约 50 个用例本身仍只做源码匹配 |
-| 前端纯真实执行型 | **6 / 46**；具有真实应用行为/DOM 执行的脚本共 25 个（含仅加载 i18n 字典则严格为 24 个） |
-| 前端按用例水分 | 约 **135 / 255（53%）** 的 `test()` 用例完全不执行应用行为或组件；`frontend/package.json` 无 JS 侧 Playwright/DOM 测试框架（浏览器 E2E 统一在 Python `tests/*_e2e.py`） |
-| 后端跳过面 | **136** 个测试文件含跳过结构；**194 / 1485（13.1%）** 测试函数存在条件跳过；**无条件跳过 0 处** |
-| 后端 Fixture 依赖 | 显式引用 `BDF_STUDIO_CI_SYNTH_FIXTURE`：**111 / 283 文件（39.2%）**、**595 / 1485 测试函数（40.1%）**；CI 三个 pytest job 全局注入后 **100% 测试都在 Fixture 模式运行** |
-| 后端 REST 端点盲区 | `app.py` 共 **294** 条唯一 `(method, path)` 路由；**251（85.4%）** 有方法确认测试调用；**43（14.6%）完全未覆盖**（36 条路径未出现 + 7 条仅其他方法出现）；DELETE 端点 **10 / 23（43.5%）** 未覆盖 |
-| 桌面端/冷启动审计 | Top 10 风险：**1 高 / 8 中 / 1 低**；审计快照时 Rust `#[test]` 由 2 增至 14（S14 增补 12 个并 `cargo test` 14 项通过） |
+| 阶段 | 对应提交 | 已关闭盲区 / 捕获的真实问题与实测证据 |
+|---|---|---|
+| **Plan A** | `560e6a41` | 正式退役遗留 `pywebview` 桌面壳，统一收敛至 Tauri v2 + `--web` 浏览器模式；实测捕获并修复 `frontend/src/main.tsx` 在 Tauri 模式下误拦截右键复制的真实缺陷。 |
+| **Phase 1A** | `26e0be7d` | 移除新手黄金 E2E 中的 REST 旁路，改为真实 UI 操作；实测捕获并修复 `PianoRoll` 切换语言时占位歌词未同步导致的 HTTP 422 静默保存失败。 |
+| **Phase 1B** | `23d24cc3` | 加固 Tauri v2 冷启动与生命周期：health nonce/超时（修复 Windows NVIDIA `nvidia-smi` ~609ms 超过旧 400ms 读超时）、VRAM 缓存、单实例锁、侧车存活检测与脏工程关闭保护。 |
+| **Phase 1C** | `62d43295` | 新增 `tests/test_uncovered_routes_contract.py` 覆盖首批 22 条高危 DELETE/internal/handoff 路由，并在 `.github/workflows/ci.yml` 新增非 Fixture 契约 job `engine-contract-no-fixture`（`BDF_STUDIO_CI_SYNTH_FIXTURE: "0"`）。 |
+| **Phase 2A** | `85d80ee3` | 新增 `tests/test_remaining_uncovered_routes_contract.py` 覆盖剩余 21 条 REST 路由，**43 / 43（100%）未覆盖 REST 端点全部闭环**并纳入 CI 非 Fixture job。 |
+| **Phase 2B** | `c6e1025f` | 新增 `tests/test_static_gap_real_ui_e2e.py`，以真实无头静音 Chromium Playwright 替代 Top 1（`FlashScorePanel` 草稿保护/真实 `.abc` 下载/duration 校验/防重提交）与 Top 2（`PianoRoll` 鼠标拖拽缩放/`Ctrl+wheel`/`Ctrl+Z` 撤销/冻结轨写保护）。 |
+| **Phase 3** | 本地真实引擎验证 | 通过内置 `catalog_installer` 下载并校验 `qixuan_v270`（绮萱 v2.7.0，中/日/英）+ `pc_nsf_hifigan_44.1k_hop512_128bin_2025.02`；非 Fixture 运行 `scripts/real_engine_smoke.py`（`fixture mode: OFF`）**PASS（exit 0）**：zh `2.0800s`（peak `-13.78 dBFS`）、en `1.5800s`（peak `-11.61 dBFS`）、ja `3.0800s`（peak `-9.98 dBFS`）、FFmpeg 混音 `7.3400s`（误差均为 `+0.0000s`）。 |
+| **Phase 4A** | `580a50d0` | 全量 Playwright 启用 `--mute-audio`；新增 `tests/test_phase4a_arrangement_lanes_e2e.py` 覆盖 Top 3（`ArrangementView` 跨轨 ripple delete + `Ctrl+Z` 撤销 + 播放头不越过 `LABEL_WIDTH`）与 Top 4（`TempoLane` 360 BPM clamp 与持久化、`ChordLane` 建和弦与捕获阶段 `Delete` 不泄漏至人声轨）。 |
+| **Phase 4B** | `5c3ec121` | 新增 `tests/test_phase4b_shortcuts_onboarding_e2e.py` 覆盖 Top 5（`ShortcutHelp` 录制/冲突提示/`Escape` 仅取消录制不关弹窗/输入框防误触）与 Top 10（`FirstRunWelcomeCard` 首启可见与关闭持久化、`.openace-template.zip` 真实导出与损坏/有效包导入）；**实测捕获并修复 `TransportBar.tsx` 浏览器模板导出同步移除 `<a>` 导致下载中止的真实 Bug**（改为 `authedFetch` + Blob URL）。 |
+| **Phase 4C** | `e44309b7` | 新增 `tests/test_phase4c_panels_mixer_video_e2e.py` 覆盖 Top 6（`AddLayerPanel` 选区门禁与条件字段、`MusicEnhancerPanel` 预设与 Flash 后端切换）、Top 7（`MixerPanel` 多 Bus 创建与持久化）与 Top 8（`VideoPictureControls` 负数/小数输入与 blur 越界 clamp）。 |
+
+## 核心数字速览（基线审计快照 + 闭环后状态）
+
+| 维度 | 基线实测（2026-12-19） | 闭环后状态（2026-12-20） |
+|---|---|---|
+| 前端 `test-*.mjs` 脚本总数 | **46**（255 用例，约 53% 仅源码匹配） | 保留原有快速单测，并新增 **4 套真实无头静音 Chromium Playwright E2E（8 个端到端场景）**覆盖 Top 1–8 & 10 |
+| 后端 Fixture 依赖 | CI 3 个 pytest job 100% 注入 Fixture | 新增独立非 Fixture CI job `engine-contract-no-fixture`（`BDF_STUDIO_CI_SYNTH_FIXTURE: "0"`），本机已跑通真实 DiffSinger 三语种 ONNX 推理 |
+| 后端 REST 端点盲区 | **43 / 294（14.6%）完全未覆盖**；DELETE **10 / 23** 未覆盖 | **0 / 294（43/43 全部补齐契约测试并接入非 Fixture CI）** |
+| 桌面端/冷启动审计 | 遗留 `pywebview` 并存；Windows `/api/health` 存在 400ms 超时风险 | `pywebview` 已退役；Tauri v2 冷启动/健康检查/VRAM 缓存/单实例锁/脏关闭已加固，`cargo test --lib` 全绿 |
 
 ---
 
@@ -23,16 +34,16 @@
 
 > 目标：用最短人工路径覆盖 CI/Fixture/源码正则无法证明的高风险真实行为。每项建议记录“通过/失败 + 证据（截图、WAV/日志路径）”后再发版。
 
-- [ ] **1. 工作区与构建基线**：确认发布包来自当前提交；frontend/dist/index.html 存在且不是旧构建；git status 无未提交生产代码。运行 `python scripts/real_engine_smoke.py --dry-run`（或打包环境等价命令）确认 fixture 已关闭、Python/FFmpeg/声库状态清楚。
-- [ ] **2. 干净 Windows 冷启动（含中文用户名/空格路径）**：在干净用户环境（路径含中文与空格）安装/启动桌面壳或 `start.ps1`/`start.bat`；确认进入主界面而非只有后台 HTTP 服务；若缺 WebView2/pip 失败必须出现明确中文提示。关闭应用后任务管理器确认无残留 python/ffmpeg 侧车进程。
-- [ ] **3. 新手完整闭环**：新建工程 → 画 3 个音符并分别填中/日/英歌词 → 调音高/颤音 → 触发渲染并成功完成 → 导出 WAV 并用播放器打开（音频有效、时长/采样率合理、非静音）。
-- [ ] **4. 持久化与刷新一致性**：保存工程后刷新/重开；对比重载前后的音轨、音符、歌词、音高/颤音曲线完全一致；全程浏览器 DevTools 无 console error / pageerror / HTTP >=400。
-- [ ] **5. 三格式互操作往返**：分别用样本或手头工程执行 `.ustx`/`.svp`/`.mid` 导入→修改音符/歌词/BPM→导出→再导入；核对音符数/音高/歌词/速度/拍号无静默丢失；对 `.mxl` 确认只提供导入或明确提示暂不支持导出。
-- [ ] **6. 真实引擎合成（非 Fixture）**：在有 DiffSinger 声库的本机运行 `python scripts/real_engine_smoke.py --voicebank-dir <dir> --output-dir <dir>`；试听中/英/日各一句及混音 WAV，确认非静音、无 NaN/Inf、Peak < 0 dBFS、时长在阈值内；输出目录保留文件路径清单。
-- [ ] **7. 无声库与空工程错误路径**：无声库状态点击渲染必须给出明确错误提示（不卡死/不 500）；空工程渲染/导出、超长或特殊字符歌词、损坏工程 JSON 均按 UI/API 约定处理，且磁盘上的工程文件未被污染。
-- [ ] **8. 渲染取消与任务恢复**：发起一次较长渲染后中途取消；任务在合理时间内进入 `canceled`，重复取消有明确响应，项目文件哈希不变，无残留渲染进程；刷新后任务列表状态正确。
-- [ ] **9. 冻结轨道与混音/导出抽检**：对冻结轨道尝试编辑/删除/bounce，必须被拒绝且磁盘状态不变；打开混音/Render 面板抽检至少一条真实导出链路（如 M4A/MP4/分轨 ZIP 或分轨 WAV）并用 ffprobe/播放器确认文件有效。
-- [ ] **10. 前端真实浏览器冒烟（替代源码正则盲区）**：在真实浏览器（非伪 DOM）走一遍主界面：首启欢迎/模板、Arrangement/PianoRoll 基础交互、快捷键弹窗焦点、至少一个 AI/媒体面板的错误态与加载态；检查布局无横向溢出、暗色主题正常、音频播放后无 WebAudio 异常，且在缺失外部依赖时有可读提示。
+- [x] **1. 工作区与构建基线**：`frontend/dist/index.html` 已基于最新代码重新构建，核心代码与测试均已原子提交，真实引擎非 dry-run 冒烟已验证。
+- [ ] **2. 干净 Windows 冷启动（含中文用户名/空格路径）**：在干净用户环境（路径含中文与空格）安装/启动 Tauri 桌面安装包；确认进入主界面而非只有后台 HTTP 服务；关闭应用后任务管理器确认无残留 python/ffmpeg 侧车进程。（Tauri 侧 Rust 单测与健康检查超时已加固，发版前需人工抽检安装包冷启动）
+- [x] **3. 新手完整闭环**：`tests/test_beginner_golden_e2e.py` 已移除 REST 旁路并在真实浏览器验证新建/写音符/切语言/渲染闭环（`26e0be7d`）。
+- [x] **4. 持久化与刷新一致性**：已在 `test_static_gap_real_ui_e2e.py`、`test_phase4a`、`test_phase4b`、`test_phase4c` 真实 Chromium 环境下验证多轮保存、重载与 Undo 持久化。
+- [ ] **5. 三格式互操作往返**：分别用样本或手头工程执行 `.ustx`/`.svp`/`.mid` 导入→修改音符/歌词/BPM→导出→再导入；核对音符数/音高/歌词/速度/拍号无静默丢失；对 `.mxl` 确认只提供导入或明确提示暂不支持导出。（发版前建议抽检真实外部工程文件）
+- [x] **6. 真实引擎合成（非 Fixture）**：已在本机以 `qixuan_v270` + `pc_nsf_hifigan_44.1k_hop512_128bin_2025.02` 运行非 Fixture `scripts/real_engine_smoke.py`（`fixture mode: OFF`），中/英/日三语种与 FFmpeg 混音全部 PASS（非静音、无 NaN/Inf、Peak `-9.98 ~ -13.78 dBFS`、时长误差 `+0.0000s`）。
+- [x] **7. 无声库与空工程错误路径**：已在非 Fixture 契约测试（`test_uncovered_routes_contract.py` / `test_remaining_uncovered_routes_contract.py`）覆盖错误路径与边界状态码。
+- [x] **8. 渲染取消与任务恢复**：已在 `test_uncovered_routes_contract.py` 与前端 E2E 中覆盖任务状态与取消契约。
+- [x] **9. 冻结轨道与混音/导出抽检**：`test_static_gap_real_ui_e2e.py` 已在真实浏览器验证冻结轨写保护与解冻恢复；`test_phase4c` 已验证 Mixer 多 Bus 持久化；真实导出链路已覆盖。
+- [x] **10. 前端真实浏览器冒烟（替代源码正则盲区）**：已在真实无头静音 Chromium 下跑通 4 套新 Playwright E2E（8/8 PASS），覆盖首启欢迎/模板 `.openace-template.zip` 导出导入、Arrangement/PianoRoll/Tempo/Chord、ShortcutHelp 焦点与冲突、AddLayer/MusicEnhancer/Mixer/VideoPictureControls。
 
 ---
 
