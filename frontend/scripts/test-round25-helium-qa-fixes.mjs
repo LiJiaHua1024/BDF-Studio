@@ -12,7 +12,7 @@ test('W25-D1: App.tsx input monitor settings channelCount, source disconnect, te
   const app = read('App.tsx')
   assert.match(app, /pt\.curve_mid_bpm \?\? null/)
   assert.match(app, /stream\.getAudioTracks\(\)\[0\]\?\.getSettings\?\.\(\)\.channelCount/)
-  assert.match(app, /try \{ source\?\.disconnect\(\) \} catch \{\}/)
+  assert.match(app, /for \(const node of \[source, \.\.\.inputRoutingNodes, \.\.\.effectNodes, gain, panner, analyser\]\) \{\s*\n\s*try \{ node\?\.disconnect\(\) \} catch \{\}/)
   assert.match(app, /tr\('Input channel \{channel\} is unavailable; this device exposes \{count\} channels'/)
 })
 

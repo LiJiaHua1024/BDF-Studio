@@ -352,7 +352,7 @@ class VRAMManager:
                 raise JobCancelled(f"VRAM reservation cancelled for {engine}")
             with self._lock:
                 if self._active is None:
-                    reservation = VRAMReservation(engine=engine, estimated_gb=estimated_gb, device="cuda", acquired_at=time.time())
+                    reservation = VRAMReservation(engine=engine, estimated_gb=est, device="cuda", acquired_at=time.time())
                     self._active = reservation
                     break
             time.sleep(0.05)

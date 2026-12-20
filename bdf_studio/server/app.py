@@ -3022,11 +3022,28 @@ def _merge_track_level_vocal_automation_for_put(current: Project | None, incomin
         )
 
 
+def _assert_finite_json_value(value: Any, path: str = "payload") -> None:
+    if isinstance(value, bool):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise HTTPException(422, f"{path} must contain only finite numbers")
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _assert_finite_json_value(item, f"{path}.{key}")
+        return
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            _assert_finite_json_value(item, f"{path}[{index}]")
+
+
 @app.put("/api/projects/{project_id}")
 def update_project(project_id: str, payload: dict[str, Any]):
     # Validate the complete project graph before saving. This endpoint is used by the
     # workstation for undoable high-level operations; atomic note endpoints below are
     # preferred for editing.
+    _assert_finite_json_value(payload)
     try:
         project = Project.model_validate(payload)
     except ValidationError as exc:

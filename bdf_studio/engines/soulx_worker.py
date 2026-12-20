@@ -7,6 +7,7 @@ import json
 import math
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -46,6 +47,10 @@ SOULX_PRECISION_ENV = "BDF_STUDIO_SOULX_PRECISION"
 SOULX_COMPILE_ENV = "BDF_STUDIO_SOULX_COMPILE"
 MOCK_DELAY_ENV = "BDF_STUDIO_SOULX_MOCK_DELAY_S"
 MOCK_FORCE_SILENCE_ENV = "BDF_STUDIO_SOULX_MOCK_SILENCE_ONCE"
+_SOULX_FP32_FALLBACK_RE = re.compile(
+    r"\b(?:non[-_\s]?finite|silent|nan|nans|inf|infs|infinity|overflow|underflow|instability|fp16|bf16|bfloat16|float16|half|dtype|autocast)\b",
+    re.IGNORECASE,
+)
 
 
 class SoulXWorkerProtocolError(RuntimeError):
@@ -568,26 +573,7 @@ def _run_real_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
         msg = str(exc).lower()
         if "out of memory" in msg or "cudaerrormemoryallocation" in msg:
             return False
-        return any(
-            token in msg
-            for token in (
-                "non-finite",
-                "silent",
-                "nan",
-                "inf",
-                "overflow",
-                "underflow",
-                "instability",
-                "fp16",
-                "bf16",
-                "bfloat16",
-                "float16",
-                "half",
-                "dtype",
-                "autocast",
-                "expected scalar type",
-            )
-        )
+        return bool(_SOULX_FP32_FALLBACK_RE.search(msg) or "expected scalar type" in msg)
 
     infer_t0 = time.perf_counter()
     precision_fallback = ""
@@ -706,9 +692,19 @@ class SoulXWorkerManager:
         self._on_start = on_start
         if idle_timeout_s is None:
             raw_idle = env_get("BDF_STUDIO_SOULX_IDLE_TIMEOUT_S")
-            self.idle_timeout_s = float(raw_idle) if raw_idle is not None else DEFAULT_SOULX_IDLE_TIMEOUT_S
+            if raw_idle is not None and raw_idle.strip():
+                try:
+                    parsed = float(raw_idle.strip())
+                    self.idle_timeout_s = parsed if math.isfinite(parsed) else DEFAULT_SOULX_IDLE_TIMEOUT_S
+                except ValueError:
+                    self.idle_timeout_s = DEFAULT_SOULX_IDLE_TIMEOUT_S
+            else:
+                self.idle_timeout_s = DEFAULT_SOULX_IDLE_TIMEOUT_S
         else:
-            self.idle_timeout_s = float(idle_timeout_s)
+            parsed = float(idle_timeout_s)
+            if not math.isfinite(parsed):
+                raise ValueError("idle_timeout_s must be finite")
+            self.idle_timeout_s = parsed
         self._state_lock = threading.RLock()
         self._request_lock = threading.RLock()
         self._proc: subprocess.Popen | None = None

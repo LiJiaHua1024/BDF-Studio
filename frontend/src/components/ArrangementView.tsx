@@ -3160,6 +3160,7 @@ export default function ArrangementView(props: Props) {
           const original = drag.noteOriginals[note.id]
           if (original !== undefined) note.start_ticks = original + allowedDelta
         }
+        track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
       }
     }, true, drag.kind === 'range-move' || drag.kind === 'stretch-right' || drag.kind === 'vocal-resize-left' || drag.kind === 'vocal-resize-right')
   }
@@ -6954,8 +6955,8 @@ export default function ArrangementView(props: Props) {
                     return keepSlideHandleVisible || (rawX >= -1 && rawX <= 101) ? <span key={marker.id} className={`warp-marker${isEnd ? ' warp-marker-end' : ''}${warpMarkerSelection?.clipId === clip.id && warpMarkerSelection.ids.includes(marker.id) ? ' selected' : ''}${isDraggingMarker ? ' dragging' : ''}`} title={t('Warp marker source {source}s → target {target}s; drag the single start marker to slide audio, or drag interior/end markers, double-click interior markers to delete', { source: marker.source_seconds.toFixed(3), target: preview.toFixed(3) })} style={{ left: `${x}%` }} onPointerDown={event => beginWarpMarkerDrag(event, target, clip, marker, visibleSeconds, editorTotalSeconds)} onClick={event => selectWarpMarker(event, clip, marker, visibleSeconds)} onDoubleClick={event => deleteWarpMarker(event, target, clip, marker, visibleSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, editorTotalSeconds, marker)} /> : null
                   })}
                   {audioPlayheadX >= 0 && audioPlayheadX <= 100 && <div className="v2-audio-playhead" style={{ left: `${audioPlayheadX}%` }} aria-hidden="true" />}
-                  <em style={{ left: `${trimStartX}%`, width: `${Math.min(50, ((clip.fade_in_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
-                  <b style={{ left: `${trimEndX - Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%`, width: `${Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
+                  <em style={{ left: `${trimStartX}%`, width: `${Math.min(1, Math.max(0, clip.fade_in_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100}%` }} />
+                  <b style={{ left: `${trimEndX - Math.min(1, Math.max(0, clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100}%`, width: `${Math.min(1, Math.max(0, clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100}%` }} />
                 </div>
               </div>
             </div>

@@ -634,15 +634,33 @@ class WarpMarker(BaseModel):
     # Seconds are a runtime/rendering representation; ticks are the durable musical reference.
     target_ticks: float | None = None
 
+    @field_validator("source_seconds", "target_seconds")
+    @classmethod
+    def warp_marker_seconds_finite(cls, value: float, info) -> float:
+        out = float(value)
+        if not math.isfinite(out):
+            raise ValueError(f"warp marker {info.field_name} must be finite")
+        return out
+
+    @field_validator("target_ticks")
+    @classmethod
+    def warp_marker_target_ticks_finite(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        out = float(value)
+        if not math.isfinite(out):
+            raise ValueError("warp marker target_ticks must be finite")
+        return out
+
 
 class AudioClip(BaseModel):
     id: str = Field(default_factory=lambda: new_id("clip"))
     path: str
     start_ticks: int = 0
     duration_ticks: int | None = None
-    offset_ticks: int = 0
-    fade_in_ticks: int = 0
-    fade_out_ticks: int = 0
+    offset_ticks: int = Field(default=0, ge=0)
+    fade_in_ticks: int = Field(default=0, ge=0)
+    fade_out_ticks: int = Field(default=0, ge=0)
     gain_db: float = 0.0
     disabled: bool = False
     label: str = ""
@@ -665,6 +683,35 @@ class AudioClip(BaseModel):
     warp_source: dict | None = None
     created_by_job_id: str | None = None
     updated_by_job_id: str | None = None
+
+    @field_validator("gain_db", "warp_slide_seconds")
+    @classmethod
+    def audio_clip_float_finite(cls, value: float, info) -> float:
+        out = float(value)
+        if not math.isfinite(out):
+            raise ValueError(f"audio clip {info.field_name} must be finite")
+        return out
+
+    @field_validator("analyzed_bpm", "warp_slide_ticks")
+    @classmethod
+    def audio_clip_optional_float_finite(cls, value: float | None, info) -> float | None:
+        if value is None:
+            return None
+        out = float(value)
+        if not math.isfinite(out):
+            raise ValueError(f"audio clip {info.field_name} must be finite")
+        return out
+
+    @field_validator("beat_times", "downbeat_times")
+    @classmethod
+    def audio_clip_times_finite(cls, value: list[float], info) -> list[float]:
+        out: list[float] = []
+        for item in value:
+            num = float(item)
+            if not math.isfinite(num):
+                raise ValueError(f"audio clip {info.field_name} values must be finite")
+            out.append(num)
+        return out
 
     @field_validator("color")
     @classmethod
@@ -1278,6 +1325,25 @@ class Project(BaseModel):
     updated_at: float = Field(default_factory=time.time)
     render_job_awareness: dict[str, float] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("created_at", "updated_at")
+    @classmethod
+    def project_timestamps_finite(cls, value: float, info) -> float:
+        out = float(value)
+        if not math.isfinite(out):
+            raise ValueError(f"project {info.field_name} must be finite")
+        return out
+
+    @field_validator("render_job_awareness")
+    @classmethod
+    def render_job_awareness_finite(cls, value: dict[str, float]) -> dict[str, float]:
+        out: dict[str, float] = {}
+        for key, item in value.items():
+            num = float(item)
+            if not math.isfinite(num):
+                raise ValueError("render_job_awareness values must be finite")
+            out[key] = num
+        return out
 
     def touch(self) -> None:
         self.updated_at = time.time()

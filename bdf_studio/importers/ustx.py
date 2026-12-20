@@ -119,9 +119,7 @@ def _ticks_offset_to_ms(project: Project | None, start_ticks: int, offset_ticks:
         return 0.0
     if project is None:
         return float(offset_ticks) * 60000.0 / (120.0 * 480.0)
-    if start_ticks + offset_ticks >= 0:
-        return project.seconds_between_ticks(start_ticks, start_ticks + offset_ticks) * 1000.0
-    return -project.tick_duration_seconds(start_ticks, abs(offset_ticks)) * 1000.0
+    return project.seconds_between_ticks(start_ticks, start_ticks + offset_ticks) * 1000.0
 
 
 def _import_note(

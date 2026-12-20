@@ -869,10 +869,12 @@ class ACEStepEngine:
             raise ValueError("repaint start and end must be finite numbers")
         if start_s < 0 and start_s != -1:
             raise ValueError("repaint start must be non-negative")
-        if end_s != -1 and end_s <= start_s:
-            raise ValueError("repaint end must be greater than start")
         if start_s == -1.0 and end_s != -1.0:
             raise ValueError("repaint start cannot be -1 when end is explicit")
+        start_s = round(start_s, 3)
+        end_s = round(end_s, 3)
+        if end_s != -1.0 and end_s <= start_s:
+            raise ValueError("repaint end must be greater than start")
         strength = float(repaint_strength)
         if not 0.0 <= strength <= 1.0:
             raise ValueError("repaint strength must be between 0.0 and 1.0")
@@ -881,8 +883,8 @@ class ACEStepEngine:
             {
                 "task_type": "repaint",
                 "src_audio": str(source_audio),
-                "repainting_start": round(start_s, 3),
-                "repainting_end": round(end_s, 3),
+                "repainting_start": start_s,
+                "repainting_end": end_s,
                 "chunk_mask_mode": "explicit",
                 "repaint_mode": "balanced",
                 "repaint_strength": round(strength, 3),

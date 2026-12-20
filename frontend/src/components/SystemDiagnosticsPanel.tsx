@@ -101,6 +101,8 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const updateCheckGenerationRef = useRef(0)
   const updateCheckActiveRef = useRef(true)
   const updatePollTimerRef = useRef<number | null>(null)
+  const flashStatusSeqRef = useRef(0)
+  const soulxWorkerSeqRef = useRef(0)
 
   const effectiveInstall = props.installState !== undefined ? props.installState : localInstall
 
@@ -111,8 +113,14 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       const next = await api.systemDiagnostics()
       setData(next)
       props.onDiagnosticsUpdated?.(next)
-      void api.flashStatus().then(setFlashStatus).catch(() => {})
-      void api.soulxWorkerStatus().then(setSoulxWorker).catch(() => {})
+      const flashSeq = ++flashStatusSeqRef.current
+      const workerSeq = ++soulxWorkerSeqRef.current
+      void api.flashStatus().then(status => {
+        if (mountedRef.current && flashStatusSeqRef.current === flashSeq) setFlashStatus(status)
+      }).catch(() => {})
+      void api.soulxWorkerStatus().then(status => {
+        if (mountedRef.current && soulxWorkerSeqRef.current === workerSeq) setSoulxWorker(status)
+      }).catch(() => {})
       void api.listSystemSoundFonts().then(info => {
         if (!mountedRef.current) return
         setSoundfontsInfo(info)
@@ -363,25 +371,34 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   }
 
   const handleWakeFlash = async () => {
+    const seq = ++flashStatusSeqRef.current
     setFlashBusy(true)
     try {
-      setFlashStatus(await api.flashWake())
+      const status = await api.flashWake()
+      if (mountedRef.current && flashStatusSeqRef.current === seq) setFlashStatus(status)
     } catch {
-      void api.flashStatus().then(setFlashStatus).catch(() => {})
+      const fallbackSeq = ++flashStatusSeqRef.current
+      void api.flashStatus().then(status => {
+        if (mountedRef.current && flashStatusSeqRef.current === fallbackSeq) setFlashStatus(status)
+      }).catch(() => {})
     } finally {
-      setFlashBusy(false)
+      if (mountedRef.current) setFlashBusy(false)
     }
   }
 
   const handleUnloadSoulxWorker = async () => {
+    const seq = ++soulxWorkerSeqRef.current
     setWorkerBusy(true)
     try {
       const res = await api.unloadSoulxWorker()
-      setSoulxWorker(res.status)
+      if (mountedRef.current && soulxWorkerSeqRef.current === seq) setSoulxWorker(res.status)
     } catch {
-      void api.soulxWorkerStatus().then(setSoulxWorker).catch(() => {})
+      const fallbackSeq = ++soulxWorkerSeqRef.current
+      void api.soulxWorkerStatus().then(status => {
+        if (mountedRef.current && soulxWorkerSeqRef.current === fallbackSeq) setSoulxWorker(status)
+      }).catch(() => {})
     } finally {
-      setWorkerBusy(false)
+      if (mountedRef.current) setWorkerBusy(false)
     }
   }
 

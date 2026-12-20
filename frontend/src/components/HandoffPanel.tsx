@@ -75,6 +75,9 @@ function HandoffPanel(props: Props) {
   activeProjectIdRef.current = props.project.id
   const actionSeqRef = useRef(0)
   const settingsSeqRef = useRef(0)
+  const statusSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+  useEffect(() => () => { mountedRef.current = false }, [])
   useEffect(() => {
     actionSeqRef.current += 1
     settingsSeqRef.current += 1
@@ -88,11 +91,15 @@ function HandoffPanel(props: Props) {
 
   const refresh = useCallback(async () => {
     const targetProjectId = activeProjectIdRef.current
+    const statusSeq = ++statusSeqRef.current
     try {
       const next = await api.handoffStatus()
-      setStatus(next)
+      if (mountedRef.current && statusSeqRef.current === statusSeq) {
+        statusDirectoryRef.current = next.settings.directory || ''
+        setStatus(next)
+      }
     } catch (err) {
-      if (activeProjectIdRef.current === targetProjectId) setError(errorText(err))
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId) setError(errorText(err))
     }
   }, [])
 
@@ -161,9 +168,12 @@ function HandoffPanel(props: Props) {
       .catch(() => {})
       .then(async () => {
         try {
+          const statusSeq = ++statusSeqRef.current
           const result = await api.updateHandoffSettings(patch)
-          statusDirectoryRef.current = result.status.settings.directory || ''
-          setStatus(result.status)
+          if (mountedRef.current && statusSeqRef.current === statusSeq) {
+            statusDirectoryRef.current = result.status.settings.directory || ''
+            setStatus(result.status)
+          }
           if (successMessage && activeProjectIdRef.current === targetProjectId && settingsSeqRef.current === seq) {
             setNotice(successMessage)
           }
@@ -294,8 +304,12 @@ function HandoffPanel(props: Props) {
     setError('')
     setNotice('')
     try {
+      const statusSeq = ++statusSeqRef.current
       const result = await api.scanHandoffHotfolder()
-      setStatus(result.status)
+      if (mountedRef.current && statusSeqRef.current === statusSeq) {
+        statusDirectoryRef.current = result.status.settings.directory || ''
+        setStatus(result.status)
+      }
       if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
         setNotice(result.detected.length ? t('Detected {count} stable external audio file(s); import remains manual.', { count: result.detected.length }) : t('Hotfolder scan completed; no new stable external audio.'))
       }

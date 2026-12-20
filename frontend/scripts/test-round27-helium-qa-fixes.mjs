@@ -66,7 +66,7 @@ test('W27-D1-01..06: App.tsx transaction signature, fade clamping, clock recover
 
 test('W27-D2-01..03: PianoRoll button guard, TempoLane notice preserve, AutomationLane boundary curve', () => {
   const piano = read('components/PianoRoll.tsx')
-  assert.match(piano, /if \(event\.button !== 0\) return\s*\n\s*setMenu\(null\)/)
+  assert.match(piano, /if \(event\.button !== 0\) return\s*\n\s*if \(pitchStrokeRef\.current \|\| pitchEraseRef\.current[\s\S]{0,280}return\s*\n\s*setMenu\(null\)/)
 
   const tempo = read('components/TempoLane.tsx')
   assert.match(tempo, /const preserveTempoNoticeRef = useRef\(false\)/)

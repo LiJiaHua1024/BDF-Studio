@@ -1473,11 +1473,18 @@ export default function GeneralMidiEditor(props: Props) {
           setClipboardError(frozenMessage())
           return
         }
+        if (otherCcInputRef.current && document.activeElement === otherCcInputRef.current) {
+          const parsedCc = Number(otherCcInput.trim())
+          const nextCc = Number.isFinite(parsedCc) && otherCcInput.trim() ? Math.max(0, Math.min(127, Math.round(parsedCc))) : otherController
+          const keyChanged = `cc${nextCc}` !== activeControlKey
+          otherCcInputRef.current.blur()
+          if (keyChanged) {
+            rightPressRef.current = null
+            return
+          }
+        }
         const key = lane.key
         const tick = Math.max(0, Math.min(clip.duration_ticks, Math.round(localTickForX(pos.x))))
-        if (otherCcInputRef.current && document.activeElement === otherCcInputRef.current) {
-          otherCcInputRef.current.blur()
-        }
         setActiveControlLaneId(lane.id)
         canvasRef.current?.setPointerCapture(event.pointerId)
         props.beginTransaction()
@@ -1490,7 +1497,7 @@ export default function GeneralMidiEditor(props: Props) {
       if (otherCcInputRef.current && document.activeElement === otherCcInputRef.current) {
         const parsedCc = Number(otherCcInput.trim())
         const nextCc = Number.isFinite(parsedCc) && otherCcInput.trim() ? Math.max(0, Math.min(127, Math.round(parsedCc))) : otherController
-        const keyChanged = `cc${nextCc}` !== lane.key
+        const keyChanged = `cc${nextCc}` !== activeControlKey
         otherCcInputRef.current.blur()
         if (keyChanged) return
       }
@@ -1838,6 +1845,10 @@ export default function GeneralMidiEditor(props: Props) {
       releasePointerCaptureSafe(event.pointerId)
       return
     }
+    if (event.button !== 0) {
+      releasePointerCaptureSafe(event.pointerId)
+      return
+    }
     const noteSelectionMarquee = noteMarqueeRef.current
     if (noteSelectionMarquee) {
       const pos = point(event)
@@ -1874,7 +1885,7 @@ export default function GeneralMidiEditor(props: Props) {
       releasePointerCaptureSafe(event.pointerId)
       return
     }
-    if (controlDragRef.current) {
+    if (controlDragRef.current && controlDragRef.current.mode !== 'erase') {
       controlDragRef.current = null
       props.endTransaction()
     }

@@ -1,6 +1,7 @@
 """Cancellation-aware local engine subprocess execution."""
 from __future__ import annotations
 
+import math
 import os
 import signal
 import subprocess
@@ -207,7 +208,14 @@ def run_cancellable(command, token: CancellationToken | None = None, **kwargs) -
     comm_thread.start()
 
     try:
-        deadline = (time.monotonic() + float(timeout)) if timeout is not None else None
+        if timeout is not None:
+            timeout_val = float(timeout)
+            if not math.isfinite(timeout_val) or timeout_val <= 0.0:
+                raise ValueError("timeout must be a finite positive number")
+            deadline: float | None = time.monotonic() + timeout_val
+        else:
+            timeout_val = None
+            deadline = None
         exited_at: float | None = None
         while not done_event.is_set():
             if token and token.cancelled:
@@ -222,7 +230,7 @@ def run_cancellable(command, token: CancellationToken | None = None, **kwargs) -
                 _close_process_pipes(process)
                 raise subprocess.TimeoutExpired(
                     command,
-                    float(timeout),
+                    timeout_val if timeout_val is not None else 0.0,
                     output=comm_state["stdout"],
                     stderr=comm_state["stderr"],
                 )

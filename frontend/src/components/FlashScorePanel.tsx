@@ -104,6 +104,7 @@ export default function FlashScorePanel(props: Props) {
   const activePollTokenRef = useRef(0)
   const abcDownloadSeqRef = useRef(0)
   const statusSeqRef = useRef(0)
+  const statusLoadingSeqRef = useRef(0)
   const livePreviewRef = useRef(livePreviewAudio)
   livePreviewRef.current = livePreviewAudio
   const activeProjectIdRef = useRef(props.project.id)
@@ -210,16 +211,17 @@ export default function FlashScorePanel(props: Props) {
     const targetProjectId = activeProjectIdRef.current
     const targetEpoch = sessionEpochRef.current
     const statusSeq = ++statusSeqRef.current
+    const loadingSeq = ++statusLoadingSeqRef.current
     setStatusLoading(true)
     try {
       const next = await api.flashStatus()
       if (statusSeqRef.current === statusSeq) setStatus(next)
     } catch (error) {
-      if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === targetEpoch) {
+      if (statusSeqRef.current === statusSeq && activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === targetEpoch) {
         setSessionError(responseErrorMessage(error))
       }
     } finally {
-      if (statusSeqRef.current === statusSeq) setStatusLoading(false)
+      if (statusLoadingSeqRef.current === loadingSeq) setStatusLoading(false)
     }
   }, [])
 
