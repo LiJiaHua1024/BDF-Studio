@@ -156,7 +156,7 @@ def test_flash_score_panel_real_browser_draft_validation_download_and_double_sub
     session_posts: list[dict] = []
 
     with playwright.sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=default_browser_executable(), headless=True)
+        browser = p.chromium.launch(executable_path=default_browser_executable(), headless=True, args=["--mute-audio"])
         context = browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True)
         page = context.new_page()
 
@@ -294,7 +294,7 @@ def test_piano_roll_real_browser_resize_ctrl_wheel_zoom_and_frozen_track_protect
     ).raise_for_status()
 
     with playwright.sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=default_browser_executable(), headless=True)
+        browser = p.chromium.launch(executable_path=default_browser_executable(), headless=True, args=["--mute-audio"])
         context = browser.new_context(viewport={"width": 1440, "height": 900})
         page = context.new_page()
 
