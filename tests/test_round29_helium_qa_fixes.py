@@ -96,7 +96,10 @@ def test_w29_d5_05_and_10_mcp_cancel_quote_lock_and_offloop():
     mcp_src = (REPO_ROOT / "bdf_studio" / "mcp_server.py").read_text(encoding="utf-8")
     assert 'encoded_job_id = urllib.parse.quote(str(job_id), safe="")' in mcp_src
     assert "/api/jobs/{encoded_job_id}/cancel" in mcp_src
-    assert "with service._state_lock:\n        service.jobs[job_id] = job" in mcp_src
+    assert "return dumps(service.cancel_offline_job(job_id).model_dump(mode=\"json\"))" in mcp_src
+    rs_src = (REPO_ROOT / "bdf_studio" / "server" / "render_service.py").read_text(encoding="utf-8")
+    assert "def cancel_offline_job(self, job_id: str)" in rs_src
+    assert "with self._state_lock:\n                self.jobs[job_id] = updated" in rs_src
     assert "await asyncio.to_thread(core_media_entry, imported[\"audio_path\"])" in mcp_src
     assert "await asyncio.to_thread(notify_media, media_entry, \"created\")" in mcp_src
 
