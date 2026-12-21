@@ -142,6 +142,15 @@ function AutomationLane(props: Props) {
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null)
   const selectionDragRef = useRef<{ anchorTicks: number; startX: number; moved: boolean } | null>(null)
   const automationClipboardRef = useRef<AutomationClipboard | null>(null)
+  const pasteSeqRef = useRef(0)
+  const activePasteTargetRef = useRef({ projectId: props.project.id, trackId: props.track?.id || '', clipId: props.clipId || '', lane })
+  activePasteTargetRef.current = { projectId: props.project.id, trackId: props.track?.id || '', clipId: props.clipId || '', lane }
+  useEffect(() => {
+    pasteSeqRef.current += 1
+  }, [props.project.id, props.track?.id, props.clipId, lane])
+  useEffect(() => () => {
+    pasteSeqRef.current += 1
+  }, [])
   const [, setAutomationClipboardVersion] = useState(0)
   const [automationClipboardError, setAutomationClipboardError] = useState('')
   const [globalOffsetPct, setGlobalOffsetPct] = useState(0)
@@ -1219,7 +1228,19 @@ function AutomationLane(props: Props) {
   }
 
   async function pasteAutomationClipboard(systemOverride?: { clipboard: AutomationClipboard | null; error: string }) {
+    const reqProjectId = props.project.id
+    const reqTrackId = props.track?.id || ''
+    const reqClipId = props.clipId || ''
+    const reqLane = lane
+    const reqSeq = ++pasteSeqRef.current
     const system = systemOverride ?? await readSystemAutomationClipboard()
+    if (
+      pasteSeqRef.current !== reqSeq
+      || activePasteTargetRef.current.projectId !== reqProjectId
+      || activePasteTargetRef.current.trackId !== reqTrackId
+      || activePasteTargetRef.current.clipId !== reqClipId
+      || activePasteTargetRef.current.lane !== reqLane
+    ) return
     if (system.error) {
       setAutomationClipboardError(system.error)
       return

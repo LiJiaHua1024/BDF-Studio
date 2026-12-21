@@ -584,12 +584,12 @@ export default function ArrangementView(props: Props) {
   const pxPerBeatRef = useRef(pxPerBeat)
   pxPerBeatRef.current = pxPerBeat
   const dragRef = useRef<DragState | null>(null)
-  const edgePointerRef = useRef<{ clientX: number; clientY: number } | null>(null)
+  const edgePointerRef = useRef<{ clientX: number; clientY: number; ctrlKey: boolean; metaKey: boolean } | null>(null)
   const edgeScrollTicksRef = useRef(props.timeline.scrollTicks)
   const edgeScrollApplyRef = useRef<(deltaTicks: number) => number>(() => 0)
   const edgeScrollRafRef = useRef(0)
   const startEdgeScrollLoopRef = useRef<() => void>(() => {})
-  const arrangementDragUpdateRef = useRef<(clientX: number, clientY: number) => void>(() => {})
+  const arrangementDragUpdateRef = useRef<(clientX: number, clientY: number, ctrlKey?: boolean, metaKey?: boolean) => void>(() => {})
   const repaintDragRef = useRef<{ anchorTicks: number; currentTicks: number } | null>(null)
   const loopDragRef = useRef<{ mode: 'create' | 'move' | 'resize-start' | 'resize-end'; anchorTicks: number; startX: number; moved: boolean; originalStart?: number; originalEnd?: number } | null>(null)
   const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({})
@@ -908,7 +908,7 @@ export default function ArrangementView(props: Props) {
         viewport.scrollTop += edgeScrollDistancePx(velocityY, elapsedMs)
         scrolled = scrolled || viewport.scrollTop !== before
       }
-      if (scrolled) arrangementDragUpdateRef.current(pointerPosition.clientX, pointerPosition.clientY)
+      if (scrolled) arrangementDragUpdateRef.current(pointerPosition.clientX, pointerPosition.clientY, pointerPosition.ctrlKey, pointerPosition.metaKey)
       edgeScrollRafRef.current = window.requestAnimationFrame(frame)
     }
     startEdgeScrollLoopRef.current = () => {
@@ -2447,7 +2447,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function handleCanvasPointerDown(event: React.PointerEvent) {
-    edgePointerRef.current = { clientX: event.clientX, clientY: event.clientY }
+    edgePointerRef.current = { clientX: event.clientX, clientY: event.clientY, ctrlKey: Boolean(event.ctrlKey), metaKey: Boolean(event.metaKey) }
     const pos = pointer(event)
     setWarpMarkerSelection(null)
     if (event.button !== 0) return
@@ -2759,7 +2759,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function onPointerMove(event: React.PointerEvent) {
-    edgePointerRef.current = { clientX: event.clientX, clientY: event.clientY }
+    edgePointerRef.current = { clientX: event.clientX, clientY: event.clientY, ctrlKey: Boolean(event.ctrlKey), metaKey: Boolean(event.metaKey) }
     if (dragRef.current || loopDragRef.current || repaintDragRef.current || marqueeRef.current) {
       startEdgeScrollLoopRef.current()
     }
@@ -3169,8 +3169,8 @@ export default function ArrangementView(props: Props) {
     }, true, drag.kind === 'range-move' || drag.kind === 'stretch-right' || drag.kind === 'vocal-resize-left' || drag.kind === 'vocal-resize-right')
   }
 
-  arrangementDragUpdateRef.current = (clientX, clientY) => {
-    onPointerMove({ clientX, clientY } as React.PointerEvent)
+  arrangementDragUpdateRef.current = (clientX, clientY, ctrlKey, metaKey) => {
+    onPointerMove({ clientX, clientY, ctrlKey: Boolean(ctrlKey), metaKey: Boolean(metaKey) } as React.PointerEvent)
   }
 
   function releasePointerCaptureSafe(pointerId: number) {
@@ -3420,7 +3420,7 @@ export default function ArrangementView(props: Props) {
           }
         }, true, true)
       }
-      props.endTransaction()
+      if (drag.kind !== 'vocal-range-move') props.endTransaction()
     }
     releasePointerCaptureSafe(event.pointerId)
   }

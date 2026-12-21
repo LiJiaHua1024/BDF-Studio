@@ -70,7 +70,7 @@ test('W25-D4: record-error portal, SubWindow cancel error, Welcome grid, DawKnob
   assert.match(styles, /\.record-error \{ position: fixed; top: 47px; right: 12px; z-index: 150; height: 22px; \}/)
 
   const sub = read('components/SubWindowApp.tsx')
-  assert.match(sub, /api\.cancelJob\(job\.id\)[\s\S]{0,160}\.catch\(\(err: any\) => setError/)
+  assert.match(sub, /api\.cancelJob\(job\.id\)[\s\S]{0,240}\.catch\(\(err: any\) => setError/)
 
   const v2css = read('styles/v2-studio.css')
   assert.match(v2css, /\.first-run-primary-actions > button:last-child:nth-child\(odd\)/)

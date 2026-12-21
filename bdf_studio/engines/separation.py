@@ -4,14 +4,13 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import math
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import soundfile as sf
 
-from bdf_studio.core.platform_utils import env_get, utf8_subprocess_env
+from bdf_studio.core.platform_utils import atomic_copy_file, env_get, utf8_subprocess_env
 from bdf_studio.engines.base import EngineUnavailable
 from bdf_studio.engines.processes import CancellationToken, run_cancellable
 from bdf_studio.engines.vram import VRAMManager, vram_manager
@@ -120,8 +119,8 @@ class DemucsStemSeparator:
             raise RuntimeError(f"Demucs did not produce expected stems in {stem_dir}")
         stable_vocals = output_dir / "separated_vocal.wav"
         stable_accompaniment = output_dir / "separated_accompaniment.wav"
-        shutil.copy2(vocals, stable_vocals)
-        shutil.copy2(accompaniment, stable_accompaniment)
+        atomic_copy_file(vocals, stable_vocals)
+        atomic_copy_file(accompaniment, stable_accompaniment)
         for path in (stable_vocals, stable_accompaniment):
             info = sf.info(str(path))
             if info.frames <= 0:

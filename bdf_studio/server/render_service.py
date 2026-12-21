@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -88,6 +89,7 @@ from bdf_studio.core.platform_utils import (
     ffmpeg_install_hint,
     read_text_shared,
     safe_project_id,
+    sanitize_filename_component,
     subprocess_no_window_kwargs,
 )
 from bdf_studio.core.project_locks import (
@@ -104,6 +106,8 @@ from bdf_studio.core.project_store import ProjectStore
 from bdf_studio.core.render_fingerprint import instrument_render_input_hash, vocal_render_input_hash
 from bdf_studio.core.score_range import slice_project_score_range
 from bdf_studio.core.sound_pool import (
+    delete_pool_entry,
+    pool_root,
     record_pool_entry,
 )
 from bdf_studio.core.soundloop import (
@@ -263,30 +267,31 @@ def postprocess_generated_sound(path: Path, pitch_semitones: float, loudness: fl
     temporary = path.with_name(f"{path.stem}.postprocess.wav")
     temporary.unlink(missing_ok=True)
     input_args = ["-stream_loop", "-1"] if int(info.frames) < target_frames else []
-    completed = subprocess.run(
-        [
-            "ffmpeg", "-hide_banner", "-v", "error", "-y", *input_args, "-i", str(path),
-            "-af", ",".join(filters), "-c:a", "pcm_s24le", str(temporary),
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=120,
-        check=False,
-        **subprocess_no_window_kwargs(),
-    )
-    if completed.returncode != 0 or not temporary.exists() or temporary.stat().st_size <= 44:
+    try:
+        completed = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-v", "error", "-y", *input_args, "-i", str(path),
+                "-af", ",".join(filters), "-c:a", "pcm_s24le", str(temporary),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            check=False,
+            **subprocess_no_window_kwargs(),
+        )
+        if completed.returncode != 0 or not temporary.exists() or temporary.stat().st_size <= 44:
+            detail = (completed.stderr or "generated-sound postprocessing failed").strip()
+            if "No such filter" in detail or "rubberband" in detail:
+                detail = f"{detail}; {ffmpeg_install_hint('librubberband')}"
+            raise ValueError(detail)
+        processed_info = sf.info(str(temporary))
+        if int(processed_info.frames) != int(target_frames):
+            raise ValueError("generated-sound postprocessing changed the output duration")
+        atomic_replace(temporary, path)
+    finally:
         temporary.unlink(missing_ok=True)
-        detail = (completed.stderr or "generated-sound postprocessing failed").strip()
-        if "No such filter" in detail or "rubberband" in detail:
-            detail = f"{detail}; {ffmpeg_install_hint('librubberband')}"
-        raise ValueError(detail)
-    processed_info = sf.info(str(temporary))
-    if int(processed_info.frames) != int(target_frames):
-        temporary.unlink(missing_ok=True)
-        raise ValueError("generated-sound postprocessing changed the output duration")
-    atomic_replace(temporary, path)
 
 
 def _fold_loop_ready_crossfade(path: Path, loop_seconds: float, crossfade_ms: float) -> None:
@@ -296,11 +301,13 @@ def _fold_loop_ready_crossfade(path: Path, loop_seconds: float, crossfade_ms: fl
     folded = apply_loop_ready_crossfade(audio, sample_rate, loop_frames, float(crossfade_ms))
     temporary = path.with_name(f"{path.stem}.loopfold.wav")
     temporary.unlink(missing_ok=True)
-    sf.write(str(temporary), folded, sample_rate, subtype="PCM_24")
-    if int(sf.info(str(temporary)).frames) != int(loop_frames):
+    try:
+        sf.write(str(temporary), folded, sample_rate, subtype="PCM_24")
+        if int(sf.info(str(temporary)).frames) != int(loop_frames):
+            raise ValueError("loop-ready folding changed the output duration")
+        atomic_replace(temporary, path)
+    finally:
         temporary.unlink(missing_ok=True)
-        raise ValueError("loop-ready folding changed the output duration")
-    atomic_replace(temporary, path)
 
 
 def validate_sound_reference(path_value: str, snapshot_root: Path) -> tuple[str, float]:
@@ -756,6 +763,52 @@ class RenderService:
             result = mutator(latest_project)
             self.store.save(latest_project)
             return latest_project, result
+
+    def _predicted_f0_path(self, project_id: str, track_id: str) -> Path:
+        project_dir = self._project_dir(project_id)
+        raw_tid = str(track_id or "")
+        if re.fullmatch(r"[A-Za-z0-9._-]+", raw_tid) and ".." not in raw_tid:
+            filename = f"predicted_f0_{raw_tid}.json"
+        else:
+            safe_tid = sanitize_filename_component(raw_tid, fallback="track")
+            digest = hashlib.sha1(raw_tid.encode("utf-8")).hexdigest()[:8]
+            filename = f"predicted_f0_{safe_tid}_{digest}.json"
+        candidate = (project_dir / filename).resolve()
+        if not candidate.is_relative_to(project_dir):
+            raise ValueError("Invalid track id")
+        return candidate
+
+    def cancel_offline_job(self, job_id: str) -> RenderJob:
+        """Atomically cancel a queued job in the durable ledger when no live server responds."""
+        with self._jobs_ledger_lock():
+            disk_jobs = self._read_jobs_unlocked()
+            with self._state_lock:
+                job = disk_jobs.get(job_id) or self.jobs.get(job_id)
+            if job is None:
+                raise KeyError(f"render job not found: {job_id}")
+            if job.status == RenderJobStatus.RUNNING:
+                raise RuntimeError(
+                    "running render job is owned by another live process; cancel it through the BDF Studio server API/UI so the engine subprocess can be terminated"
+                )
+            if job.status != RenderJobStatus.QUEUED:
+                raise ValueError(f"cannot cancel render job in status {job.status.value}")
+            updated = job.model_copy(deep=True)
+            updated.status = RenderJobStatus.CANCELED
+            updated.progress = 0.0
+            updated.message = "cancelled by user before start"
+            updated.error = None
+            updated.finished_at = time.time()
+            disk_jobs[job_id] = updated
+            jobs = sorted(disk_jobs.values(), key=lambda item: (float(item.created_at or 0.0), item.id))
+            payload = json.dumps([item.model_dump(mode="json") for item in jobs], ensure_ascii=False, indent=2, allow_nan=False)
+            atomic_write_text(self.jobs_path, payload)
+            with self._state_lock:
+                self.jobs[job_id] = updated
+                self._dirty_job_ids.discard(job_id)
+            token = self._cancel_tokens.get(job_id)
+            if token is not None:
+                token.cancel()
+            return updated
 
     def _project_dir(self, project_id: str, base_root: Path | None = None) -> Path:
         safe_id = safe_project_id(project_id)
@@ -1285,6 +1338,8 @@ class RenderService:
             self.vocal_engine.shutdown()
         if hasattr(self, "music_engine") and hasattr(self.music_engine, "shutdown"):
             self.music_engine.shutdown()
+        if hasattr(self, "diffsinger_engine") and hasattr(self.diffsinger_engine, "shutdown"):
+            self.diffsinger_engine.shutdown()
         lock = getattr(vram_manager, "_lock", None)
         hints = getattr(vram_manager, "_external_vram_hints", None)
         if lock is not None and isinstance(hints, dict):
@@ -2088,7 +2143,19 @@ class RenderService:
         )
         out_dir = self._project_dir(project_id)
         out_dir.mkdir(parents=True, exist_ok=True)
-        pred_path = out_dir / f"predicted_f0_{track_id}.json"
+        pred_path = self._predicted_f0_path(project_id, track_id)
+
+        raw_times = pred.get("times") or []
+        raw_f0 = pred.get("f0_hz") or []
+        raw_midi = pred.get("pitch_midi") or []
+        clean_fresh = [
+            (float(t), float(f), float(m))
+            for t, f, m in zip(raw_times, raw_f0, raw_midi, strict=False)
+            if math.isfinite(float(t)) and math.isfinite(float(f)) and math.isfinite(float(m))
+        ]
+        pred["times"] = [row[0] for row in clean_fresh]
+        pred["f0_hz"] = [row[1] for row in clean_fresh]
+        pred["pitch_midi"] = [row[2] for row in clean_fresh]
 
         if start_ticks is not None and end_ticks is not None and int(end_ticks) > int(start_ticks) and pred_path.is_file():
             try:
@@ -2103,17 +2170,10 @@ class RenderService:
                         existing.get("pitch_midi") or [],
                         strict=False,
                     )
-                    if not (start_s <= float(t) <= end_s)
+                    if math.isfinite(float(t)) and math.isfinite(float(f)) and math.isfinite(float(m)) and not (start_s <= float(t) <= end_s)
                 ]
                 fresh: list[tuple[float, float, float]] = [
-                    (float(t), float(f), float(m))
-                    for t, f, m in zip(
-                        pred.get("times") or [],
-                        pred.get("f0_hz") or [],
-                        pred.get("pitch_midi") or [],
-                        strict=False,
-                    )
-                    if start_s <= float(t) <= end_s
+                    row for row in clean_fresh if start_s <= row[0] <= end_s
                 ]
                 merged = sorted(kept + fresh, key=lambda row: row[0])
                 if merged:
@@ -2128,7 +2188,7 @@ class RenderService:
                 pass
 
         pred["vocal_input_hash"] = vocal_render_input_hash(project, track)
-        atomic_write_text(pred_path, json.dumps(pred, ensure_ascii=False))
+        atomic_write_text(pred_path, json.dumps(pred, ensure_ascii=False, allow_nan=False))
         return {**pred, "path": str(pred_path)}
 
     def bake_predicted_pitch(
@@ -2263,7 +2323,7 @@ class RenderService:
         project = self.store.get(project_id)
         track = project.track(track_id)
         current_hash = vocal_render_input_hash(project, track) if track.type == TrackType.VOCAL else ""
-        pred_path = self._project_dir(project_id) / f"predicted_f0_{track_id}.json"
+        pred_path = self._predicted_f0_path(project_id, track_id)
         payload: dict | None = None
         if pred_path.is_file():
             payload = json.loads(read_text_shared(pred_path, encoding="utf-8"))
@@ -2987,10 +3047,19 @@ class RenderService:
         try:
             await asyncio.to_thread(shutil.copyfile, temporary_render, temporary_cache)
             await asyncio.to_thread(atomic_replace, temporary_cache, cache_path)
-        except Exception:
-            await asyncio.to_thread(temporary_cache.unlink, missing_ok=True)
+        except BaseException:
+            temporary_cache.unlink(missing_ok=True)
             raise
         breath_applied_count = int(breath_result.applied)
+        clean_pred_pairs = [
+            (float(t), float(f))
+            for t, f in zip(
+                synth_meta.get("predicted_times") or [],
+                synth_meta.get("predicted_f0_hz") or [],
+                strict=False,
+            )
+            if math.isfinite(float(t)) and math.isfinite(float(f))
+        ]
         metadata = {
             "applied_lanes": applied_lanes,
             "breath_applied": breath_applied_count,
@@ -3001,11 +3070,11 @@ class RenderService:
             "engine_name": synth_meta.get("engine_name", engine_cache_tag),
             "expression_mode": synth_meta.get("expression_mode", "post_render_dsp"),
             "neural_channels": list(synth_meta.get("neural_channels") or []),
-            "predicted_times": list(synth_meta.get("predicted_times") or []),
-            "predicted_f0_hz": list(synth_meta.get("predicted_f0_hz") or []),
+            "predicted_times": [row[0] for row in clean_pred_pairs],
+            "predicted_f0_hz": [row[1] for row in clean_pred_pairs],
             "stage_timings_ms": dict(synth_meta.get("stage_timings_ms") or {}),
         }
-        await asyncio.to_thread(atomic_write_text, metadata_path, json.dumps(metadata, sort_keys=True))
+        await asyncio.to_thread(atomic_write_text, metadata_path, json.dumps(metadata, sort_keys=True, allow_nan=False))
         return cache_path, False, applied_lanes, breath_applied_count, len(breath_result.skipped), bool(breath_result.donor_source), requested_preroll, synth_meta
 
     async def _finalize_vocal_diagnostics(
@@ -3388,23 +3457,32 @@ class RenderService:
             latest_project, _ = await asyncio.to_thread(self._commit_project_mutation, project.id, _commit_vocal)
             self._record_stage_timing(job, "store_save_ms", (time.perf_counter() - save_t0) * 1000.0)
             if adopted and all_pred_times and all_pred_f0:
-                track_pred_path = self.render_root / project.id / f"predicted_f0_{track.id}.json"
-                pred_midi = [
-                    round(69.0 + 12.0 * math.log2(float(f) / 440.0), 4) if float(f) > 1.0 else 0.0
-                    for f in all_pred_f0
+                finite_pred_pairs = [
+                    (float(t), float(f))
+                    for t, f in zip(all_pred_times, all_pred_f0, strict=False)
+                    if math.isfinite(float(t)) and math.isfinite(float(f))
                 ]
-                await asyncio.to_thread(
-                    atomic_write_text,
-                    track_pred_path,
-                    json.dumps({
-                        "voicebank_id": render_synth_meta.get("voicebank_id", ""),
-                        "times": [round(float(t), 5) for t in all_pred_times],
-                        "f0_hz": [round(float(f), 3) for f in all_pred_f0],
-                        "pitch_midi": pred_midi,
-                        "vocal_input_hash": completed_fingerprint,
-                        "source": "diffsinger_pitch_onnx",
-                    }),
-                )
+                if finite_pred_pairs:
+                    track_pred_path = self._predicted_f0_path(project.id, track.id)
+                    pred_midi = [
+                        round(69.0 + 12.0 * math.log2(f / 440.0), 4) if f > 1.0 else 0.0
+                        for _t, f in finite_pred_pairs
+                    ]
+                    await asyncio.to_thread(
+                        atomic_write_text,
+                        track_pred_path,
+                        json.dumps(
+                            {
+                                "voicebank_id": render_synth_meta.get("voicebank_id", ""),
+                                "times": [round(t, 5) for t, _f in finite_pred_pairs],
+                                "f0_hz": [round(f, 3) for _t, f in finite_pred_pairs],
+                                "pitch_midi": pred_midi,
+                                "vocal_input_hash": completed_fingerprint,
+                                "source": "diffsinger_pitch_onnx",
+                            },
+                            allow_nan=False,
+                        ),
+                    )
             if adopted and not use_async_diag:
                 self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
                 await self._finalize_vocal_diagnostics(
@@ -4156,9 +4234,7 @@ class RenderService:
                 self.raise_if_cancelled(job_id)
                 return completion_project
 
-            completion_project, _ = await asyncio.to_thread(self._commit_project_mutation, project.id, _merge_music)
-            self._record_stage_timing(job, "store_save_ms", (time.perf_counter() - save_t0) * 1000.0)
-            self._publish_project(completion_project)
+            pool_entry: dict[str, Any] | None = None
             if job.mode == RenderMode.SOUND_GENERATE:
                 try:
                     pool_entry = await asyncio.to_thread(
@@ -4177,14 +4253,26 @@ class RenderService:
                             "source_job_id": job.id,
                         },
                     )
-                    event_bus.publish("sound_pool", {
-                        "project_id": project.id,
-                        "action": "created",
-                        "entry": pool_entry,
-                        "entry_id": pool_entry["id"],
-                    })
                 except ValueError as exc:
                     raise ValueError(f"generated sound completed but could not be recorded in the history pool: {exc}") from exc
+            try:
+                completion_project, _ = await asyncio.to_thread(self._commit_project_mutation, project.id, _merge_music)
+            except BaseException:
+                if pool_entry is not None:
+                    try:
+                        delete_pool_entry(pool_root(self.render_root.parent, project.id), pool_entry["id"])
+                    except Exception:
+                        logger.warning("Failed rolling back sound pool entry %s", pool_entry.get("id"), exc_info=True)
+                raise
+            self._record_stage_timing(job, "store_save_ms", (time.perf_counter() - save_t0) * 1000.0)
+            self._publish_project(completion_project)
+            if pool_entry is not None:
+                event_bus.publish("sound_pool", {
+                    "project_id": project.id,
+                    "action": "created",
+                    "entry": pool_entry,
+                    "entry_id": pool_entry["id"],
+                })
             diagnostic = outdir / "diagnostic.png"
             notes = first_vocal_notes(project)
             diag_fn = partial(write_diagnostic, diagnostic, project.model_copy(deep=True), list(notes), audio, sr)

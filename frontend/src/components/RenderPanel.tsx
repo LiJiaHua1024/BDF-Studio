@@ -278,6 +278,7 @@ function RenderPanel(props: Props) {
   const actionSeqRef = useRef(0)
   const dsSeqRef = useRef(0)
   const dsCatalogRefreshSeqRef = useRef(0)
+  const libraryRefreshSeqRef = useRef(0)
   const projectEpochRef = useRef(0)
   const txSeqRef = useRef(0)
   const soundRefUploadSeqRef = useRef(0)
@@ -346,9 +347,11 @@ function RenderPanel(props: Props) {
   useEffect(() => {
     let disposed = false
     const refresh = () => {
-      api.listVoices().then(setVoices).catch(() => {})
-      api.listDiffSingerVoicebanks?.().then(setDsVoicebanks).catch(() => {})
-      api.listDiffSingerVocoders?.().then(setDsVocoders).catch(() => {})
+      const refreshSeq = ++libraryRefreshSeqRef.current
+      const isFresh = () => !disposed && mountedRef.current && libraryRefreshSeqRef.current === refreshSeq
+      api.listVoices().then(next => { if (isFresh()) setVoices(next) }).catch(() => {})
+      api.listDiffSingerVoicebanks?.().then(next => { if (isFresh()) setDsVoicebanks(next) }).catch(() => {})
+      api.listDiffSingerVocoders?.().then(next => { if (isFresh()) setDsVocoders(next) }).catch(() => {})
       const catalogSeq = ++dsCatalogRefreshSeqRef.current
       api.listDiffSingerCatalog?.().then(res => {
         if (disposed || !mountedRef.current || dsCatalogRefreshSeqRef.current !== catalogSeq) return
@@ -374,13 +377,13 @@ function RenderPanel(props: Props) {
           ensureDsCatalogPollingRef.current(dsPollGenRef.current)
         }
       }).catch(() => {})
-      api.diffsingerStatus?.().then(setDsRuntimeStatus).catch(() => {})
-      api.instruments().then(setInstrumentCatalog).catch(() => setInstrumentCatalog(null))
-      api.listUnisonPresets().then(setUnisonPresets).catch(() => {})
-      api.listInstrumentUnisonPresets().then(setInstrumentUnisonPresets).catch(() => {})
-      api.listMedia().then(setMediaFiles).catch(() => {})
-      api.listSmartMediaCollections().then(setSmartMediaCollections).catch(() => {})
-      api.listSamples().then(setSamples).catch(() => {})
+      api.diffsingerStatus?.().then(next => { if (isFresh()) setDsRuntimeStatus(next) }).catch(() => {})
+      api.instruments().then(next => { if (isFresh()) setInstrumentCatalog(next) }).catch(() => { if (isFresh()) setInstrumentCatalog(null) })
+      api.listUnisonPresets().then(next => { if (isFresh()) setUnisonPresets(next) }).catch(() => {})
+      api.listInstrumentUnisonPresets().then(next => { if (isFresh()) setInstrumentUnisonPresets(next) }).catch(() => {})
+      api.listMedia().then(next => { if (isFresh()) setMediaFiles(next) }).catch(() => {})
+      api.listSmartMediaCollections().then(next => { if (isFresh()) setSmartMediaCollections(next) }).catch(() => {})
+      api.listSamples().then(next => { if (isFresh()) setSamples(next) }).catch(() => {})
     }
     refresh()
     const unsubscribe = subscribeServerEvents({
@@ -590,6 +593,7 @@ function RenderPanel(props: Props) {
     try {
       const voice = await uploadVoice(file)
       if (!mountedRef.current) return
+      libraryRefreshSeqRef.current += 1
       setVoices(current => [voice, ...current])
       api.recordVoiceUse(voice.id).catch(() => {})
       if (referenceUploadSeqRef.current !== uploadSeq || activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch || activeTrackIdRef.current !== targetTrackId) return
@@ -613,6 +617,7 @@ function RenderPanel(props: Props) {
         api.listDiffSingerVocoders?.().catch(() => dsVocoders) ?? Promise.resolve(dsVocoders),
       ])
       if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || dsSeqRef.current !== seq) return
+      libraryRefreshSeqRef.current += 1
       setDsVoicebanks(vbs)
       setDsVocoders(vocs)
       const firstVb = result.voicebanks?.[0]
@@ -853,7 +858,7 @@ function RenderPanel(props: Props) {
         tags: parsePresetTags(presetTags),
         language: targetLanguage,
       })
-      if (mountedRef.current) setUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)])
+      if (mountedRef.current) { libraryRefreshSeqRef.current += 1; setUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)]) }
       if (!isCurrentProject()) return
       setPresetName('')
       setPresetMessage(t('Saved local Unison preset “{name}”.', { name: preset.name }))
@@ -904,6 +909,7 @@ function RenderPanel(props: Props) {
     setPresetError('')
     try {
       const updated = await api.updateUnisonPreset(preset.id, { name })
+      libraryRefreshSeqRef.current += 1
       setUnisonPresets(current => current.map(item => item.id === preset.id ? updated : item))
       setPresetMessage(t('Renamed local Unison preset to “{name}”.', { name: updated.name }))
     } catch (error: any) {
@@ -916,6 +922,7 @@ function RenderPanel(props: Props) {
     setPresetError('')
     try {
       await api.deleteUnisonPreset(preset.id)
+      libraryRefreshSeqRef.current += 1
       setUnisonPresets(current => current.filter(item => item.id !== preset.id))
       setPresetMessage(t('Deleted local Unison preset “{name}”.', { name: preset.name }))
     } catch (error: any) {
@@ -937,7 +944,7 @@ function RenderPanel(props: Props) {
       await flushOrSaveProject(props.project, t('Please save the project before syncing presets.'))
       if (!isCurrentProject()) return
       const preset = await api.saveInstrumentUnisonPreset(targetProjectId, targetTrackId, { name: presetName.trim(), tags: parsePresetTags(presetTags) })
-      if (mountedRef.current) setInstrumentUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)])
+      if (mountedRef.current) { libraryRefreshSeqRef.current += 1; setInstrumentUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)]) }
       if (!isCurrentProject()) return
       setPresetName('')
       setPresetMessage(t('Saved local instrument Unison preset “{name}”.', { name: preset.name }))
@@ -986,6 +993,7 @@ function RenderPanel(props: Props) {
     if (!name || name === preset.name) return
     try {
       const updated = await api.updateInstrumentUnisonPreset(preset.id, { name })
+      libraryRefreshSeqRef.current += 1
       setInstrumentUnisonPresets(current => current.map(item => item.id === preset.id ? updated : item))
     } catch (error: any) { setPresetError(readableError(error)) }
   }
@@ -994,6 +1002,7 @@ function RenderPanel(props: Props) {
     if (!await dawConfirm(t('Delete local instrument Unison preset “{name}”? Tracks already using it are unchanged.', { name: preset.name }), { danger: true })) return
     try {
       await api.deleteInstrumentUnisonPreset(preset.id)
+      libraryRefreshSeqRef.current += 1
       setInstrumentUnisonPresets(current => current.filter(item => item.id !== preset.id))
     } catch (error: any) { setPresetError(readableError(error)) }
   }
@@ -1142,6 +1151,7 @@ function RenderPanel(props: Props) {
     setError('')
     try {
       const updated = await api.renameVoice(voice.id, name)
+      libraryRefreshSeqRef.current += 1
       setVoices(current => current.map(item => item.id === updated.id ? updated : item))
     } catch (e: any) { setError(readableError(e)) }
   }
@@ -1156,6 +1166,7 @@ function RenderPanel(props: Props) {
     try {
       const trimmed = await api.trimVoice(voice.id, trimStart, trimEnd)
       if (!mountedRef.current) return
+      libraryRefreshSeqRef.current += 1
       setVoices(current => [trimmed, ...current.filter(item => item.id !== trimmed.id)])
       if (activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch || activeTrackIdRef.current !== targetTrackId) return
       props.onPatchTrack(targetTrackId, { reference_voice_path: trimmed.path, voice_id: trimmed.id })
@@ -1170,6 +1181,7 @@ function RenderPanel(props: Props) {
     setError('')
     try {
       await api.deleteVoice(voice.id, true)
+      libraryRefreshSeqRef.current += 1
       setVoices(current => current.filter(item => item.id !== voice.id))
     } catch (e: any) { setError(readableError(e)) }
   }
@@ -1234,7 +1246,7 @@ function RenderPanel(props: Props) {
             ? await api.saveVideoSample(targetProjectId, { ...common })
             : await api.saveMidiSample(targetProjectId, { ...common, clip_id: clipId })
       const nextSamples = await api.listSamples()
-      if (mountedRef.current) setSamples(nextSamples)
+      if (mountedRef.current) { libraryRefreshSeqRef.current += 1; setSamples(nextSamples) }
       if (!isCurrentProject()) return
       setSampleName(''); setSampleDescription(''); setSampleTags('')
       setSampleMessage(t('Saved local sample “{name}”', { name: saved.name }))
@@ -1278,7 +1290,7 @@ function RenderPanel(props: Props) {
         tags: sampleTags.split(',').map(tag => tag.trim()).filter(Boolean),
       })
       const nextSamples = await api.listSamples()
-      if (mountedRef.current) setSamples(nextSamples)
+      if (mountedRef.current) { libraryRefreshSeqRef.current += 1; setSamples(nextSamples) }
       if (!isCurrentProject()) return
       setSampleName(''); setSampleDescription(''); setSampleTags('')
       setSampleMessage(t('Saved arrangement range sample “{name}”', { name: saved.name }))
@@ -1418,6 +1430,7 @@ function RenderPanel(props: Props) {
     if (!await dawConfirm(t('Delete local sample “{name}”? Inserted project clips are not affected.', { name: sample.name }), { danger: true })) return
     try {
       await api.deleteSample(sample.id)
+      libraryRefreshSeqRef.current += 1
       setSamples(await api.listSamples())
       setSampleMessage(t('Local sample deleted'))
     } catch (sampleError: any) {
@@ -1487,6 +1500,7 @@ function RenderPanel(props: Props) {
     setError('')
     try {
       const updated = await api.updateMediaOrganization(item.file_name, { display_name: name.trim() })
+      libraryRefreshSeqRef.current += 1
       setMediaFiles(current => current.map(candidate => candidate.file_name === item.file_name ? updated : candidate))
     } catch (e: any) { setError(readableError(e)) }
   }
@@ -1502,6 +1516,7 @@ function RenderPanel(props: Props) {
         tags: tags.split(',').map(value => value.trim()).filter(Boolean),
         folders: folders.split(',').map(value => value.trim()).filter(Boolean),
       })
+      libraryRefreshSeqRef.current += 1
       setMediaFiles(current => current.map(candidate => candidate.file_name === item.file_name ? updated : candidate))
     } catch (e: any) { setError(readableError(e)) }
   }
@@ -1587,6 +1602,7 @@ function RenderPanel(props: Props) {
     setError('')
     try {
       await api.deleteMedia(item.file_name)
+      libraryRefreshSeqRef.current += 1
       setMediaFiles(current => current.filter(candidate => candidate.file_name !== item.file_name))
     } catch (e: any) { setError(readableError(e)) }
   }

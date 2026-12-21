@@ -310,6 +310,8 @@ export default function SubWindowApp(props: Props) {
   const projectRef = useRef<Project | null>(null)
   const projectLoadGenerationRef = useRef(0)
   const projectSwitchSeqRef = useRef(0)
+  const jobsPollSeqRef = useRef(0)
+  const installPollSeqRef = useRef(0)
   const saveTimerRef = useRef<number | null>(null)
   const saveChainRef = useRef<Promise<void>>(Promise.resolve())
   const serverBaseProjectRef = useRef<Project | null>(null)
@@ -502,7 +504,13 @@ export default function SubWindowApp(props: Props) {
           loudnessResetPendingRef.current = false
           void (async () => {
             if (saveTimerRef.current || hasLocalDirtyChanges() || inFlightSaveRef.current) {
-              await flushPendingSaveRef.current().catch(() => false)
+              const flushed = await flushPendingSaveRef.current().catch(() => false)
+              if (!flushed) {
+                if (projectSwitchSeqRef.current === switchSeq) {
+                  setError(tr('Please save or resolve conflicts on the current project before switching projects.'))
+                }
+                return
+              }
             }
             if (projectSwitchSeqRef.current !== switchSeq) return
             if (projectRef.current?.id !== targetProjectId) {
@@ -590,13 +598,17 @@ export default function SubWindowApp(props: Props) {
         try {
           const data = JSON.parse(event.data)
           const job = data.payload as RenderJob
+          jobsPollSeqRef.current += 1
           setJobs(current => [job, ...current.filter(item => item.id !== job.id)])
         } catch {}
       },
       system_install: event => {
         try {
           const data = JSON.parse(event.data)
-          if (data.payload) setInstallState(data.payload as BootstrapInstallState)
+          if (data.payload) {
+            installPollSeqRef.current += 1
+            setInstallState(data.payload as BootstrapInstallState)
+          }
         } catch {}
       },
     })
@@ -607,18 +619,40 @@ export default function SubWindowApp(props: Props) {
 
   useEffect(() => {
     if (props.kind !== 'jobs') return
+    let active = true
+    let inFlight = false
     const timer = window.setInterval(() => {
-      api.jobs().then(setJobs).catch(() => {})
+      if (inFlight) return
+      inFlight = true
+      const seq = ++jobsPollSeqRef.current
+      api.jobs()
+        .then(list => { if (active && jobsPollSeqRef.current === seq) setJobs(list) })
+        .catch(() => {})
+        .finally(() => { inFlight = false })
     }, 1800)
-    return () => window.clearInterval(timer)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
   }, [props.kind])
 
   useEffect(() => {
     if (installState?.status !== 'running') return
+    let active = true
+    let inFlight = false
     const timer = window.setInterval(() => {
-      api.systemInstallStatus().then(setInstallState).catch(() => {})
+      if (inFlight) return
+      inFlight = true
+      const seq = ++installPollSeqRef.current
+      api.systemInstallStatus()
+        .then(state => { if (active && installPollSeqRef.current === seq) setInstallState(state) })
+        .catch(() => {})
+        .finally(() => { inFlight = false })
     }, 1200)
-    return () => window.clearInterval(timer)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
   }, [installState?.status])
 
   const projectJobs = project ? jobs.filter(job => job.project_id === project.id).slice(0, 12) : []
@@ -1022,13 +1056,15 @@ export default function SubWindowApp(props: Props) {
   }, [mutateProject])
 
   const handleStartInstall = useCallback(async ({ profile, useChinaMirror }: { profile: 'vocal' | 'full'; useChinaMirror: boolean }) => {
+    const seq = ++installPollSeqRef.current
     const next = await api.startSystemInstall({ profile, use_china_mirror: useChinaMirror, install_deps: true })
-    setInstallState(next)
+    if (installPollSeqRef.current === seq) setInstallState(next)
   }, [])
 
   const handleCancelInstall = useCallback(async () => {
+    const seq = ++installPollSeqRef.current
     const next = await api.cancelSystemInstall()
-    setInstallState(next)
+    if (installPollSeqRef.current === seq) setInstallState(next)
   }, [])
 
   const closeCurrentWindow = useCallback(() => {
@@ -1160,7 +1196,13 @@ export default function SubWindowApp(props: Props) {
                   <button
                     type="button"
                     className="job-cancel danger"
-                    onClick={() => void api.cancelJob(job.id).then(updated => setJobs(curr => [updated, ...curr.filter(j => j.id !== updated.id)])).catch((err: any) => setError(err?.message || String(err)))}
+                    onClick={() => {
+                      jobsPollSeqRef.current += 1
+                      void api.cancelJob(job.id).then(updated => {
+                        jobsPollSeqRef.current += 1
+                        setJobs(curr => [updated, ...curr.filter(j => j.id !== updated.id)])
+                      }).catch((err: any) => setError(err?.message || String(err)))
+                    }}
                   >
                     {job.status === 'queued' ? t('Cancel queued job') : t('Cancel running job')}
                   </button>

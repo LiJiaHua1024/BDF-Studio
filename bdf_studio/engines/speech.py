@@ -156,7 +156,9 @@ class PiperSpeechEngine:
                 filters.append(f"[{index}:a]aresample=44100[a{index}]")
                 labels.append(f"[a{index}]")
             filters.append("".join(labels) + f"concat=n={len(temporary_files)}:v=0:a=1[out]")
-            command.extend(["-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "pcm_s24le", str(output_path)])
+            staged_output = output_path.with_name(f".{output_path.stem}.staged-{uuid.uuid4().hex[:8]}.wav")
+            temporary_files.append(staged_output)
+            command.extend(["-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "pcm_s24le", str(staged_output)])
             try:
                 completed = run_cancellable(
                     command,
@@ -171,12 +173,13 @@ class PiperSpeechEngine:
                 )
             except subprocess.TimeoutExpired as exc:
                 raise RuntimeError("speech concatenation timed out") from exc
-            if completed.returncode != 0 or not output_path.exists() or output_path.stat().st_size <= 44:
+            if completed.returncode != 0 or not staged_output.exists() or staged_output.stat().st_size <= 44:
                 raise RuntimeError((completed.stderr or "speech concatenation failed").strip())
-            audio, sample_rate = read_audio(output_path)
+            audio, sample_rate = read_audio(staged_output)
             if sample_rate != 44100 or len(audio) == 0 or not np.max(np.abs(audio)) > 1e-4:
                 raise RuntimeError("Piper speech output is missing, silent, or not 44.1kHz PCM")
-            apply_true_peak_ceiling(output_path)
+            apply_true_peak_ceiling(staged_output)
+            atomic_replace(staged_output, output_path)
             return output_path
         finally:
             for temporary in temporary_files:
@@ -262,7 +265,9 @@ class PiperSpeechEngine:
                 filters.append(chain)
                 labels.append(f"[a{index}]")
             filters.append("".join(labels) + f"concat=n={len(rows)}:v=0:a=1[out]")
-            command.extend(["-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "pcm_s24le", str(output_path)])
+            staged_output = output_path.with_name(f".{output_path.stem}.staged-{uuid.uuid4().hex[:8]}.wav")
+            temporary_files.append(staged_output)
+            command.extend(["-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "pcm_s24le", str(staged_output)])
             try:
                 completed = run_cancellable(
                     command,
@@ -277,12 +282,13 @@ class PiperSpeechEngine:
                 )
             except subprocess.TimeoutExpired as exc:
                 raise RuntimeError("speech storyboard concatenation timed out") from exc
-            if completed.returncode != 0 or not output_path.exists() or output_path.stat().st_size <= 44:
+            if completed.returncode != 0 or not staged_output.exists() or staged_output.stat().st_size <= 44:
                 raise RuntimeError((completed.stderr or "speech storyboard concatenation failed").strip())
-            audio, sample_rate = read_audio(output_path)
+            audio, sample_rate = read_audio(staged_output)
             if sample_rate != 44100 or len(audio) == 0 or not np.max(np.abs(audio)) > 1e-4:
                 raise RuntimeError("Piper speech output is missing, silent, or not 44.1kHz PCM")
-            apply_true_peak_ceiling(output_path)
+            apply_true_peak_ceiling(staged_output)
+            atomic_replace(staged_output, output_path)
             if progress is not None:
                 progress(0.9, "assembled speech storyboard")
             return output_path

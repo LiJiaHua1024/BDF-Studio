@@ -106,6 +106,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const refreshSeqRef = useRef(0)
   const sfRefreshSeqRef = useRef(0)
   const dsRefreshSeqRef = useRef(0)
+  const localInstallSeqRef = useRef(0)
 
   const effectiveInstall = props.installState !== undefined ? props.installState : localInstall
 
@@ -436,10 +437,18 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   useEffect(() => {
     if (props.installState !== undefined) return
     let active = true
-    api.systemInstallStatus().then(state => { if (active) setLocalInstall(state) }).catch(() => {})
-    const timer = window.setInterval(() => {
-      api.systemInstallStatus().then(state => { if (active) setLocalInstall(state) }).catch(() => {})
-    }, 1500)
+    let inFlight = false
+    const pollLocalInstall = () => {
+      if (inFlight) return
+      inFlight = true
+      const seq = ++localInstallSeqRef.current
+      api.systemInstallStatus()
+        .then(state => { if (active && localInstallSeqRef.current === seq) setLocalInstall(state) })
+        .catch(() => {})
+        .finally(() => { inFlight = false })
+    }
+    pollLocalInstall()
+    const timer = window.setInterval(pollLocalInstall, 1500)
     return () => { active = false; window.clearInterval(timer) }
   }, [props.installState])
 
@@ -517,7 +526,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     let cancelled = false
     const generation = updateCheckGenerationRef.current
     api.systemUpdateCheckStatus().then(state => {
-      if (cancelled || !updateCheckActiveRef.current) return
+      if (cancelled || !updateCheckActiveRef.current || updateCheckGenerationRef.current !== generation) return
       setUpdateState(state)
       if (state.status === 'checking') {
         scheduleUpdatePoll(generation, 0)
@@ -535,8 +544,9 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       if (props.onStartInstall) {
         await props.onStartInstall({ profile, useChinaMirror })
       } else {
+        const seq = ++localInstallSeqRef.current
         const next = await api.startSystemInstall({ profile, use_china_mirror: useChinaMirror, install_deps: true })
-        setLocalInstall(next)
+        if (mountedRef.current && localInstallSeqRef.current === seq) setLocalInstall(next)
       }
     } catch (err: any) {
       setInstallActionError(err instanceof Error ? err.message : String(err))
@@ -551,8 +561,9 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       if (props.onCancelInstall) {
         await props.onCancelInstall()
       } else {
+        const seq = ++localInstallSeqRef.current
         const next = await api.cancelSystemInstall()
-        setLocalInstall(next)
+        if (mountedRef.current && localInstallSeqRef.current === seq) setLocalInstall(next)
       }
     } catch (err: any) {
       setInstallActionError(err instanceof Error ? err.message : String(err))

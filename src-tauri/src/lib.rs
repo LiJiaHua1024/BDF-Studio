@@ -942,44 +942,54 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
             if shared.generation.lock().map(|g| *g != generation).unwrap_or(true) {
                 return;
             }
-            if let Ok(mut guard) = shared.child.lock() {
-                if let Some(c) = guard.as_mut() {
-                    if let Ok(Some(exit_status)) = c.try_wait() {
-                        let tail = shared
-                            .logs
-                            .lock()
-                            .map(|q| q.iter().rev().take(6).cloned().collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | "))
-                            .unwrap_or_default();
-                        let err = format!("Sidecar exited unexpectedly after startup ({exit_status}). {tail}");
-                        push_log(&shared, &err, Some(&log_file));
-                        set_status(
-                            &shared,
-                            false,
-                            0.0,
-                            "本地引擎意外退出，请重试启动 / Local engine exited unexpectedly",
-                            &err,
-                            port,
-                        );
-                        let fallback_splash = if cfg!(target_os = "windows") {
-                            "http://tauri.localhost/index.html"
-                        } else {
-                            "tauri://localhost/index.html"
-                        };
-                        if let Some(recovery_url) = splash_url.clone().or_else(|| tauri::Url::parse(fallback_splash).ok()) {
-                            if let Some(main_win) = app.get_webview_window("main") {
-                                let _ = main_win.navigate(recovery_url);
-                            }
-                        }
-                        for (win_label, win) in app.webview_windows() {
-                            if win_label.starts_with("sub_") {
-                                let _ = win.destroy();
-                            }
-                        }
-                        return;
-                    }
-                } else {
+            let exited_status = {
+                let Ok(mut guard) = shared.child.lock() else {
                     return;
+                };
+                match guard.as_mut() {
+                    Some(c) => match c.try_wait() {
+                        Ok(Some(status)) => {
+                            let _ = guard.take();
+                            Some(status)
+                        }
+                        Ok(None) => None,
+                        Err(_) => None,
+                    },
+                    None => return,
                 }
+            };
+            if let Some(exit_status) = exited_status {
+                let tail = shared
+                    .logs
+                    .lock()
+                    .map(|q| q.iter().rev().take(6).cloned().collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | "))
+                    .unwrap_or_default();
+                let err = format!("Sidecar exited unexpectedly after startup ({exit_status}). {tail}");
+                push_log(&shared, &err, Some(&log_file));
+                set_status(
+                    &shared,
+                    false,
+                    0.0,
+                    "本地引擎意外退出，请重试启动 / Local engine exited unexpectedly",
+                    &err,
+                    port,
+                );
+                let fallback_splash = if cfg!(target_os = "windows") {
+                    "http://tauri.localhost/index.html"
+                } else {
+                    "tauri://localhost/index.html"
+                };
+                if let Some(recovery_url) = splash_url.clone().or_else(|| tauri::Url::parse(fallback_splash).ok()) {
+                    if let Some(main_win) = app.get_webview_window("main") {
+                        let _ = main_win.navigate(recovery_url);
+                    }
+                }
+                for (win_label, win) in app.webview_windows() {
+                    if win_label.starts_with("sub_") {
+                        let _ = win.destroy();
+                    }
+                }
+                return;
             }
         }
     });

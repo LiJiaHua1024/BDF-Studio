@@ -289,6 +289,9 @@ export default function GeneralMidiEditor(props: Props) {
   const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('bdf_studio_note_audition') !== 'off')
   const pendingAdditiveNoteRef = useRef<{ noteId: string; wasSelected: boolean; startX: number; startY: number } | null>(null)
   const emptyGridClickRef = useRef<{ at: number; x: number; y: number } | null>(null)
+  const pasteSeqRef = useRef(0)
+  const activeTargetRef = useRef({ projectId: props.project.id, trackId: props.track.id, clipId: props.clip?.id || '' })
+  activeTargetRef.current = { projectId: props.project.id, trackId: props.track.id, clipId: props.clip?.id || '' }
   const suppressSelectDoubleClickRef = useRef(false)
   const controlDragRef = useRef<ControlDragState | null>(null)
   const controlMarqueeRef = useRef<ControlMarqueeState | null>(null)
@@ -468,6 +471,8 @@ export default function GeneralMidiEditor(props: Props) {
     controlMarqueeRef.current = null
     noteMarqueeRef.current = null
     rightPressRef.current = null
+    emptyGridClickRef.current = null
+    pendingAdditiveNoteRef.current = null
     if (controlDragRef.current || dragRef.current) {
       controlDragRef.current = null
       dragRef.current = null
@@ -476,13 +481,17 @@ export default function GeneralMidiEditor(props: Props) {
   }, [clip?.id])
 
   useEffect(() => {
+    pasteSeqRef.current += 1
     rightPressRef.current = null
+    emptyGridClickRef.current = null
+    pendingAdditiveNoteRef.current = null
     setClipboardError('')
     setContextMenu(null)
     setActionsMenuOpen(false)
   }, [props.project.id, props.track.id, clip?.id])
 
   useEffect(() => () => {
+    pasteSeqRef.current += 1
     if (controlDragRef.current || dragRef.current) {
       controlDragRef.current = null
       dragRef.current = null
@@ -780,13 +789,21 @@ export default function GeneralMidiEditor(props: Props) {
   }
 
   async function activeSystemGmClipboard() {
-    const system = await readSystemGmClipboard()
-    if (system.error) setClipboardError(system.error)
-    return system
+    return readSystemGmClipboard()
   }
 
   async function pasteGmClipboardShortcut(systemOverride?: { snapshot: GeneralMidiClipboardSnapshot | null; error: string }) {
+    const reqProjectId = props.project.id
+    const reqTrackId = props.track.id
+    const reqClipId = clip?.id || ''
+    const reqSeq = ++pasteSeqRef.current
     const system = systemOverride ?? await activeSystemGmClipboard()
+    if (
+      pasteSeqRef.current !== reqSeq
+      || activeTargetRef.current.projectId !== reqProjectId
+      || activeTargetRef.current.trackId !== reqTrackId
+      || activeTargetRef.current.clipId !== reqClipId
+    ) return
     if (system.error) {
       setClipboardError(system.error)
       return
@@ -805,14 +822,40 @@ export default function GeneralMidiEditor(props: Props) {
   }
 
   async function pasteGmNotesFromControls() {
+    const reqProjectId = props.project.id
+    const reqTrackId = props.track.id
+    const reqClipId = clip?.id || ''
+    const reqSeq = ++pasteSeqRef.current
     const system = await activeSystemGmClipboard()
-    if (system.error) return
+    if (
+      pasteSeqRef.current !== reqSeq
+      || activeTargetRef.current.projectId !== reqProjectId
+      || activeTargetRef.current.trackId !== reqTrackId
+      || activeTargetRef.current.clipId !== reqClipId
+    ) return
+    if (system.error) {
+      setClipboardError(system.error)
+      return
+    }
     pasteCopiedNotes(system.snapshot?.note ?? undefined)
   }
 
   async function pasteGmControllersFromControls() {
+    const reqProjectId = props.project.id
+    const reqTrackId = props.track.id
+    const reqClipId = clip?.id || ''
+    const reqSeq = ++pasteSeqRef.current
     const system = await activeSystemGmClipboard()
-    if (system.error) return
+    if (
+      pasteSeqRef.current !== reqSeq
+      || activeTargetRef.current.projectId !== reqProjectId
+      || activeTargetRef.current.trackId !== reqTrackId
+      || activeTargetRef.current.clipId !== reqClipId
+    ) return
+    if (system.error) {
+      setClipboardError(system.error)
+      return
+    }
     pasteCopiedControlPoints(system.snapshot?.controller ?? undefined)
   }
 
@@ -982,7 +1025,7 @@ export default function GeneralMidiEditor(props: Props) {
     const minDuration = Math.min(...selected.map(note => note.duration_ticks))
     const maxRoom = Math.max(0, Math.min(...selected.map(note => clip.duration_ticks - (note.start_ticks + note.duration_ticks))))
     const clamped = Math.max(-(minDuration - 1), Math.min(maxRoom, deltaTicks))
-    const ids = new Set(selectedNoteIds)
+    const ids = new Set(selected.map(note => note.id))
     mutateClip(mutable => {
       for (const note of mutable.notes) if (ids.has(note.id)) note.duration_ticks += clamped
     }, false)
@@ -1922,6 +1965,7 @@ export default function GeneralMidiEditor(props: Props) {
 
   function onPointerCancel(event: React.PointerEvent) {
     rightPressRef.current = null
+    emptyGridClickRef.current = null
     suppressSelectDoubleClickRef.current = false
     if (noteMarqueeRef.current) {
       noteMarqueeRef.current = null

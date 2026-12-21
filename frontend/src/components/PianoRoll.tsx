@@ -3611,16 +3611,31 @@ export default function PianoRoll(props: Props) {
     const newIds: string[] = []
     let survivingIds: string[] = []
     mutateTrack(track => {
+      const vocalClips = track.vocal_clips || []
+      const activeClip = props.clipId ? vocalClips.find(item => item.id === props.clipId) : undefined
+      const enabledClips = vocalClips.filter(item => !item.disabled)
+      const assignedClipIds = new Set<string | null>()
       for (const source of clipboard) {
         const note = cloneNote(source)
         note.id = `note_${crypto.randomUUID().slice(0, 12)}`
         note.start_ticks = source.start_ticks + delta
-        note.clip_id = props.clipId || null
+        const siblingOwner = enabledClips.find(
+          c => c.id !== props.clipId && note.start_ticks >= c.start_ticks && note.start_ticks < c.start_ticks + c.duration_ticks,
+        )
+        let targetClipId: string | null = props.clipId || null
+        if (activeClip?.disabled) {
+          targetClipId = siblingOwner ? siblingOwner.id : null
+        } else if (siblingOwner) {
+          targetClipId = siblingOwner.id
+        }
+        note.clip_id = targetClipId
+        assignedClipIds.add(targetClipId)
         newIds.push(note.id)
         track.notes.push(note)
       }
       track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
-      resolveNoteOverlaps(track, new Set(newIds))
+      const resolveScopeClipId = assignedClipIds.size === 1 ? (Array.from(assignedClipIds)[0] ?? '') : ''
+      resolveNoteOverlaps(track, new Set(newIds), resolveScopeClipId)
       survivingIds = track.notes.filter(note => newIds.includes(note.id)).map(note => note.id)
     }, true)
     setSelectedNoteIds(survivingIds)
@@ -3808,8 +3823,10 @@ export default function PianoRoll(props: Props) {
       if (!isStillCurrent()) return
       try {
         const syncedProject = await api.getProject(reqProjectId)
+        if (!isStillCurrent()) return
         props.onSyncServerSnapshot?.(syncedProject)
       } catch {}
+      if (!isStillCurrent()) return
       props.updateProject(project => {
         if (project.id !== reqProjectId) return
         const track = project.tracks.find(item => item.id === reqTrackId)
