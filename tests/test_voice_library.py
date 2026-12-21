@@ -130,24 +130,48 @@ def test_voice_delete_cleanup_rejects_or_unassigns_project_references(tmp_path):
 
 
 def test_bundled_open_demo_voices_are_truthful_and_immutable(tmp_path):
+    from bdf_studio.core.models import Track, TrackType
+    from bdf_studio.engines.soulx import _reference_language_for_track
+    from bdf_studio.server.render_service import RenderService
+
     library = VoiceLibrary(tmp_path / "voices")
     premade = [voice for voice in library.list() if voice.origin == "premade-open-demo"]
-    assert [voice.id for voice in premade] == ["premade-soulx-demo-zh", "premade-soulx-demo-en"]
+    assert [voice.id for voice in premade] == ["premade-studio-female-en", "premade-studio-male-en"]
     assert all(Path(voice.path).exists() for voice in premade)
-    assert all(voice.license_label == PREMADE_VOICE_LICENSE for voice in premade)
-    assert {voice.native_language for voice in premade} == {"zh", "en"}
-    assert library.get("premade-soulx-demo-zh").name == "Open Demo Voice · Mandarin"
+    assert all(Path(voice.path).suffix == ".wav" for voice in premade)
+    assert all(voice.license_label == PREMADE_VOICE_LICENSE and "CC BY 4.0" in voice.license_label for voice in premade)
+    assert {voice.native_language for voice in premade} == {"en"}
+    assert library.get("premade-studio-female-en").name == "Studio Vocal · Female (Clear)"
+    assert library.get("premade-studio-male-en").name == "Studio Vocal · Male (Warm)"
+
+    for voice in premade:
+        assert voice.sample_rate == 44100
+        assert voice.channels == 1
+        assert voice.quality_warnings == []
+        assert voice.clipping_ratio == 0.0
+        assert voice.peak_level <= 0.90
+        assert -20.5 <= voice.rms_dbfs <= -16.0
+        assert voice.voiced_seconds >= 8.0
+        for lang in ("zh", "yue", "mixed", "en"):
+            track = Track(name="Lead", type=TrackType.VOCAL, language=lang, voice_id=voice.id)
+            assert _reference_language_for_track(track, Path(voice.path)) == "English"
+
+    for legacy_id in ("premade-soulx-demo-zh", "premade-soulx-demo-en"):
+        legacy_track = Track(name="Legacy", type=TrackType.VOCAL, language="zh", voice_id=legacy_id)
+        resolved = RenderService._resolve_single_vocal_reference(legacy_track)
+        assert resolved.voice_id == "premade-studio-female-en"
+        assert resolved.reference_voice_path and Path(resolved.reference_voice_path).exists()
 
     with pytest.raises(ValueError, match="cannot be renamed"):
-        library.rename("premade-soulx-demo-zh", "renamed")
+        library.rename("premade-studio-female-en", "renamed")
     with pytest.raises(ValueError, match="cannot be deleted"):
-        library.delete("premade-soulx-demo-en")
+        library.delete("premade-studio-male-en")
     assert len([voice for voice in library.list() if voice.origin == "premade-open-demo"]) == 2
 
 
 def test_bundled_open_demo_voice_can_be_trimmed_into_custom_copy(tmp_path):
     library = VoiceLibrary(tmp_path / "voices")
-    source = library.get("premade-soulx-demo-en")
+    source = library.get("premade-studio-male-en")
     trimmed = library.create_trimmed_copy(source.id, 1.0, 2.5)
     assert trimmed.origin == "custom"
     assert trimmed.source_voice_id == source.id
@@ -161,7 +185,7 @@ def test_bundled_open_demo_voice_can_be_trimmed_into_custom_copy(tmp_path):
 def test_voice_library_likes_recents_are_persistent_validated_and_pruned(tmp_path):
     library = VoiceLibrary(tmp_path / "voices")
     custom = library.create("source.wav", wav_bytes(seconds=1.0))
-    premade_id = "premade-soulx-demo-zh"
+    premade_id = "premade-studio-female-en"
 
     library.set_voice_like(custom.id, True)
     library.set_voice_like(premade_id, True)
@@ -201,18 +225,18 @@ def test_voice_api_serves_bundled_demo_and_keeps_it_immutable(tmp_path, monkeypa
     assert listed.status_code == 200
     premade = [item for item in listed.json() if item["origin"] == "premade-open-demo"]
     assert len(premade) == 2
-    assert all("Apache-2.0" in item["license_label"] for item in premade)
+    assert all("CC BY 4.0" in item["license_label"] for item in premade)
 
-    audio = client.get("/api/voices/premade-soulx-demo-en/audio")
+    audio = client.get("/api/voices/premade-studio-male-en/audio")
     assert audio.status_code == 200
     assert len(audio.content) > 1000
-    assert client.patch("/api/voices/premade-soulx-demo-en", json={"name": "new"}).status_code == 422
-    assert client.delete("/api/voices/premade-soulx-demo-en").status_code == 422
+    assert client.patch("/api/voices/premade-studio-male-en", json={"name": "new"}).status_code == 422
+    assert client.delete("/api/voices/premade-studio-male-en").status_code == 422
 
-    trimmed = client.post("/api/voices/premade-soulx-demo-en/trim", json={"start_seconds": 1.0, "end_seconds": 2.0})
+    trimmed = client.post("/api/voices/premade-studio-male-en/trim", json={"start_seconds": 1.0, "end_seconds": 2.0})
     assert trimmed.status_code == 200
     assert trimmed.json()["origin"] == "custom"
-    assert trimmed.json()["source_voice_id"] == "premade-soulx-demo-en"
+    assert trimmed.json()["source_voice_id"] == "premade-studio-male-en"
     assert trimmed.json()["license_label"] == premade[1]["license_label"]
 
     library_payload = client.get("/api/voice-library")
@@ -257,8 +281,8 @@ def test_cli_and_mcp_voice_library_atoms_use_same_persistent_library(tmp_path, m
     assert renamed["name"] == "Trimmed agent voice"
     liked = json.loads(mcp.like_voice(imported["id"], True))
     assert liked["likes"] == [imported["id"]]
-    cli_liked = json.loads(cli_json(cli.cmd_like_voice, argparse.Namespace(voice="premade-soulx-demo-en", unlike=False)))
-    assert cli_liked["likes"][-1] == "premade-soulx-demo-en"
+    cli_liked = json.loads(cli_json(cli.cmd_like_voice, argparse.Namespace(voice="premade-studio-male-en", unlike=False)))
+    assert cli_liked["likes"][-1] == "premade-studio-male-en"
     used = json.loads(cli_json(cli.cmd_record_voice_use, argparse.Namespace(voice=imported["id"])))
     assert used["recent"][0]["voice_id"] == imported["id"]
     library_listing = json.loads(cli_json(cli.cmd_list_voice_library, argparse.Namespace()))

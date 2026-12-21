@@ -29,13 +29,12 @@ export function vocalTrackUsesGuidePreview(track: Track, playbackSourceCount: nu
 }
 
 export function preferredDefaultVoiceForTrack(
-  track: Pick<Track, 'language'>,
+  _track: Pick<Track, 'language'>,
   voices: VoiceProfile[],
 ): VoiceProfile | null {
   if (!voices.length) return null
-  const wantId = (track.language || '').toLowerCase() === 'en' ? 'premade-soulx-demo-en' : 'premade-soulx-demo-zh'
-  const byId = voices.find(voice => voice.id === wantId)
-  if (byId) return byId
+  const preferred = voices.find(voice => voice.id === 'premade-studio-female-en')
+  if (preferred) return preferred
   const premade = voices.find(voice => voice.origin === 'premade-open-demo')
   return premade || voices[0] || null
 }

@@ -18,7 +18,7 @@ interface Props {
 function shortLicenseBadge(license: string, locale: string): string {
   const raw = String(license || '').trim()
   if (!raw) return locale === 'zh-CN' ? '开源许可' : 'Open License'
-  for (const known of ['Apache-2.0', 'CC BY-NC-SA 4.0', 'CC0-1.0', 'LGPL-2.1', 'MIT']) {
+  for (const known of ['Apache-2.0', 'CC BY-NC-SA 4.0', 'CC BY 4.0', 'CC0-1.0', 'LGPL-2.1', 'MIT']) {
     if (raw.includes(known)) return known
   }
   const lower = raw.toLowerCase()
@@ -1263,7 +1263,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                   <span>{t('Vocal, Music, MIDI & Desktop Attribution')}</span>
                 </div>
                 <div className="sys-diag-sub">
-                  {t('SoulX-Singer (Apache-2.0) · OpenUtau & DiffSinger ONNX / NSF-HiFiGAN (MIT) · CHiAKi DiffSinger (CHiAKi Terms) · Qixuan v2.7.0 · Keiro Revenant (LUNAI Project) · Nishiren DS · CHiAKi Vocoder (Apache-2.0) · OpenVPI NSF-HiFiGAN (CC BY-NC-SA 4.0) · ACE-Step 1.5 & ACE Music v1 Flash (Apache-2.0) · MIDI-DDSP (Apache-2.0) · FluidSynth (LGPL-2.1) & GeneralUser GS / FluidR3_GM · Demucs (MIT) · ONNX Runtime & Tauri v2 (MIT / Apache-2.0).')}
+                  {t('SoulX-Singer (Apache-2.0) · VocalSet Dry Vocal WAVs (CC BY 4.0) · OpenUtau & DiffSinger ONNX / NSF-HiFiGAN (MIT) · CHiAKi DiffSinger (CHiAKi Terms) · Qixuan v2.7.0 · Keiro Revenant (LUNAI Project) · Nishiren DS · CHiAKi Vocoder (Apache-2.0) · OpenVPI NSF-HiFiGAN (CC BY-NC-SA 4.0) · ACE-Step 1.5 & ACE Music v1 Flash (Apache-2.0) · MIDI-DDSP (Apache-2.0) · FluidSynth (LGPL-2.1) & GeneralUser GS / FluidR3_GM · Demucs (MIT) · ONNX Runtime & Tauri v2 (MIT / Apache-2.0).')}
                 </div>
               </div>
             </div>

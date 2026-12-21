@@ -17,6 +17,7 @@ models/
 external/
 artifacts/
 *.wav
+!bdf_studio/resources/premade_voices/*.wav
 *.mp4
 .DS_Store
 engines/midi-ddsp-venv/
