@@ -1598,22 +1598,32 @@ def cmd_svc(args) -> None:
 
 
 def server_cancel_job(job_id: str) -> dict | None:
-    try:
-        import urllib.parse
-        import urllib.request
+    import urllib.error
+    import urllib.parse
+    import urllib.request
 
+    try:
         encoded_job_id = urllib.parse.quote(str(job_id), safe="")
         request = urllib.request.Request(f"{loopback_server_base_url()}/api/jobs/{encoded_job_id}/cancel", data=b"{}", headers=loopback_request_headers(), method="POST")
         with urllib.request.urlopen(request, timeout=1.0) as response:
             return json.loads(response.read().decode("utf-8"))
-    except Exception as exc:
-        import urllib.error
-        if isinstance(exc, urllib.error.HTTPError):
-            try:
-                detail = json.loads(exc.read().decode("utf-8")).get("detail", exc.reason)
-            except Exception:
-                detail = exc.reason
-            raise SystemExit(f"server cancel failed ({exc.code}): {detail}") from exc
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read().decode("utf-8")).get("detail", exc.reason)
+        except Exception:
+            detail = exc.reason
+        raise SystemExit(f"server cancel failed ({exc.code}): {detail}") from exc
+    except TimeoutError as exc:
+        raise SystemExit(
+            "timed out contacting live BDF Studio server to cancel render job; retry when server responds"
+        ) from exc
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, TimeoutError):
+            raise SystemExit(
+                "timed out contacting live BDF Studio server to cancel render job; retry when server responds"
+            ) from exc
+        return None
+    except Exception:
         return None
 
 
@@ -1637,12 +1647,13 @@ def cmd_cancel_render_job(args) -> None:
         emit(server_result)
         return
     _, service = services()
-    job = service.jobs.get(args.job)
-    if job is None:
-        raise SystemExit(f"render job not found: {args.job}")
-    if job.status.value == "running":
-        raise SystemExit("running render job is owned by another live process; cancel it through the BDF Studio server API/UI so the engine subprocess can be terminated")
-    emit(service.cancel_job(args.job).model_dump(mode="json"))
+    try:
+        cancelled = service.cancel_offline_job(args.job)
+    except KeyError as exc:
+        raise SystemExit(exc.args[0] if exc.args else f"render job not found: {args.job}") from exc
+    except (RuntimeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    emit(cancelled.model_dump(mode="json"))
 
 
 def _export_track_ids(args) -> list[str] | None:

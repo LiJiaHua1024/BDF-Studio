@@ -3610,9 +3610,9 @@ export default function PianoRoll(props: Props) {
     const delta = Math.max(anchor - minStart, -minStart)
     const newIds: string[] = []
     let survivingIds: string[] = []
+    let switchedClipId: string | null = null
     mutateTrack(track => {
       const vocalClips = track.vocal_clips || []
-      const activeClip = props.clipId ? vocalClips.find(item => item.id === props.clipId) : undefined
       const enabledClips = vocalClips.filter(item => !item.disabled)
       const assignedClipIds = new Set<string | null>()
       for (const source of clipboard) {
@@ -3622,22 +3622,24 @@ export default function PianoRoll(props: Props) {
         const siblingOwner = enabledClips.find(
           c => c.id !== props.clipId && note.start_ticks >= c.start_ticks && note.start_ticks < c.start_ticks + c.duration_ticks,
         )
-        let targetClipId: string | null = props.clipId || null
-        if (activeClip?.disabled) {
-          targetClipId = siblingOwner ? siblingOwner.id : null
-        } else if (siblingOwner) {
-          targetClipId = siblingOwner.id
-        }
+        const targetClipId: string | null = siblingOwner ? siblingOwner.id : (props.clipId || null)
         note.clip_id = targetClipId
         assignedClipIds.add(targetClipId)
         newIds.push(note.id)
         track.notes.push(note)
       }
+      if (assignedClipIds.size === 1) {
+        const soleClipId = Array.from(assignedClipIds)[0]
+        if (soleClipId && soleClipId !== props.clipId) switchedClipId = soleClipId
+      }
       track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
-      const resolveScopeClipId = assignedClipIds.size === 1 ? (Array.from(assignedClipIds)[0] ?? '') : ''
-      resolveNoteOverlaps(track, new Set(newIds), resolveScopeClipId)
+      const priorityIds = new Set(newIds)
+      for (const scopeClipId of assignedClipIds) {
+        resolveNoteOverlaps(track, priorityIds, scopeClipId ?? '')
+      }
       survivingIds = track.notes.filter(note => newIds.includes(note.id)).map(note => note.id)
     }, true)
+    if (switchedClipId) props.onSelectVocalClip?.(switchedClipId)
     setSelectedNoteIds(survivingIds)
     props.endTransaction()
     return true
