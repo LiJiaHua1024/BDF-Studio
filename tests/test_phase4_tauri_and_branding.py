@@ -36,9 +36,27 @@ def test_tauri_v2_manifest_capabilities_and_icons_valid():
         assert (TAURI_DIR / rel_icon).is_file(), f"Missing icon: {rel_icon}"
 
     ico_path = TAURI_DIR / "icons" / "icon.ico"
+    res_ico_path = REPO_ROOT / "bdf_studio" / "resources" / "icons" / "bdf-studio-icon.ico"
+    web_ico_path = REPO_ROOT / "frontend" / "public" / "favicon.ico"
+    assert res_ico_path.is_file(), "Missing Python resource icon"
+    assert web_ico_path.is_file(), "Missing frontend favicon.ico"
+    ico_bytes = ico_path.read_bytes()
+    assert res_ico_path.read_bytes() == ico_bytes
+    assert web_ico_path.read_bytes() == ico_bytes
+
+    expected_sizes = {
+        (16, 16), (20, 20), (24, 24), (32, 32), (40, 40),
+        (48, 48), (64, 64), (128, 128), (256, 256),
+    }
     with Image.open(ico_path) as ico:
         assert ico.format == "ICO"
-        assert (256, 256) in (ico.info.get("sizes") or set())
+        assert expected_sizes.issubset(set(ico.info.get("sizes") or ()))
+        ico.size = (32, 32)
+        ico.load()
+        ico_32 = ico.convert("RGBA").tobytes()
+    with Image.open(TAURI_DIR / "icons" / "32x32.png") as png32:
+        assert png32.size == (32, 32)
+        assert png32.convert("RGBA").tobytes() == ico_32
 
     caps = json.loads((TAURI_DIR / "capabilities" / "default.json").read_text(encoding="utf-8"))
     assert caps["local"] is True
