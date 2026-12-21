@@ -151,6 +151,9 @@ def test_run_cancellable_reraises_communicate_exception_after_exit():
 def test_terminate_process_tree_never_kills_invalid_or_protected_pgids(monkeypatch):
     monkeypatch.setattr(processes, "is_windows", lambda: False)
     mock_killpg = MagicMock()
+    sigkill = getattr(signal, "SIGKILL", 9)
+    if not hasattr(signal, "SIGKILL"):
+        monkeypatch.setattr(signal, "SIGKILL", sigkill, raising=False)
     monkeypatch.setattr(os, "killpg", mock_killpg, raising=False)
 
     if hasattr(os, "getpgrp"):
@@ -200,7 +203,6 @@ def test_terminate_process_tree_never_kills_invalid_or_protected_pgids(monkeypat
     assert processes._valid_kill_pgid(-1) is None
     assert processes._valid_kill_pgid(True) is None
     assert processes._valid_kill_pgid(own_pgid) is None
-    sigkill = getattr(signal, "SIGKILL", 9)
     processes._killpg_quiet(1, sigkill)
     assert processes._killpg_checked(1, sigkill) is False
     mock_killpg.assert_not_called()
