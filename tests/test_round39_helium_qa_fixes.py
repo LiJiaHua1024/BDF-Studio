@@ -200,8 +200,9 @@ def test_terminate_process_tree_never_kills_invalid_or_protected_pgids(monkeypat
     assert processes._valid_kill_pgid(-1) is None
     assert processes._valid_kill_pgid(True) is None
     assert processes._valid_kill_pgid(own_pgid) is None
-    processes._killpg_quiet(1, signal.SIGKILL)
-    assert processes._killpg_checked(1, signal.SIGKILL) is False
+    sigkill = getattr(signal, "SIGKILL", 9)
+    processes._killpg_quiet(1, sigkill)
+    assert processes._killpg_checked(1, sigkill) is False
     mock_killpg.assert_not_called()
 
 
