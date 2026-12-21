@@ -2026,19 +2026,18 @@ def cancel_render_job(job_id: str) -> str:
         except Exception:
             detail = exc.reason
         raise ValueError(f"server cancel failed ({exc.code}): {detail}") from exc
+    except TimeoutError as exc:
+        raise RuntimeError(
+            "timed out contacting live BDF Studio server to cancel render job; retry when server responds"
+        ) from exc
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, TimeoutError):
+            raise RuntimeError(
+                "timed out contacting live BDF Studio server to cancel render job; retry when server responds"
+            ) from exc
     except Exception:
         pass
-    snapshot = service.load_jobs_snapshot()
-    job = snapshot.get(job_id) or service.jobs.get(job_id)
-    if job is None:
-        raise KeyError(f"render job not found: {job_id}")
-    if job.status.value == "running":
-        raise RuntimeError(
-            "running render job is owned by another live process; cancel it through the BDF Studio server API/UI so the engine subprocess can be terminated"
-        )
-    with service._state_lock:
-        service.jobs[job_id] = job
-    return dumps(service.cancel_job(job_id).model_dump(mode="json"))
+    return dumps(service.cancel_offline_job(job_id).model_dump(mode="json"))
 
 
 def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int = -1, end_ticks: int = -1, include_lyrics: bool = True, include_phonemes: bool = True, merge_tracks: bool = False, track_ids: str = "") -> str:

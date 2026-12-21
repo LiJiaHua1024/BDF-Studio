@@ -1208,6 +1208,15 @@ export default function TransportBar(props: Props) {
     try { event.currentTarget.releasePointerCapture(event.pointerId) } catch {}
   }
 
+  function onTempoPointerUp(event: React.PointerEvent<HTMLInputElement>) {
+    if (event.button !== 0) return
+    finishTempoDrag(event)
+  }
+
+  function onTempoPointerCancel(event: React.PointerEvent<HTMLInputElement>) {
+    finishTempoDrag(event)
+  }
+
   const dragRegionAttr = framelessDesktopChrome ? '' : undefined
 
   return (
@@ -1445,8 +1454,8 @@ export default function TransportBar(props: Props) {
               value={bpmDraft !== null ? bpmDraft : activeBpm}
               onPointerDown={onTempoPointerDown}
               onPointerMove={onTempoPointerMove}
-              onPointerUp={finishTempoDrag}
-              onPointerCancel={finishTempoDrag}
+              onPointerUp={onTempoPointerUp}
+              onPointerCancel={onTempoPointerCancel}
               onClick={event => {
                 if (suppressTempoClickRef.current) {
                   event.preventDefault()

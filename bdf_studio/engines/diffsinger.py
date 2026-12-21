@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import gc
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -18,7 +19,9 @@ import sys
 import threading
 import time
 import uuid
+import weakref
 from collections import OrderedDict
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -375,7 +378,85 @@ class DiffSingerEngine:
         self._fp32_fallback_models: set[str] = set()
         self._active_providers: tuple[str, ...] = ()
         self._probed_providers: tuple[str, ...] | None = None
-        self.vram.register_eviction_hook("diffsinger", self.unload)
+        self._vram_owner_id = f"diffsinger:{uuid.uuid4().hex}"
+        self._vram_local = threading.local()
+        if hasattr(self.vram, "register_eviction_hook"):
+            engine_ref = weakref.ref(self)
+
+            def _evict_sessions() -> None:
+                eng = engine_ref()
+                if eng is not None:
+                    eng.unload()
+
+            if self._vram_method_accepts(self.vram.register_eviction_hook, "owner_id"):
+                self.vram.register_eviction_hook(
+                    "diffsinger", _evict_sessions, owner_id=self._vram_owner_id, owner=self
+                )
+            else:
+                self.vram.register_eviction_hook("diffsinger", _evict_sessions)
+
+    @staticmethod
+    def _vram_method_accepts(method: Any, param_name: str) -> bool:
+        try:
+            sig = inspect.signature(method)
+        except (TypeError, ValueError):
+            return False
+        return param_name in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+
+    def _has_gpu_sessions(self) -> bool:
+        with self._lock:
+            return any(
+                entry.providers and entry.providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider"}
+                for entry in self._sessions.values()
+            )
+
+    @contextmanager
+    def _acquire_vram(self, cancellation: CancellationToken | None = None):
+        depth = int(getattr(self._vram_local, "depth", 0))
+        if depth > 0:
+            self._vram_local.depth = depth + 1
+            try:
+                yield
+            finally:
+                self._vram_local.depth = depth
+            return
+        providers = self._providers()
+        if (
+            not providers
+            or providers[0] not in {"CUDAExecutionProvider", "DmlExecutionProvider"}
+            or not hasattr(self.vram, "acquire")
+        ):
+            self._vram_local.depth = 1
+            try:
+                yield
+            finally:
+                self._vram_local.depth = 0
+            return
+        kwargs: dict[str, Any] = {}
+        if self._vram_method_accepts(self.vram.acquire, "already_resident_gb"):
+            kwargs["already_resident_gb"] = 1.5 if self._has_gpu_sessions() else 0.0
+        if self._vram_method_accepts(self.vram.acquire, "cancel_check"):
+            kwargs["cancel_check"] = (lambda: bool(cancellation.cancelled)) if cancellation is not None else None
+        if self._vram_method_accepts(self.vram.acquire, "owner_id"):
+            kwargs["owner_id"] = self._vram_owner_id
+        cm = self.vram.acquire("diffsinger", 1.5, **kwargs) if kwargs else nullcontext()
+        with cm:
+            self._vram_local.depth = 1
+            try:
+                yield
+            finally:
+                self._vram_local.depth = 0
+
+    def shutdown(self) -> None:
+        """Unload cached ONNX sessions and unregister this engine's VRAM eviction hook."""
+        self.unload()
+        if hasattr(self.vram, "unregister_eviction_hook"):
+            if self._vram_method_accepts(self.vram.unregister_eviction_hook, "owner_id"):
+                self.vram.unregister_eviction_hook("diffsinger", owner_id=self._vram_owner_id)
+            else:
+                self.vram.unregister_eviction_hook("diffsinger")
 
     def _probe_provider_runtime(self, providers: tuple[str, ...]) -> None:
         self._probed_providers = providers
@@ -676,6 +757,21 @@ class DiffSingerEngine:
         requested_prec = "fp32" if force_fp32 else (precision_override or self._resolve_precision())
         want_trt = self._trt_enabled_for(providers)
         cache_key = f"{resolved}::{requested_prec}::{'cpu' if use_cpu_only else 'auto'}::{'trt' if want_trt else 'std'}"
+        need_evict = False
+        if providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider"} and int(getattr(self._vram_local, "depth", 0)) == 0:
+            with self._lock:
+                existing = self._sessions.get(cache_key)
+                existing_req = existing.requested_providers or existing.providers if existing is not None else ()
+                need_evict = not (
+                    existing is not None
+                    and existing.mtime_ns == stat.st_mtime_ns
+                    and existing_req == providers
+                )
+        if need_evict and hasattr(self.vram, "evict_other_engines"):
+            if self._vram_method_accepts(self.vram.evict_other_engines, "keep_owner"):
+                self.vram.evict_other_engines(keep_family="diffsinger", keep_owner=self._vram_owner_id)
+            else:
+                self.vram.evict_other_engines(keep_family="diffsinger")
         with self._lock:
             existing = self._sessions.get(cache_key)
             existing_req = existing.requested_providers or existing.providers if existing is not None else ()
@@ -691,8 +787,6 @@ class DiffSingerEngine:
                 return existing.session
             if providers[0] == "CUDAExecutionProvider":
                 preload_ort_cuda_libraries()
-            if providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider"}:
-                self.vram.evict_other_engines(keep_family="diffsinger")
             used_providers = providers
             opts = self._make_session_options(providers[0])
             load_path, effective_prec = self._maybe_fp16_model_path(resolved, providers[0], requested_prec)
@@ -1698,53 +1792,59 @@ class DiffSingerEngine:
         f0_hz: list[float] = []
         midi_out: list[float] = []
         phoneme_timings: list[dict[str, Any]] = []
-        for phrase_notes in phrases:
-            if not phrase_notes:
-                continue
-            resolved_notes = build_diffsinger_note_sequence(
-                phrase_notes,
-                project,
-                track.language,
-                resources,
-                diffsinger_language=lang_hint,
-            )
-            segments, origin_ms, resolved_notes = self._build_initial_layout(resolved_notes, resources, frame_ms)
-            segments, pred_midi, _dur_ms, _pitch_ms, _hit = self._run_predictors_cached(
-                vb,
-                resources,
-                segments,
-                resolved_notes,
-                origin_ms,
-                frame_ms,
-                steps,
-                speaker_mix,
-            )
-            total_frames = sum(seg.duration_frames for seg in segments)
-            pred_midi = self._apply_note_pitch_modulation(
-                project, track, origin_ms, frame_ms, total_frames, pred_midi, notes_override=phrase_notes
-            )
-            for idx in range(HEAD_FRAMES, max(HEAD_FRAMES, total_frames - TAIL_FRAMES)):
-                t_s = (origin_ms + idx * frame_ms) / 1000.0
-                if t_s < 0.0:
+        with self._acquire_vram(cancellation=None):
+            for phrase_notes in phrases:
+                if not phrase_notes:
                     continue
-                m = float(pred_midi[idx])
-                times.append(round(t_s, 5))
-                midi_out.append(round(m, 3))
-                f0_hz.append(round(midi_to_hz(m), 3))
+                resolved_notes = build_diffsinger_note_sequence(
+                    phrase_notes,
+                    project,
+                    track.language,
+                    resources,
+                    diffsinger_language=lang_hint,
+                )
+                segments, origin_ms, resolved_notes = self._build_initial_layout(resolved_notes, resources, frame_ms)
+                segments, pred_midi, _dur_ms, _pitch_ms, _hit = self._run_predictors_cached(
+                    vb,
+                    resources,
+                    segments,
+                    resolved_notes,
+                    origin_ms,
+                    frame_ms,
+                    steps,
+                    speaker_mix,
+                )
+                total_frames = sum(seg.duration_frames for seg in segments)
+                pred_midi = self._apply_note_pitch_modulation(
+                    project, track, origin_ms, frame_ms, total_frames, pred_midi, notes_override=phrase_notes
+                )
+                for idx in range(HEAD_FRAMES, max(HEAD_FRAMES, total_frames - TAIL_FRAMES)):
+                    t_s = (origin_ms + idx * frame_ms) / 1000.0
+                    if t_s < 0.0:
+                        continue
+                    m = float(pred_midi[idx])
+                    if not math.isfinite(m):
+                        continue
+                    hz = float(midi_to_hz(m))
+                    if not math.isfinite(hz):
+                        continue
+                    times.append(round(t_s, 5))
+                    midi_out.append(round(m, 3))
+                    f0_hz.append(round(hz, 3))
 
-            note_start_ms_by_id = {rn.note_id: rn.start_ms for rn in resolved_notes if rn.note_id}
-            for seg in segments:
-                if seg.note_index >= 0 and seg.phoneme not in {"SP", "AP"}:
-                    note_start = note_start_ms_by_id.get(seg.note_id, seg.start_ms)
-                    phoneme_timings.append({
-                        "note_id": seg.note_id,
-                        "symbol": seg.phoneme,
-                        "start_ms": round(seg.start_ms, 2),
-                        "relative_start_ms": round(seg.start_ms - note_start, 2),
-                        "duration_ms": round(seg.duration_ms, 2),
-                        "duration_frames": int(seg.duration_frames),
-                        "is_vowel": bool(seg.is_vowel),
-                    })
+                note_start_ms_by_id = {rn.note_id: rn.start_ms for rn in resolved_notes if rn.note_id}
+                for seg in segments:
+                    if seg.note_index >= 0 and seg.phoneme not in {"SP", "AP"}:
+                        note_start = note_start_ms_by_id.get(seg.note_id, seg.start_ms)
+                        phoneme_timings.append({
+                            "note_id": seg.note_id,
+                            "symbol": seg.phoneme,
+                            "start_ms": round(seg.start_ms, 2),
+                            "relative_start_ms": round(seg.start_ms - note_start, 2),
+                            "duration_ms": round(seg.duration_ms, 2),
+                            "duration_frames": int(seg.duration_frames),
+                            "is_vowel": bool(seg.is_vowel),
+                        })
         return {
             "voicebank_id": vb.id,
             "voicebank_name": vb.name,
@@ -2197,9 +2297,14 @@ class DiffSingerEngine:
             ts = (origin_ms + idx * frame_ms) / 1000.0
             if ts >= 0.0:
                 m = float(pred_midi[idx])
+                if not math.isfinite(m):
+                    continue
+                hz = float(midi_to_hz(m))
+                if not math.isfinite(hz):
+                    continue
                 pred_times_out.append(ts)
                 pred_midi_out.append(m)
-                pred_f0_out.append(midi_to_hz(m))
+                pred_f0_out.append(hz)
 
         phoneme_timings = self._build_phoneme_timings(segments, resolved_notes)
         cache_entry = {
@@ -2304,66 +2409,67 @@ class DiffSingerEngine:
         pred_cache_hits = 0
         phrase_cache_hits = 0
 
-        for idx, phrase_notes in enumerate(phrases):
-            if cancellation is not None and cancellation.cancelled:
-                raise JobCancelled("cancelled during DiffSinger phrase synthesis")
-            base_p = 0.10 + 0.78 * (idx / max(1, len(phrases)))
-            span_p = 0.78 / max(1, len(phrases))
+        with self._acquire_vram(cancellation=cancellation):
+            for idx, phrase_notes in enumerate(phrases):
+                if cancellation is not None and cancellation.cancelled:
+                    raise JobCancelled("cancelled during DiffSinger phrase synthesis")
+                base_p = 0.10 + 0.78 * (idx / max(1, len(phrases)))
+                span_p = 0.78 / max(1, len(phrases))
 
-            def _phrase_progress(p: float, msg: str, *, bp: float = base_p, sp: float = span_p) -> None:
-                if progress:
-                    progress(bp + max(0.0, min(1.0, p)) * sp, msg)
+                def _phrase_progress(p: float, msg: str, *, bp: float = base_p, sp: float = span_p) -> None:
+                    if progress:
+                        progress(bp + max(0.0, min(1.0, p)) * sp, msg)
 
-            res = self._synthesize_phrase(
-                project,
-                track,
-                phrase_notes,
-                vb,
-                vocoder,
-                resources,
-                frame_ms,
-                speaker_mix,
-                req_steps,
-                req_depth,
-                lang_hint,
-                target_sample_rate,
-                cancellation,
-                _phrase_progress if len(phrases) > 1 else progress,
-                continuation_seed=continuation_seed if idx == 0 else None,
-            )
-            out_sr = int(res["out_sr"])
-            body = np.asarray(res["body"], dtype=np.float32)
-            body_start_s = float(res["body_start_s"])
-            if len(phrases) > 1 and len(body) > 8:
-                fade = min(int(round(0.012 * out_sr)), len(body) // 6)
-                if fade > 1:
-                    ramp = (0.5 - 0.5 * np.cos(np.linspace(0.0, math.pi, fade, dtype=np.float32)))
-                    body = body.copy()
-                    body[:fade] *= ramp
-                    body[-fade:] *= ramp[::-1]
+                res = self._synthesize_phrase(
+                    project,
+                    track,
+                    phrase_notes,
+                    vb,
+                    vocoder,
+                    resources,
+                    frame_ms,
+                    speaker_mix,
+                    req_steps,
+                    req_depth,
+                    lang_hint,
+                    target_sample_rate,
+                    cancellation,
+                    _phrase_progress if len(phrases) > 1 else progress,
+                    continuation_seed=continuation_seed if idx == 0 else None,
+                )
+                out_sr = int(res["out_sr"])
+                body = np.asarray(res["body"], dtype=np.float32)
+                body_start_s = float(res["body_start_s"])
+                if len(phrases) > 1 and len(body) > 8:
+                    fade = min(int(round(0.012 * out_sr)), len(body) // 6)
+                    if fade > 1:
+                        ramp = (0.5 - 0.5 * np.cos(np.linspace(0.0, math.pi, fade, dtype=np.float32)))
+                        body = body.copy()
+                        body[:fade] *= ramp
+                        body[-fade:] *= ramp[::-1]
 
-            start_sample = int(round(body_start_s * out_sr))
-            if start_sample < 0:
-                trim = min(len(body), -start_sample)
-                body = body[trim:]
-                start_sample = 0
-            if start_sample + len(body) > len(timeline):
-                timeline = np.pad(timeline, (0, start_sample + len(body) - len(timeline)))
-            timeline[start_sample:start_sample + len(body)] += body
+                start_sample = int(round(body_start_s * out_sr))
+                if start_sample < 0:
+                    trim = min(len(body), -start_sample)
+                    body = body[trim:]
+                    start_sample = 0
+                if start_sample + len(body) > len(timeline):
+                    timeline = np.pad(timeline, (0, start_sample + len(body) - len(timeline)))
+                timeline[start_sample:start_sample + len(body)] += body
 
-            pred_times_out.extend(res["pred_times_out"])
-            pred_f0_out.extend(res["pred_f0_out"])
-            pred_midi_out.extend(res["pred_midi_out"])
-            phoneme_timings.extend(res["phoneme_timings"])
-            for chan in res["neural_channels"]:
-                if chan not in neural_channels:
-                    neural_channels.append(chan)
-            for key, val in (res.get("timings_ms") or {}).items():
-                stage_totals[key] = round(stage_totals.get(key, 0.0) + float(val), 2)
-            if res.get("pred_cache_hit"):
-                pred_cache_hits += 1
-            if res.get("phrase_cache_hit"):
-                phrase_cache_hits += 1
+                pred_times_out.extend(res["pred_times_out"])
+                pred_f0_out.extend(res["pred_f0_out"])
+                pred_midi_out.extend(res["pred_midi_out"])
+                phoneme_timings.extend(res["phoneme_timings"])
+                for chan in res["neural_channels"]:
+                    if chan not in neural_channels:
+                        neural_channels.append(chan)
+                for key, val in (res.get("timings_ms") or {}).items():
+                    stage_totals[key] = round(stage_totals.get(key, 0.0) + float(val), 2)
+                if res.get("pred_cache_hit"):
+                    pred_cache_hits += 1
+                if res.get("phrase_cache_hit"):
+                    phrase_cache_hits += 1
 
         if len(timeline) and not np.isfinite(timeline).all():
             raise EngineUnavailable("DiffSinger produced non-finite audio samples")

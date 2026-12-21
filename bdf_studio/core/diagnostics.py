@@ -336,8 +336,13 @@ def write_acoustic_metrics(output_path: Path, metrics: dict) -> Path:
     """Persist quantitative acoustic validation metrics as compact JSON."""
     import json
 
+    from bdf_studio.core.platform_utils import atomic_write_text
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(metrics, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    atomic_write_text(
+        output_path,
+        json.dumps(metrics, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
+    )
     return output_path
 
 

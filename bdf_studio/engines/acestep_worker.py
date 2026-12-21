@@ -663,6 +663,9 @@ class AceStepWorkerManager:
         with self._state_lock:
             self._cancel_idle_timer_locked()
             if self._proc is None or self._proc.poll() is not None:
+                if self._proc is not None:
+                    self._close_process_pipes(self._proc)
+                    self._proc = None
                 return self._spawn_locked()
             return self._proc
 

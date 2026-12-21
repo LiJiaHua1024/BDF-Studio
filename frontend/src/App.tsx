@@ -5157,9 +5157,14 @@ export default function App() {
         }
       }
     }).catch((err: any) => {
-      if (playback.current.generation !== seekGeneration) return
+      const ownTeardown = playback.current.lastFailedTeardownGen === playback.current.generation
+        && playback.current.generation === seekGeneration + 1
+        && !playback.current.ctx
+        && !playback.current.starting
+      if (playback.current.generation !== seekGeneration && !ownTeardown) return
+      if (ownTeardown) playback.current.lastFailedTeardownGen = null
       if (playback.current.pendingSeekTicks === target) playback.current.pendingSeekTicks = null
-      stopPlaybackAudio()
+      if (!ownTeardown) stopPlaybackAudio()
       setPlaying(false)
       cancelAnimationFrame(playback.current.raf)
       setError(err?.message || String(err))
@@ -5231,8 +5236,13 @@ export default function App() {
             cancelAnimationFrame(playback.current.raf)
           }
         } catch (err: any) {
-          if (playback.current.generation === rebuildGen && !playback.current.starting) {
-            stopPlaybackAudio()
+          const ownTeardown = playback.current.lastFailedTeardownGen === playback.current.generation
+            && playback.current.generation === rebuildGen + 1
+            && !playback.current.ctx
+            && !playback.current.starting
+          if ((playback.current.generation === rebuildGen && !playback.current.starting) || ownTeardown) {
+            if (ownTeardown) playback.current.lastFailedTeardownGen = null
+            else stopPlaybackAudio()
             setPlaying(false)
             cancelAnimationFrame(playback.current.raf)
             setError(err?.message || String(err))
@@ -5457,8 +5467,13 @@ export default function App() {
                 }
               })
               .catch((err: any) => {
-                if (playback.current.generation === resumeGen && !playback.current.starting) {
-                  stopPlaybackAudio()
+                const ownTeardown = playback.current.lastFailedTeardownGen === playback.current.generation
+                  && playback.current.generation === resumeGen + 1
+                  && !playback.current.ctx
+                  && !playback.current.starting
+                if ((playback.current.generation === resumeGen && !playback.current.starting) || ownTeardown) {
+                  if (ownTeardown) playback.current.lastFailedTeardownGen = null
+                  else stopPlaybackAudio()
                   setPlaying(false)
                   cancelAnimationFrame(playback.current.raf)
                   setError(err?.message || String(err))
@@ -5552,9 +5567,14 @@ export default function App() {
                 }
               })
               .catch((err: any) => {
-                if (playback.current.generation !== restartGeneration) return
+                const ownTeardown = playback.current.lastFailedTeardownGen === playback.current.generation
+                  && playback.current.generation === restartGeneration + 1
+                  && !playback.current.ctx
+                  && !playback.current.starting
+                if (playback.current.generation !== restartGeneration && !ownTeardown) return
+                if (ownTeardown) playback.current.lastFailedTeardownGen = null
                 if (playback.current.pendingSeekTicks === restartTicks) playback.current.pendingSeekTicks = null
-                stopPlaybackAudio()
+                if (!ownTeardown) stopPlaybackAudio()
                 setPlaying(false)
                 cancelAnimationFrame(playback.current.raf)
                 setError(err?.message || String(err))

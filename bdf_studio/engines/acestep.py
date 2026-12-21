@@ -5,7 +5,6 @@ import json
 import logging
 import math
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +17,7 @@ import soundfile as sf
 
 from bdf_studio.core.audio import read_audio, resample_audio
 from bdf_studio.core.platform_utils import (
+    atomic_copy_file,
     atomic_replace,
     env_get,
     strip_windows_verbatim_prefix,
@@ -683,7 +683,7 @@ class ACEStepEngine:
                         if not src_wav.exists():
                             raise EngineUnavailable("ACE-Step warm worker completed without writing an audio file")
                         _validate_acestep_wav(src_wav, check_silence=True)
-                        shutil.copy2(src_wav, output_path)
+                        atomic_copy_file(src_wav, output_path)
                         if fit_output_duration:
                             fit_audio_duration(
                                 output_path,
@@ -738,7 +738,7 @@ class ACEStepEngine:
             if not candidates:
                 raise EngineUnavailable("ACE-Step completed without a wav output; CLI output tail:\n" + (proc.stdout or "")[-6000:])
             _validate_acestep_wav(candidates[0], check_silence=(run_cancellable is _DEFAULT_RUN_CANCELLABLE))
-            shutil.copyfile(candidates[0], output_path)
+            atomic_copy_file(candidates[0], output_path)
             if fit_output_duration:
                 fit_audio_duration(output_path, fit_duration if fit_duration is not None else _target_duration_seconds(merged))
         return output_path

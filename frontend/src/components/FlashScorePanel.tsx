@@ -101,6 +101,7 @@ export default function FlashScorePanel(props: Props) {
   const pausedRef = useRef(false)
   const pollInFlightRef = useRef(false)
   const pollSeqRef = useRef(0)
+  const controlSeqRef = useRef(0)
   const activePollTokenRef = useRef(0)
   const abcDownloadSeqRef = useRef(0)
   const statusSeqRef = useRef(0)
@@ -374,6 +375,7 @@ export default function FlashScorePanel(props: Props) {
       const pollToken = ++pollSeqRef.current
       activePollTokenRef.current = pollToken
       pollInFlightRef.current = true
+      const pollControlSeq = controlSeqRef.current
       try {
         const page = await api.flashSessionEvents(sessionId, seenSeqRef.current)
         if (isStale()) return
@@ -404,7 +406,9 @@ export default function FlashScorePanel(props: Props) {
             schedulePcmBuffer(pcm)
           }
         }
-        setSessionStatus(nextStatus)
+        if (!isStale() && controlSeqRef.current === pollControlSeq && !(pausedRef.current && nextStatus === 'running')) {
+          setSessionStatus(nextStatus)
+        }
       } catch (error) {
         if (!isStale()) setSessionError(responseErrorMessage(error))
       } finally {
@@ -537,6 +541,7 @@ export default function FlashScorePanel(props: Props) {
 
   const handleControl = async (action: 'pause' | 'resume' | 'stop') => {
     if (!sessionId) return
+    controlSeqRef.current += 1
     const targetProjectId = props.project.id
     const wasPaused = pausedRef.current
     const epoch = action === 'stop' ? ++sessionEpochRef.current : sessionEpochRef.current

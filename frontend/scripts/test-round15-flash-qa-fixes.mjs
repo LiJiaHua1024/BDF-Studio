@@ -38,7 +38,7 @@ test('GeneralMidiEditor guards controller double-click by tool and clears suppre
   const src = readFileSync(join(frontendDir, 'src/components/GeneralMidiEditor.tsx'), 'utf-8')
   assert.match(src, /function onPointerDown\(event: React\.PointerEvent\) \{\s*if \(!clip\) return\s*suppressSelectDoubleClickRef\.current = false/)
   assert.match(src, /if \(pos && currentDrag\.mode === 'create'\) \{\s*const moved = Math\.hypot\(pos\.x - currentDrag\.startX, pos\.y - currentDrag\.startY\) > 3\s*if \(moved\) suppressSelectDoubleClickRef\.current = false\s*\}/)
-  assert.match(src, /function onPointerCancel\(event: React\.PointerEvent\) \{\s*rightPressRef\.current = null\s*suppressSelectDoubleClickRef\.current = false/)
+  assert.match(src, /function onPointerCancel\(event: React\.PointerEvent\) \{\s*rightPressRef\.current = null(?:\s*emptyGridClickRef\.current = null)?\s*suppressSelectDoubleClickRef\.current = false/)
   assert.match(src, /const lane = controlLanes\[controlLaneIndex\]\s*if \(!lane \|\| lane\.key === 'velocity' \|\| tool !== 'select'\) return/)
 })
 

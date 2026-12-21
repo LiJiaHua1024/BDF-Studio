@@ -438,40 +438,42 @@ class VoiceLibrary:
         voice_id = new_id("voice")
         safe_stem = sanitize_filename_component(Path(original).stem, fallback="reference")
         destination = self.root / f"{voice_id}_{safe_stem}{suffix}"
-        with destination.open("wb") as handle:
-            while True:
-                chunk = stream.read(1024 * 256)
-                if not chunk:
-                    break
-                handle.write(chunk)
         try:
-            info = sf.info(str(destination))
-            duration = info.frames / float(info.samplerate)
-            sample_rate = int(info.samplerate)
-            channels = int(info.channels)
-        except Exception as exc:
+            with destination.open("wb") as handle:
+                while True:
+                    chunk = stream.read(1024 * 256)
+                    if not chunk:
+                        break
+                    handle.write(chunk)
+            try:
+                info = sf.info(str(destination))
+                duration = info.frames / float(info.samplerate)
+                sample_rate = int(info.samplerate)
+                channels = int(info.channels)
+            except Exception as exc:
+                raise ValueError("reference voice is not readable audio") from exc
+            if duration <= 0.05:
+                raise ValueError("reference voice is too short")
+            quality = analyze_voice_quality(destination, duration, sample_rate)
+            voice = VoiceProfile(
+                id=voice_id,
+                name=Path(original).stem or "Reference voice",
+                path=str(destination),
+                created_at=time.time(),
+                duration_seconds=round(duration, 3),
+                sample_rate=sample_rate,
+                channels=channels,
+                size_bytes=destination.stat().st_size,
+                **quality,
+            )
+            with _lock_for_root(self._lock_root):
+                voices = self._load()
+                voices.append(voice)
+                self._save(voices)
+            return voice
+        except BaseException:
             destination.unlink(missing_ok=True)
-            raise ValueError("reference voice is not readable audio") from exc
-        if duration <= 0.05:
-            destination.unlink(missing_ok=True)
-            raise ValueError("reference voice is too short")
-        quality = analyze_voice_quality(destination, duration, sample_rate)
-        voice = VoiceProfile(
-            id=voice_id,
-            name=Path(original).stem or "Reference voice",
-            path=str(destination),
-            created_at=time.time(),
-            duration_seconds=round(duration, 3),
-            sample_rate=sample_rate,
-            channels=channels,
-            size_bytes=destination.stat().st_size,
-            **quality,
-        )
-        with _lock_for_root(self._lock_root):
-            voices = self._load()
-            voices.append(voice)
-            self._save(voices)
-        return voice
+            raise
 
 
     def create_trimmed_copy(self, voice_id: str, start_seconds: float, end_seconds: float) -> VoiceProfile:
@@ -503,32 +505,36 @@ class VoiceLibrary:
         new_voice_id = new_id("voice")
         safe_stem = sanitize_filename_component(source_voice.name, fallback="reference")
         destination = self.root / f"{new_voice_id}_{safe_stem}_trim.wav"
-        sf.write(str(destination), trimmed, sample_rate, format="WAV", subtype="PCM_16")
-        duration = len(trimmed) / float(sample_rate)
-        channels = int(trimmed.shape[1]) if trimmed.ndim == 2 else 1
-        quality = analyze_voice_quality(destination, duration, sample_rate)
-        voice = VoiceProfile(
-            id=new_voice_id,
-            name=f"{source_voice.name} trimmed",
-            path=str(destination),
-            created_at=time.time(),
-            duration_seconds=round(duration, 3),
-            sample_rate=int(sample_rate),
-            channels=channels,
-            size_bytes=destination.stat().st_size,
-            source_voice_id=source_voice.id,
-            trim_start_seconds=round(float(start_seconds), 3),
-            trim_end_seconds=round(float(end_seconds), 3),
-            native_language=source_voice.native_language,
-            tags=list(source_voice.tags),
-            license_label=source_voice.license_label,
-            **quality,
-        )
-        with _lock_for_root(self._lock_root):
-            voices = self._load()
-            voices.append(voice)
-            self._save(voices)
-        return voice
+        try:
+            sf.write(str(destination), trimmed, sample_rate, format="WAV", subtype="PCM_16")
+            duration = len(trimmed) / float(sample_rate)
+            channels = int(trimmed.shape[1]) if trimmed.ndim == 2 else 1
+            quality = analyze_voice_quality(destination, duration, sample_rate)
+            voice = VoiceProfile(
+                id=new_voice_id,
+                name=f"{source_voice.name} trimmed",
+                path=str(destination),
+                created_at=time.time(),
+                duration_seconds=round(duration, 3),
+                sample_rate=int(sample_rate),
+                channels=channels,
+                size_bytes=destination.stat().st_size,
+                source_voice_id=source_voice.id,
+                trim_start_seconds=round(float(start_seconds), 3),
+                trim_end_seconds=round(float(end_seconds), 3),
+                native_language=source_voice.native_language,
+                tags=list(source_voice.tags),
+                license_label=source_voice.license_label,
+                **quality,
+            )
+            with _lock_for_root(self._lock_root):
+                voices = self._load()
+                voices.append(voice)
+                self._save(voices)
+            return voice
+        except BaseException:
+            destination.unlink(missing_ok=True)
+            raise
 
     def rename(self, voice_id: str, name: str) -> VoiceProfile:
         if any(voice.id == voice_id for voice in premade_voice_profiles()):

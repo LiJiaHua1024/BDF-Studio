@@ -34,6 +34,7 @@ from bdf_studio.core.phonemes import (
 )
 from bdf_studio.core.pitch import CompiledPitchEnvelope, midi_to_hz, note_expression_cents_array
 from bdf_studio.core.platform_utils import (
+    atomic_copy_file,
     atomic_replace,
     env_get,
     strip_windows_verbatim_prefix,
@@ -1252,7 +1253,7 @@ class SoulXSingerEngine:
                 raise EngineUnavailable(f"SoulX-Singer-SVC completed without output: {generated}")
             if not used_warm and not _generated_wav_is_usable(generated):
                 raise EngineUnavailable(f"SoulX-Singer-SVC produced unreadable, non-finite, or silent output: {generated}")
-            shutil.copyfile(generated, output_path)
+            atomic_copy_file(generated, output_path)
             if used_warm:
                 self._worker.finish_activity()
         return output_path

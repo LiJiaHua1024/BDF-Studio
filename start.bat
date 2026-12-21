@@ -1,5 +1,5 @@
 @echo off
-setlocal enabledelayedexpansion
+setlocal
 chcp 65001 >nul
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
@@ -28,8 +28,7 @@ if not exist ".venv\Scripts\python.exe" (
 
 ".venv\Scripts\python.exe" -c "import fastapi, uvicorn, bdf_studio.server.app" >nul 2>&1
 if errorlevel 1 (
-  set "INSTALL_DEV=%BDF_STUDIO_INSTALL_DEV%"
-  if "!INSTALL_DEV!"=="1" (
+  if "%BDF_STUDIO_INSTALL_DEV%"=="1" (
     ".venv\Scripts\python.exe" -m pip install -e ".[dev]"
   ) else (
     ".venv\Scripts\python.exe" -m pip install -e .
@@ -75,12 +74,16 @@ if errorlevel 1 (
   if errorlevel 1 goto :fail
 )
 
-set "BDF_STUDIO_HEADLESS_WEB=0"
-set "BDF_STUDIO_OPEN_BROWSER=1"
-if "%BDF_STUDIO_WEB%"=="1" set "BDF_STUDIO_HEADLESS_WEB=1"
+set "BDF_STUDIO_WEB_FLAG=0"
+set "BDF_STUDIO_OPEN_BROWSER_FLAG=0"
+if "%BDF_STUDIO_WEB%"=="1" set "BDF_STUDIO_WEB_FLAG=1"
 for %%A in (%*) do (
-  if /I "%%~A"=="--web" set "BDF_STUDIO_HEADLESS_WEB=1"
-  if /I "%%~A"=="--open-browser" set "BDF_STUDIO_OPEN_BROWSER=1"
+  if /I "%%~A"=="--web" set "BDF_STUDIO_WEB_FLAG=1"
+  if /I "%%~A"=="--open-browser" set "BDF_STUDIO_OPEN_BROWSER_FLAG=1"
+)
+set "BDF_STUDIO_HEADLESS_WEB=0"
+if "%BDF_STUDIO_WEB_FLAG%"=="1" (
+  if "%BDF_STUDIO_OPEN_BROWSER_FLAG%"=="0" set "BDF_STUDIO_HEADLESS_WEB=1"
 )
 
 if "%BDF_STUDIO_HEADLESS_WEB%"=="1" (
@@ -90,7 +93,11 @@ if "%BDF_STUDIO_HEADLESS_WEB%"=="1" (
 )
 
 echo [BDF Studio] Starting local server in browser mode ^(for the native Tauri v2 desktop app, use BDFStudio-Setup-x64.exe^)...
-".venv\Scripts\python.exe" -m bdf_studio.server.app --open-browser %*
+if "%BDF_STUDIO_OPEN_BROWSER_FLAG%"=="1" (
+  ".venv\Scripts\python.exe" -m bdf_studio.server.app %*
+) else (
+  ".venv\Scripts\python.exe" -m bdf_studio.server.app --open-browser %*
+)
 if errorlevel 1 goto :fail
 exit /b 0
 

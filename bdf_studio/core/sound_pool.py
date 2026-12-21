@@ -93,27 +93,32 @@ def record_pool_entry(data_root: Path, project_id: str, output_path: Path, metad
     root.mkdir(parents=True, exist_ok=True)
     entry_id = new_id("soundpool")
     file_name = f"{entry_id}.wav"
-    shutil.copyfile(source, root / file_name)
-    entry = {
-        "id": entry_id,
-        "name": str(metadata.get("name") or "").strip() or str(metadata.get("prompt") or "Generated sound")[:80],
-        "prompt": str(metadata.get("prompt") or ""),
-        "duration_seconds": round(float(info.frames) / float(info.samplerate), 6),
-        "loop_ready": bool(metadata.get("loop_ready")),
-        "loop_crossfade_ms": float(metadata.get("loop_crossfade_ms") or 0.0),
-        "loop_beats": int(metadata.get("loop_beats") or 0),
-        "pitch": float(metadata.get("pitch") or 0.0),
-        "loudness": float(metadata.get("loudness") or 1.0),
-        "reference_used": bool(metadata.get("reference_used")),
-        "file": file_name,
-        "source_job_id": str(metadata.get("source_job_id") or ""),
-        "created_at": float(time.time()),
-    }
-    with _pool_lock(root):
-        entries = load_pool_index(root)
-        entries.append(entry)
-        save_pool_index(root, entries)
-    return entry
+    dest = root / file_name
+    try:
+        shutil.copyfile(source, dest)
+        entry = {
+            "id": entry_id,
+            "name": str(metadata.get("name") or "").strip() or str(metadata.get("prompt") or "Generated sound")[:80],
+            "prompt": str(metadata.get("prompt") or ""),
+            "duration_seconds": round(float(info.frames) / float(info.samplerate), 6),
+            "loop_ready": bool(metadata.get("loop_ready")),
+            "loop_crossfade_ms": float(metadata.get("loop_crossfade_ms") or 0.0),
+            "loop_beats": int(metadata.get("loop_beats") or 0),
+            "pitch": float(metadata.get("pitch") or 0.0),
+            "loudness": float(metadata.get("loudness") or 1.0),
+            "reference_used": bool(metadata.get("reference_used")),
+            "file": file_name,
+            "source_job_id": str(metadata.get("source_job_id") or ""),
+            "created_at": float(time.time()),
+        }
+        with _pool_lock(root):
+            entries = load_pool_index(root)
+            entries.append(entry)
+            save_pool_index(root, entries)
+        return entry
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
 
 
 def find_pool_entry(root: Path, entry_id: str) -> dict[str, Any]:

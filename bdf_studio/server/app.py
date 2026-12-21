@@ -581,7 +581,7 @@ async def _stream_upload_to_path(
                     )
                     raise HTTPException(413, f"uploaded file exceeds the {limit_label} limit")
                 handle.write(chunk)
-    except Exception:
+    except BaseException:
         destination.unlink(missing_ok=True)
         raise
     return total
@@ -612,7 +612,7 @@ async def _stream_upload_to_tempfile(
         tmp_path = Path(tmp.name)
     try:
         await _stream_upload_to_path(upload, tmp_path, max_bytes)
-    except Exception:
+    except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
     return tmp_path
@@ -6578,6 +6578,10 @@ async def import_audio_files_endpoint(
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
         raise HTTPException(422, str(exc)) from exc
+    except BaseException:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise
     finally:
         for temp_path, _ in temporary:
             temp_path.unlink(missing_ok=True)

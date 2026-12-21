@@ -44,24 +44,48 @@ class CancellationToken:
             self._processes.discard(process)
 
 
-def _resolve_posix_pgid(process: subprocess.Popen) -> int | None:
-    if is_windows():
+def _valid_pid(raw_pid: Any) -> int | None:
+    """Return a real positive non-init PID, rejecting MagicMock/bool/<=1."""
+    if type(raw_pid) is not int or raw_pid <= 1:
+        return None
+    return raw_pid
+
+
+def _valid_kill_pgid(pgid: Any) -> int | None:
+    """Return a safe POSIX process-group ID, strictly forbidding <=1, own pgid, and parent pgid."""
+    if is_windows() or type(pgid) is not int or pgid <= 1:
         return None
     own_pgid = os.getpgrp()
-    try:
-        pgid = os.getpgid(process.pid)
-    except (ProcessLookupError, PermissionError, OSError):
-        pgid = process.pid
-    if not pgid or pgid == own_pgid:
+    if pgid == own_pgid:
         return None
+    try:
+        parent_pid = os.getppid()
+        if parent_pid > 1 and pgid == os.getpgid(parent_pid):
+            return None
+    except OSError:
+        pass
     return pgid
 
 
+def _resolve_posix_pgid(process: subprocess.Popen) -> int | None:
+    if is_windows():
+        return None
+    pid = _valid_pid(getattr(process, "pid", None))
+    if pid is None:
+        return None
+    try:
+        pgid = os.getpgid(pid)
+    except (ProcessLookupError, PermissionError, OSError):
+        pgid = pid
+    return _valid_kill_pgid(pgid)
+
+
 def _pgid_alive(pgid: int | None) -> bool:
-    if pgid is None:
+    safe_pgid = _valid_kill_pgid(pgid)
+    if safe_pgid is None:
         return False
     try:
-        os.killpg(pgid, 0)
+        os.killpg(safe_pgid, 0)
         return True
     except ProcessLookupError:
         return False
@@ -72,12 +96,21 @@ def _pgid_alive(pgid: int | None) -> bool:
 
 
 def _killpg_quiet(pgid: int | None, sig: int) -> None:
-    if pgid is None:
+    safe_pgid = _valid_kill_pgid(pgid)
+    if safe_pgid is None:
         return
     try:
-        os.killpg(pgid, sig)
+        os.killpg(safe_pgid, sig)
     except (ProcessLookupError, PermissionError, OSError):
         pass
+
+
+def _killpg_checked(pgid: int | None, sig: int) -> bool:
+    safe_pgid = _valid_kill_pgid(pgid)
+    if safe_pgid is None:
+        return False
+    os.killpg(safe_pgid, sig)
+    return True
 
 
 def _close_process_pipes(process: subprocess.Popen) -> None:
@@ -101,38 +134,41 @@ def _wait_quiet(process: subprocess.Popen, timeout: float) -> None:
 
 
 def terminate_process_tree(process: subprocess.Popen) -> None:
+    win_pid = _valid_pid(getattr(process, "pid", None)) if is_windows() else None
     pgid = _resolve_posix_pgid(process)
     if process.poll() is not None:
         if is_windows():
-            try:
-                subprocess.run(
-                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=5,
-                    check=False,
-                    **subprocess_no_window_kwargs(),
-                )
-            except (OSError, subprocess.SubprocessError):
-                pass
+            if win_pid is not None:
+                try:
+                    subprocess.run(
+                        ["taskkill", "/PID", str(win_pid), "/T", "/F"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=5,
+                        check=False,
+                        **subprocess_no_window_kwargs(),
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    pass
         elif _pgid_alive(pgid):
             _killpg_quiet(pgid, signal.SIGKILL)
         return
 
     if is_windows():
         taskkill_ran = False
-        try:
-            subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-                check=False,
-                **subprocess_no_window_kwargs(),
-            )
-            taskkill_ran = True
-        except (OSError, subprocess.SubprocessError):
-            pass
+        if win_pid is not None:
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(win_pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                    **subprocess_no_window_kwargs(),
+                )
+                taskkill_ran = True
+            except (OSError, subprocess.SubprocessError):
+                pass
         if taskkill_ran:
             _wait_quiet(process, 1.0)
             if process.poll() is not None:
@@ -140,9 +176,7 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
     try:
         if is_windows():
             process.terminate()
-        elif pgid is not None:
-            os.killpg(pgid, signal.SIGTERM)
-        else:
+        elif not _killpg_checked(pgid, signal.SIGTERM):
             process.terminate()
     except (ProcessLookupError, PermissionError, OSError):
         try:
@@ -161,9 +195,7 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
         try:
             if is_windows():
                 process.kill()
-            elif pgid is not None:
-                os.killpg(pgid, signal.SIGKILL)
-            else:
+            elif not _killpg_checked(pgid, signal.SIGKILL):
                 process.kill()
         except (ProcessLookupError, PermissionError, OSError):
             try:
@@ -216,6 +248,7 @@ def run_cancellable(command, token: CancellationToken | None = None, **kwargs) -
     try:
         deadline: float | None = (time.monotonic() + timeout_val) if timeout_val is not None else None
         exited_at: float | None = None
+        forced_pipe_close = False
         while not done_event.is_set():
             if token and token.cancelled:
                 terminate_process_tree(process)
@@ -237,6 +270,7 @@ def run_cancellable(command, token: CancellationToken | None = None, **kwargs) -
                 if exited_at is None:
                     exited_at = now
                 elif now - exited_at >= 0.5:
+                    forced_pipe_close = True
                     terminate_process_tree(process)
                     _close_process_pipes(process)
                     done_event.wait(timeout=0.2)
@@ -248,7 +282,7 @@ def run_cancellable(command, token: CancellationToken | None = None, **kwargs) -
 
         if token and token.cancelled:
             raise JobCancelled("render job cancelled")
-        if comm_state["exc"] is not None and process.returncode is None:
+        if comm_state["exc"] is not None and not forced_pipe_close:
             raise comm_state["exc"]
         return subprocess.CompletedProcess(
             command,

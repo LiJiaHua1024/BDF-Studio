@@ -796,9 +796,9 @@ def test_infra_desktop_13_to_17_bootstrap_bat_desktop_and_discovery(tmp_path: Pa
     assert seen_path[0].name != "requirements.no-flash-attn.txt"
     assert not seen_path[0].exists()
 
-    # INFRA-DESKTOP-14: start.bat uses delayed expansion !INSTALL_DEV! inside if block
+    # INFRA-DESKTOP-14: start.bat reads %BDF_STUDIO_INSTALL_DEV% cleanly without enabledelayedexpansion
     bat_text = (ROOT / "start.bat").read_text(encoding="utf-8")
-    assert 'if "!INSTALL_DEV!"=="1"' in bat_text
+    assert 'if "%BDF_STUDIO_INSTALL_DEV%"=="1"' in bat_text
 
     # INFRA-DESKTOP-12: SoulX ASR fallback patch supports BDF_STUDIO_WHISPER_* with BDF_STUDIO_WHISPER_* fallback
     patch_text = (ROOT / "scripts" / "patches" / "soulx_english_asr_fallback.patch").read_text(encoding="utf-8")

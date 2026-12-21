@@ -262,6 +262,21 @@ def atomic_write_bytes(
         temporary.unlink(missing_ok=True)
 
 
+def atomic_copy_file(src: Path | str, dst: Path | str) -> Path:
+    """Copy a file to a destination atomically via a sibling temporary file."""
+    source = Path(src)
+    target = Path(dst)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.stem}.{uuid.uuid4().hex}.tmp{target.suffix or '.bin'}")
+    try:
+        shutil.copyfile(source, temporary)
+        atomic_replace(temporary, target)
+        return target
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def _trim_to_utf8_bytes(text: str, max_bytes: int) -> str:
     if max_bytes <= 0:
         return ""
