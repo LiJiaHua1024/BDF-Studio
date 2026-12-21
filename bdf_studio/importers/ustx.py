@@ -405,11 +405,13 @@ def import_ustx(
                 for raw_note in _array(part.get("notes"), "voice part notes")
             )
             has_kana = any("\u3040" <= ch <= "\u30ff" for ch in all_lyrics)
-            has_han = any("\u3400" <= ch <= "\u9fff" for ch in all_lyrics)
+            has_han = any("\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff" for ch in all_lyrics)
             has_latin = any("a" <= ch.lower() <= "z" for ch in all_lyrics)
             if has_kana:
                 track.language = "ja"
-            elif has_latin and not has_han:
+            elif has_han and has_latin:
+                track.language = "mixed"
+            elif has_latin:
                 track.language = "en"
         for part in ordered_voice_parts:
             position = _integer(part.get("position", 0), "voice part position")

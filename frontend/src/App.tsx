@@ -4493,7 +4493,7 @@ export default function App() {
     })))
     if (isStale()) return false
     const chordState = targetProject.chord_track
-    const chordBuffer = chordState && !chordState.mute && chordState.clips?.length
+    const chordBuffer = chordState && !chordState.mute && !anySolo && chordState.clips?.length
       ? await renderChordPlaybackBuffer(ctx, targetProject)
       : null
     if (isStale()) return false
