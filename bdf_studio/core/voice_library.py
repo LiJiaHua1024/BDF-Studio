@@ -132,19 +132,37 @@ def validate_unison_preset_fields(name: str, tags: list[str] | None, language: s
 
 PREMADE_VOICE_ROOT = Path(__file__).resolve().parents[1] / "resources" / "premade_voices"
 PREMADE_VOICE_SOURCE = "premade-open-demo"
-PREMADE_VOICE_LICENSE = "SoulX-Singer example prompt · Apache-2.0 · bundled open-source demo reference"
+PREMADE_VOICE_LICENSE = "VocalSet (Wilkins et al., ISMIR 2018) · CC BY 4.0 · lossless studio dry vocal WAV"
+DEFAULT_PREMADE_VOICE_ID = "premade-studio-female-en"
+LEGACY_PREMADE_VOICE_ALIASES: dict[str, str] = {
+    "premade-soulx-demo-zh": DEFAULT_PREMADE_VOICE_ID,
+    "premade-soulx-demo-en": DEFAULT_PREMADE_VOICE_ID,
+}
 
 
 @lru_cache(maxsize=1)
 def premade_voice_profiles() -> list[VoiceProfile]:
-    """Return immutable bundled open demo references with truthful provenance.
+    """Return immutable bundled lossless studio dry vocal references.
 
-    These are unmodified Apache-2.0 SoulX-Singer prompt examples bundled so a
-    fresh BDF Studio install can synthesize audio out of the box.
+    Derived from VocalSet (CC BY 4.0, public-domain "Row, Row, Row Your Boat"),
+    conditioned to -18 dBFS active RMS as 44.1 kHz 16-bit mono PCM WAV so a fresh
+    BDF Studio install can synthesize cross-lingually out of the box.
     """
     definitions = [
-        ("premade-soulx-demo-zh", "Open Demo Voice · Mandarin", "soulx_demo_zh_prompt.mp3", "zh", ["open-demo", "mandarin", "zero-shot"]),
-        ("premade-soulx-demo-en", "Open Demo Voice · English", "soulx_demo_en_prompt.mp3", "en", ["open-demo", "english", "zero-shot"]),
+        (
+            "premade-studio-female-en",
+            "Studio Vocal · Female (Clear)",
+            "studio_vocal_female_en.wav",
+            "en",
+            ["studio", "female", "lossless", "dry-vocal", "zero-shot"],
+        ),
+        (
+            "premade-studio-male-en",
+            "Studio Vocal · Male (Warm)",
+            "studio_vocal_male_en.wav",
+            "en",
+            ["studio", "male", "lossless", "dry-vocal", "zero-shot"],
+        ),
     ]
     profiles: list[VoiceProfile] = []
     for voice_id, name, filename, language, tags in definitions:

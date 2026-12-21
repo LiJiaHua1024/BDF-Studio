@@ -131,7 +131,12 @@ from bdf_studio.core.vocal_rendering import (
     position_vocal_clip_audio,
     vocal_clip_render_preroll_seconds,
 )
-from bdf_studio.core.voice_library import VoiceProfile, premade_voice_profiles
+from bdf_studio.core.voice_library import (
+    DEFAULT_PREMADE_VOICE_ID,
+    LEGACY_PREMADE_VOICE_ALIASES,
+    VoiceProfile,
+    premade_voice_profiles,
+)
 from bdf_studio.engines.acemusic_flash import (
     AceMusicFlashClient,
     fit_wav_to_duration,
@@ -2805,9 +2810,8 @@ class RenderService:
         profiles = premade_voice_profiles()
         if not profiles:
             return None
-        preferred_id = "premade-soulx-demo-en" if (track.language or "").lower() == "en" else "premade-soulx-demo-zh"
         for profile in profiles:
-            if profile.id == preferred_id:
+            if profile.id == DEFAULT_PREMADE_VOICE_ID:
                 return profile
         return profiles[0]
 
@@ -2822,6 +2826,14 @@ class RenderService:
                 resolved = track.model_copy(deep=True)
                 resolved.reference_voice_path = matched.path
                 return resolved
+            alias_id = LEGACY_PREMADE_VOICE_ALIASES.get(track.voice_id)
+            if alias_id is not None:
+                aliased = next((profile for profile in profiles if profile.id == alias_id), None)
+                if aliased is not None:
+                    resolved = track.model_copy(deep=True)
+                    resolved.voice_id = aliased.id
+                    resolved.reference_voice_path = aliased.path
+                    return resolved
         if (not track.reference_voice_path or not Path(track.reference_voice_path).exists()) and (
             not track.voice_id or track.voice_id == "zero-shot-reference"
         ):

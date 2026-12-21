@@ -656,7 +656,7 @@ function TrackList(props: Props) {
           </span>
         </div>
         <span>{voice.duration_seconds.toFixed(1)}s · {t('{count}ch', { count: voice.channels })}{voice.native_language ? ` · ${voice.native_language}` : ''}{voice.quality_warnings.length ? ` · ${voice.quality_warnings.length === 1 ? t('{count} warning', { count: 1 }) : t('{count} warnings', { count: voice.quality_warnings.length })}` : ''}</span>
-        {voice.license_label && <em>{t('Apache-2.0 demo · info for full provenance')}</em>}
+        {voice.license_label && <em>{t('CC BY 4.0 studio WAV · info for full provenance')}</em>}
         {infoOpen && (
           <div className="voice-library-info">
             <div>{voice.origin === 'premade-open-demo' ? t('Built-in open demo') : t('Custom zero-shot')} · {(voice.sample_rate / 1000).toFixed(1)}kHz · {(voice.size_bytes / 1024).toFixed(0)}KB</div>
@@ -1020,7 +1020,7 @@ function TrackList(props: Props) {
             <div className="voice-library-empty">{normalizedVoiceQuery || voiceLanguageFilter !== 'all' || voiceQualityFilter !== 'all' ? t('No voices match the truthful local metadata filters.') : voiceLibraryTab === 'likes' ? t('No liked voices yet. Use the heart on a real voice card.') : voiceLibraryTab === 'recent' ? t('No recent voice use yet. Assign or place a voice in a project.') : voiceLibraryTab === 'premade' ? t('Bundled open demo references are missing; reinstall BDF Studio resources.') : voiceLibraryTab === 'custom' ? t('No custom reference voices yet. Upload or trim one in the vocal inspector, then drag it onto the canvas.') : t('No voices available.')}</div>
           )}
           {visibleLibraryVoices.map(renderVoiceLibraryCard)}
-          <div className="voice-library-note">{t('Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas or a vocal track header to assign. Likes and Recent track local usage after assignment; bundled presets use Apache-2.0 SoulX demo references.')}</div>
+          <div className="voice-library-note">{t('Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas or a vocal track header to assign. Likes and Recent track local usage after assignment; bundled presets use CC BY 4.0 VocalSet lossless dry vocal WAVs.')}</div>
         </div>
       )}
       {menu && menuTrack && (

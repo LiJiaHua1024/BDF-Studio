@@ -208,7 +208,7 @@ async def test_render_vocal_auto_resolves_bundled_demo_voice_without_breaking_fi
     job = service.create_job(project.id, "svs_score", track.id)
     done = await service.run_vocal_render(job.id)
     assert done.status == RenderJobStatus.COMPLETED, done.error
-    assert engine.seen_voice_ids == ["premade-soulx-demo-zh"]
+    assert engine.seen_voice_ids == ["premade-studio-female-en"]
     assert engine.seen_paths and Path(engine.seen_paths[0]).exists()
 
     reloaded = store.get(project.id)
@@ -252,6 +252,10 @@ def test_onboarding_guide_preview_and_click_outside_e2e(tmp_path: Path):
             page.on("pageerror", lambda err: errors.append(str(err)))
 
             page.goto(base, wait_until="networkidle")
+            welcome_close = page.locator(".first-run-welcome-close")
+            if welcome_close.count():
+                welcome_close.click()
+                page.wait_for_selector(".first-run-welcome", state="detached", timeout=4000)
             page.wait_for_selector(".v2-empty-roll-hint", timeout=10000)
 
             # Empty voice setup nudge appears when SoulX-Singer is not installed in fresh temp data/repo.

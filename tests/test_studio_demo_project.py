@@ -70,7 +70,7 @@ def test_update_track_validates_vocal_control_mode():
         editing.update_track(project, track.id, {"vocal_control_mode": "robot"})
 
 
-def test_studio_demo_endpoint_persists_project_and_assigns_mandarin_voice(tmp_path, monkeypatch):
+def test_studio_demo_endpoint_persists_project_and_assigns_default_studio_voice(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "store", ProjectStore(tmp_path / "projects"))
     monkeypatch.setattr(app_module, "voice_library", VoiceLibrary(tmp_path / "voices"))
     client = TestClient(app_module.app)
@@ -84,7 +84,7 @@ def test_studio_demo_endpoint_persists_project_and_assigns_mandarin_voice(tmp_pa
     assert len(vocal.vocal_clips) == NUM_CLIPS
     assert len(vocal.notes) == 105
     if app_module.voice_library.list():
-        assert vocal.voice_id == "premade-soulx-demo-zh"
+        assert vocal.voice_id == "premade-studio-female-en"
         assert vocal.reference_voice_path
 
 

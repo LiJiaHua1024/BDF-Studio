@@ -110,12 +110,13 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             # Search, truthful metadata filters, likes, and info operate on the real local library.
             page.locator('[aria-label="Search voices"]').fill("Aria")
             popover_text = page.locator(".voice-library-popover").text_content() or ""
-            assert "Aria" in popover_text and "Bella" not in popover_text and "Mandarin" not in popover_text
+            assert "Aria" in popover_text and "Bella" not in popover_text and "Studio Vocal" not in popover_text
             page.locator('[aria-label="Search voices"]').fill("")
-            page.locator('[aria-label="Voice language filter"]').select_option("zh")
+            page.locator('[aria-label="Voice language filter"]').select_option("en")
             assert "No voices match" in (page.locator(".voice-library-popover").text_content() or "")
             page.locator('[data-voice-tab="all"]').click()
-            assert "Mandarin" in (page.locator(".voice-library-popover").text_content() or "")
+            all_text = page.locator(".voice-library-popover").text_content() or ""
+            assert "Studio Vocal · Female" in all_text and "Studio Vocal · Male" in all_text
             page.locator('[aria-label="Voice language filter"]').select_option("all")
             page.locator('[aria-label="Voice quality filter"]').select_option("clean")
             assert "Aria" in (page.locator(".voice-library-popover").text_content() or "")

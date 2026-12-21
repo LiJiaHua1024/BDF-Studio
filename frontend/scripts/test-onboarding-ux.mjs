@@ -94,11 +94,15 @@ test('activeVocalGuideNotes skips disabled vocal_clips and sorts chronologically
 
 test('preferredDefaultVoiceForTrack picks matching bundled premade voice', () => {
   const voices = [
-    { id: 'premade-soulx-demo-zh', name: 'Open Demo Voice · Mandarin', origin: 'premade-open-demo', path: '/zh.mp3' },
-    { id: 'premade-soulx-demo-en', name: 'Open Demo Voice · English', origin: 'premade-open-demo', path: '/en.mp3' },
+    { id: 'premade-studio-female-en', name: 'Studio Vocal · Female (Clear)', origin: 'premade-open-demo', path: '/female.wav' },
+    { id: 'premade-studio-male-en', name: 'Studio Vocal · Male (Warm)', origin: 'premade-open-demo', path: '/male.wav' },
   ]
-  assert.equal(preferredDefaultVoiceForTrack({ language: 'en' }, voices)?.id, 'premade-soulx-demo-en')
-  assert.equal(preferredDefaultVoiceForTrack({ language: 'zh' }, voices)?.id, 'premade-soulx-demo-zh')
+  assert.equal(preferredDefaultVoiceForTrack({ language: 'en' }, voices)?.id, 'premade-studio-female-en')
+  assert.equal(preferredDefaultVoiceForTrack({ language: 'zh' }, voices)?.id, 'premade-studio-female-en')
+  assert.equal(
+    preferredDefaultVoiceForTrack({ language: 'zh' }, [{ id: 'premade-studio-male-en', name: 'Studio Vocal · Male (Warm)', origin: 'premade-open-demo', path: '/male.wav' }])?.id,
+    'premade-studio-male-en',
+  )
   assert.equal(preferredDefaultVoiceForTrack({ language: 'zh' }, []), null)
 })
 

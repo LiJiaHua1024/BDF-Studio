@@ -207,7 +207,7 @@
    - 此前已完成 IME 输入法隔离、弹窗 `[role="dialog"]` 焦点隔离、`batch-lyric-editor` / `chord-editor-panel` 外部点击与分层 `Escape` 跟手性、`auto` 轨自动回落已就绪 DiffSinger 及 Setup 声库浏览器；
    - 本轮已彻底清零 QA Batch 3 尾项：**`P1-04`**（异步诊断与路由线程池防断连）、**`P1-09`**（Music Enhancer `< 150 ms` 残尾碎片清理与准确音频 `duration_ticks` 计算）、**`P1-11`**（跨服务 Flash 显存释放协同）、**`P2-01`**（纯 Python 日语汉字转假名前端）、**`P2-02`**（`?` 快捷键与歌词输入冲突隔离）、**`P2-05`/`P2-06`**（`PUT`/`PATCH` 多点神经表情持久化与轨道视图联动）、以及 **`P2-07`**（Stems ZIP 导出可听和弦轨 stem）。后续交由 Devin GPU 真机执行终极全链路回归与混合精度 A/B 实测。
 2. **开箱默认听感底线补齐**：
-   - **[OPEN] SoulX 默认人声底库升级**：待替换自 `v0.4.0` 顺延的 `bdf_studio/resources/premade_voices/soulx_demo_zh_prompt.mp3` 为许可清晰的至少 1 男 1 女无损干声 WAV；
+   - **[DONE] SoulX 默认人声底库升级**：已将自 `v0.4.0` 顺延的 `soulx_demo_*.mp3` 替换为许可清晰（**VocalSet `CC BY 4.0`**，公有领域曲目 *"Row, Row, Row Your Boat"*）的 1 女 1 男无损棚录干声 WAV（`studio_vocal_female_en.wav` / `studio_vocal_male_en.wav`，44.1 kHz 16-bit mono PCM，`-18 dBFS` active RMS / `-1 dBFS` 峰值保护、0 质量告警），已补齐 `LICENSE-CC-BY-4.0.txt` 与 `NOTICE.md` 修改说明并完成多模态逐段盲听验收；旧 `premade-soulx-demo-*` ID 保留只读别名映射以自愈历史本地工程。
    - **[DONE] 伴奏/和弦试听底线升级**：已在 `open_catalog.py` 集成轻量开源 GM SoundFont（`GeneralUser GS`、`FluidR3 GM`）HTTPS/`sfbk` 一键拉取器与 UI 引导，并修复 `bdf_studio/engines/fluidsynth.py` 目录搜索优先级（自定义数据目录优先于 `C:/soundfonts/`）。
 
 ---

@@ -277,7 +277,7 @@ from bdf_studio.core.vocal_rendering import (
     build_independent_vocal_mix,
     rendered_f0_payload,
 )
-from bdf_studio.core.voice_library import VoiceLibrary
+from bdf_studio.core.voice_library import DEFAULT_PREMADE_VOICE_ID, VoiceLibrary
 from bdf_studio.core.voice_operations import delete_voice_with_project_cleanup
 from bdf_studio.engines.acemusic_flash import (
     AceMusicFlashClient,
@@ -2654,14 +2654,17 @@ def create_project(request: CreateProjectRequest):
 def _preferred_studio_demo_voice():
     voices = voice_library.list()
     for voice in voices:
-        if voice.origin == "premade-open-demo" and (voice.native_language or "").lower().startswith("zh"):
+        if voice.origin == "premade-open-demo" and voice.id == DEFAULT_PREMADE_VOICE_ID:
+            return voice
+    for voice in voices:
+        if voice.origin == "premade-open-demo":
             return voice
     for voice in voices:
         lang = (voice.native_language or "").lower()
         name = voice.name.lower()
         if lang.startswith("zh") or "mandarin" in name or "zh" in name:
             return voice
-    return None
+    return voices[0] if voices else None
 
 
 @app.post("/api/projects/studio-demo")
