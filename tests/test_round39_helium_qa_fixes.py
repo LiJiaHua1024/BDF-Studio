@@ -151,9 +151,30 @@ def test_run_cancellable_reraises_communicate_exception_after_exit():
 def test_terminate_process_tree_never_kills_invalid_or_protected_pgids(monkeypatch):
     monkeypatch.setattr(processes, "is_windows", lambda: False)
     mock_killpg = MagicMock()
-    monkeypatch.setattr(os, "killpg", mock_killpg)
+    monkeypatch.setattr(os, "killpg", mock_killpg, raising=False)
 
-    own_pgid = os.getpgrp()
+    if hasattr(os, "getpgrp"):
+        own_pgid = os.getpgrp()
+    else:
+        own_pgid = 4242
+        monkeypatch.setattr(os, "getpgrp", lambda: own_pgid, raising=False)
+
+    real_getpgid = getattr(os, "getpgid", None)
+    parent_pid = os.getppid()
+    parent_pgid = None
+    if real_getpgid is not None and parent_pid > 1:
+        try:
+            parent_pgid = real_getpgid(parent_pid)
+        except OSError:
+            parent_pgid = None
+    elif real_getpgid is None and parent_pid > 1:
+        parent_pgid = 5353
+
+        def real_getpgid(p):
+            return parent_pgid if p == parent_pid else p
+
+        monkeypatch.setattr(os, "getpgid", real_getpgid, raising=False)
+
     dangerous_pids = [MagicMock(), 1, 0, -1, True, False, None, "1", own_pgid]
     for poll_val in (0, None):
         for bad_pid in dangerous_pids:
@@ -163,13 +184,8 @@ def test_terminate_process_tree_never_kills_invalid_or_protected_pgids(monkeypat
             processes.terminate_process_tree(fake)
 
     protected_pgids = [1, 0, -1, own_pgid]
-    parent_pid = os.getppid()
-    real_getpgid = os.getpgid
-    if parent_pid > 1:
-        try:
-            protected_pgids.append(real_getpgid(parent_pid))
-        except OSError:
-            pass
+    if parent_pgid is not None:
+        protected_pgids.append(parent_pgid)
     for poll_val in (0, None):
         for bad_pgid in protected_pgids:
             fake = MagicMock()
