@@ -1,7 +1,7 @@
 import ReactDOM from 'react-dom/client'
 import App from './App'
 import SubWindowApp from './components/SubWindowApp'
-import { DawDialogHost } from './components/daw'
+import { DawDialogHost, DawTooltipHost } from './components/daw'
 import { isCopyableContextMenuTarget } from './clipboard'
 import { isDesktopWebView, parseSubWindowParams } from './desktopBridge'
 import { I18nProvider } from './i18n'
@@ -30,5 +30,6 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <I18nProvider>
     {subWindow.kind ? <SubWindowApp kind={subWindow.kind} initialProjectId={subWindow.projectId} /> : <App />}
     <DawDialogHost />
+    <DawTooltipHost />
   </I18nProvider>,
 )
