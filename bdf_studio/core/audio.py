@@ -20,8 +20,16 @@ TARGET_LUFS = -14.0
 TRUE_PEAK_CEILING_DBTP = -1.0
 
 
+def _ensure_finite_samples(samples: np.ndarray) -> np.ndarray:
+    arr = np.asarray(samples)
+    if arr.size and not np.isfinite(arr).all():
+        raise ValueError("Audio buffer contains non-finite samples")
+    return arr
+
+
 def dbfs(samples: np.ndarray) -> float:
-    peak = float(np.max(np.abs(samples))) if samples.size else 0.0
+    arr = _ensure_finite_samples(samples)
+    peak = float(np.max(np.abs(arr))) if arr.size else 0.0
     return -120.0 if peak <= 1e-12 else 20.0 * math.log10(peak)
 
 
@@ -58,7 +66,7 @@ def _iter_true_peak_chunks(samples: np.ndarray, oversample: int = 4, chunk_frame
 
 def true_peak_per_sample(samples: np.ndarray, oversample: int = 4) -> np.ndarray:
     """Return the per-frame 4x oversampled true-peak amplitude envelope."""
-    arr = np.asarray(samples)
+    arr = _ensure_finite_samples(samples)
     if arr.size == 0 or len(arr) == 0:
         return np.zeros(0, dtype=np.float64)
     out = np.empty(len(arr), dtype=np.float64)
@@ -69,7 +77,7 @@ def true_peak_per_sample(samples: np.ndarray, oversample: int = 4) -> np.ndarray
 
 def true_peak_db(samples: np.ndarray, sample_rate: int, oversample: int = 4) -> float:
     del sample_rate
-    arr = np.asarray(samples)
+    arr = _ensure_finite_samples(samples)
     if arr.size == 0:
         return -120.0
     peak = 0.0
@@ -80,22 +88,26 @@ def true_peak_db(samples: np.ndarray, sample_rate: int, oversample: int = 4) -> 
 
 
 def rms_dbfs(samples: np.ndarray) -> float:
-    if samples.size == 0:
+    arr = _ensure_finite_samples(samples)
+    if arr.size == 0:
         return -120.0
-    rms = float(np.sqrt(np.mean(np.square(samples))))
+    rms = float(np.sqrt(np.mean(np.square(arr))))
     return -120.0 if rms <= 1e-12 else 20.0 * math.log10(rms)
 
 
 def integrated_loudness_lufs(samples: np.ndarray, sample_rate: int) -> float:
+    arr = _ensure_finite_samples(samples)
+    if arr.size == 0:
+        return -120.0 - 0.691
     try:
         import pyloudnorm as pyln  # type: ignore
 
         meter = pyln.Meter(sample_rate)
-        return float(meter.integrated_loudness(samples))
+        return float(meter.integrated_loudness(arr))
     except Exception:
         # Fallback is explicitly approximate RMS-based loudness. Production exports use
         # ffmpeg loudnorm when present; this path keeps local validation operational.
-        return rms_dbfs(samples) - 0.691
+        return rms_dbfs(arr) - 0.691
 
 
 def normalize_loudness(samples: np.ndarray, sample_rate: int, target_lufs: float = TARGET_LUFS) -> np.ndarray:
