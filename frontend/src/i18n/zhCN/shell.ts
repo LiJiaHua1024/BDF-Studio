@@ -212,6 +212,7 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Recorded MIDI crossed an existing vocal clip boundary, so the take was preserved on a new vocal track': '录制的 MIDI 跨越了现有人声片段边界，已将此次录制保存为新的人声轨道',
   'Select a vocal, AI instrument, or instrument MIDI track to record MIDI': '请先选择一条人声、AI 乐器或 MIDI 轨道再录制 MIDI',
   'Audio output could not start. Check the browser/system audio device, then press Play again.': '音频输出未能启动，请检查浏览器或系统音频设备后重新点击播放。',
+  'Playback timed out while initializing audio output. Press Play again.': '初始化音频输出超时，已重置音频引擎，请再按一次播放。',
   'Audio playback context could not be resumed for input monitoring.': '音频播放上下文未能恢复，无法开启输入监听。',
   'Limiter AudioWorklet could not be loaded': '限制器 AudioWorklet 加载失败',
   'Audio output clock stalled; rebuilding the audio engine once automatically…': '音频输出时钟停滞；正在自动重建一次音频引擎…',

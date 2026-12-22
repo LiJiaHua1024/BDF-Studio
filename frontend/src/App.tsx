@@ -36,7 +36,8 @@ import { videoTrack } from './video'
 import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, trackHasSingableNotes, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
 import { frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
 import { beginMidiClockTransport, clockReferenceTicks, correctiveMidiClockSeek, createMidiClockState, midiClockStatusSnapshot, observeMidiClockPulse, resetMidiClockTransport, songPositionTicks, stopMidiClockTransport, type MidiClockStatusSnapshot } from './midiClock'
-import { ackDesktopClosePrompt, applyDesktopOrCssZoom, createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, openSubWindow, parseSubWindowParams, resolveDesktopClose, setDesktopDirtyState, shouldSuppressDesktopShortcut, takeInitialDesktopOpenFile, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
+import { ackDesktopClosePrompt, applyDesktopOrCssZoom, createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, openSubWindow, parseSubWindowParams, registerBeforeDesktopClose, resolveDesktopClose, setDesktopDirtyState, shouldSuppressDesktopShortcut, takeInitialDesktopOpenFile, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
+import { ensureRunningContextWithRebuild, isPlaybackStartStale, withPlaybackTimeout } from './playbackGuard'
 import { publishTimelineScroll, setLiveScrollTicks } from './timelineScrollStore'
 import { FIRST_RUN_WELCOME_DISMISSED_KEY, isBlankDefaultProject, shouldShowFirstRunTemplateWizard, builtinTemplateName } from './welcomeTemplates'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from './shortcuts'
@@ -485,12 +486,12 @@ function playbackContext(): AudioContext {
 }
 
 
-async function ensurePlaybackContextRunning(ctx: AudioContext): Promise<boolean> {
+async function ensurePlaybackContextRunning(ctx: AudioContext, timeoutMs = 1500): Promise<boolean> {
   if (ctx.state === 'running') return true
   if (ctx.state === 'closed') return false
   const resumed = await Promise.race([
     ctx.resume().then(() => true).catch(() => false),
-    new Promise<boolean>(resolve => window.setTimeout(() => resolve(false), 1500)),
+    new Promise<boolean>(resolve => window.setTimeout(() => resolve(false), timeoutMs)),
   ])
   return resumed && String(ctx.state) === 'running'
 }
@@ -514,14 +515,25 @@ function playbackDecodeContext(): BaseAudioContext {
 function decodePlaybackBuffer(ctx: BaseAudioContext, url: string): Promise<AudioBuffer> {
   let cached = decodedPlaybackBuffers.get(url)
   if (!cached) {
-    cached = authedFetch(url)
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const raw = authedFetch(url, controller ? { signal: controller.signal } : undefined)
       .then(response => {
         if (!response.ok) throw new Error(`audio fetch failed: ${response.status}`)
         return response.arrayBuffer()
       })
       .then(bytes => ctx.decodeAudioData(bytes))
+    cached = withPlaybackTimeout(
+      raw,
+      15000,
+      'audio decode timed out',
+      () => {
+        try { controller?.abort() } catch {}
+      },
+    )
     decodedPlaybackBuffers.set(url, cached)
-    cached.catch(() => decodedPlaybackBuffers.delete(url))
+    cached.catch(() => {
+      if (decodedPlaybackBuffers.get(url) === cached) decodedPlaybackBuffers.delete(url)
+    })
   }
   return cached
 }
@@ -627,14 +639,36 @@ function projectUsesLimiter(project?: Project | null): boolean {
 }
 
 const limiterWorkletLoads = new WeakMap<BaseAudioContext, Promise<void>>()
+const loudnessWorkletLoads = new WeakMap<BaseAudioContext, Promise<void>>()
 
 function ensureLimiterWorklet(ctx: BaseAudioContext): Promise<void> {
   let promise = limiterWorkletLoads.get(ctx)
   if (!promise) {
     if (!ctx.audioWorklet) return Promise.reject(new Error('This browser does not expose AudioWorklet'))
-    promise = ctx.audioWorklet.addModule('/limiter-worklet.js')
+    promise = withPlaybackTimeout(
+      ctx.audioWorklet.addModule('/limiter-worklet.js'),
+      2500,
+      'Limiter AudioWorklet timed out while loading',
+    )
     limiterWorkletLoads.set(ctx, promise)
     promise.catch(() => limiterWorkletLoads.delete(ctx))
+  }
+  return promise
+}
+
+function ensureLoudnessWorklet(ctx: BaseAudioContext): Promise<void> {
+  let promise = loudnessWorkletLoads.get(ctx)
+  if (!promise) {
+    if (!ctx.audioWorklet) return Promise.reject(new Error('This browser does not expose AudioWorklet'))
+    promise = withPlaybackTimeout(
+      ctx.audioWorklet.addModule('/loudness-worklet.js'),
+      1200,
+      'Loudness AudioWorklet timed out while loading',
+    )
+    loudnessWorkletLoads.set(ctx, promise)
+    promise.catch(() => {
+      if (loudnessWorkletLoads.get(ctx) === promise) loudnessWorkletLoads.delete(ctx)
+    })
   }
   return promise
 }
@@ -964,6 +998,7 @@ interface PlaybackState {
   transitionGains: GainNode[]
   ctx?: AudioContext
   starting?: boolean
+  startingSince?: number
   startToken?: object
   generation: number
   analysers: Record<string, AnalyserNode>
@@ -1296,7 +1331,11 @@ async function materializeIndependentVocalPlaybackMixes(project: Project): Promi
   const entries = await Promise.all(project.tracks.map(async track => {
     if (track.type !== 'vocal' || hasFreshIndependentVocalRender(project, track) || !hasFreshIndependentVocalGenerationMix(project, track)) return [track.id, null] as const
     try {
-      const result = await api.independentVocalMix(project, track.id)
+      const result = await withPlaybackTimeout(
+        api.independentVocalMix(project, track.id),
+        8000,
+        'vocal mix timed out',
+      )
       return [track.id, result.path] as const
     } catch {
       return [track.id, null] as const
@@ -1926,6 +1965,12 @@ export default function App() {
   }, [])
 
   const finishDesktopClose = useCallback(async (action: 'close' | 'exit' | 'cancel') => {
+    if (action === 'close' || action === 'exit') {
+      stopPlaybackAudioRef.current()
+      cancelAnimationFrame(playback.current.raf)
+      setPlaying(false)
+      closeSharedPlaybackContext()
+    }
     setClosePrompt(current => ({ ...current, busy: true, error: '' }))
     const result = await resolveDesktopClose(action)
     if (!result?.ok) {
@@ -2806,6 +2851,7 @@ export default function App() {
     playbackRecoveryGeneration.current += 1
     playback.current.startToken = undefined
     playback.current.starting = false
+    playback.current.startingSince = 0
     setPlaying(false)
     stopPlaybackAudioRef.current()
     cancelAnimationFrame(playback.current.raf)
@@ -4255,7 +4301,6 @@ export default function App() {
     }).filter((url): url is string => Boolean(url))))
     if (!urls.length) return
     const decodeContext = playbackDecodeContext()
-    prewarmPlaybackContext()
     for (const url of urls) void decodePlaybackBuffer(decodeContext, url).catch(() => {})
   }, [])
 
@@ -4264,6 +4309,25 @@ export default function App() {
     const timer = window.setTimeout(() => preloadPlaybackMedia(project), 80)
     return () => window.clearTimeout(timer)
   }, [project, preloadPlaybackMedia])
+
+  useEffect(() => {
+    const releaseAudioForUnload = () => {
+      playback.current.startToken = undefined
+      playback.current.starting = false
+      playback.current.startingSince = 0
+      stopPlaybackAudioRef.current()
+      cancelAnimationFrame(playback.current.raf)
+      closeSharedPlaybackContext()
+    }
+    const unregisterCloseHook = registerBeforeDesktopClose(releaseAudioForUnload)
+    window.addEventListener('pagehide', releaseAudioForUnload)
+    window.addEventListener('beforeunload', releaseAudioForUnload)
+    return () => {
+      unregisterCloseHook()
+      window.removeEventListener('pagehide', releaseAudioForUnload)
+      window.removeEventListener('beforeunload', releaseAudioForUnload)
+    }
+  }, [])
 
 
   useEffect(() => {
@@ -4457,8 +4521,12 @@ export default function App() {
     const rendered = renderedTracks.filter(track => !track.mute && (track.playbackSources.length || (track.type === 'midi' && (track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)) || vocalTrackUsesGuidePreview(track, track.playbackSources.length)))
     const anySolo = targetProject.tracks.some(track => track.solo) || Boolean(targetProject.video_track?.solo)
     const audible = rendered.filter(track => (!anySolo || track.solo) || track.id === 'bdf-studio-add-layer-audition')
-    const ctx = playbackContext()
-    if (!(await ensurePlaybackContextRunning(ctx))) {
+    const ctx = await ensureRunningContextWithRebuild({
+      acquire: playbackContext,
+      ensureRunning: ensurePlaybackContextRunning,
+      resetContext: invalidatePlaybackOutput,
+    })
+    if (!ctx) {
       setError(tr('Audio output could not start. Check the browser/system audio device, then press Play again.'))
       return false
     }
@@ -4579,7 +4647,7 @@ export default function App() {
     masterAnalyser.connect(ctx.destination)
     try {
       if (ctx.audioWorklet) {
-        await ctx.audioWorklet.addModule('/loudness-worklet.js')
+        await ensureLoudnessWorklet(ctx)
         if (isStale()) {
           cleanupUncommittedMaster()
           return false
@@ -5125,7 +5193,7 @@ export default function App() {
       }
       throw err
     }
-  }, [scheduleMetronome, stopActiveSourcesAt, capMetronomeSessionsAt])
+  }, [scheduleMetronome, stopActiveSourcesAt, capMetronomeSessionsAt, invalidatePlaybackOutput])
 
   const seekTransport = useCallback((ticks: number) => {
     const target = Math.max(0, Math.floor(ticks))
@@ -5365,10 +5433,21 @@ export default function App() {
       }
       return
     }
-    if (playback.current.starting) return
+    if (playback.current.starting) {
+      if (!isPlaybackStartStale(playback.current.starting, playback.current.startingSince, performance.now(), 4000)) {
+        return
+      }
+      playback.current.startToken = undefined
+      playback.current.starting = false
+      playback.current.startingSince = 0
+      stopPlaybackAudio()
+      cancelAnimationFrame(playback.current.raf)
+      invalidatePlaybackOutput()
+    }
     if (!playbackRecoveryInFlight.current) playbackRecoveryAttempts.current = 0
     const recoveryGeneration = playbackRecoveryInFlight.current ? playbackRecoveryGeneration.current : null
     playback.current.starting = true
+    playback.current.startingSince = performance.now()
     if (!playbackRecoveryInFlight.current) setFollowSuspended(false)
     try {
       playbackSnapshotRef.current = playbackAudioSnapshot(project, addLayerAuditionRef.current)
@@ -5384,7 +5463,18 @@ export default function App() {
       setClipEditorAnchorTicks(startTicks)
       const startToken = {}
       playback.current.startToken = startToken
-      const scheduled = await schedulePlayback(project, startTicks)
+      const scheduled = await withPlaybackTimeout(
+        schedulePlayback(project, startTicks),
+        12000,
+        tr('Playback timed out while initializing audio output. Press Play again.'),
+        () => {
+          if (playback.current.startToken === startToken) {
+            playback.current.startToken = undefined
+            stopPlaybackAudio()
+            invalidatePlaybackOutput()
+          }
+        },
+      )
       if (playback.current.startToken !== startToken) {
         stopPlaybackAudio()
         cancelAnimationFrame(playback.current.raf)
@@ -5594,6 +5684,7 @@ export default function App() {
       setError(e?.message || String(e))
     } finally {
       playback.current.starting = false
+      playback.current.startingSince = 0
     }
   }, [project, playing, playheadTicks, schedulePlayback, stopPlaybackAudio, capMetronomeSessionsAt, clearMetronome, commitPendingLoopGraph, discardPendingLoopGraph, invalidatePlaybackOutput, scheduleMetronome, stopActiveSourcesAt])
 
@@ -5658,6 +5749,8 @@ export default function App() {
     playbackRecoveryInFlight.current = false
     playbackRecoveryGeneration.current += 1
     playback.current.startToken = undefined
+    playback.current.starting = false
+    playback.current.startingSince = 0
     setPlaying(false)
     if (playbackAnchorTicksRef.current !== null) {
       setPlayheadTicks(playbackAnchorTicksRef.current)
