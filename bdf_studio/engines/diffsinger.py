@@ -2042,6 +2042,7 @@ class DiffSingerEngine:
                     "body_start_s": anchor_s + float(cached_phrase["rel_body_start_s"]),
                     "pred_times_out": abs_pred_times,
                     "phoneme_timings": self._build_phoneme_timings(segments, resolved_notes),
+                    "has_voiced": any(not rn.is_rest for rn in resolved_notes),
                     "timings_ms": {
                         "phoneme_ms": phoneme_ms,
                         "dur_ms": dur_ms,
@@ -2303,6 +2304,7 @@ class DiffSingerEngine:
             "pred_midi_out": list(pred_midi_out),
             "phoneme_timings": phoneme_timings,
             "neural_channels": list(neural_channels),
+            "has_voiced": any(not rn.is_rest for rn in resolved_notes),
         }
         with self._lock:
             self._phrase_cache[phrase_key] = cache_entry
@@ -2395,6 +2397,7 @@ class DiffSingerEngine:
         }
         pred_cache_hits = 0
         phrase_cache_hits = 0
+        voiced_phrase_count = 0
 
         with self._acquire_vram(cancellation=cancellation):
             for idx, phrase_notes in enumerate(phrases):
@@ -2424,6 +2427,8 @@ class DiffSingerEngine:
                     _phrase_progress if len(phrases) > 1 else progress,
                     continuation_seed=continuation_seed if idx == 0 else None,
                 )
+                if res.get("has_voiced", True):
+                    voiced_phrase_count += 1
                 out_sr = int(res["out_sr"])
                 body = np.asarray(res["body"], dtype=np.float32)
                 body_start_s = float(res["body_start_s"])
@@ -2462,6 +2467,8 @@ class DiffSingerEngine:
             raise EngineUnavailable("DiffSinger produced non-finite audio samples")
         timeline = np.nan_to_num(timeline, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
         peak = float(np.max(np.abs(timeline))) if len(timeline) else 0.0
+        if len(phrases) > 0 and voiced_phrase_count > 0 and len(timeline) > 0 and peak <= 1e-5:
+            raise EngineUnavailable("DiffSinger produced silent output")
         if peak > 0.98:
             timeline *= 0.98 / peak
 

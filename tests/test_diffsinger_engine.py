@@ -803,3 +803,82 @@ def test_diffsinger_detects_silent_cuda_cpu_fallback_and_cached_status_probe(tmp
     st3 = engine.status()
     assert st3["gpu_accelerated"] is False
     assert "CUDAExecutionProvider unavailable at runtime" in st3["last_fallback_reason"]
+
+
+def test_diffsinger_rejects_silent_waveform_on_voiced_phrases_and_allows_pure_rest_or_empty_phrases(
+    tmp_path,
+    monkeypatch,
+):
+    from bdf_studio.engines.base import EngineUnavailable
+
+    vram = VRAMManager()
+    lib = DiffSingerLibrary(data_dir=tmp_path / "data")
+    vb_src = _write_fake_diffsinger_voicebank(tmp_path / "src_vb")
+    lib.import_path(vb_src)
+
+    vocoder_peak = {"amp": 0.0}
+
+    class _SilentVocoderStubSession(_StubSession):
+        def run(self, _output_names, feeds):
+            if self.kind == "vocoder":
+                f0 = feeds["f0"].reshape(-1)
+                wav = np.full((1, len(f0) * 512), float(vocoder_peak["amp"]), dtype=np.float32)
+                return [wav]
+            return super().run(_output_names, feeds)
+
+    recorded_calls: list[tuple[str, dict]] = []
+
+    def fake_session_factory(path, sess_options=None, providers=None):
+        name = Path(path).name
+        for kind in ("linguistic", "dur", "pitch", "variance", "acoustic"):
+            if kind in name:
+                return _SilentVocoderStubSession(kind, recorded_calls)
+        return _SilentVocoderStubSession("vocoder", recorded_calls)
+
+    monkeypatch.setattr("onnxruntime.InferenceSession", fake_session_factory)
+    engine = DiffSingerEngine(library=lib, vram=vram, force_cpu=True)
+
+    proj = Project(bpm=120)
+    voiced_track = Track(
+        name="Voiced DS",
+        type=TrackType.VOCAL,
+        language="zh",
+        vocal_engine="diffsinger",
+        notes=[Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="星")],
+    )
+
+    # 1. All-zero waveform on a voiced phrase must raise EngineUnavailable and write no WAV.
+    zero_out = tmp_path / "silent_zero.wav"
+    with pytest.raises(EngineUnavailable, match="DiffSinger produced silent output"):
+        engine.synthesize(proj, voiced_track, zero_out)
+    assert not zero_out.exists()
+    assert engine.status()["renders_completed"] == 0
+
+    # 2. Near-zero silence at the 1e-5 boundary must also be rejected without writing WAV.
+    engine._phrase_cache.clear()
+    vocoder_peak["amp"] = 1e-5
+    near_zero_out = tmp_path / "silent_1e5.wav"
+    with pytest.raises(EngineUnavailable, match="DiffSinger produced silent output"):
+        engine.synthesize(proj, voiced_track, near_zero_out)
+    assert not near_zero_out.exists()
+    assert engine.status()["renders_completed"] == 0
+
+    # 3. Pure rest-only track (no voiced notes) keeps legacy silent WAV behavior without false positive.
+    engine._phrase_cache.clear()
+    vocoder_peak["amp"] = 0.0
+    rest_track = Track(
+        name="Rest Only DS",
+        type=TrackType.VOCAL,
+        language="zh",
+        vocal_engine="diffsinger",
+        notes=[Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="SP")],
+    )
+    rest_out = tmp_path / "pure_rest.wav"
+    engine.synthesize(proj, rest_track, rest_out)
+    assert rest_out.is_file()
+
+    # 4. Empty phrases list (len(phrases) == 0) keeps legacy behavior without false positive.
+    monkeypatch.setattr(engine, "_split_notes_into_phrases", lambda _p, _n: [])
+    empty_phrases_out = tmp_path / "empty_phrases.wav"
+    engine.synthesize(proj, voiced_track, empty_phrases_out)
+    assert empty_phrases_out.is_file()
