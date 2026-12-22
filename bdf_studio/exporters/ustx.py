@@ -64,9 +64,19 @@ def _nearest_openutau_color(color: str) -> str:
 
 def _track_volume_db(volume: float) -> float:
     """Convert BDF Studio linear track gain to OpenUtau's -24..+12 dB fader scale."""
-    if volume <= 0:
+    vol = float(volume)
+    if not math.isfinite(vol):
+        raise ValueError("Track volume must be finite")
+    if vol <= 0:
         return -24.0
-    return round(max(-24.0, min(12.0, 20.0 * math.log10(volume))), 3)
+    return round(max(-24.0, min(12.0, 20.0 * math.log10(vol))), 3)
+
+
+def _track_pan_percent(pan: float) -> float:
+    val = float(pan)
+    if not math.isfinite(val):
+        raise ValueError("Track pan must be finite")
+    return round(max(-100.0, min(100.0, val * 100.0)), 3)
 
 
 def _part_duration(project: Project, max_end_tick: int, tick_scale: float) -> int:
@@ -248,7 +258,7 @@ def export_ustx(project: Project, output_path: Path) -> Path:
                 "mute": track.mute,
                 "solo": track.solo,
                 "volume": _track_volume_db(track.volume),
-                "pan": round(max(-100.0, min(100.0, track.pan * 100.0)), 3),
+                "pan": _track_pan_percent(track.pan),
             }
         )
         frozen_clip_id = track.frozen.audio_clip_id if getattr(track, "frozen", None) is not None else None

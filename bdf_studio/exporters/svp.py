@@ -223,6 +223,12 @@ def export_svp(project: Project, output_path: Path) -> Path:
             },
             "isInstrumental": not is_vocal,
         }
+        track_vol = float(track.volume)
+        track_pan = float(track.pan)
+        if not math.isfinite(track_vol):
+            raise ValueError(f"Track {track.name!r} volume must be finite")
+        if not math.isfinite(track_pan):
+            raise ValueError(f"Track {track.name!r} pan must be finite")
         tracks.append(
             {
                 "name": track.name,
@@ -230,8 +236,8 @@ def export_svp(project: Project, output_path: Path) -> Path:
                 "dispOrder": index,
                 "renderEnabled": True,
                 "mixer": {
-                    "gainDecibel": 20 * math.log10(max(track.volume, 0.001)),
-                    "pan": track.pan,
+                    "gainDecibel": 20 * math.log10(max(track_vol, 0.001)),
+                    "pan": track_pan,
                     "mute": track.mute,
                     "solo": track.solo,
                     "display": True,
@@ -267,5 +273,5 @@ def export_svp(project: Project, output_path: Path) -> Path:
             "exportMixDown": True,
         },
     }
-    atomic_write_text(output_path, json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_text(output_path, json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
     return output_path

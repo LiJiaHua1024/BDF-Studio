@@ -383,6 +383,8 @@ class ReverbSettings(BaseModel):
 class SendRoute(BaseModel):
     """A post-fader stereo send from a source track or bus into a mixer bus."""
 
+    model_config = ConfigDict(validate_assignment=True)
+
     id: str = Field(default_factory=lambda: new_id("send"))
     target_bus_id: str
     level: float = 0.0
@@ -868,16 +870,20 @@ class VocalClip(BaseModel):
 
 
 class UnisonVoice(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
+
     id: str = Field(default_factory=lambda: new_id("unisonvoice"))
     voice_id: str = "zero-shot-reference"
     reference_voice_path: str | None = None
-    gain: float = Field(default=1.0, ge=0.0, le=2.0)
+    gain: float = Field(default=1.0, ge=0.0, le=2.0, allow_inf_nan=False)
 
 
 class InstrumentUnisonLayer(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
+
     id: str = Field(default_factory=lambda: new_id("instrumentlayer"))
     instrument_name: str = "violin"
-    gain: float = Field(default=1.0, ge=0.0, le=2.0)
+    gain: float = Field(default=1.0, ge=0.0, le=2.0, allow_inf_nan=False)
 
 
 class FrozenTrackState(BaseModel):
@@ -915,6 +921,8 @@ class FrozenTrackState(BaseModel):
 
 
 class Track(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
+
     id: str = Field(default_factory=lambda: new_id("track"))
     name: str
     type: TrackType = TrackType.VOCAL
@@ -922,8 +930,8 @@ class Track(BaseModel):
     voice_id: str = "zero-shot-reference"
     reference_voice_path: str | None = None
     unison_enabled: bool = False
-    unison_offset_ms: float = Field(default=12.0, ge=0.0, le=50.0)
-    unison_spread: float = Field(default=0.5, ge=0.0, le=1.0)
+    unison_offset_ms: float = Field(default=12.0, ge=0.0, le=50.0, allow_inf_nan=False)
+    unison_spread: float = Field(default=0.5, ge=0.0, le=1.0, allow_inf_nan=False)
     unison_voices: list[UnisonVoice] = Field(default_factory=list)
     openutau_singer: str = ""
     openutau_phonemizer: str = ""
@@ -936,8 +944,8 @@ class Track(BaseModel):
     breaths: list[Breath] = Field(default_factory=list)
     mute: bool = False
     solo: bool = False
-    volume: float = Field(default=0.8, ge=0.0, le=2.0)
-    pan: float = Field(default=0.0, ge=-1.0, le=1.0)
+    volume: float = Field(default=0.8, ge=0.0, le=2.0, allow_inf_nan=False)
+    pan: float = Field(default=0.0, ge=-1.0, le=1.0, allow_inf_nan=False)
     # Post-fader direct output target: exactly "master" or one Project.buses id.
     # Sends are additive post-insert/post-fader/post-pan stereo taps.
     output_target: str = "master"
@@ -953,13 +961,13 @@ class Track(BaseModel):
     instrument_name: str = ""
     instrument_backend: str = ""
     instrument_unison_enabled: bool = False
-    instrument_unison_offset_ms: float = Field(default=12.0, ge=0.0, le=50.0)
-    instrument_unison_spread: float = Field(default=0.5, ge=0.0, le=1.0)
+    instrument_unison_offset_ms: float = Field(default=12.0, ge=0.0, le=50.0, allow_inf_nan=False)
+    instrument_unison_spread: float = Field(default=0.5, ge=0.0, le=1.0, allow_inf_nan=False)
     instrument_unison_layers: list[InstrumentUnisonLayer] = Field(default_factory=list)
     # ACE Room Effect marker position. Distance is normalized upward from the
     # dashed microphone line: 0 is close/dry, 1 is the farthest back wall.
-    room_x: float = Field(default=0.0, ge=-1.0, le=1.0)
-    room_distance: float = Field(default=0.0, ge=0.0, le=1.0)
+    room_x: float = Field(default=0.0, ge=-1.0, le=1.0, allow_inf_nan=False)
+    room_distance: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False)
     created_by_job_id: str | None = None
     render_path: str | None = None
     render_revision: int = 0
@@ -973,7 +981,7 @@ class Track(BaseModel):
     diffsinger_vocoder_id: str = ""
     diffsinger_speaker_mix: dict[str, float] = Field(default_factory=dict)
     diffsinger_steps: int = Field(default=20, ge=1, le=200)
-    diffsinger_depth: float = Field(default=1.0, ge=0.0, le=1.0)
+    diffsinger_depth: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False)
     diffsinger_language: str = ""
     frozen: FrozenTrackState | None = None
 
@@ -991,7 +999,9 @@ class Track(BaseModel):
         return cleaned
 
     @model_validator(mode="after")
-    def unison_invariants(self):
+    def unison_invariants(self, info):
+        if getattr(info, "field_name", None) is not None:
+            return self
         if self.unison_enabled and not 1 <= len(self.unison_voices) <= 8:
             raise ValueError("enabled vocal unison requires 1-8 voices")
         if self.instrument_unison_enabled and not 1 <= len(self.instrument_unison_layers) <= 8:
@@ -1090,6 +1100,8 @@ class BusTrack(BaseModel):
     Buses deliberately do not carry arrangement clips, notes, instruments, input
     monitoring, or room-effect state. They are processing/routing nodes only.
     """
+
+    model_config = ConfigDict(validate_assignment=True)
 
     id: str = Field(default_factory=lambda: new_id("bus"))
     type: Literal["bus"] = "bus"

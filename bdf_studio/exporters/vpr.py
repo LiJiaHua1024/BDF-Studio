@@ -32,10 +32,20 @@ def _mixer_envelope(value: int) -> dict:
 
 
 def _volume_value(track_volume: float) -> int:
-    if track_volume <= 0:
+    vol = float(track_volume)
+    if not math.isfinite(vol):
+        raise ValueError("Track volume must be finite")
+    if vol <= 0:
         return -898
-    decibels = 20.0 * math.log10(track_volume)
+    decibels = 20.0 * math.log10(vol)
     return _clamp_int(decibels * 10.0, -898, 60)
+
+
+def _panpot_value(track_pan: float) -> int:
+    pan = float(track_pan)
+    if not math.isfinite(pan):
+        raise ValueError("Track pan must be finite")
+    return _clamp_int(pan * 64.0, -64, 64)
 
 
 def export_vpr(project: Project, output_path: Path) -> Path:
@@ -79,8 +89,8 @@ def export_vpr(project: Project, output_path: Path) -> Path:
                 "isMuted": bool(track.mute),
                 "isSoloMode": bool(track.solo),
                 "name": track.name,
-                "panpot": _mixer_envelope(_clamp_int(float(track.pan) * 64.0, -64, 64)),
-                "volume": _mixer_envelope(_volume_value(float(track.volume))),
+                "panpot": _mixer_envelope(_panpot_value(track.pan)),
+                "volume": _mixer_envelope(_volume_value(track.volume)),
                 "parts": [
                     {
                         "controllers": [],
