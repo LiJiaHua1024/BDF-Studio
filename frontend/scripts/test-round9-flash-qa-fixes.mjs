@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-const frontendDir = new URL('..', import.meta.url).pathname
+const frontendDir = fileURLToPath(new URL('..', import.meta.url))
 
 test('AutomationLane cleans up breath intensity transactions via window release/blur/unmount and ignores left gutter clicks (H1-1, H1-3)', () => {
   const lane = readFileSync(join(frontendDir, 'src/components/AutomationLane.tsx'), 'utf-8')

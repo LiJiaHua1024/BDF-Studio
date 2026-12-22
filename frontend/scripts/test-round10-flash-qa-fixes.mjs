@@ -5,9 +5,10 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
-const frontendDir = new URL('..', import.meta.url).pathname
+const frontendDir = fileURLToPath(new URL('..', import.meta.url))
 
 const outDir = mkdtempSync(join(tmpdir(), 'bdf-round10-'))
 let vocalAssist
@@ -15,7 +16,7 @@ try {
   execFileSync(
     process.execPath,
     [
-      new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
+      fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url)),
       'src/vocalAssist.ts',
       '--outDir',
       outDir,

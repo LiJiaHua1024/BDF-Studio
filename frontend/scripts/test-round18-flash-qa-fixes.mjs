@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-const frontendDir = new URL('..', import.meta.url).pathname
+const frontendDir = fileURLToPath(new URL('..', import.meta.url))
 
 test('App.tsx prioritizes Escape dismissal, keeps MIDI envelope ramps monotonic, and tears down input monitors on context invalidation (W18-D1-01..03)', () => {
   const app = readFileSync(join(frontendDir, 'src/App.tsx'), 'utf-8')

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-const frontendDir = new URL('..', import.meta.url).pathname
+const frontendDir = fileURLToPath(new URL('..', import.meta.url))
 
 test('PianoRoll clears only true beginTransaction async sequences, clamps vertical zoom rowHeight/pitchForY, and skips hidden folded notes on Tab lyric commit (H1-1, H1-4, H1-5)', () => {
   const pr = readFileSync(join(frontendDir, 'src/components/PianoRoll.tsx'), 'utf-8')

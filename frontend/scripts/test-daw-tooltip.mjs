@@ -5,19 +5,20 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-tooltip-'))
-symlinkSync(new URL('../node_modules', import.meta.url).pathname, join(outDir, 'node_modules'))
+symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(outDir, 'node_modules'))
 execFileSync(process.execPath, [
-  new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
+  fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url)),
   'src/components/daw/tooltipUtils.ts',
   '--outDir', outDir,
   '--module', 'commonjs',
   '--target', 'es2020',
   '--skipLibCheck',
   '--ignoreConfig',
-], { cwd: new URL('..', import.meta.url).pathname, stdio: 'inherit' })
+], { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: 'inherit' })
 
 const {
   isShortcutBadgeText,

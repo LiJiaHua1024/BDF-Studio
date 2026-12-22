@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-const frontendDir = new URL('..', import.meta.url).pathname
+const frontendDir = fileURLToPath(new URL('..', import.meta.url))
 
 test('App playbackAudioSnapshot tracks midi_clips fades and skips audio/accompaniment track.render_path fallback (W12-01, W12-07)', () => {
   const app = readFileSync(join(frontendDir, 'src/App.tsx'), 'utf-8')

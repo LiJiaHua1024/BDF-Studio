@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-const frontendDir = new URL('..', import.meta.url).pathname
+const frontendDir = fileURLToPath(new URL('..', import.meta.url))
 
 test('App.tsx orders vocal guide preview envelope ramps monotonically and keeps playback context awake when monitoring is active (W19-D1-01, W19-D1-02)', () => {
   const app = readFileSync(join(frontendDir, 'src/App.tsx'), 'utf-8')

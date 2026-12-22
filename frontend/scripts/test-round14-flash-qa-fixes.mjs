@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-const frontendDir = new URL('..', import.meta.url).pathname
+const frontendDir = fileURLToPath(new URL('..', import.meta.url))
 
 test('VideoLane captures pre-mutation undoBase snapshot before async adopt calls (W14-D1-01)', () => {
   const src = readFileSync(join(frontendDir, 'src/components/VideoLane.tsx'), 'utf-8')

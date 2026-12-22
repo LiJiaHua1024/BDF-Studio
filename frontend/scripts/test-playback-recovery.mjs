@@ -15,16 +15,16 @@ const read = rel => fs.readFileSync(path.join(srcDir, rel), 'utf8')
 
 const require = createRequire(import.meta.url)
 const outDir = mkdtempSync(join(tmpdir(), 'bdf-studio-playback-guard-'))
-symlinkSync(new URL('../node_modules', import.meta.url).pathname, join(outDir, 'node_modules'))
+symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(outDir, 'node_modules'))
 execFileSync(process.execPath, [
-  new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname,
+  fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url)),
   'src/playbackGuard.ts',
   '--outDir', outDir,
   '--module', 'commonjs',
   '--target', 'es2020',
   '--skipLibCheck',
   '--ignoreConfig',
-], { cwd: new URL('..', import.meta.url).pathname, stdio: 'inherit' })
+], { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: 'inherit' })
 
 const {
   withPlaybackTimeout,
@@ -114,4 +114,17 @@ test('App and desktopBridge enforce graceful audio teardown on close and timeout
   assert.match(app, /window\.addEventListener\('beforeunload', releaseAudioForUnload\)/)
   assert.match(bridge, /export function registerBeforeDesktopClose/)
   assert.match(bridge, /runBeforeDesktopCloseHooks\(\)\s*\n\s*const result = await invokeCurrentWindowControl\('close_current_window'\)/)
+})
+
+test('frontend/scripts/*.mjs never use raw import.meta.url.pathname without fileURLToPath', () => {
+  const forbidden = new RegExp('import\\.meta\\.url\\)\\.pathname')
+  const offenders = []
+  for (const name of fs.readdirSync(__dirname).sort()) {
+    if (!name.endsWith('.mjs')) continue
+    const content = fs.readFileSync(path.join(__dirname, name), 'utf8')
+    if (forbidden.test(content)) {
+      offenders.push(name)
+    }
+  }
+  assert.deepEqual(offenders, [], `Found Windows-incompatible URL.pathname usage in: ${offenders.join(', ')}`)
 })

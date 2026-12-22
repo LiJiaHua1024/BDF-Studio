@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-const frontendDir = new URL('..', import.meta.url).pathname
+const frontendDir = fileURLToPath(new URL('..', import.meta.url))
 
 test('Domain 2 editors preserve off-grid tempo ticks, draw automation lines, restore HiDPI scroll, and prevent wheel defaults (W17-D2-01..04)', () => {
   const tempo = readFileSync(join(frontendDir, 'src/components/TempoLane.tsx'), 'utf-8')

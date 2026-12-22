@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-const frontendDir = new URL('..', import.meta.url).pathname
+const frontendDir = fileURLToPath(new URL('..', import.meta.url))
 
 test('ArrangementView handles Delete and 0 shortcuts for selected MIDI/vocal clips and guards audio Shift/Ctrl header clicks and frozen voice drops (W16-D3-01..03)', () => {
   const src = readFileSync(join(frontendDir, 'src/components/ArrangementView.tsx'), 'utf-8')
