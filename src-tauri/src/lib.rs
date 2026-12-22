@@ -1188,7 +1188,7 @@ fn desktop_close(
         let shared_clone = Arc::clone(state.inner());
         let app_clone = app.clone();
         thread::spawn(move || {
-            thread::sleep(Duration::from_millis(15));
+            thread::sleep(Duration::from_millis(60));
             force_exit_app(&app_clone, &shared_clone);
         });
         return WindowControlResult {
@@ -1447,7 +1447,7 @@ async fn desktop_resolve_close(
             let shared_clone = Arc::clone(state.inner());
             let app_clone = app.clone();
             thread::spawn(move || {
-                thread::sleep(Duration::from_millis(20));
+                thread::sleep(Duration::from_millis(60));
                 force_exit_app(&app_clone, &shared_clone);
             });
             Ok(serde_json::json!({ "ok": true }))

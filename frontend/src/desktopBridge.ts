@@ -247,7 +247,27 @@ export function toggleMaximizeCurrentDesktopWindow(): Promise<DesktopWindowContr
   return invokeCurrentWindowControl('toggle_maximize_current_window')
 }
 
+const beforeDesktopCloseListeners = new Set<() => void>()
+
+export function registerBeforeDesktopClose(listener: () => void): () => void {
+  beforeDesktopCloseListeners.add(listener)
+  return () => {
+    beforeDesktopCloseListeners.delete(listener)
+  }
+}
+
+export function runBeforeDesktopCloseHooks(): void {
+  for (const listener of Array.from(beforeDesktopCloseListeners)) {
+    try {
+      listener()
+    } catch {
+      // Never let a close cleanup hook prevent the window from closing.
+    }
+  }
+}
+
 export async function closeCurrentDesktopWindow(): Promise<DesktopWindowControlResult | null> {
+  runBeforeDesktopCloseHooks()
   const result = await invokeCurrentWindowControl('close_current_window')
   if (!result?.ok && typeof window !== 'undefined') {
     try { window.close() } catch {}
