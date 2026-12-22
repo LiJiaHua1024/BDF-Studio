@@ -86,10 +86,14 @@ def test_custom_daw_tooltip_replaces_native_title_and_restores_on_leave_or_click
                 assert box["y"] >= 4 and box["y"] + box["height"] <= 856
 
                 # 2. Clicking immediately dismisses the tooltip and restores native title in DOM
-                #    so automation/accessibility queries still see [title="..."].
+                #    so automation/accessibility queries still see [title="..."], even across
+                #    post-click reflow pointerover events while the pointer stays stationary.
                 loop_btn.click()
                 page.wait_for_timeout(120)
                 assert page.locator(".bdf-tooltip").count() == 0
+                assert loop_btn.get_attribute("title") == original_title
+                assert loop_btn.get_attribute("data-bdf-title-stash") is None
+                loop_btn.dispatch_event("pointerover", {"pointerType": "mouse"})
                 assert loop_btn.get_attribute("title") == original_title
                 assert loop_btn.get_attribute("data-bdf-title-stash") is None
 

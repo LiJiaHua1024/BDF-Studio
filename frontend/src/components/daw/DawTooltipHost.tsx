@@ -70,6 +70,7 @@ export function DawTooltipHost() {
   const tooltipRef = useRef<HTMLDivElement | null>(null)
   const activeAnchorRef = useRef<Element | null>(null)
   const suppressedAnchorRef = useRef<Element | null>(null)
+  const suppressedPointRef = useRef<{ x: number; y: number } | null>(null)
   const visibleAnchorRef = useRef<Element | null>(null)
   const stashedElementsRef = useRef<Element[]>([])
   const observerRef = useRef<MutationObserver | null>(null)
@@ -149,11 +150,13 @@ export function DawTooltipHost() {
       setTooltip(prev => (prev ? null : prev))
     }
 
-    const dismissAll = (suppressCurrent = false) => {
+    const dismissAll = (suppressCurrent = false, point: { x: number; y: number } | null = null) => {
       if (suppressCurrent && activeAnchorRef.current) {
         suppressedAnchorRef.current = activeAnchorRef.current
+        suppressedPointRef.current = point
       } else if (!suppressCurrent) {
         suppressedAnchorRef.current = null
+        suppressedPointRef.current = null
       }
       activeAnchorRef.current = null
       hideTooltip(false)
@@ -182,14 +185,31 @@ export function DawTooltipHost() {
         if (activeAnchorRef.current || stashedElementsRef.current.length > 0 || visibleAnchorRef.current) {
           activeAnchorRef.current = null
           suppressedAnchorRef.current = null
+          suppressedPointRef.current = null
           hideTooltip(true)
           restoreStashedTitles()
         }
         return
       }
 
+      if (anchor === suppressedAnchorRef.current) {
+        // After a click, ignore layout-shift/reflow pointerover and sub-2px jitter
+        // so dynamic title updates (and DOM title queries) remain intact while stationary.
+        const pt = suppressedPointRef.current
+        const moved = event.type === 'pointermove'
+          && pt !== null
+          && Math.hypot(event.clientX - pt.x, event.clientY - pt.y) > 2
+        if (!moved) return
+        activeAnchorRef.current = anchor
+        if (anchor.hasAttribute('title')) {
+          stashAncestorTitles(anchor)
+        }
+        hideTooltip(false)
+        return
+      }
+
       if (anchor === activeAnchorRef.current) {
-        // Guard against a fresh title attribute added after click suppression.
+        // Guard against a fresh title attribute added while actively hovered.
         if (anchor.hasAttribute('title')) {
           stashAncestorTitles(anchor)
         }
@@ -198,15 +218,11 @@ export function DawTooltipHost() {
 
       if (suppressedAnchorRef.current && anchor !== suppressedAnchorRef.current) {
         suppressedAnchorRef.current = null
+        suppressedPointRef.current = null
       }
 
       activeAnchorRef.current = anchor
       stashAncestorTitles(anchor)
-
-      if (anchor === suppressedAnchorRef.current) {
-        hideTooltip(false)
-        return
-      }
 
       if (visibleAnchorRef.current && visibleAnchorRef.current !== anchor) {
         warmUntilRef.current = Date.now() + WARM_WINDOW_MS
@@ -215,8 +231,8 @@ export function DawTooltipHost() {
       scheduleShow(anchor)
     }
 
-    const handlePointerDown = () => {
-      dismissAll(true)
+    const handlePointerDown = (event: PointerEvent) => {
+      dismissAll(true, { x: event.clientX, y: event.clientY })
     }
 
     const handleImmediateDismiss = () => {
