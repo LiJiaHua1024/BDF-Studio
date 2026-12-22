@@ -16,6 +16,7 @@ class _ReentrantProjectLockState:
     def __init__(self) -> None:
         self.cond = threading.Condition()
         self.owner: tuple[str, Any] | None = None
+        self.owner_loop_thread_id: int | None = None
         self.depth: int = 0
         self.file_cm: Any = None
 
@@ -44,6 +45,14 @@ def _sync_owner_for(lock_key: str) -> tuple[str, Any]:
     return ("thread", threading.get_ident())
 
 
+def _has_running_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
 def _release_lock_state(state: _ReentrantProjectLockState, owner: tuple[str, Any]) -> None:
     file_cm_to_close = None
     with state.cond:
@@ -62,6 +71,7 @@ def _release_lock_state(state: _ReentrantProjectLockState, owner: tuple[str, Any
             if state.owner == owner:
                 state.depth = 0
                 state.owner = None
+                state.owner_loop_thread_id = None
                 state.cond.notify_all()
 
 
@@ -70,8 +80,20 @@ def _reentrant_file_lock(lock_key: str, lock_path: Path):
     """Hold a reentrant in-process mutex plus an outermost cross-process file lock."""
     state = _lock_state_for(lock_key)
     owner = _sync_owner_for(lock_key)
+    current_tid = threading.get_ident()
+    on_running_loop = _has_running_event_loop()
     with state.cond:
         while state.owner is not None and state.owner != owner:
+            if (
+                on_running_loop
+                and state.owner[0] == "async"
+                and state.owner_loop_thread_id == current_tid
+            ):
+                raise RuntimeError(
+                    "Cannot synchronously acquire contended project_mutation_lock on the event-loop thread "
+                    "while another async_project_mutation_lock holds it; use async_project_mutation_lock "
+                    "or offload to asyncio.to_thread"
+                )
             state.cond.wait()
         state.owner = owner
         prev_depth = state.depth
@@ -85,6 +107,7 @@ def _reentrant_file_lock(lock_key: str, lock_path: Path):
                 if state.owner == owner:
                     state.depth = 0
                     state.owner = None
+                    state.owner_loop_thread_id = None
                     state.cond.notify_all()
             raise
         with state.cond:
@@ -122,10 +145,12 @@ async def async_project_mutation_lock(store: ProjectStore, project_id: str):
     reentrant_async = existing_async is not None and existing_async[0] == lock_key
     async_token = existing_async[1] if reentrant_async else object()
     owner = ("async", async_token)
+    loop_tid = threading.get_ident()
     while True:
         with state.cond:
             if state.owner is None or state.owner == owner:
                 state.owner = owner
+                state.owner_loop_thread_id = loop_tid
                 prev_depth = state.depth
                 state.depth += 1
                 break
@@ -159,6 +184,7 @@ async def async_project_mutation_lock(store: ProjectStore, project_id: str):
                 if state.owner == owner:
                     state.depth = 0
                     state.owner = None
+                    state.owner_loop_thread_id = None
                     state.cond.notify_all()
             raise
         with state.cond:
