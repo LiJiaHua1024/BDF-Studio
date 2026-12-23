@@ -3919,7 +3919,10 @@ export default function ArrangementView(props: Props) {
       const incoming = serverProject?.tracks?.find((track: any) => track.id === trackId)
       if (!target || !incoming) continue
       const baseTrack = undoBase?.tracks.find(track => track.id === trackId)
-      if (baseTrack && trackPayloadFingerprint(target, false) !== trackPayloadFingerprint(baseTrack, false)) {
+      const targetFp = trackPayloadFingerprint(target, false)
+      const baseFp = baseTrack ? trackPayloadFingerprint(baseTrack, false) : ''
+      const incomingFp = trackPayloadFingerprint(incoming, false)
+      if (baseTrack && targetFp !== baseFp && targetFp !== incomingFp) {
         // Track was modified locally while the request was in flight: preserve local edits and only merge newly added items (fe-arrange-05).
         target.notes = mergeByIdPreservingLocal(target.notes, baseTrack.notes, incoming.notes)
         target.vocal_clips = mergeByIdPreservingLocal(target.vocal_clips, baseTrack.vocal_clips, incoming.vocal_clips)
@@ -3944,7 +3947,10 @@ export default function ArrangementView(props: Props) {
       const incoming = serverProject?.tracks?.find((track: any) => track.id === trackId)
       if (!target || !incoming) continue
       const baseTrack = undoBase?.tracks.find(track => track.id === trackId)
-      if (baseTrack && trackPayloadFingerprint(target, true) !== trackPayloadFingerprint(baseTrack, true)) {
+      const targetFp = trackPayloadFingerprint(target, true)
+      const baseFp = baseTrack ? trackPayloadFingerprint(baseTrack, true) : ''
+      const incomingFp = trackPayloadFingerprint(incoming, true)
+      if (baseTrack && targetFp !== baseFp && targetFp !== incomingFp) {
         target.notes = mergeByIdPreservingLocal(target.notes, baseTrack.notes, incoming.notes)
         target.vocal_clips = mergeByIdPreservingLocal(target.vocal_clips, baseTrack.vocal_clips, incoming.vocal_clips)
         target.breaths = mergeByIdPreservingLocal(target.breaths, baseTrack.breaths, incoming.breaths)

@@ -157,7 +157,7 @@ test('fe-arrange-01, fe-arrange-04, fe-arrange-05, DIFF-GAP-FE-03, DIFF-GAP-FE-0
   assert.match(arrSrc, /intervals\.some\(interval => vStart < interval\.start && vEnd > interval\.end\)/)
   assert.match(arrSrc, /const nextPhonemes = Array\.isArray\(note\.phonemes\)/)
   assert.match(arrSrc, /function mergeByIdPreservingLocal/)
-  assert.match(arrSrc, /trackPayloadFingerprint\(target, true\) !== trackPayloadFingerprint\(baseTrack, true\)/)
+  assert.match(arrSrc, /targetFp !== baseFp && targetFp !== incomingFp/)
 })
 
 test('FE-EDITOR-01 and FE-EDITOR-02 in AutomationLane.tsx and PianoRoll.tsx', () => {

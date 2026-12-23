@@ -4328,6 +4328,7 @@ export default function App() {
     }
   }, [masterVolumeSetting])
 
+  const lastPlaybackCacheProjectIdRef = useRef<string | null>(null)
   const preloadPlaybackMedia = useCallback((targetProject: Project) => {
     const urls = Array.from(new Set(targetProject.tracks.flatMap(track => {
       const independent = independentVocalPlaybackSources(targetProject, track)
@@ -4337,8 +4338,12 @@ export default function App() {
         ...(track.clips || []).map(clip => renderFileUrl(clip.path)),
       ]
     }).filter((url): url is string => Boolean(url))))
-    // Evict decoded buffers from previously viewed projects so tab memory stays bounded (X-RACE-02).
-    decodedPlaybackBuffers.retainOnly(new Set(urls))
+    // Evict decoded buffers from previously viewed projects on project switch while
+    // retaining in-project undo/redo buffers within the bounded LRU budget (X-RACE-02).
+    if (lastPlaybackCacheProjectIdRef.current !== null && lastPlaybackCacheProjectIdRef.current !== targetProject.id) {
+      decodedPlaybackBuffers.retainOnly(new Set(urls))
+    }
+    lastPlaybackCacheProjectIdRef.current = targetProject.id
     if (!urls.length) return
     const decodeContext = playbackDecodeContext()
     for (const url of urls) void decodePlaybackBuffer(decodeContext, url).catch(() => {})
