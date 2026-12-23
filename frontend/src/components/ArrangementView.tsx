@@ -4,7 +4,7 @@ import { X } from 'lucide-react'
 import { api, authedFetch, renderFileUrl } from '../api'
 import { tStatus, tr, useI18n } from '../i18n'
 import { DawKnob, DawSelect, SegmentedControl, dawConfirm } from './daw'
-import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
+import { crossfadeGainAt, crossfadeGainFromIntervals, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
 import type { ArrangementScoreSelection, AudioClip, MidiClip, Note, Project, RenderJob, TimelineState, Track, VocalClip, WarpMarker } from '../types'
 import { frozenTrackIsFresh } from '../freeze'
 import { gridStepTicks, snapTicksToStep, sliceMidiControllerCurves, type GridSnapMode } from '../types'
@@ -874,7 +874,8 @@ export default function ArrangementView(props: Props) {
     if (dragRef.current) dragRef.current.startX -= deltaPx
     if (loopDragRef.current) loopDragRef.current.startX -= deltaPx
     setMarquee(currentMarquee => currentMarquee ? { ...currentMarquee, startX: currentMarquee.startX - deltaPx } : currentMarquee)
-    props.onTimelineChange({ ...props.timeline, scrollTicks: next }, { systemGenerated: true })
+    // Edge auto-scroll is a user drag gesture; suspend follow-playback so the two scroll loops never fight (fe-arrange-04).
+    props.onTimelineChange({ ...props.timeline, scrollTicks: next }, { systemGenerated: false, sourceId: 'arrangement-edge-scroll' })
     return applied
   }
 
@@ -1648,18 +1649,20 @@ export default function ArrangementView(props: Props) {
             const visibleDuration = tickDurationSeconds(props.project, clip.start_ticks, duration)
             const startRatio = Math.max(0, Math.min(1, sourceOffset / Math.max(0.001, waveform.durationSeconds)))
             const endRatio = Math.max(startRatio, Math.min(1, (sourceOffset + visibleDuration) / Math.max(0.001, waveform.durationSeconds)))
+            // Pre-compute fades and crossfade intervals once per clip outside the per-pixel loop (fe-arrange-02).
+            const fadeIn = Math.min(Math.max(0, clip.fade_in_ticks || 0), duration)
+            const fadeOut = Math.min(Math.max(0, clip.fade_out_ticks || 0), Math.max(0, duration - fadeIn))
+            const clipCrossfades = crossfadeIntervals(track, clip)
             ctx.beginPath()
             for (let px = 0; px < usable; px++) {
               const ratio = startRatio + (px / usable) * (endRatio - startRatio)
               const index = Math.min(waveform.peaks.length - 1, Math.floor(ratio * waveform.peaks.length))
               const clipTickPosition = (px / usable) * duration
-              const fadeIn = Math.min(Math.max(0, clip.fade_in_ticks || 0), duration)
-              const fadeOut = Math.min(Math.max(0, clip.fade_out_ticks || 0), Math.max(0, duration - fadeIn))
               const manualFadeGain = Math.min(
                 fadeIn ? Math.max(0, Math.min(1, clipTickPosition / fadeIn)) : 1,
                 fadeOut ? Math.max(0, Math.min(1, (duration - clipTickPosition) / fadeOut)) : 1,
               )
-              const fadeGain = manualFadeGain * crossfadeGainAt(track, clip, clip.start_ticks + clipTickPosition)
+              const fadeGain = manualFadeGain * crossfadeGainFromIntervals(clipCrossfades, clip.start_ticks + clipTickPosition)
               const amp = Math.max(0.5, waveform.peaks[index] * maxAmp * fadeGain)
               const wx = x + 3 + px + 0.5
               ctx.moveTo(wx, centerL - amp); ctx.lineTo(wx, centerL + amp)
@@ -2411,8 +2414,8 @@ export default function ArrangementView(props: Props) {
       const targetMediaTrackIds = mediaTrackIds.map(trackId => response.media_tracks?.find((item: any) => item.track_id === trackId)?.target_track_id || trackId)
       const mutationTrackIds = [...new Set([...mediaTrackIds, ...targetMediaTrackIds, ...trackIds, ...targetTrackIds])]
       if (!commitAsyncServerMutation(targetProjectId, undoBase, project => mediaTrackIds.length
-        ? mergeArrangementRangeMutation(project, response.project, mutationTrackIds)
-        : mergeVocalRangeMutation(project, response.project, mutationTrackIds), epoch)) return
+        ? mergeArrangementRangeMutation(project, response.project, mutationTrackIds, undoBase)
+        : mergeVocalRangeMutation(project, response.project, mutationTrackIds, undoBase), epoch)) return
       const movedStart = Math.max(0, startTicks + appliedDelta)
       const movedEnd = movedStart + (endTicks - startTicks)
       const movedItems: RangeClipItem[] = []
@@ -3848,7 +3851,7 @@ export default function ArrangementView(props: Props) {
       if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
       const serverProject = response.project
       const mutatedTrackIds = [...new Set([...mediaTrackIds, ...vocalTrackIds])]
-      if (!commitAsyncServerMutation(targetProjectId, undoBase, project => mergeArrangementRangeMutation(project, serverProject, mutatedTrackIds), epoch)) return
+      if (!commitAsyncServerMutation(targetProjectId, undoBase, project => mergeArrangementRangeMutation(project, serverProject, mutatedTrackIds, undoBase), epoch)) return
 
       const remapped: RangeClipItem[] = []
       for (const trackResult of response.tracks || []) {
@@ -3890,30 +3893,81 @@ export default function ArrangementView(props: Props) {
     props.onSelectVocalClip?.(trackId, clipId)
   }
 
-  function mergeVocalRangeMutation(project: Project, serverProject: any, trackIds: string[]) {
-    for (const trackId of trackIds) {
-      const target = project.tracks.find(track => track.id === trackId)
-      const incoming = serverProject?.tracks?.find((track: any) => track.id === trackId)
-      if (target && incoming) {
-        target.notes = incoming.notes
-        target.vocal_clips = incoming.vocal_clips || []
-        target.automation = incoming.automation
-        target.breaths = incoming.breaths || []
-      }
-    }
+  function trackPayloadFingerprint(track: Track | undefined, includeMedia: boolean): string {
+    if (!track) return ''
+    return JSON.stringify(includeMedia
+      ? { notes: track.notes, vocal_clips: track.vocal_clips || [], automation: track.automation, breaths: track.breaths || [], clips: track.clips, midi_clips: track.midi_clips || [] }
+      : { notes: track.notes, vocal_clips: track.vocal_clips || [], automation: track.automation, breaths: track.breaths || [] })
   }
 
-  function mergeArrangementRangeMutation(project: Project, serverProject: any, trackIds: string[]) {
+  function mergeByIdPreservingLocal<T extends { id: string }>(
+    currentItems: T[] | undefined,
+    baseItems: T[] | undefined,
+    incomingItems: T[] | undefined,
+  ): T[] {
+    const current = Array.isArray(currentItems) ? currentItems : []
+    const baseIds = new Set((Array.isArray(baseItems) ? baseItems : []).map(item => item.id))
+    const currentIds = new Set(current.map(item => item.id))
+    const added = (Array.isArray(incomingItems) ? incomingItems : []).filter(item => !baseIds.has(item.id) && !currentIds.has(item.id))
+    return [...current, ...added]
+  }
+
+  function mergeVocalRangeMutation(project: Project, serverProject: any, trackIds: string[], undoBase?: Project) {
+    let preservedLocalEdits = false
     for (const trackId of trackIds) {
       const target = project.tracks.find(track => track.id === trackId)
       const incoming = serverProject?.tracks?.find((track: any) => track.id === trackId)
       if (!target || !incoming) continue
+      const baseTrack = undoBase?.tracks.find(track => track.id === trackId)
+      const targetFp = trackPayloadFingerprint(target, false)
+      const baseFp = baseTrack ? trackPayloadFingerprint(baseTrack, false) : ''
+      const incomingFp = trackPayloadFingerprint(incoming, false)
+      if (baseTrack && targetFp !== baseFp && targetFp !== incomingFp) {
+        // Track was modified locally while the request was in flight: preserve local edits and only merge newly added items (fe-arrange-05).
+        target.notes = mergeByIdPreservingLocal(target.notes, baseTrack.notes, incoming.notes)
+        target.vocal_clips = mergeByIdPreservingLocal(target.vocal_clips, baseTrack.vocal_clips, incoming.vocal_clips)
+        target.breaths = mergeByIdPreservingLocal(target.breaths, baseTrack.breaths, incoming.breaths)
+        preservedLocalEdits = true
+        continue
+      }
+      target.notes = incoming.notes
+      target.vocal_clips = incoming.vocal_clips || []
+      target.automation = incoming.automation
+      target.breaths = incoming.breaths || []
+    }
+    if (preservedLocalEdits) {
+      setClipToolError(t('Preserved concurrent local edits made while the previous arrangement operation was completing.'))
+    }
+  }
+
+  function mergeArrangementRangeMutation(project: Project, serverProject: any, trackIds: string[], undoBase?: Project) {
+    let preservedLocalEdits = false
+    for (const trackId of trackIds) {
+      const target = project.tracks.find(track => track.id === trackId)
+      const incoming = serverProject?.tracks?.find((track: any) => track.id === trackId)
+      if (!target || !incoming) continue
+      const baseTrack = undoBase?.tracks.find(track => track.id === trackId)
+      const targetFp = trackPayloadFingerprint(target, true)
+      const baseFp = baseTrack ? trackPayloadFingerprint(baseTrack, true) : ''
+      const incomingFp = trackPayloadFingerprint(incoming, true)
+      if (baseTrack && targetFp !== baseFp && targetFp !== incomingFp) {
+        target.notes = mergeByIdPreservingLocal(target.notes, baseTrack.notes, incoming.notes)
+        target.vocal_clips = mergeByIdPreservingLocal(target.vocal_clips, baseTrack.vocal_clips, incoming.vocal_clips)
+        target.breaths = mergeByIdPreservingLocal(target.breaths, baseTrack.breaths, incoming.breaths)
+        target.clips = mergeByIdPreservingLocal(target.clips, baseTrack.clips, incoming.clips)
+        target.midi_clips = mergeByIdPreservingLocal(target.midi_clips, baseTrack.midi_clips, incoming.midi_clips)
+        preservedLocalEdits = true
+        continue
+      }
       target.notes = incoming.notes
       target.vocal_clips = incoming.vocal_clips || []
       target.automation = incoming.automation
       target.breaths = incoming.breaths || []
       target.clips = incoming.clips
       target.midi_clips = incoming.midi_clips
+    }
+    if (preservedLocalEdits) {
+      setClipToolError(t('Preserved concurrent local edits made while the previous arrangement operation was completing.'))
     }
   }
 
@@ -4298,7 +4352,7 @@ export default function ArrangementView(props: Props) {
       }, groupStart)
       const serverProject = response.project
       const mutatedTrackIds = [...new Set<string>((response.tracks || []).map((item: any) => String(item.track_id)))]
-      if (!commitAsyncServerMutation(targetProjectId, undoBase, project => mergeArrangementRangeMutation(project, serverProject, mutatedTrackIds), epoch)) return
+      if (!commitAsyncServerMutation(targetProjectId, undoBase, project => mergeArrangementRangeMutation(project, serverProject, mutatedTrackIds, undoBase), epoch)) return
 
       const nextSelection: { trackId: string; clipId: string }[] = []
       for (const trackResult of response.tracks || []) {
@@ -4393,7 +4447,7 @@ export default function ArrangementView(props: Props) {
       const vocalMutation = await runVocalRangeMutation(selection, operation, 0, targetProjectId)
       if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
       if (!commitAsyncServerMutation(targetProjectId, undoBase, project => {
-        if (vocalMutation) mergeVocalRangeMutation(project, vocalMutation.serverProject, vocalMutation.vocalTrackIds)
+        if (vocalMutation) mergeVocalRangeMutation(project, vocalMutation.serverProject, vocalMutation.vocalTrackIds, undoBase)
         mutateAudioMidiRangeLocal(project, selection, operation)
       }, epoch)) return
       setRangeSelection(null)
@@ -4616,6 +4670,14 @@ export default function ArrangementView(props: Props) {
       setMenu(null)
       return
     }
+    // Reject cross-track ripple delete whenever ANY track is frozen so tempo/signature/chord/video
+    // lanes never desynchronize from frozen tracks (fe-arrange-01, matches backend).
+    if (frozenTrackIds.size > 0) {
+      const frozenTrack = props.project.tracks.find(track => track.frozen)
+      if (frozenTrack) setClipToolError(frozenTrackMessage(frozenTrack))
+      setMenu(null)
+      return
+    }
     const skippedFrozen = allItems.find(item => frozenTrackIds.has(item.trackId))
     const ordered = [...items].sort((a, b) => a.clip.start_ticks - b.clip.start_ticks)
     const intervals: { start: number; end: number }[] = []
@@ -4625,6 +4687,17 @@ export default function ArrangementView(props: Props) {
       const last = intervals[intervals.length - 1]
       if (last && start <= last.end) last.end = Math.max(last.end, end)
       else intervals.push({ start, end })
+    }
+    // Reject mid-video ripple delete upfront instead of silently truncating the post-range tail (DIFF-GAP-FE-03).
+    const existingVideo = props.project.video_track?.clip
+    if (existingVideo) {
+      const vStart = existingVideo.start_ticks
+      const vEnd = vStart + existingVideo.duration_ticks
+      if (intervals.some(interval => vStart < interval.start && vEnd > interval.end)) {
+        setClipToolError(t('Cannot ripple-delete inside the middle of a video clip because the video track supports only one continuous clip; trim or clear the video clip first.'))
+        setMenu(null)
+        return
+      }
     }
     const rippleLanePoints = <T extends { ticks: number }>(lane: T[], start: number, end: number, ripple: number, keepZero = false) => {
       const shifted = lane
@@ -4791,41 +4864,76 @@ export default function ArrangementView(props: Props) {
             if (nEnd <= interval.start) return [note]
             if (note.start_ticks >= interval.end) return [{ ...note, start_ticks: Math.max(0, note.start_ticks - ripple) }]
             if (note.start_ticks >= interval.start && nEnd <= interval.end) return []
+            const noteStartSec = ticksToSeconds(project, note.start_ticks)
+            const cutStartMs = Math.max(0, (ticksToSeconds(project, interval.start) - noteStartSec) * 1000)
+            const cutEndMs = Math.max(cutStartMs, (ticksToSeconds(project, interval.end) - noteStartSec) * 1000)
+            const cutDurMs = Math.max(0, cutEndMs - cutStartMs)
+            // Preserve phoneme timings and pitch_curve slices instead of wiping them on ripple cut (DIFF-GAP-FE-04).
             if (note.start_ticks < interval.start && nEnd > interval.end) {
+              const nextDurTicks = Math.max(1, nEnd - note.start_ticks - ripple)
+              const nextPhonemes = Array.isArray(note.phonemes)
+                ? note.phonemes
+                    .filter(ph => ph.start_ms + ph.duration_ms <= cutStartMs || ph.start_ms >= cutEndMs)
+                    .map(ph => ph.start_ms >= cutEndMs ? { ...ph, start_ms: Math.max(0, ph.start_ms - cutDurMs) } : { ...ph })
+                : note.phonemes
+              const nextPitchCurve = Array.isArray(note.pitch_curve)
+                ? note.pitch_curve
+                    .filter(pt => pt.offset_ms <= cutStartMs || pt.offset_ms >= cutEndMs)
+                    .map(pt => pt.offset_ms >= cutEndMs ? { ...pt, offset_ms: Math.max(0, pt.offset_ms - cutDurMs) } : { ...pt })
+                : note.pitch_curve
               return [{
                 ...note,
-                duration_ticks: Math.max(1, nEnd - note.start_ticks - ripple),
-                phonemes: [],
-                pitch_curve: [],
+                duration_ticks: nextDurTicks,
+                phonemes: nextPhonemes,
+                pitch_curve: nextPitchCurve,
               }]
             }
             if (note.start_ticks < interval.start) {
               const newDurTicks = Math.max(1, interval.start - note.start_ticks)
-              const newDurMs = Math.max(0, (ticksToSeconds(project, interval.start) - ticksToSeconds(project, note.start_ticks)) * 1000)
+              const newDurMs = cutStartMs
+              const nextPhonemes = Array.isArray(note.phonemes)
+                ? note.phonemes
+                    .filter(ph => ph.start_ms < newDurMs)
+                    .map(ph => ({ ...ph, duration_ms: Math.max(5, Math.min(ph.duration_ms, newDurMs - ph.start_ms)) }))
+                : note.phonemes
               return [{
                 ...note,
                 duration_ticks: newDurTicks,
-                phonemes: [],
+                phonemes: nextPhonemes,
                 pitch_curve: Array.isArray(note.pitch_curve)
                   ? note.pitch_curve.filter(pt => pt.offset_ms <= newDurMs)
                   : note.pitch_curve,
               }]
             }
+            const nextPhonemes = Array.isArray(note.phonemes)
+              ? note.phonemes
+                  .filter(ph => ph.start_ms + ph.duration_ms > cutEndMs)
+                  .map(ph => {
+                    const shiftedStart = Math.max(0, ph.start_ms - cutEndMs)
+                    const shiftedEnd = Math.max(shiftedStart + 5, ph.start_ms + ph.duration_ms - cutEndMs)
+                    return { ...ph, start_ms: shiftedStart, duration_ms: Math.max(5, shiftedEnd - shiftedStart) }
+                  })
+              : note.phonemes
+            const nextPitchCurve = Array.isArray(note.pitch_curve)
+              ? note.pitch_curve
+                  .filter(pt => pt.offset_ms >= cutEndMs)
+                  .map(pt => ({ ...pt, offset_ms: Math.max(0, pt.offset_ms - cutEndMs) }))
+              : note.pitch_curve
             return [{
               ...note,
               start_ticks: interval.start,
               duration_ticks: Math.max(1, nEnd - interval.end),
-              phonemes: [],
-              pitch_curve: [],
+              phonemes: nextPhonemes,
+              pitch_curve: nextPitchCurve,
             }]
           })
           if (track.vocal_clips) {
             const sampleEnvelopePoint = <T extends { ticks: number; value: number; curve?: string; absolute_pitch?: number | null; voiced?: boolean | null }>(lane: T[], ticks: number): T | null => {
               if (!lane.length) return null
               const ordered = [...lane].sort((a, b) => a.ticks - b.ticks)
-              if (ticks < ordered[0].ticks) return { ...ordered[0], ticks, absolute_pitch: null }
+              if (ticks < ordered[0].ticks) return { ...ordered[0], ticks }
               if (ticks === ordered[0].ticks) return { ...ordered[0] }
-              if (ticks > ordered[ordered.length - 1].ticks) return { ...ordered[ordered.length - 1], ticks, absolute_pitch: null }
+              if (ticks > ordered[ordered.length - 1].ticks) return { ...ordered[ordered.length - 1], ticks }
               if (ticks === ordered[ordered.length - 1].ticks) return { ...ordered[ordered.length - 1] }
               for (let i = 0; i < ordered.length - 1; i += 1) {
                 const left = ordered[i]
@@ -4874,8 +4982,11 @@ export default function ArrangementView(props: Props) {
                 for (const key of Object.keys(origAuto)) {
                   const lane = origAuto[key]
                   if (!Array.isArray(lane)) continue
-                  const leftPt = sampleEnvelopePoint(lane, interval.start)
-                  const rightPt = sampleEnvelopePoint(lane, interval.end)
+                  const hasBefore = lane.some(pt => pt.ticks < interval.start)
+                  const hasInside = lane.some(pt => pt.ticks >= interval.start && pt.ticks < interval.end)
+                  const hasAfter = lane.some(pt => pt.ticks >= interval.end)
+                  const leftPt = hasBefore && (hasInside || hasAfter) ? sampleEnvelopePoint(lane, interval.start) : null
+                  const rightPt = hasAfter && (hasBefore || hasInside) ? sampleEnvelopePoint(lane, interval.end) : null
                   const leftPoints = lane.filter(pt => pt.ticks < interval.start).map(pt => ({ ...pt }))
                   if (leftPt && !leftPoints.some(pt => pt.ticks === interval.start)) leftPoints.push({ ...leftPt, ticks: interval.start })
                   const rightPoints = lane.filter(pt => pt.ticks >= interval.end).map(pt => ({ ...pt, ticks: Math.max(0, pt.ticks - ripple) }))

@@ -21,8 +21,8 @@ test('W23-D1: App.tsx auto-render, loudness context, snapshot, limiter eviction,
 
 test('W23-D2: AutomationLane pitch absolute_pitch, PianoRoll ja Kanji/phoneme clip/sibling, GM hitNote', () => {
   const auto = read('src/components/AutomationLane.tsx')
-  assert.match(auto, /if \(lane === 'pitch_cents'\) \{\s*if \(merged\.absolute_pitch === undefined\) merged\.absolute_pitch = null/)
-  assert.match(auto, /\.\.\.\(lane === 'pitch_cents' \? \{ absolute_pitch: null \} : \{\}\)/)
+  assert.match(auto, /if \(merged\.absolute_pitch === undefined && prev\.absolute_pitch != null\)/)
+  assert.match(auto, /const hasAbsAnchor = lane === 'pitch_cents' && pointDrag\.basePoint\.absolute_pitch != null/)
   assert.match(auto, /point\.absolute_pitch \+ appliedDelta \/ 100/)
 
   const pr = read('src/components/PianoRoll.tsx')
