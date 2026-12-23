@@ -33,14 +33,19 @@ export function crossfadeIntervals(track: Track, clip: AudioClip): CrossfadeInte
   return intervals
 }
 
-export function crossfadeGainAt(track: Track, clip: AudioClip, positionTicks: number): number {
+export function crossfadeGainFromIntervals(intervals: CrossfadeInterval[], positionTicks: number): number {
+  if (!intervals.length) return 1
   let gain = 1
-  for (const interval of crossfadeIntervals(track, clip)) {
+  for (const interval of intervals) {
     if (positionTicks < interval.startTicks || positionTicks > interval.endTicks) continue
     const progress = Math.max(0, Math.min(1, (positionTicks - interval.startTicks) / Math.max(1e-9, interval.endTicks - interval.startTicks)))
     gain *= interval.role === 'outgoing' ? Math.cos(progress * Math.PI / 2) : Math.sin(progress * Math.PI / 2)
   }
   return gain
+}
+
+export function crossfadeGainAt(track: Track, clip: AudioClip, positionTicks: number): number {
+  return crossfadeGainFromIntervals(crossfadeIntervals(track, clip), positionTicks)
 }
 
 function orderedMidiClips(track: Track) {

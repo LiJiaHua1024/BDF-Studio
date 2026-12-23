@@ -34,7 +34,8 @@ import { chordTrack, renderChordPlaybackBuffer } from './chords'
 import { tr, useI18n } from './i18n'
 import { videoTrack } from './video'
 import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, trackHasSingableNotes, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
-import { frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
+import { cloneProjectForUpdate, frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
+import { PlaybackBufferCache } from './playbackBufferCache'
 import { beginMidiClockTransport, clockReferenceTicks, correctiveMidiClockSeek, createMidiClockState, midiClockStatusSnapshot, observeMidiClockPulse, resetMidiClockTransport, songPositionTicks, stopMidiClockTransport, type MidiClockStatusSnapshot } from './midiClock'
 import { ackDesktopClosePrompt, applyDesktopOrCssZoom, createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, openSubWindow, parseSubWindowParams, registerBeforeDesktopClose, resolveDesktopClose, setDesktopDirtyState, shouldSuppressDesktopShortcut, takeInitialDesktopOpenFile, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
 import { ensureRunningContextWithRebuild, isPlaybackStartStale, withPlaybackTimeout } from './playbackGuard'
@@ -469,7 +470,7 @@ function newRecordedVocalClip(startTicks: number, endTicks: number) {
   }
 }
 
-const decodedPlaybackBuffers = new Map<string, Promise<AudioBuffer>>()
+const decodedPlaybackBuffers = new PlaybackBufferCache()
 let sharedPlaybackContext: AudioContext | null = null
 let sharedDecodeContext: OfflineAudioContext | null = null
 
@@ -531,9 +532,6 @@ function decodePlaybackBuffer(ctx: BaseAudioContext, url: string): Promise<Audio
       },
     )
     decodedPlaybackBuffers.set(url, cached)
-    cached.catch(() => {
-      if (decodedPlaybackBuffers.get(url) === cached) decodedPlaybackBuffers.delete(url)
-    })
   }
   return cached
 }
@@ -2684,14 +2682,54 @@ export default function App() {
     return () => window.clearInterval(timer)
   }, [])
 
+  useEffect(() => {
+    if (!isTauriDesktop() || parseSubWindowParams(window.location.search).kind) return
+    const onDesktopOpenFile = (event: Event) => {
+      const detail = (event as CustomEvent<{ path?: string }>).detail
+      const openFilePath = typeof detail?.path === 'string' ? detail.path.trim() : ''
+      if (!openFilePath) return
+      const lower = openFilePath.toLowerCase()
+      const kind = lower.endsWith('.svp')
+        ? 'svp'
+        : lower.endsWith('.ufdata')
+          ? 'ufdata'
+          : (lower.endsWith('.mid') || lower.endsWith('.midi'))
+            ? 'midi'
+            : (lower.endsWith('.musicxml') || lower.endsWith('.mxl') || lower.endsWith('.xml'))
+              ? 'musicxml'
+              : (lower.endsWith('.ustx') || lower.endsWith('.zip'))
+                ? 'ustx'
+                : (lower.endsWith('.bdfproj') || lower.endsWith('.bdf.json'))
+                  ? 'bdfproj'
+                  : /\.(wav|mp3|flac|ogg|m4a|aac|aiff|aif|ape)$/i.test(lower)
+                    ? 'audio'
+                    : null
+      if (!kind) return
+      void (async () => {
+        try {
+          const imported = await api.importDesktopProject({ kind, path: openFilePath }, desktopSessionToken())
+          if (imported?.id) {
+            window.localStorage.setItem('bdf_studio_current_project_id', imported.id)
+            const [list, loaded] = await Promise.all([api.listProjects(), api.getProject(imported.id)])
+            setProjectList(list)
+            setProjectRef(loaded)
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      })()
+    }
+    window.addEventListener('bdf-desktop-open-file', onDesktopOpenFile)
+    return () => window.removeEventListener('bdf-desktop-open-file', onDesktopOpenFile)
+  }, [])
+
   const updateProject = useCallback((mutator: (next: Project) => void, transient = true, skipSave = false, undoKey?: string) => {
     if (!transient && transactionBase.current !== null) {
       endTransactionRef.current()
     }
     const current = projectRef.current
     if (!current) return
-    const next = clone(current)
-    mutator(next)
+    const next = cloneProjectForUpdate(current, mutator)
     const frozenViolation = frozenTrackLockViolation(current, next)
     if (frozenViolation) {
       setError(tr('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: frozenViolation.name }))
@@ -4299,6 +4337,8 @@ export default function App() {
         ...(track.clips || []).map(clip => renderFileUrl(clip.path)),
       ]
     }).filter((url): url is string => Boolean(url))))
+    // Evict decoded buffers from previously viewed projects so tab memory stays bounded (X-RACE-02).
+    decodedPlaybackBuffers.retainOnly(new Set(urls))
     if (!urls.length) return
     const decodeContext = playbackDecodeContext()
     for (const url of urls) void decodePlaybackBuffer(decodeContext, url).catch(() => {})
@@ -5380,10 +5420,11 @@ export default function App() {
       timelineRafRef.current = window.requestAnimationFrame(() => {
         timelineRafRef.current = 0
         const flushed = pendingTimelineRef.current
-        const sourceId = pendingScrollSourceRef.current
         pendingTimelineRef.current = null
         pendingScrollSourceRef.current = undefined
-        if (flushed) publishTimelineScroll(flushed.scrollTicks, sourceId)
+        // Broadcast without sourceId suppression so arrangement, clip editors, and global
+        // lanes remain smoothly synchronized on every animation frame (DIFF-GAP-FE-01).
+        if (flushed) publishTimelineScroll(flushed.scrollTicks)
       })
     }
     if (timelineSyncTimerRef.current !== null) window.clearTimeout(timelineSyncTimerRef.current)

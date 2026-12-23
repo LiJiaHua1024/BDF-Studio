@@ -409,10 +409,14 @@ function AutomationLane(props: Props) {
       const prev = points[existing]
       const merged: EnvelopePoint = { ...point }
       if (merged.voiced === undefined && prev.voiced != null) merged.voiced = prev.voiced
-      if (lane === 'pitch_cents') {
-        if (merged.absolute_pitch === undefined) merged.absolute_pitch = null
-      } else if (merged.absolute_pitch === undefined && prev.absolute_pitch != null) {
-        merged.absolute_pitch = prev.absolute_pitch
+      if (merged.absolute_pitch === undefined && prev.absolute_pitch != null) {
+        if (lane === 'pitch_cents') {
+          const deltaCents = (merged.value ?? 0) - (prev.value ?? 0)
+          merged.absolute_pitch = Math.max(0, Math.min(127, prev.absolute_pitch + deltaCents / 100))
+          merged.value = prev.value
+        } else {
+          merged.absolute_pitch = prev.absolute_pitch
+        }
       }
       points[existing] = merged
     } else {
@@ -982,12 +986,22 @@ function AutomationLane(props: Props) {
         if (!track) return
         const bounds = vocalClipAutomationBounds(track, props.clipId, lane)
         const nextTicks = bounds ? Math.max(bounds.start, Math.min(bounds.end, rawNextTicks)) : rawNextTicks
-        const movedPoint: EnvelopePoint = {
-          ...pointDrag.basePoint,
-          ticks: nextTicks,
-          value: nextValue,
-          ...(lane === 'pitch_cents' ? { absolute_pitch: null } : {}),
-        }
+        const hasAbsAnchor = lane === 'pitch_cents' && pointDrag.basePoint.absolute_pitch != null
+        const movedPoint: EnvelopePoint = hasAbsAnchor
+          ? {
+              ...pointDrag.basePoint,
+              ticks: nextTicks,
+              value: pointDrag.basePoint.value,
+              absolute_pitch: Math.max(
+                0,
+                Math.min(127, (pointDrag.basePoint.absolute_pitch as number) + (nextValue - pointDrag.basePoint.value) / 100),
+              ),
+            }
+          : {
+              ...pointDrag.basePoint,
+              ticks: nextTicks,
+              value: nextValue,
+            }
         const merged = [
           ...clonePoints(pointDrag.otherPoints).filter(point => point.ticks !== nextTicks),
           movedPoint,

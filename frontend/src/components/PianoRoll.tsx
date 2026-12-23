@@ -2138,6 +2138,8 @@ export default function PianoRoll(props: Props) {
     for (const note of activeNotes) {
       let start = note.start_ticks
       let end = start + note.duration_ticks
+      const origStart = start
+      const origDur = note.duration_ticks
       for (const obstacle of otherNotes) {
         const obsStart = obstacle.start_ticks
         const obsEnd = obsStart + obstacle.duration_ticks
@@ -2147,13 +2149,24 @@ export default function PianoRoll(props: Props) {
         } else if (end > obsEnd) {
           start = obsEnd
         } else {
-          end = start
+          // Do not silently delete an active-clip note that landed inside a sibling clip's note (FE-EDITOR-02).
+          if (obsStart >= origDur) {
+            end = obsStart
+            start = Math.max(0, end - origDur)
+          } else {
+            start = obsEnd
+            end = start + origDur
+          }
         }
         if (end <= start) break
       }
       if (end > start) {
         note.start_ticks = start
         note.duration_ticks = end - start
+        resolvedActive.push(note)
+      } else {
+        note.start_ticks = origStart
+        note.duration_ticks = Math.max(1, origDur)
         resolvedActive.push(note)
       }
     }
@@ -3126,13 +3139,32 @@ export default function PianoRoll(props: Props) {
       const originals = drag.originals
       const ids = Object.keys(originals)
       if (!ids.length) return
+      const clipDragBounds = (() => {
+        const activeClipId = drag.clipId ?? props.clipId
+        if (!activeClipId || !(track.vocal_clips || []).length) return { minTick: 0, maxTick: Infinity }
+        const activeClip = (track.vocal_clips || []).find(item => item.id === activeClipId)
+        if (!activeClip) return { minTick: 0, maxTick: Infinity }
+        let minTick = 0
+        let maxTick = Infinity
+        for (const sibling of track.vocal_clips || []) {
+          if (sibling.id === activeClip.id || sibling.disabled) continue
+          const sibStart = sibling.start_ticks
+          const sibEnd = sibStart + sibling.duration_ticks
+          if (sibEnd <= activeClip.start_ticks) {
+            minTick = Math.max(minTick, sibEnd)
+          } else if (sibStart >= activeClip.start_ticks + activeClip.duration_ticks) {
+            maxTick = Math.min(maxTick, sibStart)
+          }
+        }
+        return { minTick, maxTick }
+      })()
       if (drag.mode === 'create' && drag.noteId) {
         if (!drag.createMoved && Math.abs(x - drag.startX) < 4) return
         drag.createMoved = true
         const note = track.notes.find(item => item.id === drag.noteId)
         if (note) {
           const rawEnd = tickForX(x)
-          const snappedEnd = offGrid ? Math.max(0, Math.round(rawEnd)) : snapMusical(rawEnd)
+          const snappedEnd = Math.min(clipDragBounds.maxTick, offGrid ? Math.max(0, Math.round(rawEnd)) : snapMusical(rawEnd))
           if (snappedEnd <= drag.originalStart) {
             note.duration_ticks = drag.originalDuration
           } else {
@@ -3142,7 +3174,10 @@ export default function PianoRoll(props: Props) {
       } else if (drag.mode === 'resize') {
         const minDur = (id: string) => (offGrid ? 1 : Math.min(step, originals[id].duration))
         const maxShrink = Math.min(...ids.map(id => Math.max(0, originals[id].duration - minDur(id))))
-        const allowedDelta = Math.max(deltaTicks, -maxShrink)
+        const maxGrow = Number.isFinite(clipDragBounds.maxTick)
+          ? Math.min(...ids.map(id => Math.max(0, clipDragBounds.maxTick - (originals[id].start + originals[id].duration))))
+          : Infinity
+        const allowedDelta = Math.min(maxGrow, Math.max(deltaTicks, -maxShrink))
         for (const id of ids) {
           const note = track.notes.find(n => n.id === id)
           if (note) note.duration_ticks = Math.max(minDur(id), originals[id].duration + allowedDelta)
@@ -3151,7 +3186,8 @@ export default function PianoRoll(props: Props) {
         const minStart = Math.min(...ids.map(id => originals[id].start))
         const minDur = (id: string) => (offGrid ? 1 : Math.min(step, originals[id].duration))
         const maxShrink = Math.min(...ids.map(id => Math.max(0, originals[id].duration - minDur(id))))
-        const allowedDelta = Math.max(-minStart, Math.min(deltaTicks, maxShrink))
+        const minDelta = clipDragBounds.minTick - minStart
+        const allowedDelta = Math.max(minDelta, Math.min(deltaTicks, maxShrink))
         for (const id of ids) {
           const note = track.notes.find(n => n.id === id)
           if (note) {
@@ -3161,7 +3197,10 @@ export default function PianoRoll(props: Props) {
         }
       } else if (drag.mode === 'move') {
         const minStart = Math.min(...ids.map(id => originals[id].start))
-        const allowedTickDelta = Math.max(deltaTicks, -minStart)
+        const maxEnd = Math.max(...ids.map(id => originals[id].start + originals[id].duration))
+        const minDelta = clipDragBounds.minTick - minStart
+        const maxDelta = Number.isFinite(clipDragBounds.maxTick) ? clipDragBounds.maxTick - maxEnd : Infinity
+        const allowedTickDelta = Math.min(maxDelta, Math.max(deltaTicks, minDelta))
         const minPitch = Math.min(...ids.map(id => originals[id].pitch))
         const maxPitch = Math.max(...ids.map(id => originals[id].pitch))
         const allowedPitchDelta = Math.max(MIN_PITCH - minPitch, Math.min(MAX_PITCH - maxPitch, deltaPitch))
