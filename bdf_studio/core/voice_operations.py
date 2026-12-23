@@ -46,9 +46,19 @@ def delete_voice_with_project_cleanup(
     if voice_library.is_premade_voice(voice):
         raise ValueError("built-in open demo voices cannot be deleted; assign a different voice or create a trimmed custom copy")
     usages = scan_voice_usage(store, voice)
-    if usages and not unassign:
-        project, track = usages[0]
-        raise RuntimeError(f"voice is in use by project '{project.title}' track '{track.name}'")
+    preset_usages = [
+        preset
+        for preset in voice_library.list_unison_presets()
+        if any(
+            uv.voice_id == voice.id or (voice.path and uv.reference_voice_path == voice.path)
+            for uv in preset.voices
+        )
+    ]
+    if (usages or preset_usages) and not unassign:
+        if usages:
+            project, track = usages[0]
+            raise RuntimeError(f"voice is in use by project '{project.title}' track '{track.name}'")
+        raise RuntimeError(f"voice is in use by vocal unison preset '{preset_usages[0].name}'")
     if usages:
         affected_ids = list(dict.fromkeys(project.id for project, _ in usages))
         published_projects: list[Project] = []
@@ -87,5 +97,25 @@ def delete_voice_with_project_cleanup(
         if publish_project:
             for project in published_projects:
                 publish_project(project)
+    if preset_usages:
+        presets_cleaned = 0
+        for preset in preset_usages:
+            remaining_voices = [
+                uv
+                for uv in preset.voices
+                if uv.voice_id != voice.id and not (voice.path and uv.reference_voice_path == voice.path)
+            ]
+            if not remaining_voices:
+                voice_library.delete_unison_preset(preset.id)
+            else:
+                all_presets = voice_library._load_unison_presets()
+                for idx, item in enumerate(all_presets):
+                    if item.id == preset.id:
+                        all_presets[idx] = item.model_copy(update={"voices": remaining_voices})
+                        break
+                voice_library._save_unison_presets(all_presets)
+            presets_cleaned += 1
+    else:
+        presets_cleaned = 0
     deleted = voice_library.delete(voice_id)
-    return {"deleted": deleted.model_dump(mode="json"), "unassigned": len(usages)}
+    return {"deleted": deleted.model_dump(mode="json"), "unassigned": len(usages), "presets_cleaned": presets_cleaned}

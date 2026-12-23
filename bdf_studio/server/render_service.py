@@ -2162,37 +2162,43 @@ class RenderService:
         pred["f0_hz"] = [row[1] for row in clean_fresh]
         pred["pitch_midi"] = [row[2] for row in clean_fresh]
 
+        current_input_hash = vocal_render_input_hash(project, track)
         if start_ticks is not None and end_ticks is not None and int(end_ticks) > int(start_ticks) and pred_path.is_file():
             try:
                 existing = json.loads(read_text_shared(pred_path, encoding="utf-8"))
-                start_s = float(project.ticks_to_seconds(int(start_ticks)))
-                end_s = float(project.ticks_to_seconds(int(end_ticks)))
-                kept: list[tuple[float, float, float]] = [
-                    (float(t), float(f), float(m))
-                    for t, f, m in zip(
-                        existing.get("times") or [],
-                        existing.get("f0_hz") or [],
-                        existing.get("pitch_midi") or [],
-                        strict=False,
-                    )
-                    if math.isfinite(float(t)) and math.isfinite(float(f)) and math.isfinite(float(m)) and not (start_s <= float(t) <= end_s)
-                ]
-                fresh: list[tuple[float, float, float]] = [
-                    row for row in clean_fresh if start_s <= row[0] <= end_s
-                ]
-                merged = sorted(kept + fresh, key=lambda row: row[0])
-                if merged:
-                    pred["times"] = [row[0] for row in merged]
-                    pred["f0_hz"] = [row[1] for row in merged]
-                    pred["pitch_midi"] = [row[2] for row in merged]
-                pred["recalculated_range"] = {
-                    "start_ticks": int(start_ticks),
-                    "end_ticks": int(end_ticks),
-                }
+                existing_hash = str(existing.get("vocal_input_hash") or "")
+                # Only splice out-of-range frames from the cached file when it matches the
+                # current track input hash; otherwise keep the full fresh prediction so stale
+                # out-of-range frames are never laundered as fresh under the new hash.
+                if existing_hash and existing_hash == current_input_hash:
+                    start_s = float(project.ticks_to_seconds(int(start_ticks)))
+                    end_s = float(project.ticks_to_seconds(int(end_ticks)))
+                    kept: list[tuple[float, float, float]] = [
+                        (float(t), float(f), float(m))
+                        for t, f, m in zip(
+                            existing.get("times") or [],
+                            existing.get("f0_hz") or [],
+                            existing.get("pitch_midi") or [],
+                            strict=False,
+                        )
+                        if math.isfinite(float(t)) and math.isfinite(float(f)) and math.isfinite(float(m)) and not (start_s <= float(t) <= end_s)
+                    ]
+                    fresh: list[tuple[float, float, float]] = [
+                        row for row in clean_fresh if start_s <= row[0] <= end_s
+                    ]
+                    merged = sorted(kept + fresh, key=lambda row: row[0])
+                    if merged:
+                        pred["times"] = [row[0] for row in merged]
+                        pred["f0_hz"] = [row[1] for row in merged]
+                        pred["pitch_midi"] = [row[2] for row in merged]
+                    pred["recalculated_range"] = {
+                        "start_ticks": int(start_ticks),
+                        "end_ticks": int(end_ticks),
+                    }
             except (OSError, ValueError, KeyError, TypeError):
                 pass
 
-        pred["vocal_input_hash"] = vocal_render_input_hash(project, track)
+        pred["vocal_input_hash"] = current_input_hash
         atomic_write_text(pred_path, json.dumps(pred, ensure_ascii=False, allow_nan=False))
         return {**pred, "path": str(pred_path)}
 
@@ -2241,10 +2247,14 @@ class RenderService:
                 raise ValueError("Predicted AI pitch curve contains no usable frames")
             midis = [69.0 + 12.0 * math.log2(max(1.0, hz) / 440.0) for hz in f0s]
 
+        expected_input_hash = str(pred.get("vocal_input_hash") or vocal_render_input_hash(project, track))
+
         def _apply_bake(latest_project: Project) -> tuple[int, int, int]:
             latest_track = latest_project.track(track_id)
             if latest_track.type != TrackType.VOCAL:
                 raise ValueError("AI Pitch bake is only supported on vocal tracks")
+            if expected_input_hash and vocal_render_input_hash(latest_project, latest_track) != expected_input_hash:
+                raise ValueError("Track notes or settings changed while AI Pitch prediction was running; please retry")
             notes = sorted(latest_track.active_vocal_notes(), key=lambda n: (n.start_ticks, n.pitch, n.id))
             if not notes:
                 raise ValueError("Track has no vocal notes to anchor baked AI pitch points")
@@ -2393,8 +2403,12 @@ class RenderService:
             if nid:
                 by_note.setdefault(nid, []).append(item)
 
+        expected_input_hash = str(pred.get("vocal_input_hash") or "")
+
         def _apply_phonemes(project: Project) -> tuple[Track, int]:
             track = project.track(track_id)
+            if expected_input_hash and vocal_render_input_hash(project, track) != expected_input_hash:
+                raise ValueError("Track notes or lyrics changed while AI phoneme prediction was running; please retry")
             flexible = track_allows_flexible_phoneme_timing(track)
             updated_notes = 0
             for note in track.notes:
@@ -2521,7 +2535,11 @@ class RenderService:
             installed_vb_ids = set()
         if raw_voice_id and raw_voice_id in installed_vb_ids:
             return raw_voice_id
-        is_generic_placeholder = raw_voice_id in {"", "zero-shot-reference"} or raw_voice_id.startswith("premade-")
+        is_generic_placeholder = (
+            raw_voice_id in {"", "zero-shot-reference"}
+            or raw_voice_id.startswith("premade-")
+            or raw_voice_id.startswith("voice_")
+        )
         if is_generic_placeholder:
             return track_vb_id
         if track_vb_id and raw_voice_id == str(getattr(track, "voice_id", "") or "").strip():

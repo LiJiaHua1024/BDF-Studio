@@ -44,7 +44,7 @@ def test_w31_d5_01_and_02_ripple_delete_video_fades_and_offset():
     assert vc.fade_out_ms == 1000
     validate_video_track(proj)
 
-    # Middle deletion trims to head segment so no deleted frames replay
+    # Middle deletion inside a single continuous video clip must fail loudly without mutating (DIFF-GAP-CORE-02)
     proj2 = Project(title="Video Mid Cut", ppq=480, bpm=120.0)
     proj2.tracks.append(Track(name="Audio", type=TrackType.AUDIO))
     proj2.video_track.clip = VideoClip(
@@ -53,10 +53,11 @@ def test_w31_d5_01_and_02_ripple_delete_video_fades_and_offset():
         duration_ticks=3840,
         fade_out_ms=1500,
     )
-    editing.ripple_delete_time_range(proj2, 960, 2880)
+    with pytest.raises(ValueError, match="video clip"):
+        editing.ripple_delete_time_range(proj2, 960, 2880)
     assert proj2.video_track.clip is not None
-    assert proj2.video_track.clip.duration_ticks == 960
-    assert proj2.video_track.clip.fade_out_ms == 0
+    assert proj2.video_track.clip.duration_ticks == 3840
+    assert proj2.video_track.clip.fade_out_ms == 1500
     validate_video_track(proj2)
 
 
@@ -73,7 +74,7 @@ def test_w31_d5_03_ripple_delete_chord_unroll_unique_ids():
         )
     ]
     editing.ripple_delete_time_range(proj, 480, 960)
-    ids = [ch.id for ch in proj.chord_track.clips[0].chords]
+    ids = [ch.id for clip in proj.chord_track.clips for ch in clip.chords]
     assert len(ids) == 2
     assert len(set(ids)) == 2
 

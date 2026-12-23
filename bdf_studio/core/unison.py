@@ -171,7 +171,7 @@ def unison_preset_snapshot(project: Project, track_id: str) -> dict:
     }
 
 
-def apply_unison_preset(project: Project, track_id: str, preset) -> Track:
+def apply_unison_preset(project: Project, track_id: str, preset, *, voice_library=None) -> Track:
     """Apply a local preset as fresh editable rows; preset language/tags remain library metadata."""
     track = _unison_track(project, track_id)
     data = preset if isinstance(preset, dict) else preset.model_dump(mode="json")
@@ -191,6 +191,30 @@ def apply_unison_preset(project: Project, track_id: str, preset) -> Track:
         for item in voices
     ]
     validate_unison(candidate)
+    if voice_library is not None:
+        from pathlib import Path
+        for row in candidate.unison_voices:
+            vid = (row.voice_id or "").strip()
+            ref_path = (row.reference_voice_path or "").strip()
+            if vid and vid not in {"default", "zero-shot-reference"}:
+                found_in_lib = False
+                try:
+                    found_voice = voice_library.get(vid)
+                    found_in_lib = found_voice is not None
+                    if not ref_path and getattr(found_voice, "path", None):
+                        row.reference_voice_path = found_voice.path
+                except KeyError:
+                    found_in_lib = False
+                if not found_in_lib:
+                    ref_exists = bool(ref_path) and Path(ref_path).exists()
+                    if not ref_exists:
+                        raise ValueError(
+                            f"unison preset references missing or deleted voice '{vid}'; update or recreate the preset before applying"
+                        )
+            elif ref_path and not Path(ref_path).exists():
+                raise ValueError(
+                    f"unison preset references missing reference audio '{ref_path}'; update or recreate the preset before applying"
+                )
     if not 0.0 <= candidate.unison_offset_ms <= 50.0:
         raise ValueError("unison preset offset must be within 0-50 ms")
     if not 0.0 <= candidate.unison_spread <= 1.0:
@@ -211,10 +235,8 @@ def layer_positions(count: int, amount: float) -> list[float]:
 
 
 def pan_stereo(data: np.ndarray, pan: float) -> np.ndarray:
-    if data.ndim == 1:
-        data = data[:, None]
-    if data.shape[1] == 1:
-        data = data.repeat(2, axis=1)
+    from bdf_studio.core.audio import downmix_to_stereo
+    data = downmix_to_stereo(data)
     pan = max(-1.0, min(1.0, float(pan)))
     # Equal-power panning keeps center loudness stable.
     angle = (pan + 1.0) * math.pi / 4.0

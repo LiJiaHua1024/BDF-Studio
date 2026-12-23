@@ -30,6 +30,49 @@ ENV_VOCODERS_DIR = "BDF_STUDIO_DIFFSINGER_VOCODER_DIR"
 _MAX_UNZIP_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB safety guard against malformed/bomb archives
 _MAX_UNZIP_MEMBERS = 4096
 _UNZIP_CHUNK_BYTES = 256 * 1024
+_DIFFSINGER_ARCHIVE_ALLOWED_EXTENSIONS = frozenset({
+    "",
+    ".yaml",
+    ".yml",
+    ".onnx",
+    ".txt",
+    ".json",
+    ".csv",
+    ".tsv",
+    ".md",
+    ".rst",
+    ".ini",
+    ".cfg",
+    ".conf",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".bmp",
+    ".gif",
+    ".webp",
+    ".ico",
+    ".svg",
+    ".wav",
+    ".flac",
+    ".ogg",
+    ".mp3",
+    ".frq",
+    ".pmk",
+    ".emb",
+    ".npy",
+    ".npz",
+    ".pt",
+    ".pth",
+    ".bin",
+    ".ckpt",
+    ".ust",
+    ".ustx",
+    ".mid",
+    ".midi",
+    ".xml",
+    ".license",
+})
+_DISALLOWED_PLUGIN_BUNDLE_SUFFIXES = (".vst3", ".component", ".lv2", ".app", ".framework")
 
 
 def default_diffsinger_dirs(data_dir: Path | None = None) -> tuple[Path, Path]:
@@ -378,6 +421,14 @@ def _safe_extract_zip(archive_path: Path, dest_dir: Path) -> None:
                 rel = _validate_zip_member(info)
                 if not rel.parts:
                     continue
+                if any(part.lower().endswith(_DISALLOWED_PLUGIN_BUNDLE_SUFFIXES) for part in rel.parts):
+                    raise ValueError(f"disallowed native plug-in or executable bundle in DiffSinger archive: {info.filename!r}")
+                if not info.is_dir():
+                    member_suffix = rel.suffix.lower()
+                    if member_suffix not in _DIFFSINGER_ARCHIVE_ALLOWED_EXTENSIONS:
+                        raise ValueError(
+                            f"unsupported file extension {member_suffix!r} in DiffSinger archive: {info.filename!r}"
+                        )
                 target = (dest_resolved / Path(*rel.parts)).resolve()
                 try:
                     target.relative_to(dest_resolved)

@@ -294,6 +294,9 @@ def _ensure_real_handler(cfg: dict[str, Any], cache: dict[str, Any]):
     if precision_label != "fp32" and fallback_key in cache.get("fallback_fp32_keys", ()):
         forced_dtype = "float32"
         precision_label = "fp32"
+        if fallback_key in cache.get("fallback_offload_keys", ()):
+            offload_to_cpu = True
+            offload_dit_to_cpu = True
 
     key = (model_config, device, offload_to_cpu, offload_dit_to_cpu, precision_label, compile_model)
     offload_mode = _offload_mode_label(offload_to_cpu, offload_dit_to_cpu)
@@ -418,15 +421,98 @@ def _run_real_generate(payload: dict[str, Any], cache: dict[str, Any]) -> dict[s
     nan_error = (not getattr(result, "success", False)) and _looks_like_nan_or_overflow_error(error_msg)
 
     if (nan_error or non_finite_output or silent_output) and forced_dtype != "float32":
+        # Re-evaluate CPU offload before switching to FP32 so 12GB-class GPUs do not
+        # hit a deterministic CUDA OOM loop when FP32 doubles model memory (ENG-C-01).
+        needs_offload_reinit = not (
+            bool(cfg.get("offload_to_cpu", True)) and bool(cfg.get("offload_dit_to_cpu", True))
+        )
         cache.setdefault("fallback_fp32_keys", set()).add(fallback_key)
-        enforce_handler_dtype(dit_handler, "float32", cast_modules=True)
-        cache["forced_dtype"] = "float32"
-        cache["precision_label"] = "fp32"
-        cache["key"] = (key[0], key[1], key[2], key[3], "fp32", key[5])
         precision_label = "fp32"
         precision_fallback = "float32"
-        with infer_ctx:
-            result = generate_music(dit_handler, None, params, gen_config, save_dir=save_dir)
+
+        def _reinit_fp32_with_offload():
+            cache.setdefault("fallback_offload_keys", set()).add(fallback_key)
+            cache["handler"] = None
+            cache["key"] = None
+            _release_torch_cache()
+            fp32_cfg = dict(cfg)
+            fp32_cfg["precision"] = "fp32"
+            fp32_cfg["offload_to_cpu"] = True
+            fp32_cfg["offload_dit_to_cpu"] = True
+            return _ensure_real_handler(fp32_cfg, cache)
+
+        if needs_offload_reinit:
+            (
+                dit_handler,
+                task_instructions,
+                gen_config_cls,
+                params_cls,
+                generate_music,
+                _fp32_warm_hit,
+                model_config,
+                fp32_load_ms,
+                forced_dtype,
+                precision_label,
+                offload_mode,
+                key,
+                fallback_key,
+            ) = _reinit_fp32_with_offload()
+            load_ms = round(load_ms + fp32_load_ms, 2)
+        else:
+            _release_torch_cache()
+            try:
+                enforce_handler_dtype(dit_handler, "float32", cast_modules=True)
+                cache["forced_dtype"] = "float32"
+                cache["precision_label"] = "fp32"
+                cache["key"] = (key[0], key[1], key[2], key[3], "fp32", key[5])
+            except RuntimeError as cast_exc:
+                if "out of memory" in str(cast_exc).lower():
+                    (
+                        dit_handler,
+                        task_instructions,
+                        gen_config_cls,
+                        params_cls,
+                        generate_music,
+                        _fp32_warm_hit,
+                        model_config,
+                        fp32_load_ms,
+                        forced_dtype,
+                        precision_label,
+                        offload_mode,
+                        key,
+                        fallback_key,
+                    ) = _reinit_fp32_with_offload()
+                    load_ms = round(load_ms + fp32_load_ms, 2)
+                else:
+                    raise
+
+        try:
+            with infer_ctx:
+                result = generate_music(dit_handler, None, params, gen_config, save_dir=save_dir)
+        except RuntimeError as retry_exc:
+            if "out of memory" in str(retry_exc).lower() and not needs_offload_reinit:
+                (
+                    dit_handler,
+                    task_instructions,
+                    gen_config_cls,
+                    params_cls,
+                    generate_music,
+                    _fp32_warm_hit,
+                    model_config,
+                    fp32_load_ms,
+                    forced_dtype,
+                    precision_label,
+                    offload_mode,
+                    key,
+                    fallback_key,
+                ) = _reinit_fp32_with_offload()
+                load_ms = round(load_ms + fp32_load_ms, 2)
+                with infer_ctx:
+                    result = generate_music(dit_handler, None, params, gen_config, save_dir=save_dir)
+            else:
+                # Avoid leaving a poisoned sticky FP32 cache entry on unrecoverable failure.
+                cache.get("fallback_fp32_keys", set()).discard(fallback_key)
+                raise
         audio_paths = _extract_audio_paths(result) if getattr(result, "success", False) else []
         error_msg = str(
             getattr(result, "error", None)

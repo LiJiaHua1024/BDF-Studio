@@ -177,6 +177,136 @@ def write_wav(path: Path, samples: np.ndarray, sample_rate: int, normalize: bool
     sf.write(str(path), data, sample_rate, subtype=subtype)
 
 
+def downmix_to_stereo(data: np.ndarray) -> np.ndarray:
+    """Fold mono, stereo, or multichannel PCM down to energy-balanced 2-channel stereo."""
+    arr = np.asarray(data, dtype=np.float32)
+    if arr.ndim == 1:
+        return arr[:, None].repeat(2, axis=1)
+    channels = arr.shape[1]
+    if channels == 1:
+        return arr.repeat(2, axis=1)
+    if channels == 2:
+        return arr
+    if channels == 4:
+        # Quad (FL, FR, RL, RR) energy-balanced fold-down.
+        scale = math.sqrt(0.5)
+        left = (arr[:, 0] + arr[:, 2]) * scale
+        right = (arr[:, 1] + arr[:, 3]) * scale
+        return np.stack([left, right], axis=1).astype(np.float32, copy=False)
+    if channels == 6:
+        # 5.1 (FL, FR, C, LFE, SL, SR) fold-down preserving all channels.
+        c_gain = math.sqrt(0.5)
+        lfe_gain = 0.5
+        norm = 1.0 / (1.0 + c_gain)
+        left = (arr[:, 0] + c_gain * (arr[:, 2] + arr[:, 4]) + lfe_gain * arr[:, 3]) * norm
+        right = (arr[:, 1] + c_gain * (arr[:, 2] + arr[:, 5]) + lfe_gain * arr[:, 3]) * norm
+        return np.stack([left, right], axis=1).astype(np.float32, copy=False)
+    # Generic N-channel fold-down: even channels -> L, odd channels -> R, center/odd trailing channel -> both.
+    left = np.zeros(len(arr), dtype=np.float64)
+    right = np.zeros(len(arr), dtype=np.float64)
+    left_count = 0
+    right_count = 0
+    pair_end = channels - (channels % 2)
+    for ch in range(0, pair_end, 2):
+        left += arr[:, ch]
+        right += arr[:, ch + 1]
+        left_count += 1
+        right_count += 1
+    if channels % 2 == 1:
+        extra = arr[:, channels - 1] * math.sqrt(0.5)
+        left += extra
+        right += extra
+        left_count += 1
+        right_count += 1
+    left /= math.sqrt(max(1, left_count))
+    right /= math.sqrt(max(1, right_count))
+    return np.stack([left, right], axis=1).astype(np.float32, copy=False)
+
+
+_GENERATED_PROXY_PREFIXES = ("clipproc_", "freeze-", "bounce-")
+
+
+def cleanup_superseded_generated_wav(
+    project: object | None,
+    candidate_path: str | None,
+    managed_dir: Path | None = None,
+) -> bool:
+    """Safely delete an unreferenced generated warp/process/freeze/bounce proxy WAV.
+
+    Never deletes user-uploaded source audio or any file still referenced by any
+    clip, warp_source snapshot, frozen cache, or render_path in the project.
+    """
+    if not candidate_path:
+        return False
+    try:
+        candidate = Path(str(candidate_path))
+        if not candidate.is_absolute():
+            candidate = Path.cwd() / candidate
+        resolved = candidate.resolve()
+    except OSError:
+        return False
+    name = resolved.name
+    if not (name.lower().endswith(".wav") and name.startswith(_GENERATED_PROXY_PREFIXES)):
+        return False
+    if managed_dir is not None:
+        try:
+            if not resolved.is_relative_to(managed_dir.resolve()):
+                return False
+        except OSError:
+            return False
+    if not resolved.exists() or not resolved.is_file():
+        return False
+    if project is not None:
+        referenced: set[Path] = set()
+        for track in getattr(project, "tracks", []) or []:
+            for attr in ("render_path", "reference_voice_path"):
+                val = getattr(track, attr, None)
+                if val:
+                    try:
+                        p = Path(str(val))
+                        referenced.add((p if p.is_absolute() else Path.cwd() / p).resolve())
+                    except OSError:
+                        pass
+            frozen = getattr(track, "frozen", None)
+            if frozen is not None and getattr(frozen, "audio_path", None):
+                try:
+                    p = Path(str(frozen.audio_path))
+                    referenced.add((p if p.is_absolute() else Path.cwd() / p).resolve())
+                except OSError:
+                    pass
+            for uv in getattr(track, "unison_voices", []) or []:
+                val = getattr(uv, "reference_voice_path", None)
+                if val:
+                    try:
+                        p = Path(str(val))
+                        referenced.add((p if p.is_absolute() else Path.cwd() / p).resolve())
+                    except OSError:
+                        pass
+            for vclip in getattr(track, "vocal_clips", []) or []:
+                val = getattr(vclip, "render_path", None)
+                if val:
+                    try:
+                        p = Path(str(val))
+                        referenced.add((p if p.is_absolute() else Path.cwd() / p).resolve())
+                    except OSError:
+                        pass
+            for clip in getattr(track, "clips", []) or []:
+                for raw in (getattr(clip, "path", None), (getattr(clip, "warp_source", None) or {}).get("path")):
+                    if raw:
+                        try:
+                            p = Path(str(raw))
+                            referenced.add((p if p.is_absolute() else Path.cwd() / p).resolve())
+                        except OSError:
+                            pass
+        if resolved in referenced:
+            return False
+    try:
+        resolved.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
 def mix_tracks(
     buffers: Iterable[tuple[np.ndarray, int]],
     sample_rate: int = 48000,
@@ -194,11 +324,8 @@ def mix_tracks(
         return np.zeros((0, 2), dtype=np.float32)
     mixed = np.zeros((max_len, 2), dtype=np.float32)
     for data in arrays:
-        if data.ndim == 1:
-            data = data[:, None].repeat(2, axis=1)
-        if data.shape[1] == 1:
-            data = data.repeat(2, axis=1)
-        mixed[:len(data), :2] += data[:, :2]
+        stereo = downmix_to_stereo(data)
+        mixed[:len(stereo), :2] += stereo
     if prevent_clipping:
         peak = np.max(np.abs(mixed)) if mixed.size else 0.0
         if peak > 0.98:

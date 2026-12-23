@@ -201,6 +201,37 @@ def replace_video_clip(project: Project, source: Path, media_root: Path, label: 
         project.video_track.clip = original_clip
         raise
     replacement.path = str(copied)
+    if existing.audio_detached and existing.detached_clip_id:
+        detached_id = existing.detached_clip_id
+        detached_path: str | None = None
+        for track in list(project.tracks):
+            for idx, audio_clip in enumerate(track.clips):
+                if audio_clip.id == detached_id:
+                    detached_path = audio_clip.path
+                    track.clips.pop(idx)
+                    if (
+                        not track.clips
+                        and not track.notes
+                        and not track.midi_clips
+                        and not track.vocal_clips
+                        and not track.breaths
+                    ):
+                        project.tracks = [item for item in project.tracks if item.id != track.id]
+                    break
+        if detached_path:
+            try:
+                p = Path(detached_path).resolve()
+                if p.is_relative_to(media_root.resolve()) and p.exists():
+                    still_used = any(
+                        Path(c.path).resolve() == p
+                        for t in project.tracks
+                        for c in t.clips
+                        if c.path
+                    )
+                    if not still_used:
+                        p.unlink(missing_ok=True)
+            except OSError:
+                pass
     project.touch()
     return replacement
 

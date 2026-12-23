@@ -19,6 +19,27 @@ from bdf_studio.core.models import (
     TrackType,
 )
 
+MAX_MIDI_TRACKS = 256
+MAX_MIDI_EVENTS = 500_000
+MAX_MIDI_NOTES = 100_000
+_MIDI_META_CHARSETS = ("utf-8", "gb18030", "cp932", "latin-1")
+
+
+def _decode_midi_meta_text(raw: str) -> str:
+    """Decode lossless latin-1 MIDI meta text using UTF-8 -> GB18030/GBK -> Shift-JIS -> Latin-1."""
+    if not raw:
+        return ""
+    try:
+        raw_bytes = raw.encode("latin-1")
+    except UnicodeEncodeError:
+        return raw
+    for encoding in _MIDI_META_CHARSETS:
+        try:
+            return raw_bytes.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw_bytes.decode("latin-1", errors="replace")
+
 
 class UnsupportedMidiLyricLanguageError(ValueError):
     """MIDI lyrics require a language outside the supported SoulX phone inventory."""
@@ -40,14 +61,27 @@ def _language_for_lyrics(text: str) -> str:
 
 
 def import_midi(path: Path, title: str | None = None, general_midi: bool = False, split_polyphony: bool = False) -> Project:
-    with meta_charset("utf-8"):
-        mid = mido.MidiFile(str(path), charset="utf-8")
-    project = Project(title=title or path.stem, ppq=mid.ticks_per_beat or 480)
+    # Load with lossless latin-1 so non-UTF-8 CJK meta strings (GBK/Shift-JIS) do not crash
+    # mido during file parsing; decode individual meta text strings cleanly below (FMT-B-04).
+    with meta_charset("latin-1"):
+        mid = mido.MidiFile(str(path), charset="latin-1")
+    raw_tpb = getattr(mid, "ticks_per_beat", None)
+    if raw_tpb is None or int(raw_tpb) <= 0:
+        raise ValueError(
+            "SMPTE timecode MIDI files (non-positive ticks_per_beat) are not supported; export using musical PPQ ticks"
+        )
+    if len(mid.tracks) > MAX_MIDI_TRACKS:
+        raise ValueError(f"MIDI file exceeds maximum supported track count ({MAX_MIDI_TRACKS})")
+    project = Project(title=title or path.stem, ppq=int(raw_tpb))
     tempo_events: dict[int, float] = {}
     signature_events: dict[int, tuple[int, int]] = {}
+    total_events = 0
     for midi_track in mid.tracks:
         abs_ticks = 0
         for msg in midi_track:
+            total_events += 1
+            if total_events > MAX_MIDI_EVENTS:
+                raise ValueError(f"MIDI file exceeds maximum supported event count ({MAX_MIDI_EVENTS})")
             abs_ticks += msg.time
             if msg.type == "set_tempo":
                 raw_tempo = int(getattr(msg, "tempo", 0))
@@ -89,6 +123,7 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
             current_bar_ticks = max(1, int(round(project.ppq * 4 / den * num)))
             sig_points[target_bar] = TimeSignaturePoint(bar=target_bar, numerator=num, denominator=den)
         project.signature_map = [sig_points[bar] for bar in sorted(sig_points)]
+    total_notes = 0
     for track_index, midi_track in enumerate(mid.tracks):
         active: dict[tuple[int, int], list[tuple[int, int, str]]] = {}
         pending_lyric = ""
@@ -99,7 +134,7 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
         for msg in midi_track:
             abs_ticks += msg.time
             if msg.type == "lyrics":
-                pending_lyric += msg.text
+                pending_lyric += _decode_midi_meta_text(str(msg.text or ""))
                 continue
             channel = getattr(msg, "channel", 0)
             data = channel_data.setdefault(channel, {"notes": [], "program": None})
@@ -134,13 +169,17 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
                 key = (channel, msg.note)
                 queue = active.get(key)
                 if queue:
+                    total_notes += 1
+                    if total_notes > MAX_MIDI_NOTES:
+                        raise ValueError(f"MIDI file exceeds maximum supported note count ({MAX_MIDI_NOTES})")
                     start, velocity, lyric = queue.pop(0)
                     duration = max(1, abs_ticks - start)
                     data["notes"].append(Note(start_ticks=start, duration_ticks=duration, pitch=msg.note, velocity=velocity, lyric=lyric))
         channels_with_notes = [(channel, data) for channel, data in sorted(channel_data.items()) if data["notes"]]
         if not channels_with_notes:
             continue
-        base_name = next((m.name for m in midi_track if m.type == "track_name"), f"Track {track_index + 1}")
+        raw_base_name = next((m.name for m in midi_track if m.type == "track_name"), None)
+        base_name = _decode_midi_meta_text(str(raw_base_name)) if raw_base_name is not None else f"Track {track_index + 1}"
         for channel, data in channels_with_notes:
             name = base_name if len(channels_with_notes) == 1 else f"{base_name} ch{channel + 1}"
             ordered_notes = sorted(data["notes"], key=lambda n: (n.start_ticks, n.pitch))

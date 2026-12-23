@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
-from bdf_studio.core.audio import read_audio
+from bdf_studio.core.audio import cleanup_superseded_generated_wav, read_audio
 from bdf_studio.core.models import (
     AudioClip,
     Project,
@@ -517,6 +517,8 @@ def update_clip_warp_markers(
         except OSError:
             pass
         raise
+    if previous_clip_path and str(previous_clip_path) != str(output):
+        cleanup_superseded_generated_wav(project, previous_clip_path, managed_dir=uploads_dir)
     return clip, output
 
 
@@ -811,6 +813,8 @@ def set_clip_warp_enabled(project: Project, clip: AudioClip, enabled: bool, uplo
         history = list(clip.processing_history or [])
         history.append({"operation": "warp_off", "restored_source_path": str(_resolve(clip.path))})
         clip.processing_history = history
+        if previous_clip_path and str(previous_clip_path) != str(clip.path):
+            cleanup_superseded_generated_wav(project, previous_clip_path, managed_dir=uploads_dir)
     clip.warp_active = False
     return clip, None
 
@@ -1249,6 +1253,8 @@ def process_audio_clip(
     else:
         clip.warp_source = None
         clip.warp_markers = []
+    if previous_clip_path and str(previous_clip_path) != str(output):
+        cleanup_superseded_generated_wav(project, previous_clip_path, managed_dir=uploads_dir)
     return clip, output, clip.analyzed_bpm
 
 

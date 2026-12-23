@@ -442,7 +442,6 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
         "lyric_verse_policy": "the requested or first available verse is active; all verse text is preserved on Note.lyric_verses",
     }
     tempos: dict[int, float] = {}
-    signatures: dict[int, tuple[int, int]] = {}
     imported_parts = 0
     grace_imported = 0
     grace_dropped = 0
@@ -451,6 +450,10 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
     requested_verse = str(lyric_verse) if lyric_verse not in (None, "") else ""
     grace_target_ticks = max(1, PPQ // 8)
     grace_cluster_cap_ticks = max(1, PPQ // 2)
+
+    signatures_by_tick: dict[int, tuple[int, int]] = {}
+    pickup_pad_ticks = 0
+    pickup_computed = False
 
     for part_index, part in enumerate(_children(root, "part")):
         part_id = part.attrib.get("id", f"P{part_index + 1}")
@@ -461,9 +464,12 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
         order = 0
         events: list[_RawMusicNote] = []
         pending_graces: list[_RawMusicNote] = []
+        part_first_sig: tuple[int, int] | None = None
 
         for measure_index, measure in enumerate(_children(part, "measure")):
-            measure_bar = measure_index
+            measure_start_beats = cursor_beats
+            measure_start_ticks = int(round(measure_start_beats * PPQ))
+            measure_max_beats = measure_start_beats
             for element in list(measure):
                 kind = _local(element.tag)
                 cursor_ticks = int(round(cursor_beats * PPQ))
@@ -476,7 +482,9 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                     for time_element in _children(element, "time"):
                         parsed_time = _parse_musicxml_time(time_element)
                         if parsed_time is not None:
-                            signatures[measure_bar] = parsed_time
+                            signatures_by_tick[measure_start_ticks] = parsed_time
+                            if measure_index == 0 and part_first_sig is None:
+                                part_first_sig = parsed_time
                 elif kind == "sound":
                     if element.attrib.get("tempo"):
                         try:
@@ -529,6 +537,8 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                     if not chord_tone:
                         last_note_start_beats = cursor_beats
                         cursor_beats = end_beats
+                        if cursor_beats > measure_max_beats:
+                            measure_max_beats = cursor_beats
                         if cursor_beats * PPQ > MAX_MUSICXML_SCORE_TICKS:
                             raise ValueError("MusicXML score timeline exceeds supported tick range")
                     if _child(element, "rest") is not None:
@@ -566,9 +576,21 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                         cursor_beats -= delta_beats
                     else:
                         cursor_beats += delta_beats
+                        if cursor_beats > measure_max_beats:
+                            measure_max_beats = cursor_beats
                         if cursor_beats * PPQ > MAX_MUSICXML_SCORE_TICKS:
                             raise ValueError("MusicXML score timeline exceeds supported tick range")
                     last_note_start_beats = cursor_beats
+            # Detect anacrusis / pickup measure 0 (implicit="yes" or shorter than a full initial bar)
+            # so measure 1+ aligns with bar boundaries and signature_map addresses (FMT-B-01).
+            if measure_index == 0 and not pickup_computed:
+                pickup_computed = True
+                actual_beats = measure_max_beats - measure_start_beats
+                init_num, init_den = part_first_sig or signatures_by_tick.get(0, (4, 4))
+                full_bar_beats = Fraction(init_num * 4, init_den)
+                is_implicit = measure.attrib.get("implicit", "").strip().lower() == "yes"
+                if actual_beats > 0 and actual_beats < full_bar_beats and (is_implicit or actual_beats < full_bar_beats):
+                    pickup_pad_ticks = int(round((full_bar_beats - actual_beats) * PPQ))
 
         imported, dropped = _materialize_grace_notes(pending_graces, events, int(round(cursor_beats * PPQ)), grace_target_ticks, grace_cluster_cap_ticks)
         grace_imported += imported
@@ -617,23 +639,55 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
         "dropped_without_preceding_room": grace_dropped,
     }
 
+    if pickup_pad_ticks > 0:
+        # Right-align the pickup measure to the end of bar 0 so bar 1 begins on an exact bar boundary.
+        for track in project.tracks:
+            for note in track.notes:
+                note.start_ticks += pickup_pad_ticks
+            for mclip in track.midi_clips:
+                mclip.duration_ticks += pickup_pad_ticks
+                for mnote in mclip.notes:
+                    mnote.start_ticks += pickup_pad_ticks
+        if tempos:
+            shifted_tempos: dict[int, float] = {}
+            for tick, bpm in tempos.items():
+                shifted_tempos[0 if tick == 0 else tick + pickup_pad_ticks] = bpm
+            tempos = shifted_tempos
+        if signatures_by_tick:
+            shifted_sigs: dict[int, tuple[int, int]] = {}
+            for tick, sig in signatures_by_tick.items():
+                shifted_sigs[0 if tick == 0 else tick + pickup_pad_ticks] = sig
+            signatures_by_tick = shifted_sigs
+
     if tempos:
         ordered = sorted(tempos.items())
         if ordered[0][0] != 0:
             ordered.insert(0, (0, 120.0))
         project.tempo_map = [TempoPoint(ticks=ticks, bpm=bpm, curve="step") for ticks, bpm in ordered]
         project.bpm = project.tempo_map[0].bpm
-    if signatures:
-        if 0 in signatures:
-            first = signatures[0]
-            project.time_signature = TimeSignature(numerator=first[0], denominator=first[1])
+    if signatures_by_tick:
+        ordered_sigs = sorted(signatures_by_tick.items())
+        if ordered_sigs[0][0] == 0:
+            init_num, init_den = ordered_sigs[0][1]
+            remaining_sigs = ordered_sigs[1:]
         else:
-            project.time_signature = TimeSignature(numerator=4, denominator=4)
-        project.signature_map = [
-            TimeSignaturePoint(bar=bar, numerator=value[0], denominator=value[1])
-            for bar, value in sorted(signatures.items())
-            if bar > 0
-        ]
+            init_num, init_den = 4, 4
+            remaining_sigs = ordered_sigs
+        project.time_signature = TimeSignature(numerator=init_num, denominator=init_den)
+        current_bar = 0
+        current_tick = 0
+        current_bar_ticks = max(1, int(round(PPQ * 4 / init_den * init_num)))
+        sig_points: dict[int, TimeSignaturePoint] = {}
+        for tick, (num, den) in remaining_sigs:
+            if tick <= current_tick:
+                continue
+            bar_offset = max(1, int(round((tick - current_tick) / current_bar_ticks)))
+            target_bar = max(1, current_bar + bar_offset)
+            current_tick += (target_bar - current_bar) * current_bar_ticks
+            current_bar = target_bar
+            current_bar_ticks = max(1, int(round(PPQ * 4 / den * num)))
+            sig_points[target_bar] = TimeSignaturePoint(bar=target_bar, numerator=num, denominator=den)
+        project.signature_map = [sig_points[bar] for bar in sorted(sig_points)]
 
     if not project.tracks:
         if imported_parts == 0:

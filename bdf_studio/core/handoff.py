@@ -986,6 +986,19 @@ def _prepare_vocal_clip(project: Project, track: Track, clip, root: Path) -> dic
     }
 
 
+_HANDOFF_VIDEO_SOURCE_EXTENSIONS = frozenset({
+    ".mp4",
+    ".mov",
+    ".mkv",
+    ".webm",
+    ".avi",
+    ".m4v",
+    ".ts",
+    ".mts",
+    ".m2ts",
+})
+
+
 def _prepare_video_clip(project: Project, clip_id: str, root: Path) -> dict[str, Any]:
     clip = project.video_track.clip
     if clip is None or clip.id != clip_id:
@@ -993,6 +1006,8 @@ def _prepare_video_clip(project: Project, clip_id: str, root: Path) -> dict[str,
     source = Path(clip.path)
     if not source.is_file():
         raise ValueError(f"video clip source does not exist: {source}")
+    if source.suffix.lower() not in _HANDOFF_VIDEO_SOURCE_EXTENSIONS:
+        raise ValueError(f"video clip source must be a supported video file, got {source.suffix or 'no extension'}")
     base = _clip_artifact_base(project, Track(name="Video Track", type=TrackType.AUDIO), clip.label or source.stem, clip.id)
     suffix = _output_suffix(source, ".bin")
     target = root / f"{base}{suffix}"

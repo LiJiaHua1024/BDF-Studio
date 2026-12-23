@@ -586,6 +586,10 @@ fn force_exit_app(app: &AppHandle, shared: &Arc<SharedState>) {
     });
 }
 
+fn should_force_exit_on_double_click(has_unsaved_changes: bool, close_prompt_acked: bool) -> bool {
+    !has_unsaved_changes && !close_prompt_acked
+}
+
 fn trigger_main_close_flow(app: AppHandle, shared: Arc<SharedState>) {
     if let Ok(mut guard) = shared.last_close_request.lock() {
         let double_click = guard
@@ -595,7 +599,8 @@ fn trigger_main_close_flow(app: AppHandle, shared: Arc<SharedState>) {
         if shared.close_prompt_acked.load(Ordering::SeqCst) {
             return;
         }
-        if double_click && !shared.close_prompt_acked.load(Ordering::SeqCst) {
+        let dirty = shared.has_unsaved_changes.load(Ordering::SeqCst);
+        if double_click && should_force_exit_on_double_click(dirty, shared.close_prompt_acked.load(Ordering::SeqCst)) {
             *guard = None;
             drop(guard);
             force_exit_app(&app, &shared);
@@ -707,6 +712,81 @@ fn set_status(shared: &SharedState, ready: bool, progress: f32, message: &str, e
     }
 }
 
+fn open_file_handoff_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("runtime").join("open_file_handoff")
+}
+
+fn enqueue_open_file_handoff(data_dir: &Path, file_path: &str) -> Result<PathBuf, String> {
+    let dir = open_file_handoff_dir(data_dir);
+    fs::create_dir_all(&dir).map_err(|e| format!("failed to create handoff dir: {e}"))?;
+    let nonce = generate_desktop_token();
+    let pid = std::process::id();
+    let tmp_path = dir.join(format!(".handoff-{pid}-{nonce}.tmp"));
+    let final_path = dir.join(format!("open-{pid}-{nonce}.req"));
+    fs::write(&tmp_path, file_path.as_bytes()).map_err(|e| format!("failed to write handoff request: {e}"))?;
+    fs::rename(&tmp_path, &final_path).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        format!("failed to publish handoff request: {e}")
+    })?;
+    Ok(final_path)
+}
+
+fn drain_open_file_handoff(data_dir: &Path) -> Vec<String> {
+    let dir = open_file_handoff_dir(data_dir);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|entry| entry.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("req"))
+        .collect();
+    files.sort();
+    let mut paths = Vec::new();
+    for req_path in files {
+        if let Ok(raw) = fs::read_to_string(&req_path) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                paths.push(trimmed.to_string());
+            }
+        }
+        let _ = fs::remove_file(&req_path);
+    }
+    paths
+}
+
+fn spawn_open_file_handoff_watcher(app: AppHandle, shared: Arc<SharedState>, data_dir: PathBuf) {
+    thread::spawn(move || {
+        loop {
+            thread::sleep(Duration::from_millis(350));
+            if shared.allow_main_close.load(Ordering::SeqCst) {
+                break;
+            }
+            let requests = drain_open_file_handoff(&data_dir);
+            if requests.is_empty() {
+                continue;
+            }
+            for file_path in requests {
+                if let Ok(mut g) = shared.open_file_arg.lock() {
+                    *g = Some(file_path.clone());
+                }
+                let app_handle = app.clone();
+                let payload_json = serde_json::to_string(&file_path).unwrap_or_else(|_| "\"\"".to_string());
+                let _ = app.run_on_main_thread(move || {
+                    if let Some(main_win) = app_handle.get_webview_window("main") {
+                        let _ = main_win.unminimize();
+                        let _ = main_win.show();
+                        let _ = main_win.set_focus();
+                        let js = format!(
+                            "try {{ window.dispatchEvent(new CustomEvent('bdf-desktop-open-file', {{ detail: {{ path: {payload_json} }} }})); }} catch (_e) {{}}"
+                        );
+                        let _ = main_win.eval(&js);
+                    }
+                });
+            }
+        }
+    });
+}
+
 fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
     thread::spawn(move || {
         let generation = match shared.generation.lock() {
@@ -736,12 +816,34 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
         }
 
         let log_file = paths.log_dir.join("desktop_sidecar.log");
+        let mut acquired_fresh_lock = false;
         if let Ok(mut lock_guard) = shared.instance_lock.lock() {
             if lock_guard.is_none() {
                 let lock_path = paths.data_dir.join("runtime").join("tauri_instance.lock");
                 match InstanceLockGuard::acquire(lock_path) {
-                    Ok(guard) => *lock_guard = Some(guard),
+                    Ok(guard) => {
+                        *lock_guard = Some(guard);
+                        acquired_fresh_lock = true;
+                    }
                     Err(err) => {
+                        // Forward file-association open request to the running primary instance (TAURI-01).
+                        let forwarded_file = shared.open_file_arg.lock().ok().and_then(|mut g| g.take());
+                        if let Some(file_path) = forwarded_file {
+                            match enqueue_open_file_handoff(&paths.data_dir, &file_path) {
+                                Ok(_) => {
+                                    push_log(
+                                        &shared,
+                                        format!("[BDF Studio] Forwarded file open request to running instance: {file_path}"),
+                                        Some(&log_file),
+                                    );
+                                    force_exit_app(&app, &shared);
+                                    return;
+                                }
+                                Err(handoff_err) => {
+                                    push_log(&shared, format!("[BDF Studio] Handoff failed: {handoff_err}"), Some(&log_file));
+                                }
+                            }
+                        }
                         push_log(&shared, &err, Some(&log_file));
                         set_status(
                             &shared,
@@ -755,6 +857,9 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                     }
                 }
             }
+        }
+        if acquired_fresh_lock {
+            spawn_open_file_handoff_watcher(app.clone(), Arc::clone(&shared), paths.data_dir.clone());
         }
 
         push_log(
@@ -2272,5 +2377,25 @@ mod tests {
     fn dirty_close_timeout_never_forces_exit_while_unsaved_changes_exist() {
         assert!(!super::should_force_exit_after_close_timeout(true));
         assert!(super::should_force_exit_after_close_timeout(false));
+    }
+
+    #[test]
+    fn dirty_double_click_close_never_forces_exit_while_unsaved_changes_exist() {
+        assert!(!super::should_force_exit_on_double_click(true, false));
+        assert!(!super::should_force_exit_on_double_click(true, true));
+        assert!(!super::should_force_exit_on_double_click(false, true));
+        assert!(super::should_force_exit_on_double_click(false, false));
+    }
+
+    #[test]
+    fn open_file_handoff_enqueues_and_drains_in_order() {
+        let temp = TempDir::new("open_file_handoff");
+        let req_path = super::enqueue_open_file_handoff(temp.path(), "/tmp/demo.ustx")
+            .expect("enqueue handoff request");
+        assert!(req_path.exists());
+        let drained = super::drain_open_file_handoff(temp.path());
+        assert_eq!(drained, vec!["/tmp/demo.ustx".to_string()]);
+        assert!(!req_path.exists(), "drained request file must be removed");
+        assert!(super::drain_open_file_handoff(temp.path()).is_empty());
     }
 }
