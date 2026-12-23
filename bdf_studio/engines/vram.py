@@ -29,12 +29,21 @@ from bdf_studio.engines.processes import JobCancelled
 logger = logging.getLogger(__name__)
 
 
-def _acquire_file_lock(handle, cancel_check: Callable[[], bool] | None = None) -> None:
-    if cancel_check is None:
+class VRAMBusyError(RuntimeError):
+    """Raised when GPU VRAM cannot be reserved within the caller's timeout."""
+
+
+def _acquire_file_lock(
+    handle,
+    cancel_check: Callable[[], bool] | None = None,
+    timeout_s: float | None = None,
+) -> None:
+    if cancel_check is None and timeout_s is None:
         acquire_file_lock(handle)
         return
-    if cancel_check():
+    if cancel_check is not None and cancel_check():
         raise JobCancelled("VRAM lock reservation cancelled")
+    deadline = (time.monotonic() + max(0.0, float(timeout_s))) if timeout_s is not None else None
     try:
         if os.fstat(handle.fileno()).st_size == 0:
             handle.write(b"\0")
@@ -45,19 +54,21 @@ def _acquire_file_lock(handle, cancel_check: Callable[[], bool] | None = None) -
         import msvcrt
 
         while True:
-            if cancel_check():
+            if cancel_check is not None and cancel_check():
                 raise JobCancelled("VRAM lock reservation cancelled")
             try:
                 handle.seek(0)
                 msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
                 return
-            except OSError:
+            except OSError as exc:
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise VRAMBusyError("GPU VRAM is currently busy with another render; retry after it finishes") from exc
                 time.sleep(0.05)
     else:
         import fcntl
 
         while True:
-            if cancel_check():
+            if cancel_check is not None and cancel_check():
                 raise JobCancelled("VRAM lock reservation cancelled")
             try:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -65,6 +76,8 @@ def _acquire_file_lock(handle, cancel_check: Callable[[], bool] | None = None) -
             except OSError as exc:
                 if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
                     raise
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise VRAMBusyError("GPU VRAM is currently busy with another render; retry after it finishes") from exc
                 time.sleep(0.05)
 
 
@@ -318,6 +331,7 @@ class VRAMManager:
         preferred_gb: float | None = None,
         cancel_check: Callable[[], bool] | None = None,
         owner_id: str | None = None,
+        timeout_s: float | None = None,
     ) -> Iterator[VRAMReservation]:
         """Reserve the GPU stage locally and across cooperating BDF Studio processes.
 
@@ -332,6 +346,13 @@ class VRAMManager:
             raise RuntimeError(
                 f"{engine} requires {est:.1f}GB, above configured {self.budget_gb:.1f}GB budget"
             )
+        if timeout_s is not None:
+            raw_timeout = float(timeout_s)
+            if not math.isfinite(raw_timeout) or raw_timeout < 0.0:
+                raise ValueError("timeout_s must be a finite non-negative number")
+            deadline: float | None = time.monotonic() + raw_timeout
+        else:
+            deadline = None
         if cancel_check is not None and cancel_check():
             raise JobCancelled(f"VRAM reservation cancelled for {engine}")
         raw_resident = float(already_resident_gb or 0.0)
@@ -355,6 +376,11 @@ class VRAMManager:
                     reservation = VRAMReservation(engine=engine, estimated_gb=est, device="cuda", acquired_at=time.time())
                     self._active = reservation
                     break
+                active_name = self._active.engine
+            if deadline is not None and time.monotonic() >= deadline:
+                raise VRAMBusyError(
+                    f"GPU VRAM is currently busy with '{active_name}'; retry after the active render completes"
+                )
             time.sleep(0.05)
 
         handle = None
@@ -369,7 +395,8 @@ class VRAMManager:
             # holding the lock needlessly serializes unrelated cooperating processes.
             self.available_gb()
             handle = lock_path.open("a+b")
-            _acquire_file_lock(handle, cancel_check=cancel_check)
+            remaining_timeout = max(0.0, deadline - time.monotonic()) if deadline is not None else None
+            _acquire_file_lock(handle, cancel_check=cancel_check, timeout_s=remaining_timeout)
             avail = self.available_gb()
             auto_release = str(env_get("BDF_STUDIO_AUTO_RELEASE_FLASH_VRAM", "1") or "1").strip().lower() not in {
                 "0", "false", "no", "off",

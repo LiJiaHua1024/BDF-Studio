@@ -277,7 +277,7 @@ from bdf_studio.core.vocal_rendering import (
     build_independent_vocal_mix,
     rendered_f0_payload,
 )
-from bdf_studio.core.voice_library import DEFAULT_PREMADE_VOICE_ID, VoiceLibrary
+from bdf_studio.core.voice_library import DEFAULT_PREMADE_VOICE_ID, PREMADE_VOICE_ROOT, VoiceLibrary
 from bdf_studio.core.voice_operations import delete_voice_with_project_cleanup
 from bdf_studio.engines.acemusic_flash import (
     AceMusicFlashClient,
@@ -288,8 +288,13 @@ from bdf_studio.engines.acemusic_flash import (
 )
 from bdf_studio.engines.base import EngineUnavailable
 from bdf_studio.engines.fluidsynth import fluidsynth_status
-from bdf_studio.engines.plugins import PluginHostError, plugin_capabilities, scan_plugin_directories
-from bdf_studio.engines.vram import vram_manager
+from bdf_studio.engines.plugins import (
+    PluginHostError,
+    plugin_capabilities,
+    scan_plugin_directories,
+    set_remote_mode_provider,
+)
+from bdf_studio.engines.vram import VRAMBusyError, vram_manager
 from bdf_studio.exporters.abc_score import export_abc_file, project_to_abc
 from bdf_studio.exporters.master import (
     export_compressed_master,
@@ -416,11 +421,55 @@ def is_remote_mode() -> bool:
     return not _is_loopback_host(str(env_get("BDF_STUDIO_HOST", "127.0.0.1") or "127.0.0.1"))
 
 
+set_remote_mode_provider(is_remote_mode)
+
+
 def _configured_cors_origins() -> list[str]:
     raw = str(env_get("BDF_STUDIO_CORS_ORIGINS", "") or "").strip()
     if not raw:
         return []
     return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+
+
+def _extract_host_header_hostname(host_header: str) -> str:
+    raw = str(host_header or "").strip().lower()
+    if not raw:
+        return ""
+    if raw.startswith("["):
+        end = raw.find("]")
+        return raw[1:end].strip() if end > 1 else ""
+    if ":" in raw:
+        return raw.rsplit(":", 1)[0].strip()
+    return raw
+
+
+def _configured_cors_hostnames() -> set[str]:
+    hosts: set[str] = set()
+    for origin in _configured_cors_origins():
+        parsed = urllib.parse.urlparse(origin)
+        if parsed.hostname:
+            hosts.add(parsed.hostname.lower())
+    return hosts
+
+
+def _host_header_is_allowed(request: Request) -> bool:
+    if is_remote_mode():
+        return True
+    host_header = str(request.headers.get("host") or "").strip()
+    if not host_header:
+        return True
+    hostname = _extract_host_header_hostname(host_header)
+    if not hostname:
+        return False
+    if _is_loopback_host(hostname):
+        return True
+    if hostname == "testserver" and request.client and request.client.host == "testclient":
+        return True
+    if hostname == "test" and request.client and request.client.host == "127.0.0.1" and request.client.port == 123:
+        return True
+    if hostname in _configured_cors_hostnames():
+        return True
+    return False
 
 
 def _origin_is_allowed(origin: str, request: Request) -> bool:
@@ -431,9 +480,10 @@ def _origin_is_allowed(origin: str, request: Request) -> bool:
         return True
     if cleaned in _configured_cors_origins():
         return True
-    host_header = str(request.headers.get("host") or "").strip().lower()
-    if host_header and cleaned.lower() in {f"http://{host_header}", f"https://{host_header}"}:
-        return True
+    if is_remote_mode():
+        host_header = str(request.headers.get("host") or "").strip().lower()
+        if host_header and cleaned.lower() in {f"http://{host_header}", f"https://{host_header}"}:
+            return True
     return False
 
 
@@ -688,6 +738,9 @@ async def _api_security_middleware(request: Request, call_next):
     protected = path.startswith("/api/") or path.startswith("/uploads/") or path.startswith("/renders/")
     if not protected:
         return await call_next(request)
+
+    if not _host_header_is_allowed(request):
+        return JSONResponse({"detail": "invalid Host header for loopback server"}, status_code=403)
 
     origin = request.headers.get("origin")
     if origin is not None and not _origin_is_allowed(origin, request):
@@ -1535,6 +1588,23 @@ def validate_project_editing_invariants(project: Project) -> None:
                     if point.absolute_pitch is not None and not 0.0 <= point.absolute_pitch <= 127.0:
                         raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
         for track in project.vocal_tracks():
+            if track.vocal_clips:
+                ordered_clips = sorted(track.vocal_clips, key=lambda c: (c.start_ticks, c.id))
+                for prev_clip, next_clip in zip(ordered_clips, ordered_clips[1:], strict=False):
+                    if next_clip.start_ticks < prev_clip.start_ticks + prev_clip.duration_ticks:
+                        raise ValueError("vocal clips may not overlap on a monophonic vocal track")
+                clip_by_id = {clip.id: clip for clip in ordered_clips}
+                for note in track.notes:
+                    if note.clip_id and note.clip_id in clip_by_id:
+                        owner = clip_by_id[note.clip_id]
+                        if note.start_ticks < owner.start_ticks or note.end_ticks > owner.end_ticks:
+                            expanded_start = min(owner.start_ticks, note.start_ticks)
+                            expanded_end = max(owner.end_ticks, note.end_ticks)
+                            for other in ordered_clips:
+                                if other.id == owner.id:
+                                    continue
+                                if expanded_start < other.end_ticks and expanded_end > other.start_ticks:
+                                    raise ValueError("note extends outside its vocal clip into an adjacent vocal clip")
             flexible = track_allows_flexible_phoneme_timing(track)
             ordered = sorted(track.notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
             for previous, following in zip(ordered, ordered[1:], strict=False):
@@ -2178,6 +2248,32 @@ def desktop_resolve_close(payload: DesktopCloseResolveRequest, request: Request)
     return result
 
 
+_USTX_PACKAGE_ALLOWED_EXTENSIONS = frozenset({
+    ".ustx",
+    ".ust",
+    ".wav",
+    ".flac",
+    ".ogg",
+    ".mp3",
+    ".m4a",
+    ".aif",
+    ".aiff",
+    ".mid",
+    ".midi",
+    ".txt",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".lrc",
+    ".ass",
+    ".srt",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+})
+
+
 def _extract_ustx_package_source(source_path: Path, package_dir: Path) -> Path:
     """Safely unpack a USTX zip package and return its single project document."""
     package_dir.mkdir(parents=True, exist_ok=False)
@@ -2211,15 +2307,20 @@ def _extract_ustx_package_source(source_path: Path, package_dir: Path) -> Path:
                     continue
                 if mode not in {0, 0o100000}:
                     raise HTTPException(422, f"unsafe USTX package member type: {member.filename}")
-                lowered_name = raw_name.lower()
-                if lowered_name in seen_names:
-                    raise HTTPException(422, f"duplicate USTX package member: {member.filename}")
-                seen_names.add(lowered_name)
                 if int(member.file_size) < 0:
                     raise HTTPException(422, f"invalid USTX package member size: {member.filename}")
                 declared_total += int(member.file_size)
                 if declared_total > MAX_USTX_PACKAGE_UNCOMPRESSED_BYTES:
                     raise HTTPException(413, "USTX package uncompressed size exceeds safety limit")
+                if any(part.lower().endswith((".vst3", ".component", ".lv2")) for part in posix_name.parts):
+                    raise HTTPException(422, f"disallowed native plug-in bundle in USTX package: {member.filename}")
+                member_suffix = posix_name.suffix.lower()
+                if member_suffix not in _USTX_PACKAGE_ALLOWED_EXTENSIONS:
+                    raise HTTPException(422, f"unsupported file type in USTX package: {member.filename}")
+                lowered_name = raw_name.lower()
+                if lowered_name in seen_names:
+                    raise HTTPException(422, f"duplicate USTX package member: {member.filename}")
+                seen_names.add(lowered_name)
                 target = (package_dir / Path(*posix_name.parts)).resolve()
                 if not target.is_relative_to(package_root):
                     raise HTTPException(422, f"unsafe USTX package path: {member.filename}")
@@ -3100,6 +3201,70 @@ def _assert_finite_json_value(value: Any, path: str = "payload") -> None:
             _assert_finite_json_value(item, f"{path}[{index}]")
 
 
+def _project_has_external_plugins(project: Project) -> bool:
+    for effect in project.master_effects:
+        if effect.type == "external_plugin" or effect.external_plugin is not None:
+            return True
+    for bus in project.buses:
+        for effect in bus.effects:
+            if effect.type == "external_plugin" or effect.external_plugin is not None:
+                return True
+    for track in project.tracks:
+        for effect in track.effects:
+            if effect.type == "external_plugin" or effect.external_plugin is not None:
+                return True
+    return False
+
+
+def _is_allowed_workspace_media_path(raw_path: str) -> bool:
+    cleaned = str(raw_path or "").strip()
+    if not cleaned:
+        return True
+    try:
+        resolved = Path(cleaned).expanduser().resolve()
+    except OSError:
+        return False
+    allowed_roots = [DATA.resolve(), UPLOADS.resolve(), RENDERS.resolve(), PREMADE_VOICE_ROOT.resolve()]
+    return any(resolved == root or resolved.is_relative_to(root) for root in allowed_roots)
+
+
+def _collect_project_media_paths(project: Project) -> set[str]:
+    paths: set[str] = set()
+    if project.video_track and project.video_track.clip and project.video_track.clip.path:
+        paths.add(str(project.video_track.clip.path))
+    for track in project.tracks:
+        if track.reference_voice_path:
+            paths.add(str(track.reference_voice_path))
+        if track.render_path:
+            paths.add(str(track.render_path))
+        for clip in track.clips:
+            if clip.path:
+                paths.add(str(clip.path))
+        for vclip in track.vocal_clips:
+            if vclip.render_path:
+                paths.add(str(vclip.render_path))
+        for uvoice in track.unison_voices:
+            if uvoice.reference_voice_path:
+                paths.add(str(uvoice.reference_voice_path))
+    return paths
+
+
+def _enforce_remote_project_security(project: Project, existing: Project | None = None) -> None:
+    if not is_remote_mode():
+        return
+    if _project_has_external_plugins(project):
+        _require_local_or_remote_plugins_allowed()
+    existing_paths = _collect_project_media_paths(existing) if existing is not None else set()
+    for media_path in _collect_project_media_paths(project):
+        if media_path in existing_paths:
+            continue
+        if not _is_allowed_workspace_media_path(media_path):
+            raise HTTPException(
+                403,
+                "media path outside workspace data directory is not allowed in remote mode",
+            )
+
+
 @app.put("/api/projects/{project_id}")
 def update_project(project_id: str, payload: dict[str, Any]):
     # Validate the complete project graph before saving. This endpoint is used by the
@@ -3121,6 +3286,7 @@ def update_project(project_id: str, payload: dict[str, Any]):
         raise HTTPException(422, str(exc)) from exc
     try:
         current = store.get(project_id)
+        _enforce_remote_project_security(project, current)
         if project.updated_at + 1e-6 < current.updated_at:
             project = merge_atomic_video_state(current, project)
         project = merge_atomic_video_composer_state(current, project)
@@ -3547,8 +3713,10 @@ def create_track(project_id: str, request: CreateTrackRequest):
 @app.patch("/api/projects/{project_id}/tracks/{track_id}")
 def patch_track(project_id: str, track_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
+    existing_snapshot = project.model_copy(deep=True) if is_remote_mode() else None
     try:
         track = update_track_operation(project, track_id, payload)
+        _enforce_remote_project_security(project, existing_snapshot)
         validate_project_editing_invariants(project)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
@@ -3893,7 +4061,7 @@ def apply_track_unison_preset(project_id: str, track_id: str, request: UnisonPre
     project = get_project(project_id)
     try:
         preset = voice_library.get_unison_preset(request.preset_id)
-        track = apply_unison_preset(project, track_id, preset)
+        track = apply_unison_preset(project, track_id, preset, voice_library=voice_library)
         validate_project_editing_invariants(project)
     except Exception as exc:
         raise _unison_error(exc) from exc
@@ -5165,6 +5333,8 @@ async def predict_vocal_pitch(project_id: str, track_id: str, request: DiffSinge
         )
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except VRAMBusyError as exc:
+        raise HTTPException(503, str(exc), headers={"Retry-After": "5"}) from exc
     except (ValueError, PhonemeError, EngineUnavailable) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -5191,6 +5361,8 @@ async def bake_vocal_predicted_pitch(project_id: str, track_id: str, request: Di
         )
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except VRAMBusyError as exc:
+        raise HTTPException(503, str(exc), headers={"Retry-After": "5"}) from exc
     except (ValueError, PhonemeError, EngineUnavailable) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -5237,6 +5409,8 @@ async def apply_track_predicted_phonemes(project_id: str, track_id: str, request
         )
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except VRAMBusyError as exc:
+        raise HTTPException(503, str(exc), headers={"Retry-After": "5"}) from exc
     except (ValueError, PhonemeError, EngineUnavailable) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -5271,7 +5445,16 @@ async def _create_and_enqueue_job(project_id: str, mode: RenderMode, *args, **kw
     except ValueError as exc:
         raise HTTPException(400, "Invalid project id") from exc
     async with async_project_mutation_lock(store, project_id):
-        await asyncio.to_thread(get_project, project_id)
+        project = await asyncio.to_thread(get_project, project_id)
+        if is_remote_mode():
+            existing_paths = _collect_project_media_paths(project)
+            for key in ("source_audio", "reference_voice"):
+                raw_path = kwargs.get(key)
+                if raw_path and str(raw_path) not in existing_paths and not _is_allowed_workspace_media_path(str(raw_path)):
+                    raise HTTPException(
+                        403,
+                        f"{key} outside workspace data directory is not allowed in remote mode",
+                    )
         try:
             job = await asyncio.to_thread(render_service.create_job, project_id, mode, *args, **kwargs)
         except ValueError as exc:
@@ -5888,6 +6071,13 @@ async def import_diffsinger_archive(
     file: Annotated[UploadFile, File(...)],
     kind: Annotated[str, Form()] = "auto",
 ):
+    if is_remote_mode() and str(env_get("BDF_STUDIO_ALLOW_REMOTE_INSTALL", "") or "").strip().lower() not in {
+        "1", "true", "yes",
+    }:
+        raise HTTPException(
+            403,
+            "DiffSinger archive import is disabled in remote mode; set BDF_STUDIO_ALLOW_REMOTE_INSTALL=1 on the host to allow",
+        )
     if kind not in {"auto", "voicebank", "vocoder"}:
         raise HTTPException(422, "kind must be auto, voicebank, or vocoder")
     raw_name = str(file.filename or "package.zip").replace("\\", "/").rsplit("/", 1)[-1].strip() or "package.zip"

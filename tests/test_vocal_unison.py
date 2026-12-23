@@ -220,7 +220,9 @@ def test_unison_preset_api_cli_mcp(tmp_path, monkeypatch):
     project_id = created['id']
     track = client.post(f'/api/projects/{project_id}/tracks', json={'name': 'Lead', 'type': 'vocal', 'language': 'zh'}).json()
     assert client.post(f"/api/projects/{project_id}/tracks/{track['id']}/unison/configure", json={'enabled': True, 'offset_ms': 19, 'spread': 0.8}).status_code == 200
-    assert client.post(f"/api/projects/{project_id}/tracks/{track['id']}/unison/voices", json={'voice_id': 'voice-b', 'reference_voice_path': '/tmp/b.wav', 'gain': 0.6}).status_code == 200
+    ref_b = tmp_path / 'b.wav'
+    ref_b.write_bytes(b'RIFF0000WAVEfmt ')
+    assert client.post(f"/api/projects/{project_id}/tracks/{track['id']}/unison/voices", json={'voice_id': 'voice-b', 'reference_voice_path': str(ref_b), 'gain': 0.6}).status_code == 200
     saved = client.post(f"/api/projects/{project_id}/tracks/{track['id']}/unison/presets", json={'name': 'API stack', 'tags': ['wide'], 'language': 'mixed'})
     assert saved.status_code == 200, saved.text
     preset = saved.json()

@@ -14,6 +14,7 @@ import numpy as np
 import soundfile as sf
 
 from bdf_studio.core.audio import (
+    downmix_to_stereo,
     mix_tracks,
     read_audio,
     resample_linear,
@@ -407,7 +408,7 @@ def _apply_stereo_panner_series(data: np.ndarray, pans: np.ndarray) -> np.ndarra
         gain_right = np.sin(x * math.pi / 2.0)
         source = data if data.ndim == 1 else data[:, 0]
         return np.stack([source * gain_left, source * gain_right], axis=1).astype(np.float32)
-    stereo = np.asarray(data[:, :2], dtype=np.float32)
+    stereo = downmix_to_stereo(data) if data.shape[1] > 2 else np.asarray(data[:, :2], dtype=np.float32)
     x = np.where(pan <= 0.0, pan + 1.0, pan)
     gain_left = np.cos(x * math.pi / 2.0)
     gain_right = np.sin(x * math.pi / 2.0)

@@ -2826,11 +2826,12 @@ def save_unison_preset(project_id: str, track_id: str, name: str, tags: list[str
 
 def apply_unison_preset_to_track(project_id: str, track_id: str, preset_id: str) -> str:
     """Apply a local vocal-Unison preset as fresh editable rows on a vocal track."""
-    preset = voice_library().get_unison_preset(preset_id)
+    vlib = voice_library()
+    preset = vlib.get_unison_preset(preset_id)
     store_obj = _store()
     with _project_mutation_lock(project_id):
         project = store_obj.get(project_id)
-        track = apply_unison_preset(project, track_id, preset)
+        track = apply_unison_preset(project, track_id, preset, voice_library=vlib)
         save_and_notify(project)
     return dumps({"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")})
 

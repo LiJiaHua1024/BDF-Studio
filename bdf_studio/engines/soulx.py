@@ -593,9 +593,17 @@ def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: P
     phonemes: list[str] = []
     pitches: list[int] = []
     types: list[int] = []
+    entry_note_ids: list[str | None] = []
     cursor_s = 0.0
 
-    def append_item(duration_s: float, text_value: str, phoneme_value: str, pitch: int, note_type: int) -> None:
+    def append_item(
+        duration_s: float,
+        text_value: str,
+        phoneme_value: str,
+        pitch: int,
+        note_type: int,
+        owner_note_id: str | None = None,
+    ) -> None:
         if duration_s <= 0.0005:
             return
         durations.append(float(duration_s))
@@ -603,35 +611,67 @@ def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: P
         phonemes.append(phoneme_value)
         pitches.append(pitch)
         types.append(note_type)
+        entry_note_ids.append(owner_note_id)
 
     def spacer(duration_s: float) -> None:
-        append_item(duration_s, "<SP>", "<SP>", 0, 1)
+        append_item(duration_s, "<SP>", "<SP>", 0, 1, None)
 
-    def steal_time_before_onset(amount_s: float, note: Note) -> None:
-        """Make room for a pre-vowel onset from trailing silence or at most the immediate predecessor note."""
-        remaining = float(amount_s)
-        index = len(durations) - 1
-        stole_from_note = False
-        while remaining > 1e-9 and index >= 0:
-            is_spacer = types[index] == 1
-            if not is_spacer and stole_from_note:
-                break
-            minimum = 0.0 if is_spacer else 0.02
-            reducible = max(0.0, durations[index] - minimum)
-            take = min(reducible, remaining)
-            durations[index] -= take
+    def steal_time_before_onset(amount_s: float, note: Note) -> float:
+        """Make room for a pre-vowel onset from trailing silence or the immediate predecessor note.
+
+        Returns the actual amount stolen (<= amount_s). Never touches any spacer
+        preceding the predecessor note (preventing early-shift of short predecessors,
+        GAP-ENG-B-01), and distributes borrowing proportionally across all tokens of
+        a multi-token predecessor note while respecting safe per-token sustain floors
+        (GAP-ENG-B-02).
+        """
+        requested = max(0.0, float(amount_s))
+        remaining = requested
+
+        # 1) Consume only trailing spacers directly preceding the current note.
+        while remaining > 1e-9 and durations and types[-1] == 1:
+            take = min(durations[-1], remaining)
+            durations[-1] -= take
             remaining -= take
-            if not is_spacer:
-                stole_from_note = True
-            if is_spacer and durations[index] <= 0.0005:
-                remaining -= durations[index]
-                for values in (durations, text, phonemes, pitches, types):
-                    values.pop(index)
-            index -= 1
-        if remaining > 1e-6:
-            raise PhonemeError(
-                f"note {note.id} does not have enough preceding silence or sustained tail for its consonant preonset"
-            )
+            if durations[-1] <= 0.0005:
+                remaining = max(0.0, remaining - durations[-1])
+                for values in (durations, text, phonemes, pitches, types, entry_note_ids):
+                    values.pop()
+
+        if remaining <= 1e-9 or not durations:
+            return requested - remaining
+
+        # 2) Identify all contiguous trailing tokens belonging to the single immediate predecessor note.
+        pred_note_id = entry_note_ids[-1]
+        if pred_note_id is None:
+            return requested - remaining
+        pred_indices: list[int] = []
+        idx = len(durations) - 1
+        while idx >= 0 and types[idx] != 1 and entry_note_ids[idx] == pred_note_id:
+            pred_indices.append(idx)
+            idx -= 1
+        pred_indices.reverse()
+
+        # Preserve a safe floor per token (at least 20ms and at least 50% of token duration)
+        # so short notes are never silently crushed to 20ms or shifted early.
+        reducible = [max(0.0, durations[i] - max(0.02, durations[i] * 0.5)) for i in pred_indices]
+        total_reducible = sum(reducible)
+        if total_reducible <= 1e-9:
+            return requested - remaining
+
+        donate = min(remaining, total_reducible)
+        last_idx = pred_indices[-1]
+        if reducible[-1] >= donate:
+            durations[last_idx] -= donate
+        else:
+            # Distribute proportionally across all tokens of the predecessor note.
+            for token_idx, token_red in zip(pred_indices, reducible, strict=False):
+                if token_red <= 0.0:
+                    continue
+                share = donate * (token_red / total_reducible)
+                durations[token_idx] -= min(token_red, share)
+        remaining = max(0.0, remaining - donate)
+        return requested - remaining
 
     continuation_token = continuation_seed[0] if continuation_seed is not None else None
     continuation_lyric = continuation_seed[1] if continuation_seed is not None else None
@@ -667,16 +707,17 @@ def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: P
         end_s = project_end_s + preroll_s
         if desired_start_s > cursor_s:
             spacer(desired_start_s - cursor_s)
+            cursor_s = desired_start_s
         elif desired_start_s < cursor_s:
-            steal_time_before_onset(cursor_s - desired_start_s, note)
-        cursor_s = desired_start_s
+            stolen = steal_time_before_onset(cursor_s - desired_start_s, note)
+            cursor_s = cursor_s - stolen
 
-        total_s = end_s - desired_start_s
+        total_s = end_s - cursor_s
         if total_s <= 0.02:
             raise PhonemeError(f"note {note.id} is too short to render truthfully")
         each = total_s / len(tokens)
         for token in tokens:
-            append_item(each, text_value, token, note.pitch, note_type)
+            append_item(each, text_value, token, note.pitch, note_type, note.id)
         cursor_s = end_s
 
     project_end_timeline_s = max(

@@ -931,7 +931,7 @@ def cmd_unison_preset(args) -> None:
         if not args.preset_id:
             raise SystemExit("unison-preset apply requires --preset-id")
         preset = library.get_unison_preset(args.preset_id)
-        track = apply_unison_preset(project, args.track, preset)
+        track = apply_unison_preset(project, args.track, preset, voice_library=library)
         save_and_notify(store, project)
         emit({"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")})
         return
@@ -4120,13 +4120,33 @@ _ASYNC_SERVICE_CLI_FUNCS = {
 }
 
 
+_READ_ONLY_PROJECT_CLI_FUNCS = {
+    cmd_get_project,
+    cmd_get_rendered_f0,
+    cmd_get_speech_storyboard,
+    cmd_get_video_composer,
+    cmd_list_render_jobs,
+    cmd_export,
+    cmd_export_abc,
+}
+
+
+def _cli_command_requires_project_lock(args: argparse.Namespace) -> bool:
+    func = getattr(args, "func", None)
+    if func in _ASYNC_SERVICE_CLI_FUNCS or func in _READ_ONLY_PROJECT_CLI_FUNCS:
+        return False
+    if func is cmd_diffsinger and getattr(args, "diffsinger_action", None) == "predict-pitch":
+        return False
+    return True
+
+
 def main(argv: list[str] | None = None) -> None:
     configure_utf8_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
         project_id = getattr(args, "project", None) or getattr(args, "project_id", None)
-        if isinstance(project_id, str) and project_id and args.func not in _ASYNC_SERVICE_CLI_FUNCS:
+        if isinstance(project_id, str) and project_id and _cli_command_requires_project_lock(args):
             with project_mutation_lock(ProjectStore(DATA / "projects"), project_id):
                 args.func(args)
         else:

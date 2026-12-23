@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -862,8 +863,35 @@ def _normalize_channels_first(rendered: Any) -> np.ndarray:
     return output
 
 
-def process_external_plugin_effect(effect, data: np.ndarray, sample_rate: int, *, preserve_tail: bool = False) -> np.ndarray:
-    """Render one active external insert through a fresh host instance."""
+_REMOTE_MODE_PROVIDER: Any = None
+
+
+def set_remote_mode_provider(provider: Any) -> None:
+    """Register server remote-mode predicate so plugin execution obeys runtime overrides."""
+    global _REMOTE_MODE_PROVIDER
+    _REMOTE_MODE_PROVIDER = provider
+
+
+def _is_remote_plugin_execution_blocked() -> bool:
+    if str(env_get("BDF_STUDIO_ALLOW_REMOTE_PLUGINS", "") or "").strip().lower() in {"1", "true", "yes"}:
+        return False
+    if callable(_REMOTE_MODE_PROVIDER):
+        try:
+            return bool(_REMOTE_MODE_PROVIDER())
+        except Exception:
+            pass
+    host = str(env_get("BDF_STUDIO_HOST", "127.0.0.1") or "127.0.0.1").strip().lower().strip("[]")
+    return host not in {"", "127.0.0.1", "localhost", "::1"}
+
+
+def _process_external_plugin_in_process(
+    effect,
+    data: np.ndarray,
+    sample_rate: int,
+    *,
+    preserve_tail: bool = False,
+) -> np.ndarray:
+    """In-process native/fixture plugin render helper (also executed inside isolated render workers)."""
     settings = effect.external_plugin
     if settings is None:
         raise PluginHostError("external plugin effect is missing its settings snapshot")
@@ -968,5 +996,146 @@ def process_external_plugin_effect(effect, data: np.ndarray, sample_rate: int, *
     return np.asarray(output, dtype=np.float32)
 
 
+def _process_external_plugin_isolated(
+    effect,
+    data: np.ndarray,
+    sample_rate: int,
+    *,
+    preserve_tail: bool = False,
+    timeout: float | None = None,
+) -> np.ndarray:
+    """Execute offline native VST3/AU rendering in an isolated subprocess with a hard timeout (ENG-D-01)."""
+    import soundfile as sf
+
+    settings = effect.external_plugin
+    if settings is None:
+        raise PluginHostError("external plugin effect is missing its settings snapshot")
+    if data.ndim == 1:
+        data = data[:, None]
+    if not len(data):
+        return data.astype(np.float32, copy=False)
+    if timeout is None:
+        raw_env_timeout = env_get("BDF_STUDIO_PLUGIN_RENDER_TIMEOUT_SECONDS", "")
+        if raw_env_timeout:
+            try:
+                timeout_val = _validate_positive_timeout(float(raw_env_timeout), "render timeout")
+            except Exception:
+                timeout_val = max(30.0, len(data) / max(1.0, float(sample_rate)) * 4.0 + 30.0)
+        else:
+            timeout_val = max(30.0, len(data) / max(1.0, float(sample_rate)) * 4.0 + 30.0)
+    else:
+        timeout_val = _validate_positive_timeout(timeout, "render timeout")
+
+    with tempfile.TemporaryDirectory(prefix="bdf-studio-plugin-render-") as temporary:
+        tmp = Path(temporary)
+        req_path = tmp / "request.json"
+        in_wav = tmp / "input.wav"
+        out_wav = tmp / "output.wav"
+        res_path = tmp / "result.json"
+        sf.write(str(in_wav), np.asarray(data, dtype=np.float32), int(sample_rate), subtype="FLOAT")
+        req_payload = {
+            "external_plugin": settings.model_dump(mode="json"),
+            "sample_rate": int(sample_rate),
+            "preserve_tail": bool(preserve_tail),
+        }
+        atomic_write_text(req_path, json.dumps(req_payload, ensure_ascii=False))
+        command = [
+            sys.executable,
+            "-m",
+            "bdf_studio.engines.plugins",
+            "--render-plugin-worker",
+            str(req_path),
+            str(in_wav),
+            str(out_wav),
+            str(res_path),
+        ]
+        try:
+            completed = _run_inspection_worker(command, timeout_val)
+        except subprocess.TimeoutExpired as exc:
+            raise PluginHostError(
+                f"external plugin {settings.name} timed out after {timeout_val:.1f}s during offline render"
+            ) from exc
+        if res_path.exists():
+            try:
+                result_meta = json.loads(res_path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                raise PluginHostError(f"external plugin {settings.name} worker returned unreadable metadata") from exc
+            if not result_meta.get("ok"):
+                raise PluginHostError(str(result_meta.get("error") or f"external plugin {settings.name} failed during render"))
+            if not out_wav.exists():
+                raise PluginHostError(f"external plugin {settings.name} worker exited without writing rendered audio")
+            rendered, _out_sr = sf.read(str(out_wav), dtype="float32", always_2d=True)
+            return np.asarray(rendered, dtype=np.float32)
+        stderr_tail = (completed.stderr or "").strip()[-400:]
+        raise PluginHostError(
+            f"external plugin {settings.name} crashed during isolated offline render (exit code {completed.returncode})"
+            + (f": {stderr_tail}" if stderr_tail else "")
+        )
+
+
+def _render_worker() -> int:
+    if len(sys.argv) != 6 or sys.argv[1] != "--render-plugin-worker":
+        return 2
+    import soundfile as sf
+
+    req_path = Path(sys.argv[2])
+    in_wav = Path(sys.argv[3])
+    out_wav = Path(sys.argv[4])
+    res_path = Path(sys.argv[5])
+    try:
+        req = json.loads(req_path.read_text(encoding="utf-8"))
+        settings = ExternalPluginSettings.model_validate(req["external_plugin"])
+        sample_rate = int(req["sample_rate"])
+        preserve_tail = bool(req.get("preserve_tail", False))
+        data, _in_sr = sf.read(str(in_wav), dtype="float32", always_2d=True)
+        effect_stub = SimpleNamespace(external_plugin=settings)
+        rendered = _process_external_plugin_in_process(
+            effect_stub,
+            np.asarray(data, dtype=np.float32),
+            sample_rate,
+            preserve_tail=preserve_tail,
+        )
+        sf.write(str(out_wav), np.asarray(rendered, dtype=np.float32), sample_rate, subtype="FLOAT")
+        atomic_write_text(res_path, json.dumps({"ok": True}, ensure_ascii=False))
+        return 0
+    except Exception as exc:
+        atomic_write_text(res_path, json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False))
+        return 1
+
+
+def process_external_plugin_effect(effect, data: np.ndarray, sample_rate: int, *, preserve_tail: bool = False) -> np.ndarray:
+    """Render one active external insert; isolates real native VST3/AU plugins in a subprocess."""
+    if _is_remote_plugin_execution_blocked():
+        raise PluginHostError(
+            "native plug-in execution is disabled in remote mode; set BDF_STUDIO_ALLOW_REMOTE_PLUGINS=1 on the host to allow"
+        )
+    settings = effect.external_plugin
+    if settings is None:
+        raise PluginHostError("external plugin effect is missing its settings snapshot")
+    if settings.kind != "effect":
+        raise PluginHostError(f"external plugin {settings.name} is not an audio effect; instrument inserts are not supported in M5.1")
+    host = _require_host_module()
+    plugin_path = Path(settings.path).expanduser()
+    if not plugin_path.exists():
+        raise PluginHostError(f"external plugin file is missing: {plugin_path}")
+    plugin_format = _format_for_path(plugin_path)
+    if plugin_format != settings.format:
+        raise PluginHostError(f"external plugin path no longer matches its saved {settings.format} format: {plugin_path}")
+    if plugin_format == "audio_unit" and sys.platform != "darwin" and not fixture_enabled():
+        raise PluginHostError("Audio Unit plugins can only be loaded on macOS")
+
+    force_in_process = str(env_get("BDF_STUDIO_PLUGIN_IN_PROCESS", "0") or "0").strip().lower() in {"1", "true", "yes"}
+    is_real_native_host = getattr(host, "__name__", "") == "pedalboard" and not fixture_enabled()
+    if is_real_native_host and not force_in_process:
+        return _process_external_plugin_isolated(effect, data, sample_rate, preserve_tail=preserve_tail)
+    return _process_external_plugin_in_process(effect, data, sample_rate, preserve_tail=preserve_tail)
+
+
+def _worker_cli_main() -> int:
+    if len(sys.argv) >= 2 and sys.argv[1] == "--render-plugin-worker":
+        return _render_worker()
+    return _inspect_worker()
+
+
 if __name__ == "__main__":
-    raise SystemExit(_inspect_worker())
+    raise SystemExit(_worker_cli_main())

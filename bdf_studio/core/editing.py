@@ -96,6 +96,23 @@ def validate_project(project: Project) -> None:
                 if point.absolute_pitch is not None and not 0.0 <= point.absolute_pitch <= 127.0:
                     raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
     for track in project.vocal_tracks():
+        if track.vocal_clips:
+            ordered_clips = sorted(track.vocal_clips, key=lambda c: (c.start_ticks, c.id))
+            for prev_clip, next_clip in zip(ordered_clips, ordered_clips[1:], strict=False):
+                if next_clip.start_ticks < prev_clip.start_ticks + prev_clip.duration_ticks:
+                    raise ValueError("vocal clips may not overlap on a monophonic vocal track")
+            clip_by_id = {clip.id: clip for clip in ordered_clips}
+            for note in track.notes:
+                if note.clip_id and note.clip_id in clip_by_id:
+                    owner = clip_by_id[note.clip_id]
+                    if note.start_ticks < owner.start_ticks or note.end_ticks > owner.end_ticks:
+                        expanded_start = min(owner.start_ticks, note.start_ticks)
+                        expanded_end = max(owner.end_ticks, note.end_ticks)
+                        for other in ordered_clips:
+                            if other.id == owner.id:
+                                continue
+                            if expanded_start < other.end_ticks and expanded_end > other.start_ticks:
+                                raise ValueError("note extends outside its vocal clip into an adjacent vocal clip")
         flexible = track_allows_flexible_phoneme_timing(track)
         ordered = sorted(track.notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
         for previous, following in zip(ordered, ordered[1:], strict=False):
@@ -1001,6 +1018,17 @@ def update_note(project: Project, track_id: str, note_id: str, patch: dict[str, 
             updated.phonemes = rescaled
         else:
             updated.phonemes = []
+    # Preserve vocal clip containment/non-overlap invariants on note updates (X-DATA-02).
+    if track.type == TrackType.VOCAL and track.vocal_clips and updated.clip_id:
+        owner = next((clip for clip in track.vocal_clips if clip.id == updated.clip_id), None)
+        if owner is not None and (updated.start_ticks < owner.start_ticks or updated.end_ticks > owner.end_ticks):
+            expanded_start = min(owner.start_ticks, updated.start_ticks)
+            expanded_end = max(owner.end_ticks, updated.end_ticks)
+            for other in track.vocal_clips:
+                if other.id == owner.id:
+                    continue
+                if expanded_start < other.end_ticks and expanded_end > other.start_ticks:
+                    raise ValueError("note extends outside its vocal clip into an adjacent vocal clip")
     track.notes = [updated if item.id == note_id else item for item in track.notes]
     track.notes.sort(key=lambda item: (item.start_ticks, item.pitch))
     validate_project(project)
@@ -1646,11 +1674,11 @@ def _sample_envelope_point(points: list[EnvelopePoint], ticks: int) -> EnvelopeP
         return None
     ordered = sorted(points, key=lambda point: point.ticks)
     if ticks < ordered[0].ticks:
-        return ordered[0].model_copy(update={"ticks": ticks, "absolute_pitch": None})
+        return ordered[0].model_copy(update={"ticks": ticks})
     if ticks == ordered[0].ticks:
         return ordered[0].model_copy(deep=True)
     if ticks > ordered[-1].ticks:
-        return ordered[-1].model_copy(update={"ticks": ticks, "absolute_pitch": None})
+        return ordered[-1].model_copy(update={"ticks": ticks})
     if ticks == ordered[-1].ticks:
         return ordered[-1].model_copy(deep=True)
     for left, right in zip(ordered, ordered[1:], strict=False):
@@ -1822,6 +1850,12 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
     for track in project.tracks:
         if track.frozen is not None:
             raise FrozenTrackLockError(f"track '{track.name}' is frozen; unfreeze it before editing notes, clips, or effects")
+    if project.video_track and project.video_track.clip is not None:
+        vc_check = project.video_track.clip
+        if vc_check.start_ticks < start_ticks and (vc_check.start_ticks + vc_check.duration_ticks) > end_ticks:
+            raise ValueError(
+                "cannot ripple-delete inside the middle of a video clip because the video track supports only one continuous clip; trim or clear the video clip first"
+            )
     ripple = end_ticks - start_ticks
     candidate = project.model_copy(deep=True)
 
@@ -1975,8 +2009,11 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                 _clear_vocal_clip_render(right)
                 for lane_name in AUTOMATION_KEYS:
                     lane = getattr(original.automation, lane_name)
-                    left_pt = _sample_envelope_point(lane, start_ticks)
-                    right_pt = _sample_envelope_point(lane, end_ticks)
+                    has_before = any(pt.ticks < start_ticks for pt in lane)
+                    has_inside = any(start_ticks <= pt.ticks < end_ticks for pt in lane)
+                    has_after = any(pt.ticks >= end_ticks for pt in lane)
+                    left_pt = _sample_envelope_point(lane, start_ticks) if (has_before and (has_inside or has_after)) else None
+                    right_pt = _sample_envelope_point(lane, end_ticks) if (has_after and (has_before or has_inside)) else None
                     left_points = [pt.model_copy(deep=True) for pt in lane if pt.ticks < start_ticks]
                     if left_pt is not None and not any(pt.ticks == start_ticks for pt in left_points):
                         left_points.append(left_pt.model_copy(update={"ticks": start_ticks}))
@@ -2052,23 +2089,47 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
             elif c_start >= start_ticks and c_end <= end_ticks:
                 removed["clips"] += 1
             else:
-                next_chords: list[ChordEvent] = []
-                seen_chord_ids: set[str] = set()
+                cycle_dur = original.duration_ticks
+                intact_before: list[int] = []
+                touched_indices: list[int] = []
+                intact_after: list[int] = []
                 for loop_idx in range(loops):
-                    loop_base = c_start + loop_idx * original.duration_ticks
+                    iter_start = c_start + loop_idx * cycle_dur
+                    iter_end = iter_start + cycle_dur
+                    if iter_end <= start_ticks:
+                        intact_before.append(loop_idx)
+                    elif iter_start >= end_ticks:
+                        intact_after.append(loop_idx)
+                    else:
+                        touched_indices.append(loop_idx)
+
+                # Extract surviving chord fragments only from cycles that actually overlapped [start_ticks, end_ticks).
+                seen_chord_ids: set[str] = set()
+                partial_chords: list[ChordEvent] = []
+                used_original_id = False
+
+                def _next_clip_id(orig_id: str = original.id) -> str:
+                    nonlocal used_original_id
+                    if not used_original_id:
+                        used_original_id = True
+                        return orig_id
+                    return new_id("chordclip")
+
+                for loop_idx in touched_indices:
+                    loop_base = c_start + loop_idx * cycle_dur
                     for ch in original.chords:
                         ch_abs_start = loop_base + ch.start_ticks
                         ch_abs_end = ch_abs_start + ch.duration_ticks
                         emitted_id = ch.id if (loop_idx == 0 and ch.id not in seen_chord_ids) else new_id("chord")
                         if ch_abs_end <= start_ticks:
                             seen_chord_ids.add(emitted_id)
-                            next_chords.append(ch.model_copy(update={"id": emitted_id, "start_ticks": ch_abs_start}))
+                            partial_chords.append(ch.model_copy(update={"id": emitted_id, "start_ticks": ch_abs_start}))
                         elif ch_abs_start >= end_ticks:
                             seen_chord_ids.add(emitted_id)
-                            next_chords.append(ch.model_copy(update={"id": emitted_id, "start_ticks": max(0, ch_abs_start - ripple)}))
+                            partial_chords.append(ch.model_copy(update={"id": emitted_id, "start_ticks": max(0, ch_abs_start - ripple)}))
                         elif ch_abs_start < start_ticks and ch_abs_end > end_ticks:
                             seen_chord_ids.add(emitted_id)
-                            next_chords.append(
+                            partial_chords.append(
                                 ch.model_copy(
                                     update={
                                         "id": emitted_id,
@@ -2079,7 +2140,7 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                             )
                         elif ch_abs_start < start_ticks:
                             seen_chord_ids.add(emitted_id)
-                            next_chords.append(
+                            partial_chords.append(
                                 ch.model_copy(
                                     update={
                                         "id": emitted_id,
@@ -2090,7 +2151,7 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                             )
                         elif ch_abs_end > end_ticks:
                             seen_chord_ids.add(emitted_id)
-                            next_chords.append(
+                            partial_chords.append(
                                 ch.model_copy(
                                     update={
                                         "id": emitted_id,
@@ -2099,19 +2160,67 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                                     }
                                 )
                             )
-                if next_chords:
-                    min_start = min(ch.start_ticks for ch in next_chords)
-                    rel_chords = [ch.model_copy(update={"start_ticks": ch.start_ticks - min_start}) for ch in next_chords]
-                    max_rel_end = max(ch.start_ticks + ch.duration_ticks for ch in rel_chords)
+
+                # If deletion cleanly removed whole cycles with no partial chords left, merge contiguous intact cycles.
+                after_start = (c_start + intact_after[0] * cycle_dur - ripple) if intact_after else None
+                before_end = (c_start + len(intact_before) * cycle_dur) if intact_before else None
+                if intact_before and intact_after and not partial_chords and after_start == before_end:
                     kept_chord_clips.append(
                         ChordClip(
-                            id=original.id,
-                            start_ticks=min_start,
-                            duration_ticks=max(1, max_rel_end),
-                            loop_count=0,
-                            chords=sorted(rel_chords, key=lambda ch: ch.start_ticks),
+                            id=_next_clip_id(),
+                            start_ticks=c_start,
+                            duration_ticks=cycle_dur,
+                            loop_count=len(intact_before) + len(intact_after) - 1,
+                            chords=[ch.model_copy(deep=True) for ch in original.chords],
                         )
                     )
+                else:
+                    if intact_before:
+                        kept_chord_clips.append(
+                            ChordClip(
+                                id=_next_clip_id(),
+                                start_ticks=c_start,
+                                duration_ticks=cycle_dur,
+                                loop_count=len(intact_before) - 1,
+                                chords=[
+                                    ch.model_copy(
+                                        deep=True,
+                                        update={"id": ch.id if ch.id not in seen_chord_ids else new_id("chord")},
+                                    )
+                                    for ch in original.chords
+                                ],
+                            )
+                        )
+                        seen_chord_ids.update(ch.id for ch in kept_chord_clips[-1].chords)
+                    if partial_chords:
+                        min_start = min(ch.start_ticks for ch in partial_chords)
+                        rel_chords = [ch.model_copy(update={"start_ticks": ch.start_ticks - min_start}) for ch in partial_chords]
+                        max_rel_end = max(ch.start_ticks + ch.duration_ticks for ch in rel_chords)
+                        kept_chord_clips.append(
+                            ChordClip(
+                                id=_next_clip_id(),
+                                start_ticks=min_start,
+                                duration_ticks=max(1, max_rel_end),
+                                loop_count=0,
+                                chords=sorted(rel_chords, key=lambda ch: ch.start_ticks),
+                            )
+                        )
+                    if intact_after:
+                        kept_chord_clips.append(
+                            ChordClip(
+                                id=_next_clip_id(),
+                                start_ticks=max(0, after_start or 0),
+                                duration_ticks=cycle_dur,
+                                loop_count=len(intact_after) - 1,
+                                chords=[
+                                    ch.model_copy(
+                                        deep=True,
+                                        update={"id": ch.id if ch.id not in seen_chord_ids else new_id("chord")},
+                                    )
+                                    for ch in original.chords
+                                ],
+                            )
+                        )
                 removed["clips"] += 1
         candidate.chord_track.clips = sorted(kept_chord_clips, key=lambda item: (item.start_ticks, item.id))
 

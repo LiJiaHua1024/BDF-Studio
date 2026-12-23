@@ -992,7 +992,10 @@ def _automation_boundary_point(points: list[EnvelopePoint], ticks: int) -> Envel
                 if left.curve == "step":
                     absolute_pitch = left.absolute_pitch
                 elif (left.absolute_pitch is None) != (right.absolute_pitch is None):
-                    raise ValueError("cannot split pitch_cents across a mixed absolute/relative linear segment because one boundary vertex cannot preserve its note-reference-dependent curve")
+                    # Align with vocal_rendering._boundary_attrs and score_range:
+                    # fall back to interpolated relative cents on mixed linear segments
+                    # instead of blocking clip resize/split.
+                    absolute_pitch = None
                 elif left.absolute_pitch is not None and right.absolute_pitch is not None:
                     span = max(1e-9, int(right.ticks) - int(left.ticks))
                     ratio = (ticks - int(left.ticks)) / span

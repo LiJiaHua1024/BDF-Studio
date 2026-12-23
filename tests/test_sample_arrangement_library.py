@@ -230,12 +230,13 @@ def test_vocal_split_rejects_mixed_absolute_relative_pitch_segment_loudly(tmp_pa
         EnvelopePoint(ticks=960, value=0.0, absolute_pitch=62.0),
         EnvelopePoint(ticks=1920, value=0.0, absolute_pitch=None),
     ])
-    before = project.model_dump(mode="json")
-    with pytest.raises(ValueError, match="mixed absolute/relative"):
-        split_vocal_clip_at(project, track.id, clip.id, 1440)
-    after = project.model_dump(mode="json")
-    after["updated_at"] = before["updated_at"]
-    assert after == before
+    # CORE-GAP-02: mixed absolute/relative linear pitch_cents segments split cleanly
+    # (matching vocal_rendering._boundary_attrs and score_range) instead of blocking resize/split.
+    split_vocal_clip_at(project, track.id, clip.id, 1440)
+    assert len(track.vocal_clips) == 2
+    for piece in track.vocal_clips:
+        boundary = next(point for point in piece.automation.pitch_cents if point.ticks == 1440)
+        assert boundary.absolute_pitch is None
 
 
 

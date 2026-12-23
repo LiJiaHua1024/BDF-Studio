@@ -1168,10 +1168,46 @@ def ensure_track_vocal_clip_integrity(
     for note in sorted(track.notes, key=lambda item: (item.start_ticks, item.pitch, item.id)):
         if note.clip_id in clip_ids:
             continue
-        containing = [clip for clip in clips if clip.start_ticks <= note.start_ticks < clip.end_ticks]
-        if containing:
-            note.clip_id = containing[-1].id
-        else:
+        # Prefer clips that fully contain the note; fall back to start-containing clip only if
+        # expanding it would not collide with any neighboring vocal clip shell.
+        fully_containing = [clip for clip in clips if clip.start_ticks <= note.start_ticks and note.end_ticks <= clip.end_ticks]
+        if fully_containing:
+            note.clip_id = fully_containing[-1].id
+            continue
+        start_containing = [clip for clip in clips if clip.start_ticks <= note.start_ticks < clip.end_ticks]
+        assigned = False
+        for candidate in reversed(start_containing):
+            cand_start = min(candidate.start_ticks, note.start_ticks)
+            cand_end = max(candidate.end_ticks, note.end_ticks)
+            if not any(
+                other.id != candidate.id and cand_start < other.end_ticks and cand_end > other.start_ticks
+                for other in clips
+            ):
+                note.clip_id = candidate.id
+                assigned = True
+                break
+        if not assigned:
+            # If an orphan note overlaps a completely empty clip shell (no member notes and no
+            # clip-owned automation), adopt that empty shell if expanding it causes no overlap.
+            overlapping_empty = [
+                clip
+                for clip in clips
+                if note.start_ticks < clip.end_ticks
+                and note.end_ticks > clip.start_ticks
+                and not any(other_note.clip_id == clip.id for other_note in track.notes)
+                and not any(getattr(clip.automation, lane) for lane in CLIP_VOCAL_CONTROL_LANES)
+            ]
+            for candidate in reversed(overlapping_empty):
+                cand_start = min(candidate.start_ticks, note.start_ticks)
+                cand_end = max(candidate.end_ticks, note.end_ticks)
+                if not any(
+                    other.id != candidate.id and cand_start < other.end_ticks and cand_end > other.start_ticks
+                    for other in clips
+                ):
+                    note.clip_id = candidate.id
+                    assigned = True
+                    break
+        if not assigned:
             note.clip_id = None
             orphans.append(note)
 
@@ -1180,12 +1216,19 @@ def ensure_track_vocal_clip_integrity(
         if groups:
             previous_end = max(item.end_ticks for item in groups[-1])
             if note.start_ticks - previous_end <= ppq * 2:
-                groups[-1].append(note)
-                continue
+                # Do not bridge across an existing vocal clip shell.
+                bridged_start = min(item.start_ticks for item in groups[-1])
+                bridged_end = max(previous_end, note.end_ticks)
+                if not any(bridged_start < existing.end_ticks and bridged_end > existing.start_ticks for existing in clips):
+                    groups[-1].append(note)
+                    continue
         groups.append([note])
     for group in groups:
         start = min(note.start_ticks for note in group)
         end = max(note.end_ticks for note in group)
+        # Never silently mint a vocal clip that overlaps an existing vocal clip shell.
+        if any(start < existing.end_ticks and end > existing.start_ticks for existing in clips):
+            raise ValueError("orphan vocal notes overlap an existing vocal clip shell")
         clip = VocalClip(name="Vocal Clip", start_ticks=start, duration_ticks=max(1, end - start))
         for note in group:
             note.clip_id = clip.id
@@ -1197,6 +1240,8 @@ def ensure_track_vocal_clip_integrity(
             continue
         start = min(clip.start_ticks, min(note.start_ticks for note in members))
         end = max(clip.end_ticks, max(note.end_ticks for note in members))
+        if any(other.id != clip.id and start < other.end_ticks and end > other.start_ticks for other in clips):
+            raise ValueError("note extends outside its vocal clip into an adjacent vocal clip")
         clip.start_ticks = start
         clip.duration_ticks = max(1, end - start)
     track.vocal_clips = sorted(clips, key=lambda item: (item.start_ticks, item.id))
@@ -1363,7 +1408,7 @@ class Project(BaseModel):
     id: str = Field(default_factory=lambda: new_id("project"))
     schema_version: int = 1
     title: str = "Untitled BDF Studio Project"
-    ppq: int = PPQ
+    ppq: int = Field(default=PPQ, ge=1, le=96000)
     bpm: float = Field(default=120.0, ge=1.0, le=360.0)
     tempo_map: list[TempoPoint] = Field(default_factory=lambda: [TempoPoint()])
     time_signature: TimeSignature = Field(default_factory=TimeSignature)

@@ -324,20 +324,22 @@ class DiffSingerSynthesisResult:
 
 
 def _build_word_div_and_dur(segments: list[_PaddedSegment], ph_dur: list[int]) -> tuple[np.ndarray, np.ndarray]:
-    vowel_ids = [
+    # Unified word boundary definition shared by dur, pitch, and variance predictors
+    # so the shared linguistic encoder always receives identical word_div/word_dur (ENG-A-01).
+    word_starts = [
         i
         for i in range(1, len(segments) - 1)
-        if segments[i].is_vowel and not segments[i].is_rest and segments[i].phoneme not in {"SP", "AP"}
+        if segments[i].is_vowel or segments[i].is_rest or segments[i].phoneme in {"SP", "AP"}
     ]
     if len(segments) <= 2:
         word_div_list = [1] * len(segments)
     else:
-        if not vowel_ids:
-            vowel_ids = [max(1, len(segments) - 2)]
+        if not word_starts:
+            word_starts = [max(1, len(segments) - 2)]
         tail_idx = len(segments) - 1
-        word_div_list = [vowel_ids[0]]
-        word_div_list.extend(b - a for a, b in zip(vowel_ids, vowel_ids[1:], strict=False))
-        word_div_list.append(tail_idx - vowel_ids[-1])
+        word_div_list = [word_starts[0]]
+        word_div_list.extend(b - a for a, b in zip(word_starts, word_starts[1:], strict=False))
+        word_div_list.append(tail_idx - word_starts[-1])
         word_div_list.append(1)
     word_dur_list: list[int] = []
     off = 0
@@ -413,7 +415,12 @@ class DiffSingerEngine:
             )
 
     @contextmanager
-    def _acquire_vram(self, cancellation: CancellationToken | None = None):
+    def _acquire_vram(
+        self,
+        cancellation: CancellationToken | None = None,
+        *,
+        timeout_s: float | None = None,
+    ):
         depth = int(getattr(self._vram_local, "depth", 0))
         if depth > 0:
             self._vram_local.depth = depth + 1
@@ -441,6 +448,8 @@ class DiffSingerEngine:
             kwargs["cancel_check"] = (lambda: bool(cancellation.cancelled)) if cancellation is not None else None
         if self._vram_method_accepts(self.vram.acquire, "owner_id"):
             kwargs["owner_id"] = self._vram_owner_id
+        if timeout_s is not None and self._vram_method_accepts(self.vram.acquire, "timeout_s"):
+            kwargs["timeout_s"] = timeout_s
         cm = self.vram.acquire("diffsinger", 1.5, **kwargs) if kwargs else nullcontext()
         with cm:
             self._vram_local.depth = 1
@@ -1195,30 +1204,7 @@ class DiffSingerEngine:
 
         tokens = np.array([[int(dur_res.phoneme_to_id.get(seg.phoneme, dur_res.phoneme_to_id.get("SP", 0))) for seg in segments]], dtype=np.int64)
         ph_dur = [int(seg.duration_frames) for seg in segments]
-
-        word_starts = [
-            i
-            for i in range(1, len(segments) - 1)
-            if segments[i].is_vowel or segments[i].is_rest or segments[i].phoneme in {"SP", "AP"}
-        ]
-        if len(segments) <= 2:
-            word_div_list = [1] * len(segments)
-        else:
-            if not word_starts:
-                word_starts = [max(1, len(segments) - 2)]
-            tail_idx = len(segments) - 1
-            word_div_list = [word_starts[0]]
-            word_div_list.extend(b - a for a, b in zip(word_starts, word_starts[1:], strict=False))
-            word_div_list.append(tail_idx - word_starts[-1])
-            word_div_list.append(1)
-        word_dur_list: list[int] = []
-        off = 0
-        for count in word_div_list:
-            word_dur_list.append(max(1, sum(ph_dur[off:off + count])))
-            off += count
-
-        word_div = np.array([word_div_list], dtype=np.int64)
-        word_dur = np.array([word_dur_list], dtype=np.int64)
+        word_div, word_dur = _build_word_div_and_dur(segments, ph_dur)
         ling_inputs: dict[str, Any] = {"tokens": tokens}
         l_names = _session_input_names(ling_sess)
         if "word_div" in l_names:
@@ -1772,6 +1758,7 @@ class DiffSingerEngine:
         *,
         voicebank_id: str = "",
         steps: int = 12,
+        vram_timeout_s: float | None = 5.0,
     ) -> dict[str, Any]:
         """Run linguistic + dur + pitch ONNX predictors without running full acoustic diffusion."""
         notes = track.active_vocal_notes()
@@ -1792,7 +1779,7 @@ class DiffSingerEngine:
         f0_hz: list[float] = []
         midi_out: list[float] = []
         phoneme_timings: list[dict[str, Any]] = []
-        with self._acquire_vram(cancellation=None):
+        with self._acquire_vram(cancellation=None, timeout_s=vram_timeout_s):
             for phrase_notes in phrases:
                 if not phrase_notes:
                     continue
