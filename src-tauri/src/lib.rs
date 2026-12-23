@@ -600,7 +600,7 @@ fn trigger_main_close_flow(app: AppHandle, shared: Arc<SharedState>) {
             return;
         }
         let dirty = shared.has_unsaved_changes.load(Ordering::SeqCst);
-        if double_click && should_force_exit_on_double_click(dirty, shared.close_prompt_acked.load(Ordering::SeqCst)) {
+        if double_click && !shared.close_prompt_acked.load(Ordering::SeqCst) && should_force_exit_on_double_click(dirty, false) {
             *guard = None;
             drop(guard);
             force_exit_app(&app, &shared);

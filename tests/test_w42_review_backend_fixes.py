@@ -306,11 +306,12 @@ def test_w42_core_b_05_selected_clip_bounce_preserves_remaining_vocal_audio(tmp_
     track.render_fingerprint = vocal_render_input_hash(proj, track)
 
     bounce_track_in_place(proj, track.id, tmp_path / "out", clip_id=vc1.id, destination="replace")
-    # Remaining clip vc2 must STILL have a playable render_path with audible audio in [1s, 2s) and silenced [0, 1s).
-    assert track.render_path is not None
-    masked, _ = sf.read(track.render_path, always_2d=True)
-    assert float(np.max(np.abs(masked[sr // 4 : sr // 2]))) < 1e-4
-    assert float(np.max(np.abs(masked[int(sr * 1.2) : int(sr * 1.8)]))) > 0.1
+    # Whole-track render_path is cleared, while remaining clip vc2 receives a fresh clip-local render!
+    assert track.render_path is None
+    assert track.vocal_render_mode == "clip_local"
+    assert vc2.render_path is not None and Path(vc2.render_path).exists()
+    vc2_audio, _ = sf.read(vc2.render_path, always_2d=True)
+    assert float(np.max(np.abs(vc2_audio))) > 0.1
 
 
 def test_w42_core_c_02_unison_preset_validates_deleted_voices(tmp_path: Path):

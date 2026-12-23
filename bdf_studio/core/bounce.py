@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from bdf_studio.core.audio import cleanup_superseded_generated_wav, read_audio, write_wav
+from bdf_studio.core.audio import cleanup_superseded_generated_wav, write_wav
 from bdf_studio.core.effects import apply_room_effect
 from bdf_studio.core.freeze import strip_frozen_cache_clip
 from bdf_studio.core.freeze_ops import (
@@ -127,39 +127,50 @@ def _slice_clip_range(project: Project, mixed: np.ndarray, start_ticks: int, end
     return bounced
 
 
-def _mask_bounced_range_in_render(
+def _preserve_remaining_vocal_clip_renders(
     project: Project,
-    render_path: Path,
-    start_ticks: int,
-    end_ticks: int,
+    track: Track,
+    mixed: np.ndarray,
+    sample_rate: int,
     output_dir: Path,
-) -> Path | None:
-    """Create a render copy with [start_ticks, end_ticks) silenced so remaining clips stay audible without doubling."""
-    if not render_path.exists():
-        return None
-    try:
-        data, sr = read_audio(render_path)
-    except Exception:
-        return None
-    if data.ndim == 1:
-        data = data[:, None]
-    masked = np.array(data, dtype=np.float32, copy=True)
-    start_sample = max(0, int(round(project.ticks_to_seconds(start_ticks) * sr)))
-    end_sample = min(len(masked), int(round(project.ticks_to_seconds(end_ticks) * sr)))
-    if end_sample > start_sample:
-        ramp = min(max(1, int(round(0.002 * sr))), (end_sample - start_sample) // 2)
-        if ramp > 0:
-            fade_out = np.linspace(1.0, 0.0, ramp, dtype=np.float32)[:, None]
-            fade_in = np.linspace(0.0, 1.0, ramp, dtype=np.float32)[:, None]
-            masked[start_sample:start_sample + ramp] *= fade_out
-            masked[start_sample + ramp:end_sample - ramp] = 0.0
-            masked[end_sample - ramp:end_sample] *= fade_in
-        else:
-            masked[start_sample:end_sample] = 0.0
-    output_dir.mkdir(parents=True, exist_ok=True)
-    out = output_dir / f"bounce-remaining-{new_id('track')}.wav"
-    write_wav(out, masked, sr, normalize=False)
-    return out
+    previous_revision: int,
+) -> None:
+    """Slice whole-track vocal render into fresh clip-local renders for remaining clips (CORE-B-05)."""
+    from bdf_studio.core.vocal_rendering import (
+        ClipLocalRenderUnsupported,
+        build_vocal_clip_render_input,
+    )
+
+    remaining_clips = [c for c in (track.vocal_clips or []) if not c.disabled]
+    if not remaining_clips:
+        return
+    preserved_any = False
+    for other_clip in remaining_clips:
+        existing_path = Path(str(other_clip.render_path)) if other_clip.render_path else None
+        if existing_path is not None and existing_path.exists() and other_clip.render_fingerprint:
+            preserved_any = True
+            continue
+        try:
+            clip_audio = _slice_clip_range(
+                project,
+                mixed,
+                int(other_clip.start_ticks),
+                int(other_clip.end_ticks),
+                sample_rate,
+            )
+            spec = build_vocal_clip_render_input(project, track, other_clip)
+        except (ValueError, ClipLocalRenderUnsupported):
+            continue
+        output_dir.mkdir(parents=True, exist_ok=True)
+        clip_out = output_dir / f"bounce-clip-source-{other_clip.id}-{new_id('clip')}.wav"
+        write_wav(clip_out, clip_audio, sample_rate, normalize=False)
+        other_clip.render_path = str(clip_out)
+        other_clip.render_preroll_seconds = 0.0
+        other_clip.render_revision = max(1, int(previous_revision or 1))
+        other_clip.render_fingerprint = spec.fingerprint
+        preserved_any = True
+    if preserved_any:
+        track.vocal_render_mode = "clip_local"
 
 
 def _remove_selected_source(
@@ -168,6 +179,9 @@ def _remove_selected_source(
     kind: str,
     clip: Any,
     output_dir: Path,
+    *,
+    mixed: np.ndarray | None = None,
+    sample_rate: int = BOUNCE_SAMPLE_RATE,
 ) -> None:
     superseded_path: str | None = None
     if kind == "audio":
@@ -182,32 +196,16 @@ def _remove_selected_source(
         track.notes = [note for note in track.notes if note.clip_id != clip.id]
         track.breaths = [breath for breath in track.breaths if not clip_start <= int(breath.start_ticks) < clip_end]
 
-    has_remaining_rendered_source = (
-        (kind == "vocal" and bool(track.vocal_clips or track.notes))
-        or (kind == "midi" and track.type == TrackType.AI_INSTRUMENT and bool(track.midi_clips))
-    )
     previous_render_path = track.render_path
-    if has_remaining_rendered_source and previous_render_path:
-        raw_path = Path(str(previous_render_path))
-        resolved_render = raw_path if raw_path.is_absolute() else Path.cwd() / raw_path
-        clip_start = int(clip.start_ticks)
-        clip_end = int(clip.end_ticks) if hasattr(clip, "end_ticks") else int(clip.start_ticks) + int(clip.duration_ticks)
-        masked = _mask_bounced_range_in_render(project, resolved_render, clip_start, clip_end, output_dir)
-        if masked is not None:
-            track.render_path = str(masked)
-            track.render_fingerprint = None
-            track.render_revision = max(1, int(track.render_revision or 0) + 1)
-            cleanup_superseded_generated_wav(project, previous_render_path, managed_dir=output_dir)
-        else:
-            track.render_path = None
-            track.render_fingerprint = None
-            track.render_revision = 0
-    else:
-        track.render_path = None
-        track.render_fingerprint = None
-        track.render_revision = 0
-        if previous_render_path:
-            cleanup_superseded_generated_wav(project, previous_render_path, managed_dir=output_dir)
+    previous_revision = int(track.render_revision or 0)
+    if kind == "vocal" and previous_render_path and mixed is not None and (track.vocal_clips or track.notes):
+        _preserve_remaining_vocal_clip_renders(project, track, mixed, sample_rate, output_dir, previous_revision)
+
+    track.render_path = None
+    track.render_fingerprint = None
+    track.render_revision = 0
+    if previous_render_path:
+        cleanup_superseded_generated_wav(project, previous_render_path, managed_dir=output_dir)
     if superseded_path:
         cleanup_superseded_generated_wav(project, superseded_path, managed_dir=output_dir)
 
@@ -328,7 +326,7 @@ def bounce_track_in_place(
     )
 
     if selected is not None:
-        _remove_selected_source(project, track, kind, source_clip, output_dir)
+        _remove_selected_source(project, track, kind, source_clip, output_dir, mixed=mixed, sample_rate=sample_rate)
     else:
         previous_paths = [c.path for c in track.clips]
         if track.frozen is not None:

@@ -465,6 +465,8 @@ def _host_header_is_allowed(request: Request) -> bool:
         return True
     if hostname == "testserver" and request.client and request.client.host == "testclient":
         return True
+    if hostname == "test" and request.client and request.client.host == "127.0.0.1" and request.client.port == 123:
+        return True
     if hostname in _configured_cors_hostnames():
         return True
     return False

@@ -31,8 +31,8 @@ from bdf_studio.server import app as server_app
 def _sample_score_project() -> Project:
     project = Project(title="Spring Echo", bpm=110, ppq=480)
     lead = project.add_track(Track(name="Lead", type=TrackType.VOCAL, language="zh"))
-    verse = VocalClip(name="Verse", start_ticks=0, duration_ticks=1920)
-    chorus = VocalClip(name="Chorus", start_ticks=1920, duration_ticks=1920)
+    verse = VocalClip(name="Verse", start_ticks=0, duration_ticks=2400)
+    chorus = VocalClip(name="Chorus", start_ticks=2400, duration_ticks=1440)
     lead.vocal_clips = [verse, chorus]
 
     lead.notes = [
