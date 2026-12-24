@@ -13,13 +13,14 @@ import {
   isDesktopWebView,
   isTauriDesktop,
   parseSubWindowParams,
+  revealDesktopPath,
   shouldSuppressDesktopShortcut,
   type StudioSyncChannel,
 } from '../desktopBridge'
 import { formatRuntimeMessage, tr, tStatus, useI18n } from '../i18n'
 import { frozenTrackLockViolation } from '../freeze'
 import { canonicalJson } from '../renderFingerprint'
-import { hasActiveTextSelection, isCopyableContextMenuTarget } from '../clipboard'
+import { copyTextToClipboard, hasActiveTextSelection, isCopyableContextMenuTarget } from '../clipboard'
 import type {
   BootstrapInstallState,
   BusTrack,
@@ -291,6 +292,8 @@ export default function SubWindowApp(props: Props) {
   transportRef.current = transport
 
   const [crossWindowConflict, setCrossWindowConflict] = useState<{ remote: Project; message: string } | null>(null)
+  const [cancelingJobIds, setCancelingJobIds] = useState<string[]>([])
+  const [copiedJobErrorId, setCopiedJobErrorId] = useState('')
   const [uiZoom, setUiZoom] = useState(() => {
     const raw = safeStorageGetFiniteNumber('bdf_studio_ui_zoom', 1, 0.8, 1.6)
     return Math.max(0.8, Math.min(1.6, Math.round(raw * 100) / 100))
@@ -373,6 +376,7 @@ export default function SubWindowApp(props: Props) {
       event.preventDefault()
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposing(event)) return
       if (shouldSuppressDesktopShortcut(event)) event.preventDefault()
       if (isTauriDesktop() && (event.ctrlKey || event.metaKey) && !event.altKey) {
         const target = event.target as HTMLElement | null
@@ -1098,7 +1102,7 @@ export default function SubWindowApp(props: Props) {
     const end = job.finished_at || clockNow / 1000
     const seconds = Math.max(0, end - job.created_at)
     const formatted = seconds < 10 ? seconds.toFixed(1) : Math.round(seconds).toString()
-    if (job.status === 'queued') return t('{seconds}s elapsed', { seconds: formatted })
+    if (job.status === 'queued') return t('Queued · {seconds}s waiting', { seconds: formatted })
     if (job.status === 'running') return t('{seconds}s elapsed', { seconds: formatted })
     return t('{seconds}s total', { seconds: formatted })
   }
@@ -1206,33 +1210,83 @@ export default function SubWindowApp(props: Props) {
           <section id="inspector-jobs" className="side-section jobs-section">
             <div className="panel-title">{t('Render jobs')}</div>
             {projectJobs.length === 0 && <div className="empty-state">{t('No renders yet')}</div>}
-            {projectJobs.map(job => (
+            {projectJobs.map(job => {
+              const queuedOrder = job.status === 'queued'
+                ? projectJobs.filter(item => item.status === 'queued').sort((a, b) => a.created_at - b.created_at).findIndex(item => item.id === job.id) + 1
+                : 0
+              const pct = job.status === 'running'
+                ? Math.min(99, Math.round(job.progress * 100))
+                : Math.round(job.progress * 100)
+              const canceling = cancelingJobIds.includes(job.id)
+              return (
               <div key={job.id} className={`job-card ${job.status}`}>
                 <div className="job-row">
-                  <strong>{t(job.mode)}{job.fixture ? ` · ${t('CI FIXTURE')}` : ''}</strong>
-                  <span>{tStatus(job.status, locale)} · {Math.round(job.progress * 100)}%</span>
+                  <strong>{t(job.mode)}{job.fixture ? ` · ${t('CI FIXTURE')}` : ''}{queuedOrder > 0 ? ` · #${queuedOrder}` : ''}</strong>
+                  <span>{tStatus(job.status, locale)} · {pct}%</span>
                 </div>
-                <div className="progress"><div style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
+                <div className="progress"><div style={{ width: `${pct}%` }} /></div>
                 <div className="job-message">{formatRuntimeMessage(job.error || job.message, locale)}</div>
                 <div className="job-timing">{jobTiming(job)}</div>
-                {(job.status === 'queued' || job.status === 'running') && (
-                  <button
-                    type="button"
-                    className="job-cancel danger"
-                    onClick={() => {
-                      jobsPollSeqRef.current += 1
-                      void api.cancelJob(job.id).then(updated => {
-                        jobsPollSeqRef.current += 1
-                        setJobs(curr => [updated, ...curr.filter(j => j.id !== updated.id)])
-                      }).catch((err: any) => setError(err?.message || String(err)))
-                    }}
-                  >
-                    {job.status === 'queued' ? t('Cancel queued job') : t('Cancel running job')}
-                  </button>
-                )}
+                <div className="job-actions-row">
+                  {(() => {
+                    const jobActions: Array<{ key: string; className: string; disabled?: boolean; label: string; onClick: () => void }> = []
+                    if (job.status === 'queued' || job.status === 'running') {
+                      jobActions.push({
+                        key: 'cancel',
+                        className: 'job-cancel danger',
+                        disabled: canceling,
+                        label: canceling ? t('Canceling…') : (job.status === 'queued' ? t('Cancel queued job') : t('Cancel running job')),
+                        onClick: () => {
+                          if (canceling) return
+                          setCancelingJobIds(curr => [...curr, job.id])
+                          jobsPollSeqRef.current += 1
+                          void api.cancelJob(job.id).then(updated => {
+                            jobsPollSeqRef.current += 1
+                            setJobs(curr => [updated, ...curr.filter(j => j.id !== updated.id)])
+                          }).catch((err: any) => setError(err?.message || String(err)))
+                            .finally(() => setCancelingJobIds(curr => curr.filter(id => id !== job.id)))
+                        },
+                      })
+                    }
+                    if (job.error) {
+                      jobActions.push({
+                        key: 'copy-error',
+                        className: 'mini-btn',
+                        label: copiedJobErrorId === job.id ? t('Copied') : t('Copy error'),
+                        onClick: () => {
+                          void copyTextToClipboard(formatRuntimeMessage(job.error || '', locale)).then(ok => {
+                            if (!ok) return
+                            setCopiedJobErrorId(job.id)
+                            window.setTimeout(() => setCopiedJobErrorId(curr => (curr === job.id ? '' : curr)), 1600)
+                          })
+                        },
+                      })
+                    }
+                    if (isDesktopWebView() && job.output_path) {
+                      jobActions.push({
+                        key: 'reveal',
+                        className: 'mini-btn job-reveal-button',
+                        label: t('Reveal file'),
+                        onClick: () => { void revealDesktopPath(job.output_path!) },
+                      })
+                    }
+                    return jobActions.map(action => (
+                      <button
+                        key={action.key}
+                        type="button"
+                        className={`bdf-btn ${action.className}`}
+                        disabled={action.disabled}
+                        onClick={action.onClick}
+                      >
+                        {action.label}
+                      </button>
+                    ))
+                  })()}
+                </div>
                 {job.output_path && renderFileUrl(job.output_path) && <DawAudioPlayer src={renderFileUrl(job.output_path)!} ariaLabel={t('Render output preview')} />}
               </div>
-            ))}
+              )
+            })}
           </section>
           {(() => {
             const diagnosticPath = projectJobs.find(job => job.diagnostic_path)?.diagnostic_path

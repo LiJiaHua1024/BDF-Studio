@@ -171,6 +171,8 @@ function TrackList(props: Props) {
   const [harmonyBusy, setHarmonyBusy] = useState(false)
   const [harmonyError, setHarmonyError] = useState<string>('')
   const [selectedTrackIds, setSelectedTrackIds] = useState<string[]>([])
+  const [renameDraft, setRenameDraft] = useState<{ trackId: string; value: string } | null>(null)
+  const renameEscapedRef = useRef(false)
   const nameInputs = useRef<Record<string, HTMLInputElement | null>>({})
   const trackClipboardRef = useRef<Track[]>([])
   const selectionAnchorRef = useRef<string | undefined>(undefined)
@@ -204,6 +206,7 @@ function TrackList(props: Props) {
     setDoublesError('')
     setHarmonyError('')
     setMenu(null)
+    setRenameDraft(null)
     setVoiceLibraryError('')
     setVoiceInfoId(null)
   }, [props.project.id])
@@ -330,7 +333,9 @@ function TrackList(props: Props) {
   }
 
   function markVoiceUsed(voiceId: string) {
-    api.recordVoiceUse(voiceId).then(applyVoiceLibraryPayload).catch(() => {})
+    api.recordVoiceUse(voiceId)
+      .then(applyVoiceLibraryPayload)
+      .catch(error => setVoiceLibraryError(error instanceof Error ? error.message : String(error)))
   }
 
   function toggleVoiceLike(event: React.MouseEvent, voice: VoiceProfile) {
@@ -912,7 +917,11 @@ function TrackList(props: Props) {
               className="track-name"
               aria-label={t('Track {index} name', { index: trackIndex + 1 })}
               title={track.name}
-              value={track.name}
+              value={renameDraft?.trackId === track.id ? renameDraft.value : track.name}
+              onFocus={() => {
+                renameEscapedRef.current = false
+                setRenameDraft({ trackId: track.id, value: track.name })
+              }}
               onMouseDown={e => {
                 if (e.button !== 0) return
                 e.stopPropagation()
@@ -927,13 +936,33 @@ function TrackList(props: Props) {
               onClick={e => e.stopPropagation()}
               onKeyDown={e => {
                 if (isImeComposing(e.nativeEvent)) return
-                if (e.key === 'Enter' || e.key === 'Escape') {
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  renameEscapedRef.current = true
+                  setRenameDraft(null)
+                  e.currentTarget.blur()
+                } else if (e.key === 'Enter') {
                   e.preventDefault()
                   e.stopPropagation()
                   e.currentTarget.blur()
                 }
               }}
-              onChange={e => props.onPatchTrack(track.id, { name: e.target.value })}
+              onChange={e => setRenameDraft({ trackId: track.id, value: e.target.value })}
+              onBlur={() => {
+                const draft = renameDraft?.trackId === track.id ? renameDraft.value : null
+                setRenameDraft(null)
+                if (renameEscapedRef.current) {
+                  renameEscapedRef.current = false
+                  return
+                }
+                if (draft !== null) {
+                  const nextName = draft.trim()
+                  if (nextName && nextName !== track.name) {
+                    props.onPatchTrack(track.id, { name: nextName })
+                  }
+                }
+              }}
             />
             <div className="track-quick-actions" onClick={event => event.stopPropagation()}>
               <button
@@ -1023,7 +1052,10 @@ function TrackList(props: Props) {
           <div className="voice-library-note">{t('Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas or a vocal track header to assign. Likes and Recent track local usage after assignment; bundled presets use CC BY 4.0 VocalSet lossless dry vocal WAVs.')}</div>
         </div>
       )}
-      {menu && menuTrack && (
+      {menu && menuTrack && (() => {
+        const multiSelected = menuSelection.length > 1
+        const singleTrackOnlyTitle = t('Select a single track to edit this property')
+        return (
         <div
           ref={trackMenuRef}
           className="track-context-menu"
@@ -1031,8 +1063,8 @@ function TrackList(props: Props) {
           onPointerDown={event => event.stopPropagation()}
           onContextMenu={event => event.preventDefault()}
         >
-          {menuSelection.length > 1 && <div className="track-selection-count">{t('{count} tracks selected', { count: menuSelection.length })}</div>}
-          <button onClick={() => focusTrackName(menuTrack.id)}>{t('Rename track')}</button>
+          {multiSelected && <div className="track-selection-count">{t('{count} tracks selected', { count: menuSelection.length })}</div>}
+          <button disabled={multiSelected} title={multiSelected ? singleTrackOnlyTitle : undefined} onClick={() => focusTrackName(menuTrack.id)}>{t('Rename track')}</button>
           <button onClick={() => copyTracks(menuSelection)}>{menuSelection.length > 1 ? t('Copy {count} tracks', { count: menuSelection.length }) : t('Copy track')}</button>
           <button onClick={() => cutTracks(menuSelection)}>{menuSelection.length > 1 ? t('Cut {count} tracks', { count: menuSelection.length }) : t('Cut track')}</button>
           <button disabled={!trackClipboardRef.current.length} onClick={() => pasteTracksBelow(menuTrack.id)}>{t('Paste tracks below')}</button>
@@ -1058,19 +1090,23 @@ function TrackList(props: Props) {
               {frozenTrackIsFresh(props.project, menuTrack) ? t('Frozen — editing locked') : t('Frozen audio stale — re-freeze or unfreeze')}
             </div>
           )}
-          <button disabled={menuSelection.length !== 1 || !props.onBounceInPlace} title={t('Render the whole track source to a standard editable PCM audio clip on this lane')} onClick={() => void runBounceAction(menuTrack.id, 'replace')}>{t('Bounce track in place')}</button>
+          <button
+            disabled={menuSelection.length !== 1 || Boolean(menuTrack.frozen) || !props.onBounceInPlace}
+            title={menuTrack.frozen ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: menuTrack.name }) : t('Render the whole track source to a standard editable PCM audio clip on this lane')}
+            onClick={() => void runBounceAction(menuTrack.id, 'replace')}
+          >{t('Bounce track in place')}</button>
           <button disabled={menuSelection.length !== 1 || !props.onBounceInPlace} title={t('Render the whole track source to a standard PCM clip on a new audio track with the same live mix chain')} onClick={() => void runBounceAction(menuTrack.id, 'new_track')}>{t('Bounce track to new audio track')}</button>
           <div className="track-menu-mixing" onClick={event => event.stopPropagation()}>
-            <label>
+            <label title={multiSelected ? singleTrackOnlyTitle : undefined}>
               <span>{t('Volume')}</span>
-              <DawSlider ariaLabel={t('Track volume')} min={0} max={2} step={0.01} defaultValue={0.8} value={menuTrack.volume} onChange={val => props.onPatchTrack(menuTrack.id, { volume: val })} />
+              <DawSlider ariaLabel={t('Track volume')} min={0} max={2} step={0.01} defaultValue={0.8} disabled={multiSelected} value={menuTrack.volume} onChange={val => props.onPatchTrack(menuTrack.id, { volume: val })} />
             </label>
-            <label>
+            <label title={multiSelected ? singleTrackOnlyTitle : undefined}>
               <span>{t('Pan')}</span>
-              <DawSlider ariaLabel={t('Track pan')} min={-1} max={1} step={0.01} defaultValue={0} bipolar value={menuTrack.pan} onChange={val => props.onPatchTrack(menuTrack.id, { pan: val })} />
+              <DawSlider ariaLabel={t('Track pan')} min={-1} max={1} step={0.01} defaultValue={0} bipolar disabled={multiSelected} value={menuTrack.pan} onChange={val => props.onPatchTrack(menuTrack.id, { pan: val })} />
             </label>
           </div>
-          {menuTrack.type === 'vocal' && (
+          {!multiSelected && menuTrack.type === 'vocal' && (
             <div className="track-menu-host" onClick={event => event.stopPropagation()}>
               <span>{t('OpenUtau host')}</span>
               <input
@@ -1104,7 +1140,8 @@ function TrackList(props: Props) {
           </div>
           <button className="danger" onClick={() => deleteTracks(menuSelection)}>{menuSelection.length > 1 ? t('Delete {count} tracks', { count: menuSelection.length }) : t('Delete track')}</button>
         </div>
-      )}
+        )
+      })()}
       {doublesTrackId && (
         <div className="modal-backdrop" onClick={() => !doublesBusy && setDoublesTrackId(null)}>
           <div ref={doublesDialogRef} className="doubles-dialog" onClick={event => event.stopPropagation()}>
@@ -1203,5 +1240,20 @@ export default memo(TrackList, (prev, next) =>
   && prev.chordTrackVisible === next.chordTrackVisible
   && prev.videoTrackVisible === next.videoTrackVisible
   && prev.voicePlacementVoiceId === next.voicePlacementVoiceId
-  && prev.onAddTrack === next.onAddTrack,
+  && prev.onSelect === next.onSelect
+  && prev.onSelectionChange === next.onSelectionChange
+  && prev.onAddTrack === next.onAddTrack
+  && prev.onPatchTrack === next.onPatchTrack
+  && prev.onSoloTrack === next.onSoloTrack
+  && prev.updateProject === next.updateProject
+  && prev.onGlobalTracksToggle === next.onGlobalTracksToggle
+  && prev.onChordTrackToggle === next.onChordTrackToggle
+  && prev.onVideoTrackToggle === next.onVideoTrackToggle
+  && prev.onOpenMixer === next.onOpenMixer
+  && prev.onVoicePlacementChange === next.onVoicePlacementChange
+  && prev.onCreateVocalDoubles === next.onCreateVocalDoubles
+  && prev.onCreateHarmony === next.onCreateHarmony
+  && prev.onFreezeTrack === next.onFreezeTrack
+  && prev.onUnfreezeTrack === next.onUnfreezeTrack
+  && prev.onBounceInPlace === next.onBounceInPlace,
 )

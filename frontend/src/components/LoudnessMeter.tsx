@@ -37,6 +37,8 @@ export default function LoudnessMeter(props: Props) {
   getReadingRef.current = props.getReading
   const paintRef = useRef<() => void>(() => {})
 
+  const cssWidthRef = useRef(190)
+
   useEffect(() => {
     let raf = 0
     let timer = 0
@@ -48,14 +50,16 @@ export default function LoudnessMeter(props: Props) {
       const reading = getReadingRef.current()
       if (panelRef.current) panelRef.current.title = panelTitle(reading, t)
       if (canvas) {
-        const width = 190
-        const height = 44
+        const width = Math.max(120, Math.round(cssWidthRef.current || 190))
+        const height = 48
         const dpr = window.devicePixelRatio || 1
         const targetW = Math.round(width * dpr)
         const targetH = Math.round(height * dpr)
         if (canvas.width !== targetW || canvas.height !== targetH) {
           canvas.width = targetW
           canvas.height = targetH
+          canvas.style.width = `${width}px`
+          canvas.style.height = `${height}px`
         }
         const ctx = canvas.getContext('2d')
         if (ctx) {
@@ -66,12 +70,17 @@ export default function LoudnessMeter(props: Props) {
           const yFor = (loudness: number) => height - 4 - Math.max(0, Math.min(1, (Math.max(-60, loudness) + 60) / 60)) * (height - 8)
           ctx.strokeStyle = '#252934'
           ctx.lineWidth = 1
-          for (const target of [-40, -23, -14]) {
+          const refs: Array<{ target: number; labelY: number }> = [
+            { target: -14, labelY: 9 },
+            { target: -23, labelY: 23 },
+            { target: -40, labelY: 38 },
+          ]
+          for (const { target, labelY } of refs) {
             const y = Math.floor(yFor(target)) + 0.5
             ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
             ctx.fillStyle = '#6e778c'
             ctx.font = '8px sans-serif'
-            ctx.fillText(String(target), 3, Math.max(8, y - 2))
+            ctx.fillText(String(target), 3, labelY)
           }
           const points = reading.history.slice(-120)
           const drawLine = (key: 'momentary' | 'shortTerm', color: string) => {
@@ -98,7 +107,7 @@ export default function LoudnessMeter(props: Props) {
           if (!points.length) {
             ctx.fillStyle = '#6e778c'
             ctx.font = '9px sans-serif'
-            ctx.fillText(tr('No playback loudness history'), 38, 25)
+            ctx.fillText(tr('No playback loudness history'), 32, 27)
           }
         }
       }
@@ -108,6 +117,21 @@ export default function LoudnessMeter(props: Props) {
       draw(time)
       raf = requestAnimationFrame(tick)
     }
+    const panel = panelRef.current
+    if (panel) {
+      const measured = Math.floor(panel.clientWidth - 16)
+      if (measured >= 120) cssWidthRef.current = measured
+    }
+    const ro = typeof ResizeObserver !== 'undefined' && panel
+      ? new ResizeObserver(entries => {
+          const w = Math.floor((entries[0]?.contentRect.width ?? 190))
+          if (w >= 120 && Math.abs(w - cssWidthRef.current) >= 2) {
+            cssWidthRef.current = w
+            draw(performance.now(), true)
+          }
+        })
+      : null
+    if (ro && panel) ro.observe(panel)
     draw(performance.now(), true)
     if (props.active !== false) {
       raf = requestAnimationFrame(tick)
@@ -115,6 +139,7 @@ export default function LoudnessMeter(props: Props) {
     }
     return () => {
       paintRef.current = () => {}
+      ro?.disconnect()
       if (raf) cancelAnimationFrame(raf)
       if (timer) window.clearInterval(timer)
     }
@@ -124,7 +149,7 @@ export default function LoudnessMeter(props: Props) {
   const unit = reading.exact48k ? 'LUFS' : 'LUFS≈'
   return (
     <div ref={panelRef} className="loudness-panel" title={panelTitle(reading, t)}>
-      <div className="loudness-head"><span ref={unitRef}>{t('Loudness')} {reading.available ? unit : t('unavailable')}</span><button onClick={() => { props.onReset(); paintRef.current() }}>{t('Reset')}</button></div>
+      <div className="loudness-head"><span ref={unitRef}>{t('Loudness')} {reading.available ? unit : t('unavailable')}</span><button type="button" onClick={() => { props.onReset(); paintRef.current() }}>{t('Reset')}</button></div>
       <canvas ref={canvasRef} />
       <div className="loudness-values">
         <span ref={momentaryRef}>M {format(reading.momentary)}</span>

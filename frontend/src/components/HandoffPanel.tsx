@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Download, FolderOpen, RefreshCw } from 'lucide-react'
 import { api, authedFetch, importAudioClip } from '../api'
-import { subscribeServerEvent } from '../eventStream'
+import { subscribeServerConnection, subscribeServerEvent, subscribeServerReconnect } from '../eventStream'
 import { useI18n } from '../i18n'
 import type { HandoffArtifact, HandoffSettings, HandoffStatus, Project } from '../types'
 import { desktopSessionToken, isDesktopWebView, openDesktopFolderDialog, revealDesktopPath } from '../desktopBridge'
@@ -88,6 +88,7 @@ function HandoffPanel(props: Props) {
   }, [props.project.id])
   const [vocalTrackId, setVocalTrackId] = useState('')
   const [clipChoice, setClipChoice] = useState('')
+  const [sseDisconnected, setSseDisconnected] = useState(false)
 
   const refresh = useCallback(async () => {
     if (settingsPendingRef.current > 0) return
@@ -108,7 +109,16 @@ function HandoffPanel(props: Props) {
   useEffect(() => {
     const listener = () => { void refresh() }
     void refresh()
-    return subscribeServerEvent('handoff', listener)
+    const unsubEvent = subscribeServerEvent('handoff', listener)
+    const unsubReconnect = subscribeServerReconnect(listener)
+    const unsubConnection = subscribeServerConnection(connected => {
+      if (mountedRef.current) setSseDisconnected(!connected)
+    })
+    return () => {
+      unsubEvent()
+      unsubReconnect()
+      unsubConnection()
+    }
   }, [refresh])
 
   useEffect(() => {
@@ -216,6 +226,10 @@ function HandoffPanel(props: Props) {
         await updateSettings({ directory: path }, t('Handoff folder saved'))
       } else if (result && result.ok === false && result.error) {
         setError(result.error)
+      }
+    } catch (err) {
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
+        setError(errorText(err))
       }
     } finally {
       if (activeProjectIdRef.current === targetProjectId && actionSeqRef.current === seq) {
@@ -366,6 +380,7 @@ function HandoffPanel(props: Props) {
   return (
     <section className="side-section handoff-panel" data-testid="handoff-panel">
       <div className="panel-title">{t('DAW Handoff')}</div>
+      {sseDisconnected && <div className="handoff-error" role="status">{t('Live server event stream disconnected; attempting to reconnect…')}</div>}
       <p className="handoff-intro">{t('Write explicit project, stem, or clip packages to a folder for another DAW. Watching reports stable external audio without automatic hotfolder import.')}</p>
 
       <DawCheckbox
@@ -379,11 +394,38 @@ function HandoffPanel(props: Props) {
 
       <label className="handoff-directory-row">
         <span>{t('Folder')}</span>
-        <input data-testid="handoff-directory-input" type="text" value={directoryDraft} placeholder={t('/absolute/path/to/DAW handoff')} onChange={event => setDirectoryDraft(event.target.value)} onBlur={() => { if (directoryDraft.trim() && directoryDraft.trim() !== settings?.directory) void applyDirectory(directoryDraft, { lockControls: false }) }} />
+        <input
+          data-testid="handoff-directory-input"
+          type="text"
+          value={directoryDraft}
+          placeholder={t('/absolute/path/to/DAW handoff')}
+          onChange={event => setDirectoryDraft(event.target.value)}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              if (directoryDraft.trim() !== (settings?.directory || '')) {
+                void applyDirectory(directoryDraft, { lockControls: false })
+              }
+              event.currentTarget.blur()
+            } else if (event.key === 'Escape') {
+              event.preventDefault()
+              event.stopPropagation()
+              setDirectoryDraft(settings?.directory || '')
+              event.currentTarget.blur()
+            }
+          }}
+          onBlur={() => {
+            const trimmed = directoryDraft.trim()
+            if (trimmed !== (settings?.directory || '')) {
+              void applyDirectory(trimmed, { lockControls: false })
+            }
+          }}
+        />
       </label>
       <div className="handoff-button-row">
         <button type="button" data-testid="handoff-browse-button" disabled={!desktopNative || Boolean(busy)} title={desktopNative ? t('Choose the handoff folder with the native folder dialog') : t('Native folder browsing requires desktop mode; enter the absolute path manually in a browser')} onClick={() => void browseForDirectory()}>{busy === 'browse' ? t('Choosing…') : t('Browse…')}</button>
-        <button type="button" disabled={Boolean(busy) || !directoryDraft.trim()} onClick={() => void applyDirectory()}>{t('Use folder')}</button>
+        <button type="button" disabled={Boolean(busy) || (!directoryDraft.trim() && !(settings?.directory || ''))} onClick={() => void applyDirectory()}>{directoryDraft.trim() ? t('Use folder') : t('Clear folder')}</button>
         {settings?.directory && desktopNative && <button type="button" title={settings.directory} onClick={() => void revealPathTruthfully(settings.directory)}><FolderOpen size={12} aria-hidden="true" /> {t('Reveal')}</button>}
       </div>
       {status?.directory_error && <div className="handoff-error" role="alert">{status.directory_error}</div>}

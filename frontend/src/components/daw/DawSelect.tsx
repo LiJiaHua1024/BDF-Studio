@@ -77,14 +77,25 @@ export function DawSelect(props: DawSelectProps) {
   useLayoutEffect(() => {
     if (!open || !menuPos || !menuRef.current) return
     const measuredWidth = menuRef.current.getBoundingClientRect().width
+    const measuredHeight = menuRef.current.getBoundingClientRect().height
     if (!(measuredWidth > 0)) return
     const maxAllowed = Math.max(0, window.innerWidth - 16)
     const effectiveWidth = Math.min(Math.max(menuPos.minWidth, Math.ceil(measuredWidth)), maxAllowed)
     const clampedLeft = Math.max(8, Math.min(window.innerWidth - effectiveWidth - 8, menuPos.left))
-    if (clampedLeft !== menuPos.left) {
-      setMenuPos(curr => (curr ? { ...curr, left: clampedLeft } : curr))
+    const clampedTop = measuredHeight > 0
+      ? Math.max(8, Math.min(window.innerHeight - Math.ceil(measuredHeight) - 8, menuPos.top))
+      : menuPos.top
+    if (clampedLeft !== menuPos.left || clampedTop !== menuPos.top) {
+      setMenuPos(curr => (curr ? { ...curr, left: clampedLeft, top: clampedTop } : curr))
     }
   }, [open, menuPos, props.options.length])
+
+  useEffect(() => {
+    if (!open || highlightIndex < 0 || !menuRef.current) return
+    const items = menuRef.current.querySelectorAll<HTMLElement>('.bdf-select-option')
+    const target = items[highlightIndex]
+    target?.scrollIntoView?.({ block: 'nearest' })
+  }, [open, highlightIndex])
 
   useEffect(() => {
     if (!open) return

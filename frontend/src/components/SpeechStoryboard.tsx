@@ -160,6 +160,9 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'draft' | 'error'
 export default function SpeechStoryboard(props: Props) {
   const { t } = useI18n()
   const [rows, setRows] = useState<SpeechStoryboardRowPayload[]>([])
+  const [rowKeys, setRowKeys] = useState<string[]>([])
+  const nextRowKeyRef = useRef(0)
+  const makeRowKeys = (count: number) => Array.from({ length: count }, () => `speech-row-${++nextRowKeyRef.current}`)
   const [script, setScript] = useState('')
   const [error, setError] = useState('')
   const [auditioning, setAuditioning] = useState(-1)
@@ -214,6 +217,7 @@ export default function SpeechStoryboard(props: Props) {
 
   const projectEpochRef = useRef(0)
   const parseSeqRef = useRef(0)
+  const parseRequestSeqRef = useRef(0)
   const executePut = useCallback(async (projectId: string, snapshot: SpeechStoryboardRowPayload[], revision: number) => {
     const epoch = projectEpochRef.current
     const putSeq = ++putSeqRef.current
@@ -269,12 +273,17 @@ export default function SpeechStoryboard(props: Props) {
     setAuditioning(-1)
   }, [])
 
-  const publish = useCallback((next: SpeechStoryboardRowPayload[], options?: { immediate?: boolean }) => {
+  const publish = useCallback((next: SpeechStoryboardRowPayload[], options?: { immediate?: boolean; nextKeys?: string[] }) => {
     parseSeqRef.current += 1
     const projectId = activeProjectIdRef.current
     const revision = ++localRevisionRef.current
     rowsLatest.current = next
     setRows(next)
+    setRowKeys(prev => {
+      if (options?.nextKeys && options.nextKeys.length === next.length) return options.nextKeys
+      if (prev.length === next.length) return prev
+      return makeRowKeys(next.length)
+    })
     if (rowsRefProp.current) rowsRefProp.current.current = next
     onRowsChangeProp.current?.(next)
 
@@ -323,6 +332,8 @@ export default function SpeechStoryboard(props: Props) {
       projectEpochRef.current += 1
       putSeqRef.current += 1
       parseSeqRef.current += 1
+      parseRequestSeqRef.current += 1
+      setParsing(false)
       prevProjectIdRef.current = props.projectId
       auditionSeqRef.current += 1
       const audio = audioRef.current
@@ -344,6 +355,7 @@ export default function SpeechStoryboard(props: Props) {
       inFlightPutCountRef.current = 0
       rowsLatest.current = []
       setRows([])
+      setRowKeys([])
       if (rowsRefProp.current) rowsRefProp.current.current = []
       onRowsChangeProp.current?.([])
       setLoaded(false)
@@ -370,6 +382,7 @@ export default function SpeechStoryboard(props: Props) {
       if (localRevisionRef.current !== reqRevision || pendingSaveRef.current || inFlightPutCountRef.current > 0) return
       rowsLatest.current = result.rows
       setRows(result.rows)
+      setRowKeys(makeRowKeys(result.rows.length))
       if (rowsRefProp.current) rowsRefProp.current.current = result.rows
       onRowsChangeProp.current?.(result.rows)
       setLoaded(true)
@@ -411,6 +424,7 @@ export default function SpeechStoryboard(props: Props) {
     const targetProjectId = props.projectId
     const epoch = projectEpochRef.current
     const parseSeq = ++parseSeqRef.current
+    const requestSeq = ++parseRequestSeqRef.current
     setParsing(true)
     setError('')
     try {
@@ -422,7 +436,7 @@ export default function SpeechStoryboard(props: Props) {
         setError(readableError(exc))
       }
     } finally {
-      if (mountedRef.current && parseSeqRef.current === parseSeq) setParsing(false)
+      if (mountedRef.current && parseRequestSeqRef.current === requestSeq) setParsing(false)
     }
   }, [parsing, props.defaultVoice, props.projectId, publish, script])
 
@@ -447,8 +461,8 @@ export default function SpeechStoryboard(props: Props) {
         pitch: last ? last.pitch : 0,
         pause_after_ms: last ? last.pause_after_ms : 160,
       },
-    ])
-  }, [props.defaultVoice, publish])
+    ], { nextKeys: [...rowKeys, `speech-row-${++nextRowKeyRef.current}`] })
+  }, [props.defaultVoice, publish, rowKeys])
 
   const removeRow = useCallback((index: number) => {
     if (auditioningRef.current === index) {
@@ -457,8 +471,11 @@ export default function SpeechStoryboard(props: Props) {
       auditioningRef.current -= 1
       setAuditioning(curr => (curr > index ? curr - 1 : curr))
     }
-    publish(rowsLatest.current.filter((_, rowIndex) => rowIndex !== index))
-  }, [publish, stopAudition])
+    publish(
+      rowsLatest.current.filter((_, rowIndex) => rowIndex !== index),
+      { nextKeys: rowKeys.filter((_, rowIndex) => rowIndex !== index) },
+    )
+  }, [publish, rowKeys, stopAudition])
 
   const audition = useCallback(async (index: number) => {
     if (auditioningRef.current === index) {
@@ -496,7 +513,7 @@ export default function SpeechStoryboard(props: Props) {
       }
       await audio.play()
     } catch (exc) {
-      if (!mountedRef.current || auditionSeqRef.current !== seq) return
+      if (!mountedRef.current || auditionSeqRef.current !== seq || activeProjectIdRef.current !== targetProjectId) return
       if (exc && typeof exc === 'object' && 'name' in exc && (exc as { name?: string }).name === 'AbortError') return
       stopAudition()
       setError(readableError(exc))
@@ -524,7 +541,7 @@ export default function SpeechStoryboard(props: Props) {
       {error && <div className="hint speech-storyboard-error" role="alert">{error}</div>}
       <div className="speech-storyboard-rows">
         {rows.map((row, index) => (
-          <div className="speech-storyboard-row" key={index} data-testid={`speech-row-${index}`}>
+          <div className="speech-storyboard-row" key={rowKeys[index] || `fallback-${index}`} data-testid={`speech-row-${index}`}>
             <div className="speech-row-head">
               <span className="speech-row-index">{index + 1}</span>
               <DawSelect

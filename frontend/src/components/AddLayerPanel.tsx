@@ -45,9 +45,20 @@ export default function AddLayerPanel(props: Props) {
   const [formError, setFormError] = useState('')
   const projectIdRef = useRef(props.project.id)
   projectIdRef.current = props.project.id
+  const mountedRef = useRef(true)
+  const onStopAuditionRef = useRef(props.onStopAudition)
+  onStopAuditionRef.current = props.onStopAudition
   const genSeqRef = useRef(0)
   const commitSeqRef = useRef(0)
   const cancelSeqRef = useRef(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      onStopAuditionRef.current()
+    }
+  }, [])
 
   useEffect(() => {
     genSeqRef.current += 1
@@ -83,6 +94,7 @@ export default function AddLayerPanel(props: Props) {
     try {
       if (props.onFlushSave) {
         const ok = await props.onFlushSave()
+        if (!mountedRef.current) return
         if (projectIdRef.current !== targetProjectId || genSeqRef.current !== seq) return
         if (!ok) {
           setFormError(t('Please save the project before generating.'))
@@ -99,14 +111,14 @@ export default function AddLayerPanel(props: Props) {
         lyrics: layerType === 'backing_vocals' ? lyrics : '',
         custom_instrument: layerType === 'custom' ? customInstrument.trim() : '',
       })
-      if (projectIdRef.current !== targetProjectId || genSeqRef.current !== seq) return
+      if (!mountedRef.current || projectIdRef.current !== targetProjectId || genSeqRef.current !== seq) return
       response.jobs.forEach(job => props.onJobCreated(job))
     } catch (error) {
-      if (projectIdRef.current === targetProjectId && genSeqRef.current === seq) {
+      if (mountedRef.current && projectIdRef.current === targetProjectId && genSeqRef.current === seq) {
         setFormError(responseErrorMessage(error))
       }
     } finally {
-      if (projectIdRef.current === targetProjectId && genSeqRef.current === seq) {
+      if (mountedRef.current && projectIdRef.current === targetProjectId && genSeqRef.current === seq) {
         setGenerating(false)
       }
     }
@@ -120,19 +132,19 @@ export default function AddLayerPanel(props: Props) {
     setFormError('')
     try {
       if (props.onFlushSave && !(await props.onFlushSave())) {
-        if (projectIdRef.current === targetProjectId && commitSeqRef.current === seq) {
+        if (mountedRef.current && projectIdRef.current === targetProjectId && commitSeqRef.current === seq) {
           setFormError(t('Please save the project before committing changes.'))
         }
         return
       }
-      if (projectIdRef.current !== targetProjectId || commitSeqRef.current !== seq) return
+      if (!mountedRef.current || projectIdRef.current !== targetProjectId || commitSeqRef.current !== seq) return
       await api.commitAddLayerCandidate(targetProjectId, job.id)
     } catch (error) {
-      if (projectIdRef.current === targetProjectId && commitSeqRef.current === seq) {
+      if (mountedRef.current && projectIdRef.current === targetProjectId && commitSeqRef.current === seq) {
         setFormError(responseErrorMessage(error))
       }
     } finally {
-      if (projectIdRef.current === targetProjectId && commitSeqRef.current === seq) {
+      if (mountedRef.current && projectIdRef.current === targetProjectId && commitSeqRef.current === seq) {
         setCommittingJobId('')
       }
     }
@@ -147,11 +159,11 @@ export default function AddLayerPanel(props: Props) {
     try {
       await api.cancelJob(job.id)
     } catch (error) {
-      if (projectIdRef.current === targetProjectId && cancelSeqRef.current === seq) {
+      if (mountedRef.current && projectIdRef.current === targetProjectId && cancelSeqRef.current === seq) {
         setFormError(responseErrorMessage(error))
       }
     } finally {
-      if (projectIdRef.current === targetProjectId && cancelSeqRef.current === seq) {
+      if (mountedRef.current && projectIdRef.current === targetProjectId && cancelSeqRef.current === seq) {
         setCancelingJobId('')
       }
     }
@@ -313,7 +325,7 @@ export default function AddLayerPanel(props: Props) {
                         <button
                           type="button"
                           className="add-layer-commit-button"
-                          disabled={committed || committingJobId === job.id}
+                          disabled={committed || Boolean(committingJobId)}
                           onClick={() => void commit(job)}
                         >
                           {committed ? t('Committed') : committingJobId === job.id ? t('Committing…') : t('Commit to arrangement')}

@@ -688,7 +688,7 @@ export default function PianoRoll(props: Props) {
     observer.observe(canvas)
     return () => observer.disconnect()
   }, [])
-  const foldVisibleStart = scaleMode === 'chord' ? props.timeline.scrollTicks : 0
+  const foldVisibleStart = scaleMode === 'chord' ? getLiveScrollTicks() : 0
   const foldVisibleEnd = scaleMode === 'chord' ? foldVisibleStart + (Math.max(120, foldCanvasWidth - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq : 0
   const foldedPitchClasses = useMemo(
     () => foldPitchClassesForMode(props.project, scaleMode, scaleRoot, scaleType, foldVisibleStart, foldVisibleEnd),
@@ -912,8 +912,7 @@ export default function PianoRoll(props: Props) {
       const cached = wrapSizeRef.current
       const rect = cached.width > 0 && cached.height > 0 ? cached : wrap.getBoundingClientRect()
       if (cached.width <= 0 || cached.height <= 0) wrapSizeRef.current = { width: rect.width, height: rect.height }
-      const nativeDpr = window.devicePixelRatio || 1
-      const dpr = interactiveScrollActiveRef.current && editorNotes.length >= 400 && nativeDpr > 1 ? 1 : nativeDpr
+      const dpr = window.devicePixelRatio || 1
       const pixelWidth = Math.max(1, Math.floor(rect.width * dpr))
       const pixelHeight = Math.max(1, Math.floor(rect.height * dpr))
       if (canvas.width !== pixelWidth) canvas.width = pixelWidth
@@ -3741,6 +3740,7 @@ export default function PianoRoll(props: Props) {
         if (!(await props.onFlushSave())) return
       } else {
         const saved = await api.saveProject(props.project)
+        if (!isStillCurrent()) return
         props.onSyncServerSnapshot?.(saved)
       }
       if (!isStillCurrent()) return
@@ -3802,6 +3802,7 @@ export default function PianoRoll(props: Props) {
         if (!(await props.onFlushSave())) return
       } else {
         const saved = await api.saveProject(props.project)
+        if (!isStillCurrent()) return
         props.onSyncServerSnapshot?.(saved)
       }
       if (!isStillCurrent()) return
@@ -3856,6 +3857,7 @@ export default function PianoRoll(props: Props) {
         if (!(await props.onFlushSave())) return
       } else {
         const saved = await api.saveProject(props.project)
+        if (!isStillCurrent()) return
         props.onSyncServerSnapshot?.(saved)
       }
       if (!isStillCurrent()) return
@@ -4013,7 +4015,8 @@ export default function PianoRoll(props: Props) {
         setView(v => ({ ...v, topPitch: Math.max(minTopPitchFor(v.rowHeight), Math.min(MAX_PITCH, v.topPitch + (event.deltaY > 0 ? -2 : 2))) }))
       }
     } else {
-      const next = { ...latestTimelineRef.current, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }
+      const modeScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1
+      const next = { ...latestTimelineRef.current, scrollTicks: Math.max(0, getLiveScrollTicks() + (event.deltaY * modeScale + event.deltaX * modeScale) * 2) }
       latestTimelineRef.current = next
       props.onTimelineChange(next, { sourceId: 'piano-roll' })
     }
@@ -4159,6 +4162,7 @@ export default function PianoRoll(props: Props) {
         if (!(await props.onFlushSave())) return
       } else {
         const saved = await api.saveProject(props.project)
+        if (!isStillCurrent()) return
         props.onSyncServerSnapshot?.(saved)
       }
       if (!isStillCurrent()) return
@@ -4226,6 +4230,7 @@ export default function PianoRoll(props: Props) {
         if (!(await props.onFlushSave())) return
       } else {
         const saved = await api.saveProject(props.project)
+        if (!isStillCurrent()) return
         props.onSyncServerSnapshot?.(saved)
       }
       if (!isStillCurrent()) return
@@ -4262,6 +4267,7 @@ export default function PianoRoll(props: Props) {
         if (!(await props.onFlushSave())) return
       } else {
         const saved = await api.saveProject(props.project)
+        if (!isStillCurrent()) return
         props.onSyncServerSnapshot?.(saved)
       }
       if (!isStillCurrent()) return
@@ -4315,6 +4321,7 @@ export default function PianoRoll(props: Props) {
         if (!(await props.onFlushSave())) return
       } else {
         const saved = await api.saveProject(props.project)
+        if (!isStillCurrent()) return
         props.onSyncServerSnapshot?.(saved)
       }
       if (!isStillCurrent()) return
@@ -4566,8 +4573,9 @@ export default function PianoRoll(props: Props) {
         '.arrangement-view:hover, .tempo-lane:hover, .signature-lane:hover, .chord-lane:hover, .general-midi-editor:hover, .automation-panel:hover',
       ),
     )
+    const pianoFocused = Boolean(shellRef.current?.contains(document.activeElement))
     if (hoveringOtherPastePanel && !pianoHoverRef.current) return
-    if (!pianoHoverRef.current && !marked) return
+    if (!pianoHoverRef.current && !pianoFocused) return
     if (!marked && !clipboardRef.current.length) return
     event.preventDefault()
     event.stopImmediatePropagation()
@@ -4579,6 +4587,36 @@ export default function PianoRoll(props: Props) {
     const onPaste = (event: ClipboardEvent) => pasteHandlerRef.current(event)
     window.addEventListener('paste', onPaste, true)
     return () => window.removeEventListener('paste', onPaste, true)
+  }, [])
+
+  const cancelActiveCanvasDragsRef = useRef(cancelActiveCanvasDrags)
+  cancelActiveCanvasDragsRef.current = cancelActiveCanvasDrags
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    let mq: MediaQueryList | null = null
+    let disposed = false
+    const watchDpr = () => {
+      if (disposed) return
+      const dpr = window.devicePixelRatio || 1
+      mq = window.matchMedia(`(resolution: ${dpr}dppx)`)
+      const onChange = () => {
+        if (disposed) return
+        drawRef.current()
+        mq?.removeEventListener?.('change', onChange)
+        watchDpr()
+      }
+      mq.addEventListener?.('change', onChange)
+    }
+    watchDpr()
+    const onWindowBlur = () => {
+      cancelActiveCanvasDragsRef.current()
+    }
+    window.addEventListener('blur', onWindowBlur)
+    return () => {
+      disposed = true
+      window.removeEventListener('blur', onWindowBlur)
+    }
   }, [])
 
   const editorKeyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
@@ -4692,7 +4730,7 @@ export default function PianoRoll(props: Props) {
           <span className="v2-toolbar-sep" aria-hidden="true" />
           <button className={tool === 'pitchBrush' ? 'tool active' : 'tool'} onClick={() => setTool('pitchBrush')} title={shortcutTitle('Freehand user-pitch brush (1); left-drag draws voiced pitch, Alt draws dashed voiceless pitch, voiceless consonants default dashed, Shift+Alt forces voiced, right-drag erases', 'piano.tool-pitch-brush', '1')}><Paintbrush size={12} aria-hidden="true" /><span>{t('Pitch')}</span></button>
           <button className={tool === 'fixedBrush' ? 'tool active' : 'tool'} onClick={() => setTool('fixedBrush')} title={shortcutTitle('Fixed brush (2); lock fresh rendered pitch when available, otherwise the deterministic target pitch, as user pitch', 'piano.tool-fixed-brush', '2')}><Lock size={12} aria-hidden="true" /><span>{t('Fixed')}</span></button>
-          <button className={tool === 'pitchEraser' ? 'tool active' : 'tool'} onClick={() => setTool('pitchEraser')} title={shortcutTitle('Pitch eraser (3); drag to erase user-pitch automation and per-note anchors while preserving outside automation', 'piano.tool-pitch-eraser', '3')}><Eraser size={12} aria-hidden="true" /><span>{t('Pitch')}</span></button>
+          <button className={tool === 'pitchEraser' ? 'tool active tool-pitch-eraser' : 'tool tool-pitch-eraser'} onClick={() => setTool('pitchEraser')} title={shortcutTitle('Pitch eraser (3); drag to erase user-pitch automation and per-note anchors while preserving outside automation', 'piano.tool-pitch-eraser', '3')}><Eraser size={12} aria-hidden="true" /><span className="tool-pitch-eraser-badge">{t('Erase Pitch')}</span></button>
           <button className={tool === 'vibrato' ? 'tool active' : 'tool'} onClick={() => setTool('vibrato')} title={shortcutTitle('Vibrato tool (4); drag right-to-left on a note to reshape vibrato, drag blank space to marquee-select vibratos, Delete removes selected vibratos', 'piano.tool-vibrato', '4')}><VibratoIcon size={12} aria-hidden="true" /><span>{t('Vib')}</span></button>
           <button className={tool === 'modulation' ? 'tool active' : 'tool'} onClick={() => setTool('modulation')} title={shortcutTitle('Pitch modulation (5); drag vertically on a note: down flattens deterministic vibrato, up amplifies it', 'piano.tool-modulation', '5')}><SlidersVertical size={12} aria-hidden="true" /><span>{t('Mod')}</span></button>
           <button className={tool === 'pitch' ? 'tool active' : 'tool'} onClick={() => setTool('pitch')} title={shortcutTitle('Per-note pitch anchors (P); double-click starts a curve, clicks append, right-click/Escape ends, marquee selects, Alt+click deletes', 'piano.tool-pitch', 'P')}><PitchCurveIcon size={12} aria-hidden="true" /><span>{t('Anchor')}</span></button>
@@ -4842,6 +4880,7 @@ export default function PianoRoll(props: Props) {
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerCancel}
+          onLostPointerCapture={onPointerCancel}
           onDoubleClick={onDoubleClick}
           onContextMenu={onContextMenu}
         />

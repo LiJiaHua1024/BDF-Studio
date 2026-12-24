@@ -78,6 +78,7 @@ interface DragState {
 interface ControlDragState {
   mode: 'point' | 'draw' | 'erase'
   key: string
+  button?: number
   laneIndex?: number
   pointId?: string
   lastTick?: number
@@ -579,7 +580,7 @@ export default function GeneralMidiEditor(props: Props) {
     observer.observe(canvas)
     return () => observer.disconnect()
   }, [])
-  const foldVisibleStart = scaleMode === 'chord' ? props.timeline.scrollTicks : 0
+  const foldVisibleStart = scaleMode === 'chord' ? getLiveScrollTicks() : 0
   const foldVisibleEnd = scaleMode === 'chord' ? foldVisibleStart + (Math.max(120, foldCanvasWidth - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq : 0
   const foldedPitchClasses = useMemo(
     () => foldPitchClassesForMode(props.project, scaleMode, scaleRoot, scaleType, foldVisibleStart, foldVisibleEnd),
@@ -1537,7 +1538,7 @@ export default function GeneralMidiEditor(props: Props) {
         setActiveControlLaneId(lane.id)
         canvasRef.current?.setPointerCapture(event.pointerId)
         props.beginTransaction()
-        controlDragRef.current = { mode: 'erase', key, laneIndex: controlLaneIndex, lastTick: tick }
+        controlDragRef.current = { mode: 'erase', key, button: 2, laneIndex: controlLaneIndex, lastTick: tick }
         return
       }
       if (event.button !== 0) return
@@ -1569,15 +1570,19 @@ export default function GeneralMidiEditor(props: Props) {
       const value = controlValueForY(pos.y, pos.height, key, controlLaneIndex)
       const hitPoint = hitControlPoint(pos.x, pos.y, pos.height, controlLaneIndex, key)
       if (tool === 'erase') {
+        if (isTrackFrozen) {
+          setClipboardError(frozenMessage())
+          return
+        }
+        props.beginTransaction()
+        controlDragRef.current = { mode: 'erase', key, button: 0, laneIndex: controlLaneIndex, lastTick: tick }
         if (hitPoint) {
-          if (isTrackFrozen) {
-            setClipboardError(frozenMessage())
-            return
-          }
           mutateControlCurve(key, points => {
             const index = points.findIndex(point => point.id === hitPoint.id)
             if (index >= 0) points.splice(index, 1)
-          }, false)
+          }, true)
+        } else {
+          eraseControlNearTick(key, tick)
         }
         return
       }
@@ -1880,8 +1885,10 @@ export default function GeneralMidiEditor(props: Props) {
       const start = rightPressRef.current
       rightPressRef.current = null
       if (controlDragRef.current?.mode === 'erase') {
-        controlDragRef.current = null
-        props.endTransaction()
+        if (controlDragRef.current.button !== 0) {
+          controlDragRef.current = null
+          props.endTransaction()
+        }
       }
       if (!dragRef.current && !controlDragRef.current && !controlMarqueeRef.current && !noteMarqueeRef.current && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 4) {
         const width = 184
@@ -1941,6 +1948,9 @@ export default function GeneralMidiEditor(props: Props) {
     if (controlDragRef.current && controlDragRef.current.mode !== 'erase') {
       controlDragRef.current = null
       props.endTransaction()
+    } else if (controlDragRef.current?.mode === 'erase' && controlDragRef.current.button === 0) {
+      controlDragRef.current = null
+      props.endTransaction()
     }
     if (dragRef.current) {
       const currentDrag = dragRef.current
@@ -1985,10 +1995,22 @@ export default function GeneralMidiEditor(props: Props) {
       if (props.cancelTransaction) props.cancelTransaction()
       else props.endTransaction()
     }
-    if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
+    if (event && typeof event.pointerId === 'number' && canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
       releasePointerCaptureSafe(event.pointerId)
     }
   }
+
+  const onPointerCancelRef = useRef(onPointerCancel)
+  onPointerCancelRef.current = onPointerCancel
+  useEffect(() => {
+    const onBlur = () => {
+      if (controlDragRef.current || dragRef.current || noteMarqueeRef.current || controlMarqueeRef.current) {
+        onPointerCancelRef.current({ pointerId: -1 } as React.PointerEvent)
+      }
+    }
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [])
 
   function onDoubleClick(event: React.MouseEvent) {
     if (!clip) return
@@ -2044,106 +2066,116 @@ export default function GeneralMidiEditor(props: Props) {
     upsertControlPoint(key, tick, value, false)
   }
 
-  useEffect(() => {
-    const onPaste = (event: ClipboardEvent) => {
-      const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
-      if (!editorHoverRef.current) return
-      const text = event.clipboardData?.getData('text/plain') || ''
-      const markedSystemPayload = text.includes(GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND)
-      const hasInternalClipboard = Boolean(noteClipboardRef.current || controlClipboardRef.current)
-      if (!markedSystemPayload && !hasInternalClipboard) return
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      void pasteGmClipboardShortcut(parseGmClipboardText(text))
-    }
-    window.addEventListener('paste', onPaste, true)
-    return () => window.removeEventListener('paste', onPaste, true)
-  })
+  const gmPasteHandlerRef = useRef<(event: ClipboardEvent) => void>(() => {})
+  gmPasteHandlerRef.current = (event: ClipboardEvent) => {
+    const target = event.target as HTMLElement | null
+    if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
+    if (!editorHoverRef.current) return
+    const text = event.clipboardData?.getData('text/plain') || ''
+    const markedSystemPayload = text.includes(GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND)
+    const hasInternalClipboard = Boolean(noteClipboardRef.current || controlClipboardRef.current)
+    if (!markedSystemPayload && !hasInternalClipboard) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    void pasteGmClipboardShortcut(parseGmClipboardText(text))
+  }
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
-      const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
-      const focusedInside = Boolean(document.activeElement && rootRef.current?.contains(document.activeElement))
-      const hoveringOtherPanel = Boolean(
-        document.querySelector(
-          '.arrangement-view:hover, .mixer-panel:hover, .track-list:hover, .tempo-lane:hover, .signature-lane:hover, .chord-lane:hover, .video-lane:hover, .piano-roll-shell:hover, .automation-panel:hover',
-        ),
-      )
-      if (hoveringOtherPanel && !focusedInside && !editorHoverRef.current) return
-      const mod = event.ctrlKey || event.metaKey
-      const key = event.key.toLowerCase()
-      if (matchesShortcut(event, 'piano.tool-select')) {
-        event.preventDefault(); setTool('select'); return
-      }
-      if (matchesShortcut(event, 'piano.tool-pencil')) {
-        event.preventDefault(); setTool('pencil'); return
-      }
-      if (matchesShortcut(event, 'piano.tool-erase')) {
-        event.preventDefault(); setTool('erase'); return
-      }
-      if (matchesShortcut(event, 'piano.copy') && !hasActiveTextSelection() && activeSelectedNoteIds.length) {
-        event.preventDefault(); copySelectedNotes(); return
-      }
-      if (matchesShortcut(event, 'midi.cut-selection') && activeSelectedNoteIds.length) {
-        event.preventDefault(); copySelectedNotes(); deleteSelectedNotes(); return
-      }
-      if (matchesShortcut(event, 'piano.duplicate') && activeSelectedNoteIds.length) {
-        event.preventDefault(); duplicateSelectedNotes(); return
-      }
-      if (matchesShortcut(event, 'piano.copy') && !hasActiveTextSelection() && selectedControlIds.length) {
-        event.preventDefault()
-        copySelectedControlPoints()
-        return
-      }
-      if (matchesShortcut(event, 'midi.cut-selection') && selectedControlIds.length) {
-        event.preventDefault()
-        if (copySelectedControlPoints()) deleteSelectedControlPoints()
-        return
-      }
-      if (!mod && !event.altKey && activeSelectedNoteIds.length && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
-        event.preventDefault()
-        const step = musicalStep ?? Math.max(1, Math.round(ppq / 4))
-        if (event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-          resizeSelectedNotesBy(event.key === 'ArrowRight' ? step : -step)
-        } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-          moveSelectedNotesBy(event.key === 'ArrowRight' ? step : -step, 0)
-        } else {
-          const pitchStep = event.shiftKey ? 12 : 1
-          moveSelectedNotesBy(0, event.key === 'ArrowUp' ? pitchStep : -pitchStep)
-        }
-        return
-      }
-      if (matchesShortcut(event, 'piano.delete') && activeSelectedNoteIds.length) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        deleteSelectedNotes()
-        return
-      }
-      if (matchesShortcut(event, 'piano.delete') && selectedControlIds.length) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        deleteSelectedControlPoints()
-        return
-      }
+    const onPaste = (event: ClipboardEvent) => gmPasteHandlerRef.current(event)
+    window.addEventListener('paste', onPaste, true)
+    return () => window.removeEventListener('paste', onPaste, true)
+  }, [])
+
+  const gmKeyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
+  gmKeyHandlerRef.current = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
+    const target = event.target as HTMLElement | null
+    if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
+    const focusedInside = Boolean(document.activeElement && rootRef.current?.contains(document.activeElement))
+    const hoveringOtherPanel = Boolean(
+      document.querySelector(
+        '.arrangement-view:hover, .mixer-panel:hover, .track-list:hover, .tempo-lane:hover, .signature-lane:hover, .chord-lane:hover, .video-lane:hover, .piano-roll-shell:hover, .automation-panel:hover',
+      ),
+    )
+    if (hoveringOtherPanel && !focusedInside && !editorHoverRef.current) return
+    const mod = event.ctrlKey || event.metaKey
+    if (matchesShortcut(event, 'piano.tool-select')) {
+      event.preventDefault(); setTool('select'); return
     }
+    if (matchesShortcut(event, 'piano.tool-pencil')) {
+      event.preventDefault(); setTool('pencil'); return
+    }
+    if (matchesShortcut(event, 'piano.tool-erase')) {
+      event.preventDefault(); setTool('erase'); return
+    }
+    if (matchesShortcut(event, 'piano.copy') && !hasActiveTextSelection() && activeSelectedNoteIds.length) {
+      event.preventDefault(); copySelectedNotes(); return
+    }
+    if (matchesShortcut(event, 'midi.cut-selection') && activeSelectedNoteIds.length) {
+      event.preventDefault()
+      if (copySelectedNotes()) deleteSelectedNotes()
+      return
+    }
+    if (matchesShortcut(event, 'piano.duplicate') && activeSelectedNoteIds.length) {
+      event.preventDefault(); duplicateSelectedNotes(); return
+    }
+    if (matchesShortcut(event, 'piano.copy') && !hasActiveTextSelection() && selectedControlIds.length) {
+      event.preventDefault()
+      copySelectedControlPoints()
+      return
+    }
+    if (matchesShortcut(event, 'midi.cut-selection') && selectedControlIds.length) {
+      event.preventDefault()
+      if (copySelectedControlPoints()) deleteSelectedControlPoints()
+      return
+    }
+    if (!mod && !event.altKey && activeSelectedNoteIds.length && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      event.preventDefault()
+      const step = musicalStep ?? Math.max(1, Math.round(ppq / 4))
+      if (event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+        resizeSelectedNotesBy(event.key === 'ArrowRight' ? step : -step)
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        moveSelectedNotesBy(event.key === 'ArrowRight' ? step : -step, 0)
+      } else {
+        const pitchStep = event.shiftKey ? 12 : 1
+        moveSelectedNotesBy(0, event.key === 'ArrowUp' ? pitchStep : -pitchStep)
+      }
+      return
+    }
+    if (matchesShortcut(event, 'piano.delete') && activeSelectedNoteIds.length) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      deleteSelectedNotes()
+      return
+    }
+    if (matchesShortcut(event, 'piano.delete') && selectedControlIds.length) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      deleteSelectedControlPoints()
+      return
+    }
+  }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => gmKeyHandlerRef.current(event)
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  })
+  }, [])
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     const onWheel = (event: WheelEvent) => {
       const rect = canvas.getBoundingClientRect()
+      const unitScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1
+      const deltaX = event.deltaX * unitScale
+      const deltaY = event.deltaY * unitScale
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault()
-        props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, KEY_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
-      } else if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+        props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, KEY_WIDTH, deltaY > 0 ? .9 : 1.1, ppq))
+      } else if (event.shiftKey || Math.abs(deltaX) > Math.abs(deltaY)) {
         event.preventDefault()
-        props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaX + event.deltaY) }, { sourceId: 'gm-editor' })
+        props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + deltaX + deltaY) }, { sourceId: 'gm-editor' })
       } else {
         event.preventDefault()
         const visibleRows = Math.max(6, Math.floor((rect.height - controllerAreaHeight() - RULER_HEIGHT) / 12))
@@ -2152,12 +2184,12 @@ export default function GeneralMidiEditor(props: Props) {
           setTopPitch(current => {
             const anchor = folded.find(pitch => pitch <= current) || folded[folded.length - 1]
             const index = folded.indexOf(anchor)
-            const delta = Math.ceil(visibleRows / 3) * (event.deltaY > 0 ? 1 : -1)
+            const delta = Math.ceil(visibleRows / 3) * (deltaY > 0 ? 1 : -1)
             return folded[Math.max(0, Math.min(folded.length - 1, index + delta))]
           })
         } else {
           const minTopPitch = Math.min(MAX_PITCH, MIN_PITCH + visibleRows - 1)
-          setTopPitch(current => Math.max(minTopPitch, Math.min(MAX_PITCH, current + (event.deltaY > 0 ? -Math.ceil(visibleRows / 3) : Math.ceil(visibleRows / 3)))))
+          setTopPitch(current => Math.max(minTopPitch, Math.min(MAX_PITCH, current + (deltaY > 0 ? -Math.ceil(visibleRows / 3) : Math.ceil(visibleRows / 3)))))
         }
       }
     }
@@ -2177,7 +2209,7 @@ export default function GeneralMidiEditor(props: Props) {
       const source = track?.midi_clips?.find(item => item.id === sourceId)
       if (!track || !source) return
       const copy = JSON.parse(JSON.stringify(source)) as typeof source
-      copy.id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
+      copy.id = `midiclip_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
       copy.start_ticks = source.start_ticks + source.duration_ticks
       copy.notes = copy.notes.map(note => ({ ...note, id: `midinote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}` }))
       copy.controller_curves = cloneMidiControllerCurves(copy.controller_curves)
@@ -2193,17 +2225,27 @@ export default function GeneralMidiEditor(props: Props) {
     }
     const sourceId = clip.id
     const splitTicks = Math.max(0, Math.round(props.playheadTicks))
+    const clipEnd = clip.start_ticks + clip.duration_ticks
+    if (splitTicks <= clip.start_ticks || splitTicks >= clipEnd) {
+      setClipboardError(t('Move the playhead inside the MIDI clip to split it'))
+      return
+    }
+    setClipboardError('')
     props.updateProject(project => {
       const track = project.tracks.find(item => item.id === props.track.id)
       const source = track?.midi_clips?.find(item => item.id === sourceId)
       if (!track || !source) return
-      const end = source.start_ticks + source.duration_ticks
+      const originalDuration = source.duration_ticks
+      const end = source.start_ticks + originalDuration
       if (splitTicks <= source.start_ticks || splitTicks >= end) return
       const leftDuration = splitTicks - source.start_ticks
       const rightDuration = end - splitTicks
+      const originalFadeIn = Math.max(0, Math.round(source.fade_in_ticks || 0))
+      const originalFadeOut = Math.max(0, Math.round(source.fade_out_ticks || 0))
+      const rawCurves = source.controller_curves || {}
       const visible = source.notes.flatMap(note => {
         const start = Math.max(0, note.start_ticks)
-        const noteEnd = Math.min(source.duration_ticks, note.start_ticks + note.duration_ticks)
+        const noteEnd = Math.min(originalDuration, note.start_ticks + note.duration_ticks)
         return noteEnd > start ? [{ ...note, start_ticks: start, duration_ticks: noteEnd - start }] : []
       })
       const rightNotes = visible.flatMap(note => {
@@ -2213,8 +2255,24 @@ export default function GeneralMidiEditor(props: Props) {
         const noteRightEnd = noteEnd - leftDuration
         return [{ ...note, id: `midinote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`, start_ticks: start, duration_ticks: noteRightEnd - start }]
       })
-      const leftCurves = sliceMidiControllerCurves(source.controller_curves, 0, leftDuration)
-      const rightCurves = sliceMidiControllerCurves(source.controller_curves, leftDuration, source.duration_ticks)
+      const leftCurves = sliceMidiControllerCurves(rawCurves, 0, leftDuration)
+      let maxCurveTick = originalDuration
+      for (const points of Object.values(rawCurves)) {
+        for (const pt of points || []) {
+          if (pt.tick > maxCurveTick) maxCurveTick = pt.tick
+        }
+      }
+      const rightCurves = sliceMidiControllerCurves(rawCurves, leftDuration, maxCurveTick)
+      if (maxCurveTick > originalDuration) {
+        for (const [key, points] of Object.entries(rawCurves)) {
+          if (rightCurves[key] && points?.length) {
+            const edgeVal = Math.round(midiControllerValueAt(points, originalDuration))
+            const merged = rightCurves[key].filter(pt => pt.tick !== rightDuration)
+            merged.push({ id: `midicc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`, tick: rightDuration, value: edgeVal })
+            rightCurves[key] = merged.sort((a, b) => a.tick - b.tick || a.id.localeCompare(b.id))
+          }
+        }
+      }
       source.notes = visible.flatMap(note => {
         const noteEnd = note.start_ticks + note.duration_ticks
         if (note.start_ticks >= leftDuration) return []
@@ -2222,51 +2280,58 @@ export default function GeneralMidiEditor(props: Props) {
       })
       source.controller_curves = leftCurves
       source.duration_ticks = leftDuration
+      source.fade_in_ticks = Math.min(originalFadeIn, leftDuration)
+      source.fade_out_ticks = 0
       const right = JSON.parse(JSON.stringify(source)) as typeof source
-      right.id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
+      right.id = `midiclip_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
       right.start_ticks = splitTicks
       right.duration_ticks = rightDuration
+      right.fade_in_ticks = 0
+      right.fade_out_ticks = Math.min(originalFadeOut, rightDuration)
       right.notes = rightNotes
       right.controller_curves = rightCurves
       track.midi_clips = [...(track.midi_clips || []), right].sort((a, b) => a.start_ticks - b.start_ticks)
     }, false)
   }
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
-      const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]') || !clip) return
-      const focusedInside = Boolean(document.activeElement && rootRef.current?.contains(document.activeElement))
-      const hoveringOtherPanel = Boolean(
-        document.querySelector(
-          '.arrangement-view:hover, .mixer-panel:hover, .track-list:hover, .tempo-lane:hover, .signature-lane:hover, .chord-lane:hover, .video-lane:hover, .piano-roll-shell:hover, .automation-panel:hover',
-        ),
+  const gmClipKeyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
+  gmClipKeyHandlerRef.current = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
+    const target = event.target as HTMLElement | null
+    if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]') || !clip) return
+    const focusedInside = Boolean(document.activeElement && rootRef.current?.contains(document.activeElement))
+    const hoveringOtherPanel = Boolean(
+      document.querySelector(
+        '.arrangement-view:hover, .mixer-panel:hover, .track-list:hover, .tempo-lane:hover, .signature-lane:hover, .chord-lane:hover, .video-lane:hover, .piano-roll-shell:hover, .automation-panel:hover',
+      ),
+    )
+    if (matchesShortcut(event, 'midi.split-clip')) {
+      // Intentional: Mod+E splits the active MIDI clip at the global playhead, including
+      // right after clicking the Arrangement or global timeline ruler to position the playhead.
+      const hoveringNonTimelinePanel = Boolean(
+        document.querySelector('.mixer-panel:hover, .track-list:hover, .piano-roll-shell:hover, .automation-panel:hover'),
       )
-      if (matchesShortcut(event, 'midi.split-clip')) {
-        // Intentional: Mod+E splits the active MIDI clip at the global playhead, including
-        // right after clicking the Arrangement or global timeline ruler to position the playhead.
-        const hoveringNonTimelinePanel = Boolean(
-          document.querySelector('.mixer-panel:hover, .track-list:hover, .piano-roll-shell:hover, .automation-panel:hover'),
-        )
-        if (hoveringNonTimelinePanel && !focusedInside && !editorHoverRef.current) return
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        splitClipAtPlayhead()
-      } else if (matchesShortcut(event, 'midi.toggle-clip-disabled')) {
-        if (hoveringOtherPanel && !focusedInside && !editorHoverRef.current) return
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        if (isTrackFrozen) {
-          setClipboardError(frozenMessage())
-          return
-        }
-        mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)
+      if (hoveringNonTimelinePanel && !focusedInside && !editorHoverRef.current) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      splitClipAtPlayhead()
+    } else if (matchesShortcut(event, 'midi.toggle-clip-disabled')) {
+      if (hoveringOtherPanel && !focusedInside && !editorHoverRef.current) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (isTrackFrozen) {
+        setClipboardError(frozenMessage())
+        return
       }
+      mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)
     }
+  }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => gmClipKeyHandlerRef.current(event)
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  })
+  }, [])
 
   const playheadOverlayX = absoluteX(props.playheadTicks)
 
@@ -2328,7 +2393,6 @@ export default function GeneralMidiEditor(props: Props) {
             return
           }
           setClipboardError('')
-          if (parsed !== 1) updateActiveLaneKey(`cc${parsed}`)
         }} onBlur={() => {
           const trimmed = otherCcInput.trim()
           if (!trimmed) {
@@ -2468,7 +2532,7 @@ export default function GeneralMidiEditor(props: Props) {
             safeStorageSet('bdf_studio_scale_background', 'on')
           }}
         />
-        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onDoubleClick={onDoubleClick} onContextMenu={event => event.preventDefault()} />
+        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel} onDoubleClick={onDoubleClick} onContextMenu={event => event.preventDefault()} />
         {contextMenu && clip && (
           <div ref={contextMenuRef} className="piano-context-menu general-midi-context-menu" style={{ position: 'fixed', left: contextMenu.x, top: contextMenu.y }} onContextMenu={event => event.preventDefault()}>
             <button disabled={!activeSelectedNoteIds.length} onClick={() => { copySelectedNotes(); setContextMenu(null) }}>{t('Copy notes')}</button>

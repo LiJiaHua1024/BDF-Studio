@@ -117,6 +117,17 @@ export function DawKnob(props: DawKnobProps) {
   }
 
   useEffect(() => {
+    const onWindowBlur = () => {
+      const drag = dragRef.current
+      if (!drag) return
+      dragRef.current = null
+      if (drag.latest !== drag.startVal) props.onChange(drag.startVal)
+    }
+    window.addEventListener('blur', onWindowBlur)
+    return () => window.removeEventListener('blur', onWindowBlur)
+  })
+
+  useEffect(() => {
     const node = knobRef.current
     if (!node) return
     const listener = (event: WheelEvent) => wheelHandlerRef.current(event)
@@ -145,6 +156,7 @@ export function DawKnob(props: DawKnobProps) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
+      onLostPointerCapture={onPointerCancel}
       onDoubleClick={onDoubleClick}
       onKeyDown={event => {
         if (props.disabled) return

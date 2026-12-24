@@ -24,6 +24,7 @@ interface Props {
   onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
   beginTransaction(): void
   endTransaction(): void
+  cancelTransaction?(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   onOpenMonitor(): void
   onProjectAdopted(project: Project, undoBase?: Project): boolean | void
@@ -80,16 +81,16 @@ export default function VideoLane(props: Props) {
   useEffect(() => {
     const canvas = canvasRef.current
     const parent = canvas?.parentElement
-    if (!parent) return
-    const observer = new ResizeObserver(entries => {
-      const entry = entries[0]
-      if (!entry) return
-      const width = Math.round(entry.contentRect.width)
-      const height = Math.round(entry.contentRect.height)
-      if (width === wrapSizeRef.current.width && height === wrapSizeRef.current.height) return
-      wrapSizeRef.current = { width, height }
-      setWrapResizeVersion(version => version + 1)
-    })
+    if (!canvas || !parent) return
+    const syncSize = () => {
+      const rect = parent.getBoundingClientRect()
+      if (rect.width !== wrapSizeRef.current.width || rect.height !== wrapSizeRef.current.height) {
+        wrapSizeRef.current = { width: rect.width, height: rect.height }
+        setWrapResizeVersion(version => version + 1)
+      }
+    }
+    syncSize()
+    const observer = new ResizeObserver(syncSize)
     observer.observe(parent)
     return () => observer.disconnect()
   }, [])
@@ -99,12 +100,16 @@ export default function VideoLane(props: Props) {
     if (!canvas) return
     const parent = canvas.parentElement!
     const draw = () => {
-      const rect = parent.getBoundingClientRect()
+      const cached = wrapSizeRef.current
+      const rect = cached.width > 0 && cached.height > 0 ? cached : parent.getBoundingClientRect()
+      if (cached.width <= 0 || cached.height <= 0) wrapSizeRef.current = { width: rect.width, height: rect.height }
       const dpr = window.devicePixelRatio || 1
-      canvas.width = Math.max(1, Math.floor(rect.width * dpr))
-      canvas.height = Math.max(1, Math.floor(HEIGHT * dpr))
-      canvas.style.width = `${rect.width}px`
-      canvas.style.height = `${HEIGHT}px`
+      const pixelWidth = Math.max(1, Math.floor(rect.width * dpr))
+      const pixelHeight = Math.max(1, Math.floor(HEIGHT * dpr))
+      if (canvas.width !== pixelWidth) canvas.width = pixelWidth
+      if (canvas.height !== pixelHeight) canvas.height = pixelHeight
+      if (canvas.style.width !== `${rect.width}px`) canvas.style.width = `${rect.width}px`
+      if (canvas.style.height !== `${HEIGHT}px`) canvas.style.height = `${HEIGHT}px`
       const ctx = canvas.getContext('2d')
       if (!ctx) return
       ctx.save(); ctx.scale(dpr, dpr)
@@ -144,11 +149,11 @@ export default function VideoLane(props: Props) {
             ctx.fillText(`${clip.width}×${clip.height} · ${clip.has_audio ? (clip.audio_detached ? t('audio detached') : t('embedded audio')) : t('no audio')}`, labelX, CLIP_TOP + 26, maxLabelW)
           }
           if ((clip.fade_in_ticks || 0) > 0) {
-            const fw = (clip.fade_in_ticks! / ppq) * pxPerBeat
+            const fw = Math.min(Math.max(0, w - 2), (clip.fade_in_ticks! / ppq) * pxPerBeat)
             ctx.fillStyle = '#ffffff22'; ctx.beginPath(); ctx.moveTo(x + 1, CLIP_TOP + CLIP_HEIGHT); ctx.lineTo(x + 1 + fw, CLIP_TOP); ctx.lineTo(x + 1 + fw, CLIP_TOP + CLIP_HEIGHT); ctx.closePath(); ctx.fill()
           }
           if ((clip.fade_out_ticks || 0) > 0) {
-            const fw = (clip.fade_out_ticks! / ppq) * pxPerBeat
+            const fw = Math.min(Math.max(0, w - 2), (clip.fade_out_ticks! / ppq) * pxPerBeat)
             ctx.fillStyle = '#ffffff22'; ctx.beginPath(); ctx.moveTo(x + w - 1, CLIP_TOP + CLIP_HEIGHT); ctx.lineTo(x + w - 1 - fw, CLIP_TOP); ctx.lineTo(x + w - 1 - fw, CLIP_TOP + CLIP_HEIGHT); ctx.closePath(); ctx.fill()
           }
           ctx.restore()
@@ -190,6 +195,19 @@ export default function VideoLane(props: Props) {
 
   const endTransactionRef = useRef(props.endTransaction)
   endTransactionRef.current = props.endTransaction
+  const cancelTransactionRef = useRef(props.cancelTransaction)
+  cancelTransactionRef.current = props.cancelTransaction
+  useEffect(() => {
+    const onBlur = () => {
+      if (dragRef.current) {
+        dragRef.current = null
+        if (cancelTransactionRef.current) cancelTransactionRef.current()
+        else endTransactionRef.current()
+      }
+    }
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [])
   useEffect(() => () => {
     if (dragRef.current) {
       dragRef.current = null
@@ -247,7 +265,8 @@ export default function VideoLane(props: Props) {
   function onPointerCancel(event: React.PointerEvent) {
     if (dragRef.current) {
       dragRef.current = null
-      props.endTransaction()
+      if (props.cancelTransaction) props.cancelTransaction()
+      else props.endTransaction()
     }
     releasePointerCaptureSafe(event.pointerId)
   }
@@ -257,11 +276,14 @@ export default function VideoLane(props: Props) {
     event.preventDefault()
     const canvas = canvasRef.current
     if (!canvas) return
+    const unitScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1
+    const deltaX = event.deltaX * unitScale
+    const deltaY = event.deltaY * unitScale
     if (event.ctrlKey || event.metaKey) {
       const rect = canvas.getBoundingClientRect()
-      props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
+      props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, deltaY > 0 ? .9 : 1.1, ppq))
     } else {
-      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'video' })
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + deltaY * 2 + deltaX * 2) }, { sourceId: 'video' })
     }
   }
 
@@ -399,12 +421,13 @@ export default function VideoLane(props: Props) {
   }
 
   function patchClip(patch: Record<string, number | string>) {
+    const patchKey = `video-clip-patch-${Object.keys(patch).sort().join(',')}`
     props.updateProject(project => {
       const target = videoTrack(project).clip
       if (!target) return
       const sanitized: Record<string, number | string> = {}
       const durationTicks = Math.max(0, Math.round(Number(target.duration_ticks) || 0))
-      const durationMs = Math.max(0, Math.floor(tickDurationSeconds(props.project, target.start_ticks, target.duration_ticks) * 1000))
+      const durationMs = Math.max(0, Math.floor(tickDurationSeconds(project, target.start_ticks, target.duration_ticks) * 1000))
       for (const [key, value] of Object.entries(patch)) {
         if (key === 'gain_db') {
           const num = Number(value)
@@ -448,7 +471,7 @@ export default function VideoLane(props: Props) {
         }
       }
       if (Object.keys(sanitized).length) Object.assign(target, sanitized)
-    }, false)
+    }, false, undefined, patchKey)
   }
 
   function onDragOver(event: React.DragEvent) {
@@ -470,7 +493,7 @@ export default function VideoLane(props: Props) {
 
   return (
     <div className="video-lane" onDragOver={onDragOver} onDrop={onDrop}>
-      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onContextMenu={event => event.preventDefault()} onDoubleClick={() => clip && props.onOpenMonitor()} />
+      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel} onContextMenu={event => event.preventDefault()} onDoubleClick={() => clip && props.onOpenMonitor()} />
       {(() => {
         const px = Math.floor(xForTick(props.playheadTicks))
         return <div ref={playheadOverlayRef} className="global-lane-playhead" style={{ transform: `translateX(${px}px)`, display: px >= LABEL_WIDTH ? undefined : 'none' }} aria-hidden="true" />

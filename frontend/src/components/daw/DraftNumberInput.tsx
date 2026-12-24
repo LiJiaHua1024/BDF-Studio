@@ -9,7 +9,10 @@ export interface DraftNumberInputProps {
   value: number | null
   min: number
   max: number
+  step?: number
   integer?: boolean
+  disabled?: boolean
+  readOnly?: boolean
   allowEmpty?: boolean
   emptyValue?: number
   format?: (value: number) => string
@@ -25,7 +28,10 @@ export function DraftNumberInput({
   value,
   min,
   max,
+  step,
   integer = false,
+  disabled = false,
+  readOnly = false,
   allowEmpty = false,
   emptyValue,
   format,
@@ -38,6 +44,7 @@ export function DraftNumberInput({
   const baselineRef = useRef<number | null>(null)
   const committedDuringFocusRef = useRef(false)
   const displayValue = value === null ? '' : (format ? format(value) : String(value))
+  const editValue = value === null ? '' : String(value)
 
   function commitDraft() {
     if (draft === null) return
@@ -64,6 +71,21 @@ export function DraftNumberInput({
     setDraft(null)
   }
 
+  function stepValue(direction: 1 | -1) {
+    if (disabled || readOnly) return
+    const currentText = (draft !== null ? draft : editValue).trim()
+    const currentNum = currentText !== '' && Number.isFinite(Number(currentText))
+      ? Number(currentText)
+      : (value ?? min)
+    const delta = (step && step > 0 ? step : (integer ? 1 : 0.1)) * direction
+    const rawNext = currentNum + delta
+    const clamped = Math.max(min, Math.min(max, integer ? Math.round(rawNext) : Math.round(rawNext * 1000) / 1000))
+    dirtyRef.current = false
+    committedDuringFocusRef.current = true
+    setDraft(String(clamped))
+    onCommit(clamped)
+  }
+
   return (
     <input
       aria-label={ariaLabel}
@@ -72,13 +94,16 @@ export function DraftNumberInput({
       placeholder={placeholder}
       type="text"
       inputMode={integer ? 'numeric' : 'decimal'}
+      disabled={disabled}
+      readOnly={readOnly}
       value={draft !== null ? draft : displayValue}
       onFocus={() => {
+        if (disabled || readOnly) return
         skipNextBlurCommitRef.current = false
         dirtyRef.current = false
         baselineRef.current = value
         committedDuringFocusRef.current = false
-        setDraft(displayValue)
+        setDraft(editValue)
       }}
       onBlur={() => {
         if (skipNextBlurCommitRef.current) {
@@ -88,6 +113,7 @@ export function DraftNumberInput({
         commitDraft()
       }}
       onDoubleClick={() => {
+        if (disabled || readOnly) return
         if (onDoubleClick) {
           skipNextBlurCommitRef.current = false
           dirtyRef.current = false
@@ -112,20 +138,19 @@ export function DraftNumberInput({
           skipNextBlurCommitRef.current = true
           commitDraft()
           event.currentTarget.blur()
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault()
+          stepValue(1)
+        } else if (event.key === 'ArrowDown') {
+          event.preventDefault()
+          stepValue(-1)
         }
       }}
       onChange={event => {
+        if (disabled || readOnly) return
         skipNextBlurCommitRef.current = false
         dirtyRef.current = true
-        const raw = event.target.value
-        setDraft(raw)
-        const trimmed = raw.trim()
-        if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.' || trimmed.endsWith('.')) return
-        const parsed = Number(trimmed)
-        if (Number.isFinite(parsed) && (!integer || Number.isInteger(parsed)) && parsed >= min && parsed <= max) {
-          committedDuringFocusRef.current = true
-          onCommit(parsed)
-        }
+        setDraft(event.target.value)
       }}
     />
   )

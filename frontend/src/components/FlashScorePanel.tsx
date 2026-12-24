@@ -11,7 +11,17 @@ import {
   shouldPollFlashStatus,
   validateFlashForm,
 } from '../vocalAssist'
-import { DawCheckbox, DawModal, DawSelect } from './daw'
+import { DawCheckbox, DawModal, DawSelect, dawConfirm } from './daw'
+
+function isSafeHttpsUrl(value: string | null | undefined): boolean {
+  if (!value) return false
+  try {
+    const parsed = new URL(value.trim())
+    return parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
 
 interface Props {
   open: boolean
@@ -55,7 +65,18 @@ function responseErrorMessage(error: unknown): string {
 
 export default function FlashScorePanel(props: Props) {
   const { locale, t } = useI18n()
-  const [status, setStatus] = useState<FlashStatus | null>(null)
+  const [status, setStatus] = useState<FlashStatus | null>(() => ({
+    available: false,
+    base_url: null,
+    version: null,
+    readiness: 'offline',
+    busy: false,
+    current: null,
+    queued_count: 0,
+    error: '',
+    install_url: '',
+    license_notice: '',
+  }))
   const [statusLoading, setStatusLoading] = useState(false)
   const [waking, setWaking] = useState(false)
   const [releasingVram, setReleasingVram] = useState(false)
@@ -88,6 +109,7 @@ export default function FlashScorePanel(props: Props) {
   const [sessionError, setSessionError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [retaking, setRetaking] = useState(false)
+  const [controlling, setControlling] = useState(false)
   const [importing, setImporting] = useState(false)
   const [sessionPollNonce, setSessionPollNonce] = useState(0)
   const [importedSummary, setImportedSummary] = useState('')
@@ -102,6 +124,8 @@ export default function FlashScorePanel(props: Props) {
   const pollInFlightRef = useRef(false)
   const pollSeqRef = useRef(0)
   const controlSeqRef = useRef(0)
+  const controlInFlightRef = useRef(false)
+  const mountedRef = useRef(true)
   const activePollTokenRef = useRef(0)
   const abcDownloadSeqRef = useRef(0)
   const statusSeqRef = useRef(0)
@@ -206,7 +230,13 @@ export default function FlashScorePanel(props: Props) {
     if (!props.open) stopAudioStream()
   }, [props.open, stopAudioStream])
 
-  useEffect(() => () => stopAudioStream(), [stopAudioStream])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      stopAudioStream()
+    }
+  }, [stopAudioStream])
 
   const refreshStatus = useCallback(async () => {
     const targetProjectId = activeProjectIdRef.current
@@ -216,12 +246,27 @@ export default function FlashScorePanel(props: Props) {
     setStatusLoading(true)
     try {
       const next = await api.flashStatus()
+      if (!mountedRef.current) return
       if (statusSeqRef.current === statusSeq) setStatus(next)
     } catch (error) {
+      if (!mountedRef.current) return
       if (statusSeqRef.current === statusSeq && activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === targetEpoch) {
+        setStatus(prev => (prev ? { ...prev, available: false } : {
+          available: false,
+          base_url: null,
+          version: null,
+          readiness: 'offline',
+          busy: false,
+          current: null,
+          queued_count: 0,
+          error: responseErrorMessage(error),
+          install_url: '',
+          license_notice: '',
+        }))
         setSessionError(responseErrorMessage(error))
       }
     } finally {
+      if (!mountedRef.current) return
       if (statusLoadingSeqRef.current === loadingSeq) setStatusLoading(false)
     }
   }, [])
@@ -307,6 +352,8 @@ export default function FlashScorePanel(props: Props) {
     importingSeqRef.current += 1
     setSubmitting(false)
     setRetaking(false)
+    controlInFlightRef.current = false
+    setControlling(false)
     setImporting(false)
     stopAudioStream()
   }, [props.project.id, stopAudioStream])
@@ -549,8 +596,10 @@ export default function FlashScorePanel(props: Props) {
   }
 
   const handleControl = async (action: 'pause' | 'resume' | 'stop') => {
-    if (!sessionId) return
-    controlSeqRef.current += 1
+    if (!sessionId || controlInFlightRef.current || retaking || submitting) return
+    controlInFlightRef.current = true
+    setControlling(true)
+    const seq = ++controlSeqRef.current
     const targetProjectId = props.project.id
     const wasPaused = pausedRef.current
     const epoch = action === 'stop' ? ++sessionEpochRef.current : sessionEpochRef.current
@@ -568,7 +617,7 @@ export default function FlashScorePanel(props: Props) {
     }
     try {
       const result = await api.controlFlashSession(sessionId, action)
-      if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== epoch) return
+      if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== epoch) return
       if (action === 'pause') setSessionStatus('paused')
       else if (action === 'resume') {
         pausedRef.current = false
@@ -576,7 +625,7 @@ export default function FlashScorePanel(props: Props) {
         setSessionStatus(String(result?.status || 'running') === 'queued' ? 'queued' : 'running')
       } else setSessionStatus('stopped')
     } catch (error) {
-      if (activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === epoch) {
+      if (mountedRef.current && activeProjectIdRef.current === targetProjectId && sessionEpochRef.current === epoch) {
         setSessionError(responseErrorMessage(error))
         if (action === 'pause' && !wasPaused) {
           pausedRef.current = false
@@ -584,6 +633,11 @@ export default function FlashScorePanel(props: Props) {
         } else if (action === 'stop' && shouldPollFlashStatus(sessionStatus)) {
           setSessionPollNonce(count => count + 1)
         }
+      }
+    } finally {
+      if (controlSeqRef.current === seq) {
+        controlInFlightRef.current = false
+        if (mountedRef.current) setControlling(false)
       }
     }
   }
@@ -697,6 +751,19 @@ export default function FlashScorePanel(props: Props) {
   const statusChipClass = status?.available
     ? (status.readiness === 'ready' ? 'is-ok' : 'is-warn')
     : 'is-err'
+  const safeInstallUrl = isSafeHttpsUrl(status?.install_url) ? status!.install_url!.trim() : ''
+  const offlineMetaText = status?.error
+    ? formatRuntimeMessage(status.error, locale)
+    : t('Install and start local acemusic on 127.0.0.1:23765–23784 (use `acemusic service start --staged` on 16 GB GPUs for Demucs headroom).')
+  const requestClose = useCallback(() => {
+    if (abcDirtyRef.current || lyricsDirtyRef.current) {
+      void dawConfirm(t('Discard unsaved Flash score or lyrics edits?'), { danger: true }).then(confirmed => {
+        if (confirmed && mountedRef.current) props.onClose()
+      })
+      return
+    }
+    props.onClose()
+  }, [props.onClose, t])
 
   return (
     <DawModal
@@ -704,7 +771,7 @@ export default function FlashScorePanel(props: Props) {
       title={t('ACE Music v1 Flash · Score to Song')}
       width={780}
       className="flash-score-modal"
-      onClose={props.onClose}
+      onClose={requestClose}
     >
       <section className={`flash-status-card ${status?.available ? 'is-online' : 'is-offline'}`} aria-label={t('Flash daemon status')}>
         <div className="flash-status-head">
@@ -722,11 +789,11 @@ export default function FlashScorePanel(props: Props) {
               className="flash-status-meta"
               title={status?.available
                 ? `${status.base_url || ''} · v${status.version || '?'} · ${status.flash_precision || status.lm_backend || (status.audio_backend && status.audio_device ? `${status.audio_backend}/${status.audio_device}` : status.audio_backend || 'local')}`
-                : (status?.error || t('Install and start local acemusic on 127.0.0.1:23765–23784 (use `acemusic service start --staged` on 16 GB GPUs for Demucs headroom).'))}
+                : offlineMetaText}
             >
               {status?.available
                 ? `${status.base_url || ''} · v${status.version || '?'} · ${status.flash_precision || status.lm_backend || (status.audio_backend && status.audio_device ? `${status.audio_backend}/${status.audio_device}` : status.audio_backend || 'local')}`
-                : (status?.error || t('Install and start local acemusic on 127.0.0.1:23765–23784 (use `acemusic service start --staged` on 16 GB GPUs for Demucs headroom).'))}
+                : offlineMetaText}
             </span>
           </div>
           <div className="flash-status-actions">
@@ -752,15 +819,15 @@ export default function FlashScorePanel(props: Props) {
                 {releasingVram ? t('Releasing…') : t('Release Flash VRAM')}
               </button>
             )}
-            {status?.install_url && (
-              <a className="flash-install-link" href={status.install_url} target="_blank" rel="noreferrer">
+            {safeInstallUrl && (
+              <a className="flash-install-link" href={safeInstallUrl} target="_blank" rel="noopener noreferrer">
                 {t('Install / Releases')}
                 <ExternalLink size={11} aria-hidden="true" />
               </a>
             )}
           </div>
         </div>
-        {status?.license_notice && <div className="flash-license-note">{status.license_notice}</div>}
+        {status?.license_notice && <div className="flash-license-note">{formatRuntimeMessage(status.license_notice, locale)}</div>}
       </section>
 
       <section className="add-layer-form-section" aria-label={t('Flash generation settings')}>
@@ -929,18 +996,18 @@ export default function FlashScorePanel(props: Props) {
           {sessionId && (
             <div className="flash-transport-row">
               {sessionStatus === 'running' ? (
-                <button type="button" className="add-layer-small-button" onClick={() => void handleControl('pause')}>
+                <button type="button" className="add-layer-small-button" disabled={retaking || controlling || submitting || importing} onClick={() => void handleControl('pause')}>
                   <Pause size={12} aria-hidden="true" />
                   {t('Pause')}
                 </button>
               ) : sessionStatus === 'paused' ? (
-                <button type="button" className="add-layer-small-button" onClick={() => void handleControl('resume')}>
+                <button type="button" className="add-layer-small-button" disabled={retaking || controlling || submitting || importing} onClick={() => void handleControl('resume')}>
                   <Play size={12} aria-hidden="true" />
                   {t('Resume')}
                 </button>
               ) : null}
               {(sessionStatus === 'queued' || sessionStatus === 'running' || sessionStatus === 'paused') && (
-                <button type="button" className="add-layer-small-button" onClick={() => void handleControl('stop')}>
+                <button type="button" className="add-layer-small-button" disabled={retaking || controlling || submitting || importing} onClick={() => void handleControl('stop')}>
                   <Square size={12} aria-hidden="true" />
                   {t('Stop')}
                 </button>

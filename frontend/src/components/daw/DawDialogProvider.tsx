@@ -71,6 +71,8 @@ export function DawDialogHost() {
   const [inputValue, setInputValue] = useState('')
   const inputRef = useRef<HTMLInputElement | null>(null)
   const settledRef = useRef<WeakSet<DialogRequest>>(new WeakSet())
+  const queueRef = useRef<DialogRequest[]>([])
+  queueRef.current = queue
 
   useEffect(() => {
     const onRequest: DialogListener = req => {
@@ -83,6 +85,12 @@ export function DawDialogHost() {
     }
     return () => {
       listeners.delete(onRequest)
+      for (const req of queueRef.current) {
+        if (settledRef.current.has(req)) continue
+        settledRef.current.add(req)
+        if (req.kind === 'confirm') req.resolve(false)
+        else req.resolve(null)
+      }
     }
   }, [])
 

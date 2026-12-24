@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { api, authedFetch, renderFileUrl } from '../api'
-import { tStatus, tr, useI18n } from '../i18n'
+import { formatRuntimeMessage, tStatus, tr, useI18n } from '../i18n'
 import { DawKnob, DawSelect, SegmentedControl, dawConfirm } from './daw'
 import { crossfadeGainAt, crossfadeGainFromIntervals, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
 import type { ArrangementScoreSelection, AudioClip, MidiClip, Note, Project, RenderJob, TimelineState, Track, VocalClip, WarpMarker } from '../types'
@@ -453,6 +453,7 @@ interface Props {
   onSeek(ticks: number): void
   beginTransaction(explicitBase?: Project): void
   endTransaction(): void
+  cancelTransaction?(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   timeline: TimelineState
   onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
@@ -585,12 +586,12 @@ export default function ArrangementView(props: Props) {
   const pxPerBeatRef = useRef(pxPerBeat)
   pxPerBeatRef.current = pxPerBeat
   const dragRef = useRef<DragState | null>(null)
-  const edgePointerRef = useRef<{ clientX: number; clientY: number; ctrlKey: boolean; metaKey: boolean } | null>(null)
+  const edgePointerRef = useRef<{ clientX: number; clientY: number; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean } | null>(null)
   const edgeScrollTicksRef = useRef(props.timeline.scrollTicks)
   const edgeScrollApplyRef = useRef<(deltaTicks: number) => number>(() => 0)
   const edgeScrollRafRef = useRef(0)
   const startEdgeScrollLoopRef = useRef<() => void>(() => {})
-  const arrangementDragUpdateRef = useRef<(clientX: number, clientY: number, ctrlKey?: boolean, metaKey?: boolean) => void>(() => {})
+  const arrangementDragUpdateRef = useRef<(clientX: number, clientY: number, ctrlKey?: boolean, metaKey?: boolean, shiftKey?: boolean, altKey?: boolean) => void>(() => {})
   const repaintDragRef = useRef<{ anchorTicks: number; currentTicks: number } | null>(null)
   const loopDragRef = useRef<{ mode: 'create' | 'move' | 'resize-start' | 'resize-end'; anchorTicks: number; startX: number; moved: boolean; originalStart?: number; originalEnd?: number } | null>(null)
   const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({})
@@ -906,7 +907,7 @@ export default function ArrangementView(props: Props) {
         viewport.scrollTop += edgeScrollDistancePx(velocityY, elapsedMs)
         scrolled = scrolled || viewport.scrollTop !== before
       }
-      if (scrolled) arrangementDragUpdateRef.current(pointerPosition.clientX, pointerPosition.clientY, pointerPosition.ctrlKey, pointerPosition.metaKey)
+      if (scrolled) arrangementDragUpdateRef.current(pointerPosition.clientX, pointerPosition.clientY, pointerPosition.ctrlKey, pointerPosition.metaKey, pointerPosition.shiftKey, pointerPosition.altKey)
       edgeScrollRafRef.current = window.requestAnimationFrame(frame)
     }
     startEdgeScrollLoopRef.current = () => {
@@ -990,11 +991,33 @@ export default function ArrangementView(props: Props) {
           }
         }
       }
+      if (rangeSelection && rangeSelection.endTicks > rangeSelection.startTicks) {
+        props.onLoopRange({ start: rangeSelection.startTicks, end: rangeSelection.endTicks })
+        return
+      }
+      if (props.selectedMidiClipId) {
+        const preferredTrack = props.project.tracks.find(item => item.id === props.selectedTrackId)
+        const midiClip = (preferredTrack?.midi_clips || []).find(item => item.id === props.selectedMidiClipId)
+          || props.project.tracks.flatMap(item => item.midi_clips || []).find(item => item.id === props.selectedMidiClipId)
+        if (midiClip && midiClip.duration_ticks > 0) {
+          props.onLoopRange({ start: midiClip.start_ticks, end: midiClip.start_ticks + midiClip.duration_ticks })
+          return
+        }
+      }
+      if (props.selectedVocalClipId) {
+        const preferredTrack = props.project.tracks.find(item => item.id === props.selectedTrackId)
+        const vocalClip = (preferredTrack?.vocal_clips || []).find(item => item.id === props.selectedVocalClipId)
+          || props.project.tracks.flatMap(item => item.vocal_clips || []).find(item => item.id === props.selectedVocalClipId)
+        if (vocalClip && vocalClip.duration_ticks > 0) {
+          props.onLoopRange({ start: vocalClip.start_ticks, end: vocalClip.start_ticks + vocalClip.duration_ticks })
+          return
+        }
+      }
       props.onLoopToggle?.()
     }
     window.addEventListener('keydown', onLoopShortcut)
     return () => window.removeEventListener('keydown', onLoopShortcut)
-  }, [selectedClips, props.project, props.loopEnabled, props.onLoopRange, props.onLoopToggle])
+  }, [selectedClips, rangeSelection, props.selectedTrackId, props.selectedMidiClipId, props.selectedVocalClipId, props.project, props.loopEnabled, props.onLoopRange, props.onLoopToggle])
 
   function insertWarpMarkerAtPlayhead(targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number) {
     if (!clip.warp_active) return
@@ -1038,24 +1061,27 @@ export default function ArrangementView(props: Props) {
     return () => window.removeEventListener('keydown', onClipboardShortcut, true)
   }, [rangeSelection, selectedClips, props.project, props.selectedTrackId, props.selectedMidiClipId, props.selectedVocalClipId, props.playheadTicks])
 
+  const arrangementPasteHandlerRef = useRef<(event: ClipboardEvent) => void>(() => {})
+  arrangementPasteHandlerRef.current = (event: ClipboardEvent) => {
+    const targetElement = event.target as HTMLElement | null
+    if (targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
+    if (!arrangementHoverRef.current) return
+    const text = event.clipboardData?.getData('text/plain') || ''
+    const markedSystemPayload = text.includes('bdf-studio-arrangement-clipboard')
+    const hasInternalClipboard = Boolean(
+      clipClipboardRef.current.length || midiClipClipboardRef.current.length || vocalRangeClipboardRef.current.length || vocalWholeClipClipboardRef.current
+    )
+    if (!markedSystemPayload && !hasInternalClipboard) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    void pasteArrangementClipboardShortcutAsync()
+  }
+
   useEffect(() => {
-    const onArrangementPaste = (event: ClipboardEvent) => {
-      const targetElement = event.target as HTMLElement | null
-      if (targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
-      if (!arrangementHoverRef.current) return
-      const text = event.clipboardData?.getData('text/plain') || ''
-      const markedSystemPayload = text.includes('bdf-studio-arrangement-clipboard')
-      const hasInternalClipboard = Boolean(
-        clipClipboardRef.current.length || midiClipClipboardRef.current.length || vocalRangeClipboardRef.current.length || vocalWholeClipClipboardRef.current
-      )
-      if (!markedSystemPayload && !hasInternalClipboard) return
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      void pasteArrangementClipboardShortcutAsync()
-    }
+    const onArrangementPaste = (event: ClipboardEvent) => arrangementPasteHandlerRef.current(event)
     window.addEventListener('paste', onArrangementPaste, true)
     return () => window.removeEventListener('paste', onArrangementPaste, true)
-  })
+  }, [])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1950,16 +1976,19 @@ export default function ArrangementView(props: Props) {
     const canvas = canvasRef.current
     if (!canvas) return
     const handleNativeWheel = (event: WheelEvent) => {
+      const unitScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1
+      const deltaX = event.deltaX * unitScale
+      const deltaY = event.deltaY * unitScale
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault()
         const rect = canvas.getBoundingClientRect()
-        props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
+        props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, deltaY > 0 ? .9 : 1.1, ppq))
       } else if (event.shiftKey) {
         event.preventDefault()
-        props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'arrangement' })
-      } else if (event.deltaX) {
+        props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + deltaY * 2 + deltaX * 2) }, { sourceId: 'arrangement' })
+      } else if (deltaX) {
         event.preventDefault()
-        props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaX * 2) }, { sourceId: 'arrangement' })
+        props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + deltaX * 2) }, { sourceId: 'arrangement' })
       }
     }
     canvas.addEventListener('wheel', handleNativeWheel, { passive: false })
@@ -2231,7 +2260,7 @@ export default function ArrangementView(props: Props) {
       if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch) setMenu(null)
     } catch (error) {
       if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch) {
-        setClipToolError(error instanceof Error ? error.message : String(error))
+        setClipToolError(arrangementErrorDetail(error))
       }
     }
   }
@@ -2447,7 +2476,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function handleCanvasPointerDown(event: React.PointerEvent) {
-    edgePointerRef.current = { clientX: event.clientX, clientY: event.clientY, ctrlKey: Boolean(event.ctrlKey), metaKey: Boolean(event.metaKey) }
+    edgePointerRef.current = { clientX: event.clientX, clientY: event.clientY, ctrlKey: Boolean(event.ctrlKey), metaKey: Boolean(event.metaKey), shiftKey: Boolean(event.shiftKey), altKey: Boolean(event.altKey) }
     const pos = pointer(event)
     setWarpMarkerSelection(null)
     if (event.button !== 0) return
@@ -2759,7 +2788,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function onPointerMove(event: React.PointerEvent) {
-    edgePointerRef.current = { clientX: event.clientX, clientY: event.clientY, ctrlKey: Boolean(event.ctrlKey), metaKey: Boolean(event.metaKey) }
+    edgePointerRef.current = { clientX: event.clientX, clientY: event.clientY, ctrlKey: Boolean(event.ctrlKey), metaKey: Boolean(event.metaKey), shiftKey: Boolean(event.shiftKey), altKey: Boolean(event.altKey) }
     if (dragRef.current || loopDragRef.current || repaintDragRef.current || marqueeRef.current) {
       startEdgeScrollLoopRef.current()
     }
@@ -3169,8 +3198,12 @@ export default function ArrangementView(props: Props) {
     }, true, drag.kind === 'range-move' || drag.kind === 'stretch-right' || drag.kind === 'vocal-resize-left' || drag.kind === 'vocal-resize-right')
   }
 
-  arrangementDragUpdateRef.current = (clientX, clientY, ctrlKey, metaKey) => {
-    onPointerMove({ clientX, clientY, ctrlKey: Boolean(ctrlKey), metaKey: Boolean(metaKey) } as React.PointerEvent)
+  arrangementDragUpdateRef.current = (clientX, clientY, ctrlKey, metaKey, shiftKey, altKey) => {
+    if (shiftKey || altKey) {
+      onPointerMove({ clientX, clientY, ctrlKey: Boolean(ctrlKey), metaKey: Boolean(metaKey), shiftKey: Boolean(shiftKey), altKey: Boolean(altKey) } as React.PointerEvent)
+    } else {
+      onPointerMove({ clientX, clientY, ctrlKey: Boolean(ctrlKey), metaKey: Boolean(metaKey) } as React.PointerEvent)
+    }
   }
 
   function releasePointerCaptureSafe(pointerId: number) {
@@ -3390,7 +3423,7 @@ export default function ArrangementView(props: Props) {
     releasePointerCaptureSafe(event.pointerId)
   }
 
-  function onPointerCancel(event: React.PointerEvent) {
+  function cancelActiveCanvasDrag() {
     setSnapGuideTicks(null)
     edgePointerRef.current = null
     loopDragRef.current = null
@@ -3400,28 +3433,48 @@ export default function ArrangementView(props: Props) {
     if (dragRef.current) {
       const drag = dragRef.current
       dragRef.current = null
-      if ((drag.kind === 'vocal-resize-left' || drag.kind === 'vocal-resize-right') && drag.clipId) {
-        props.updateProject(project => {
-          const restoreTrack = project.tracks.find(item => item.id === drag.trackId)
-          const restoreClip = restoreTrack?.vocal_clips?.find(item => item.id === drag.clipId)
-          if (restoreClip) {
-            restoreClip.start_ticks = drag.originalStart
-            restoreClip.duration_ticks = drag.originalDuration || restoreClip.duration_ticks
-          }
-        }, true, true)
-      } else if (drag.kind === 'stretch-right' && drag.clipId && drag.originalDuration) {
-        props.updateProject(project => {
-          const restoreTrack = project.tracks.find(item => item.id === drag.trackId)
-          const restoreClip = restoreTrack?.clips.find(item => item.id === drag.clipId)
-          if (restoreClip) {
-            restoreClip.duration_ticks = drag.originalDuration!
-            if (drag.originalFadeIn !== undefined) restoreClip.fade_in_ticks = drag.originalFadeIn
-            if (drag.originalFadeOut !== undefined) restoreClip.fade_out_ticks = drag.originalFadeOut
-          }
-        }, true, true)
+      if (props.cancelTransaction) {
+        if (drag.kind !== 'vocal-range-move') props.cancelTransaction()
+      } else {
+        if ((drag.kind === 'vocal-resize-left' || drag.kind === 'vocal-resize-right') && drag.clipId) {
+          props.updateProject(project => {
+            const restoreTrack = project.tracks.find(item => item.id === drag.trackId)
+            const restoreClip = restoreTrack?.vocal_clips?.find(item => item.id === drag.clipId)
+            if (restoreClip) {
+              restoreClip.start_ticks = drag.originalStart
+              restoreClip.duration_ticks = drag.originalDuration || restoreClip.duration_ticks
+            }
+          }, true, true)
+        } else if (drag.kind === 'stretch-right' && drag.clipId && drag.originalDuration) {
+          props.updateProject(project => {
+            const restoreTrack = project.tracks.find(item => item.id === drag.trackId)
+            const restoreClip = restoreTrack?.clips.find(item => item.id === drag.clipId)
+            if (restoreClip) {
+              restoreClip.duration_ticks = drag.originalDuration!
+              if (drag.originalFadeIn !== undefined) restoreClip.fade_in_ticks = drag.originalFadeIn
+              if (drag.originalFadeOut !== undefined) restoreClip.fade_out_ticks = drag.originalFadeOut
+            }
+          }, true, true)
+        }
+        if (drag.kind !== 'vocal-range-move') props.endTransaction()
       }
-      if (drag.kind !== 'vocal-range-move') props.endTransaction()
     }
+  }
+
+  const cancelActiveCanvasDragRef = useRef(cancelActiveCanvasDrag)
+  cancelActiveCanvasDragRef.current = cancelActiveCanvasDrag
+  useEffect(() => {
+    const onBlur = () => {
+      if (dragRef.current || loopDragRef.current || repaintDragRef.current || marqueeRef.current) {
+        cancelActiveCanvasDragRef.current()
+      }
+    }
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [])
+
+  function onPointerCancel(event: React.PointerEvent) {
+    cancelActiveCanvasDrag()
     releasePointerCaptureSafe(event.pointerId)
   }
 
@@ -3877,7 +3930,8 @@ export default function ArrangementView(props: Props) {
 
   function arrangementErrorDetail(error: unknown) {
     const raw = error instanceof Error ? error.message : String(error)
-    return raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
+    const extracted = raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
+    return formatRuntimeMessage(extracted, locale)
   }
 
   function selectMidiClipExclusive(trackId: string, clipId: string) {
@@ -6465,7 +6519,7 @@ export default function ArrangementView(props: Props) {
   return (
     <div ref={arrangementRef} className={`arrangement-view${props.voicePlacement ? ' voice-placement-armed' : ''}`} style={{ height: arrangementViewportHeight }} onPointerEnter={() => { arrangementHoverRef.current = true }} onPointerLeave={() => { arrangementHoverRef.current = false }} onClick={() => setMenu(null)} onScroll={event => setArrangementScrollTop((event.target as HTMLDivElement).scrollTop)}>
       <div className="arrangement-content" style={{ height: arrangementContentHeight }} onDragEnter={onMediaDragOver} onDragOver={onMediaDragOver} onDrop={event => { void onMediaDrop(event) }} onDragLeave={onMediaDragLeave}>
-        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
+        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
         {vocalRenderOverlays.map(overlay => {
           const percent = overlay.fraction >= 1 ? 100 : Math.min(99, Math.round(overlay.fraction * 100))
           return (
@@ -6608,7 +6662,6 @@ export default function ArrangementView(props: Props) {
           </div>
         </div>
       )}
-      {clipToolError && !clipEditorTarget && <div className="audio-tool-toast">{clipToolError}</div>}
       {clipEditorTarget && props.audioEditorDock ? createPortal((() => {
         const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
         const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)

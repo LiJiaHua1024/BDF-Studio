@@ -386,10 +386,12 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const handleWakeFlash = async () => {
     const seq = ++flashStatusSeqRef.current
     setFlashBusy(true)
+    setError('')
     try {
       const status = await api.flashWake()
       if (mountedRef.current && flashStatusSeqRef.current === seq) setFlashStatus(status)
-    } catch {
+    } catch (err) {
+      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err))
       const fallbackSeq = ++flashStatusSeqRef.current
       void api.flashStatus().then(status => {
         if (mountedRef.current && flashStatusSeqRef.current === fallbackSeq) setFlashStatus(status)
@@ -402,10 +404,12 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const handleUnloadSoulxWorker = async () => {
     const seq = ++soulxWorkerSeqRef.current
     setWorkerBusy(true)
+    setError('')
     try {
       const res = await api.unloadSoulxWorker()
       if (mountedRef.current && soulxWorkerSeqRef.current === seq) setSoulxWorker(res.status)
-    } catch {
+    } catch (err) {
+      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err))
       const fallbackSeq = ++soulxWorkerSeqRef.current
       void api.soulxWorkerStatus().then(status => {
         if (mountedRef.current && soulxWorkerSeqRef.current === fallbackSeq) setSoulxWorker(status)
@@ -435,19 +439,33 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     if (props.installState !== undefined) return
     let active = true
     let inFlight = false
+    let timer: number | null = null
+    const stopTimer = () => {
+      if (timer !== null) {
+        window.clearInterval(timer)
+        timer = null
+      }
+    }
     const pollLocalInstall = () => {
       if (inFlight) return
       inFlight = true
       const seq = ++localInstallSeqRef.current
       api.systemInstallStatus()
-        .then(state => { if (active && localInstallSeqRef.current === seq) setLocalInstall(state) })
-        .catch(() => {})
+        .then(state => {
+          if (active && localInstallSeqRef.current === seq) setLocalInstall(state)
+          if (!active || localInstallSeqRef.current !== seq) return
+          if (state.status === 'running') {
+            if (timer === null) timer = window.setInterval(pollLocalInstall, 1500)
+          } else {
+            stopTimer()
+          }
+        })
+        .catch(() => { stopTimer() })
         .finally(() => { inFlight = false })
     }
     pollLocalInstall()
-    const timer = window.setInterval(pollLocalInstall, 1500)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [props.installState])
+    return () => { active = false; stopTimer() }
+  }, [props.installState, localInstall?.status])
 
   useEffect(() => {
     const nextStatus = effectiveInstall?.status
@@ -500,7 +518,6 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
         window.clearTimeout(updatePollTimerRef.current)
         updatePollTimerRef.current = null
       }
-      setUpdateState(prev => (prev && prev.status === 'checking' ? { ...prev, status: 'idle' } : prev))
     }
   }, [])
 
@@ -512,8 +529,9 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       if (!alive()) return
       setUpdateState(started)
       if (started.status === 'checking') scheduleUpdatePoll(generation, 0)
-    } catch {
+    } catch (err) {
       if (alive()) {
+        setError(err instanceof Error ? err.message : String(err))
         setUpdateState(prev => (prev && prev.status === 'checking' ? { ...prev, status: 'idle' } : prev))
       }
     }
@@ -656,8 +674,8 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           <span>{t('BDF Studio {version}', { version: updateState.current_version })}</span>
           {updateState.status === 'checking' && <span className="sys-diag-muted">{t('Checking for updates…')}</span>}
           {updateState.status === 'current' && <span className="sys-diag-muted">{t('You are up to date')}</span>}
-          {updateState.status === 'update_available' && updateState.html_url && (
-            <a className="sys-update-link" href={updateState.html_url} target="_blank" rel="noreferrer">
+          {updateState.status === 'update_available' && updateState.html_url && /^https:\/\//i.test(updateState.html_url.trim()) && (
+            <a className="sys-update-link" href={updateState.html_url.trim()} target="_blank" rel="noopener noreferrer">
               {t('Version {version} is available', { version: updateState.latest_version || updateState.tag_name || '' })}
             </a>
           )}
@@ -724,8 +742,15 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
               <span>{effectiveInstall.stage || t('Starting installation…')}</span>
               <strong>{installPercent}%</strong>
             </div>
-            <div className="sys-install-progress">
-              <div style={{ width: `${Math.max(3, installPercent)}%` }} />
+            <div
+              className="sys-install-progress"
+              role="progressbar"
+              aria-label={t('Installation progress')}
+              aria-valuenow={installPercent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div style={{ width: `${Math.max(0, Math.min(100, installPercent))}%` }} />
             </div>
             <button type="button" className="sys-install-cancel-btn" onClick={() => void cancelInstall()}>
               <Square size={10} aria-hidden="true" />
@@ -1040,7 +1065,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                             disabled={running}
                             onClick={() => void handleInstallDiffSinger(item.id)}
                           >
-                            {running ? `${Math.round((item.job?.progress || 0.05) * 100)}%` : t('Install')}
+                            {running ? `${Math.round((item.job?.progress ?? 0) * 100)}%` : t('Install')}
                           </button>
                         )}
                       </div>
@@ -1102,7 +1127,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                             disabled={running}
                             onClick={() => void handleInstallSoundFont(item.id)}
                           >
-                            {running ? `${Math.round((item.job?.progress || 0.05) * 100)}%` : t('Install')}
+                            {running ? `${Math.round((item.job?.progress ?? 0) * 100)}%` : t('Install')}
                           </button>
                         )}
                       </div>

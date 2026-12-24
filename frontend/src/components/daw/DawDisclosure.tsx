@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
 
@@ -18,6 +18,7 @@ export interface DawDisclosureProps {
 
 /** Controlled/uncontrolled dark DAW disclosure panel replacing native `<details>/<summary>`. */
 export function DawDisclosure(props: DawDisclosureProps) {
+  const contentId = useId()
   const [internalOpen, setInternalOpen] = useState(Boolean(props.defaultOpen))
   const isOpen = props.open !== undefined ? props.open : internalOpen
 
@@ -36,6 +37,7 @@ export function DawDisclosure(props: DawDisclosureProps) {
         type="button"
         className={['bdf-disclosure-summary', props.summaryClassName || ''].filter(Boolean).join(' ')}
         aria-expanded={isOpen}
+        aria-controls={contentId}
         aria-label={props.ariaLabel}
         title={props.title}
         onClick={toggle}
@@ -43,11 +45,13 @@ export function DawDisclosure(props: DawDisclosureProps) {
         {!props.hideChevron && <ChevronRight size={12} className="bdf-disclosure-chevron" aria-hidden="true" />}
         <span className="bdf-disclosure-summary-inner">{props.summary}</span>
       </button>
-      {isOpen && (
-        <div className={['bdf-disclosure-content', props.contentClassName || ''].filter(Boolean).join(' ')}>
-          {props.children}
-        </div>
-      )}
+      <div
+        id={contentId}
+        hidden={!isOpen}
+        className={['bdf-disclosure-content', props.contentClassName || ''].filter(Boolean).join(' ')}
+      >
+        {props.children}
+      </div>
     </div>
   )
 }

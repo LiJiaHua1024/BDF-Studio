@@ -123,7 +123,7 @@ export function DawModal(props: DawModalProps) {
       const target = event.target as HTMLElement | null
       if (!target) return
       if (currentModal.contains(target)) return
-      if (target.closest?.('.bdf-select-menu, .bdf-modal')) return
+      if (target.closest?.('.bdf-select-menu')) return
       focusInitialDialogElement(currentModal)
     }
 
@@ -138,7 +138,12 @@ export function DawModal(props: DawModalProps) {
       const previous = previousFocusRef.current
       previousFocusRef.current = null
       if (previous && previous.isConnected !== false && typeof previous.focus === 'function') {
-        previous.focus()
+        previous.focus({ preventScroll: true })
+        if (typeof window !== 'undefined' && typeof document !== 'undefined' && document.activeElement !== previous) {
+          window.requestAnimationFrame(() => {
+            if (previous.isConnected !== false) previous.focus({ preventScroll: true })
+          })
+        }
       }
     }
   }, [props.open])

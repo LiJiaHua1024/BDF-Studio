@@ -305,6 +305,10 @@ function RenderPanel(props: Props) {
     setDesktopExportBusy('')
     setDesktopExportResult(null)
   }, [props.project.id])
+  useEffect(() => {
+    setPresetError('')
+    setPresetMessage('')
+  }, [props.project.id])
   const [svcTransposeMode, setSvcTransposeMode] = useState<'preserve' | 'auto' | 'manual'>('preserve')
   const [svcPitchShift, setSvcPitchShift] = useState('0')
   const [instrumentalDuration, setInstrumentalDuration] = useState('8')
@@ -2139,7 +2143,7 @@ function RenderPanel(props: Props) {
           )}
         </div>
       </div>
-      <nav className="inspector-nav v2-drawer-tabs" aria-label={t('Inspector sections')}>
+      <nav className="inspector-nav v2-drawer-tabs" role="tablist" aria-label={t('Inspector sections')}>
         {(['voice', 'lyrics', 'ai', 'library', 'jobs', 'export', 'system'] as const).map(tab => {
           const dotClass = tab === 'jobs'
             ? (hasActiveJobs ? 'is-running' : hasFailedJobs ? 'is-err' : '')
@@ -2147,7 +2151,7 @@ function RenderPanel(props: Props) {
               ? (props.installState?.status === 'running' ? 'is-running' : props.vocalEngineReady === false ? 'is-warn' : '')
               : ''
           return (
-            <button key={tab} type="button" className={currentTab === tab ? 'active' : ''} onClick={() => setTab(tab)}>
+            <button key={tab} type="button" role="tab" aria-selected={currentTab === tab} className={currentTab === tab ? 'active' : ''} onClick={() => setTab(tab)}>
               {tab === 'voice'
                 ? t('Voice')
                 : tab === 'lyrics'
@@ -2400,7 +2404,7 @@ function RenderPanel(props: Props) {
                       />
                       <button type="button" className="unison-preset-save" disabled={!presetName.trim()} onClick={() => void saveCurrentUnisonPreset()}>{t('Save preset')}</button>
                     </div>
-                    {presetError && <div className="inline-error">{presetError}</div>}
+                    {presetError && <div className="inline-error unison-preset-error" role="alert">{formatRuntimeMessage(presetError, locale)}</div>}
                     {presetMessage && <div className="batch-lyric-warning unison-preset-message">{presetMessage}</div>}
                     <div className="unison-preset-list">
                       {unisonPresets.map(preset => (
@@ -2897,7 +2901,7 @@ function RenderPanel(props: Props) {
                     <input aria-label={t('Instrument unison preset tags')} placeholder={t('tags, comma-separated')} value={presetTags} onChange={event => setPresetTags(event.target.value)} />
                     <button type="button" className="unison-preset-save" disabled={!presetName.trim() || !props.track.instrument_unison_enabled} onClick={() => void saveCurrentInstrumentUnisonPreset()}>{t('Save preset')}</button>
                   </div>
-                  {presetError && <div className="inline-error">{presetError}</div>}
+                  {presetError && <div className="inline-error unison-preset-error" role="alert">{formatRuntimeMessage(presetError, locale)}</div>}
                   {presetMessage && <div className="batch-lyric-warning unison-preset-message">{presetMessage}</div>}
                   <div className="unison-preset-list">
                     {instrumentUnisonPresets.map(preset => (
@@ -3182,13 +3186,54 @@ function RenderPanel(props: Props) {
               label={t('Choose audio file')}
               fileName={soundReferenceName}
               onFile={file => {
+                const MAX_REF_BYTES = 10 * 1024 * 1024
+                if (file.size > MAX_REF_BYTES) {
+                  setError(t('Reference audio must be 10 MB or smaller'))
+                  return
+                }
                 const targetProjectId = props.project.id
                 const epoch = projectEpochRef.current
                 const uploadSeq = ++soundRefUploadSeqRef.current
-                void uploadFile(file).then(uploaded => {
+                setError('')
+                const probeDuration = (): Promise<number | null> => new Promise(resolve => {
+                  if (typeof Audio === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+                    resolve(null)
+                    return
+                  }
+                  const objectUrl = URL.createObjectURL(file)
+                  const audio = new Audio()
+                  let settled = false
+                  const finish = (duration: number | null) => {
+                    if (settled) return
+                    settled = true
+                    audio.onloadedmetadata = null
+                    audio.onerror = null
+                    URL.revokeObjectURL(objectUrl)
+                    resolve(duration)
+                  }
+                  const timer = window.setTimeout(() => finish(null), 1500)
+                  audio.preload = 'metadata'
+                  audio.onloadedmetadata = () => {
+                    window.clearTimeout(timer)
+                    finish(Number.isFinite(audio.duration) ? audio.duration : null)
+                  }
+                  audio.onerror = () => {
+                    window.clearTimeout(timer)
+                    finish(null)
+                  }
+                  audio.src = objectUrl
+                })
+                void probeDuration().then(duration => {
                   if (!mountedRef.current || soundRefUploadSeqRef.current !== uploadSeq || activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
-                  setSoundReferenceAudio(uploaded.path)
-                  setSoundReferenceName(file.name)
+                  if (duration !== null && duration > 30.05) {
+                    setError(t('Reference audio must be 30 seconds or shorter'))
+                    return
+                  }
+                  return uploadFile(file).then(uploaded => {
+                    if (!mountedRef.current || soundRefUploadSeqRef.current !== uploadSeq || activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
+                    setSoundReferenceAudio(uploaded.path)
+                    setSoundReferenceName(file.name)
+                  })
                 }).catch(exc => {
                   if (!mountedRef.current || soundRefUploadSeqRef.current !== uploadSeq || activeProjectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
                   setError(t('Reference upload failed: {error}', { error: exc instanceof Error ? exc.message : String(exc) }))
@@ -3373,13 +3418,26 @@ function RenderPanel(props: Props) {
             </label>
           )}
         </div>
-        <button disabled={!sourceAudio || busy === 'svc'} className="wide-action secondary" title={vocal2bgmClip ? t('Convert the exact visible arrangement clip segment') : t('Convert the uploaded source file')} onClick={() => {
-          if (!props.track?.reference_voice_path) {
-            setError(t('Select a vocal track with an uploaded reference voice before SVC conversion'))
-            return
-          }
-          void run('svc', () => api.svc(props.project.id, sourceAudio, props.track!.reference_voice_path!, vocal2bgmClip?.id, { pitchShift: svcTransposeMode === 'manual' ? Math.max(-24, Math.min(24, Math.round(Number(svcPitchShift) || 0))) : 0, autoShift: svcTransposeMode === 'auto' }))
-        }}>{t('SVC voice conversion')}</button>
+        <button
+          disabled={!effectiveSourceAudio || !props.track?.reference_voice_path || selectedVocalRenderBlocked || busy === 'svc'}
+          className="wide-action secondary"
+          title={!effectiveSourceAudio
+            ? t('Upload a source audio clip or render the selected vocal track first')
+            : !props.track?.reference_voice_path
+              ? t('Select a vocal track with an uploaded reference voice before SVC conversion')
+              : selectedVocalRenderBlocked
+                ? t('Selected vocal render is stale; render it first')
+                : vocal2bgmClip
+                  ? t('Convert the exact visible arrangement clip segment')
+                  : t('Convert the uploaded source file')}
+          onClick={() => {
+            if (!props.track?.reference_voice_path || !effectiveSourceAudio) {
+              setError(t('Select a vocal track with an uploaded reference voice before SVC conversion'))
+              return
+            }
+            void run('svc', () => api.svc(props.project.id, effectiveSourceAudio, props.track!.reference_voice_path!, vocal2bgmClip?.id, { pitchShift: svcTransposeMode === 'manual' ? Math.max(-24, Math.min(24, Math.round(Number(svcPitchShift) || 0))) : 0, autoShift: svcTransposeMode === 'auto' }))
+          }}
+        >{t('SVC voice conversion')}</button>
       </section>
       )}
 
@@ -3553,10 +3611,12 @@ function RenderPanel(props: Props) {
       <section id="inspector-jobs" className="side-section jobs-section">
         <div className="panel-title">{t('Render jobs')}</div>
         {activeJobs.length === 0 && <div className="empty-state">{t('No renders yet')}</div>}
-        {activeJobs.map(job => (
+        {activeJobs.map(job => {
+          const jobPercent = job.status === 'running' ? Math.min(99, Math.round(job.progress * 100)) : Math.round(job.progress * 100)
+          return (
           <div key={job.id} className={`job-card ${job.status}`}>
-            <div className="job-row"><strong>{t(job.mode)}{job.fixture ? ` · ${t('CI FIXTURE')}` : ''}</strong><span>{tStatus(job.status, locale)} · {Math.round(job.progress * 100)}%</span></div>
-            <div className="progress"><div style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
+            <div className="job-row"><strong>{t(job.mode)}{job.fixture ? ` · ${t('CI FIXTURE')}` : ''}</strong><span>{tStatus(job.status, locale)} · {jobPercent}%</span></div>
+            <div className="progress"><div style={{ width: `${jobPercent}%` }} /></div>
             <div className="job-message">{formatRuntimeMessage(job.error || job.message, locale)}</div>
             {(job.status === 'failed' || Boolean(job.error)) && (
               <div className="job-error-actions">
@@ -3594,7 +3654,8 @@ function RenderPanel(props: Props) {
               </button>
             )}
           </div>
-        ))}
+          )
+        })}
       </section>
 
       {latestDiagnostic && renderFileUrl(latestDiagnostic) && (

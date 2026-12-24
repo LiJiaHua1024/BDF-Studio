@@ -177,6 +177,15 @@ function AutomationLane(props: Props) {
     }
   }, [])
 
+  const cancelGlobalPointerTx = useCallback(() => {
+    globalPointerCleanupRef.current?.()
+    globalPointerCleanupRef.current = null
+    if (globalPointerTxRef.current) {
+      globalPointerTxRef.current = false
+      ;(cancelTransactionRef.current ?? endTransactionRef.current)()
+    }
+  }, [])
+
   const startGlobalPointerTx = useCallback((event: React.PointerEvent) => {
     if (event.button !== 0) return
     if (laneLockedByFreeze) return
@@ -185,6 +194,10 @@ function AutomationLane(props: Props) {
     beginTransactionRef.current()
     const onRelease = (native: Event) => {
       if (native.type === 'pointerup' && (native as PointerEvent).button !== 0) return
+      if (native.type === 'pointercancel' || native.type === 'blur') {
+        cancelGlobalPointerTx()
+        return
+      }
       finishGlobalPointerTx()
     }
     window.addEventListener('pointerup', onRelease)
@@ -195,7 +208,7 @@ function AutomationLane(props: Props) {
       window.removeEventListener('pointercancel', onRelease)
       window.removeEventListener('blur', onRelease)
     }
-  }, [finishGlobalPointerTx, laneLockedByFreeze])
+  }, [cancelGlobalPointerTx, finishGlobalPointerTx, laneLockedByFreeze])
 
   const finishBreathPointerTx = useCallback(() => {
     breathPointerCleanupRef.current?.()
@@ -203,6 +216,15 @@ function AutomationLane(props: Props) {
     if (breathPointerTxRef.current) {
       breathPointerTxRef.current = false
       endTransactionRef.current()
+    }
+  }, [])
+
+  const cancelBreathPointerTx = useCallback(() => {
+    breathPointerCleanupRef.current?.()
+    breathPointerCleanupRef.current = null
+    if (breathPointerTxRef.current) {
+      breathPointerTxRef.current = false
+      ;(cancelTransactionRef.current ?? endTransactionRef.current)()
     }
   }, [])
 
@@ -214,6 +236,10 @@ function AutomationLane(props: Props) {
     beginTransactionRef.current()
     const onRelease = (native: Event) => {
       if (native.type === 'pointerup' && (native as PointerEvent).button !== 0) return
+      if (native.type === 'pointercancel' || native.type === 'blur') {
+        cancelBreathPointerTx()
+        return
+      }
       finishBreathPointerTx()
     }
     window.addEventListener('pointerup', onRelease)
@@ -224,7 +250,7 @@ function AutomationLane(props: Props) {
       window.removeEventListener('pointercancel', onRelease)
       window.removeEventListener('blur', onRelease)
     }
-  }, [finishBreathPointerTx, laneLockedByFreeze])
+  }, [cancelBreathPointerTx, finishBreathPointerTx, laneLockedByFreeze])
 
   const cancelTransactionRef = useRef(props.cancelTransaction)
   cancelTransactionRef.current = props.cancelTransaction
@@ -985,7 +1011,14 @@ function AutomationLane(props: Props) {
         const track = project.tracks.find(t => t.id === props.track?.id)
         if (!track) return
         const bounds = vocalClipAutomationBounds(track, props.clipId, lane)
-        const nextTicks = bounds ? Math.max(bounds.start, Math.min(bounds.end, rawNextTicks)) : rawNextTicks
+        let nextTicks = bounds ? Math.max(bounds.start, Math.min(bounds.end, rawNextTicks)) : rawNextTicks
+        const occupied = new Set(pointDrag.otherPoints.map(point => point.ticks))
+        if (occupied.has(nextTicks)) {
+          const upper = bounds ? bounds.end : Number.MAX_SAFE_INTEGER
+          const lower = bounds ? bounds.start : 0
+          if (nextTicks + 1 <= upper && !occupied.has(nextTicks + 1)) nextTicks += 1
+          else if (nextTicks - 1 >= lower && !occupied.has(nextTicks - 1)) nextTicks -= 1
+        }
         const hasAbsAnchor = lane === 'pitch_cents' && pointDrag.basePoint.absolute_pitch != null
         const movedPoint: EnvelopePoint = hasAbsAnchor
           ? {
@@ -1322,58 +1355,70 @@ function AutomationLane(props: Props) {
   )
 
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
-      if (
-        event.key === 'Escape'
-        && (
-          canvasPointerTxRef.current
-          || phonemeDragRef.current
-          || breathDragRef.current
-          || automationPointDragRef.current
-          || dragRef.current.drawing
-        )
-      ) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        cancelActiveCanvasDrag(true)
-        return
-      }
-      const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
-      if (!automationHoverRef.current || !selection || tab === 'breath' || hasActiveTextSelection()) return
-      if (matchesShortcut(event, 'arrangement.copy')) {
-        copyAutomationSelection()
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        return
-      }
-      if (matchesShortcut(event, 'arrangement.delete') || matchesShortcut(event, 'piano.delete')) {
-        deleteAutomationSelection()
-        event.preventDefault()
-        event.stopImmediatePropagation()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  })
-
-  useEffect(() => {
-    const onPaste = (event: ClipboardEvent) => {
-      const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
-      if (!automationHoverRef.current || tab === 'breath') return
-      const text = event.clipboardData?.getData('text/plain') || ''
-      const marked = text.includes(AUTOMATION_CLIPBOARD_KIND)
-      if (!marked && !automationClipboardRef.current) return
+  const keyDownHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
+  keyDownHandlerRef.current = (event: KeyboardEvent) => {
+    if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
+    if (
+      event.key === 'Escape'
+      && (
+        canvasPointerTxRef.current
+        || phonemeDragRef.current
+        || breathDragRef.current
+        || automationPointDragRef.current
+        || dragRef.current.drawing
+      )
+    ) {
       event.preventDefault()
       event.stopImmediatePropagation()
-      void pasteAutomationClipboard(parseAutomationClipboardText(text))
+      cancelActiveCanvasDrag(true)
+      return
     }
+    const target = event.target as HTMLElement | null
+    if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
+    if (event.key === 'Escape' && selection) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      setSelection(null)
+      return
+    }
+    if (!automationHoverRef.current || !selection || tab === 'breath' || hasActiveTextSelection()) return
+    if (matchesShortcut(event, 'arrangement.copy')) {
+      copyAutomationSelection()
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      return
+    }
+    if (matchesShortcut(event, 'arrangement.delete') || matchesShortcut(event, 'piano.delete')) {
+      deleteAutomationSelection()
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+  }
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => keyDownHandlerRef.current(event)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
+
+  const pasteHandlerRef = useRef<(event: ClipboardEvent) => void>(() => {})
+  pasteHandlerRef.current = (event: ClipboardEvent) => {
+    const target = event.target as HTMLElement | null
+    if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
+    if (!automationHoverRef.current || tab === 'breath') return
+    const text = event.clipboardData?.getData('text/plain') || ''
+    const marked = text.includes(AUTOMATION_CLIPBOARD_KIND)
+    if (!marked && !automationClipboardRef.current) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    void pasteAutomationClipboard(parseAutomationClipboardText(text))
+  }
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => pasteHandlerRef.current(event)
     window.addEventListener('paste', onPaste, true)
     return () => window.removeEventListener('paste', onPaste, true)
-  })
+  }, [])
 
   const wheelHandlerRef = useRef<(event: WheelEvent) => void>(() => {})
   wheelHandlerRef.current = (event: WheelEvent) => {
@@ -1384,7 +1429,8 @@ function AutomationLane(props: Props) {
       const rect = canvas.getBoundingClientRect()
       props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, KEY_WIDTH, event.deltaY > 0 ? 0.9 : 1.1, props.project.ppq))
     } else {
-      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'automation' })
+      const modeScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + (event.deltaY * modeScale + event.deltaX * modeScale) * 2) }, { sourceId: 'automation' })
     }
   }
 
@@ -1451,13 +1497,13 @@ function AutomationLane(props: Props) {
   return (
     <section className="automation-panel v2-automation-panel" onPointerEnter={() => { automationHoverRef.current = true }} onPointerLeave={() => { automationHoverRef.current = false }}>
       <div className="automation-canvas-wrap">
-        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onContextMenu={e => e.preventDefault()} />
+        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel} onContextMenu={e => e.preventDefault()} />
         {tab !== 'breath' && (
           <div
             className="v2-auto-left-gutter"
             onPointerDown={startGlobalPointerTx}
             onPointerUp={event => { if (event.button === 0) finishGlobalPointerTx() }}
-            onPointerCancel={finishGlobalPointerTx}
+            onPointerCancel={cancelGlobalPointerTx}
           >
             <DawKnob
               size={30}
@@ -1484,7 +1530,7 @@ function AutomationLane(props: Props) {
               className="breath-slider-wrap"
               onPointerDown={startBreathPointerTx}
               onPointerUp={event => { if (event.button === 0) finishBreathPointerTx() }}
-              onPointerCancel={finishBreathPointerTx}
+              onPointerCancel={cancelBreathPointerTx}
             >
               <DawSlider
                 ariaLabel={t('Breath intensity')}

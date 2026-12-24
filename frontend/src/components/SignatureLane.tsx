@@ -20,6 +20,7 @@ interface Props {
   onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
   beginTransaction(): void
   endTransaction(): void
+  cancelTransaction?(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
 }
 
@@ -64,6 +65,19 @@ export default function SignatureLane(props: Props) {
   const dragRef = useRef<DragState | null>(null)
   const endTransactionRef = useRef(props.endTransaction)
   endTransactionRef.current = props.endTransaction
+  const cancelTransactionRef = useRef(props.cancelTransaction)
+  cancelTransactionRef.current = props.cancelTransaction
+  useEffect(() => {
+    const onBlur = () => {
+      if (dragRef.current) {
+        dragRef.current = null
+        if (cancelTransactionRef.current) cancelTransactionRef.current()
+        else endTransactionRef.current()
+      }
+    }
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [])
   useEffect(() => () => {
     if (dragRef.current) {
       dragRef.current = null
@@ -172,7 +186,7 @@ export default function SignatureLane(props: Props) {
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
       ctx.fillStyle = '#9da3b0'; ctx.font = '600 9px Inter, system-ui, sans-serif'; ctx.fillText(t('Signature'), 5, 17)
-      ctx.fillStyle = '#6c7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(`${props.project.time_signature.numerator}/${props.project.time_signature.denominator}`, 5, 30)
+      ctx.fillStyle = '#6c7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(`${props.project.time_signature?.numerator ?? 4}/${props.project.time_signature?.denominator ?? 4}`, 5, 30)
       ctx.restore()
     }
     drawRef.current = draw
@@ -201,7 +215,7 @@ export default function SignatureLane(props: Props) {
   function markerHit(x: number, y: number) {
     if (y < CARD_TOP - 4 || y > CARD_TOP + CARD_HEIGHT + 5) return null
     let best: { bar: number; numerator: number; denominator: number; distance: number } | null = null
-    for (const point of normalizedSignatureMap(props.project)) {
+    for (const point of markers) {
       const mx = xForTick(ticksForBar(props.project, point.bar)) + 1
       if (x >= mx - 3 && x <= mx + CARD_WIDTH + 3) {
         const distance = Math.abs(x - (mx + CARD_WIDTH / 2))
@@ -312,7 +326,7 @@ export default function SignatureLane(props: Props) {
       if ((hoveringOtherPanel || hoveringArrangementBodyRef.current) && !focusedInsideLane) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
-      const fixedPasteChord = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v'
+      const fixedPasteChord = matchesShortcut(event, 'arrangement.paste') || ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v')
       if (fixedPasteChord && clipboardRef.current) {
         const bar = Math.max(1, barForTick(props.project, props.playheadTicks))
         const clip = clipboardRef.current
@@ -452,7 +466,8 @@ export default function SignatureLane(props: Props) {
   function onPointerCancel(event: React.PointerEvent) {
     if (dragRef.current) {
       dragRef.current = null
-      props.endTransaction()
+      if (props.cancelTransaction) props.cancelTransaction()
+      else props.endTransaction()
     }
     releasePointerCaptureSafe(event.pointerId)
   }
@@ -462,11 +477,14 @@ export default function SignatureLane(props: Props) {
     event.preventDefault()
     const canvas = canvasRef.current
     if (!canvas) return
+    const unitScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1
+    const deltaX = event.deltaX * unitScale
+    const deltaY = event.deltaY * unitScale
     if (event.ctrlKey || event.metaKey) {
       const rect = canvas.getBoundingClientRect()
-      props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
+      props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, deltaY > 0 ? .9 : 1.1, ppq))
     } else {
-      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'signature' })
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + deltaY * 2 + deltaX * 2) }, { sourceId: 'signature' })
     }
   }
 
@@ -493,6 +511,7 @@ export default function SignatureLane(props: Props) {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onPointerCancel}
         onDoubleClick={onDoubleClick}
       />
       {(() => {

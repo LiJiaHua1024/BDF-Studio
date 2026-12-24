@@ -132,19 +132,18 @@ export default function VideoMonitor(props: Props) {
     setBlocked(false)
   }, [clip?.id, src])
 
+  const syncPausedVideoRef = useRef<() => void>(() => {})
+
   useEffect(() => {
     const video = videoRef.current
     if (!video || !clip || !src) return
     let raf = 0
     let disposed = false
-    const sync = () => {
+    const syncOnce = () => {
       if (disposed) return
       const currentProject = projectRef.current
       const currentClip = currentProject.video_track?.clip
-      if (!currentClip) {
-        raf = requestAnimationFrame(sync)
-        return
-      }
+      if (!currentClip) return
       const timing = videoClipTiming(currentProject)
       if (timing) {
         const timelineSeconds = ticksToSeconds(currentProject, playheadTicksRef.current)
@@ -186,9 +185,22 @@ export default function VideoMonitor(props: Props) {
           }
         } else if (!video.paused) video.pause()
       }
-      raf = requestAnimationFrame(sync)
     }
-    raf = requestAnimationFrame(sync)
+    syncPausedVideoRef.current = syncOnce
+    syncOnce()
+    if (!props.playing) {
+      return () => {
+        disposed = true
+        playAttemptSeqRef.current += 1
+        playPendingRef.current = false
+      }
+    }
+    const tick = () => {
+      if (disposed) return
+      syncOnce()
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
     return () => {
       disposed = true
       playAttemptSeqRef.current += 1
@@ -196,6 +208,10 @@ export default function VideoMonitor(props: Props) {
       cancelAnimationFrame(raf)
     }
   }, [props.playing, clip?.id, src])
+
+  useEffect(() => {
+    if (!props.playing) syncPausedVideoRef.current()
+  }, [props.playing, props.playheadTicks, props.project])
 
   async function createSession() {
     if (busy) return
@@ -293,7 +309,7 @@ export default function VideoMonitor(props: Props) {
                 <ExternalLink size={12} aria-hidden="true" />
               </button>
             )}
-            {!props.hideCloseButton && <button aria-label={t('Close video monitor')} onClick={props.onClose}><X size={13} aria-hidden="true" /></button>}
+            {!props.hideCloseButton && <button type="button" aria-label={t('Close video monitor')} onClick={props.onClose}><X size={13} aria-hidden="true" /></button>}
           </div>
         </div>
         {src ? (
@@ -309,7 +325,7 @@ export default function VideoMonitor(props: Props) {
             </div>
           </div>
         ) : <div className="inline-error">{t('Video media is outside the served uploads store')}</div>}
-        {blocked && <button className="video-audio-unblock" onClick={() => {
+        {blocked && <button type="button" className="video-audio-unblock" onClick={() => {
           const video = videoRef.current
           if (!video) return
           const attemptSeq = ++playAttemptSeqRef.current

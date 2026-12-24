@@ -16,6 +16,28 @@ const LABEL_WIDTH = 64
 const CLIP_TOP = 11
 const CLIP_HEIGHT = 27
 
+const CHORD_QUALITY_LABELS: Record<string, string> = {
+  major: 'Major',
+  minor: 'Minor',
+  dominant7: 'Dominant 7 (7)',
+  major7: 'Major 7 (maj7)',
+  minor7: 'Minor 7 (m7)',
+  diminished: 'Diminished (dim)',
+  augmented: 'Augmented (aug)',
+  sus2: 'Sus2',
+  sus4: 'Sus4',
+  major6: 'Major 6 (6)',
+  minor6: 'Minor 6 (m6)',
+  half_diminished7: 'Half-diminished 7 (m7♭5)',
+  diminished7: 'Diminished 7 (dim7)',
+  dominant7sus4: '7sus4',
+  add9: 'Add9',
+  minor_add9: 'Minor add9 (madd9)',
+  dominant9: 'Dominant 9 (9)',
+  major9: 'Major 9 (maj9)',
+  minor9: 'Minor 9 (m9)',
+}
+
 interface Props {
   project: Project
   timeline: TimelineState
@@ -23,6 +45,7 @@ interface Props {
   onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
   beginTransaction(): void
   endTransaction(): void
+  cancelTransaction?(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
 }
 
@@ -53,6 +76,19 @@ export default function ChordLane(props: Props) {
   const dragRef = useRef<DragState | null>(null)
   const endTransactionRef = useRef(props.endTransaction)
   endTransactionRef.current = props.endTransaction
+  const cancelTransactionRef = useRef(props.cancelTransaction)
+  cancelTransactionRef.current = props.cancelTransaction
+  useEffect(() => {
+    const onBlur = () => {
+      if (dragRef.current) {
+        dragRef.current = null
+        if (cancelTransactionRef.current) cancelTransactionRef.current()
+        else endTransactionRef.current()
+      }
+    }
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [])
   useEffect(() => () => {
     if (dragRef.current) {
       dragRef.current = null
@@ -199,7 +235,7 @@ export default function ChordLane(props: Props) {
           ctx.lineWidth = 1
           ctx.beginPath(); ctx.roundRect(x + 1.5, boxTop + 0.5, Math.max(1, cycleW - 3), boxH - 1, r); ctx.stroke()
         }
-        const loopX = Math.min(baseX + totalW - 35, width - 45)
+        const loopX = Math.max(LABEL_WIDTH + 6, Math.min(baseX + totalW - 35, width - 45))
         if ((clip.loop_count || 0) === 0 && totalW > 52) {
           ctx.fillStyle = '#191a1f'; ctx.strokeStyle = 'rgba(236, 114, 198, 0.55)'
           ctx.beginPath(); ctx.roundRect(loopX, 2, 34, 11, 3); ctx.fill(); ctx.stroke()
@@ -261,7 +297,7 @@ export default function ChordLane(props: Props) {
     const cycleW = Math.max(8, (clip.duration_ticks / ppq) * pxPerBeat)
     const totalW = cycleW * ((clip.loop_count || 0) + 1)
     const laneWidth = canvasRef.current?.getBoundingClientRect().width || 0
-    const loopX = Math.min(baseX + totalW - 35, laneWidth - 45)
+    const loopX = Math.max(LABEL_WIDTH + 6, Math.min(baseX + totalW - 35, laneWidth - 45))
     if ((clip.loop_count || 0) === 0 && totalW > 52 && y <= 14 && x >= loopX && x <= loopX + 34) return { kind: 'loop-button', clip }
     if (Math.abs(x - (baseX + totalW)) <= 6) return { kind: (clip.loop_count || 0) ? 'loop-end' : 'clip-end', clip }
     const chord = findChordAt(clip, x)
@@ -396,6 +432,7 @@ export default function ChordLane(props: Props) {
       return
     }
     if (hit.kind === 'insert' && hit.chord) {
+      let insertedChordId = ''
       props.updateProject(project => {
         const clip = chordTrack(project).clips.find(item => item.id === hit.clip.id)
         if (!clip) return
@@ -425,10 +462,11 @@ export default function ChordLane(props: Props) {
             clip.duration_ticks = Math.max(clip.duration_ticks, start + duration)
           } else return
         }
-        const chord = { ...JSON.parse(JSON.stringify(anchor)), id: `chord_${crypto.randomUUID().slice(0, 12)}`, start_ticks: insertStart, duration_ticks: duration }
+        const chord = { ...JSON.parse(JSON.stringify(anchor)), id: `chord_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`, start_ticks: insertStart, duration_ticks: duration }
         clip.chords.push(chord)
-        setSelected({ clipId: clip.id, chordId: chord.id })
+        insertedChordId = chord.id
       }, false)
+      if (insertedChordId) setSelected({ clipId: hit.clip.id, chordId: insertedChordId })
       return
     }
     if ((hit.kind === 'chord-end' || hit.kind === 'clip-end' || hit.kind === 'loop-end')) {
@@ -546,7 +584,8 @@ export default function ChordLane(props: Props) {
   function onPointerCancel(event: React.PointerEvent) {
     if (dragRef.current) {
       dragRef.current = null
-      props.endTransaction()
+      if (props.cancelTransaction) props.cancelTransaction()
+      else props.endTransaction()
     }
     releasePointerCaptureSafe(event.pointerId)
   }
@@ -564,11 +603,14 @@ export default function ChordLane(props: Props) {
     event.preventDefault()
     const canvas = canvasRef.current
     if (!canvas) return
+    const unitScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1
+    const deltaX = event.deltaX * unitScale
+    const deltaY = event.deltaY * unitScale
     if (event.ctrlKey || event.metaKey) {
       const rect = canvas.getBoundingClientRect()
-      props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
+      props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, deltaY > 0 ? .9 : 1.1, ppq))
     } else {
-      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'chord' })
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + deltaY * 2 + deltaX * 2) }, { sourceId: 'chord' })
     }
   }
 
@@ -636,7 +678,7 @@ export default function ChordLane(props: Props) {
 
   return (
     <div className="chord-lane" ref={laneRef}>
-      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
+      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
       {(() => {
         const px = Math.floor(xForTick(props.playheadTicks))
         return <div ref={playheadOverlayRef} className="global-lane-playhead" style={{ transform: `translateX(${px}px)`, display: px >= LABEL_WIDTH ? undefined : 'none' }} aria-hidden="true" />
@@ -695,7 +737,7 @@ export default function ChordLane(props: Props) {
               compact
               ariaLabel={t('Chord quality')}
               value={selectedChord.quality}
-              options={Object.keys(CHORD_QUALITY_INTERVALS).map(quality => ({ value: quality, label: quality }))}
+              options={Object.keys(CHORD_QUALITY_INTERVALS).map(quality => ({ value: quality, label: t(CHORD_QUALITY_LABELS[quality] || quality.replace(/_/g, ' ')) }))}
               onChange={value => props.updateProject(project => {
                 const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
                 if (chord) chord.quality = value

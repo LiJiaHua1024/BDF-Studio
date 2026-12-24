@@ -13,8 +13,22 @@ const MAX_RECONNECT_DELAY_MS = 15000
 const listenersByEvent = new Map<string, Set<EventListenerFn>>()
 const boundEventTypes = new Set<string>()
 const reconnectListeners = new Set<() => void>()
+const connectionListeners = new Set<(connected: boolean) => void>()
+let lastConnectedState: boolean | null = null
 let hasConnectedOnce = false
 let needsResyncOnOpen = false
+
+function notifyConnectionListeners(connected: boolean) {
+  if (lastConnectedState === connected) return
+  lastConnectedState = connected
+  for (const fn of [...connectionListeners]) {
+    try {
+      fn(connected)
+    } catch {
+      // Isolate connection listener errors.
+    }
+  }
+}
 
 function notifyReconnectListeners() {
   for (const fn of [...reconnectListeners]) {
@@ -130,6 +144,7 @@ function ensureSharedSource() {
       if (source !== sharedSource) return
       reconnectDelayMs = 1000
       clearReconnectTimer()
+      notifyConnectionListeners(true)
       const shouldResync = needsResyncOnOpen
       hasConnectedOnce = true
       needsResyncOnOpen = false
@@ -144,6 +159,7 @@ function ensureSharedSource() {
     })
     source.addEventListener('error', () => {
       if (source !== sharedSource) return
+      notifyConnectionListeners(false)
       if (source.readyState === EventSource.CLOSED && refCount > 0) {
         closeSharedSource(true)
         scheduleReconnect()
@@ -193,6 +209,16 @@ export function subscribeServerReconnect(listener: () => void): () => void {
   reconnectListeners.add(listener)
   return () => {
     reconnectListeners.delete(listener)
+  }
+}
+
+export function subscribeServerConnection(listener: (connected: boolean) => void): () => void {
+  connectionListeners.add(listener)
+  if (lastConnectedState !== null) {
+    try { listener(lastConnectedState) } catch {}
+  }
+  return () => {
+    connectionListeners.delete(listener)
   }
 }
 

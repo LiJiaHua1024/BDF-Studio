@@ -105,8 +105,12 @@ function useDesktopWindowActions() {
       })
     }
     refresh()
-    const poll = window.setInterval(refresh, 1000)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refresh()
+    }
     window.addEventListener('resize', refresh)
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', onVisibility)
     const onState = (event: Event) => {
       const detail = (event as CustomEvent<{ maximized?: boolean }>).detail
       if (typeof detail?.maximized === 'boolean') setMaximized(detail.maximized)
@@ -114,8 +118,9 @@ function useDesktopWindowActions() {
     window.addEventListener(WINDOW_STATE_EVENT, onState)
     return () => {
       cancelled = true
-      window.clearInterval(poll)
       window.removeEventListener('resize', refresh)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener(WINDOW_STATE_EVENT, onState)
     }
   }, [])

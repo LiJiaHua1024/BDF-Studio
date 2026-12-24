@@ -26,7 +26,8 @@ interface Props {
   onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
   beginTransaction(): void
   endTransaction(): void
-  updateProject(mutator: (project: Project) => void, transient?: boolean): void
+  cancelTransaction?(): void
+  updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
 }
 
 interface LanePoint {
@@ -146,6 +147,19 @@ export default function TempoLane(props: Props) {
   const dragRef = useRef<DragState | null>(null)
   const endTransactionRef = useRef(props.endTransaction)
   endTransactionRef.current = props.endTransaction
+  const cancelTransactionRef = useRef(props.cancelTransaction)
+  cancelTransactionRef.current = props.cancelTransaction
+  useEffect(() => {
+    const onBlur = () => {
+      if (dragRef.current) {
+        dragRef.current = null
+        if (cancelTransactionRef.current) cancelTransactionRef.current()
+        else endTransactionRef.current()
+      }
+    }
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [])
   useEffect(() => () => {
     if (dragRef.current) {
       dragRef.current = null
@@ -230,7 +244,7 @@ export default function TempoLane(props: Props) {
       if (end.curve !== 'linear' || end.ticks <= start.ticks) continue
       const midTick = (start.ticks + end.ticks) / 2
       const x = xForTick(midTick)
-      const y = yForBpm(bpmAt(props.project, midTick - 0.001))
+      const y = yForBpm(curveBpmAt(start.bpm, end.bpm, 0.5, end.curve_mid_bpm))
       if (x > LABEL_WIDTH - 8) handles.push({ endTick: end.ticks, midTick, x, y })
     }
     return handles
@@ -317,6 +331,17 @@ export default function TempoLane(props: Props) {
       ctx.strokeStyle = '#3b82f6'
       ctx.lineWidth = 2
       ctx.beginPath()
+      const pointsByTick = new Map(points.map(point => [point.ticks, point]))
+      let segIndex = 0
+      const bpmAtFast = (tick: number): number => {
+        while (segIndex + 1 < points.length && points[segIndex + 1].ticks <= tick) segIndex += 1
+        while (segIndex > 0 && points[segIndex].ticks > tick) segIndex -= 1
+        const segStart = points[segIndex]
+        const segEnd = points[segIndex + 1]
+        if (!segEnd || segEnd.curve !== 'linear' || segEnd.ticks <= segStart.ticks) return segStart.bpm
+        const tNorm = Math.max(0, Math.min(1, (tick - segStart.ticks) / (segEnd.ticks - segStart.ticks)))
+        return curveBpmAt(segStart.bpm, segEnd.bpm, tNorm, segEnd.curve_mid_bpm)
+      }
       const boundaries = [start, ...points.map(point => point.ticks).filter(tick => tick > start && tick < end), end]
       for (let index = 0; index < boundaries.length - 1; index++) {
         const segmentStart = boundaries[index]
@@ -325,7 +350,7 @@ export default function TempoLane(props: Props) {
         for (let step = 0; step <= steps; step++) {
           const tick = segmentStart + (segmentEnd - segmentStart) * step / steps
           const x = xForTick(tick)
-          const y = yForBpm(bpmAt(props.project, Math.min(tick, segmentEnd - 0.001)))
+          const y = yForBpm(bpmAtFast(Math.min(tick, segmentEnd - 0.001)))
           if (index === 0 && step === 0) ctx.moveTo(x, y)
           else ctx.lineTo(x, y)
         }
@@ -334,7 +359,7 @@ export default function TempoLane(props: Props) {
       ctx.lineWidth = 1
 
       for (const handle of curveHandles()) {
-        const active = hoverHandleTick === handle.endTick || dragRef.current?.endTick === handle.endTick || normalizedTempoMap(props.project).find(point => point.ticks === handle.endTick)?.curve_mid_bpm != null
+        const active = hoverHandleTick === handle.endTick || dragRef.current?.endTick === handle.endTick || pointsByTick.get(handle.endTick)?.curve_mid_bpm != null
         if (!active) continue
         ctx.fillStyle = '#eff6ff'
         ctx.strokeStyle = '#3b82f6'
@@ -633,8 +658,9 @@ export default function TempoLane(props: Props) {
     }
 
     const deltaTicks = ((pos.x - drag.startX) / pxPerBeat) * ppq
-    const deltaBpm = -(pos.y - drag.startY) * 0.45
+    const deltaBpm = -((pos.y - drag.startY) / Math.max(1, HEIGHT - 18)) * Math.max(1, maximum - minimum)
     const nextBpm = clampBpm(drag.originalBpm + deltaBpm)
+    let nextSelectedTick: number | null = null
     props.updateProject(project => {
       if (drag.anchor) {
         project.bpm = nextBpm
@@ -656,10 +682,13 @@ export default function TempoLane(props: Props) {
         const ticks = maxTick < minTick ? currentTick : Math.max(minTick, Math.min(maxTick, snapped))
         upsertPoint(project, currentTick, ticks, nextBpm, drag.originalCurve, drag.originalCurveMid)
         drag.currentTick = ticks
-        setSelectedTicks([ticks])
-        selectionAnchorRef.current = ticks
+        nextSelectedTick = ticks
       }
     }, true)
+    if (nextSelectedTick !== null) {
+      setSelectedTicks([nextSelectedTick])
+      selectionAnchorRef.current = nextSelectedTick
+    }
   }
 
   function releasePointerCaptureSafe(pointerId: number) {
@@ -687,7 +716,8 @@ export default function TempoLane(props: Props) {
   function onPointerCancel(event: React.PointerEvent) {
     if (dragRef.current) {
       dragRef.current = null
-      props.endTransaction()
+      if (props.cancelTransaction) props.cancelTransaction()
+      else props.endTransaction()
     }
     releasePointerCaptureSafe(event.pointerId)
   }
@@ -782,7 +812,7 @@ export default function TempoLane(props: Props) {
     props.updateProject(project => {
       if (selectedPoint.ticks === 0) project.bpm = clampBpm(bpm)
       else upsertPoint(project, selectedPoint.ticks, nextTick, clampBpm(bpm), selectedPoint.curve, selectedPoint.curve_mid_bpm ?? null)
-    }, false)
+    }, false, undefined, `tempo-edit-${originalTick}`)
     if (originalTick !== 0) {
       setSelectedTicks(current => current.map(tick => tick === originalTick ? nextTick : tick))
       selectionAnchorRef.current = nextTick
@@ -819,43 +849,48 @@ export default function TempoLane(props: Props) {
     }, false)
   }
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
-      const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
-      const inTempoLane = tempoHoverRef.current || Boolean(target?.closest('.tempo-lane, .tempo-editor, .tempo-context-menu'))
-      if (!inTempoLane) return
-      const key = event.key.toLowerCase()
-      const fixedPasteChord = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && key === 'v'
-      if (matchesShortcut(event, 'arrangement.copy') && !hasActiveTextSelection() && positiveSelectedPoints.length) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        copySelectedPoints()
-      } else if (fixedPasteChord && clipboardRef.current.length) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        pasteCopiedPoints()
-      } else if (matchesShortcut(event, 'arrangement.delete') && positiveSelectedPoints.length) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        deleteSelectedPoints()
-      }
+  const tempoKeyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
+  tempoKeyHandlerRef.current = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
+    const target = event.target as HTMLElement | null
+    if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
+    const inTempoLane = tempoHoverRef.current || Boolean(target?.closest('.tempo-lane, .tempo-editor, .tempo-context-menu'))
+    if (!inTempoLane) return
+    const fixedPasteChord = matchesShortcut(event, 'arrangement.paste') || ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v')
+    if (matchesShortcut(event, 'arrangement.copy') && !hasActiveTextSelection() && positiveSelectedPoints.length) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      copySelectedPoints()
+    } else if (fixedPasteChord && clipboardRef.current.length) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      pasteCopiedPoints()
+    } else if (matchesShortcut(event, 'arrangement.delete') && positiveSelectedPoints.length) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      deleteSelectedPoints()
     }
+  }
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => tempoKeyHandlerRef.current(event)
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  })
+  }, [])
 
   const wheelHandlerRef = useRef<(event: WheelEvent) => void>(() => {})
   wheelHandlerRef.current = (event: WheelEvent) => {
     event.preventDefault()
     const canvas = canvasRef.current
     if (!canvas) return
+    const unitScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1
+    const deltaX = event.deltaX * unitScale
+    const deltaY = event.deltaY * unitScale
     if (event.ctrlKey || event.metaKey) {
       const rect = canvas.getBoundingClientRect()
-      props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, props.project.ppq))
+      props.onTimelineChange(zoomTimelineAt({ ...props.timeline, scrollTicks: getLiveScrollTicks() }, event.clientX - rect.left, LABEL_WIDTH, deltaY > 0 ? .9 : 1.1, props.project.ppq))
     } else {
-      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + event.deltaY * 2 + event.deltaX * 2) }, { sourceId: 'tempo' })
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, getLiveScrollTicks() + deltaY * 2 + deltaX * 2) }, { sourceId: 'tempo' })
     }
   }
 
@@ -891,7 +926,7 @@ export default function TempoLane(props: Props) {
       onPointerLeave={() => { tempoHoverRef.current = false }}
       onContextMenu={event => event.preventDefault()}
     >
-      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onDoubleClick={onDoubleClick} />
+      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel} onDoubleClick={onDoubleClick} />
       {(() => {
         const px = Math.floor(xForTick(props.playheadTicks))
         return <div ref={playheadOverlayRef} className="global-lane-playhead" style={{ transform: `translateX(${px}px)`, display: px >= LABEL_WIDTH ? undefined : 'none' }} aria-hidden="true" />
@@ -936,7 +971,7 @@ export default function TempoLane(props: Props) {
                   props.updateProject(project => {
                     if (menuPoint.ticks === 0) project.bpm = value
                     else upsertPoint(project, menuPoint.ticks, menuPoint.ticks, value, menuPoint.curve, menuPoint.curve_mid_bpm ?? null)
-                  }, false)
+                  }, false, undefined, `tempo-menu-bpm-${menuPoint.ticks}`)
                 }
               }}
               onBlur={() => {
@@ -951,7 +986,7 @@ export default function TempoLane(props: Props) {
                 props.updateProject(project => {
                   if (menuPoint.ticks === 0) project.bpm = value
                   else upsertPoint(project, menuPoint.ticks, menuPoint.ticks, value, menuPoint.curve, menuPoint.curve_mid_bpm ?? null)
-                }, false)
+                }, false, undefined, `tempo-menu-bpm-${menuPoint.ticks}`)
                 setMenuBpmDraft(String(value))
               }}
               onKeyDown={event => {

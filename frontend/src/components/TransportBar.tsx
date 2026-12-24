@@ -337,6 +337,7 @@ export default function TransportBar(props: Props) {
   const [folderFilter, setFolderFilter] = useState('')
   const [recording, setRecording] = useState(false)
   const [recordBusy, setRecordBusy] = useState(false)
+  const [recordBusyPhase, setRecordBusyPhase] = useState<'idle' | 'acquiring' | 'saving'>('idle')
   const [recordError, setRecordError] = useState('')
   const [recordElapsed, setRecordElapsed] = useState(0)
   const [recordPrefsOpen, setRecordPrefsOpen] = useState(false)
@@ -570,6 +571,7 @@ export default function TransportBar(props: Props) {
     const captureProjectId = propsRef.current.project.id
     const sessionSeq = ++recordingSessionSeqRef.current
     recordingDiscardedRef.current = false
+    setRecordBusyPhase('acquiring')
     setRecordBusy(true)
     try {
       const requestedChannel = Math.max(0, Math.min(64, Math.round(props.recordingInputChannel || 0)))
@@ -731,6 +733,7 @@ export default function TransportBar(props: Props) {
     clearPunchStopTimer()
     punchSessionRef.current = null
     setRecording(false)
+    setRecordBusyPhase('saving')
     setRecordBusy(true)
     recorder.stop()
   }
@@ -1106,7 +1109,9 @@ export default function TransportBar(props: Props) {
   }
 
   const selectableProjects = props.projects.filter(item => !item.corrupt && item.openable !== false)
-  const projectSelectOptions = selectableProjects.length ? selectableProjects : [{ id: props.project.id, title: props.project.title }]
+  const projectSelectOptions = selectableProjects.some(item => item.id === props.project.id)
+    ? selectableProjects
+    : [{ id: props.project.id, title: props.project.title }, ...selectableProjects]
   const visibleProjects = props.projects.filter(item => {
     const query = search.trim().toLowerCase()
     const matchesFolder = !folderFilter || (item.folders || []).includes(folderFilter)
@@ -1223,6 +1228,17 @@ export default function TransportBar(props: Props) {
     }
     try { event.currentTarget.releasePointerCapture(event.pointerId) } catch {}
   }
+
+  useEffect(() => {
+    const onWindowBlur = () => {
+      const drag = tempoDragRef.current
+      if (!drag) return
+      tempoDragRef.current = null
+      if (drag.moved) propsRef.current.onBpmChange(drag.startBpm)
+    }
+    window.addEventListener('blur', onWindowBlur)
+    return () => window.removeEventListener('blur', onWindowBlur)
+  }, [])
 
   const dragRegionAttr = framelessDesktopChrome ? '' : undefined
 
@@ -1463,6 +1479,7 @@ export default function TransportBar(props: Props) {
               onPointerMove={onTempoPointerMove}
               onPointerUp={onTempoPointerUp}
               onPointerCancel={onTempoPointerCancel}
+              onLostPointerCapture={onTempoPointerCancel}
               onClick={event => {
                 if (suppressTempoClickRef.current) {
                   event.preventDefault()
@@ -1571,7 +1588,7 @@ export default function TransportBar(props: Props) {
           >
             <Circle size={10} fill="currentColor" strokeWidth={2} className="record-dot" aria-hidden="true" />
             {(anyRecording || recordBusy || preCounting) && (
-              <span>{recordBusy ? t('Saving…') : props.midiRecording ? 'MIDI' : preCounting ? t('Count {beat}', { beat: countInBeat || '…' }) : `${recordElapsed.toFixed(1)}s`}</span>
+              <span>{recordBusy ? (recordBusyPhase === 'acquiring' ? t('Mic…') : t('Saving…')) : props.midiRecording ? 'MIDI' : preCounting ? t('Count {beat}', { beat: countInBeat || '…' }) : `${recordElapsed.toFixed(1)}s`}</span>
             )}
           </button>
           <button type="button" className={props.metronomeEnabled ? 'icon-button transport-icon metro-toggle active' : 'icon-button transport-icon metro-toggle'} data-short="Met" title={t('Metronome clicks during playback')} aria-label={t('Metronome')} onClick={props.onMetronomeToggle}>
@@ -1627,6 +1644,9 @@ export default function TransportBar(props: Props) {
                     onChange={next => props.onMidiClockInputChange?.(next)}
                     options={[
                       { value: '', label: t('Any input') },
+                      ...(props.midiClockInputId && !(props.midiInputDevices || []).some(input => input.id === props.midiClockInputId)
+                        ? [{ value: props.midiClockInputId, label: t('Unavailable MIDI input') }]
+                        : []),
                       ...(props.midiInputDevices || []).map(input => ({ value: input.id, label: input.name })),
                     ]}
                   />

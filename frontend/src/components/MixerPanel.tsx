@@ -10,7 +10,10 @@ import { tr, useI18n } from '../i18n'
 import { DawCheckbox, DawDisclosure, DawKnob, DawSelect, DawSlider, DraftNumberInput } from './daw'
 import { isImeComposing } from '../shortcuts'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { MASTER_OUTPUT_TARGET, activeSends, routingOutputTarget, routingPatchCreatesCycle } from '../routing'
+
+const FX_CLIPBOARD_STORAGE_KEY = 'bdf_studio_fx_chain_clipboard'
 
 interface Props {
   project: Project
@@ -33,6 +36,7 @@ interface Props {
   onSoloTrack(trackId: string, additive: boolean): void
   getTrackLevel?(trackId: string): number
   getMasterLevel?(): number
+  getMasterStereoLevels?(): [number, number]
   getLoudness?(): LoudnessReading
   onResetLoudness?(): void
   getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }
@@ -138,6 +142,28 @@ const reverbPresets = ['room', 'hall', 'church', 'cinematic'] as const
 
 let effectChainClipboard: EffectInstance[] = []
 
+function readEffectChainClipboard(): EffectInstance[] {
+  const raw = safeStorageGet(FX_CLIPBOARD_STORAGE_KEY)
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) {
+        effectChainClipboard = parsed as EffectInstance[]
+        return effectChainClipboard
+      }
+    } catch {
+      // Fall back to in-memory clipboard when stored payload is invalid.
+    }
+  }
+  return effectChainClipboard
+}
+
+function writeEffectChainClipboard(effects: EffectInstance[]) {
+  const cloned = JSON.parse(JSON.stringify(effects)) as EffectInstance[]
+  effectChainClipboard = cloned
+  safeStorageSet(FX_CLIPBOARD_STORAGE_KEY, JSON.stringify(cloned))
+}
+
 function numberValue(value: string, min: number, max: number, fallback: number): number {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : fallback
@@ -200,13 +226,14 @@ function biquadDbAt(coefficients: number[], frequencyHz: number, sampleRate: num
 function EqGraph(props: {
   effect: EffectInstance
   focusedBand: EqBandKey
+  active?: boolean
   onFocus(band: EqBandKey): void
   onPatchValues(band: EqBandKey, values: Partial<{ frequency_hz: number; gain_db: number; q: number }>): void
   getSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number }
 }) {
   const { t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const dragBand = useRef<{ band: EqBandKey; dx: number; dy: number } | null>(null)
+  const dragBand = useRef<{ band: EqBandKey; dx: number; dy: number; startX: number; startY: number; moved: boolean } | null>(null)
   const propsRef = useRef(props)
   propsRef.current = props
   const defaults: Record<EqBandKey, { frequency_hz: number; gain_db: number; q: number }> = {
@@ -302,11 +329,13 @@ function EqGraph(props: {
           }
         }
       }
-      raf = requestAnimationFrame(draw)
+      if (propsRef.current.active && typeof document !== 'undefined' && !document.hidden) {
+        raf = requestAnimationFrame(draw)
+      }
     }
-    raf = requestAnimationFrame(draw)
+    draw()
     return () => cancelAnimationFrame(raf)
-  }, [])
+  }, [props.active, props.effect.eq3, props.focusedBand])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -351,12 +380,15 @@ function EqGraph(props: {
         const eq = props.effect.eq3!
         const handleX = xForFreq(eq[band].frequency_hz, rect.width)
         const handleY = yForGain(eq[band].gain_db, rect.height)
-        dragBand.current = { band, dx: (event.clientX - rect.left) - handleX, dy: (event.clientY - rect.top) - handleY }
+        dragBand.current = { band, dx: (event.clientX - rect.left) - handleX, dy: (event.clientY - rect.top) - handleY, startX: event.clientX, startY: event.clientY, moved: false }
         event.currentTarget.setPointerCapture(event.pointerId)
-        patchFromPointer(event)
       }}
       onPointerMove={event => {
-        if (event.buttons & 1) patchFromPointer(event)
+        const drag = dragBand.current
+        if (!drag || !(event.buttons & 1)) return
+        if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) <= 1.5) return
+        drag.moved = true
+        patchFromPointer(event)
       }}
       onPointerUp={event => {
         if (event.button !== 0) return
@@ -379,6 +411,7 @@ function EqGraph(props: {
           // Ignore already-released pointer captures on cancel.
         }
       }}
+      onLostPointerCapture={() => { dragBand.current = null }}
       onDoubleClick={event => {
         const rect = event.currentTarget.getBoundingClientRect()
         const band = hitBand(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height)
@@ -393,6 +426,7 @@ function EqGraph(props: {
 
 function LimiterMonitor(props: {
   effect: EffectInstance
+  active?: boolean
   getMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }
 }) {
   const { locale, t } = useI18n()
@@ -455,17 +489,20 @@ function LimiterMonitor(props: {
       ctx.fillStyle = reading.active ? '#bfe0ff' : '#65708a'
       const reduction = reading.gainReductionDb
       ctx.fillText(reading.active ? tr('out {out}dB · GR {gr}dB', { out: reading.outputDb.toFixed(1), gr: reduction.toFixed(1) }) : tr('inactive'), 4, height - 5)
-      raf = requestAnimationFrame(draw)
+      if (propsRef.current.active && typeof document !== 'undefined' && !document.hidden) {
+        raf = requestAnimationFrame(draw)
+      }
     }
-    raf = requestAnimationFrame(draw)
+    draw()
     return () => cancelAnimationFrame(raf)
-  }, [locale])
+  }, [locale, props.active, props.effect.master_limiter?.ceiling_db])
 
   return <canvas ref={canvasRef} className="limiter-monitor" aria-label={t('limiter output and gain reduction monitor')} />
 }
 
 function CompressorMonitor(props: {
   effect: EffectInstance
+  active?: boolean
   getMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }
   onThreshold(value: number): void
 }) {
@@ -487,11 +524,13 @@ function CompressorMonitor(props: {
       if (reductionFill.current) reductionFill.current.style.transform = `scaleY(${reductionRatio})`
       if (inputText.current) inputText.current.textContent = reading.inputDb <= -59.95 ? '-∞' : `${reading.inputDb.toFixed(1)}dB`
       if (reductionText.current) reductionText.current.textContent = `-${reading.gainReductionDb.toFixed(1)}dB`
-      raf = requestAnimationFrame(tick)
+      if (props.active && typeof document !== 'undefined' && !document.hidden) {
+        raf = requestAnimationFrame(tick)
+      }
     }
-    raf = requestAnimationFrame(tick)
+    tick()
     return () => cancelAnimationFrame(raf)
-  }, [props.effect.id])
+  }, [props.active, props.effect.id])
 
   const threshold = props.effect.type === 'vocal_deesser'
     ? props.effect.vocal_deesser?.threshold_db ?? -30
@@ -538,6 +577,7 @@ function CompressorMonitor(props: {
             // Ignore already-released pointer captures on cancel.
           }
         }}
+        onLostPointerCapture={() => {}}
       >
         <div ref={inputFill} className="comp-meter-fill input" />
         <div className="comp-threshold-line" style={{ bottom: `${thresholdRatio * 100}%` }}>
@@ -558,6 +598,7 @@ function CompressorMonitor(props: {
 function FxLibraryModal(props: {
   library: FxLibraryState | null
   error: string
+  canInsertExternalPlugin?: boolean
   onClose(): void
   onInsertEffect(kind: BuiltInEffectType): void
   onInsertExternalPlugin(plugin: PluginDescriptor): Promise<void>
@@ -693,9 +734,9 @@ function FxLibraryModal(props: {
               <article className="fx-library-card chain" key={chain.id} data-chain-id={chain.id}>
                 {renamingId === chain.id ? (
                   <div className="fx-chain-rename">
-                    <input aria-label={t('Rename FX chain')} value={renameValue} onChange={event => setRenameValue(event.target.value)} onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter') { props.onRenameChain(chain, renameValue); setRenamingId(null) } if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRenamingId(null) } }} autoFocus />
-                    <button onClick={() => { props.onRenameChain(chain, renameValue); setRenamingId(null) }}>{t('Save')}</button>
-                    <button onClick={() => setRenamingId(null)}>{t('Cancel')}</button>
+                    <input aria-label={t('Rename FX chain')} value={renameValue} onChange={event => setRenameValue(event.target.value)} onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter') { const trimmed = renameValue.trim(); if (trimmed) props.onRenameChain(chain, trimmed); setRenamingId(null) } if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRenamingId(null) } }} autoFocus />
+                    <button type="button" disabled={!renameValue.trim()} onClick={() => { const trimmed = renameValue.trim(); if (trimmed) props.onRenameChain(chain, trimmed); setRenamingId(null) }}>{t('Save')}</button>
+                    <button type="button" onClick={() => setRenamingId(null)}>{t('Cancel')}</button>
                   </div>
                 ) : (
                   <button className="fx-card-main" onClick={() => props.onApplyChain(chain)}>
@@ -763,7 +804,16 @@ function FxLibraryModal(props: {
                       </span>
                     </div>
                     {plugin.kind === 'effect' ? (
-                      <button type="button" className="plugin-insert" aria-label={t('Insert {name}', { name: plugin.name })} disabled={Boolean(pluginInsertingId)} onClick={() => insertPlugin(plugin)}>{pluginInsertingId === plugin.id ? t('Inserting…') : t('Insert')}</button>
+                      <button
+                        type="button"
+                        className="plugin-insert"
+                        aria-label={t('Insert {name}', { name: plugin.name })}
+                        disabled={Boolean(pluginInsertingId) || props.canInsertExternalPlugin === false}
+                        title={props.canInsertExternalPlugin === false ? t('Native plugin insertion is available in the main mixer window.') : undefined}
+                        onClick={() => insertPlugin(plugin)}
+                      >
+                        {pluginInsertingId === plugin.id ? t('Inserting…') : t('Insert')}
+                      </button>
                     ) : (
                       <span className="plugin-unavailable" title={t('Instrument plugins require MIDI routing and cannot be inserted yet.')}>{t('Instrument')}</span>
                     )}
@@ -894,7 +944,7 @@ function ExternalPluginEffectControls(props: {
   )
 }
 
-function EffectsEditor(props: { project: Project; title: string; ownerKind: 'track' | 'bus' | 'master'; ownerId?: string; locked?: boolean; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; onFlushSave?: () => Promise<boolean>; onProjectAdopted?(project: Project, undoBase?: Project): void; roomSection?: ReactNode; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
+function EffectsEditor(props: { project: Project; title: string; ownerKind: 'track' | 'bus' | 'master'; ownerId?: string; locked?: boolean; activeMeters?: boolean; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; onFlushSave?: () => Promise<boolean>; onProjectAdopted?(project: Project, undoBase?: Project): void; roomSection?: ReactNode; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
   const { locale, t } = useI18n()
   const [focusedEqBands, setFocusedEqBands] = useState<Record<string, EqBandKey>>({})
   const [selectedFxIds, setSelectedFxIds] = useState<string[]>([])
@@ -979,7 +1029,13 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
       owner_id: props.ownerId || '',
     })
     if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
-    const fresh = await api.getProject(targetProjectId)
+    let fresh: Project
+    try {
+      fresh = await api.getProject(targetProjectId)
+    } catch (error) {
+      await api.saveProject(undoBase).catch(() => {})
+      throw error
+    }
     if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
     props.onProjectAdopted(fresh, undoBase)
     blurLibraryFocus()
@@ -1093,11 +1149,12 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
     id: `fx_${crypto.randomUUID().slice(0, 12)}`,
   }))
   const copySelection = () => {
-    effectChainClipboard = JSON.parse(JSON.stringify(orderedSelectedEffects()))
+    writeEffectChainClipboard(orderedSelectedEffects())
   }
   const pasteClipboard = () => {
-    if (props.locked || !effectChainClipboard.length) return
-    const clones = cloneWithFreshIds(effectChainClipboard)
+    const clipboard = readEffectChainClipboard()
+    if (props.locked || !clipboard.length) return
+    const clones = cloneWithFreshIds(clipboard)
     const selected = new Set(selectedFxIds)
     const lastSelectedIndex = Math.max(...props.effects.map((effect, index) => selected.has(effect.id) ? index : -1), -1)
     const next = [...props.effects]
@@ -1175,6 +1232,11 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
       {props.locked && (
         <div className="fx-locked-notice" role="status">
           {t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: props.title })}
+        </div>
+      )}
+      {!props.getCompressorMeter && !props.getLimiterMeter && !props.getEqSpectrum && (
+        <div className="fx-subwindow-meter-notice" role="status">
+          {t('Realtime FX meters and EQ spectrum are active in the main studio window.')}
         </div>
       )}
       <div className={props.locked ? 'fx-editor-body is-locked' : 'fx-editor-body'} aria-disabled={props.locked || undefined}>
@@ -1406,6 +1468,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
                     onFocus={nextBand => setFocusedEqBands(current => ({ ...current, [effect.id]: nextBand }))}
                     onPatchValues={(targetBand, values) => patchBandValues(effect, targetBand, values)}
                     getSpectrum={props.getEqSpectrum}
+                    active={props.activeMeters}
                   />
                   <div className="fx-band eq-focused-controls">
                     <span className="fx-band-name">{band === 'low' ? t('Low shelf') : band === 'mid' ? t('Mid bell') : t('High shelf')}</span>
@@ -1457,6 +1520,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
                 <CompressorMonitor
                   effect={effect}
                   getMeter={props.getCompressorMeter}
+                  active={props.activeMeters}
                   onThreshold={value => patchCompressor(effect, 'threshold_db', value)}
                 />
                 {([
@@ -1512,6 +1576,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
                 <CompressorMonitor
                   effect={effect}
                   getMeter={props.getCompressorMeter}
+                  active={props.activeMeters}
                   onThreshold={value => patchDeEsser(effect, 'threshold_db', value)}
                 />
                 <label className="fx-gain-row">
@@ -1525,7 +1590,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
             {!collapsedFx[effect.id] && effect.type === 'master_limiter' && effect.master_limiter && (
               <div className="fx-band limiter-band">
                 <span className="fx-band-name">{t('Peak ceiling')}</span>
-                <LimiterMonitor effect={effect} getMeter={props.getLimiterMeter} />
+                <LimiterMonitor effect={effect} getMeter={props.getLimiterMeter} active={props.activeMeters} />
                 {([
                   ['Gain', 'gain_db', 0, 24, 0.1, 'dB'],
                   ['Ceiling', 'ceiling_db', -12, 0, 0.1, 'dB'],
@@ -1582,6 +1647,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
           error={libraryError}
           onClose={() => { blurLibraryFocus(); setLibraryOpen(false) }}
           onInsertEffect={insertLibraryEffect}
+          canInsertExternalPlugin={Boolean(props.onProjectAdopted)}
           onInsertExternalPlugin={insertExternalPlugin}
           onApplyChain={applyLibraryChain}
           onToggleLike={toggleLibraryLike}
@@ -1614,17 +1680,30 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
       {chipMenu && (() => {
         const target = props.effects.find(effect => effect.id === chipMenu.effectId)
         const hasSelection = orderedSelectedEffects().length > 0
+        const hasClipboard = readEffectChainClipboard().length > 0
         const nextBypassed = target ? !target.bypassed : true
         const nextActive = target ? !target.active : true
+        const onMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+          if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+          const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'))
+          if (!items.length) return
+          event.preventDefault()
+          const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement)
+          if (event.key === 'Home') { items[0].focus(); return }
+          if (event.key === 'End') { items[items.length - 1].focus(); return }
+          const step = event.key === 'ArrowDown' ? 1 : -1
+          const nextIndex = currentIndex < 0 ? (step > 0 ? 0 : items.length - 1) : (currentIndex + step + items.length) % items.length
+          items[nextIndex].focus()
+        }
         return (
-          <div ref={chipMenuRef} className="fx-chip-menu" style={{ left: Math.max(8, Math.min(chipMenu.x, Math.max(8, window.innerWidth - 176))), top: Math.max(8, Math.min(chipMenu.y, Math.max(8, window.innerHeight - 230))) }} role="menu" onClick={event => event.stopPropagation()}>
-            <button disabled={!hasSelection} onClick={() => { copySelection(); setChipMenu(null) }}>{t('Copy')}</button>
-            <button disabled={!effectChainClipboard.length} onClick={() => { pasteClipboard(); setChipMenu(null) }}>{t('Paste')}</button>
-            <button disabled={!hasSelection} onClick={() => { deleteSelection(); setChipMenu(null) }}>{t('Delete')}</button>
-            <button onClick={() => { setSelectedFxIds(props.effects.map(effect => effect.id)); setSelectionAnchorId(props.effects[0]?.id || null); setChipMenu(null) }}>{t('Select All')}</button>
-            <button disabled={!hasSelection} onClick={() => { mutateSelection(effect => ({ ...effect, bypassed: nextBypassed })); setChipMenu(null) }}>{nextBypassed ? t('Bypass') : t('Clear Bypass')}</button>
-            <button disabled={!hasSelection} onClick={() => { mutateSelection(effect => ({ ...effect, active: nextActive })); setChipMenu(null) }}>{nextActive ? t('Activate') : t('Deactivate')}</button>
-            <button disabled={!hasSelection} onClick={() => {
+          <div ref={chipMenuRef} className="fx-chip-menu" style={{ left: Math.max(8, Math.min(chipMenu.x, Math.max(8, window.innerWidth - 176))), top: Math.max(8, Math.min(chipMenu.y, Math.max(8, window.innerHeight - 230))) }} role="menu" onKeyDown={onMenuKeyDown} onClick={event => event.stopPropagation()}>
+            <button type="button" role="menuitem" disabled={!hasSelection} onClick={() => { copySelection(); setChipMenu(null) }}>{t('Copy')}</button>
+            <button type="button" role="menuitem" disabled={!hasClipboard} onClick={() => { pasteClipboard(); setChipMenu(null) }}>{t('Paste')}</button>
+            <button type="button" role="menuitem" disabled={!hasSelection} onClick={() => { deleteSelection(); setChipMenu(null) }}>{t('Delete')}</button>
+            <button type="button" role="menuitem" onClick={() => { setSelectedFxIds(props.effects.map(effect => effect.id)); setSelectionAnchorId(props.effects[0]?.id || null); setChipMenu(null) }}>{t('Select All')}</button>
+            <button type="button" role="menuitem" disabled={!hasSelection} onClick={() => { mutateSelection(effect => ({ ...effect, bypassed: nextBypassed })); setChipMenu(null) }}>{nextBypassed ? t('Bypass') : t('Clear Bypass')}</button>
+            <button type="button" role="menuitem" disabled={!hasSelection} onClick={() => { mutateSelection(effect => ({ ...effect, active: nextActive })); setChipMenu(null) }}>{nextActive ? t('Activate') : t('Deactivate')}</button>
+            <button type="button" role="menuitem" disabled={!hasSelection} onClick={() => {
               const selected = orderedSelectedEffects().map(effect => JSON.parse(JSON.stringify(effect)) as EffectInstance)
               setSaveChainDraft({ name: '', effects: selected, error: '', saving: false })
               setChipMenu(null)
@@ -2003,6 +2082,7 @@ function RoomEffectPanel(props: {
                   }
                 } catch {}
               }}
+              onLostPointerCapture={() => setDraggingId(null)}
               onKeyDown={event => {
                 if (locked) return
                 const step = event.shiftKey ? 0.1 : 0.03
@@ -2045,6 +2125,19 @@ export default function MixerPanel(props: Props) {
     setRoutingTarget(null)
     setConfirmDeleteBusId(null)
   }, [props.project.id])
+  useEffect(() => {
+    if (fxTarget?.kind === 'track' && !props.project.tracks.some(track => track.id === fxTarget.trackId)) {
+      setFxTarget(null)
+    } else if (fxTarget?.kind === 'bus' && !(props.project.buses || []).some(bus => bus.id === fxTarget.busId)) {
+      setFxTarget(null)
+    }
+    if (routingTarget?.kind === 'track' && !props.project.tracks.some(track => track.id === routingTarget.id)) {
+      setRoutingTarget(null)
+    } else if (routingTarget?.kind === 'bus' && !(props.project.buses || []).some(bus => bus.id === routingTarget.id)) {
+      setRoutingTarget(null)
+    }
+  }, [props.project.tracks, props.project.buses, fxTarget, routingTarget])
+  const meterActive = Boolean(props.playing || props.project.tracks.some(track => Boolean(props.inputMonitorActive?.(track.id))))
   const [roomOpen, setRoomOpen] = useState(false)
   const [loudnessOpen, setLoudnessOpen] = useState(false)
   const mixerHeadRef = useRef<HTMLDivElement | null>(null)
@@ -2094,8 +2187,11 @@ export default function MixerPanel(props: Props) {
       inner.style.transform = `translateY(${-arrangement.scrollTop}px)`
     }
     const forwardWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) return
+      if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
       event.preventDefault()
-      arrangement.scrollTop += event.deltaY
+      const unitScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1
+      arrangement.scrollTop += event.deltaY * unitScale
     }
     syncMixerTransform()
     arrangement.addEventListener('scroll', syncMixerTransform, { passive: true })
@@ -2208,7 +2304,7 @@ export default function MixerPanel(props: Props) {
           <div className="mixer-master-strip">
             <div className="mixer-strip-title">{t('Master')}</div>
             <div className="mixer-meter-fader" title={t('Master volume ({db}) — double-click resets to 0 dB', { db: volumeDb(projectMasterVolume(props.project)) })}>
-              <LevelMeter getLevel={props.getMasterLevel} />
+              <LevelMeter getLevel={props.getMasterLevel} getStereoLevels={props.getMasterStereoLevels} active={meterActive} />
               <DawSlider
                 className="mixer-vol-bar"
                 inputClassName="mixer-fader"
@@ -2264,7 +2360,7 @@ export default function MixerPanel(props: Props) {
                   onChange={value => props.onPatchTrack(track.id, { pan: value })}
                 />
                 <div className="mixer-meter-fader" title={t('{name} · {db} — double-click resets to 0 dB', { name: track.name, db: volumeDb(track.volume) })}>
-                  {props.getTrackLevel && <LevelMeter getLevel={() => props.getTrackLevel!(track.id)} />}
+                  {props.getTrackLevel && <LevelMeter getLevel={() => props.getTrackLevel!(track.id)} active={meterActive} />}
                   <DawSlider
                     className="mixer-vol-bar"
                     inputClassName="mixer-fader"
@@ -2344,8 +2440,8 @@ export default function MixerPanel(props: Props) {
                         type="button"
                         data-testid="mixer-midi-connect-button"
                         className="mixer-midi-connect-button"
-                        disabled={props.midiAccessState === 'connecting'}
-                        title={t('Connect MIDI devices')}
+                        disabled={!props.onConnectMidi || props.midiAccessState === 'connecting'}
+                        title={!props.onConnectMidi ? t('Connect MIDI devices in the main studio window') : t('Connect MIDI devices')}
                         onClick={() => props.onConnectMidi?.()}
                       >
                         {props.midiAccessState === 'connecting'
@@ -2427,7 +2523,7 @@ export default function MixerPanel(props: Props) {
                   onChange={value => props.onPatchBus?.(bus.id, { pan: value })}
                 />
                 <div className="mixer-meter-fader" title={t('{name} · {db} — double-click resets to 0 dB', { name: bus.name, db: volumeDb(bus.volume) })}>
-                  {props.getTrackLevel && <LevelMeter getLevel={() => props.getTrackLevel!(bus.id)} />}
+                  {props.getTrackLevel && <LevelMeter getLevel={() => props.getTrackLevel!(bus.id)} active={meterActive} />}
                   <DawSlider
                     className="mixer-vol-bar"
                     inputClassName="mixer-fader"
@@ -2464,8 +2560,19 @@ export default function MixerPanel(props: Props) {
                         props.onDeleteBus!(bus.id)
                         setConfirmDeleteBusId(null)
                         if (routingTarget?.kind === 'bus' && routingTarget.id === bus.id) setRoutingTarget(null)
+                        if (fxTarget?.kind === 'bus' && fxTarget.busId === bus.id) setFxTarget(null)
                       } else {
                         setConfirmDeleteBusId(bus.id)
+                      }
+                    }}
+                    onBlur={() => {
+                      if (confirmDeleteBusId === bus.id) setConfirmDeleteBusId(null)
+                    }}
+                    onKeyDown={event => {
+                      if (event.key === 'Escape' && confirmDeleteBusId === bus.id) {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        setConfirmDeleteBusId(null)
                       }
                     }}
                   >{confirmDeleteBusId === bus.id ? t('Sure?') : '×'}</button>
@@ -2495,6 +2602,7 @@ export default function MixerPanel(props: Props) {
           ownerKind={fxTarget.kind}
           ownerId={fxTarget.kind === 'track' ? fxTarget.trackId : fxTarget.kind === 'bus' ? fxTarget.busId : undefined}
           locked={Boolean(fxTrack?.frozen)}
+          activeMeters={meterActive}
           title={fxTarget.kind === 'master' ? t('Master') : (fxTrack?.name || fxBus?.name || '')}
           effects={fxEffects}
           onChange={changeFxEffects}

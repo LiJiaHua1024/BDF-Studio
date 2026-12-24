@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
-import { useEffect } from 'react'
+import { useRef } from 'react'
+import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { useI18n } from '../i18n'
-import { isImeComposing } from '../shortcuts'
 import type { BuiltinProjectTemplate } from '../types'
 import { builtinTemplateDescription, builtinTemplateName } from '../welcomeTemplates'
 import { BdfStudioMark } from './DesktopWindowChrome'
@@ -18,25 +18,29 @@ interface Props {
   onDismiss(): void
 }
 
+/**
+ * First-run onboarding welcome card.
+ * Uses the shared dismissible layer stack so Escape respects top-most modal priority
+ * while keeping outside clicks non-dismissive during starter project selection.
+ */
 export default function FirstRunWelcomeCard(props: Props) {
   const { t, locale } = useI18n()
-  useEffect(() => {
-    if (!props.open) return
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (isImeComposing(event) || event.defaultPrevented) return
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        props.onDismiss()
-      }
-    }
-    window.addEventListener('keydown', closeOnEscape)
-    return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [props.open, props.onDismiss])
+  const cardRef = useRef<HTMLElement | null>(null)
+  useDismissibleLayer(
+    props.open,
+    reason => {
+      if (reason === 'escape') props.onDismiss()
+    },
+    cardRef,
+    {
+      dismissTarget: () => false,
+      closeOnEscape: true,
+    },
+  )
   if (!props.open) return null
   const busy = Boolean(props.busy)
   return (
-    <aside className="first-run-welcome" role="dialog" aria-modal="false" aria-labelledby="first-run-welcome-title">
+    <aside ref={cardRef} className="first-run-welcome" role="dialog" aria-modal="false" aria-labelledby="first-run-welcome-title">
       <div className="first-run-welcome-head">
         <div className="first-run-welcome-brand"><BdfStudioMark size={22} /><span>BDF Studio</span></div>
         <button type="button" className="first-run-welcome-close" aria-label={t('Close welcome guide')} title={t('Close welcome guide')} onClick={props.onDismiss}><X size={14} /></button>

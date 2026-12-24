@@ -914,6 +914,7 @@ function playbackAudioSnapshot(project: Project, addLayerAudition: AddLayerAudit
     })),
     tracks: project.tracks.map(track => ({
       id: track.id,
+      frozen: track.frozen ? { audio_clip_id: track.frozen.audio_clip_id, audio_path: track.frozen.audio_path, source_hash: track.frozen.source_hash } : null,
       room_x: track.room_x || 0,
       room_distance: track.room_distance || 0,
       mute: track.mute,
@@ -980,6 +981,9 @@ interface PlaybackGraph {
   routingDelayNodes: DelayNode[]
   maxRoutingDelaySeconds: number
   masterAnalyser?: AnalyserNode
+  masterSplitter?: ChannelSplitterNode
+  masterLeftAnalyser?: AnalyserNode
+  masterRightAnalyser?: AnalyserNode
   masterInput?: GainNode
   loudnessFeed?: GainNode
   startTicks: number
@@ -1005,6 +1009,9 @@ interface PlaybackState {
   routingDelayNodes: DelayNode[]
   maxRoutingDelaySeconds: number
   masterAnalyser?: AnalyserNode
+  masterSplitter?: ChannelSplitterNode
+  masterLeftAnalyser?: AnalyserNode
+  masterRightAnalyser?: AnalyserNode
   masterInput?: GainNode
   loudnessNode?: AudioWorkletNode
   loudnessSink?: GainNode
@@ -2300,6 +2307,9 @@ export default function App() {
                 setSelectedTrackId(next.tracks[0]?.id)
                 setSourceAudio('')
                 setSourceClipId(undefined)
+                setSelectedMidiClipId(undefined)
+                setSelectedVocalClipId(undefined)
+                setAudioEditorOpen(false)
                 lastDirectEdit.current = { key: '', time: 0 }
                 setPast([]); setFuture([]); setPlayheadTicks(0); setClipEditorAnchorTicks(0)
               } catch (err: any) {
@@ -2366,6 +2376,8 @@ export default function App() {
               path: String(handoffEvent.payload.path || ''),
               receivedAt: Date.now(),
             })
+          } else if (handoffEvent?.type === 'settings_updated') {
+            window.dispatchEvent(new CustomEvent('bdf-studio:handoff-settings-updated', { detail: handoffEvent.payload || {} }))
           }
         } catch {}
       },
@@ -2477,6 +2489,7 @@ export default function App() {
       event.preventDefault()
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposing(event)) return
       if (shouldSuppressDesktopShortcut(event)) event.preventDefault()
     }
     window.addEventListener('contextmenu', onContextMenu)
@@ -2894,7 +2907,7 @@ export default function App() {
     lastDirectEdit.current = { key: '', time: 0 }
     const next = currentFuture[currentFuture.length - 1]
     setFuture(items => items.slice(0, -1))
-    setPast(items => [...items, clone(current)])
+    setPast(items => [...items.slice(-80), clone(current)])
     const versioned = clone(next)
     versioned.updated_at = Date.now() / 1000
     rememberUndoSignature(versioned)
@@ -2953,6 +2966,9 @@ export default function App() {
       markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
+      setSelectedMidiClipId(undefined)
+      setSelectedVocalClipId(undefined)
+      setAudioEditorOpen(false)
       lastDirectEdit.current = { key: '', time: 0 }
       setPast([]); setFuture([])
     } catch (e: any) {
@@ -2978,6 +2994,9 @@ export default function App() {
       markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
+      setSelectedMidiClipId(undefined)
+      setSelectedVocalClipId(undefined)
+      setAudioEditorOpen(false)
       lastDirectEdit.current = { key: '', time: 0 }
       setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
       setSourceAudio('')
@@ -3100,6 +3119,9 @@ export default function App() {
       markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
+      setSelectedMidiClipId(undefined)
+      setSelectedVocalClipId(undefined)
+      setAudioEditorOpen(false)
       lastDirectEdit.current = { key: '', time: 0 }
       setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
       setSourceAudio('')
@@ -3149,6 +3171,9 @@ export default function App() {
       markCleanServerSnapshot(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
+      setSelectedMidiClipId(undefined)
+      setSelectedVocalClipId(undefined)
+      setAudioEditorOpen(false)
       lastDirectEdit.current = { key: '', time: 0 }
       setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
       setSourceAudio(''); setSourceClipId(undefined)
@@ -3844,8 +3869,9 @@ export default function App() {
       : session.startMs
     const latencyCompMs = safeStorageGetFiniteNumber('bdf_studio_record_latency_comp_ms', 0, 0, 500)
     const events = session.completed.flatMap(event => {
+      const rawDurationSeconds = Math.max(0, (event.endMs - event.startMs) / 1000)
       const startSeconds = Math.max(0, (event.startMs - playbackZero - latencyCompMs) / 1000)
-      const endSeconds = Math.max(startSeconds, (event.endMs - playbackZero - latencyCompMs) / 1000)
+      const endSeconds = Math.max(startSeconds, startSeconds + rawDurationSeconds)
       const rawStartTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, startSeconds)
       const rawEndTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, endSeconds)
       const startTicks = session.punchInTicks === null ? rawStartTicks : Math.max(rawStartTicks, session.punchInTicks)
@@ -3939,6 +3965,11 @@ export default function App() {
         solo: false,
         volume: track.volume,
         pan: track.pan,
+        room_x: track.room_x,
+        room_distance: track.room_distance,
+        output_target: track.output_target,
+        sends: clone(track.sends || []),
+        effects: clone(track.effects || []),
         render_revision: 0,
       })
     }, false)
@@ -4209,6 +4240,9 @@ export default function App() {
       pending.transitionGains.forEach(gain => { try { gain.disconnect() } catch {} })
       pending.routingDelayNodes.forEach(node => { try { node.disconnect() } catch {} })
       try { pending.masterAnalyser?.disconnect() } catch {}
+      try { pending.masterSplitter?.disconnect() } catch {}
+      try { pending.masterLeftAnalyser?.disconnect() } catch {}
+      try { pending.masterRightAnalyser?.disconnect() } catch {}
       if (pending.loudnessFeed && playback.current.loudnessNode) {
         try { pending.loudnessFeed.disconnect(playback.current.loudnessNode) } catch {}
       }
@@ -4230,6 +4264,9 @@ export default function App() {
     const meta = pendingLoopRestart.current
     if (!pending || !meta) return false
     const oldMasterAnalyser = playback.current.masterAnalyser
+    const oldMasterSplitter = playback.current.masterSplitter
+    const oldMasterLeftAnalyser = playback.current.masterLeftAnalyser
+    const oldMasterRightAnalyser = playback.current.masterRightAnalyser
     const oldLoudnessFeed = playback.current.loudnessFeed
     const oldMeterOwner = playback.current.meterOwner
     const loudnessNode = playback.current.loudnessNode
@@ -4244,6 +4281,9 @@ export default function App() {
     playback.current.routingDelayNodes = pending.routingDelayNodes
     playback.current.maxRoutingDelaySeconds = pending.maxRoutingDelaySeconds
     playback.current.masterAnalyser = pending.masterAnalyser
+    playback.current.masterSplitter = pending.masterSplitter
+    playback.current.masterLeftAnalyser = pending.masterLeftAnalyser
+    playback.current.masterRightAnalyser = pending.masterRightAnalyser
     playback.current.masterInput = pending.masterInput
     playback.current.loudnessFeed = pending.loudnessFeed
     playback.current.startTicks = meta.startTicks
@@ -4257,6 +4297,9 @@ export default function App() {
     window.setTimeout(() => {
       unregisterCompressorMeters(oldMeterOwner)
       try { oldMasterAnalyser?.disconnect() } catch {}
+      try { oldMasterSplitter?.disconnect() } catch {}
+      try { oldMasterLeftAnalyser?.disconnect() } catch {}
+      try { oldMasterRightAnalyser?.disconnect() } catch {}
       if (oldLoudnessFeed && loudnessNode) {
         try { oldLoudnessFeed.disconnect(loudnessNode) } catch {}
       }
@@ -4283,6 +4326,9 @@ export default function App() {
     playback.current.sources = []
     playback.current.transitionGains = []
     const oldMasterAnalyser = playback.current.masterAnalyser
+    const oldMasterSplitter = playback.current.masterSplitter
+    const oldMasterLeftAnalyser = playback.current.masterLeftAnalyser
+    const oldMasterRightAnalyser = playback.current.masterRightAnalyser
     const loudnessFeed = playback.current.loudnessFeed
     const loudnessNode = playback.current.loudnessNode
     if (loudnessFeed && loudnessNode) {
@@ -4291,9 +4337,15 @@ export default function App() {
     playback.current.loudnessFeed = undefined
     playback.current.analysers = {}
     playback.current.masterAnalyser = undefined
+    playback.current.masterSplitter = undefined
+    playback.current.masterLeftAnalyser = undefined
+    playback.current.masterRightAnalyser = undefined
     playback.current.masterInput = undefined
     window.setTimeout(() => {
       try { oldMasterAnalyser?.disconnect() } catch {}
+      try { oldMasterSplitter?.disconnect() } catch {}
+      try { oldMasterLeftAnalyser?.disconnect() } catch {}
+      try { oldMasterRightAnalyser?.disconnect() } catch {}
     }, 30)
     // Keep the context alive: decoder and node creation are reused across transport starts.
     playback.current.ctx = undefined
@@ -4320,6 +4372,10 @@ export default function App() {
     analyserPeakLevel(inputMonitorGraphsRef.current.get(trackId)?.analyser),
   ), [])
   const getMasterLevel = useCallback(() => analyserPeakLevel(playback.current.masterAnalyser), [])
+  const getMasterStereoLevels = useCallback((): [number, number] => [
+    analyserPeakLevel(playback.current.masterLeftAnalyser || playback.current.masterAnalyser),
+    analyserPeakLevel(playback.current.masterRightAnalyser || playback.current.masterAnalyser),
+  ], [])
   const getCompressorMeter = useCallback((effectId: string): CompressorMeterReading => {
     const owners = compressorMeterRegistry.get(effectId)
     if (!owners?.size) return { active: false, inputDb: -60, gainReductionDb: 0 }
@@ -4433,6 +4489,9 @@ export default function App() {
     const oldSources = playback.current.sources
     const oldGains = playback.current.transitionGains
     const oldMasterAnalyser = playback.current.masterAnalyser
+    const oldMasterSplitter = playback.current.masterSplitter
+    const oldMasterLeftAnalyser = playback.current.masterLeftAnalyser
+    const oldMasterRightAnalyser = playback.current.masterRightAnalyser
     const oldLoudnessFeed = playback.current.loudnessFeed
     const oldRoutingDelayNodes = playback.current.routingDelayNodes
     const oldRoutingDelaySeconds = playback.current.maxRoutingDelaySeconds
@@ -4446,6 +4505,9 @@ export default function App() {
       oldGains.forEach(gain => { try { gain.disconnect() } catch {} })
       oldRoutingDelayNodes.forEach(node => { try { node.disconnect() } catch {} })
       try { oldMasterAnalyser?.disconnect() } catch {}
+      try { oldMasterSplitter?.disconnect() } catch {}
+      try { oldMasterLeftAnalyser?.disconnect() } catch {}
+      try { oldMasterRightAnalyser?.disconnect() } catch {}
       if (oldLoudnessFeed && persistentLoudnessNode) {
         try { oldLoudnessFeed.disconnect(persistentLoudnessNode) } catch {}
       }
@@ -4702,6 +4764,11 @@ export default function App() {
     const nextTransitionGains: GainNode[] = []
     const masterAnalyser = ctx.createAnalyser()
     masterAnalyser.fftSize = 512
+    const masterSplitter = ctx.createChannelSplitter(2)
+    const masterLeftAnalyser = ctx.createAnalyser()
+    masterLeftAnalyser.fftSize = 512
+    const masterRightAnalyser = ctx.createAnalyser()
+    masterRightAnalyser.fftSize = 512
     let nextLoudnessFeed: GainNode | undefined
     const cleanupUncommittedMaster = () => {
       unregisterCompressorMeters(meterOwner)
@@ -4709,6 +4776,9 @@ export default function App() {
       try { masterPreFader.disconnect() } catch {}
       try { masterInput.disconnect() } catch {}
       try { masterAnalyser.disconnect() } catch {}
+      try { masterSplitter.disconnect() } catch {}
+      try { masterLeftAnalyser.disconnect() } catch {}
+      try { masterRightAnalyser.disconnect() } catch {}
       if (nextLoudnessFeed && playback.current.loudnessNode) {
         try { nextLoudnessFeed.disconnect(playback.current.loudnessNode) } catch {}
       }
@@ -4727,6 +4797,9 @@ export default function App() {
     try {
     effectChainTail(ctx, masterPreFader, targetProject.master_effects, masterEffectNodes, meterOwner).connect(masterInput)
     masterInput.connect(masterAnalyser)
+    masterInput.connect(masterSplitter)
+    masterSplitter.connect(masterLeftAnalyser, 0)
+    masterSplitter.connect(masterRightAnalyser, 1)
     masterAnalyser.connect(ctx.destination)
     try {
       if (ctx.audioWorklet) {
@@ -5228,6 +5301,9 @@ export default function App() {
       routingDelayNodes: nextRoutingDelayNodes,
       maxRoutingDelaySeconds,
       masterAnalyser,
+      masterSplitter,
+      masterLeftAnalyser,
+      masterRightAnalyser,
       masterInput,
       loudnessFeed: nextLoudnessFeed,
       startTicks,
@@ -5253,6 +5329,9 @@ export default function App() {
       playback.current.routingDelayNodes = nextRoutingDelayNodes
       playback.current.maxRoutingDelaySeconds = maxRoutingDelaySeconds
       playback.current.masterAnalyser = masterAnalyser
+      playback.current.masterSplitter = masterSplitter
+      playback.current.masterLeftAnalyser = masterLeftAnalyser
+      playback.current.masterRightAnalyser = masterRightAnalyser
       playback.current.masterInput = masterInput
       playback.current.loudnessFeed = nextLoudnessFeed
       playback.current.timingProject = targetProject
@@ -5491,6 +5570,7 @@ export default function App() {
       playbackRecoveryGeneration.current += 1
     }
     if (playing) {
+      if (midiSessionRef.current) finishMidiRecording()
       playbackRecoveryInFlight.current = false
       playbackRecoveryGeneration.current += 1
       playback.current.startToken = undefined
@@ -5853,8 +5933,8 @@ export default function App() {
       return offset === undefined ? null : Math.max(0, Math.min(127, 60 + virtualKeyboardOctave * 12 + offset))
     }
     const editableTarget = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null
-      return Boolean(target?.isContentEditable || target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]'))
+      const target = event.target instanceof Element ? (event.target as HTMLElement) : null
+      return Boolean(target?.isContentEditable || target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]'))
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeComposing(event) || editableTarget(event) || isShortcutCaptureEvent(event)) return
@@ -6114,8 +6194,9 @@ export default function App() {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
-      const target = event.target as HTMLElement
-      const isTextEditingTarget = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable || Boolean(target.closest('[contenteditable]:not([contenteditable="false"]), [role="dialog"]'))
+      const target = event.target instanceof Element ? (event.target as HTMLElement) : null
+      const inDialog = Boolean(target?.closest?.('[role="dialog"]'))
+      const isTextEditingTarget = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable || target.closest('[contenteditable]:not([contenteditable="false"]), [role="dialog"]')))
       if (isTauriDesktop() && !isTextEditingTarget && (event.ctrlKey || event.metaKey) && !event.altKey) {
         const isZoomIn = event.key === '+' || event.key === '=' || event.code === 'Equal' || event.code === 'NumpadAdd'
         const isZoomOut = event.key === '-' || event.key === '_' || event.code === 'Minus' || event.code === 'NumpadSubtract'
@@ -6129,14 +6210,14 @@ export default function App() {
       const isUndoGesture = matchesShortcut(event, 'edit.undo')
       const isRedoGesture = matchesShortcut(event, 'edit.redo')
       const isRangeInput = target instanceof HTMLInputElement && target.type === 'range'
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable || target.closest('[contenteditable]:not([contenteditable="false"]), [role="dialog"]')) {
+      if (isTextEditingTarget && target) {
         if (target.classList.contains('lyric-editor') && matchesShortcut(event, 'help.shortcuts')) {
           event.preventDefault()
           ;(target as HTMLInputElement).blur()
           setShortcutHelpOpen(open => !open)
           return
         }
-        if (isRangeInput && (event.ctrlKey || event.metaKey) && (isUndoGesture || isRedoGesture)) {
+        if (isRangeInput && !inDialog && (event.ctrlKey || event.metaKey) && (isUndoGesture || isRedoGesture)) {
           event.preventDefault()
           isUndoGesture ? undo() : redo()
         } else if (isUndoGesture && (event.ctrlKey || event.metaKey) && target.classList.contains('lyric-editor') && !(target as HTMLInputElement).value) {
@@ -6162,9 +6243,10 @@ export default function App() {
         }
         return
       }
-      if (matchesShortcut(event, 'transport.continue-play')) { event.preventDefault(); continuePlayToggle() }
-      else if (matchesShortcut(event, 'transport.play-pause')) { event.preventDefault(); playToggle() }
-      if (matchesShortcut(event, 'transport.back-to-start') && !target.closest('button, [role="dialog"]')) { event.preventDefault(); backToStart() }
+      const isInteractiveButton = Boolean(target?.closest?.('button, [role="button"], [role="menuitem"], summary'))
+      if (matchesShortcut(event, 'transport.continue-play') && !isInteractiveButton) { event.preventDefault(); continuePlayToggle() }
+      else if (matchesShortcut(event, 'transport.play-pause') && !isInteractiveButton) { event.preventDefault(); playToggle() }
+      if (matchesShortcut(event, 'transport.back-to-start') && !target?.closest?.('button, [role="dialog"]')) { event.preventDefault(); backToStart() }
       if (matchesShortcut(event, 'transport.toggle-loop')) { event.preventDefault(); toggleLoop() }
       if (matchesShortcut(event, 'mixer.toggle')) { event.preventDefault(); toggleMixer() }
       if (matchesShortcut(event, 'mixer.solo-selected') && selectedTrack) { event.preventDefault(); soloTrackAce(selectedTrack.id, false) }
@@ -6654,6 +6736,7 @@ export default function App() {
             onSoloTrack={soloTrackAce}
             getTrackLevel={getTrackLevel}
             getMasterLevel={getMasterLevel}
+            getMasterStereoLevels={getMasterStereoLevels}
             getLoudness={getLoudness}
             onResetLoudness={resetLoudness}
             getCompressorMeter={getCompressorMeter}
@@ -6686,6 +6769,7 @@ export default function App() {
                 onTimelineChange={handleUserTimelineChange}
                 beginTransaction={beginTransaction}
                 endTransaction={endTransaction}
+                cancelTransaction={cancelTransaction}
                 updateProject={updateProject}
               />
               <SignatureLane
@@ -6695,6 +6779,7 @@ export default function App() {
                 onTimelineChange={handleUserTimelineChange}
                 beginTransaction={beginTransaction}
                 endTransaction={endTransaction}
+                cancelTransaction={cancelTransaction}
                 updateProject={updateProject}
               />
               {project.chord_track?.visible !== false && (
@@ -6705,6 +6790,7 @@ export default function App() {
                   onTimelineChange={handleUserTimelineChange}
                   beginTransaction={beginTransaction}
                   endTransaction={endTransaction}
+                  cancelTransaction={cancelTransaction}
                   updateProject={updateProject}
                 />
               )}
@@ -6716,6 +6802,7 @@ export default function App() {
                   onTimelineChange={handleUserTimelineChange}
                   beginTransaction={beginTransaction}
                   endTransaction={endTransaction}
+                  cancelTransaction={cancelTransaction}
                   updateProject={updateProject}
                   onOpenMonitor={() => setVideoMonitorOpen(true)}
                   onProjectAdopted={adoptServerProject}
@@ -6752,6 +6839,7 @@ export default function App() {
             onSeek={seekTransport}
             beginTransaction={beginTransaction}
             endTransaction={endTransaction}
+            cancelTransaction={cancelTransaction}
             updateProject={updateProject}
             timeline={timeline}
             onTimelineChange={handleUserTimelineChange}

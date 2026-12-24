@@ -3,7 +3,7 @@ import App from './App'
 import SubWindowApp from './components/SubWindowApp'
 import { DawDialogHost, DawTooltipHost } from './components/daw'
 import { isCopyableContextMenuTarget } from './clipboard'
-import { isDesktopWebView, parseSubWindowParams } from './desktopBridge'
+import { parseSubWindowParams } from './desktopBridge'
 import { I18nProvider } from './i18n'
 import './styles/tokens.css'
 import './styles.css'
@@ -15,7 +15,7 @@ import './styles/editors.css'
 import './styles/inspector-modals.css'
 import './styles/v2-studio.css'
 
-if (typeof document !== 'undefined' && isDesktopWebView()) {
+if (typeof document !== 'undefined') {
   document.addEventListener('contextmenu', event => {
     if (event.defaultPrevented) return
     const target = event.target as Element | null
